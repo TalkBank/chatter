@@ -1,9 +1,11 @@
 //! Numeric phonology pauses from the authored E737/E738 controls.
 
+use super::comparison::PairObservation;
 use super::{ComparisonBatch, both_parsers, compare_parses};
-use crate::fixture_utils::{LineEnding, workspace_root};
+use crate::fixture_utils::LineEnding;
 use talkbank_model::model::{DependentTier, TranscriptName};
-use talkbank_model::{ChatFile, ChatParser, ErrorCollector, ParseOutcome, RuleSelection};
+use talkbank_model::{ChatParser, ErrorCollector, LenientChatFile, ParseOutcome, RuleSelection};
+use talkbank_parser_tests::repo_paths::spec_example;
 
 fn validated(
     parser: &impl ChatParser,
@@ -12,97 +14,80 @@ fn validated(
     rules: RuleSelection,
     name: TranscriptName<'_>,
     errors: &ErrorCollector,
-) -> ParseOutcome<ChatFile> {
+) -> ParseOutcome<LenientChatFile> {
     match parser.parse_chat_file(input, origin, errors) {
         ParseOutcome::Parsed(mut file) => {
-            file.validate_with_alignment_and_rules(rules, errors, name);
+            file.report(
+                talkbank_model::validation::ReportCoverage::new(
+                    rules,
+                    talkbank_model::validation::AlignmentValidation::IncludeTierAlignment,
+                ),
+                errors,
+                name,
+            );
             ParseOutcome::Parsed(file)
         }
         ParseOutcome::Rejected => ParseOutcome::Rejected,
     }
 }
 
+/// Guards: Numeric phonology pauses retain validated semantic agreement
+/// Kind: contract
+/// Not a type: `PairObservation` retains both actual admitted parse-and-validation outcomes. Its
+///   primary-model borrow preserves the computation used by peer comparison, while source bytes
+///   names and rules remain held by the authored example.  E737 and E738 numeric pause controls
+///   retain source names rule profiles all transports and original tier extents. `PairObservation`
+///   lends its admitted primary model for fragment selection so two whole-file reparses disappear.
+/// State: [spec-examples-reference]
+/// Concurrency: [spec-examples-once]
 #[test]
 fn authored_numeric_phonology_pauses_agree() -> Result<(), String> {
-    let specs = talkbank_parser_tests::error_specs::load(workspace_root())
-        .map_err(|error| error.to_string())?;
     let (ts, re2c) = both_parsers();
     let mut batch = ComparisonBatch::default();
     let mut tier_witnesses = 0;
-    for filename in ["E737.md", "E738.md"] {
-        let spec = specs
-            .iter()
-            .find(|spec| spec.filename == filename)
-            .expect("authored phonology spec");
-        let example = &spec.examples()[4];
-        let name = || {
-            example
-                .source
-                .as_deref()
-                .map_or(TranscriptName::Anonymous, |path| {
-                    TranscriptName::for_path(std::path::Path::new(path))
-                })
-        };
+    // Each control holds every pause form on its source tier and its
+    // syllabification: %mod and %modsyl, then %pho and %phosyl.
+    for filename in [
+        "rules/E737/every-pause-form-control.cha",
+        "rules/E738/every-pause-form-control.cha",
+    ] {
+        let source = spec_example(filename);
+        let name = || TranscriptName::for_path(std::path::Path::new(filename));
         for ending in LineEnding::ALL {
-            let input = ending.apply(example.chat.as_str());
+            let input = ending.apply(&source);
             for origin in [0, 97] {
-                batch.record(
-                    format!("{filename}#5 {ending:?} origin={origin}"),
-                    compare_parses(
-                        |errors| {
-                            validated(
-                                &ts,
-                                &input,
-                                origin,
-                                spec.rules().selection(),
-                                name(),
-                                errors,
-                            )
-                        },
-                        |errors| {
-                            validated(
-                                &re2c,
-                                &input,
-                                origin,
-                                spec.rules().selection(),
-                                name(),
-                                errors,
-                            )
-                        },
-                    ),
+                let pair = PairObservation::observe(
+                    |errors| validated(&ts, &input, origin, RuleSelection::new(), name(), errors),
+                    |errors| validated(&re2c, &input, origin, RuleSelection::new(), name(), errors),
                 );
-            }
-        }
-
-        // Borrow the original tier slice through the primary model's geometry.
-        // No CHAT reconstruction or serialization is used as fragment input.
-        let errors = ErrorCollector::new();
-        let ParseOutcome::Parsed(file) =
-            ChatParser::parse_chat_file(&ts, example.chat.as_str(), 0, &errors)
-        else {
-            return Err(format!("{filename}#5 primary control rejected"));
-        };
-        for utterance in file.utterances() {
-            for entry in &utterance.dependent_tiers {
-                match &entry.tier {
-                    DependentTier::Pho(_) | DependentTier::Mod(_) => {}
-                    _ => continue,
-                }
-                let span = entry.content_span().expect("authored tier geometry");
-                let input = example
-                    .chat
-                    .as_str()
-                    .get(span.to_range())
-                    .expect("source-bound tier");
-                tier_witnesses += 1;
-                for origin in [0, span.start()] {
-                    batch.record(
-                        format!("{filename}#5 phonology tier origin={origin}"),
-                        compare_parses(
-                            |errors| ChatParser::parse_pho_tier(&ts, input, origin, errors),
-                            |errors| re2c.parse_pho_tier(input, origin, errors),
-                        ),
-                    );
+                batch.record(
+                    format!("{filename} {ending:?} origin={origin}"),
+                    pair.agreement(),
+                );
+                if matches!(ending, LineEnding::Authored) && origin == 0 {
+                    let file = pair.primary_model()?;
+                    for utterance in file.utterances() {
+                        for entry in &utterance.dependent_tiers {
+                            if !matches!(&entry.tier, DependentTier::Pho(_) | DependentTier::Mod(_))
+                            {
+                                continue;
+                            }
+                            let span = entry.content_span().expect("authored tier geometry");
+                            let input = source.get(span.to_range()).expect("source-bound tier");
+                            tier_witnesses += 1;
+                            for origin in [0, span.start()] {
+                                batch.record(
+                                    format!("{filename} phonology tier origin={origin}"),
+                                    compare_parses(
+                                        |errors| {
+                                            ChatParser::parse_pho_tier(&ts, input, origin, errors)
+                                        },
+                                        |errors| re2c.parse_pho_tier(input, origin, errors),
+                                    ),
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	nld, eng, fra
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	nld|sample|CHI|||||Target_Child|||
+@ID:	nld|sample|MOT|||||Mother|||
+*CHI:	ik weet <how@s:fra to do> [@s:eng] .
+%mor:	pron|ik verb|weten L2|xxx L2|xxx L2|xxx .
+@End

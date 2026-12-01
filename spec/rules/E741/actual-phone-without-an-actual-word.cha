@@ -1,0 +1,14 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+*CHI:	a day .
+%mod:	a d
+%pho:	b
+%phoaln:	a↔b d↔∅
+*CHI:	a day .
+%mod:	a d
+%pho:	b
+%phoaln:	a↔b d↔c
+@End

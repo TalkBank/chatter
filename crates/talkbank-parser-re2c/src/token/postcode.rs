@@ -1,12 +1,12 @@
 //! Postcode payload admission retains the lexer's complete lexeme.
 
 use serde::Serialize;
-use talkbank_model::{ErrorCode, ErrorSink, ParseError, Postcode, Severity};
+use talkbank_model::{ErrorCode, ErrorSink, ParseError, Postcode};
 
 /// A postcode matched by the lexer, including recoverable missing content.
 /// The shared model classifies content during conversion; the whole
 /// `[+ code]` is kept for placement.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PostcodeToken<'a> {
     payload: &'a str,
     #[serde(skip)]
@@ -15,18 +15,21 @@ pub struct PostcodeToken<'a> {
 
 impl<'a> PostcodeToken<'a> {
     /// The lexer supplies tag-extracted content and the full match.
-    pub(crate) fn from_lexed(payload: &'a str, lexeme: &'a str) -> Self {
+    pub(crate) const fn from_lexed(payload: &'a str, lexeme: &'a str) -> Self {
         Self { payload, lexeme }
     }
 
     /// The postcode as written, `[+ code]`, for placement.
-    pub fn lexeme(&self) -> &'a str {
+    #[must_use]
+    pub const fn lexeme(&self) -> &'a str {
         self.lexeme
     }
 
-    /// The canonical payload preserves leading whitespace.
-    pub fn text(&self) -> &'a str {
-        self.payload.trim_end()
+    /// The code as the lexer admitted it, padding already trimmed
+    /// (`ann_text` in lexer.re).
+    #[must_use]
+    pub const fn text(&self) -> &'a str {
+        self.payload
     }
 
     /// Lower admitted content at the postcode's own bytes in `source`, or
@@ -44,7 +47,6 @@ impl<'a> PostcodeToken<'a> {
         if value.text().is_none() {
             errors.report(ParseError::new(
                 ErrorCode::InvalidPostcode,
-                Severity::Error,
                 crate::convert::diagnostic_location(source, self.lexeme),
                 None,
                 "Postcode is missing required content",

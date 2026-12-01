@@ -8,7 +8,6 @@ Err(
         errors: [
             ParseError {
                 code: TreeParsingError,
-                severity: Error,
                 location: Known {
                     span: Span {
                         start: 0,
@@ -23,17 +22,12 @@ Err(
                             start: 0,
                             end: 13,
                         },
-                        expected: [],
                         found: "*CHI: hello .",
-                        line_offset: None,
                     },
                 ),
                 labels: [],
                 message: "Expected source_file root",
                 suggestion: None,
-                help_url: Some(
-                    "https://talkbank.org/errors/E330",
-                ),
             },
         ],
     },

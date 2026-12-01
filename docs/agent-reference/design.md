@@ -77,6 +77,16 @@ the outside world (a subprocess, a clock, the generated grammar) still needs
 a test; and type-parameter typestate fights a collection of mixed-state
 values.
 
+**Phase evidence owns completed work.** A transition carries the facts it
+computed, their source identity and the artifacts consumers need. Downstream
+APIs accept that evidence rather than rebuild an index, repeat validation or
+walk the source/tree again to recover an established fact. Consume or invalidate
+the affected evidence on mutation; unrelated evidence can remain reusable.
+Review both bypasses and duplicate work. Name the distinct fact established by
+any necessary additional pass, and identify the reparses, checks, lookups or
+traversals removed by a type change. A marker with no carried artifact cannot
+by itself establish that the artifact belongs to this source or phase.
+
 **Fabricated values are banned, in new code and old.** A fabricated value is
 one the code invents because a total function had nothing true to return:
 `_ => Separator::Comma`, `unwrap_or("")` for an event, a struct literal with
@@ -118,8 +128,8 @@ Introducing a type does not by itself justify deleting its boundary tests.
    (`walk_words`), never flat-index adjacency.
 5. Parse, don't validate: strict plus catch-all grammar pattern for closed
    header-value sets (`grammar/AGENTS.md`).
-6. **The Tree-sitter parser is driven by the generated typed CST traversal
-   (`generated_traversal`, `NodeSlot`); hand-walking `node.kind()` and
+6. **The Tree-sitter parser is driven by the source-bound CST views
+   (`generated_views`, `SourceMember`); hand-walking `node.kind()` and
    classifying ERROR-node text are banned.** The whole-tree recovery backstop
    is retained alongside per-position handling; both are load-bearing.
    `book/src/architecture/parsing.md`.

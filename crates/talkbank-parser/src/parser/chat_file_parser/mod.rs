@@ -24,9 +24,9 @@
 //! - On malformed tiers, emit diagnostics and taint parse-health domains for downstream gating
 //!
 //! CHAT reference anchors:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 pub(crate) mod chat_file;
 mod dependent_tier_dispatch;
@@ -38,6 +38,7 @@ mod utterance_parser;
 
 // Re-export the main parser type
 pub use parser_struct::ParserInitError;
+pub use parser_struct::ParserSeed;
 pub use parser_struct::TreeSitterParser;
 
 // Re-export the strict whole-file parse product type.

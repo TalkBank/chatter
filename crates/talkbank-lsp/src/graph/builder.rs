@@ -8,36 +8,30 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
-
-use talkbank_model::alignment::GraAlignment;
-use talkbank_model::model::GraTier;
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use super::edges;
-use super::labels::NodeLabel;
-use crate::backend::{LspBackendError, ParseState};
+use super::nodes::GraphNodes;
+use crate::backend::ParseState;
+use talkbank_model::alignment::GraDependencies;
 
 /// Assemble a complete DOT graph from labeled nodes and `%gra` edges.
 ///
 /// When `parse_state` is [`ParseState::PendingOrRecovered`], a muted
 /// label describes the cached analysis status. It does not imply the graph
 /// was computed against older source; request handlers load current-source models.
-pub(super) fn render_graph(
-    node_labels: &[NodeLabel],
-    gra_tier: &GraTier,
-    gra_alignment: &GraAlignment,
-    parse_state: ParseState,
-) -> Result<String, LspBackendError> {
+pub(super) fn render_graph(graph: GraDependencies<'_>, parse_state: ParseState) -> String {
     let mut dot = String::new();
 
     append_header(&mut dot, parse_state);
     append_root_node(&mut dot);
-    append_nodes(&mut dot, node_labels);
-    edges::append_ordering_edges(&mut dot, node_labels);
-    edges::append_dependency_edges(&mut dot, node_labels, gra_tier, gra_alignment)?;
+    let nodes = GraphNodes::new(&graph);
+    append_nodes(&mut dot, &nodes);
+    edges::append_ordering_edges(&mut dot, &nodes);
+    edges::append_dependency_edges(&mut dot, graph.edges());
 
     dot.push_str("}\n");
-    Ok(dot)
+    dot
 }
 
 /// Write graph-level DOT attributes and defaults.
@@ -67,12 +61,9 @@ fn append_root_node(dot: &mut String) {
 }
 
 /// Emit one DOT node per morphology chunk label.
-fn append_nodes(dot: &mut String, node_labels: &[NodeLabel]) {
-    for node in node_labels {
-        dot.push_str(&format!(
-            "  {} [label=\"{}\\n{}\"];\n",
-            node.node_id, node.label, node.node_id
-        ));
+fn append_nodes(dot: &mut String, nodes: &GraphNodes<'_, '_>) {
+    for (node, label) in nodes.iter() {
+        dot.push_str(&format!("  {} [label=\"{}\\n{}\"];\n", node, label, node));
     }
     dot.push('\n');
 }

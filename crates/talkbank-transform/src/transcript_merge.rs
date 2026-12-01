@@ -44,6 +44,7 @@ use talkbank_model::ParticipantRole;
 use talkbank_model::SpeakerCode;
 use talkbank_model::UtteranceIdx;
 use talkbank_model::WriteChat;
+use talkbank_model::generated::phon_tier_labels::PhonTierKind;
 use talkbank_model::model::header::{Header, LanguageCodes, ParticipantEntries, ParticipantEntry};
 use talkbank_model::model::{ChatFile, Line, Utterance};
 
@@ -72,6 +73,10 @@ pub use talkbank_model::model::LanguageDeclarationError as LanguageDeclarationPr
 /// out-of-transform consumer needs it.
 #[derive(Debug, thiserror::Error)]
 pub enum MergeError {
+    /// A merge input holds a line no parser could admit; its content
+    /// cannot be placed, kept or dropped by speaker.
+    #[error("a merge input holds a line that could not be read")]
+    UnreadableLine,
     /// A declaration has no observed role and cannot supply merge metadata.
     #[error("speaker '{speaker}' has no declared participant role")]
     MissingParticipantRole {
@@ -270,14 +275,26 @@ pub enum MergeError {
 /// producer stage downstream of merge (`align` regenerates `%wor`;
 /// `morphotag` regenerates `%mor` / `%gra`; FA owns `%pho`), so
 /// carrying them across the merge boundary leaves the merged file in
-/// an inconsistent half-state. Stripping at merge time pushes the
+/// an inconsistent half-state. The actual-source Phon companions must be
+/// stripped with `%pho`: retaining `%phosyl`, `%phoaln` or `%phoint` without
+/// their source violates RC3. Explicit custom strip sets remain the caller's
+/// selection and the final validated-output transition refuses orphaned tiers.
+/// Stripping at merge time pushes the
 /// merged file into a clean "no derived tiers" state that downstream
 /// stages can own end-to-end.
 ///
 /// Listed lowercase to match `DependentTier::kind()`. Callers that
 /// want a `Vec<String>`-form of this set (e.g. CLI argument
 /// defaulting) use [`default_strip_tiers`].
-pub const DEFAULT_STRIP_TIERS: &[&str] = &["wor", "mor", "gra", "pho"];
+pub const DEFAULT_STRIP_TIERS: &[&str] = &[
+    "wor",
+    "mor",
+    "gra",
+    "pho",
+    PhonTierKind::Phosyl.key(),
+    PhonTierKind::Phoaln.key(),
+    PhonTierKind::Phoint.key(),
+];
 
 /// `Vec<String>` form of [`DEFAULT_STRIP_TIERS`] for boundary code
 /// (CLI argument parsing, library calls that hold owned strings)
@@ -380,8 +397,8 @@ pub enum DonorFate {
         /// How many dependent tiers `strip_tiers` removed from this utterance.
         ///
         /// Zero means it arrived byte-preserved, unless [`Merged::bullet_edits`]
-        /// names its output utterance: a draft edit replaces its end-of-line
-        /// bullet after assembly. A bare `Inserted` used to
+        /// names its output utterance: a draft edit replaces or withdraws its
+        /// end-of-line bullet after assembly. A bare `Inserted` used to
         /// claim that of every donor utterance, which is a lie of omission:
         /// stripping applies to the donor side and to it alone, so an inserted
         /// utterance is carried over AND edited. The merge knew the number at
@@ -453,7 +470,7 @@ pub enum ReferenceFate {
 /// this state is constructed.
 ///
 /// Prefer [`Merged::utterances_with_origin`] to pairing the two accessors by
-/// hand: zipping [`Merged::origins`] against `file().lines` type-checks and is
+/// hand: zipping [`Merged::origins`] against `file().lines()` type-checks and is
 /// wrong by the number of header lines.
 #[derive(Debug, Clone)]
 pub struct Merged {
@@ -467,9 +484,10 @@ pub struct Merged {
 }
 
 impl Merged {
-    /// End-of-line bullets replaced on the draft before validation, in output
-    /// order, at most one per utterance. Empty for every merge that did not go
-    /// through [`MergeDraft::set_terminal_bullet`].
+    /// End-of-line bullets replaced or withdrawn on the draft before
+    /// validation, in output order, at most one per utterance. Empty for every
+    /// merge that did not go through [`MergeDraft::set_terminal_bullet`] or
+    /// [`MergeDraft::withdraw_terminal_bullet`].
     pub fn bullet_edits(&self) -> &[BulletEdit] {
         &self.bullet_edits
     }
@@ -623,14 +641,17 @@ impl Merged {
 ///
 /// Assembly produces a `MergeDraft`, and [`MergeDraft::validate`] is the only
 /// route to a [`Merged`], so every reportable merge result has passed full
-/// model validation. A draft admits exactly one edit: replacing an output
-/// utterance's end-of-line bullet with [`MergeDraft::set_terminal_bullet`]. It
+/// model validation. A draft admits edits to one thing only, an output
+/// utterance's end-of-line bullet: replacing it with
+/// [`MergeDraft::set_terminal_bullet`] or withdrawing it with
+/// [`MergeDraft::withdraw_terminal_bullet`]. It
 /// offers no way to add, remove or reorder utterances or headers, so the
 /// one-origin-per-output-utterance invariant documented on [`Merged`] holds for
 /// an edited draft by construction.
 ///
 /// This lets a caller repair timing that would fail validation, such as a start
-/// that runs backwards once two sources are interleaved, before validating.
+/// that runs backwards once two sources are interleaved, or withdraw timing
+/// that cannot be repaired, before validating.
 /// Every edit is recorded as a [`BulletEdit`] and carried into [`Merged`], so a
 /// validated merge always says which timings are not the ones it assembled.
 #[derive(Debug, Clone)]
@@ -645,22 +666,37 @@ pub struct MergeDraft {
     bullet_edits: std::collections::BTreeMap<usize, BulletEdit>,
 }
 
-/// One end-of-line bullet replaced on a [`MergeDraft`] before validation.
+/// One end-of-line bullet replaced or withdrawn on a [`MergeDraft`] before
+/// validation.
 ///
-/// Recorded by [`MergeDraft::set_terminal_bullet`] itself rather than by the
+/// Recorded by [`MergeDraft::set_terminal_bullet`] and
+/// [`MergeDraft::withdraw_terminal_bullet`] themselves rather than by the
 /// caller, so the record cannot be forgotten or disagree with the file. Evidence
 /// the merge computed at assembly, such as [`Merged::gem_exterior_placements`],
 /// [`Merged::draft_order_reviews`] and [`DonorFate::Inserted`], describes the
-/// assembled timing; for an edited utterance this record says what replaced it.
+/// assembled timing; for an edited utterance this record says what became of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BulletEdit {
     output: usize,
     assembled: talkbank_model::model::MediaTiming,
-    replacement: talkbank_model::model::MediaTiming,
+    outcome: TerminalBulletOutcome,
+}
+
+/// What an edited utterance's end-of-line bullet became.
+///
+/// A closed set rather than an optional timing, so "the bullet is gone" is a
+/// variant every consumer's match must name, not a `None` that reads like
+/// "nothing was recorded".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalBulletOutcome {
+    /// The bullet now carries this timing, different from the assembled one.
+    Replaced(talkbank_model::model::MediaTiming),
+    /// The bullet was removed; the utterance's line and words stay.
+    Withdrawn,
 }
 
 impl BulletEdit {
-    /// The zero-based output utterance whose end-of-line bullet was replaced.
+    /// The zero-based output utterance whose end-of-line bullet was edited.
     #[must_use]
     pub fn output(&self) -> usize {
         self.output
@@ -670,14 +706,15 @@ impl BulletEdit {
     pub fn assembled(&self) -> talkbank_model::model::MediaTiming {
         self.assembled
     }
-    /// The timing the utterance carries after the last edit.
+    /// What the bullet became after the last edit.
     #[must_use]
-    pub fn replacement(&self) -> talkbank_model::model::MediaTiming {
-        self.replacement
+    pub fn outcome(&self) -> TerminalBulletOutcome {
+        self.outcome
     }
 }
 
-/// Why [`MergeDraft::set_terminal_bullet`] refused an edit.
+/// Why [`MergeDraft::set_terminal_bullet`] or
+/// [`MergeDraft::withdraw_terminal_bullet`] refused an edit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum BulletEditError {
     /// The occupied terminal slot is rejected source, not editable timing.
@@ -692,9 +729,10 @@ pub enum BulletEditError {
         /// The zero-based output utterance ordinal that was requested.
         output: usize,
     },
-    /// The utterance has no end-of-line bullet. A draft edit replaces timing;
-    /// it never gives an utterance timing it did not have.
-    #[error("output utterance {output} has no end-of-line bullet to replace")]
+    /// The utterance has no end-of-line bullet. A draft edit replaces or
+    /// withdraws timing; it never gives an utterance timing it did not have,
+    /// so a withdrawn bullet stays withdrawn.
+    #[error("output utterance {output} has no end-of-line bullet to edit")]
     NoTerminalBullet {
         /// The zero-based output utterance ordinal that was requested.
         output: usize,
@@ -738,48 +776,52 @@ impl MergeDraft {
         output: usize,
         bullet: talkbank_model::model::Bullet,
     ) -> Result<(), BulletEditError> {
-        let mut lines = self.file.lines.take();
-        let edited = match lines
-            .iter_mut()
-            .filter_map(|line| {
-                if let Line::Utterance(utterance) = line {
-                    Some(utterance)
-                } else {
-                    None
-                }
-            })
-            .nth(output)
-        {
-            None => Err(BulletEditError::NoSuchUtterance { output }),
-            Some(utterance) => match utterance.main.content.bullet.as_mut() {
-                None => Err(BulletEditError::NoTerminalBullet { output }),
-                Some(talkbank_model::BulletState::Unparsed { .. }) => {
-                    Err(BulletEditError::UnparsedTerminalBullet { output })
-                }
-                Some(talkbank_model::BulletState::Parsed(existing)) => {
-                    let assembled = self
-                        .bullet_edits
-                        .get(&output)
-                        .map_or(existing.timing, |edit| edit.assembled);
-                    *existing = bullet;
-                    if existing.timing == assembled {
-                        self.bullet_edits.remove(&output);
-                    } else {
-                        self.bullet_edits.insert(
-                            output,
-                            BulletEdit {
-                                output,
-                                assembled,
-                                replacement: existing.timing,
-                            },
-                        );
-                    }
-                    Ok(())
-                }
+        let (slot, current) = parsed_terminal_bullet(&mut self.file, output)?;
+        let assembled = self
+            .bullet_edits
+            .get(&output)
+            .map_or(current, |edit| edit.assembled);
+        let replacement = bullet.timing;
+        *slot = Some(talkbank_model::BulletState::Parsed(bullet));
+        if replacement == assembled {
+            self.bullet_edits.remove(&output);
+        } else {
+            self.bullet_edits.insert(
+                output,
+                BulletEdit {
+                    output,
+                    assembled,
+                    outcome: TerminalBulletOutcome::Replaced(replacement),
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// Remove the end-of-line bullet of output utterance `output`, recording
+    /// the edit. The utterance's line and words stay; only its timing goes.
+    ///
+    /// The counterpart of [`MergeDraft::set_terminal_bullet`], for timing that
+    /// cannot be repaired, such as a final bullet past the end of the measured
+    /// media. A withdrawal after a replacement keeps the assembled timing in
+    /// the record. A withdrawn bullet cannot be set again: a draft edit never
+    /// gives an utterance timing it does not have.
+    pub fn withdraw_terminal_bullet(&mut self, output: usize) -> Result<(), BulletEditError> {
+        let (slot, current) = parsed_terminal_bullet(&mut self.file, output)?;
+        let assembled = self
+            .bullet_edits
+            .get(&output)
+            .map_or(current, |edit| edit.assembled);
+        *slot = None;
+        self.bullet_edits.insert(
+            output,
+            BulletEdit {
+                output,
+                assembled,
+                outcome: TerminalBulletOutcome::Withdrawn,
             },
-        };
-        self.file.lines = lines.into();
-        edited
+        );
+        Ok(())
     }
 
     /// Validate the draft with the full model policy, producing the reportable
@@ -787,11 +829,8 @@ impl MergeDraft {
     pub fn validate(self) -> Result<Merged, MergeError> {
         let file = self
             .file
-            .validate_with_policy(
-                talkbank_model::validation::ValidationPolicy::new(
-                    talkbank_model::RuleSelection::new(),
-                    talkbank_model::validation::AlignmentValidation::IncludeTierAlignment,
-                ),
+            .validate_construction(
+                talkbank_model::RuleSelection::new(),
                 &talkbank_model::NullErrorSink,
                 talkbank_model::model::TranscriptName::Anonymous,
             )
@@ -806,6 +845,42 @@ impl MergeDraft {
             bullet_edits: self.bullet_edits.into_values().collect(),
         })
     }
+}
+
+/// The end-of-line bullet slot of output utterance `output`, with the timing
+/// it holds, admitted only when it holds parsed timing.
+///
+/// The one place both draft edits find and check their target, so the
+/// refusals are the same for a replacement and a withdrawal.
+fn parsed_terminal_bullet(
+    file: &mut ChatFile,
+    output: usize,
+) -> Result<
+    (
+        &mut Option<talkbank_model::BulletState>,
+        talkbank_model::model::MediaTiming,
+    ),
+    BulletEditError,
+> {
+    let utterance = file
+        .lines_mut()
+        .as_mut_slice()
+        .iter_mut()
+        .filter_map(|line| match line {
+            Line::Utterance(utterance) => Some(utterance),
+            Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => None,
+        })
+        .nth(output)
+        .ok_or(BulletEditError::NoSuchUtterance { output })?;
+    let slot = &mut utterance.edit_tiers().main.content.bullet;
+    let timing = match slot {
+        None => return Err(BulletEditError::NoTerminalBullet { output }),
+        Some(talkbank_model::BulletState::Unparsed { .. }) => {
+            return Err(BulletEditError::UnparsedTerminalBullet { output });
+        }
+        Some(talkbank_model::BulletState::Parsed(existing)) => existing.timing,
+    };
+    Ok((slot, timing))
 }
 
 /// A merged transcript whose notices have been offered to a sink.
@@ -824,10 +899,11 @@ impl Reported {
         self.0.into_unchecked()
     }
 
-    /// The merged transcript, borrowed.
+    /// The merged, validated transcript, borrowed: it reads as a
+    /// [`ChatFile`] and writes as a valid transcript.
     #[must_use]
-    pub fn file(&self) -> &ChatFile {
-        self.0.document()
+    pub fn file(&self) -> &talkbank_model::validation::ValidChatFile {
+        &self.0
     }
 }
 
@@ -842,8 +918,8 @@ impl Reported {
 /// the same argument at the other end: a caller that wants to keep working on
 /// the merged file should not have to parse it again either.
 pub fn merge_chat_files(
-    f1: &ChatFile,
-    f2: &ChatFile,
+    f1: &impl talkbank_model::ErrorFreeDocument,
+    f2: &impl talkbank_model::ErrorFreeDocument,
     retain: &[SpeakerCode],
     strip_tiers: &[String],
 ) -> Result<Merged, MergeError> {
@@ -859,8 +935,8 @@ pub fn merge_chat_files(
 /// This proves structural order only. Common-media and external provenance
 /// admission remain the caller's responsibility.
 pub fn merge_chat_files_by_source_order(
-    reference: &ChatFile,
-    donor: &ChatFile,
+    reference: &impl talkbank_model::ErrorFreeDocument,
+    donor: &impl talkbank_model::ErrorFreeDocument,
     retain: &[SpeakerCode],
     strip_tiers: &[String],
 ) -> Result<Merged, MergeError> {
@@ -876,8 +952,8 @@ pub fn merge_chat_files_by_source_order(
 }
 
 fn merge_with_placement(
-    f1: &ChatFile,
-    f2: &ChatFile,
+    f1: &impl talkbank_model::ErrorFreeDocument,
+    f2: &impl talkbank_model::ErrorFreeDocument,
     retain: &[SpeakerCode],
     strip_tiers: &[String],
     placement: ordered::Placement,
@@ -889,8 +965,9 @@ fn merge_with_placement(
     // suspicious enough to refuse (a wrong-file pairing, or a language
     // the annotator missed either way needs a human look, not a silent
     // merge). Exact-equality is the special case where both sets match.
-    let reference_languages = DeclaredLanguages::admit(f1, MergeInput::Reference)?;
-    DeclaredLanguages::admit(f2, MergeInput::Donor)?.require_subset_of(&reference_languages)?;
+    let reference_languages = DeclaredLanguages::admit(f1.document(), MergeInput::Reference)?;
+    DeclaredLanguages::admit(f2.document(), MergeInput::Donor)?
+        .require_subset_of(&reference_languages)?;
 
     let reference = crate::speaker_headers::SpeakerRewriteInput::admit(f1).map_err(|reason| {
         MergeError::SpeakerHeaders {
@@ -915,12 +992,12 @@ fn merge_with_placement(
     // authoritative data the operator wanted to preserve. Refuse
     // loudly instead.
     let retained_utts_in_f1: Vec<&Line> = f1
-        .lines
+        .lines()
         .as_slice()
         .iter()
-        .filter(|line| match line {
-            Line::Utterance(u) => in_retain(&u.main.speaker),
-            _ => false,
+        .filter(|line| {
+            line.as_utterance()
+                .is_some_and(|u| in_retain(&u.main.speaker))
         })
         .collect();
     // The selected-donor API can preserve a genuinely header-only reference.
@@ -938,9 +1015,9 @@ fn merge_with_placement(
     // time bullet. The merge orders all utterances by `start_ms`
     // and positions File 2's content against File 1's bullets; with
     // zero bullets there is no anchor for the shared timeline.
-    let any_bulleted = retained_utts_in_f1.iter().any(|line| match line {
-        Line::Utterance(u) => u.main.content.bullet.is_some(),
-        _ => false,
+    let any_bulleted = retained_utts_in_f1.iter().any(|line| {
+        line.as_utterance()
+            .is_some_and(|u| u.main.content.bullet.is_some())
     });
     if placement == ordered::Placement::Timed && !any_bulleted {
         return Err(MergeError::NoTimelineInFile1);
@@ -954,7 +1031,7 @@ fn merge_with_placement(
     // deterministic, reproducible error across runs.
     let f1_speakers: std::collections::HashSet<SpeakerCode> =
         f1.unique_utterance_speakers().into_iter().collect();
-    for line in f2.lines.as_slice().iter() {
+    for line in f2.lines().as_slice().iter() {
         if let Line::Utterance(u) = line {
             let sp = &u.main.speaker;
             if !in_retain(sp) && f1_speakers.contains(sp) {
@@ -973,8 +1050,8 @@ fn merge_with_placement(
     // set up front so the insertion filters below can consult it.
     let f1_declared = declared_participants(f1);
     let mut dedupe_codes: std::collections::HashSet<SpeakerCode> = std::collections::HashSet::new();
-    for line in f2.lines.as_slice().iter() {
-        if let Line::Header { header, .. } = line
+    for line in f2.lines().as_slice().iter() {
+        if let Line::Header(header) = line
             && let Header::Participants { entries } = header.as_ref()
         {
             for donor_entry in entries.iter() {
@@ -1020,21 +1097,11 @@ fn merge_with_placement(
 
     // Collect File 2's participant entries for speakers NOT in
     // `retain`; these will extend File 1's @Participants header.
-    let inserted_participants: Vec<ParticipantEntry> = f2
-        .lines
-        .as_slice()
-        .iter()
-        .filter_map(|line| match line {
-            Line::Header { header, .. } => match header.as_ref() {
-                Header::Participants { entries } => Some(entries),
-                _ => None,
-            },
-            _ => None,
-        })
-        .flat_map(|entries| entries.iter().cloned())
+    let inserted_participants = participant_entries(f2)
         .filter(|entry| {
             !in_retain(&entry.speaker_code) && !dedupe_codes.contains(&entry.speaker_code)
         })
+        .cloned()
         .collect();
 
     ordered::merge(
@@ -1083,26 +1150,31 @@ impl<'a> DeclaredLanguages<'a> {
 fn declared_participants(
     chat_file: &ChatFile,
 ) -> std::collections::HashMap<SpeakerCode, ParticipantEntry> {
-    chat_file
-        .lines
-        .as_slice()
-        .iter()
-        .filter_map(|line| match line {
-            Line::Header { header, .. } => match header.as_ref() {
-                Header::Participants { entries } => Some(entries),
-                _ => None,
-            },
-            _ => None,
-        })
-        .flat_map(|entries| entries.iter().cloned())
+    participant_entries(chat_file)
+        .cloned()
         .map(|entry| (entry.speaker_code.clone(), entry))
         .collect()
+}
+
+fn participant_entries(file: &ChatFile) -> impl Iterator<Item = &ParticipantEntry> {
+    file.lines()
+        .iter()
+        .filter_map(|line| {
+            if let Line::Header(header) = line
+                && let Header::Participants { entries } = header.as_ref()
+            {
+                Some(entries.iter())
+            } else {
+                None
+            }
+        })
+        .flatten()
 }
 
 /// Number of main-tier utterances in `chat_file` whose speaker is `code`.
 fn utterance_count_for(chat_file: &ChatFile, code: &SpeakerCode) -> usize {
     chat_file
-        .lines
+        .lines()
         .as_slice()
         .iter()
         .filter(|line| matches!(line, Line::Utterance(u) if &u.main.speaker == code))

@@ -5,7 +5,7 @@
 //! explicit so helper APIs can stay deterministic and auditable.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Phonology_Tier>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Sign_Tier>
@@ -49,9 +49,9 @@ impl TryFrom<TierDomain> for PositionalDomain {
     /// doc for who owns it.
     fn try_from(domain: TierDomain) -> Result<Self, NotPositional> {
         match domain {
-            TierDomain::Mor => Ok(PositionalDomain::Mor),
-            TierDomain::Pho => Ok(PositionalDomain::Pho),
-            TierDomain::Sin => Ok(PositionalDomain::Sin),
+            TierDomain::Mor => Ok(Self::Mor),
+            TierDomain::Pho => Ok(Self::Pho),
+            TierDomain::Sin => Ok(Self::Sin),
             TierDomain::Wor => Err(NotPositional),
         }
     }
@@ -60,9 +60,9 @@ impl TryFrom<TierDomain> for PositionalDomain {
 impl From<PositionalDomain> for TierDomain {
     fn from(domain: PositionalDomain) -> Self {
         match domain {
-            PositionalDomain::Mor => TierDomain::Mor,
-            PositionalDomain::Pho => TierDomain::Pho,
-            PositionalDomain::Sin => TierDomain::Sin,
+            PositionalDomain::Mor => Self::Mor,
+            PositionalDomain::Pho => Self::Pho,
+            PositionalDomain::Sin => Self::Sin,
         }
     }
 }

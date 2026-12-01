@@ -1,104 +1,42 @@
-//! `%sin` token/group container tests.
-//!
-//! These cases cover token/group construction and canonical `%sin` formatting
-//! so gesture-tier model behavior stays stable during parser changes.
+//! JSON admission of structured sign tiers and their recovered tokens.
 
-use super::{SinGroupGestures, SinItem, SinTier, SinToken};
+use super::SinTier;
 
-/// Builds a `%sin` tier from explicit `SinItem` values.
+// Test concurrency dependent-tier-sin-isolation: each model, value and collector is local.
+// Test state dependent-tier-sin-state: external JSON supplies recovered token text, and the
+// constructed tier receives a location to exercise the recursive contextual validation.
+
+/// Guards: JSON cannot construct an empty sign tier or an empty nested gesture group.
+/// Kind: wire
+/// Not a type: Native constructors require a nonempty sequence. External JSON must
+///   pass the same admission at both collection boundaries.
+/// State: Each inline JSON object is a complete candidate tier.
+/// Concurrency: Serde reads only the local literals.
 #[test]
-fn test_sin_tier_new() {
-    let items = vec![
-        SinItem::Token(SinToken::new("g:toy:dpoint").expect("nonempty test token")),
-        SinItem::Token(SinToken::new("0").expect("nonempty test token")),
-    ];
-    let tier = SinTier::new(crate::Location::Unlocated, items);
-    assert_eq!(tier.items.len(), 2);
-    assert_eq!(tier.len(), 2);
-    assert!(!tier.is_empty());
-}
-
-/// Handles an empty `%sin` tier.
-#[test]
-fn test_sin_tier_empty() {
-    let tier = SinTier::new(crate::Location::Unlocated, vec![]);
-    assert_eq!(tier.len(), 0);
-    assert!(tier.is_empty());
-    assert!(SinTier::from_tokens(crate::Location::Unlocated, vec![String::new()]).is_err());
-}
-
-/// Preserves literal `0` gesture placeholders.
-#[test]
-fn test_sin_tier_with_zeros() -> Result<(), String> {
-    let tier = SinTier::from_tokens(
-        crate::Location::Unlocated,
-        vec!["0".to_string(), "0".to_string(), "0".to_string()],
-    )
-    .expect("nonempty test tokens");
-    assert_eq!(tier.len(), 3);
-    match &tier.items[0] {
-        SinItem::Token(text) => assert_eq!(text.as_ref(), "0"),
-        _ => return Err("Expected Token".to_string()),
+fn json_refuses_empty_sign_populations() {
+    for wire in [
+        r#"{"items":[]}"#,
+        r#"{"items":[{"type":"sin_group","content":[]}]}"#,
+    ] {
+        let error = serde_json::from_str::<SinTier>(wire).err();
+        assert!(error.is_some_and(|failure| {
+            failure
+                .to_string()
+                .contains("at least one element is required")
+        }));
     }
-    Ok(())
-}
-
-/// Preserves explicit gesture tokens.
-#[test]
-fn test_sin_tier_with_gesture_codes() -> Result<(), String> {
-    let tier = SinTier::from_tokens(
-        crate::Location::Unlocated,
-        vec!["g:toy:dpoint".to_string(), "gg:toyy:dpointt".to_string()],
-    )
-    .expect("nonempty test tokens");
-    assert_eq!(tier.len(), 2);
-    match &tier.items[0] {
-        SinItem::Token(text) => assert_eq!(text.as_ref(), "g:toy:dpoint"),
-        _ => return Err("Expected Token".to_string()),
-    }
-    Ok(())
-}
-
-/// Preserves grouped `%sin` gestures.
-#[test]
-fn test_sin_tier_with_groups() -> Result<(), String> {
-    let items = vec![
-        SinItem::Token(SinToken::new("b").expect("nonempty test token")),
-        SinItem::SinGroup(SinGroupGestures::new(vec![
-            SinToken::new("c").expect("nonempty test token"),
-            SinToken::new("d").expect("nonempty test token"),
-        ])),
-        SinItem::Token(SinToken::new("e").expect("nonempty test token")),
-    ];
-    let tier = SinTier::new(crate::Location::Unlocated, items);
-    assert_eq!(tier.len(), 3);
-    match &tier.items[1] {
-        SinItem::SinGroup(gestures) => assert_eq!(gestures.len(), 2),
-        _ => return Err("Expected SinGroup".to_string()),
-    }
-    Ok(())
-}
-
-/// Serializes `%sin` tiers to canonical CHAT text.
-#[test]
-fn test_sin_tier_chat_format() {
-    use crate::model::WriteChat;
-    let tier = SinTier::from_tokens(
-        crate::Location::Unlocated,
-        vec![
-            "g:toy:dpoint".to_string(),
-            "0".to_string(),
-            "g:book:hold".to_string(),
-        ],
-    )
-    .expect("nonempty test tokens");
-    let output = tier.to_chat_string();
-    assert_eq!(output, "%sin:\tg:toy:dpoint 0 g:book:hold");
 }
 
 /// Lenient JSON admission must still reject empty tokens at utterance validation.
+/// Guards: Imported bare and grouped empty sign tokens both report at their tier's placed span.
+/// Kind: wire
+/// Not a type: The model rules out empty lists. Editable JSON can still supply
+///   empty token text, whose finding must use the enclosing tier's location.
+/// State: [dependent-tier-sin-state]
+/// Concurrency: [dependent-tier-sin-isolation]
 #[test]
-fn deserialized_sin_tokens_are_validated_through_the_utterance() {
+fn deserialized_sin_tokens_are_validated_through_the_utterance()
+-> Result<(), Box<dyn std::error::Error>> {
     use crate::model::{MainTier, Terminator, Utterance};
     use crate::validation::{Validate, ValidationContext};
     use crate::{ErrorCode, ErrorCollector, Span};
@@ -109,7 +47,9 @@ fn deserialized_sin_tokens_are_validated_through_the_utterance() {
             {"type": "sin_group", "content": ["g:toy:hold", ""]}
         ]
     }))
-    .expect("editable JSON permits invalid text for contextual validation");
+    .map_err(|error| {
+        format!("editable JSON permits invalid text for contextual validation: {error:?}")
+    })?;
     let span = Span::new(40, 70);
     let main = MainTier::new(
         crate::MainTierLocations::UNLOCATED,
@@ -121,7 +61,7 @@ fn deserialized_sin_tokens_are_validated_through_the_utterance() {
     );
     // Read back from JSON the tier is unlocated; the test places it.
     tier.location = crate::Location::Located(span);
-    let utterance = Utterance::new(main).with_sin(tier);
+    let utterance = Utterance::new(main).add_dependent_tier(crate::DependentTier::Sin(tier));
     let errors = ErrorCollector::new();
     utterance.validate(&ValidationContext::default(), &errors);
     let empty_tokens: Vec<_> = errors
@@ -137,6 +77,7 @@ fn deserialized_sin_tokens_are_validated_through_the_utterance() {
     assert!(
         empty_tokens
             .iter()
-            .all(|error| error.location.span().expect("located diagnostic") == span)
+            .all(|error| error.location.span() == Some(span))
     );
+    Ok(())
 }

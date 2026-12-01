@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng , zho 
+@Participants:	CHI Child
+@ID:	eng, zho|corpus|CHI|3;00.||||Child|||
+@Comment:	Authored witness of padding in @Languages: before a comma and at the end.
+@Comment:	Constructs: language_comma_padding, header_trailing_space
+*CHI:	hello .
+@End

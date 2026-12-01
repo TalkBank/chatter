@@ -12,7 +12,7 @@
 %gra:	1|0|ROOT 2|1|PUNCT
 %com:	before café
 *CHI:	we'd've found café icecream .
-%mor:	pron:pers|we-Nom-Person=1~aux|have-Tense=Past~aux|have-Mood=Ind-Polarity=Pos verb|find-Past noun|café-Case=Acc noun|ice_cream-PronType=Int,Rel .
+%mor:	pron:pers|we-Nom-S1~aux|have-Tense=Past~aux|have-Mood=Ind verb|find-Past noun|café-Case=Acc noun|ice_cream-PronType=Int,Rel .
 %gra:	1|4|NSUBJ 2|4|AUX 3|2|AUX 4|0|ROOT 5|4|OBJ 6|4|OBJ 7|4|PUNCT
 %com:	middle naïve
 *CHI:	finish .

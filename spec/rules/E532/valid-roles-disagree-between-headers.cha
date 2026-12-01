@@ -1,0 +1,11 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother, FAT Father, INV Investigator, OBS Teacher
+@ID:	eng|sample|CHI|||||Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+@ID:	eng|sample|FAT|||||Father|||
+@ID:	eng|sample|INV|||||Investigator|||
+@ID:	eng|sample|OBS|||||Teacher|||
+*CHI:	good morning .
+@End

@@ -56,7 +56,11 @@ pub fn run_join_retrace(
                 remorphotag_suffix(&stats)
             ),
             Ok(Committed::Unchanged) => continue,
-            Err(error) => {
+            Err(TransformCommitError::Admission(error)) => {
+                eprintln!("ERROR: internal transform admission failed: {error}");
+                return Err(crate::exit_codes::ReportedFailure::Internal.into());
+            }
+            Err(TransformCommitError::Publication(error)) => {
                 refused_files += 1;
                 eprintln!("ERROR: cannot publish {display}: {error}");
                 continue;

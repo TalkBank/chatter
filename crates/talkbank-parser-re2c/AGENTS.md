@@ -11,7 +11,13 @@ Follow the shared model's
 explicit recovery or rejection, never fabricated successful content. Silent
 placeholders cause spurious diagnostic cascades and corrupt downstream data.
 
-**Mandatory first read for parity, recovery or diagnostic work:**
+**Non-goal:** re2c reporting the same errors as Tree-sitter (codes, messages,
+counts, places, recovery) is unimportant. Never work toward it or test for it.
+re2c must accept every valid file into a data model identical to Tree-sitter's
+(this is critical) and report some error on every invalid one; nothing more is
+asked of its diagnostics.
+
+**Mandatory first read for recovery or validity work:**
 [Backend compatibility mandate](../../book/src/architecture/parser-backends.md#backend-compatibility-mandate).
 That book section is the single policy authority for architecture-native
 implementation and user-visible backend differences. Do not revive earlier
@@ -23,7 +29,7 @@ it does not prescribe re2c's lexer/parser architecture.
 
 A CHAT transcript parser using **re2rust** (re2c's Rust backend) for lexing and **chumsky** parser combinators for parsing. Lives in the chatter workspace as `talkbank-parser-re2c`.
 
-**Status:** Implements `ChatParser` from `talkbank-model` through `Re2cParser`, selected by `chatter validate --parser re2c`. Diagnostic and recovery parity remain incomplete. Current measurements, their limits, and reproducible commands belong in `docs/parity-report.md`; do not infer correctness or current speed from historical corpus results.
+**Status:** Implements `ChatParser` from `talkbank-model` through `Re2cParser`, selected by `chatter validate --parser re2c`. Diagnostic and recovery parity are non-goals; the requirements are an identical data model for valid input and verdict agreement (valid accepted, invalid flagged). Current measurements, their limits, and reproducible commands belong in `docs/parity-report.md`; do not infer correctness or current speed from historical corpus results.
 
 ## Architecture
 
@@ -57,7 +63,10 @@ re2c DFA Lexer  -->  Chumsky Combinators  -->  talkbank-model
 ```
 src/parser/
   mod.rs              Module declarations, lex_to_tokens helper
-  main_tier.rs        Chumsky: contents, words, groups, tier_body, main_tier
+  main_tier/          Chumsky main tier, by grammar layer: annotation.rs,
+                      word.rs, atoms.rs, contents.rs (recursive items,
+                      groups, quotations), unreadable.rs (recovery),
+                      mod.rs (tier_body, main_tier)
   dependent_tiers.rs  Chumsky: %mor, %gra, %pho, %sin, %wor, text tiers
   classify.rs         Token classification: is_terminator, is_annotation, etc.
   word_body.rs        Char-level word body scanner (not chumsky)
@@ -72,7 +81,7 @@ src/parser/
 
 **Borrowed source, temporary tokens.** Parser signatures separate `'tokens` from `'source`. The lexer borrows the caller's input and distinguishes end-of-buffer from NUL without padding or unchecked reads. Local token and recovery vectors are dropped after parsing. `WordWithAnnotations::raw_text` is a slice of the source from its rich token. Never leak allocations to extend a lifetime.
 
-**Imperative file parser.** The file-level parser (`file.rs`) uses an imperative loop for line ownership and recovery. Exact lexer rules emit `DependentPrefixToken` with a `DependentBodyKind`; the dependent-tier parser exhaustively dispatches that admitted kind. Never reclassify labels with prefix-string tests: `%modsyl` and `%mod` select different body grammars.
+**Imperative file parser.** The file-level parser (`file.rs`) uses an imperative loop for line ownership and recovery. Exact lexer rules emit `DependentPrefixToken` with a `DependentBodyKind`; the dependent-tier parser exhaustively dispatches that admitted kind. Never reclassify labels with prefix-string tests: `%modsyl` and `%mod` select different body grammars. The lexer's one text rule covers every other label, so a text-backed label is classified exactly once, at prefix admission, by the model (`DependentTierLabelKind::of` through `TextTierLabel`), and `convert/tiers.rs` matches on the resulting `TextTierRoute`; add a tier by adding it to the model's table, never by comparing a label in conversion.
 
 **CA marker categories.** CA arrows and TCU markers remain separators, including
 at the end of an utterance; linker forms remain linkers. No conversion pass
@@ -109,8 +118,7 @@ honestly which it has:
   admit for placement. A payload slice locates the payload, not the item.
   Events retain this admission in `ParsedEvent`; freecodes, long features,
   nonvocals, the precode, the interposed-speaker prefix,
-  bullets (`MediaBulletToken::text()`) and the
-  whitespace token directly before the `@Media` comma are placed this way.
+  and bullets (`MediaBulletToken::text()`) are placed this way.
 - **Located as hulls:** groups and quotations from their `Enclosure`
   (opening through closing delimiter), a retrace from its content (the
   enclosure it took, or the one item it wraps) through its `marker`, a
@@ -151,7 +159,7 @@ diagnostic with nothing to point at is `DiagnosticLocation::Unlocated`, which
 the gate does not count.
 
 Validation rules fire on a construct's presence, never on its having a span
-(E752 and E767 once went silent under this backend for exactly that reason),
+(E752 and the since-retired E767 once went silent under this backend for exactly that reason),
 so an unlocated item still triggers every rule; only the diagnostic's
 position differs.
 
@@ -162,7 +170,7 @@ The lexer emits a **single `Token::Word`** for each complete word, carrying tagg
 ```rust
 Token::Word {
     raw_text: &str,            // full word text from source
-    prefix: Option<&str>,      // "&-", "&~", "&+", or "0"
+    prefix: Option<WordPrefix>, // &-, &~, &+ or 0: one lexer rule per prefix
     body: &str,                // word body (parser handles internals)
     form_marker: Option<&str>, // "f", "z:grm" (content only, no @)
     lang_suffix: Option<WordLanguagePayload>, // Codes("eng+zho") or Shortcut
@@ -191,7 +199,7 @@ Apply the book's compatibility mandate. When implementing a construct:
 
 1. Find the exact rule in grammar.js
 2. Implement its language semantics using idiomatic re2c conditions and parser rules
-3. Verify with the matching spec in `spec/constructs/` or `spec/errors/`
+3. Verify with the matching examples in `spec/notation/` or `spec/rules/`
 4. **Leverage re2c to produce richer tokens** than grammar.js's flat token model can express
 
 Key grammar.js design decisions:
@@ -262,16 +270,15 @@ Use a name filter for the boundary being changed:
 
 ```sh
 cargo test -p talkbank-parser-re2c --test integration word_equivalence_lengthening
-cargo test -p talkbank-parser-re2c --test integration error_parity::backends_report_every_tree_sitter_error -- --exact --nocapture
+cargo test -p talkbank-parser-re2c --test integration error_parity::backends_reject_each_invalid_authored_example -- --exact --nocapture
 ```
 
 `lexer_tests`, `golden_parse`, `parser_fixtures`, `model_study`, and the
 source-provenance modules cover focused behavior. `equivalence_tests` covers
-the repository reference fixtures. The one-way comparison includes every
-declared error-spec example, retaining actual severity and parse/validation
-stages. A tree-sitter error requires some re2c error for 1.0; warnings, silence
-and baseline exemptions do not satisfy it. Diagnostic/recovery identity is not
-required. See `docs/parity-report.md` for finite scope and fragment limits.
+the repository reference fixtures and authored valid examples with identical
+models. The invalid-example comparison requires both backends to reject each
+authored invalid case and retains actual severity and parse/validation stages.
+See `docs/parity-report.md` for finite scope and fragment limits.
 
 Diagnose failures and repair demonstrated defects within the authorized task.
 Ask only when CHAT semantics or a material architecture decision is unresolved.
@@ -280,11 +287,11 @@ A failure needs diagnosis and CHAT-rule adjudication, not a new baseline entry
 or an invented recovery rule. Model equality, source spans, emitted diagnostics
 and source-preserving serialization answer separate questions.
 
-External corpus helpers remain ignored investigations. They are not release or
-validity gates. Do not revive the obsolete standalone `--test` commands: their
-sources now live inside the integration binary. Use the current test names and
-explicit source inputs when an investigation is authorized, and retain dated
-results without presenting old corpus counts as current guarantees.
+Run the `corpus_model_survey` example with explicitly named source and
+report paths to investigate recovered-model agreement. Use the focused
+native integration tests for parser contracts and the canonical spec
+comparisons for parity evidence. Retain dated survey results with the
+measurement scope described in [the parity report](docs/parity-report.md).
 
 ## Error Token Design
 
@@ -331,6 +338,6 @@ Key integration points:
 
 ## Equivalence Status
 
-The reference comparison and one-way error comparison provide different evidence.
+The identical-model comparison and the same-verdict comparison provide different evidence.
 See `docs/parity-report.md` for measured scope and unresolved gaps; passing one
 does not establish the other or complete backend equivalence.

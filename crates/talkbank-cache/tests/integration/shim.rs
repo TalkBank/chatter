@@ -18,60 +18,111 @@ use talkbank_cache::{
 use talkbank_model::validation::AlignmentValidation;
 
 /// The hash of the file's current bytes.
-pub fn content(path: &Path) -> ContentHash {
-    ContentHash::of(&std::fs::read(path).expect("read the cached test file"))
+pub fn content(path: &Path) -> Result<ContentHash, Box<dyn std::error::Error>> {
+    Ok(ContentHash::of(&std::fs::read(path)?))
 }
 
 /// The cache's form of the file's path.
-pub fn cached(path: &Path) -> ResolvedPath {
-    ResolvedPath::of_file(path).expect("resolvable path")
+pub fn cached(path: &Path) -> Result<ResolvedPath, Box<dyn std::error::Error>> {
+    Ok(ResolvedPath::of_file(path).map_err(|error| format!("resolvable path: {error:?}"))?)
 }
 
 /// A lookup's verdict, `None` for a miss; a failed lookup fails the test.
-pub fn verdict<V>(lookup: Result<CacheLookup<V>, CacheError>) -> Option<V> {
-    match lookup.expect("cache lookup") {
+pub fn verdict<V>(lookup: Result<CacheLookup<V>, CacheError>) -> Result<Option<V>, CacheError> {
+    Ok(match lookup? {
         CacheLookup::Hit(outcome) => Some(outcome),
         CacheLookup::Miss => None,
+    })
+}
+
+/// One observed canonical file location and the hash of the bytes read there.
+/// A snapshot queries those captured bytes even if the external file later
+/// changes. Observe again when the contract needs the current file contents.
+pub struct FileSnapshot {
+    path: ResolvedPath,
+    content: ContentHash,
+}
+
+impl FileSnapshot {
+    pub fn read(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        let path = cached(path)?;
+        let content = content(path.as_path())?;
+        Ok(Self { path, content })
+    }
+
+    pub fn set_validation(
+        &self,
+        cache: &CachePool,
+        alignment: AlignmentValidation,
+        outcome: CacheOutcome,
+    ) -> Result<(), CacheError> {
+        cache.set(&self.path, &self.content, alignment, outcome)
+    }
+    pub fn get_validation(
+        &self,
+        cache: &CachePool,
+        alignment: AlignmentValidation,
+    ) -> Result<Option<CacheOutcome>, CacheError> {
+        verdict(cache.get(&self.path, &self.content, alignment))
+    }
+    pub fn set_roundtrip(
+        &self,
+        cache: &CachePool,
+        alignment: AlignmentValidation,
+        outcome: RoundtripOutcome,
+    ) -> Result<(), CacheError> {
+        cache.set_roundtrip(&self.path, &self.content, alignment, outcome)
+    }
+    pub fn get_roundtrip(
+        &self,
+        cache: &CachePool,
+        alignment: AlignmentValidation,
+    ) -> Result<Option<RoundtripOutcome>, CacheError> {
+        verdict(cache.get_roundtrip(&self.path, &self.content, alignment))
     }
 }
 
+/// Observe the file's current bytes for this one write.
 pub fn set_validation(
     cache: &CachePool,
     path: &Path,
     alignment: AlignmentValidation,
     outcome: CacheOutcome,
-) -> Result<(), CacheError> {
-    cache.set(&cached(path), &content(path), alignment, outcome)
+) -> Result<(), Box<dyn std::error::Error>> {
+    Ok(FileSnapshot::read(path)?.set_validation(cache, alignment, outcome)?)
 }
 
+/// Observe the file's current bytes for this one lookup.
 pub fn get_validation(
     cache: &CachePool,
     path: &Path,
     alignment: AlignmentValidation,
-) -> Option<CacheOutcome> {
-    verdict(cache.get(&cached(path), &content(path), alignment))
+) -> Result<Option<CacheOutcome>, Box<dyn std::error::Error>> {
+    Ok(FileSnapshot::read(path)?.get_validation(cache, alignment)?)
 }
 
+/// Observe the file's current bytes for this roundtrip write.
 pub fn set_roundtrip(
     cache: &CachePool,
     path: &Path,
     alignment: AlignmentValidation,
     outcome: RoundtripOutcome,
-) -> Result<(), CacheError> {
-    cache.set_roundtrip(&cached(path), &content(path), alignment, outcome)
+) -> Result<(), Box<dyn std::error::Error>> {
+    Ok(FileSnapshot::read(path)?.set_roundtrip(cache, alignment, outcome)?)
 }
 
+/// Observe the file's current bytes for this roundtrip lookup.
 pub fn get_roundtrip(
     cache: &CachePool,
     path: &Path,
     alignment: AlignmentValidation,
-) -> Option<RoundtripOutcome> {
-    verdict(cache.get_roundtrip(&cached(path), &content(path), alignment))
+) -> Result<Option<RoundtripOutcome>, Box<dyn std::error::Error>> {
+    Ok(FileSnapshot::read(path)?.get_roundtrip(cache, alignment)?)
 }
 
 /// Test data: valid for an even index, invalid for an odd one, so a row
 /// read back for the wrong file shows.
-pub fn alternating(index: usize) -> CacheOutcome {
+pub const fn alternating(index: usize) -> CacheOutcome {
     match index % 2 {
         0 => CacheOutcome::Valid,
         _ => CacheOutcome::Invalid,
@@ -102,7 +153,7 @@ pub struct RefusingCache {
 
 impl RefusingCache {
     /// A refusing cache for `identity`.
-    pub fn new(identity: talkbank_cache::CacheIdentity) -> Self {
+    pub const fn new(identity: talkbank_cache::CacheIdentity) -> Self {
         Self {
             identity,
             attempts: Mutex::new(Vec::new()),
@@ -110,8 +161,12 @@ impl RefusingCache {
     }
 
     /// Every write attempted so far, in order.
-    pub fn attempts(&self) -> Vec<Attempt> {
-        self.attempts.lock().expect("attempt log").clone()
+    pub fn attempts(&self) -> Result<Vec<Attempt>, Box<dyn std::error::Error>> {
+        Ok(self
+            .attempts
+            .lock()
+            .map_err(|error| format!("attempt log: {error:?}"))?
+            .clone())
     }
 }
 
@@ -149,7 +204,7 @@ impl ValidationCache for RefusingCache {
     ) -> Result<(), CacheError> {
         self.attempts
             .lock()
-            .expect("attempt log")
+            .map_err(|error| CacheError::Message(format!("attempt log: {error}")))?
             .push(Attempt::Validation(path.clone(), alignment, outcome));
         Err(refused("test storage refuses persistence"))
     }
@@ -163,7 +218,7 @@ impl ValidationCache for RefusingCache {
     ) -> Result<(), CacheError> {
         self.attempts
             .lock()
-            .expect("attempt log")
+            .map_err(|error| CacheError::Message(format!("attempt log: {error}")))?
             .push(Attempt::Roundtrip(path.clone(), alignment, outcome));
         Err(refused("test storage refuses persistence"))
     }

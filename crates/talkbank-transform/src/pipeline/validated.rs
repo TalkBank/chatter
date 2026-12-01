@@ -1,41 +1,45 @@
-//! Required-validation entry point. Recovery remains available through ParseProduct.
+//! Source-bound required validation and consuming writer admission: the
+//! library entry points over the shared admission (`admission.rs`) for
+//! sanitization, source-preserving writers and the content transforms.
 
+use super::admission::{
+    ValidatedParseError, admit_error_free, admit_source, parse_validated_with_parser,
+};
 use std::borrow::Cow;
+use talkbank_model::ErrorSink;
+use talkbank_model::RuleSelection;
 use talkbank_model::model::TranscriptName;
-use talkbank_model::validation::{ValidChatFile, ValidationFailure, ValidationPolicy};
-use talkbank_model::{ChatParser, ParseProduct};
-use talkbank_model::{CompletedDiagnostics, ErrorSink, InternalFailure};
+use talkbank_model::validation::ValidChatFile;
+use talkbank_model::{DocumentParser, ErrorFreeChatFile, ParseRefusal, SourceParseAttempt};
 
 /// One source parse, before its admission or release for editing.
 /// The source and product can only be paired by the parser entry point.
 #[derive(Debug)]
 pub struct ParsedSourceChat<'source> {
     source: &'source str,
-    product: ParseProduct,
+    parsed: SourceParseAttempt,
 }
 
 impl<'source> ParsedSourceChat<'source> {
     /// Inspect the producer's model without mutation or admission authority.
-    pub fn document(&self) -> Option<&talkbank_model::ChatFile> {
-        match &self.product {
-            ParseProduct::Built { file, .. } => Some(file),
-            ParseProduct::Unbuildable { .. } => None,
-        }
+    #[must_use]
+    pub const fn document(&self) -> Option<&talkbank_model::ReadOnlyChatFile> {
+        self.parsed.document()
     }
 
     /// Admit this exact parse, including tier alignment, without reparsing.
     /// Callers cannot select a weaker policy for unchanged-output authority.
+    ///
+    /// # Errors
+    /// The producer refused parsing or the model failed complete validation.
     pub fn admit(
         self,
         name: TranscriptName<'_>,
         errors: &impl ErrorSink,
     ) -> Result<AdmittedSourceChat<'source>, ValidatedParseError> {
-        let file = admit_product(
-            self.product,
-            ValidationPolicy::new(
-                talkbank_model::RuleSelection::new(),
-                talkbank_model::validation::AlignmentValidation::IncludeTierAlignment,
-            ),
+        let file = admit_source(
+            self.parsed,
+            talkbank_model::RuleSelection::new(),
             name,
             errors,
         )?;
@@ -45,33 +49,41 @@ impl<'source> ParsedSourceChat<'source> {
         })
     }
 
-    /// Sanitize this exact source parse only after its unedited serialization
-    /// retains ordered, disjoint source-line witnesses (ignoring whitespace).
-    /// This checks for source loss before intentional redaction, not CHAT validity
-    /// or semantic equivalence. Recovery diagnostics are forwarded unchanged.
-    /// Internal failures and unbuildable parses never produce sanitized output.
+    /// Sanitize this exact source parse only after it is admitted error-free,
+    /// validated under `name`, and its unedited serialization retains
+    /// ordered, disjoint source-line witnesses (ignoring whitespace).
+    ///
+    /// Sanitization writes a copy of the transcript, so it takes the
+    /// writers' input: a source with parse errors or validation errors is
+    /// refused (fix it first), as are internal failures, and the redacted
+    /// result is validated again before anything is written. The loss check is about source loss before
+    /// intentional redaction, not CHAT validity or semantic equivalence.
+    /// Every parse diagnostic is forwarded unchanged.
+    ///
+    /// # Errors
+    /// A parse, validation, loss check or redaction refused the source or output.
     pub fn sanitize(
         self,
+        name: TranscriptName<'_>,
         policy: &crate::redact::SanitizationPolicy,
         errors: &impl ErrorSink,
     ) -> Result<crate::redact::SanitizedDocument, crate::redact::SourceSanitizationError> {
-        errors.report_all(self.product.diagnostics().to_vec());
-        CompletedDiagnostics::admit(self.product.diagnostics().to_vec())?;
-        match self.product {
-            ParseProduct::Built { file, .. } => {
-                super::Rewrite::of(&file, self.source)?;
-                Ok(crate::redact::sanitize(file, policy)?)
+        use crate::redact::SourceSanitizationError;
+        let file = admit_error_free(self.parsed, errors).map_err(|refusal| match refusal {
+            ParseRefusal::Internal(refusal) => {
+                SourceSanitizationError::Internal(refusal.into_parts().1)
             }
-            ParseProduct::Unbuildable { .. } => {
-                Err(crate::redact::SourceSanitizationError::Unbuildable)
+            ParseRefusal::ParseErrors(_) => SourceSanitizationError::ParseErrors,
+            ParseRefusal::UnreportedRecovery(refused) => {
+                SourceSanitizationError::UnreportedRecovery(refused.into_recovery())
             }
-        }
-    }
-
-    /// Release the unchecked producer outcome, discarding source admission
-    /// authority. Recovery remains available to callers that inspect it.
-    pub fn into_product(self) -> ParseProduct {
-        self.product
+        })?;
+        let file = file
+            .align()
+            .validated(RuleSelection::new(), errors, name)
+            .map_err(|failure| SourceSanitizationError::Invalid(Box::new(failure)))?;
+        super::Rewrite::of(&file, self.source)?;
+        crate::redact::sanitize(file, policy, errors)
     }
 }
 
@@ -140,195 +152,224 @@ impl<'source> AdmittedSourceChat<'source> {
 /// Parse source once, retaining an opaque source/product pair for policy
 /// selection before admission. This does not certify validity or recovery.
 pub fn parse_source_with_parser<'source>(
-    parser: &impl ChatParser,
+    parser: &impl DocumentParser,
     source: &'source str,
 ) -> ParsedSourceChat<'source> {
     ParsedSourceChat {
         source,
-        product: ParseProduct::parse(parser, source),
+        parsed: SourceParseAttempt::parse(parser, source),
     }
 }
 
-/// A failed source-to-valid-model transition retains every model that was built.
-#[derive(Debug, thiserror::Error)]
-pub enum ValidatedParseError {
-    /// The tool failed; retain its partial product without a CHAT verdict.
-    #[error("{failure}")]
-    InternalFailure {
-        /// Any model and diagnostics available for inspecting the failed run.
-        product: Box<ParseProduct>,
-        /// Evidence that the run failed internally, independent of severity.
-        failure: InternalFailure,
-    },
-    /// Parsing failed or recovered malformed source; the product retains evidence.
-    #[error("source parsing did not produce an error-free document")]
-    Parse(Box<ParseProduct>),
-    /// Model admission failed. The retained evidence distinguishes an internal
-    /// failure from invalidity or incomplete parse provenance.
-    #[error(transparent)]
-    Validation(#[from] ValidationFailure),
-}
-
-/// Parse a complete source document and require the requested model checks to pass.
-/// Unlike optional-validation APIs, this function cannot return unchecked output.
-/// All parse diagnostics are forwarded before model validation starts.
-pub fn parse_validated_with_parser(
-    parser: &impl ChatParser,
+/// Parse content with a fresh native parser and require full validation
+/// under the default rules and `name`: the input edge of the content-level
+/// transforms (speaker relabeling, rediarization), which read only valid
+/// transcripts because they write one.
+///
+/// # Errors
+/// Parse errors, validation errors or an internal failure, with diagnostics.
+pub fn parse_valid(
     content: &str,
-    policy: ValidationPolicy,
     name: TranscriptName<'_>,
-    errors: &impl ErrorSink,
-) -> Result<ValidChatFile, ValidatedParseError> {
-    admit_product(ParseProduct::parse(parser, content), policy, name, errors)
+) -> Result<ValidChatFile, crate::PipelineError> {
+    let parser = talkbank_parser::TreeSitterParser::new()
+        .map_err(|e| crate::PipelineError::ParserCreation(format!("{e}")))?;
+    Ok(parse_validated_with_parser(
+        &parser,
+        content,
+        RuleSelection::new(),
+        name,
+        &talkbank_model::NullErrorSink,
+    )?)
 }
 
-/// One admission boundary for every complete parse attempt, before severity
-/// filtering or model validation can discard producer-failure evidence.
-fn admit_product(
-    product: ParseProduct,
-    policy: ValidationPolicy,
+/// Parse and validate, keeping the parse proof: the writers' entry point
+/// for a document that must also pass validation.
+///
+/// # Errors
+/// The producer refused parsing or the model failed validation.
+pub fn parse_error_free_validated(
+    parser: &impl DocumentParser,
+    content: &str,
+    rules: RuleSelection,
     name: TranscriptName<'_>,
     errors: &impl ErrorSink,
-) -> Result<ValidChatFile, ValidatedParseError> {
-    errors.report_all(product.diagnostics().to_vec());
-    if let Err(failure) = CompletedDiagnostics::admit(product.diagnostics().to_vec()) {
-        return Err(ValidatedParseError::InternalFailure {
-            product: Box::new(product),
-            failure,
-        });
-    }
-    if product.has_error_diagnostics() {
-        return Err(ValidatedParseError::Parse(Box::new(product)));
-    }
-    match product {
-        ParseProduct::Built { file, .. } => Ok(file.validate_with_policy(policy, errors, name)?),
-        unbuildable @ ParseProduct::Unbuildable { .. } => {
-            Err(ValidatedParseError::Parse(Box::new(unbuildable)))
-        }
-    }
+) -> Result<ErrorFreeChatFile<ValidChatFile>, ValidatedParseError> {
+    Ok(
+        admit_error_free(SourceParseAttempt::parse(parser, content), errors)?
+            .align()
+            .validated(rules, errors, name)?,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use talkbank_model::validation::AlignmentValidation;
+
+    use talkbank_model::ReadChatFile as _;
     use talkbank_model::{ErrorCollector, NullErrorSink, RuleSelection};
     use talkbank_parser::TreeSitterParser;
-    use talkbank_parser_tests::test_error::ParseProductTestExt;
 
     const SOURCE: &str =
         include_str!("../../../../corpus/reference/languages/eng-conversation.cha");
 
-    #[test]
-    fn internal_failure_retains_product_and_blocks_admission_even_at_warning_severity() {
-        let diagnostic = talkbank_model::ParseError::at_span(
-            talkbank_model::ErrorCode::InternalError,
-            talkbank_model::Severity::Warning,
-            talkbank_model::Span::new(0, 1),
-            "producer fault",
-        );
-        for product in [
-            ParseProduct::Built {
-                file: TreeSitterParser::new()
-                    .unwrap()
-                    .parse_chat_file(SOURCE)
-                    .expect_built(),
-                diagnostics: vec![diagnostic.clone()],
-            },
-            ParseProduct::Unbuildable {
-                diagnostics: vec![diagnostic.clone()],
-            },
-        ] {
-            let sanitizer_errors = ErrorCollector::new();
-            let source_parse = ParsedSourceChat {
-                source: SOURCE,
-                product: product.clone(),
-            };
-            assert!(matches!(
-                source_parse.sanitize(
-                    &crate::redact::SanitizationPolicy::strict(),
-                    &sanitizer_errors
-                ),
-                Err(crate::redact::SourceSanitizationError::Internal(_))
-            ));
-            assert_eq!(
-                sanitizer_errors.into_vec()[0].code,
-                talkbank_model::ErrorCode::InternalError
-            );
-            let was_built = product.is_built();
-            let sink = ErrorCollector::new();
-            let result = admit_product(
-                product,
-                ValidationPolicy::new(
-                    RuleSelection::new(),
-                    AlignmentValidation::IncludeTierAlignment,
-                ),
-                TranscriptName::Anonymous,
-                &sink,
-            );
-            let Err(ValidatedParseError::InternalFailure { product, failure }) = result else {
-                panic!("a producer failure must never become a validity verdict");
-            };
-            assert_eq!(product.is_built(), was_built);
-            assert_eq!(failure.diagnostics().len(), 1);
-            assert_eq!(
-                sink.into_vec()[0].code,
-                talkbank_model::ErrorCode::InternalError
-            );
+    // Test state pipeline-validated-state: an embedded canonical source and a malformed byte
+    // string exercise the parser. Faulted admissions emit controlled diagnostics into private sinks.
+
+    enum FaultingParser<'a> {
+        Builds(&'a TreeSitterParser),
+        Rejects,
+    }
+
+    impl DocumentParser for FaultingParser<'_> {
+        fn parse_document(
+            &self,
+            source: &str,
+            errors: &impl ErrorSink,
+        ) -> talkbank_model::ParseOutcome<talkbank_model::LenientChatFile> {
+            errors.report(tool_fault());
+            match self {
+                Self::Builds(parser) => parser.parse_document(source, errors),
+                Self::Rejects => talkbank_model::ParseOutcome::Rejected,
+            }
         }
     }
 
-    fn parse() -> ValidChatFile {
-        parse_validated_with_parser(
+    fn tool_fault() -> talkbank_model::ParseError {
+        talkbank_model::ParseError::at_span(
+            talkbank_model::ErrorCode::InternalError,
+            talkbank_model::Span::new(0, 1),
+            "producer fault",
+        )
+    }
+
+    /// Guards: Producer faults stop sanitization and preserve the producing validation evidence.
+    /// Kind: boundary
+    /// Not a type: The actual diagnostic code must identify an intrinsic
+    ///   fault whether the producer built the source model or returned no document.
+    /// State: An authored conversation and a parser double emitting one fault at a known range.
+    /// Concurrency: [immutable-input-owned-models]
+    #[test]
+    fn internal_failure_retains_product_and_blocks_admission() {
+        let parser = TreeSitterParser::new().unwrap();
+        for fault in [FaultingParser::Builds(&parser), FaultingParser::Rejects] {
+            let sanitizer_errors = ErrorCollector::new();
+            let Err(crate::redact::SourceSanitizationError::Internal(internal)) =
+                parse_source_with_parser(&fault, SOURCE).sanitize(
+                    TranscriptName::Anonymous,
+                    &crate::redact::SanitizationPolicy::strict(),
+                    &sanitizer_errors,
+                )
+            else {
+                panic!("intrinsic faults must keep their phase");
+            };
+            assert_eq!(internal.diagnostics(), &[tool_fault()]);
+            assert_eq!(sanitizer_errors.into_vec(), [tool_fault()]);
+
+            let sink = ErrorCollector::new();
+            let result = parse_validated_with_parser(
+                &fault,
+                SOURCE,
+                RuleSelection::new(),
+                TranscriptName::Anonymous,
+                &sink,
+            );
+            let Err(ValidatedParseError::Refused(ParseRefusal::Internal(refusal))) = result else {
+                panic!("a producer fault must never become a validity verdict");
+            };
+            let expected = match fault {
+                FaultingParser::Builds(_) => Some(SOURCE),
+                FaultingParser::Rejects => None,
+            };
+            assert_eq!(
+                refusal
+                    .document()
+                    .map(|file| file.unvalidated_text().into_unvalidated_string())
+                    .as_deref(),
+                expected
+            );
+            assert_eq!(refusal.failure().diagnostics(), &[tool_fault()]);
+            assert_eq!(sink.into_vec(), [tool_fault()]);
+        }
+    }
+
+    fn parse() -> ErrorFreeChatFile<ValidChatFile> {
+        parse_error_free_validated(
             &TreeSitterParser::new().unwrap(),
             SOURCE,
-            ValidationPolicy::new(
-                RuleSelection::new(),
-                AlignmentValidation::IncludeTierAlignment,
-            ),
+            RuleSelection::new(),
             TranscriptName::Anonymous,
             &NullErrorSink,
         )
         .unwrap()
     }
 
+    /// Guards: the combined admission retains computed alignments and refuses an emptied document after consuming validity.
+    /// Kind: boundary
+    /// Not a type: method availability prevents editing a checked owner, while readmission must judge the concrete edited line sequence.
+    /// State: [pipeline-validated-state]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn editing_consumes_proof_and_invalid_output_cannot_regain_it() {
-        let mut editable = parse().into_unchecked();
-        editable.lines = Vec::new().into();
+        let checked = parse();
+        let policy = checked.validation().rules();
+        let raw = checked.validation().clone().into_unchecked();
+
         assert!(
-            editable
-                .validate_into(&NullErrorSink, TranscriptName::Anonymous)
+            raw.utterances()
+                .all(|utterance| utterance.parse_health().is_unknown()
+                    && utterance.alignments().is_none())
+        );
+        let parsed = TreeSitterParser::new().unwrap().parse_chat_file(SOURCE);
+        let raw = ErrorFreeChatFile::admit(parsed).unwrap().into_document();
+
+        assert!(
+            raw.utterances()
+                .all(|utterance| utterance.parse_health().is_unknown())
+        );
+        let edited = checked
+            .into_editable()
+            .admit()
+            .expect("completed recovery-free edit");
+
+        assert!(
+            edited
+                .utterances()
+                .all(|utterance| utterance.parse_health().is_unknown()
+                    && utterance.alignments().is_none())
+        );
+        let checked = edited
+            .validated(policy, &NullErrorSink, TranscriptName::Anonymous)
+            .expect("typed construction regains validity under the same policy");
+        assert_eq!(checked.validation().rules(), policy);
+        assert!(checked.utterances().all(|utterance| matches!(
+            utterance.parse_health(),
+            talkbank_model::model::ParseHealthState::Constructed
+        )));
+        let mut editable = checked.into_editable();
+        *editable.lines_mut() = Vec::new().into();
+        let completed = editable
+            .admit()
+            .expect("empty structure has no recovery marker");
+        assert!(
+            completed
+                .validated(policy, &NullErrorSink, TranscriptName::Anonymous)
                 .is_err()
         );
     }
 
-    #[test]
-    fn skipped_validation_on_unknown_parse_health_does_not_prove_validity() {
-        let mut editable = parse().into_unchecked();
-        editable
-            .lines
-            .as_mut_slice()
-            .iter_mut()
-            .find_map(|line| match line {
-                talkbank_model::Line::Utterance(u) => Some(u),
-                talkbank_model::Line::Header { .. } => None,
-            })
-            .unwrap()
-            .forget_parse_provenance();
-        let failure = editable
-            .validate_into(&NullErrorSink, TranscriptName::Anonymous)
-            .unwrap_err();
-        assert!(failure.has_incomplete_parse());
-    }
-
+    /// Guards: malformed source fails required validation and reports errors to its collector.
+    /// Kind: boundary
+    /// Not a type: external source bytes must be parsed and classified before any private validation proof can exist.
+    /// State: [pipeline-validated-state]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn rejected_source_is_retained_even_when_caller_discards_diagnostics() {
         let errors = ErrorCollector::new();
         let result = parse_validated_with_parser(
             &TreeSitterParser::new().unwrap(),
             "not a CHAT document",
-            ValidationPolicy::new(RuleSelection::new(), AlignmentValidation::Structure),
+            RuleSelection::new(),
             TranscriptName::Anonymous,
             &errors,
         );

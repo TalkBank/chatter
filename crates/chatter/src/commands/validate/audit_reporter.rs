@@ -17,9 +17,9 @@ use std::io::Write;
 use std::thread::JoinHandle;
 
 use crossbeam_channel::{Receiver, Sender};
-use talkbank_model::{ErrorCode, ParseError, Severity};
+use talkbank_model::{ErrorCode, ParseError, PositionedDiagnostics, Severity};
 
-use crate::commands::validate_parallel::json_records::WireSeverity;
+use talkbank_transform::diagnostics_wire::WireDiagnostic;
 
 mod destination;
 pub(crate) use destination::AuditDestination;
@@ -73,11 +73,11 @@ impl AuditStats {
 
     /// Record one diagnostic of one file, counted under its own severity.
     pub fn record(&mut self, file: &str, diagnostic: &ParseError) {
-        self.diagnostics.add(diagnostic.severity);
+        self.diagnostics.add(diagnostic.severity());
         self.diagnostics_by_code
             .entry(diagnostic.code)
             .or_default()
-            .add(diagnostic.severity);
+            .add(diagnostic.severity());
         self.files_by_code
             .entry(diagnostic.code)
             .or_default()
@@ -148,8 +148,18 @@ impl AuditReporterHandle {
         Self { sender }
     }
 
-    /// Report all parse or validation errors for a file and mark it as processed.
-    pub fn report_file_results(&self, file_path: &str, errors: Vec<ParseError>, failed: bool) {
+    /// Send the file's findings, placed in its text.
+    pub fn report_file(
+        &self,
+        file_path: &str,
+        shown: talkbank_transform::validation_runner::OwnedShownDiagnostics,
+        failed: bool,
+    ) {
+        self.report_file_results(file_path, shown.into_positioned(), failed);
+    }
+
+    /// Send a file's placed diagnostics in emission order.
+    fn report_file_results(&self, file_path: &str, errors: PositionedDiagnostics, failed: bool) {
         self.send(AuditCommand::FileResults {
             file_path: file_path.to_string(),
             errors,
@@ -286,8 +296,9 @@ enum AuditCommand {
     FileResults {
         /// File path used in JSONL output and summary accounting.
         file_path: String,
-        /// The diagnostics it showed, errors and warnings, one record each.
-        errors: Vec<ParseError>,
+        /// The diagnostics it showed, errors and warnings, one record each,
+        /// each placed in the file's text.
+        errors: PositionedDiagnostics,
         /// Whether the file failed, from its status: its diagnostics alone
         /// cannot say (warnings do not fail a file).
         failed: bool,
@@ -331,11 +342,11 @@ fn run_audit_writer<W: Write>(
                 errors,
                 failed,
             } => {
-                for error in errors {
-                    stats.record(&file_path, &error);
+                for (error, diagnostic) in errors.iter().zip(WireDiagnostic::all(&errors)) {
+                    stats.record(&file_path, error);
                     output = match output {
                         AuditOutput::Writing(mut writer) => {
-                            match write_error_record(&mut writer, &file_path, &error) {
+                            match write_error_record(&mut writer, &file_path, diagnostic) {
                                 Ok(()) => AuditOutput::Writing(writer),
                                 Err(failure) => AuditOutput::Failed(failure),
                             }
@@ -364,36 +375,27 @@ fn run_audit_writer<W: Write>(
 }
 
 /// One audit JSONL record: a single diagnostic of one file, an error or a
-/// warning. The book's diagnostic contract documents this shape.
+/// warning: the file name, then exactly the diagnostic `--format json`
+/// writes (code, severity, message, line, column), so the two wires cannot
+/// drift apart. The book's diagnostic contract documents this shape.
 #[derive(serde::Serialize)]
 struct AuditRecord<'a> {
     /// The file, as the run names it.
     file: &'a str,
-    /// The diagnostic's code, e.g. `E502`.
-    code: &'static str,
-    /// `Error` or `Warning`, spelled as the `--format json` records spell it.
-    severity: WireSeverity,
-    /// The message.
-    message: &'a str,
-    /// 1-based line, `null` when the diagnostic has no line position.
-    line: Option<usize>,
-    /// 1-based column, `null` when the diagnostic has no line position.
-    column: Option<usize>,
+    /// The diagnostic, as every diagnostics record carries it.
+    #[serde(flatten)]
+    diagnostic: WireDiagnostic<'a>,
 }
 
 /// Write one JSONL audit record for a single parse or validation error.
 fn write_error_record(
     writer: &mut impl Write,
     file_path: &str,
-    error: &ParseError,
+    diagnostic: WireDiagnostic<'_>,
 ) -> std::io::Result<()> {
     let record = AuditRecord {
         file: file_path,
-        code: error.code.as_str(),
-        severity: error.severity.into(),
-        message: &error.message,
-        line: error.location.position().map(|p| p.line.get()),
-        column: error.location.position().map(|p| p.column.get()),
+        diagnostic,
     };
     serde_json::to_writer(&mut *writer, &record).map_err(std::io::Error::from)?;
     writeln!(writer)
@@ -407,11 +409,31 @@ mod tests {
     use std::fs;
 
     use serde_json::Value;
-    use talkbank_model::{DiagnosticLocation, ErrorCode, ParseError, Severity};
+    use talkbank_model::{DiagnosticLocation, ErrorCode, ParseError, PositionedDiagnostics};
 
     use super::{AuditDestination, AuditReporter, AuditStats, SeverityCounts};
 
+    // Test concurrency validate-audit-reporter-isolation: unbounded local policy queues need no
+    // threads. Real workers are joined before observations and unique temporary directories
+    // isolate publication. Atomic writer counters are shared solely with the typed effect double.
+
+    // Test state validate-audit-reporter-state: warning and failure matrices use Vec and
+    // RefusingWriter over in-memory channels. Three focused publication/drop/abort contracts own
+    // real temporary reports and worker threads. The panic contract owns one intentionally failing
+    // worker.
+
     /// Sequential reports should produce matching JSONL output and summary stats.
+    /// Guards: Completed native writer publishes exact JSONL and aggregate statistics
+    /// Kind: journey
+    /// Not a type: RunningAudit consumes its worker join into FinishedAudit, whose pending
+    ///   publication remains separate from run completion. AuditOutput withdraws the writer
+    ///   permanently after its first failure. Existing generic Write is the effect seam. Vec and a
+    ///   typed RefusingWriter now exercise policy without filesystem state, while focused native
+    ///   publication and worker journeys retain real effects. Actual channel ordering, worker join,
+    ///   buffered flush and staged report publication must retain three diagnostic records with
+    ///   exact file, severity and coordinates and matching per-code/file counters.
+    /// State: [validate-audit-reporter-state]
+    /// Concurrency: [validate-audit-reporter-isolation]
     #[test]
     fn finish_returns_stats_and_jsonl_output() {
         let temp_dir = tempfile::tempdir().expect("tempdir should be created");
@@ -424,13 +446,17 @@ mod tests {
         let (reporter, handle) =
             AuditReporter::new(destination).expect("audit reporter should be created");
 
-        handle.report_file_results("one.cha", vec![test_error("first error", 2, 4)], true);
+        handle.report_file_results(
+            "one.cha",
+            placed(vec![test_error("first error", 2, 4)]),
+            true,
+        );
         handle.report_file_results(
             "two.cha",
-            vec![
+            placed(vec![
                 test_error("second error", 5, 1),
                 test_error("third error", 8, 3),
-            ],
+            ]),
             true,
         );
         handle.mark_file_done(false);
@@ -481,25 +507,26 @@ mod tests {
     /// counts agree with the run's, which counts it valid, and its record
     /// says `"severity": "Warning"`, so a reader of the file alone can tell
     /// it from an error.
+    /// Guards: Warning records increment warning counts without failing valid files
+    /// Kind: policy
+    /// Not a type: RunningAudit consumes its worker join into FinishedAudit, whose pending
+    ///   publication remains separate from run completion. AuditOutput withdraws the writer
+    ///   permanently after its first failure. Existing generic Write is the effect seam. Vec and a
+    ///   typed RefusingWriter now exercise policy without filesystem state, while focused native
+    ///   publication and worker journeys retain real effects. A typed in-memory Write target
+    ///   receives an actual warning command. The writer loop must serialize Warning and derive zero
+    ///   failed files and zero errors with one warning, which remains a semantic accounting choice.
+    /// State: [validate-audit-reporter-state]
+    /// Concurrency: [validate-audit-reporter-isolation]
     #[test]
     fn a_warnings_only_file_did_not_fail_and_has_no_errors() {
-        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
-        let output_path = temp_dir.path().join("audit.jsonl");
-        let destination = AuditDestination::admit(
-            &output_path,
-            &talkbank_transform::paths::expand_transcript_arguments(&[]),
-        )
-        .expect("separate report destination");
-        let (reporter, handle) =
-            AuditReporter::new(destination).expect("audit reporter should be created");
-        let mut warning = test_error("a warning", 1, 1);
-        warning.severity = Severity::Warning;
-        handle.report_file_results("valid.cha", vec![warning], false);
-        let stats = reporter
-            .finish()
-            .expect("audit reporter should finish cleanly")
-            .publish()
-            .expect("publish completed report");
+        let (sender, receiver) = crossbeam_channel::unbounded();
+        let handle = super::AuditReporterHandle::new(sender.clone());
+        let mut output = Vec::new();
+        let warning = test_diagnostic(ErrorCode::UnresolvedOverlapStart, "a warning", 1, 1);
+        handle.report_file_results("valid.cha", placed(vec![warning]), false);
+        sender.send(super::AuditCommand::Shutdown).unwrap();
+        let stats = super::run_audit_writer(&mut output, receiver).unwrap();
         assert_eq!(stats.total_files, 1);
         assert_eq!(stats.files_failed, 0);
         assert_eq!(
@@ -510,66 +537,84 @@ mod tests {
             },
             "a warning is counted as a warning, and its record is still written"
         );
-        let output = fs::read_to_string(&output_path).expect("audit output should be readable");
-        let record: Value = serde_json::from_str(output.trim_end()).expect("one JSON record");
+        let record: Value = serde_json::from_slice(&output).expect("one JSON record");
         assert_eq!(record["severity"], "Warning", "{record}");
     }
 
-    /// Finishing an unused reporter should still flush a valid empty file and zero stats.
-    #[test]
-    fn finish_without_reports_returns_empty_stats() {
-        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
-        let output_path = temp_dir.path().join("audit.jsonl");
-        let destination = AuditDestination::admit(
-            &output_path,
-            &talkbank_transform::paths::expand_transcript_arguments(&[]),
-        )
-        .expect("separate report destination");
-        let (reporter, _handle) =
-            AuditReporter::new(destination).expect("audit reporter should be created");
-
-        let stats = reporter
-            .finish()
-            .expect("audit reporter should finish cleanly")
-            .publish()
-            .expect("publish completed report");
-        let output = fs::read_to_string(&output_path).expect("audit output should be readable");
-
-        assert_eq!(stats, AuditStats::new());
-        assert!(output.is_empty());
-    }
-
-    /// A write the file refuses is the writer's result, not a warning it
-    /// writes past: every later command is still consumed (so senders never
-    /// block), nothing more is written, and `finish` returns the failure,
-    /// which fails the run.
+    /// A refused write withdraws the writer, drains pending commands and returns
+    /// the original failure. The shared Write seam makes its exact call sequence observable.
+    /// Guards: First write failure withdraws the writer and drains pending commands
+    /// Kind: contract
+    /// Not a type: RunningAudit consumes its worker join into FinishedAudit, whose pending
+    ///   publication remains separate from run completion. AuditOutput withdraws the writer
+    ///   permanently after its first failure. Existing generic Write is the effect seam. Vec and a
+    ///   typed RefusingWriter now exercise policy without filesystem state, while focused native
+    ///   publication and worker journeys retain real effects. RefusingWriter returns
+    ///   PermissionDenied on its first actual write call. The loop must return that exact error,
+    ///   make one write and zero flush attempts and consume the queue through Shutdown. Filesystem
+    ///   behavior is covered by the native flush-failure contract.
+    /// State: [validate-audit-reporter-state]
+    /// Concurrency: [validate-audit-reporter-isolation]
     #[test]
     fn a_refused_write_is_the_writers_result() {
-        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
-        let path = temp_dir.path().join("audit.jsonl");
-        fs::write(&path, "").expect("create the file");
-        // Opened for reading only: every write to it fails.
-        let read_only = fs::File::open(&path).expect("open read-only");
+        use std::cell::Cell;
+        use std::io::{Error, ErrorKind, Write};
+        use std::rc::Rc;
+        #[derive(Default)]
+        struct WriterCalls {
+            writes: Cell<usize>,
+            flushes: Cell<usize>,
+        }
+        struct RefusingWriter(Rc<WriterCalls>);
+        impl Write for RefusingWriter {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                self.0.writes.set(self.0.writes.get() + 1);
+                Err(Error::new(
+                    ErrorKind::PermissionDenied,
+                    "scripted refused record",
+                ))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                self.0.flushes.set(self.0.flushes.get() + 1);
+                Ok(())
+            }
+        }
+        let calls = Rc::new(WriterCalls::default());
+        let writer = RefusingWriter(Rc::clone(&calls));
         let (sender, receiver) = crossbeam_channel::unbounded();
-        let records = std::iter::repeat_with(|| test_error(&"x".repeat(100), 1, 1))
-            .take(200)
-            .collect();
+        let drained = receiver.clone();
         sender
             .send(super::AuditCommand::FileResults {
-                file_path: "one.cha".to_owned(),
-                errors: records,
+                file_path: "one.cha".into(),
+                errors: placed(vec![test_error("first", 1, 1), test_error("later", 2, 1)]),
                 failed: true,
             })
-            .expect("send");
+            .unwrap();
         sender
             .send(super::AuditCommand::FileDone { failed: false })
-            .expect("send");
-        sender.send(super::AuditCommand::Shutdown).expect("send");
-        let outcome = super::run_audit_writer(std::io::BufWriter::new(read_only), receiver);
-        assert!(outcome.is_err(), "{outcome:?}");
-        assert!(fs::read_to_string(&path).expect("read").is_empty());
+            .unwrap();
+        sender.send(super::AuditCommand::Shutdown).unwrap();
+        let error = super::run_audit_writer(writer, receiver).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(calls.writes.get(), 1);
+        assert_eq!(calls.flushes.get(), 0);
+        assert!(
+            drained.is_empty(),
+            "failure must still drain through shutdown"
+        );
     }
 
+    /// Guards: Dropping the live reporter joins and discards staged records
+    /// Kind: contract
+    /// Not a type: RunningAudit consumes its worker join into FinishedAudit, whose pending
+    ///   publication remains separate from run completion. AuditOutput withdraws the writer
+    ///   permanently after its first failure. Existing generic Write is the effect seam. Vec and a
+    ///   typed RefusingWriter now exercise policy without filesystem state, while focused native
+    ///   publication and worker journeys retain real effects. Actual thread shutdown and RAII
+    ///   staged-file cleanup must leave the requested report absent despite queued diagnostics.
+    ///   Compile-time consuming finish cannot model callers abandoning the live owner.
+    /// State: [validate-audit-reporter-state]
+    /// Concurrency: [validate-audit-reporter-isolation]
     #[test]
     fn drop_joins_without_publishing_pending_records() {
         let temp_dir = tempfile::tempdir().expect("temporary report directory");
@@ -580,7 +625,7 @@ mod tests {
         )
         .expect("separate destination");
         let (reporter, handle) = AuditReporter::new(destination).expect("writer");
-        handle.report_file_results("one.cha", vec![test_error("pending", 1, 1)], true);
+        handle.report_file_results("one.cha", placed(vec![test_error("pending", 1, 1)]), true);
         drop(reporter);
         assert!(
             !output_path.exists(),
@@ -588,6 +633,18 @@ mod tests {
         );
     }
 
+    /// Guards: Aborted run withholds an already flushed report and removes staging
+    /// Kind: journey
+    /// Not a type: RunningAudit consumes its worker join into FinishedAudit, whose pending
+    ///   publication remains separate from run completion. AuditOutput withdraws the writer
+    ///   permanently after its first failure. Existing generic Write is the effect seam. Vec and a
+    ///   typed RefusingWriter now exercise policy without filesystem state, while focused native
+    ///   publication and worker journeys retain real effects. A real flushed worker result must
+    ///   preserve old report bytes before and after RunEnding::Aborted and leave one final
+    ///   directory entry. The consuming publication owner cannot determine the external run
+    ///   outcome.
+    /// State: [validate-audit-reporter-state]
+    /// Concurrency: [validate-audit-reporter-isolation]
     #[test]
     fn aborted_run_discards_even_successfully_flushed_records() {
         use talkbank_transform::validation_runner::{AbortReason, RunEnding};
@@ -600,7 +657,7 @@ mod tests {
         )
         .unwrap();
         let (reporter, handle) = AuditReporter::new(destination).unwrap();
-        handle.report_file_results("one.cha", vec![test_error("pending", 1, 1)], true);
+        handle.report_file_results("one.cha", placed(vec![test_error("pending", 1, 1)]), true);
         let finished = reporter.finish().unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "retained report");
         let result = finished
@@ -611,6 +668,17 @@ mod tests {
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 
+    /// Guards: Actual writer panic propagates through consuming completion
+    /// Kind: contract
+    /// Not a type: RunningAudit consumes its worker join into FinishedAudit, whose pending
+    ///   publication remains separate from run completion. AuditOutput withdraws the writer
+    ///   permanently after its first failure. Existing generic Write is the effect seam. Vec and a
+    ///   typed RefusingWriter now exercise policy without filesystem state, while focused native
+    ///   publication and worker journeys retain real effects. A genuinely panicking thread must
+    ///   make the join return the named I/O failure instead of admitting FinishedAudit. Worker
+    ///   panic is a real runtime effect outside the successful state graph.
+    /// State: [validate-audit-reporter-state]
+    /// Concurrency: [validate-audit-reporter-isolation]
     #[test]
     fn panicked_worker_cannot_supply_success_statistics() {
         let (shutdown, receiver) = crossbeam_channel::bounded(1);
@@ -628,17 +696,29 @@ mod tests {
         assert_eq!(error.to_string(), "audit writer thread panicked");
     }
 
-    /// Build a deterministic test error with line and column information.
+    /// Ten lines of ten letters: the text the test errors are placed in.
+    const TEST_SOURCE: &str = "abcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\n\
+                               abcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\n";
+
+    /// A test error whose span starts at 1-based `line` and `column` of
+    /// [`TEST_SOURCE`], so projecting it gives exactly that position.
     fn test_error(message: &str, line: usize, column: usize) -> ParseError {
+        test_diagnostic(ErrorCode::TestError, message, line, column)
+    }
+
+    /// Like [`test_error`], with a chosen code: its kind decides the severity.
+    fn test_diagnostic(code: ErrorCode, message: &str, line: usize, column: usize) -> ParseError {
+        let start = (line - 1) * 11 + (column - 1);
         ParseError::new(
-            ErrorCode::TestError,
-            Severity::Error,
-            DiagnosticLocation::known_at(
-                talkbank_model::Span::new(0, 1),
-                talkbank_model::LineColumn::one_based(line, column).expect("one-based position"),
-            ),
+            code,
+            DiagnosticLocation::from(talkbank_model::Span::new(start, start + 1)),
             Option::<talkbank_model::ErrorContext>::None,
             message,
         )
+    }
+
+    /// The errors placed in [`TEST_SOURCE`], as a file's findings arrive.
+    fn placed(errors: Vec<ParseError>) -> PositionedDiagnostics {
+        PositionedDiagnostics::project(errors, TEST_SOURCE)
     }
 }

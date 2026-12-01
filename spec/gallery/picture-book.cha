@@ -1,0 +1,24 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|2;06.|female|||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+@Media:	picture-book, audio
+@Comment:	A mother and her daughter look at a picture book. The transcript shows media
+	timing, an overlap, a repetition, a filler, a pause, an event and the %mor
+	and %gra tiers that skip each of them.
+*MOT:	what is that ? 0_1500
+%mor:	pron|what-Int aux|be-Fin-Ind-Pres-S3 pron|that-Dem ?
+%gra:	1|0|ROOT 2|1|COP 3|1|NSUBJ 4|1|PUNCT
+*CHI:	a [/] a doggy . 1700_3200
+%mor:	det|a-Ind-Art noun|doggy .
+%gra:	1|2|DET 2|0|ROOT 3|2|PUNCT
+*MOT:	yes (.) and what does the doggy ⌈ say ⌉ ? 3400_5600
+%mor:	intj|yes cconj|and pron|what-Int aux|do-Fin-Ind-Pres-S3 det|the-Def-Art noun|doggy verb|say-Inf ?
+%gra:	1|7|DISCOURSE 2|7|CC 3|7|OBJ 4|7|AUX 5|6|DET 6|7|NSUBJ 7|0|ROOT 8|7|PUNCT
+*CHI:	⌊ &-um ⌋ woof &=laughs . 5200_6900
+%mor:	intj|woof .
+%gra:	1|0|ROOT 2|1|PUNCT
+%com:	the child points at the dog
+@End

@@ -7,9 +7,9 @@
 
 Code-switch annotations are implemented, not a pending new syntax proposal.
 Use [Word Syntax](../../book/src/chat-format/word-syntax.md#language-markers),
-[explicit spans](../../spec/constructs/main_tier/codeswitch_span_explicit.md),
-[bare spans](../../spec/constructs/main_tier/codeswitch_span_shortcut.md) and
-[word overrides](../../spec/constructs/main_tier/codeswitch_span_word_override.md)
+[explicit spans](../../spec/notation/code-switching/span-with-language.cha),
+[bare spans](../../spec/notation/code-switching/span-shortcut.cha) and
+[word overrides](../../spec/notation/code-switching/word-inside-span.cha)
 for the maintained contract. The grammar's `code_switch_annotation` rule owns
 the bracket syntax.
 

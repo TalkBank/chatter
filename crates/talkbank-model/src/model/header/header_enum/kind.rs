@@ -23,7 +23,7 @@
 //! builder is not expressible: both come from the same kind value.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
 
 use super::empty::{EmptyHeader, HeaderText, WrittenSeparator};
 use super::header::Header;
@@ -44,6 +44,7 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// One variant per header family and no catch-all, so a new header must say
 /// here which family it joins. Returned by [`Header::kind`]; an empty header
 /// has the kind of the header it would have been.
+#[talkbank_derive::chat_model(construct("Headers", "header"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HeaderKind {
     /// A header with a fixed shape: a marker or a declaration.
@@ -61,7 +62,8 @@ impl HeaderKind {
     /// The canonical label without the leading `@` (`"Unknown"` for a
     /// header the parser could not recognize, which names it in
     /// diagnostics and metadata views but is never written as a prefix).
-    pub fn label(self) -> &'static str {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Fixed(kind) => kind.label(),
             Self::Plain(kind) => kind.label(),
@@ -96,7 +98,8 @@ pub enum FixedKind {
 
 impl FixedKind {
     /// The canonical label without the leading `@`.
-    pub fn label(self) -> &'static str {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Utf8 => "UTF8",
             Self::Begin => "Begin",
@@ -145,7 +148,8 @@ pub enum PlainKind {
 
 impl PlainKind {
     /// The canonical label without the leading `@`.
-    pub fn label(self) -> &'static str {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Text(kind) => kind.label(),
             Self::Gem(kind) => kind.label(),
@@ -155,7 +159,8 @@ impl PlainKind {
 
     /// This header written with nothing after its separator: the one empty
     /// state, which only a written separator can make.
-    pub fn empty(self, separator: WrittenSeparator) -> Header {
+    #[must_use]
+    pub const fn empty(self, separator: WrittenSeparator) -> Header {
         Header::EmptyContent(EmptyHeader::Plain {
             kind: self,
             separator,
@@ -224,7 +229,8 @@ pub enum TextKind {
 
 impl TextKind {
     /// The canonical label without the leading `@`.
-    pub fn label(self) -> &'static str {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Date => "Date",
             Self::Pid => "PID",
@@ -251,6 +257,7 @@ impl TextKind {
 
     /// The header this kind makes from its content: the one constructor both
     /// parsers call, so neither builds a payload of its own.
+    #[must_use]
     pub fn header(self, text: HeaderText<'_>) -> Header {
         match self {
             Self::Date => Header::Date {
@@ -349,7 +356,8 @@ pub enum GemKind {
 
 impl GemKind {
     /// The canonical label without the leading `@`.
-    pub fn label(self) -> &'static str {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Begin => "Bg",
             Self::End => "Eg",
@@ -358,17 +366,19 @@ impl GemKind {
     }
 
     /// The bare marker, written with no colon.
-    pub fn bare(self) -> Header {
+    #[must_use]
+    pub const fn bare(self) -> Header {
         self.with_label(None)
     }
 
     /// The labelled gem, its label built from the content by
     /// [`GemLabel::from_label_content`], the one label joiner.
+    #[must_use]
     pub fn labelled(self, text: HeaderText<'_>) -> Header {
         self.with_label(Some(GemLabel::from_label_content(text)))
     }
 
-    fn with_label(self, label: Option<GemLabel>) -> Header {
+    const fn with_label(self, label: Option<GemLabel>) -> Header {
         match self {
             Self::Begin => Header::BeginGem { label },
             Self::End => Header::EndGem { label },
@@ -408,7 +418,8 @@ pub enum StructuredKind {
 
 impl StructuredKind {
     /// The canonical label without the leading `@`.
-    pub fn label(self) -> &'static str {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Comment => "Comment",
             Self::Options => "Options",
@@ -446,7 +457,8 @@ pub enum QualifiedKind {
 
 impl QualifiedKind {
     /// The canonical label without the leading `@` or the participant.
-    pub fn label(self) -> &'static str {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Birth => "Birth of",
             Self::Birthplace => "Birthplace of",
@@ -458,41 +470,143 @@ impl QualifiedKind {
     /// `@Birth of`: how a diagnostic names the header kind. Never a prefix
     /// to write, since a qualified prefix needs its participant
     /// ([`HeaderPrefix::qualified`]).
+    #[must_use]
     pub fn keyword(self) -> String {
         format!("@{}", self.label())
     }
 
-    /// The header this kind makes for `participant` from its content.
-    pub fn header(self, participant: SpeakerCode, text: HeaderText<'_>) -> Header {
+    /// The spacing a header of this kind keeps for `gap`: the one owner of
+    /// E777 and its message. A label written with no whitespace before its
+    /// participant (`@Birth ofCHI:`) is reported at the participant, and the
+    /// header keeps [`ParticipantSpacing::Glued`], so it is never taken for
+    /// one written with its space.
+    fn spacing(self, gap: ParticipantGap, errors: &impl crate::ErrorSink) -> ParticipantSpacing {
+        match gap {
+            ParticipantGap::Written => ParticipantSpacing::Separated,
+            ParticipantGap::Missing(participant) => {
+                errors.report(
+                    crate::ParseError::at_span(
+                        crate::ErrorCode::ParticipantGluedToHeaderLabel,
+                        participant,
+                        format!(
+                            "The participant code must be separated from '{}' by a space",
+                            self.keyword()
+                        ),
+                    )
+                    .with_suggestion(format!("Write '{} CODE:'", self.keyword())),
+                );
+                ParticipantSpacing::Glued
+            }
+        }
+    }
+
+    /// The header this kind makes for `participant`, read after `gap`, from
+    /// its content. A missing gap is reported here (E777).
+    pub fn header(
+        self,
+        participant: SpeakerCode,
+        gap: ParticipantGap,
+        text: HeaderText<'_>,
+        errors: &impl crate::ErrorSink,
+    ) -> Header {
+        let spacing = self.spacing(gap, errors);
         match self {
             Self::Birth => Header::Birth {
                 participant,
+                spacing,
                 date: ChatDate::from_content(text),
             },
             Self::Birthplace => Header::Birthplace {
                 participant,
+                spacing,
                 place: BirthplaceDescription::from_content(text),
             },
             Self::L1Of => Header::L1Of {
                 participant,
+                spacing,
                 language: LanguageCode::from_non_empty(text.as_non_empty()),
             },
         }
     }
 
-    /// This header, for `participant`, written with nothing after its
-    /// separator.
-    pub fn empty(self, participant: SpeakerCode, separator: WrittenSeparator) -> Header {
+    /// This header, for `participant` read after `gap`, written with nothing
+    /// after its separator. A missing gap is reported here (E777).
+    pub fn empty(
+        self,
+        participant: SpeakerCode,
+        gap: ParticipantGap,
+        separator: WrittenSeparator,
+        errors: &impl crate::ErrorSink,
+    ) -> Header {
         Header::EmptyContent(EmptyHeader::Qualified {
             kind: self,
             participant,
+            spacing: self.spacing(gap, errors),
             separator,
         })
     }
 }
 
+/// What a parser read between a participant-qualified label and its
+/// participant: the argument every qualified header is built from, so
+/// neither parser can build one without saying.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParticipantGap {
+    /// Whitespace, as CHAT requires.
+    Written,
+    /// None: the participant, at this span, is glued to the label.
+    Missing(crate::Span),
+}
+
+/// How a participant-qualified header was written: what the model keeps of
+/// its [`ParticipantGap`].
+///
+/// [`Self::Glued`] is a recovery state, reported (E777) where it was read:
+/// error-free admission refuses a document that holds one, and the writer
+/// writes it glued, as it was, never as a repaired header.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    SemanticEq,
+    SpanShift,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ParticipantSpacing {
+    /// The label and the participant are separated by whitespace.
+    Separated,
+    /// The participant is glued to the label.
+    Glued,
+}
+
+impl ParticipantSpacing {
+    /// The spacing a header has when the wire does not say: one written
+    /// with its space, which is how every Chatter writer emits a header the
+    /// wire field is omitted for.
+    pub(crate) const fn wire_default() -> Self {
+        Self::Separated
+    }
+
+    /// Whether the header was written with its space.
+    #[must_use]
+    pub const fn is_separated(&self) -> bool {
+        match self {
+            Self::Separated => true,
+            Self::Glued => false,
+        }
+    }
+}
+
 /// What a header line writes before its separator: `@`, the label, and for a
-/// participant-qualified header a space and the participant. The one prefix
+/// participant-qualified header a space and the participant.
+///
+/// The one prefix
 /// writer, shared by the header writer, the empty form and diagnostics.
 ///
 /// Built only from a kind, so the spelling comes from the label table, and
@@ -508,23 +622,29 @@ impl QualifiedKind {
 #[derive(Clone, Copy, Debug)]
 pub struct HeaderPrefix<'a> {
     label: &'static str,
-    participant: Option<&'a SpeakerCode>,
+    participant: Option<(&'a SpeakerCode, ParticipantSpacing)>,
 }
 
 impl<'a> HeaderPrefix<'a> {
     /// The prefix of a header that names no participant.
-    fn unqualified(label: &'static str) -> Self {
+    const fn unqualified(label: &'static str) -> Self {
         Self {
             label,
             participant: None,
         }
     }
 
-    /// The prefix of a participant-qualified header.
-    pub fn qualified(kind: QualifiedKind, participant: &'a SpeakerCode) -> Self {
+    /// The prefix of a participant-qualified header, its participant
+    /// written as it was (`spacing`).
+    #[must_use]
+    pub const fn qualified(
+        kind: QualifiedKind,
+        participant: &'a SpeakerCode,
+        spacing: ParticipantSpacing,
+    ) -> Self {
         Self {
             label: kind.label(),
-            participant: Some(participant),
+            participant: Some((participant, spacing)),
         }
     }
 
@@ -567,8 +687,11 @@ impl WriteChat for HeaderPrefix<'_> {
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         w.write_char('@')?;
         w.write_str(self.label)?;
-        if let Some(participant) = self.participant {
-            w.write_char(' ')?;
+        if let Some((participant, spacing)) = self.participant {
+            match spacing {
+                ParticipantSpacing::Separated => w.write_char(' ')?,
+                ParticipantSpacing::Glued => {}
+            }
             participant.write_chat(w)?;
         }
         Ok(())
@@ -588,6 +711,13 @@ mod tests {
 
     /// Blank content reaches no payload by any route: JSON refuses it for
     /// every header that carries text, as a parser makes it the empty state.
+    /// Guards: Every text-bearing header family refuses blank JSON payloads.
+    /// Kind: wire
+    /// Not a type: Closed header-kind families and admitted content restrict each payload
+    ///   constructor. Fifteen independently tagged objects can bypass parsing and must undergo
+    ///   recursive content admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn json_refuses_blank_payloads() {
         for wire in [
@@ -614,8 +744,15 @@ mod tests {
     /// What a header writes after its separator is content the one
     /// decision admits again, and the kind's constructor rebuilds the same
     /// header from it: the write/reparse roundtrip both parsers rely on.
+    /// Guards: Writing admitted content preserves reconstruction and JSON identity.
+    /// Kind: wire
+    /// Not a type: Closed header-kind families and admitted content restrict each payload
+    ///   constructor. Runtime date number quality and multiline gem spelling exercise serializer
+    ///   normalization choices.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn written_content_reclassifies_to_the_same_header() {
+    fn written_content_reclassifies_to_the_same_header() -> Result<(), Box<dyn std::error::Error>> {
         let text_cases = [
             (TextKind::Situation, "at home "),
             (TextKind::Date, "01-JAN-2024"),
@@ -628,37 +765,47 @@ mod tests {
         ];
         for (kind, content) in text_cases {
             let HeaderContent::Text(text) = HeaderContent::classify(content) else {
-                panic!("{content:?} is content")
+                return Err(format!("{content:?} is content").into());
             };
             let header = kind.header(text);
             let written = header.to_chat();
             let after = written
                 .split_once(WrittenSeparator::CANONICAL)
                 .map(|(_, after)| after)
-                .expect("separator written");
+                .ok_or("separator written")?;
             let HeaderContent::Text(again) = HeaderContent::classify(after) else {
-                panic!("{written:?} reparses as empty")
+                return Err(format!("{written:?} reparses as empty").into());
             };
             assert_eq!(kind.header(again), header, "{written:?}");
-            let wire = serde_json::to_string(&header).expect("serialize");
+            let wire =
+                serde_json::to_string(&header).map_err(|error| format!("serialize: {error:?}"))?;
             assert_eq!(
-                serde_json::from_str::<Header>(&wire).expect("admit"),
+                serde_json::from_str::<Header>(&wire)
+                    .map_err(|error| format!("admit: {error:?}"))?,
                 header
             );
         }
         let HeaderContent::Text(text) = HeaderContent::classify("story\n\tcontinued") else {
-            panic!("a label is content")
+            return Err("a label is content".into());
         };
         assert_eq!(
             GemKind::Lazy.labelled(text).to_chat(),
             "@G:\tstory continued"
         );
+        Ok(())
     }
 
     /// The gem label joiner keeps text as written and turns each
     /// continuation into one space, adding none before the first text.
+    /// Guards: Gem labels fold physical continuations into their specified spaces.
+    /// Kind: policy
+    /// Not a type: Closed header-kind families and admitted content restrict each payload
+    ///   constructor. Six LF CRLF blank-line and leading-space inputs select the
+    ///   continuation-joining policy.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn gem_label_joins_continuations() {
+    fn gem_label_joins_continuations() -> Result<(), Box<dyn std::error::Error>> {
         for (content, label) in [
             ("one", "one"),
             ("one\n\ttwo", "one two"),
@@ -668,7 +815,7 @@ mod tests {
             ("  spaced\n\tnext", "  spaced next"),
         ] {
             let HeaderContent::Text(text) = HeaderContent::classify(content) else {
-                panic!("{content:?} is content")
+                return Err(format!("{content:?} is content").into());
             };
             assert_eq!(
                 GemLabel::from_label_content(text).as_str(),
@@ -676,11 +823,12 @@ mod tests {
                 "{content:?}"
             );
         }
+        Ok(())
     }
 
     /// Every wire name of the three plain families, read from their derived
     /// schemas so a new variant is enumerated without being listed here.
-    fn wire_names<T: JsonSchema>() -> Vec<String> {
+    fn wire_names<T: JsonSchema>() -> Result<Vec<String>, Box<dyn std::error::Error>> {
         fn collect(value: &serde_json::Value, into: &mut Vec<String>) {
             match value {
                 serde_json::Value::Object(map) => {
@@ -697,7 +845,9 @@ mod tests {
                     }
                 }
                 serde_json::Value::Array(items) => {
-                    items.iter().for_each(|item| collect(item, into));
+                    for item in items {
+                        collect(item, into);
+                    }
                 }
                 serde_json::Value::Null
                 | serde_json::Value::Bool(_)
@@ -705,47 +855,67 @@ mod tests {
                 | serde_json::Value::String(_) => {}
             }
         }
-        let schema = serde_json::to_value(schemars::schema_for!(T)).expect("schema");
+        let schema = serde_json::to_value(schemars::schema_for!(T))
+            .map_err(|error| format!("schema: {error:?}"))?;
         let mut names = Vec::new();
         collect(&schema, &mut names);
-        names
+        Ok(names)
     }
 
     /// The untagged `PlainKind` reading is unambiguous: the families' wire
     /// names are disjoint, and every name reads back into the family that
     /// wrote it.
+    /// Guards: Every emitted schema name belongs to exactly one plain family.
+    /// Kind: wire
+    /// Not a type: Closed header-kind families and admitted content restrict each payload
+    ///   constructor. Generated schema strings and untagged serde decoding must agree across text
+    ///   gem and structured families.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn plain_kind_families_have_disjoint_wire_names() {
+    fn plain_kind_families_have_disjoint_wire_names() -> Result<(), Box<dyn std::error::Error>> {
         let families = [
-            ("text", wire_names::<TextKind>()),
-            ("gem", wire_names::<GemKind>()),
-            ("structured", wire_names::<StructuredKind>()),
+            ("text", wire_names::<TextKind>()?),
+            ("gem", wire_names::<GemKind>()?),
+            ("structured", wire_names::<StructuredKind>()?),
         ];
         let mut seen = std::collections::BTreeMap::new();
         for (family, names) in &families {
             assert!(!names.is_empty(), "{family} has no wire names");
             for name in names {
                 if let Some(other) = seen.insert(name.clone(), *family) {
-                    panic!("{name:?} names both a {other} and a {family} kind");
+                    return Err(format!("{name:?} names both a {other} and a {family} kind").into());
                 }
                 let wire = serde_json::Value::String(name.clone());
-                let kind: PlainKind = serde_json::from_value(wire.clone()).expect("a plain kind");
+                let kind: PlainKind = serde_json::from_value(wire.clone())
+                    .map_err(|error| format!("a plain kind: {error:?}"))?;
                 let read_family = match kind {
                     PlainKind::Text(_) => "text",
                     PlainKind::Gem(_) => "gem",
                     PlainKind::Structured(_) => "structured",
                 };
                 assert_eq!(read_family, *family, "{name:?}");
-                assert_eq!(serde_json::to_value(kind).expect("serialize"), wire);
+                assert_eq!(
+                    serde_json::to_value(kind).map_err(|error| format!("serialize: {error:?}"))?,
+                    wire
+                );
             }
         }
+        Ok(())
     }
 
     /// Every header's label comes from its kind, and the kind of a header
     /// written empty is the kind of the header with content.
+    /// Guards: Header kinds determine labels qualification and bare gem rendering.
+    /// Kind: wire
+    /// Not a type: Closed header-kind families and admitted content restrict each payload
+    ///   constructor. The UTF8 Birthplace Color words Birth and Bg spellings are public rendering
+    ///   choices.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn header_name_is_the_kind_label() {
-        let separator = WrittenSeparator::admit(":\t").expect("written separator");
+    fn header_name_is_the_kind_label() -> Result<(), Box<dyn std::error::Error>> {
+        let separator = WrittenSeparator::admit(":\t").ok_or("written separator")?;
         assert_eq!(Header::Utf8.name(), "UTF8");
         assert_eq!(Header::Utf8.kind(), HeaderKind::Fixed(FixedKind::Utf8));
         assert_eq!(QualifiedKind::Birthplace.keyword(), "@Birthplace of");
@@ -757,10 +927,16 @@ mod tests {
         );
         assert_eq!(
             QualifiedKind::Birth
-                .empty(SpeakerCode::new("CHI"), separator)
+                .empty(
+                    SpeakerCode::new("CHI"),
+                    ParticipantGap::Written,
+                    separator,
+                    &crate::ErrorCollector::new(),
+                )
                 .kind(),
             HeaderKind::Qualified(QualifiedKind::Birth)
         );
         assert_eq!(GemKind::Begin.bare().to_chat(), "@Bg");
+        Ok(())
     }
 }

@@ -13,6 +13,10 @@ state are private. Public `COND_*` constants carry the same enum; `%wor` uses th
 main-content condition. Numeric states cannot be injected, and callers cannot
 replace the source or coordinates during iteration. This protects the lexer
 boundary; it does not prove that every generated transition is panic-free.
+The pinned generator emits a hard fault if numeric dispatch receives an
+invalid internal state. Only the generated DFA block has the panic lint
+exception. Start-condition admission and the surrounding lexer keep the
+workspace lint.
 
 Native MOR/GRA fragment input helpers own control-character admission. Their
 checked-fragment state must be obtained before lexing; trait adapters admit the
@@ -26,6 +30,12 @@ an observed prefix. Empty labels cannot reach lowering. Dependent-tier lowering
 is total over admitted entries, including retained recovery variants, so file
 conversion maps every entry rather than filtering failed conversions. Separator
 recovery and rejected-body provenance remain distinct from label admission.
+
+Text-tier syntax diagnosis keeps the lexer-owned token selection and its
+source together. A standalone fragment reads that selection directly. When
+a file AST needs to retain the selected tokens after the lexer owner ends,
+it takes one owned copy together with the original source. Refused selections
+have no token-buffer materialization step.
 
 Native plain-text dependent-tier lowering admits its ten supported labels into
 `PlainTextTierKind` once. An exhaustive match consumes that kind to construct the
@@ -64,19 +74,20 @@ uses those exact bytes; it never reconstructs spacing from replacement words
 when a conversion caller supplies a different source. Source mismatch remains
 explicitly unlocated at that low-level conversion boundary.
 
-The native word producer also admits shared `WordText` and
-`WordShortening` values before retaining them in the word body. Empty lexical
+The native word producer also admits shared `WordText` values and whole
+`WordShortening`s (parentheses and a nonempty body of text and linkage
+items) before retaining them in the word body. Empty lexical
 segments reject; lowering copies the admitted values without unchecked text
 construction. Marker lexemes and whole-word source slices remain available for
 location mapping. This admission is non-emptiness, not whole-word CHAT validity
 or a guarantee about model values constructed through legacy JSON recovery.
 
 Native word-internal overlap points use `WordOverlapPoint`, which admits a
-complete overlap glyph with an optional ASCII digit 1–9 and retains the exact
+complete overlap glyph with an optional ASCII digit 1-9 and retains the exact
 borrowed spelling, shared kind and decoded index together. Lowering adds the
 location from the word-owned source without reparsing the index. This lexical
 admission preserves index 1 for the shared model's semantic diagnostic; valid
-indexed overlap points still require 2–9. The native AST inspection JSON keeps
+indexed overlap points still require 2-9. The native AST inspection JSON keeps
 its existing kind/spelling pair, and shared-model serialization is unchanged.
 
 The native word-body scanner refuses an underline prefix without its begin/end
@@ -162,8 +173,8 @@ This admission is narrower than full CHAT validity and does not infer identities
 from raw text.
 
 Native media bodies also construct shared `MediaHeader` values directly. The
-field grammar consumes the filename, modality and optional status once, retaining
-the source span of whitespace before the first comma for E767. Rejected
+field grammar consumes the filename, modality and optional status once, trimming
+whitespace before the first comma. Rejected
 structure retains the original header as unknown; conversion does not rescan
 fields or invent omitted values.
 
@@ -194,7 +205,11 @@ of shared-model constructors. No native terminator-kind enum or second conversio
 table remains. Each constructor requires a real span; a token outside the supplied
 source is rejected instead of becoming an unlocated terminator.
 PHO compounds are assembled from their first admitted segment; PHO/SIN groups
-require content before construction. Their fragment APIs return explicit
+require content before construction. Every PHO/MOD word is built through the
+model's validating `PhoWord::new` in both backends, and a recovered group or
+item in a Tree-sitter PHO/MOD tree refuses the whole tier
+(`PhoTierFailure`): no word is invented from a damaged group's source text
+and no tier is built from part of a body. Their fragment APIs return explicit
 ParseOutcome rejection instead of substituting an empty tier. File-tier
 locations are supplied by the admitted line, and fragment locations are rebased
 only at the public API boundary. GRA's
@@ -229,14 +244,16 @@ cannot be consumed as a parsed dependency graph. Regeneration replaces its
 original slot; redaction refuses it because unparsed text is not known to be
 nonlexical.
 
-Standalone GRA lowering also rejects the entire construction when a relation
-fails. `GraLowering::finish(location)` consumes its recorded outcomes into
-`ParseOutcome<GraTier>`; a later successful relation cannot undo rejection.
+GRA lowering starts with the first required relation's actual outcome.
+`GraLowering::finish(location)` consumes that state into
+`ParseOutcome<GraTier>`. An admitted tier carries a nonempty relation
+sequence. A later successful relation cannot undo rejection.
 There is no partial `GraTier`, completeness flag or intermediate receipt to
 lose during JSON serialization. The source-bound Tree-sitter API distinguishes
 `CstFailure` from `ParseOutcome::Rejected`; the re2c API returns the same shared
 outcome. Ordinary builders and JSON still do not certify source origin or CHAT
-validity. They describe their supplied graph, which must be validated.
+validity. They admit the same nonempty relation sequence before the graph
+enters validation.
 
 `WriteChat` now uses destination-specific errors, with an `Infallible` sink for
 owned-string helpers. GRA rejection still occurs before a serializable model
@@ -253,18 +270,18 @@ in supported input, diagnostics and recovery:
 
 ```mermaid
 flowchart TD
-    cli["chatter validate --parser &lt;backend&gt;\n(ParserBackend enum,\nchatter cli_types.rs)"]
-    sel{"which backend?\n(ParserKind,\ntalkbank-transform\nvalidation_runner/config.rs)"}
-    ts["TreeSitterParser\n(talkbank-parser:\nGLR, incremental)"]
-    re2c["Re2cParser\n(talkbank-parser-re2c:\nre2c DFA + chumsky)"]
-    trait["ChatParser trait\n(talkbank-model\nparser_api/chat_parser.rs)"]
-    model["ChatFile\n(shared model type;\nbackend-specific recovery)"]
+    cli["chatter validate --parser &lt;backend&gt;<br/>(ParserBackend enum,<br/>chatter cli_types.rs)"]
+    sel{"which backend?<br/>(ParserKind,<br/>talkbank-transform<br/>validation_runner/config.rs)"}
+    ts["TreeSitterParser<br/>(talkbank-parser:<br/>GLR, incremental)"]
+    re2c["Re2cParser<br/>(talkbank-parser-re2c:<br/>re2c DFA + chumsky)"]
+    trait["ChatParser trait<br/>(talkbank-model<br/>parser_api/chat_parser.rs)"]
+    model["ChatFile<br/>(shared model type;<br/>backend-specific recovery)"]
 
     cli --> sel
     sel -->|"tree-sitter (default)"| ts
     sel -->|"re2c"| re2c
-    ts -->|"implements"| trait
-    re2c -->|"implements"| trait
+    ts -->|"implements ParserBackend"| trait
+    re2c -->|"implements ParserBackend"| trait
     trait --> model
 ```
 
@@ -286,24 +303,33 @@ Other consumers can use the trait directly.
 ### Backend compatibility mandate
 
 This section is the authoritative policy for re2c/tree-sitter compatibility.
+
+**Non-goal: identical errors.** It is unimportant for the two backends to
+report identical errors. Codes, messages, counts, order, places and recovered
+content may differ, and no work, test or harness check should aim to make them
+match. The requirements are model identity and verdict agreement. Critical:
+for every valid CHAT file both backends produce an identical shared data model.
+And every invalid file is reported as invalid by both.
+
 Backend measurements and regression baselines record evidence; they do not
 override this contract.
 
 Both implementations must pursue the same independently justified CHAT syntax,
 meaning and validity rules **idiomatically within their own architectures**.
-Neither parser is an oracle for the other. For supported valid input, the goal
-is semantic agreement in the shared model, not identical internal representation.
+Neither parser is an oracle for the other. For supported valid input, the two
+backends must produce identical shared data models; their internal
+representations (CST, AST, lexer tokens) need not match.
 
-The re2c backend is important for **1.0**. Every input that produces an error
-with tree-sitter must produce some error with re2c through the corresponding
-supported API and validation policy. A warning alone does not satisfy this
-one-way requirement. An internal tool failure is failed measurement, not proof
+The re2c backend is important for **1.0**. Both backends must build identical
+models for valid input and reach the same verdict on every input: when one
+reports an error through a supported API and validation policy, the other must
+report some error too. A warning alone does not satisfy this requirement. An internal tool failure is failed measurement, not proof
 that a CHAT fault was detected. Diagnose concrete tree-sitter defects against the
 specification; a difference does not authorize ignoring its error.
 
-This existing one-way regression check addresses a measured acceptance gap.
-Its direction does not give Tree-sitter authority over the shared model or
-exempt either backend from independently justified syntax and semantic rules.
+The verdict check runs in both directions. Neither backend has authority over
+the shared model, and neither is exempt from independently justified syntax
+and semantic rules.
 
 For developers, these are mandatory constraints:
 
@@ -324,6 +350,8 @@ For developers, these are mandatory constraints:
   Retired tier labels use the opaque text path, even when their payload resembles
   morphology. `%trn` cannot select the `%mor` grammar or acquire its label during
   lowering; E605 judges the preserved unsupported tier.
+  Former x-prefixed Phon labels use the ordinary `UserDefined` path and retain
+  their text without acquiring structured Phon payloads, validation or alignment.
   Raw content-item and terminator-token conversion helpers are internal too:
   membership of a lexeme in the source does not certify its token kind or
   independently supplied payload. Public conversion consumes parser-owned
@@ -354,7 +382,8 @@ For developers, these are mandatory constraints:
   once by that lexer owner. The selection retains token/span slices with their
   diagnostic source; a legitimate empty body remains distinct from an invalid
   range. Whole-stream inspection takes no caller-supplied indices. Nonempty
-  region admission reuses the same range-selection edge before checking bytes.
+  region admission reuses the range-selection edge and the source partition
+  established during collection.
   File and dependent-tier dispatch share an iterator-backed `TokenCursor` from
   that lexer owner. Observed tokens carry their original spans and source;
   callers cannot set the cursor position or index a token through it. Peeking
@@ -422,7 +451,7 @@ interchangeable recovered output. Report concrete validity or semantic
 disagreements with a minimal input and parser version; a diagnostic difference
 alone does not establish a bug.
 
-One-way error detection is a 1.0 acceptance condition; full diagnostic or
+The same verdict on every input is a 1.0 acceptance condition; full diagnostic or
 recovered-model equivalence is not. Tree-sitter remains the default and the
 incremental LSP backend. The re2c requirement does not waive truthful diagnostics
 or authorize architecture-distorting workarounds. Retain valid controls and
@@ -436,15 +465,127 @@ group is recovery content, not proof that its original source was valid.
 
 ### API shape
 
-Both backends implement `talkbank_model::ChatParser` directly (the
-tree-sitter impl landed 2026-07-24 in
-`talkbank-parser/src/api/chat_parser_impl.rs`; the re2c impl has carried it
-from the start). The trait is the parser-agnostic API for every
+`talkbank_model::ChatParser` is the parser-agnostic API for every
 granularity: whole files, headers, utterances, main tiers, `%mor`/`%gra`
 and the other dependent tiers, down to single words and relations. Each
 base parse method takes `(input, offset, errors)` and returns a `ParseOutcome`;
 context-aware methods additionally take `FragmentSemanticContext`. Diagnostics
-stream through the caller's `ErrorSink`; `Parsed` alone does not prove validity.
+stream through the caller's `ErrorSink`.
+
+Neither backend implements `ChatParser` itself. Each implements
+`talkbank_model::ParserBackend`: the whole-file parse (`lower_chat_file`)
+and one lowering per fragment construct (`lower_header`, `lower_main_tier`,
+and so on). `ChatParser` has one implementation, a blanket one over every
+`ParserBackend`, so no backend can supply its own entry point. Each fragment
+entry point runs the backend's lowering through one shared admission,
+`FragmentFindings::admit`:
+
+- the lowering reports into a `FragmentFindings`, which forwards every
+  diagnostic to the caller's sink and records whether any was an error. It
+  has no public constructor, so a lowering never holds the caller's own sink;
+- a value lowered past a reported error is refused (`ParseOutcome::Rejected`),
+  its error already in the caller's sink;
+- a warning never refuses, on either backend: a lowering forwards every
+  diagnostic, warnings included, on success as on failure, and no lowering
+  judges its own value. The admission is the one place that decides;
+- a lowering refuses a value for its shape (no utterance, two tiers, text
+  outside the header line) through `FragmentFindings::refuse`, which reports
+  the reason only when the lowering reported no error: after one, the shape
+  is that error's consequence, and a second diagnostic would be a cascade.
+  Tree-sitter's wrappers that hold a plain sink keep the same rule with a
+  local `TierFindings`;
+- a header fragment is one line and at most one line ending on both
+  backends (`FragmentLine`, shared): whitespace before the `@` or a blank
+  line after the header refuses the fragment with E600. Trailing spaces or
+  tabs after the content are read by each backend's grammar, alike in a
+  fragment and a whole file: admitted on `@Languages`, `@Media` and
+  `@Options` (the grammar's `header_trailing_space`) and as part of
+  free-text content, and reported as E316 after a header with no content,
+  a single value (`@Number`, `@Recording Quality`, `@Transcription`,
+  `@L1 of`) or a structured body. The cross-backend test
+  `fragment_backend_agreement` pins this for every header kind.
+
+So a fragment entry point returns `Parsed` only for a fragment whose parse
+reported no error, on either backend. A fragment has no enclosing model
+that could record a recovery, which is why the recovered value is not
+handed back; recovered content is inspected through the whole-file parse,
+whose read-only `LenientChatFile` keeps the records. `Parsed` still proves
+only that the parse reported no error, not that the fragment passes
+validation run later. The two traits are generated from one list of entry
+points (`fragment_entry_points!` in `parser_api/chat_parser.rs`), so an entry
+point cannot exist on one and not the other.
+
+```mermaid
+flowchart LR
+    caller["caller: parser.parse_main_tier(input, offset, errors)"] --> admit["FragmentFindings::admit<br/>(talkbank-model)"]
+    admit --> lower["backend lowering<br/>ParserBackend::lower_main_tier"]
+    lower -->|"diagnostics"| findings["FragmentFindings<br/>forwards and records errors"]
+    findings --> sink["caller's ErrorSink"]
+    lower -->|"ParseOutcome"| verdict{"any error reported?"}
+    verdict -->|"no"| parsed["Parsed(value) or Rejected, as lowered"]
+    verdict -->|"yes"| rejected["Rejected"]
+```
+
+`ChatParser` is the only public fragment API on both backends. Tree-sitter's
+input-relative lowerings (word, main tier, utterance, header) and re2c's body
+parsers (`%mor`, `%gra`, `%pho`, `%sin`, text tiers, relations, MOR words,
+participant lists) are crate-private, so no public route reaches a lowering
+without the admission. Tree-sitter has no public tier lowering over a CST
+node (the former `api::tiers` functions, which took a `SourceBound` from the
+public `parse_source_incremental`, are gone). re2c's native AST, its
+conversion to the model (`dependent_tier_to_model`, `word_from_parsed`) and
+its AST parse are crate-private: its public `parser` module keeps only
+`parse_chat_file_to_model`, which runs the whole-file funnel, so no caller
+gets model values from a parse whose diagnostics were dropped.
+
+`DocumentLines` observes the options as it receives the actual emitted
+headers. The parse funnel applies CA omission normalization once and
+retains the completed work with the read-only file. `SingleUtterance`
+takes the only turn and its document context through coordinate
+projection. The last options header supplies the default fragment
+interpretation. If an earlier CA header caused normalization, an
+explicit caller CA context can reuse that work too.
+The authored construct tests use the implicit entry point and the explicit
+Standard and CA modes. Each peer comparison supplies the same admitted mode
+to both parsers.
+
+Tree-sitter probes standalone utterance input for a complete CHAT document.
+A complete document carries that same source-bound tree into file lowering.
+Lexical findings are read from the tree's original bytes and reported in the
+caller's coordinates. When the input is a bare utterance, the second envelope
+reuses the admitted caller range and gets a tree of its own. Both paths use
+the ordinary file lowerer before extracting the single turn. The reference
+corpus exercises complete-document input through both fragment APIs with a
+CA omission, a language precode and a timed `%wor` tier.
+
+```mermaid
+flowchart TD
+    input[Admit caller source] --> probe[Parse probe into a source-bound tree]
+    probe --> shape{Complete CHAT document?}
+    shape -->|Yes| observe[Record lexical findings from the bound source]
+    shape -->|No| wrap[Reuse the caller range in a synthetic document]
+    wrap --> parse[Observe and parse the synthetic document]
+    observe --> lower[Lower the file from its own tree]
+    parse --> lower
+    lower --> turn[Extract a single turn and rebase to the caller]
+```
+
+```mermaid
+flowchart TD
+    lines[DocumentLines observes emitted options] --> finish[Parse funnel applies document omissions]
+    finish --> file[Read-only file with completed omission context]
+    file --> extract[SingleUtterance retains the context]
+    caller[Caller conversation mode] --> effect
+    extract --> effect{Does effective context select CA?}
+    effect -->|Yes| done{Already normalized?}
+    done -->|Yes| release[Release the turn]
+    done -->|No| normalize[Interpret omissions under the caller mode]
+    normalize --> release
+    effect -->|No| standard[Check for context-dependent shorthand]
+    standard -->|Ordinary shortening or no shorthand| release
+    standard -->|Requires CA| refuse[Report the location requiring CA]
+```
+
 Do not confuse this trait file method with Tree-sitter's single-argument
 inherent file method, which returns `ParseProduct`. That product is owned by
 `talkbank-model` and re-exported by `talkbank-parser` for existing callers.
@@ -457,6 +598,23 @@ Their ordinary and streaming-recovery policies remain distinct, as described
 in the [library guide](../chatter/integrating/library-usage.md). Shared
 `ParseProduct::parse_streaming` forwards and retains diagnostics without
 inventing a model for a rejected parse.
+
+`ErrorFreeChatFile::admit` consumes that original batch. Its one pass checks
+intrinsic failure and records the first error-severity finding and its count.
+An internal refusal keeps the available model beside its one diagnostic
+owner. A completed refusal retains the original findings in its parse
+product. Only completed warnings together with a built model can advance
+to structural recovery admission.
+
+```mermaid
+flowchart LR
+    product[Parse product owns findings and any model] --> checked{Inspect the original findings}
+    checked -->|Internal failure| failed[Retain the model and failed diagnostic batch]
+    checked -->|Input error| refusal[Retain the refused parse product]
+    checked -->|Warnings only| built{A model was built}
+    built -->|No| refusal
+    built -->|Yes| recovery[Check structural recovery before granting writer access]
+```
 
 Production callers match both `ParseProduct` variants. Fixture extraction that
 panics on `Unbuildable` is an explicit `ParseProductTestExt` import from
@@ -486,11 +644,10 @@ Two notes on the trait's shape:
 - The trait has generic methods (`errors: &impl ErrorSink`), so it is not
   dyn-compatible; runtime backend selection uses a small enum such as
   `ParserDispatch` rather than `Box<dyn ChatParser>`.
-- Tree-sitter's base parse methods delegate to inherent fragment methods.
-  Context-aware overrides forward context for words, main tiers and utterances;
-  other context-aware methods can inherit the trait's context-ignoring default.
-  Do not infer that every fragment applies every context field. The trait
-  conformance tests live in
+- Both backends override the context-taking lowering for words, main tiers
+  and utterances; other constructs inherit `ParserBackend`'s
+  context-ignoring default. Do not infer that every fragment applies every
+  context field. The trait conformance tests live in
   `crates/talkbank-parser/tests/integration/chat_parser_trait.rs`.
 
 ## Where values are placed
@@ -536,6 +693,13 @@ Two policies follow from this and are rulings, not conventions:
 
 ## TreeSitterParser (default)
 
+The Tree-sitter backend uses standalone TSGU views throughout lowering. Each
+position keeps the native child's checked slice and source coordinates.
+Canonical nodes and native ERROR document wrappers have distinct view types
+and share document lowering. The outer source traversal retains siblings,
+including recovery regions outside the document. See the
+[grammar workflow and lowering diagram](../contributing/grammar-workflow.md#deterministic-rule-bodies).
+
 ### Structured metadata header boundaries
 
 `@Languages` retains its ordered code list; list structure and ISO 639-3
@@ -558,8 +722,7 @@ of a salvaged model does not certify the original source bytes. Keep the parse
 product and its diagnostics when deciding whether the input was accepted; JSON
 payload replay does not recreate parse-health evidence.
 
-For isolated words, `parse_word_with_context` (or the inherent
-`parse_word_fragment_with_context`) applies the enclosing document's effective
+For isolated words, `parse_word_with_context` applies the enclosing document's effective
 `@Options: CA` to the admitted typed word. A standalone parenthesized word then
 has the same CA-omission interpretation as whole-document parsing; mixed lexical
 shortenings remain shortenings. This transition preserves raw spelling and
@@ -599,6 +762,203 @@ unmatched token away. The line scanner uses the same kind classifier when
 reporting a misplaced linker; that diagnostic scan does not construct the
 admitted linker list. The shared AST and CHAT spelling remain unchanged.
 
+### Token text and source spelling
+
+The native token reader classifies each token kind in one exhaustive match.
+A plain token contributes one borrowed slice to both readers. A token with
+an extracted payload retains its distinct text and full lexeme, as with a
+language precode or a freecode. A structured field token contributes its
+leading field to the content reader. The full source range still belongs to
+the lexical result whenever a consumer needs to locate that token.
+
+```mermaid
+flowchart TD
+    token[Native token with borrowed source] --> projection[Classify its text view]
+    projection --> plain[Plain slice]
+    projection --> payload[Extracted content and full lexeme]
+    projection --> fields[Leading field of structured token]
+    plain --> text[Content reader]
+    plain --> lexeme[Lexeme reader]
+    payload --> text
+    payload --> lexeme
+    fields --> text
+```
+
+### Whole-file lexical findings
+
+One walk of the admitted token stream observes timestamp spelling, numeric
+overflow and spacing. Leading-zero findings stream in source order. Numeric
+overflow and spacing findings move through separate buffers so the published
+order remains leading zeroes, overflow, then spacing. A clean input does not
+allocate either buffer. The standalone WOR entry point shares numeric
+overflow reporting.
+
+### Local main-tier recovery
+
+The re2c line scan borrows the admitted lexer tokens. Curly quotation marks
+and misplaced linkers retain their own findings. A duplicated interposed-word
+delimiter can also be recognized locally when its prefix, extra delimiter
+and word form one contiguous occurrence and the next token cannot attach to
+it. The delimiter keeps its original source slice. The rejected occurrence
+contributes no word or speaker event.
+
+The first recognized rejection starts one filtered token buffer. The scan
+reports the finding and copies only the retained token runs. Clean lines
+continue on their borrowed slice. Tree-sitter reports the same extra colon
+from the interposed subtree and retains the surrounding host words. Its
+punctuation fields need lexical presence, while the speaker and word supply
+the actual text.
+
+```mermaid
+flowchart LR
+    region[Admitted main-tier tokens and source] --> scan[Classify local occurrences]
+    scan -->|No rejection| borrow[Borrow the whole token slice]
+    scan -->|Located rejection| retain[Report finding and keep the other token runs]
+    borrow --> parse[Parse the retained line]
+    retain --> parse
+```
+
+The parsed body has one nested recovery walk for unattached annotations and
+bare angle groups. It retains which cases occurred, stops once both are
+known, and reports the existing E759 and E342 syntax findings in order.
+
+### Every reported error is recorded
+
+The model is the only thing that crosses JSON, so an error a parser reports
+and the model does not record is one JSON import cannot see: the file would
+import as valid CHAT. Each backend records its own recoveries where it makes
+them (a tainted tier, a recorded header, an unreadable line). The class of
+"an arm reported and forgot to record" is closed once, in the model, for
+both backends:
+
+- `ParseFindings` is an `ErrorSink` that forwards every diagnostic to the
+  caller's sink and keeps where each error-severity one stands. It has no
+  public constructor: `ParseFindings::parse::<B, _>(key, errors, |findings| ...)`
+  is the only route to one, and it takes backend `B`'s `FunnelKey`, a type
+  of that backend's crate with no public constructor, so no caller of a
+  backend opens its parse. (Not a seal: a crate that implements a whole
+  `ParserBackend` of its own picks its own key; Rust has no friend crates,
+  so that deliberate misuse is an accepted residual.) It runs the whole parse against the recorder and
+  records on the product (a `ChatFile`, a `ParseOutcome<ChatFile>`, or a file
+  beside the parser's residue, which must be `ParseResidue`: never a model
+  type directly, by the orphan rule, though a backend's own residue type or
+  a closure capture could still carry one, which is backend discipline) before returning it, so a backend cannot
+  report into the caller's sink first and record later, or never. Both
+  whole-file entry points (Tree-sitter's `parse_chat_file_bound_with_removal`,
+  which every file parse, incremental or with a tier plan, goes through, and
+  re2c's `parse_chat_file_to_model`) run inside it, and Tree-sitter builds it
+  before its lexical scan, so even the control-character findings (E315) of
+  the source scan are recorded.
+- `ReportedParseErrors` is what the recorder hands the model: one entry per
+  error, made only inside `parse`. Its placement:
+  - a diagnostic of kind `InternalFailure` is a file-level record of a tool
+    failure (`FileRecovery::ToolFailure`), never damage in whatever line its
+    position names;
+  - an invalidity with no position, or in a file with no located line (an
+    empty file), is a file-level record of an unplaced error
+    (`FileRecovery::UnplacedError`);
+  - a located one is recorded on every line it overlaps (half-open; a
+    zero-width error is a point, which lies in a line or tier from its start
+    through its end, and belongs to the ending one when it is also the next
+    one's start), and one between lines or after `@End` on the line before
+    it. Within an utterance it taints the tier it lies in: the main tier's
+    domain, a dependent tier's own domain, or an undomained recovery for a
+    free-text or custom tier.
+  A line that already records a recovery keeps its own, more precise record.
+- The sweep inserts the file-level record into the model's lines as one
+  `Line::Record` (before the line a located tool failure lies in, else
+  first), and the funnel hands the model out as a read-only
+  `LenientChatFile`; the raw model exists only
+  inside the closure. Neither backend's public API returns an editable
+  `ChatFile` from a whole-file parse: editing needs parse admission, or
+  `LenientChatFile::into_editable`, which refuses any record (see the
+  data-model chapter, "A parse's model is read-only").
+- JSON admission first reads the closed document envelope, then refuses a
+  recovered model line, including a file record within the line sequence.
+
+Some fragment entry points parse a wrapped file and so run the funnel (re2c's
+utterance fragment, Tree-sitter's utterance fragment). They take the one
+utterance through `FragmentFindings::single_utterance`, which decides only
+cardinality (`UtteranceCardinalityError::{Missing, Multiple}`), not recovery:
+the parse reported the error behind every recovery into the fragment
+admission (`FragmentFindings::admit`, see "API shape"), which therefore
+refuses whatever the lowering returns. Should a parse hold a recovery it
+reported nowhere, `single_utterance` reports a tool failure itself, so the
+admission refuses it all the same. A recovered fragment returned through a
+`ChatParser` entry point (an utterance, one tier, one header, one word) is
+refused on both backends, never handed back as parsed, and no backend checks
+for recovery a second time.
+
+### Unreadable main-tier content
+
+A stretch of a main tier that neither parser can read is kept in the shared
+model as an explicit item, `UtteranceContent::Unreadable` (and
+`BracketedItem::Unreadable` inside a group), holding its source text. Its
+one diagnostic is the item's own `UnreadableContent::diagnostic` (E316): the
+item is the proof that the span and the text belong together. That method
+builds it through `UnreadableStretch`, the one E316 for any stretch no
+production read, in or out of a main tier, which both parsers also use where
+no item is kept (the E316 that Tree-sitter's whole-tree recovery walk
+reports, re2c's refused line and its interposed-delimiter recovery); where
+no item is kept, the report still reaches a model record through the
+parse's `ParseFindings` (see
+[every reported error is recorded](#every-reported-error-is-recorded)). Every
+consumer matches it with no catch-all: the CHAT writer writes its bytes back
+unchanged; JSON carries it as `{"text": ...}`; alignment and the word walks
+treat it as notation; `ContentStructure` exposes it as
+`LeafContent::Unreadable`, so a rule about what an item holds (a retrace
+with no words, E378) cannot decide over it; redaction refuses it
+(`RedactError::UnreadableContent`); the pseudonymizer only accepts valid
+files, which a file holding one is not.
+
+Tree-sitter keeps each main-tier ERROR stretch as this item, without the
+padding around it, and reports it as its recovery classifier names it. That
+holds wherever recovery leaves the stretch: in a content position, beside
+the tier body's contents (`@ three` in `two@ three`, kept after them),
+between the tab and the body (kept before the content), or beside a group's
+contents. A generated carrier holding content is a `ContentCarrier`, whose
+displaced ERRORs only `keep_main_tier_sink` reads, so it cannot report a
+stretch and drop it; the others (the ending, postcodes, the precode,
+`contents` and a content item) are `ReportingCarrier`s, which have no known
+place to keep one: a stretch after the terminator has no content after it in
+the model. Those, and an ERROR inside the `*SPK:` head, are reported only.
+
+re2c finds the stretches inside its grammar, in one parse: `contents_parser`
+recovers a position no content production reads with
+`recover_with(via_parser(unreadable_stretch))`
+(`parser/main_tier/unreadable.rs`). A stretch is the item there, to the next
+whitespace outside the brackets it opened; a closing bracket it did not open
+ends it, so `<a b@> [/]` keeps the group with `b@` inside; it never takes a
+terminator, so an unclosed `<a b .` keeps its `.`; the annotations after it
+go with it. Each stretch is reported once, when the parsed body is walked
+(`file/body_recovery.rs`).
+
+E321 is decided from one observed fact, the same on both parsers: the
+input's last line, with no `@End` observed before it. The last line is a
+CHAT line: a main tier continued over several physical lines is one line.
+Such a line holding a stretch the grammar could not read (an ERROR node in
+Tree-sitter's tree; a refusal, or a kept unreadable stretch, in re2c's
+grammar) is refused whole, through the model's one constructor,
+`UnreadableLastLine::of_input`. It is the one owner of lastness: given the
+whole input and the tier's start, it decides that the tier opens a line with
+`*` and that nothing follows it but its continuations and one line ending,
+and its span runs from the `*` to just before that ending on both parsers.
+Neither parser decides lastness itself (re2c no longer asks whether its
+cursor is finished). re2c tracks
+which side of `@End` it is on (`Boundary`); Tree-sitter's grammar admits no
+line after `@End`, and its EOF recovery paths require the `@End` anchor to
+be absent. A MISSING node is a missing element, named by its own code, not
+an unreadable stretch. Anywhere else, including after an `@End`, a line
+whose `*SPK:` head does not read is E316 over the line.
+
+The two parsers can name different extents of one fault: Tree-sitter's
+ERROR can be part of a word (`@ c` of `b@ c`) where re2c's stretch is the
+item (`b@`). Faults Tree-sitter's recovery classifier names by a specific
+code (a form-marker suffix as E203, an unpaired quotation delimiter as
+E242, a MISSING node as E342, E375 or E376) are E316 on re2c. The example
+harness judges re2c by verdict only: some error anywhere in a file claimed
+invalid, none on a valid example.
+
 ### Recognized freecode recovery
 
 A recognized `[^  ]` has no nonblank freecode payload. Both backends retain its
@@ -629,11 +989,11 @@ does not reconstruct a postcode from arbitrary ERROR text.
 
 A rich word's optional language suffix carries `WordLanguagePayload::Shortcut`
 for bare `@s` or `Codes(text)` for an explicit payload. Absence is the outer
-`None`; empty code text cannot become a shortcut during lowering. The parser
-admits code components through the shared `LanguageCode` constructor before
-building `WordWithAnnotations`. Registry and spelling validity remain later
-validation responsibilities. Debugging token JSON records the payload kind;
-this does not change the shared-model wire format.
+`None`. The rich-word producer admits explicit code components through
+`WordLanguageMarker::from_explicit_payload` before building
+`WordWithAnnotations`. Mixed and ambiguous markers carry the same admitted
+list used by resolution and metadata. Debugging token JSON records the
+lexer's payload kind.
 
 Retrace annotations retain a `RetraceMarker` admitted against the parser's
 source. Marker folding preserves that evidence; conversion reads its span
@@ -666,20 +1026,41 @@ owned shared model; do not confuse an intermediate AST's lifetime with the
 public `ChatFile` lifetime. Source borrowing and scoped token storage are
 ownership choices, not a general proof of leak freedom or a memory bound.
 
-File parsing receives a `LexedSource` that privately owns tokens and their
-lexer locations alongside the borrowed source. Its only constructor lexes
-that source, preventing callers from pairing unrelated token and location
-arrays. Participant lists consume those located tokens through one parser
-shared with the fragment entry point:
+File parsing receives a `LexedSource` that privately owns tokens and an
+immutable `SourcePartition` alongside the borrowed source. During the existing
+lexer collection pass, admission checks ordered, contiguous UTF-8 ranges and
+complete source coverage. Tokens and spans enter their parallel storage in
+that same pass. A failed emission produces an internal diagnostic and a
+rejected parse outcome before file or fragment lowering can run.
+
+Selected ranges retain their partition owner in `SourceSpanSlice`. Region
+selection checks caller token indices and emptiness. Its byte endpoints
+already belong to the admitted source, so it needs no source-range error
+variant or repeat UTF-8 admission. Whole-stream selection returns ordinary
+absence for an empty source. Header fragments reuse complete source coverage
+from the partition while separately checking logical-header cardinality.
+Participant lists consume those located tokens through one parser shared
+with the fragment entry point.
 
 ```mermaid
-flowchart LR
-    source["Source text"] --> lexed["LexedSource: tokens and locations"]
+flowchart TD
+    source["Source text and<br/>raw lexer emissions"] --> admission["One collection and<br/>source-partition admission"]
+    admission --> failure["Internal diagnostic and<br/>rejected outcome"]
+    admission --> lexed["LexedSource with<br/>immutable SourcePartition"]
+    lexed --> selected["SourceSpanSlice with<br/>retained source proof"]
+    selected --> region["NonEmptyRegion after token selection"]
     lexed --> parser["Participant list state machine"]
+    region --> file["File and fragment lowering"]
     parser --> entries["Shared ParticipantEntries"]
     parser --> errors["ErrorSink: located diagnostics"]
     entries --> model["Header::Participants"]
 ```
+
+The partition retains two offsets per token, matching the former span table.
+It borrows the source without copying its bytes. Admission adds no second
+token traversal or per-token heap allocation. Performance changes
+require measurements of complete parsing through `ChatParser`, including
+diagnostic collection, as provided by the existing `parse_comparison` benchmark.
 
 The list distinguishes its initial state, a nonempty entry, and a consumed
 comma awaiting another entry. A trailing comma therefore reports E550 while
@@ -743,12 +1124,25 @@ backend diagnostics or recovery trees be identical.
 ### Low-level native fragment control admission
 
 The native word, main-tier, ID-header body, phonology-tier and sign-tier helpers
-admit the shared CHAT control-character policy before lexing. An embedded NUL
-cannot turn the remainder of a fragment into an invisible suffix and return a
-successful prefix. Rejection uses each helper's existing `None` or `Rejected`
-result; callers needing diagnostics should use the `ChatParser` interface.
-This admission permits CHAT delimiters and underline pairs and does not certify
-fragment grammar or full-file validity.
+consume the shared `ControlAdmittedText` proof before lexing. That proof
+preserves the exact source and ensures an embedded NUL cannot turn a fragment
+into a successful prefix. The `ChatParser` routes for a word, PHO tier, PHO
+word and SIN tier report control findings through the caller's origin adapter
+and pass the same proof to their lowerers. Their established rejection report
+uses that origin as well. Direct helpers return their own `None` or `Rejected`
+outcomes. MOR fragment grammar failures stream their diagnostic directly.
+
+```mermaid
+flowchart LR
+    input[Caller input and origin] --> origin[Admit the fragment range]
+    origin --> controls{Inspect CHAT controls once}
+    controls -->|Allowed| admitted[Control-admitted source]
+    admitted --> lex[Lex and lower the fragment]
+    lex -->|Parsed| model[Rebase the model to the caller origin]
+    lex -->|Rejected| refused[Report fragment rejection]
+    controls -->|Forbidden| finding[Report the exact control bytes]
+    finding --> refused
+```
 
 ### Language-list fragment admission
 
@@ -792,6 +1186,15 @@ its highlight and builds its context from the original source. The internal AST 
 changes to show the category. Reference-corpus equivalence checks shared-model
 semantics; byte-exact CHAT serialization needs its own roundtrip controls.
 
+### Participant word admission
+
+Both backends feed each `@Participants` entry's name and role tokens to the
+shared `ParticipantWords` transition. Each admitted word already carries the
+model's single-word guarantee. One word becomes a role, two become a name
+and role, and a third establishes the overflow state. Only that state
+collects the admitted words into a list for validation. Tree-sitter keeps the
+first two borrowed spellings inline while reading the entry.
+
 ### Numeric bullet admission
 
 The native lexer retains each bullet's original spelling together with checked
@@ -829,6 +1232,58 @@ Numeric representability does not establish leading-zero spelling, inline
 all-zero policy, chronological ordering or alignment validity. Those checks
 retain their own owners. Both backends report WOR numeric overflow through
 whole-file and fragment APIs; native fragment diagnostics retain caller offsets.
+
+### Borrowed text-tier projections
+
+After text-token diagnosis, immutable `TextTierContent` retains the tokens and
+lazily computes one semantic text projection when a text consumer requests it.
+Bullet-only lowering does not request that projection. When token payloads are adjacent in the original
+source, the projection borrows the admitted source slice. Extracted payloads
+such as inline pictures can leave gaps; those retain owned concatenated text.
+This distinction preserves the existing token spelling rather than substituting
+whole lexemes for payloads. Empty content remains empty.
+
+```mermaid
+flowchart TD
+    diagnosed["Diagnosed text tokens"] --> body["Immutable TextTierContent"]
+    body --> bullets["Structured bullet lowering<br/>Read retained tokens"]
+    body -->|"First text request"| projection{"Payloads contiguous<br/>in their source?"}
+    projection -->|"Yes"| borrowed["Retain borrowed slice"]
+    projection -->|"No"| owned["Retain owned projection"]
+    borrowed --> text["Plain, custom and Phon lowering<br/>Read retained text"]
+    owned --> text
+```
+
+The source-range and adjacency checks belong to projection construction;
+consumers do not concatenate tokens again. The AST still owns its token vector
+because lexer storage ends before a returned native AST. This change removes
+the temporary text allocation for contiguous bodies, not every token clone or
+the owned shared model. Reference controls include continuations, pictures,
+bullets and all four Phon companions under LF, CRLF and CR, checking the old
+semantic token projection, original-source borrowing and debugging token JSON.
+
+### Tree-sitter inspection of custom tier text
+
+A `%x` tier stores the source body as custom text. Its Tree-sitter carrier
+still exposes embedded media bullets, so the parser checks those leaves
+before storing the body. Structured tiers such as `%act` instead store the
+segments themselves. Both paths use the same source-bound visitor. It admits
+plain text as a borrowed slice and checks numeric bullets before either
+output policy runs.
+
+```mermaid
+flowchart TD
+    body["Source-bound bullet text"] --> walk["Visit typed leaves in source order"]
+    walk --> check["Admit leaf and report findings"]
+    check --> custom["Custom tier: inspect only"]
+    check --> structured["Structured tier: materialize segments"]
+    custom --> source["Store the custom tier's source body"]
+    structured --> model["Store BulletContent"]
+```
+
+The inspection policy holds no segment buffer. The structured policy
+materializes admitted leaves while its assembly is active. A rejected
+assembly still visits subsequent leaves for findings.
 
 ### Rejected bullets in structured text
 
@@ -879,6 +1334,45 @@ The authored E316 examples and a legal lemma/feature control exercise this path.
 This does not change the grammar's allowance for angle brackets inside a lemma;
 it rejects the forbidden leading angle bracket shown by the source examples.
 
+### MOR and GRA separator admission
+
+The native parser admits a nonempty separator as part of each MOR item before
+the next item or the terminator. A terminator-only body can enter directly at
+the terminator. A GRA body permits leading spaces on the same line. Once the
+first relation is present, a separator can include a continuation and must
+lead to another relation. These transitions keep a glued MOR terminator, a
+dangling GRA separator and a continuation before the first GRA relation out
+of the clean tier model.
+
+```mermaid
+flowchart TD
+    mor["MOR body"] --> item["Parse morphology item"]
+    mor --> term["Parse terminator"]
+    item --> sep["Require separator after each MOR item"]
+    sep --> item
+    sep --> term
+    term --> morModel["Construct MOR tier"]
+
+    gra["GRA tier or standalone relation"] --> relation["Parse first relation after optional spaces"]
+    relation -->|"Standalone relation"| leafEnd["Require fragment end"]
+    relation -->|"Tier"| lowering["Start GraLowering with first relation outcome"]
+    lowering --> next["Parse separator and following relation"]
+    next --> lowering
+    lowering --> endGra["Reach body end"]
+    endGra --> graModel["Issue nonempty GRA tier or retain rejection"]
+```
+
+The file and tier-body APIs share the GRA tier parser. It records relation
+outcomes as it parses and constructs a tier only if all relations were
+admitted. The standalone re2c API shares the lexical relation production and
+returns that relation directly. Tree-sitter projects its single result from
+the existing tier wrapper before rebasing the selected payload.
+
+The isolated-fault regression checks these APIs with LF, CRLF and CR at zero
+and nonzero byte origins. Its valid controls include a GRA continuation between
+relations and a standalone relation with spaces before it and a line ending
+after it.
+
 ### Dependent-tier prefix admission
 
 The lexer distinguishes a complete `TierPrefix`, including its required colon
@@ -890,22 +1384,35 @@ content for inspection. A complete prefix with no body remains a separate
 content-validation question (E756). The E602 boundary test loads both malformed
 specification examples and the valid colon-tab control and checks source spans.
 
-### Separator provenance belongs to lexical admission
+The lexer has an exact rule, and a body grammar, for each of the six
+structured tiers (`%mor`, `%gra`, `%pho`, `%mod`, `%sin`, `%wor`) and one
+text rule for every other label. For those the label's text is the only
+evidence of which tier a line is, so it is classified once, at prefix
+admission, by the model (`DependentTierLabelKind::of`), and the answer
+travels with the label: `TextTierLabel::into_text_body` selects a
+`TextTierRoute` (plain text, bullet text, `%tim`, a Phon companion,
+user-defined or unsupported) and conversion matches on that route. No code
+after prefix admission compares label text. A structured label under a text
+body would mean the lexer and the model disagree; it is reported as an
+internal fault and the line is kept as rejected source. The Tree-sitter
+backend has no such step, because its grammar gives each tier its own node
+type; it states which node type is which kind in one table
+(`StandardTierNode` in `tier_parsers/standard_tier.rs`), and every site reads
+the kind from the node it holds. From the kind on, both backends ask the
+model: which variant a plain-text tier is stored as
+(`PlainTextTierKind::lower`), which
+alignment domain a tier's damage belongs to
+(`StandardDependentTierKind::health_tier`) and how an unreadable structured
+body is worded (`unreadable_body_message`).
 
-`PrefixToken` owns the matched payload and separator provenance. Prefix lexer
-rules consume spaces after the required tab, so those spaces never become
-header or tier content. The same carrier covers ordinary headers, embedded
-speaker headers, dependent prefixes, and main-tier separators. AST header lines,
-main tiers and dependent entries retain the admitted `TierSeparator` through
-model lowering. Both backends use the shared file validator and its CA
-policy; there is no main-tier-only whitespace scan or separate CA probe. Separator spans are omitted from serialized AST/model metadata, and
+### Extra separator whitespace belongs to lexical admission
+
+`PrefixToken` owns the matched payload. Prefix lexer rules consume spaces and
+tabs after the required tab, so that extra whitespace never becomes header or
+tier content: CHAT trims it, and it is never an error. The same carrier covers
+ordinary headers, embedded speaker headers, dependent prefixes, and main-tier
+separators. Neither backend retains the span of the trimmed whitespace, and
 CHAT serialization writes the canonical tab in both CA and non-CA files.
-
-The source-spec boundary test covers all E758 examples, padded CA headers and
-tiers, canonical non-CA controls, exact byte spans and nonzero source offsets.
-It compares canonical serialized CHAT with tree-sitter. The lexer prefix payload
-and header/dependent-entry AST shapes change; the file inspection snapshot
-records that API change.
 
 ### Registry-owned native character classes
 
@@ -947,7 +1454,7 @@ treat either old failures as a current defect list or passing results as
 completeness guarantees. A clean `--parser re2c` run is not a general validity
 guarantee. Differences in diagnostic specificity, additional diagnostics,
 source locations and recovery remain permissible. Missed errors do not.
-Run the one-way comparison for the complete authored-example failure inventory;
+Run the same-verdict comparison for the complete authored-example inventory;
 a historical diagnostic-set baseline cannot waive the requirement.
 
 Both backends feed the shared model validator, but source information discarded
@@ -961,6 +1468,37 @@ Structural failures use the source owner's enclosing region: a missing group
 annotation highlights its main tier, and an orphan dependent tier its own line.
 These are truthful native locations, not a promise to match tree-sitter's
 recovery point or diagnostic extent.
+
+### Native token admission and marker ownership
+
+The native line scan classifies a lexical token once for terminator or
+linker policy. Both grammar productions use the same table. A terminator
+constructor still needs a span bound to the original source. The
+separator grammar selects a separator token before requesting its
+span, so other tokens do no separator coordinate work.
+
+A word's parsed replacement and ordered markers stay together until
+the caller selects its result. Main-tier content consumes the marker
+run through the shared chain fold. The single-word route attaches
+scoped markers and refuses a retrace before it would allocate a
+wrapper. Scoped annotation admission excludes unsupported model
+payloads at construction. The spacing scan asks about annotation
+syntax only when the preceding token could require a separator.
+
+```mermaid
+flowchart TD
+    Source[Lexed word and following markers] --> Run[Word with an ordered marker run]
+    Run --> Chain[Fold main-tier chains and retraces]
+    Run --> Word[Attach scoped markers for a word fragment]
+    Word --> Return[Return the admitted word]
+    Word --> Reject[Refuse a retrace in a word fragment]
+```
+
+Participant-list transitions operate on the admitted word, comma,
+separator and line-end roles. Unexpected input has a separate recovery
+case. Bullet text uses one plain-text route alongside continuation,
+picture and timing payloads. The lexer error report borrows its tokens
+and ranges and writes directly into the report string.
 
 ## CLI Usage
 
@@ -983,26 +1521,31 @@ are parser-specific, switching parsers does not invalidate the other's cache.
 `equivalence_tests::equivalence_reference_corpus` checks each reference file
 as authored and with CRLF and lone-CR transport newlines. Each backend's own
 parse observation must produce a model without error-severity or internal
-diagnostics before `SemanticEq` comparison. Ordinary warnings need not agree.
+diagnostics; the two models must then be identical: `SemanticEq` agreement and
+structural equality, source positions and written spellings included.
+`equivalence_legal_specification_examples` requires the same of every
+specification example that is valid CHAT (claimed `nothing` or warnings only).
+Ordinary warnings need not agree.
 The batch retains failures and rejects an empty comparison population.
 This does not run complete shared-model validation, compare serialized bytes,
 or compare each transport's model against that backend's authored-input model.
 
-The spec workspace's `construct_parsing` integration test loads all authored
-construct examples through the canonical loader and selects each public API
-from its declared level and input shape. It compares both parsers with authored,
-CRLF and lone-CR input, at zero and nonzero offsets, and with implicit,
-explicit-empty, NoAlign, CA and combined CA/NoAlign context where the API
-provides contextual parsing. Whole-file calls have no
-contextual overload. The maintained template wraps overlap-point fragments.
-Empty populations or categories, duplicate identities, unknown shapes, rejected models and
-error-bearing or internally failed observations refuse acceptance.
+The spec workspace's `example_fragments` integration test reads every
+committed example its page claims `nothing` for (notation, gallery and each
+rule's valid files) and cuts each into the fragments the public APIs take:
+each header line, each utterance, each main tier and each dependent tier,
+besides the whole file. It compares both parsers on each with authored, CRLF
+and lone-CR input, at zero and nonzero offsets, and under every invocation
+fitting the file's conversation mode (implicit and explicit standard for an
+ordinary file, explicit CA for one declaring `@Options: CA`). Whole-file calls
+have no contextual overload. An empty deck, rejected models and error-bearing
+or internally failed observations refuse acceptance.
 
 This test runs in `just test-spec` and the existing spec-workspace CI test step.
 For focused feedback:
 
 ```bash
-cargo test --manifest-path spec/Cargo.toml -p spec-runtime-tools --test construct_parsing --locked -- --nocapture
+cargo test --manifest-path spec/Cargo.toml -p spec-runtime-tools --test example_fragments --locked -- --nocapture
 ```
 
 It does not compare authored CSTs, run whole-file validation, prove location
@@ -1018,20 +1561,47 @@ themselves. These are finite parse-only expectations; the existing omission
 refusal controls remain separate, and typed-subcomponent populations still
 require their own coverage.
 
-The error-spec comparison `backends_report_every_tree_sitter_error` measures every
-declared example, including legal claims and deferred codes. It retains parsing
-and shared-validation findings separately, and rejects silence or warning-only
-re2c output whenever tree-sitter reports an error. Error codes and rejection
-stages may differ; code-set equality is informational only. Internal failures
-refuse measurement rather than passing as generic input errors.
+Legal-example comparison admits each parser's original source-bound product.
+It compares the raw models, then moves each into alignment and complete
+validation under the example's declared name and rule profile. The
+independent JSON outputs come from those same validated models. The comparison
+checks the compact bytes directly and retains no intermediate JSON value trees.
 
-Passing this finite file-level comparison does not prove every CHAT rule, every
-supported fragment API or every fault within a multi-fault input is covered.
-Fragment/coordinate contracts and isolated invalid controls remain separate.
+```mermaid
+flowchart LR
+    source["Authored source, name and rules"] --> parser["Each backend parses"]
+    parser --> admitted["Admit each original model, extent and findings"]
+    admitted --> raw["Compare before alignment"]
+    raw --> validated["Align and validate these models"]
+    validated --> result["Compare computed models and JSON"]
+```
+
+The authored claim selects one whole-file peer qualification. Valid
+examples enter model and JSON comparison. Invalid examples enter
+`backends_reject_each_invalid_authored_example`, which requires an error
+from each parser and retains the parse and validation observations. This
+shares the canonical example population without sending valid sources
+through a second verdict campaign.
+
+```mermaid
+flowchart LR
+    source["Authored bytes, name, rules and claim"] --> claim{"What verdict does the claim require?"}
+    claim -->|Valid| models["Both completed models and JSON must agree"]
+    claim -->|Invalid| errors["Both invocations must establish input rejection"]
+    errors --> faults["A tool failure or missing rejection fails the run"]
+```
+
+The file-level comparison covers every authored invalid file. Isolated
+invalid controls remain useful when several distinct faults could produce
+the rejection. Fragment qualification exercises its own entry points.
+Unbuilt measurements retain the parser findings and cannot invent a
+validation result. The rejection run finishes each transport's full
+inventory before reporting failures.
+
 Run the current report with:
 
 ```bash
-cargo test -p talkbank-parser-re2c --test integration error_parity::backends_report_every_tree_sitter_error --locked -- --exact --nocapture
+cargo test -p talkbank-parser-re2c --test integration error_parity::backends_reject_each_invalid_authored_example --locked -- --exact --nocapture
 ```
 
 No wild-corpus percentage or performance figure is recorded here; measure
@@ -1043,9 +1613,9 @@ Run benchmarks: `cargo bench -p talkbank-parser-re2c --bench parse_comparison`
 
 Inspect the selected operation before comparing numbers. The suite separates
 Tree-sitter construction from reuse, fixed reference-file batches, fragments
-and lexing. Native free-function cases return intermediate AST results, while
-Tree-sitter file cases produce shared models; these are not uniformly equivalent
-end-to-end operations. The benchmark is not a validity/equivalence test or a
+and lexing. File cases use the shared `ChatParser` result boundary, including
+diagnostic collection. Tree-sitter construction and reuse have separate cases.
+Lex-only and fragment cases measure their own selected operations. The benchmark is not a validity/equivalence test or a
 measurement of complete CLI validation, cache use, I/O or diagnostics rendering.
 
 ## When to Use Which
@@ -1075,26 +1645,72 @@ See [`crates/talkbank-parser-re2c/docs/parity-report.md`](https://github.com/Tal
 for retained measurements, divergence categories and their stated limits.
 Its historical entries are not an authoritative current defect queue.
 
+### Recovered-model survey
+
+The `corpus_model_survey` example reads each named source once and uses
+both parsers on those bytes. A completed pair can carry native rejection
+or two models. When semantic equality finds a mismatch, the independent
+structural comparison retains its first location. The survey publishes
+only after all selected inputs complete. Use the parity report above to
+run a bounded survey and interpret its report fields.
+
+```mermaid
+flowchart TD
+    Source[Selected CHAT sources] --> Pair[Read each source and parse once per backend]
+    Pair --> Complete{Both diagnostic batches complete?}
+    Complete -->|No| Failure[Refuse publication]
+    Complete -->|Yes| Compare[Classify native rejection or compare models]
+    Compare --> Records[Retain typed first differences]
+    Records --> Survey[Complete nonempty survey]
+    Survey --> Report[Serialize and atomically publish the report]
+```
+
+### Unreadable free-text bodies, judged once for both backends
+
+Before either backend reads a free-text tier's body (`%com`, `%eng`, the
+other standard text tiers, `%x` tiers), the shared model judges it:
+`UnreadableTextTier::judge_line` reads the label and body from the tier
+line the backend delimited, and a U+0015 that opens no media bullet (or, on
+`%com`, no `%pic` reference) makes the body unreadable. It then reports the
+one E316, at that U+0015, and returns `DependentTier::UnreadableText`: the
+label and the line's location, no text. The re2c backend does not admit the
+body's tokens (so its lexer's error token at each stray U+0015 is not
+reported); the Tree-sitter backend does not run the per-tier reader (whose
+recovery once kept the words before the bad U+0015 as a parsed `%com`, or
+reported E316 and E330 and dropped the tier). Same line, same model, same
+diagnostic.
+
+```mermaid
+flowchart LR
+    line["free-text tier line<br/>delimited by either backend"] --> judge["UnreadableTextTier::judge_line<br/>(talkbank-model)"]
+    judge -->|"every U+0015 opens a bullet<br/>(or %pic on %com)"| read["backend reads the body<br/>as text"]
+    judge -->|"a stray U+0015"| marker["one E316 at that U+0015<br/>+ UnreadableText marker<br/>(label, location, no text)"]
+    judge -->|"not a free-text label,<br/>or no separator"| own["backend's own grammar"]
+```
+
 ### Native text-tier lexical rejection
 
 The native whole-file parser admits text-body tokens as a complete sequence.
-A lexical error rejects that sequence, retaining the original label and full
-source in `DependentTier::UnparsedText`; it cannot construct successful text
-from a filtered subsequence. Numeric bullets already represented explicitly as
+A lexical error the shared judgment above does not cover rejects that
+sequence, and the tier becomes the same `UnreadableText` marker; it cannot
+construct successful text from a filtered subsequence. Numeric bullets already represented explicitly as
 `UnparsedBullet` keep that narrower recovery. Alignment-bearing Phon tiers keep
 their existing dedicated unparsed variants and alignment taint.
 
 An incomplete dependent prefix also enters rejected-text recovery before any
 body grammar can run. Only a complete lexer-owned prefix selects the body
-parser. Missing colon/tab delimiters remain in the retained original line;
-serialization cannot silently insert them or turn the content into an ordinary
-text tier. File and dependent-fragment APIs share this admission boundary.
+parser. The line becomes the `UnreadableText` marker under its label;
+serialization cannot silently insert the missing colon/tab delimiters or turn
+the content into an ordinary text tier. File and dependent-fragment APIs
+share this admission boundary.
 
-`UnparsedText` is always invalid, including after JSON import, and retains its
-label for duplicate detection and replacement. Sanitization and utterance
-splitting drop it because its text has not been admitted for transformation.
-The native text-fragment API continues to reject diagnosed malformed content.
-This does not require Tree-sitter to recover an identical model.
+The marker is never valid: an utterance holding one is not parse-clean, so
+construction validation (`validate_construction`) refuses it as a line that
+did not parse, and no writer
+receives it, because a document holding one is not an `ErrorFreeChatFile`
+(from a parse or from JSON). It keeps its label for duplicate detection and
+replacement. The native text-fragment API continues to reject diagnosed
+malformed content.
 
 ### Native unattached annotations
 
@@ -1118,3 +1734,67 @@ including nested groups and unlocated JSON imports. Quotations, phonological
 groups and sign groups need no annotation of their own, but their enclosed
 angle groups retain that requirement. This does not reconstruct a group from a
 backend's discarded ERROR text or require identical backend recovery.
+
+## Native final assembly and recovery observation
+
+Tree-sitter can surface a dependent recovery line after its main utterance has
+already been lowered. The native line sink temporarily owns that final line,
+attaches the source-adjacent recovery, then consumes the recorded health through
+final observation. Both success and refusal restore the actual owned line.
+Late recovery therefore retains its original parse origin and newly observed
+damage. Reading parse health subsequently uses the completed observation.
+
+Adaptive `%wor` lowering keeps raw utterance tiers and deferred word tiers in
+one `UtteranceUnderConstruction<D>`. Its private deferral operation derives each
+source slot from that owner's current prefix and earlier deferrals. When the
+plan finishes the utterance (`TierRouting::finish_utterance`), still inside the
+parse, `DeferredWordTiming` consumes each deferred tier's intrinsic diagnostic
+admission and places every tier that lowered cleanly at its source slot, then
+the funnel finishes the utterance with all of them in place. A tier is never
+held past its parse to be inserted into a finished utterance, so no route can
+add unparsed content to an utterance a parse already vouched for.
+
+```mermaid
+flowchart TD
+    native[Source-bound native utterance] --> raw[Raw tiers and deferred words share one owner]
+    raw --> admission[Consume each deferred tier's intrinsic diagnostic admission]
+    admission --> place[Place clean word tiers at their source slots; record the rest as removed]
+    place --> observed[Finish health on the complete utterance, inside the parse]
+    observed --> file[Document model]
+    file --> recovery[Source-adjacent late recovery appended to the owned final line]
+    recovery --> sweep[The funnel's sweep records every reported error]
+```
+
+Placement inserts each retained tier once at its source slot; a slot past the
+utterance's end is a tool failure that refuses the plan, never a clamped
+position. Rejected word tiers retain their individual removal receipts. Later
+validation may remove additional source-bound word tiers through the existing
+candidate owner.
+Header-dependent lowering separates `PlanDecision`, `TierRouting` and
+`LoweredPlan`. `PlanDecision` consumes the complete header selection before
+choosing a routing owner. `WordTimingPlan` has an uninhabited direct-entry type
+and implements the decision interface. Its selected preserve route uses
+`RetainAll`, whose deferred type is `Infallible`. Its selected deferred route uses
+`DeferredWordTiming`, whose private fields hold the tiers it placed and
+removed, or the tool failure that refused it. Only those concrete routes
+implement per-tier routing.
+
+```mermaid
+flowchart TD
+    source[One source-bound document walk] --> headers[Retain lines until complete header selection]
+    headers --> decision[Consume WordTimingPlan decision once]
+    decision --> preserve[RetainAll with Infallible deferred type]
+    decision --> deferred[DeferredWordTiming places word tiers as utterances finish]
+    preserve --> complete[SelectedWordTimingPlan Preserved]
+    deferred --> raw[SelectedWordTimingPlan Deferred]
+    raw --> admitted[Consume the placed and removed tier maps, or the tool failure]
+    complete --> validation[Complete model admission]
+    admitted --> validation
+```
+
+`SelectedWordTimingPlan` retains the selected completion payload. It implements
+`LoweredPlan` for source identity and diagnostic admission. It supplies no tier
+routing interface. Each concrete route therefore omits the repeated policy
+branch on every dependent tier, and the preserve path has no pending-line
+catch-all. Source recovery and deferred diagnostic order stay with their existing
+owners.

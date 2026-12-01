@@ -7,17 +7,30 @@ mod timing_contracts;
 #[path = "merge_metadata_corpus.rs"]
 mod metadata_contracts;
 
+use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::{ChatFile, Header, Line, SemanticEq, TranscriptName};
-use talkbank_model::validation::{AlignmentValidation, ValidationPolicy};
-use talkbank_model::{NullErrorSink, RuleSelection, UtteranceIdx, WriteChat};
+use talkbank_model::{ErrorFreeChatFile, NullErrorSink, RuleSelection, UtteranceIdx, WriteChat};
 use talkbank_parser::TreeSitterParser;
-use talkbank_parser_tests::{chat_corpus::ChatCorpus, test_error::strict_parse};
+use talkbank_parser_tests::test_error::valid_edit;
+use talkbank_parser_tests::{
+    chat_corpus::ChatCorpus,
+    test_error::{refused_by_validation, strict_parse, strict_valid},
+};
 use talkbank_transform::transcript_merge::{
     DonorFate, DonorIdx, DraftOrderReason, MergeError, MergeOrigin, ReferenceFate, ReferenceIdx,
     RelativeOrderConstraint, SourceBoundDonorSelection, default_strip_tiers,
     merge_chat_files_with_donor_selection,
 };
 
+// Test state talkbank-parser-tests-merge-corpus-state: the canonical reference corpus is read
+// because its real headers, tiers and overlaps exercise projection and round-trip behavior. Parser
+// and models are local.
+
+/// Guards: timed reference speech rejects correspondence that reverses disjoint turns.
+/// Kind: boundary
+/// Not a type: the source-bound projection proves identity, while the actual interval ordering is a merge-admission obligation.
+/// State: [talkbank-parser-tests-merge-corpus-state]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn timed_reference_refuses_correspondence_that_reverses_disjoint_speech() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -26,16 +39,14 @@ fn timed_reference_refuses_correspondence_that_reverses_disjoint_speech() {
     let source = std::fs::read_to_string(&path).expect("canonical timed speech");
     let file = strict_parse(parser.parse_chat_file(&source)).expect("reference syntax");
     let valid = file
-        .validate_with_policy(
-            ValidationPolicy::new(
-                RuleSelection::new(),
-                AlignmentValidation::IncludeTierAlignment,
-            ),
+        .align()
+        .validated(
+            RuleSelection::new(),
             &NullErrorSink,
             TranscriptName::for_path(&path),
         )
         .expect("valid reference");
-    let file = valid.document();
+    let file = &valid;
     let before = file.to_chat_string();
     let turns: Vec<_> = file.utterances().collect();
     assert_eq!(turns.len(), 2);
@@ -60,40 +71,39 @@ fn timed_reference_refuses_correspondence_that_reverses_disjoint_speech() {
                 .start_ms
     );
     let retained = turns[0].main.speaker.clone();
-    let mut reference = file.clone();
+    let mut reference = file.edit_copy();
     reference
-        .lines
+        .lines_mut()
         .retain(|line| !matches!(line, Line::Utterance(u) if u.main.speaker != retained));
-    let mut donor = file.clone();
+    let mut donor = file.edit_copy();
     donor
-        .lines
+        .lines_mut()
         .retain(|line| !matches!(line, Line::Utterance(u) if u.main.speaker == retained));
     let reference_index = ReferenceIdx::new(UtteranceIdx::new(0));
     let donor_index = DonorIdx::new(UtteranceIdx::new(0));
-    let selection =
-        SourceBoundDonorSelection::bind(file, &donor, vec![DonorIdx::new(UtteranceIdx::new(1))])
-            .expect("source-preserving speaker projection")
-            .with_relative_order(
-                &reference,
-                vec![RelativeOrderConstraint::DonorBefore {
-                    donor: donor_index,
-                    reference: reference_index,
-                }],
-            )
-            .expect("coordinate-consistent proposal is not a timing proof");
-    let result = merge_chat_files_with_donor_selection(
+    let reference = valid_edit(reference);
+    let donor = valid_edit(donor);
+    let selection = SourceBoundDonorSelection::bind(
         &reference,
-        &selection,
-        std::slice::from_ref(&retained),
-        &[],
-    );
+        file,
+        &donor,
+        vec![DonorIdx::new(UtteranceIdx::new(1))],
+    )
+    .expect("source-preserving speaker projection")
+    .with_relative_order(vec![RelativeOrderConstraint::DonorBefore {
+        donor: donor_index,
+        reference: reference_index,
+    }])
+    .expect("coordinate-consistent proposal is not a timing proof");
+    let result =
+        merge_chat_files_with_donor_selection(&selection, std::slice::from_ref(&retained), &[]);
     assert!(
         matches!(result, Err(MergeError::RelativeOrderTimingConflict { reference, donor })
         if reference == reference_index && donor == donor_index),
         "correspondence cannot reverse disjoint recorded speech: {result:?}"
     );
-    let flagged = selection.with_flagged_draft_order(&reference);
-    let result = merge_chat_files_with_donor_selection(&reference, &flagged, &[retained], &[]);
+    let flagged = selection.with_flagged_draft_order();
+    let result = merge_chat_files_with_donor_selection(&flagged, &[retained], &[]);
     assert!(
         matches!(result, Err(MergeError::RelativeOrderTimingConflict { reference, donor })
         if reference == reference_index && donor == donor_index),
@@ -106,6 +116,11 @@ fn timed_reference_refuses_correspondence_that_reverses_disjoint_speech() {
     );
 }
 
+/// Guards: an untimed review draft retains speech and exposes unresolved ordering.
+/// Kind: policy
+/// Not a type: the carried models cannot supply absent acoustic chronology, so the review outcome must preserve that uncertainty.
+/// State: [talkbank-parser-tests-merge-corpus-state]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_untimed_review_draft_preserves_speech_and_visible_uncertainty() {
     let path = talkbank_parser_tests::repo_paths::workspace_root()
@@ -114,27 +129,28 @@ fn reference_untimed_review_draft_preserves_speech_and_visible_uncertainty() {
     let text = std::fs::read_to_string(&path).expect("reference");
     let file = strict_parse(parser.parse_chat_file(&text))
         .expect("reference parses")
-        .validate_with_policy(
-            ValidationPolicy::new(
-                RuleSelection::new(),
-                AlignmentValidation::IncludeTierAlignment,
-            ),
+        .align()
+        .validated(
+            RuleSelection::new(),
             &NullErrorSink,
             TranscriptName::for_path(&path),
         )
         .expect("valid reference");
-    let source = file.document();
+    let source = &file;
     let retained = talkbank_model::SpeakerCode::new("CHI");
-    let mut reference = source.clone();
+    let mut reference = source.edit_copy();
     reference
-        .lines
+        .lines_mut()
         .retain(|line| !matches!(line, Line::Utterance(u) if u.main.speaker != retained));
-    let mut donor = source.clone();
+    let mut donor = source.edit_copy();
     donor
-        .lines
+        .lines_mut()
         .retain(|line| !matches!(line, Line::Utterance(u) if u.main.speaker == retained));
     assert!(source.utterances().all(|u| u.main.content.bullet.is_none()));
+    let reference = valid_edit(reference);
+    let donor = valid_edit(donor);
     let selection = SourceBoundDonorSelection::bind(
+        &reference,
         source,
         &donor,
         vec![
@@ -144,28 +160,11 @@ fn reference_untimed_review_draft_preserves_speech_and_visible_uncertainty() {
     )
     .expect("original speaker projection");
     assert!(matches!(
-        merge_chat_files_with_donor_selection(
-            &reference,
-            &selection,
-            std::slice::from_ref(&retained),
-            &[]
-        ),
+        merge_chat_files_with_donor_selection(&selection, std::slice::from_ref(&retained), &[]),
         Err(MergeError::AmbiguousUtteranceOrder { .. })
     ));
-    let selection = selection.with_flagged_draft_order(&reference);
-    assert!(
-        matches!(
-            merge_chat_files_with_donor_selection(
-                &reference.clone(),
-                &selection,
-                std::slice::from_ref(&retained),
-                &[]
-            ),
-            Err(MergeError::InvalidRelativeOrder)
-        ),
-        "permission belongs to the bound source"
-    );
-    let merged = merge_chat_files_with_donor_selection(&reference, &selection, &[retained], &[])
+    let selection = selection.with_flagged_draft_order();
+    let merged = merge_chat_files_with_donor_selection(&selection, &[retained], &[])
         .expect("explicitly flagged review draft");
     assert!(merged.bullet_edits().is_empty());
     assert_eq!(merged.draft_order_reviews().len(), 2);
@@ -198,60 +197,108 @@ fn reference_untimed_review_draft_preserves_speech_and_visible_uncertainty() {
         );
     }
     let reported = merged.report(|_, _| panic!("complementary projections lose no speech"));
-    for line in &reported.file().lines {
-        if let Line::Header { header, .. } = line {
+    for line in reported.file().lines() {
+        if let Line::Header(header) = line {
             assert!(
-                reference.lines.iter().chain(&donor.lines).any(|original| {
-                    matches!(original, Line::Header { header: source, .. }
-                    if source.to_chat_string() == header.to_chat_string())
-                }),
+                reference
+                    .lines()
+                    .iter()
+                    .chain(donor.lines())
+                    .any(|original| {
+                        matches!(original, Line::Header(source)
+                    if source.header().to_chat_string() == header.header().to_chat_string())
+                    }),
                 "no invented review header"
             );
         }
     }
 }
 
+/// Guards: a missing ID fails validation with the join's diagnostic, so no merge receives it.
+/// Kind: policy
+/// Not a type: recovery-free edit admission can retain a missing ID; that validation refuses it with the join's code is a rule over concrete headers.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn missing_id_spec_refuses_merge_with_original_join_diagnostic() {
-    use talkbank_transform::transcript_merge::merge_chat_files_by_source_order;
     let parser = TreeSitterParser::new().expect("parser");
     let path = talkbank_parser_tests::repo_paths::workspace_root()
-        .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E522_2.cha");
+        .join("spec/rules/E522/participant-without-id.cha");
     let source = std::fs::read_to_string(path).expect("authored missing-ID spec");
     let errors = talkbank_model::ErrorCollector::new();
-    let file = parser.parse_chat_file_streaming(&source, &errors);
-    let original_diagnostics = errors.into_vec();
+    let mut file = parser.parse_chat_file_streaming(&source, &errors);
+    // A missing @ID is a validation finding, not a parse error: the parse
+    // reports nothing, and validation reports the join's E522 once.
+    assert!(errors.into_vec().is_empty(), "the parse itself is clean");
+    let validation = talkbank_model::ErrorCollector::new();
+    file.report(
+        talkbank_model::validation::ReportCoverage::new(
+            talkbank_model::RuleSelection::new(),
+            talkbank_model::validation::AlignmentValidation::Structure,
+        ),
+        &validation,
+        talkbank_model::model::TranscriptName::Anonymous,
+    );
+    let original_diagnostics: Vec<_> = validation
+        .into_vec()
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == talkbank_model::ErrorCode::SpeakerNotDefined)
+        .collect();
     assert_eq!(original_diagnostics.len(), 1);
-    assert_eq!(
-        original_diagnostics[0].code,
-        talkbank_model::ErrorCode::SpeakerNotDefined
+    assert!(
+        original_diagnostics[0].location.span().is_some(),
+        "validation locates the missing @ID at its declaration"
     );
-    let before = file.to_chat_string();
-    let retained = file.unique_utterance_speakers();
-    let result = merge_chat_files_by_source_order(&file, &file, &retained, &[]);
-    let Err(MergeError::InvalidParticipantJoin { diagnostics }) = result else {
-        panic!("missing identity metadata must refuse before issuing a merge: {result:?}");
-    };
-    assert_eq!(
-        diagnostics, original_diagnostics,
-        "rejoining source headers must retain the exact diagnostic and location"
+    // An admitted file can still reach the same state by an edit: the spec's
+    // declaration with the child's @ID present parses without error, and
+    // removing that @ID (an edit, not a parse) keeps the parse's locations.
+    // The merge's own participant join must refuse it with the exact parse
+    // diagnostic, location included.
+    let with_id = source.replacen(
+        "@ID:\teng|corpus|MOT",
+        "@ID:\teng|corpus|CHI|||||Target_Child|||\n@ID:\teng|corpus|MOT",
+        1,
     );
-    assert_eq!(
-        file.to_chat_string(),
-        before,
-        "refusal cannot invent an ID or drop speech"
-    );
-    assert_eq!(file.utterances().count(), 2);
+    assert_ne!(with_id, source, "the spec declares MOT's @ID");
+    let mut located = strict_valid(parser.parse_chat_file(&with_id))
+        .expect("the declaration with every @ID parses")
+        .into_editable();
+    located.document_mut().lines_mut().retain(|line| {
+        !matches!(line, Line::Header(header)
+            if matches!(header.as_ref(), Header::ID(id) if id.speaker.as_written() == "CHI"))
+    });
+    assert!(located.document().lines().semantic_eq(file.lines()));
+    // The missing @ID is invalid CHAT, so the edited model never reaches a
+    // merge: validation refuses it with the join's own diagnostic.
+    let diagnostics = refused_by_validation(located);
+    for expected in &original_diagnostics {
+        assert!(
+            diagnostics.iter().any(|d| d.code == expected.code),
+            "validation keeps the join diagnostic {expected:?}: {diagnostics:?}"
+        );
+    }
 }
 
+// Test concurrency talkbank-parser-tests-merge-corpus-isolation: shared reference source snapshots
+// are immutable. All model/proposal owners are local, and no worker, service or destination is
+// used.
+
+// Test state talkbank-parser-tests-merge-corpus-state-2: read-only canonical source bytes and
+// local immutable admitted models. Parent proposals are in-memory external coordinate inputs, with
+// no published corpus output.
+
+/// Guards: Backward timed speech fails validation, so no merge route receives it
+/// Kind: boundary
+/// Not a type: merges read only valid transcripts (ErrorFreeDocument), so the type keeps this
+///   file out; that the E362 example's starts (ten, eight, fifteen seconds) are refused as backward
+///   timing is the validation rule checked here. Parse admission cannot establish chronological validity.
+/// State: [talkbank-parser-tests-merge-corpus-state-2]
+/// Concurrency: [talkbank-parser-tests-merge-corpus-isolation]
 #[test]
 fn backward_timing_spec_refuses_merge_without_sorting_source_turns() {
-    use talkbank_transform::transcript_merge::{
-        merge_chat_files, merge_chat_files_by_source_order,
-    };
     let parser = TreeSitterParser::new().expect("parser");
     let path = talkbank_parser_tests::repo_paths::workspace_root()
-        .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E362_2.cha");
+        .join("spec/rules/E362/a-bullet-that-starts-before-the-previous-bullet.cha");
     let source = std::fs::read_to_string(path).expect("authored backwards-timing spec");
     // This input is syntactically parsed, not validation-admitted. Both model
     // entry points must refuse its ordering defect before issuing a merge.
@@ -270,54 +317,52 @@ fn backward_timing_spec_refuses_merge_without_sorting_source_turns() {
         })
         .collect();
     assert_eq!(starts, [10000, 8000, 15000]);
-    let retained = file.unique_utterance_speakers();
-    let before = file.to_chat_string();
-    type MergeOperation = fn(
-        &ChatFile,
-        &ChatFile,
-        &[talkbank_model::SpeakerCode],
-        &[String],
-    )
-        -> Result<talkbank_transform::transcript_merge::Merged, MergeError>;
-    for operation in [
-        merge_chat_files as MergeOperation,
-        merge_chat_files_by_source_order,
-    ] {
-        let result = operation(&file, &file, &retained, &[]);
-        assert!(
-            matches!(result, Err(MergeError::SourceTimelineReversal {
-            previous: MergeOrigin::Retained(previous), current: MergeOrigin::Retained(current),
-        }) if previous == ReferenceIdx::new(UtteranceIdx::new(0))
-            && current == ReferenceIdx::new(UtteranceIdx::new(1))),
-            "reversal must identify its original neighboring turns: {result:?}"
-        );
-        assert_eq!(
-            file.to_chat_string(),
-            before,
-            "refusal must not sort or retime source"
-        );
-    }
+    // Backward timing is invalid CHAT (E362), so neither merge route can
+    // receive this file: validation is its refusal.
+    let failure = file
+        .align()
+        .validated(
+            talkbank_model::RuleSelection::new(),
+            &talkbank_model::NullErrorSink,
+            talkbank_model::model::TranscriptName::Anonymous,
+        )
+        .expect_err("backward timing is invalid");
+    assert!(
+        failure
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == talkbank_model::ErrorCode::TimestampBackwards)
+    );
 }
 
+/// Guards: Mixed timing refuses timed placement while preserving known source order
+/// Kind: policy
+/// Not a type: ErrorFreeDocument carries a validity proof, validated source owners retain completed
+///   alignment, and SourceBoundDonorSelection binds selected rows, parent coordinates and the
+///   reference before policies can be attached. Source order and timed exterior are separate
+///   capabilities. Immutable input borrows remove five serialization replays across the two timing
+///   contracts. E732_1 has one timed and one untimed turn. Timed merging must name the second
+///   original turn as unpositioned, while source-order merging retains both exact source payloads
+///   and no bullet edits.
+/// State: [talkbank-parser-tests-merge-corpus-state-2]
+/// Concurrency: [talkbank-parser-tests-merge-corpus-isolation]
 #[test]
 fn canonical_mixed_timing_refuses_to_invent_retained_turn_positions() {
     use talkbank_transform::transcript_merge::merge_chat_files;
     let parser = TreeSitterParser::new().expect("parser");
     let path = talkbank_parser_tests::repo_paths::workspace_root()
-        .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E732_1.cha");
+        .join("spec/rules/E732/untimed-utterance-control.cha");
     let source = std::fs::read_to_string(&path).expect("authored mixed-timing spec");
     let file = strict_parse(parser.parse_chat_file(&source)).expect("spec syntax");
     let valid = file
-        .validate_with_policy(
-            ValidationPolicy::new(
-                RuleSelection::new(),
-                AlignmentValidation::IncludeTierAlignment,
-            ),
+        .align()
+        .validated(
+            RuleSelection::new(),
             &NullErrorSink,
             TranscriptName::for_path(&path),
         )
         .expect("E732 default-mode control is legal CHAT");
-    let file = valid.document();
+    let file = &valid;
     let times: Vec<_> = file
         .utterances()
         .map(|u| {
@@ -331,18 +376,12 @@ fn canonical_mixed_timing_refuses_to_invent_retained_turn_positions() {
         .collect();
     assert_eq!(times, [Some(1000), None]);
     let retained = file.unique_utterance_speakers();
-    let before = file.to_chat_string();
     let result = merge_chat_files(file, file, &retained, &[]);
     assert!(
         matches!(result,
         Err(MergeError::UnpositionedUtterance { origin: MergeOrigin::Retained(index) })
             if index == ReferenceIdx::new(UtteranceIdx::new(1))),
         "timed merge must refuse original untimed turn 1: {result:?}"
-    );
-    assert_eq!(
-        file.to_chat_string(),
-        before,
-        "refusal cannot change source timing"
     );
     let ordered = talkbank_transform::transcript_merge::merge_chat_files_by_source_order(
         file,
@@ -367,6 +406,18 @@ fn canonical_mixed_timing_refuses_to_invent_retained_turn_positions() {
     assert!(ordered.bullet_edits().is_empty());
 }
 
+/// Guards: Source-bound selection admits actual identity and rejects raw coordinate faults
+/// Kind: boundary
+/// Not a type: ErrorFreeDocument carries a validity proof, validated source owners retain completed
+///   alignment, and SourceBoundDonorSelection binds selected rows, parent coordinates and the
+///   reference before policies can be attached. Source order and timed exterior are separate
+///   capabilities. Immutable input borrows remove five serialization replays across the two timing
+///   contracts. Native reference models must bind their exact parent population or refuse actual
+///   timeline reversal. External extra, out-of-range and reversed parent arrays must be rejected
+///   before an admitted selection exists. Those raw coordinate vectors intentionally enter the
+///   admission boundary.
+/// State: [talkbank-parser-tests-merge-corpus-state-2]
+/// Concurrency: [talkbank-parser-tests-merge-corpus-isolation]
 #[test]
 fn reference_donor_selection_binds_identity_and_refuses_invalid_coordinates() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -375,7 +426,7 @@ fn reference_donor_selection_binds_identity_and_refuses_invalid_coordinates() {
     let mut invalid_coordinates = 0;
     for fixture in corpus.fixtures() {
         let file =
-            strict_parse(parser.parse_chat_file(fixture.source())).expect("reference parses");
+            strict_valid(parser.parse_chat_file(fixture.source())).expect("reference parses");
         let count = file.utterances().count();
         let parents: Vec<_> = (0..count)
             .map(|i| DonorIdx::new(UtteranceIdx::new(i)))
@@ -392,7 +443,8 @@ fn reference_donor_selection_binds_identity_and_refuses_invalid_coordinates() {
             reversed |= previous_start.is_some_and(|start| start > bullet.timing.start_ms);
             previous_start = Some(bullet.timing.start_ms);
         }
-        match SourceBoundDonorSelection::bind(&file, &file, parents.clone()) {
+        // Binding does not inspect the reference; the document stands in.
+        match SourceBoundDonorSelection::bind(&file, &file, &file, parents.clone()) {
             Ok(selection) => {
                 assert!(
                     !reversed,
@@ -413,7 +465,7 @@ fn reference_donor_selection_binds_identity_and_refuses_invalid_coordinates() {
         extra.push(DonorIdx::new(UtteranceIdx::new(count)));
         assert!(
             matches!(
-                SourceBoundDonorSelection::bind(&file, &file, extra),
+                SourceBoundDonorSelection::bind(&file, &file, &file, extra),
                 Err(MergeError::InvalidDonorSelection)
             ),
             "parent count must match selection"
@@ -423,7 +475,7 @@ fn reference_donor_selection_binds_identity_and_refuses_invalid_coordinates() {
             outside[0] = DonorIdx::new(UtteranceIdx::new(count));
             assert!(
                 matches!(
-                    SourceBoundDonorSelection::bind(&file, &file, outside),
+                    SourceBoundDonorSelection::bind(&file, &file, &file, outside),
                     Err(MergeError::InvalidDonorSelection)
                 ),
                 "parent must exist in bound original"
@@ -435,7 +487,7 @@ fn reference_donor_selection_binds_identity_and_refuses_invalid_coordinates() {
             backwards.reverse();
             assert!(
                 matches!(
-                    SourceBoundDonorSelection::bind(&file, &file, backwards),
+                    SourceBoundDonorSelection::bind(&file, &file, &file, backwards),
                     Err(MergeError::InvalidDonorSelection)
                 ),
                 "selection cannot reverse source parents"
@@ -448,6 +500,11 @@ fn reference_donor_selection_binds_identity_and_refuses_invalid_coordinates() {
     );
 }
 
+/// Guards: reference-population merges retain speech, metadata and complete fate and loss receipts.
+/// Kind: transcript
+/// Not a type: validated source selection cannot establish the assembled payload, emitted wire bytes or the reporting policy for omitted speech.
+/// State: [talkbank-parser-tests-merge-corpus-state]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_retain_all_merge_preserves_speech_and_total_provenance() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -464,10 +521,17 @@ fn reference_retain_all_merge_preserves_speech_and_total_provenance() {
         // ruling. This contract isolates speech retention, not header deduping.
         let mut in_body = false;
         let mut body_headers = false;
-        for line in &file.lines {
+        for line in file.lines() {
             match line {
+                Line::Record(record) => panic!("a test fixture holds a file record: {record:?}"),
+                Line::Unreadable(line) => {
+                    panic!(
+                        "a test fixture holds an unreadable line: {:?}",
+                        line.bytes()
+                    )
+                }
                 Line::Utterance(_) => in_body = true,
-                Line::Header { header, .. } => {
+                Line::Header(header) => {
                     body_headers |= in_body && !matches!(header.as_ref(), Header::End);
                     body_headers |= matches!(
                         header.as_ref(),
@@ -479,26 +543,23 @@ fn reference_retain_all_merge_preserves_speech_and_total_provenance() {
         if body_headers || file.utterances().next().is_none() {
             continue;
         }
-        let Ok(valid) = file.validate_with_policy(
-            ValidationPolicy::new(
-                RuleSelection::new(),
-                AlignmentValidation::IncludeTierAlignment,
-            ),
+        let Ok(valid) = file.align().validated(
+            RuleSelection::new(),
             &NullErrorSink,
             TranscriptName::Anonymous,
         ) else {
             continue;
         };
-        let file = valid.document();
+        let file = &valid;
         let count = file.utterances().count();
-        let parents = (0..count)
+        let parents: Vec<_> = (0..count)
             .map(|i| DonorIdx::new(UtteranceIdx::new(i)))
             .collect();
-        let selection = SourceBoundDonorSelection::bind(file, file, parents)
+        let selection = SourceBoundDonorSelection::bind(file, file, file, parents.clone())
             .expect("validated source admits identity selection");
         let retained = file.unique_utterance_speakers();
         assert!(
-            matches!(merge_chat_files_with_donor_selection(file, &selection, &[], &[]),
+            matches!(merge_chat_files_with_donor_selection(&selection, &[], &[]),
             Err(MergeError::RetainSpeakersMissing { retain }) if retain.is_empty()),
             "nonempty reference cannot admit an empty retain set"
         );
@@ -509,13 +570,13 @@ fn reference_retain_all_merge_preserves_speech_and_total_provenance() {
                 .find(|u| !first.contains(&u.main.speaker))
                 .expect("second speaker witness");
             assert!(
-                matches!(merge_chat_files_with_donor_selection(file, &selection, first, &[]),
+                matches!(merge_chat_files_with_donor_selection(&selection, first, &[]),
                 Err(MergeError::AmbiguousSpeaker { speaker }) if speaker == conflicting.main.speaker),
                 "both sources carrying an unretained speaker requires adjudication"
             );
             ambiguous_speakers += 1;
         }
-        let merged = merge_chat_files_with_donor_selection(file, &selection, &retained, &[])
+        let merged = merge_chat_files_with_donor_selection(&selection, &retained, &[])
             .unwrap_or_else(|error| {
                 panic!("retain-all merge {}: {error}", fixture.path().display())
             });
@@ -561,7 +622,7 @@ fn reference_retain_all_merge_preserves_speech_and_total_provenance() {
         let reported = merged.report(|_, _| panic!("retain-all cannot drop speech"));
         let output = reported.file().to_chat_string();
         let reparsed =
-            strict_parse(parser.parse_chat_file(&output)).expect("reported merge parses");
+            strict_valid(parser.parse_chat_file(&output)).expect("reported merge parses");
         assert!(
             reported.file().semantic_eq(&reparsed),
             "reported wire semantics"
@@ -570,7 +631,7 @@ fn reference_retain_all_merge_preserves_speech_and_total_provenance() {
             reported.into_file().semantic_eq(&reparsed),
             "consuming report preserves semantics"
         );
-        stripped_tiers += donor_insertion_preserves_selected_payload(file, &selection, &parser);
+        stripped_tiers += donor_insertion_preserves_selected_payload(file, &parents, &parser);
         empty_donor_selection_preserves_participant_refusal(file);
         if retained.len() > 1 {
             reconstruct_speaker_partition(file, &parser);
@@ -616,7 +677,7 @@ fn reference_retain_all_merge_preserves_speech_and_total_provenance() {
 /// Exercise the mandatory reporting transition with an empty donor projection.
 /// All speech, metadata and expected counts come from the admitted reference.
 fn selected_reference_speech_reports_every_drop(
-    source: &ChatFile,
+    source: &talkbank_model::ErrorFreeChatFile<talkbank_model::validation::ValidChatFile>,
     parser: &TreeSitterParser,
     leaves_unmatched_overlap: bool,
 ) -> usize {
@@ -628,17 +689,27 @@ fn selected_reference_speech_reports_every_drop(
         .expect("nonempty source")
         .main
         .speaker;
-    let mut donor = source.clone();
-    donor.lines.retain(|line| match line {
+    let mut donor = source.edit_copy();
+    donor.lines_mut().retain(|line| match line {
+        Line::Record(record) => panic!("a test fixture holds a file record: {record:?}"),
+        Line::Unreadable(line) => {
+            panic!(
+                "a test fixture holds an unreadable line: {:?}",
+                line.bytes()
+            )
+        }
         Line::Utterance(_) => false,
-        Line::Header { header, .. } => match header.as_ref() {
-            Header::ID(id) => &id.speaker == retained,
-            _ => true,
-        },
+        Line::Header(header) => {
+            if let Header::ID(id) = header.as_ref() {
+                id.speaker.written() == Some(retained)
+            } else {
+                true
+            }
+        }
     });
-    for line in &mut donor.lines {
-        if let Line::Header { header, .. } = line
-            && let Header::Participants { entries } = header.as_mut()
+    for line in donor.lines_mut() {
+        if let Line::Header(header) = line
+            && let Header::Participants { entries } = header.header_mut()
         {
             *entries = talkbank_model::model::ParticipantEntries::new(
                 entries
@@ -667,6 +738,7 @@ fn selected_reference_speech_reports_every_drop(
             (speaker, count)
         })
         .collect();
+    let donor = valid_edit(donor);
     let result =
         merge_chat_files_by_source_order(source, &donor, std::slice::from_ref(retained), &[]);
     if leaves_unmatched_overlap {
@@ -715,8 +787,9 @@ fn selected_reference_speech_reports_every_drop(
             "selected speech and tiers stay unchanged"
         );
     }
-    let reparsed = strict_parse(parser.parse_chat_file(&output.to_chat_string()))
-        .expect("reported selection output parses");
+    let reparsed =
+        strict_valid(parser.parse_chat_file(&output.unvalidated_text().into_unvalidated_string()))
+            .expect("reported selection output parses");
     assert!(output.semantic_eq(&reparsed));
     expected_counts
         .iter()
@@ -726,7 +799,10 @@ fn selected_reference_speech_reports_every_drop(
 
 /// Both projections descend from one source, so original adjacency is evidence
 /// of structural order. It is not an assertion about acoustic precedence.
-fn reconstruct_speaker_partition(source: &ChatFile, parser: &TreeSitterParser) {
+fn reconstruct_speaker_partition(
+    source: &talkbank_model::ErrorFreeChatFile<talkbank_model::validation::ValidChatFile>,
+    parser: &TreeSitterParser,
+) {
     let retained = source
         .utterances()
         .next()
@@ -734,14 +810,28 @@ fn reconstruct_speaker_partition(source: &ChatFile, parser: &TreeSitterParser) {
         .main
         .speaker
         .clone();
-    let mut reference = source.clone();
-    reference.lines.retain(|line| match line {
-        Line::Header { .. } => true,
+    let mut reference = source.edit_copy();
+    reference.lines_mut().retain(|line| match line {
+        Line::Record(record) => panic!("a test fixture holds a file record: {record:?}"),
+        Line::Unreadable(line) => {
+            panic!(
+                "a test fixture holds an unreadable line: {:?}",
+                line.bytes()
+            )
+        }
+        Line::Header(_) => true,
         Line::Utterance(u) => u.main.speaker == retained,
     });
-    let mut donor = source.clone();
-    donor.lines.retain(|line| match line {
-        Line::Header { .. } => true,
+    let mut donor = source.edit_copy();
+    donor.lines_mut().retain(|line| match line {
+        Line::Record(record) => panic!("a test fixture holds a file record: {record:?}"),
+        Line::Unreadable(line) => {
+            panic!(
+                "a test fixture holds an unreadable line: {:?}",
+                line.bytes()
+            )
+        }
+        Line::Header(_) => true,
         Line::Utterance(u) => u.main.speaker != retained,
     });
     let mut parents = Vec::new();
@@ -775,8 +865,24 @@ fn reconstruct_speaker_partition(source: &ChatFile, parser: &TreeSitterParser) {
         origins.push(origin);
     }
     assert!(reference_count > 0 && donor_count > 0 && !proposals.is_empty());
+    // A speaker partition can break a rule the whole file keeps (an overlap
+    // whose partner went to the other half); such a half is invalid CHAT and
+    // no merge can receive it.
+    let valid = |edit: talkbank_model::ChatFileEdit| {
+        edit.admit()
+            .expect("recovery-free speaker partition")
+            .validated(
+                talkbank_model::RuleSelection::new(),
+                &talkbank_model::NullErrorSink,
+                talkbank_model::model::TranscriptName::Anonymous,
+            )
+            .ok()
+    };
+    let (Some(reference), Some(donor)) = (valid(reference), valid(donor)) else {
+        return;
+    };
     let bind = || {
-        SourceBoundDonorSelection::bind(source, &donor, parents.clone())
+        SourceBoundDonorSelection::bind(&reference, source, &donor, parents.clone())
             .expect("speaker projection preserves source/header coordinates")
     };
     let mut contradictory = proposals.clone();
@@ -790,34 +896,17 @@ fn reconstruct_speaker_partition(source: &ChatFile, parser: &TreeSitterParser) {
     });
     assert!(
         matches!(
-            bind().with_relative_order(&reference, contradictory),
+            bind().with_relative_order(contradictory),
             Err(MergeError::InvalidRelativeOrder)
         ),
         "contradictory source order must refuse"
     );
     let selection = bind()
-        .with_relative_order(&reference, proposals)
+        .with_relative_order(proposals)
         .expect("original source adjacency is consistent");
-    let unrelated_copy = reference.clone();
-    assert!(
-        matches!(
-            merge_chat_files_with_donor_selection(
-                &unrelated_copy,
-                &selection,
-                std::slice::from_ref(&retained),
-                &[],
-            ),
-            Err(MergeError::InvalidRelativeOrder)
-        ),
-        "equal contents cannot substitute for bound source identity"
-    );
-    let merged = merge_chat_files_with_donor_selection(
-        &reference,
-        &selection,
-        std::slice::from_ref(&retained),
-        &[],
-    )
-    .expect("complementary speaker projections reconstruct source order");
+    let merged =
+        merge_chat_files_with_donor_selection(&selection, std::slice::from_ref(&retained), &[])
+            .expect("complementary speaker projections reconstruct source order");
     assert_eq!(merged.origins(), origins);
     assert_eq!(
         merged.reference_fates(),
@@ -836,29 +925,44 @@ fn reconstruct_speaker_partition(source: &ChatFile, parser: &TreeSitterParser) {
     assert!(merged.bullet_edits().is_empty());
     assert!(merged.draft_order_reviews().is_empty());
     let reported = merged.report(|_, _| panic!("complementary partition omits no speech"));
-    let parsed = strict_parse(parser.parse_chat_file(&reported.file().to_chat_string()))
+    let parsed = strict_valid(parser.parse_chat_file(&reported.file().to_chat_string()))
         .expect("reconstructed partition output parses");
     assert!(reported.file().semantic_eq(&parsed));
 }
 
 /// Project an actual document to its existing opening metadata, then insert
-/// its source-bound speech. No timing, lexical content or speaker is invented.
+/// its source-bound speech, selected under `parents`. No timing, lexical
+/// content or speaker is invented.
 fn donor_insertion_preserves_selected_payload(
-    donor: &ChatFile,
-    selection: &SourceBoundDonorSelection<'_>,
+    donor: &talkbank_model::ErrorFreeChatFile<talkbank_model::validation::ValidChatFile>,
+    parents: &[DonorIdx],
     parser: &TreeSitterParser,
 ) -> usize {
-    let mut reference = donor.clone();
-    reference.lines = reference
-        .lines
-        .into_iter()
-        .filter(|line| matches!(line, Line::Header { .. }))
-        .collect::<Vec<_>>()
-        .into();
+    let mut reference = donor.edit_copy();
+    reference
+        .document_mut()
+        .lines_mut()
+        .retain(|line| matches!(line, Line::Header(_)));
+    // The header-only projection of a timed, media-linked transcript has no
+    // timing, which is invalid CHAT; no merge can receive it, so only the
+    // other references exercise donor insertion here.
+    let Ok(reference) = reference
+        .admit()
+        .expect("recovery-free header projection")
+        .validated(
+            talkbank_model::RuleSelection::new(),
+            &talkbank_model::NullErrorSink,
+            talkbank_model::model::TranscriptName::Anonymous,
+        )
+    else {
+        return 0;
+    };
+    let selection = SourceBoundDonorSelection::bind(&reference, donor, donor, parents.to_vec())
+        .expect("validated source admits identity selection");
     let default_strip = default_strip_tiers();
     let mut total_stripped = 0;
     for strip in [&[][..], default_strip.as_slice()] {
-        let merged = merge_chat_files_with_donor_selection(&reference, selection, &[], strip)
+        let merged = merge_chat_files_with_donor_selection(&selection, &[], strip)
             .expect("header-only reference admits source-bound donor speech");
         assert!(merged.reference_fates().is_empty());
         assert_eq!(merged.donor_fates().len(), donor.utterances().count());
@@ -914,7 +1018,7 @@ fn donor_insertion_preserves_selected_payload(
             "insertion cannot invent timestamps"
         );
         let reported = merged.report(|_, _| panic!("header-only reference cannot drop speech"));
-        let reparsed = strict_parse(parser.parse_chat_file(&reported.file().to_chat_string()))
+        let reparsed = strict_valid(parser.parse_chat_file(&reported.file().to_chat_string()))
             .expect("inserted donor output parses");
         assert!(
             reported.file().semantic_eq(&reparsed),
@@ -925,15 +1029,29 @@ fn donor_insertion_preserves_selected_payload(
 }
 
 /// Omitting donor speech does not erase its original participant declarations.
-fn empty_donor_selection_preserves_participant_refusal(reference: &ChatFile) {
-    let mut selected = reference.clone();
-    selected.lines = selected
-        .lines
-        .into_iter()
-        .filter(|line| matches!(line, Line::Header { .. }))
-        .collect::<Vec<_>>()
-        .into();
-    let empty_donor = SourceBoundDonorSelection::bind(reference, &selected, Vec::new())
+fn empty_donor_selection_preserves_participant_refusal(
+    reference: &talkbank_model::ErrorFreeChatFile<talkbank_model::validation::ValidChatFile>,
+) {
+    let mut selected = reference.edit_copy();
+    selected
+        .document_mut()
+        .lines_mut()
+        .retain(|line| matches!(line, Line::Header(_)));
+    // A header-only selection of a timed, media-linked transcript is invalid
+    // CHAT (no timing), so no merge can receive it; only the others reach
+    // the participant check.
+    let Ok(selected) = selected
+        .admit()
+        .expect("recovery-free header projection")
+        .validated(
+            talkbank_model::RuleSelection::new(),
+            &talkbank_model::NullErrorSink,
+            talkbank_model::model::TranscriptName::Anonymous,
+        )
+    else {
+        return;
+    };
+    let empty_donor = SourceBoundDonorSelection::bind(reference, reference, &selected, Vec::new())
         .expect("omitting all donor speech retains original opening header coordinates");
     let retained = reference
         .utterances()
@@ -943,7 +1061,6 @@ fn empty_donor_selection_preserves_participant_refusal(reference: &ChatFile) {
         .speaker
         .clone();
     let result = merge_chat_files_with_donor_selection(
-        reference,
         &empty_donor,
         std::slice::from_ref(&retained),
         &default_strip_tiers(),

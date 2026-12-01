@@ -31,15 +31,10 @@
 //! The marker states the rule in situ, so a reader who finds the directory does
 //! not have to find this module.
 //!
-//! # The dual, and why it is the same module
+//! # Authored source ownership
 //!
-//! [`GeneratedDir`] protects a HUMAN's files from a generator that was pointed at
-//! the wrong directory. [`WritableDir`] protects the same files from a generator
-//! that was pointed at the RIGHT directory and should not have been writing at
-//! all.
-//!
-//! `spec/errors/` and `spec/constructs/` are the source of truth for what CHAT
-//! is. Three tools have written into them, deciding what to write by running the
+//! The example areas (`spec/rules/`, `spec/notation/`, `spec/gallery/`) are
+//! the source of truth for what CHAT is. Three tools have written into them, deciding what to write by running the
 //! parser and recording what it did, which makes the specification derived from
 //! the implementation and every gate green by construction. That is the reverse
 //! arrow the spec-system redesign exists to remove, and R5 removes it
@@ -52,12 +47,19 @@
 //! | [`OWNERSHIP_MARKER`] | a generator owns this outright | the human, from a mis-aimed generator |
 //! | [`HUMAN_AUTHORED_MARKER`] | a human owns this outright | the source of truth, from any generator |
 //!
-//! A directory carrying both would be claiming two owners; nothing creates that
-//! state, and `WritableDir::claim` refuses it rather than picking one.
+//! Marker admission reads filesystem entries without following links. The\n//! generated claim refuses a competing authored entry before reading marker bytes.
 
-use std::path::Path;
+use std::fs::{self, FileType};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+
+use crate::artifacts::Difference;
+
+mod atomic;
+mod publication;
+pub(crate) use publication::PublicationPlan;
 
 /// Marker naming a directory as some generator's exclusive territory.
 pub const OWNERSHIP_MARKER: &str = ".generated-output-dir";
@@ -76,83 +78,121 @@ Hand-maintained files belong in a sibling directory that no generator writes to.
 /// marker. The old untyped wholesale-clear operation is deliberately absent.
 #[derive(Debug)]
 pub struct GeneratedDir {
-    writable: WritableDir,
+    dir: PathBuf,
+    marker: MarkerState,
+}
+
+#[derive(Debug)]
+enum MarkerState {
+    NewDirectory,
+    Refresh,
+    Current,
 }
 
 impl GeneratedDir {
-    /// Claim a new directory, or verify an existing generated directory.
+    /// Admit an absent destination or verify an existing generated directory.
+    /// The observation makes no filesystem changes.
     ///
     /// # Errors
     /// Refuses human-owned, ambiguously owned and existing unmarked directories.
     pub fn claim(dir: &Path) -> Result<Self> {
-        let writable = WritableDir::claim(dir)?;
-        let marker = dir.join(OWNERSHIP_MARKER);
-        for path in [dir, marker.as_path()] {
-            match std::fs::symlink_metadata(path) {
-                Ok(metadata) if metadata.file_type().is_symlink() => {
-                    bail!(
-                        "refusing linked generated ownership path: {}",
-                        path.display()
-                    );
-                }
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(error).with_context(|| {
-                        format!("checking generated ownership {}", path.display())
-                    });
-                }
-            }
+        let Some(directory) = file_type(dir)? else {
+            return Ok(Self {
+                dir: dir.to_path_buf(),
+                marker: MarkerState::NewDirectory,
+            });
+        };
+        if directory.is_symlink() {
+            bail!(
+                "refusing linked generated ownership path: {}",
+                dir.display()
+            );
         }
-        if dir.exists() && !marker.is_file() {
+        if !directory.is_dir() {
+            bail!("expected a generated output directory at {}", dir.display());
+        }
+
+        let authored = file_type(&dir.join(HUMAN_AUTHORED_MARKER))?;
+        let marker = dir.join(OWNERSHIP_MARKER);
+        let generated = file_type(&marker)?;
+        if authored.is_some() {
+            if generated.is_some() {
+                bail!(
+                    "{} carries both `{}` and `{}`, so it claims two owners. \
+                     Remove whichever is wrong; refusing rather than choosing one.",
+                    dir.display(),
+                    HUMAN_AUTHORED_MARKER,
+                    OWNERSHIP_MARKER,
+                );
+            }
+            bail!(
+                "refusing to write into {}: it carries `{}`, so its files are the \
+                 source of truth and are written by people.\n\
+                 \n\
+                 A tool that decides what a spec says by running the implementation \
+                 makes the spec derived from the implementation, and every gate then \
+                 passes by construction. Write proposals to `spec/proposals/` for a \
+                 person to complete and move.",
+                dir.display(),
+                HUMAN_AUTHORED_MARKER,
+            );
+        }
+
+        let Some(generated) = generated else {
             bail!(
                 "refusing to prune {}: no `{}` marker, so this directory may hold work that is not generated output",
                 dir.display(),
-                OWNERSHIP_MARKER
+                OWNERSHIP_MARKER,
+            );
+        };
+        if generated.is_symlink() {
+            bail!(
+                "refusing linked generated ownership path: {}",
+                marker.display()
             );
         }
-        std::fs::create_dir_all(dir)
-            .with_context(|| format!("creating generated output directory {}", dir.display()))?;
-        match std::fs::read(&marker) {
-            Ok(existing) if existing == MARKER_BODY.as_bytes() => {}
-            Ok(_) => std::fs::write(&marker, MARKER_BODY)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                std::fs::write(&marker, MARKER_BODY)?;
-            }
-            Err(error) => return Err(error).context("reading generated ownership marker"),
+        if !generated.is_file() {
+            bail!(
+                "generated ownership marker is not a file: {}",
+                marker.display()
+            );
         }
-        Ok(Self { writable })
+        let observed = std::fs::read(&marker)
+            .with_context(|| format!("reading generated ownership marker {}", marker.display()))?;
+        let marker = if observed == MARKER_BODY.as_bytes() {
+            MarkerState::Current
+        } else {
+            MarkerState::Refresh
+        };
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            marker,
+        })
     }
 
-    /// Remove only files that the producer no longer expects, retaining markers.
-    ///
-    /// # Errors
-    /// Refuses symlinks and nested human-owned content before deleting any file;
-    /// propagates directory traversal and removal failures.
-    pub fn retain(&self, keep: impl Fn(&Path) -> bool) -> Result<()> {
-        let root = &self.writable.dir;
-        let mut stale = Vec::new();
-        for entry in walkdir::WalkDir::new(root) {
-            let entry = entry.with_context(|| format!("walking {}", root.display()))?;
-            if entry.file_type().is_symlink() || entry.file_name() == HUMAN_AUTHORED_MARKER {
-                bail!(
-                    "refusing to prune protected or linked content: {}",
-                    entry.path().display()
-                );
-            }
-            if !entry.file_type().is_file() {
-                continue;
-            }
-            let relative = entry.path().strip_prefix(root)?;
-            if relative != Path::new(OWNERSHIP_MARKER) && !keep(relative) {
-                stale.push(entry.into_path());
-            }
+    fn marker_difference(&self) -> Option<Difference> {
+        match self.marker {
+            MarkerState::NewDirectory => Some(Difference::Missing(OWNERSHIP_MARKER.into())),
+            MarkerState::Refresh => Some(Difference::Differs(OWNERSHIP_MARKER.into())),
+            MarkerState::Current => None,
         }
-        for path in stale {
-            std::fs::remove_file(&path)
-                .with_context(|| format!("removing obsolete generated file {}", path.display()))?;
-        }
-        Ok(())
+    }
+
+    fn initialize(self) -> Result<()> {
+        use atomic::Installation;
+
+        let installation = match self.marker {
+            MarkerState::NewDirectory => {
+                std::fs::create_dir_all(&self.dir).with_context(|| {
+                    format!("creating generated output directory {}", self.dir.display())
+                })?;
+                Installation::Create
+            }
+            MarkerState::Refresh => Installation::Replace,
+            MarkerState::Current => return Ok(()),
+        };
+        let target = atomic::FileTarget::new(self.dir.join(OWNERSHIP_MARKER), installation);
+        target.stage(MARKER_BODY.as_bytes())?.publish().map(drop)
     }
 }
 
@@ -160,6 +200,7 @@ impl GeneratedDir {
 pub const HUMAN_AUTHORED_MARKER: &str = ".human-authored";
 
 /// Contents of the human-authored marker.
+#[cfg(test)]
 const HUMAN_AUTHORED_BODY: &str = "\
 The files in this directory are the SOURCE OF TRUTH and are written by people.
 
@@ -173,69 +214,11 @@ A bootstrap tool that proposes specs writes to `spec/proposals/`, which a person
 reads, completes and moves. It can never write the source of truth.
 ";
 
-/// Permission to write into a directory, which a human-authored one never grants.
-///
-/// # Why a type and not a `refuse_if_human_authored(dir)` check
-///
-/// A check is a rule: a writer has to remember to call it, and the writers this
-/// exists to stop were three tools that each called `fs::write` on a path
-/// straight from `--spec-dir`. Nothing would have reminded a fourth.
-///
-/// Holding one of these IS the permission, and [`Self::write`] is how a file gets
-/// written, so the natural way to write is the checked way. Rust cannot stop a
-/// caller passing its own `PathBuf` to `fs::write`, but that is now visibly the
-/// odd path rather than the only path.
-#[derive(Debug)]
-pub struct WritableDir {
-    /// The directory, proved to carry no human-authored claim.
-    dir: std::path::PathBuf,
-}
-
-impl WritableDir {
-    /// Claim write access to `dir`, refusing one a human has claimed.
-    ///
-    /// # Errors
-    ///
-    /// Fails when `dir` carries the [`HUMAN_AUTHORED_MARKER`], naming the
-    /// directory and saying where a proposal belongs instead. Also fails when a
-    /// directory claims both owners, which no code creates and which would
-    /// otherwise be resolved silently in favour of whichever check ran first.
-    pub fn claim(dir: &Path) -> Result<Self> {
-        let human = dir.join(HUMAN_AUTHORED_MARKER).exists();
-        let generated = dir.join(OWNERSHIP_MARKER).exists();
-        match (human, generated) {
-            (true, true) => bail!(
-                "{} carries both `{}` and `{}`, so it claims two owners. \
-                 Remove whichever is wrong; refusing rather than choosing one.",
-                dir.display(),
-                HUMAN_AUTHORED_MARKER,
-                OWNERSHIP_MARKER
-            ),
-            (true, false) => bail!(
-                "refusing to write into {}: it carries `{}`, so its files are the \
-                 source of truth and are written by people.\n\
-                 \n\
-                 A tool that decides what a spec says by running the implementation \
-                 makes the spec derived from the implementation, and every gate then \
-                 passes by construction. Write proposals to `spec/proposals/` for a \
-                 person to complete and move.",
-                dir.display(),
-                HUMAN_AUTHORED_MARKER
-            ),
-            (false, _) => Ok(Self {
-                dir: dir.to_path_buf(),
-            }),
-        }
-    }
-
-    /// Write one file into the claimed directory.
-    ///
-    /// # Errors
-    ///
-    /// Propagates the write failure, naming the path.
-    pub fn write(&self, name: &Path, contents: &str) -> Result<()> {
-        let path = self.dir.join(name);
-        std::fs::write(&path, contents).with_context(|| format!("writing {}", path.display()))
+fn file_type(path: &Path) -> Result<Option<FileType>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata.file_type())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("observing {}", path.display())),
     }
 }
 
@@ -248,7 +231,8 @@ impl WritableDir {
 /// # Errors
 ///
 /// Propagates the write failure.
-pub fn mark_human_authored(dir: &Path) -> Result<()> {
+#[cfg(test)]
+pub(crate) fn mark_human_authored(dir: &Path) -> Result<()> {
     std::fs::write(dir.join(HUMAN_AUTHORED_MARKER), HUMAN_AUTHORED_BODY)
         .with_context(|| format!("writing the human-authored marker in {}", dir.display()))
 }
@@ -257,102 +241,61 @@ pub fn mark_human_authored(dir: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// The two directories that ARE the source of truth, relative to the repo.
+    /// The directories that ARE the source of truth, relative to the repo.
     ///
     /// A committed marker can be deleted as easily as it was added, so the gate
     /// is this list, not the files. Adding a source-of-truth directory without
     /// adding it here is the drift this catches.
-    const HUMAN_AUTHORED_DIRS: &[&str] = &["spec/errors", "spec/constructs"];
+    const HUMAN_AUTHORED_DIRS: &[&str] = &["spec/rules", "spec/notation", "spec/gallery"];
 
-    /// The real spec directories carry the marker.
-    ///
-    /// A MEASUREMENT of the committed tree, not an invariant a type can hold:
-    /// nothing in the type system can require a file to exist on disk.
+    /// Guards: Every checked-in spec source tree actively refuses a generated write claim.
+    /// Kind: contract
+    /// Not a type: The generated directory type carries admitted ownership. The actual
+    ///   filesystem locations must still carry the authored marker that makes it refuse.
+    /// State: Reads the checkout's committed ownership marker paths.
+    /// Concurrency: The checkout markers are read-only during this test.
     #[test]
-    fn the_source_of_truth_directories_are_claimed() {
-        let repo = talkbank_repo::root()
-            .expect("runtime chatter checkout")
-            .as_path()
-            .to_owned();
+    fn the_source_of_truth_directories_are_claimed() -> Result<()> {
+        let repo = talkbank_repo::root()?;
         for relative in HUMAN_AUTHORED_DIRS {
-            let dir = repo.join(relative);
-            assert!(
-                dir.join(HUMAN_AUTHORED_MARKER).exists(),
-                "{relative} must carry `{HUMAN_AUTHORED_MARKER}`: it is the source of \
-                 truth, and the marker is what refuses a generator writing into it"
-            );
-            assert!(
-                WritableDir::claim(&dir).is_err(),
-                "{relative} must refuse a write claim"
-            );
+            let Err(error) = GeneratedDir::claim(&repo.as_path().join(relative)) else {
+                bail!("generated ownership admitted the authored directory {relative}");
+            };
+            assert!(error.to_string().contains(HUMAN_AUTHORED_MARKER), "{error}");
         }
-    }
-
-    #[test]
-    fn refuses_a_human_authored_directory() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let dir = root.path().join("errors");
-        std::fs::create_dir_all(&dir)?;
-        mark_human_authored(&dir)?;
-
-        let error = WritableDir::claim(&dir).expect_err("a human-authored dir must be refused");
-        assert!(
-            error.to_string().contains(HUMAN_AUTHORED_MARKER),
-            "the error must name the marker so the reader can act on it"
-        );
         Ok(())
     }
 
+    /// Guards: Authored ownership refuses a write and a second marker reports both claims.
+    /// Kind: contract
+    /// Not a type: A refused claim cannot issue GeneratedDir. The two actual marker combinations
+    ///   must still produce the corresponding repair guidance.
+    /// State: Writes both marker files in a single isolated directory.
+    /// Concurrency: The uniquely owned directory advances through the two states sequentially.
     #[test]
-    fn allows_and_writes_into_an_unclaimed_directory() -> Result<()> {
+    fn refuses_authored_and_conflicting_ownership() -> Result<()> {
         let root = tempfile::tempdir()?;
-        let dir = root.path().join("proposals");
-        std::fs::create_dir_all(&dir)?;
+        let dir = root.path();
+        mark_human_authored(dir)?;
+        let Err(error) = GeneratedDir::claim(dir) else {
+            bail!("generated ownership admitted an authored directory");
+        };
+        assert!(error.to_string().contains(HUMAN_AUTHORED_MARKER), "{error}");
 
-        let writable = WritableDir::claim(&dir)?;
-        writable.write(Path::new("E999_proposed.md"), "# E999\n")?;
-        assert!(dir.join("E999_proposed.md").exists());
-        Ok(())
-    }
-
-    #[test]
-    fn refuses_a_directory_claiming_two_owners() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let dir = root.path().join("confused");
-        std::fs::create_dir_all(&dir)?;
-        mark_human_authored(&dir)?;
         std::fs::write(dir.join(OWNERSHIP_MARKER), "")?;
-
-        let error = WritableDir::claim(&dir).expect_err("two owners must be refused");
-        assert!(error.to_string().contains("two owners"));
+        let Err(error) = GeneratedDir::claim(dir) else {
+            bail!("generated ownership admitted conflicting markers");
+        };
+        assert!(error.to_string().contains("two owners"), "{error}");
         Ok(())
     }
 
-    #[test]
-    fn pruning_refuses_protected_entries_before_removing_stale_files() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let dir = root.path().join("generated");
-        let owned = GeneratedDir::claim(&dir)?;
-        let stale = dir.join("stale.txt");
-        std::fs::write(&stale, "retain until scan succeeds")?;
-        let nested = dir.join("manual");
-        std::fs::create_dir(&nested)?;
-        mark_human_authored(&nested)?;
-        assert!(owned.retain(|_| false).is_err());
-        assert!(stale.exists());
-        #[cfg(unix)]
-        {
-            std::fs::remove_dir_all(&nested)?;
-            let outside = root.path().join("outside.txt");
-            std::fs::write(&outside, "not generated")?;
-            std::os::unix::fs::symlink(&outside, dir.join("linked.txt"))?;
-            assert!(owned.retain(|_| false).is_err());
-            assert!(stale.exists());
-            assert_eq!(std::fs::read_to_string(outside)?, "not generated");
-        }
-        Ok(())
-    }
-
+    /// Guards: symlinked ownership marker refuses without clobbering target bytes
+    /// Kind: contract
+    /// Not a type: GeneratedDir is issued only after observing ownership. The native marker
+    ///   entry must be classified as a link even though its target contains valid file bytes.
+    /// State: A temporary tree links a claimed marker to a separate real file.
+    /// Concurrency: The directory and the link target belong to this invocation alone.
     #[test]
     #[cfg(unix)]
     fn claim_refuses_linked_marker_without_overwriting_its_target() -> Result<()> {
@@ -368,37 +311,53 @@ mod tests {
         Ok(())
     }
 
+    /// Guards: A dangling authored marker still blocks generated ownership.
+    /// Kind: contract
+    /// Not a type: An admitted directory rules out a competing author claim.
+    ///   The real filesystem can contain a marker entry with no link target.
+    /// State: An isolated directory has a regular generated marker and an authored symlink.
+    /// Concurrency: The test owns the directory, link and generated bytes.
     #[test]
-    fn claims_and_prunes_a_new_directory() -> Result<()> {
+    #[cfg(unix)]
+    fn dangling_authored_marker_blocks_generated_ownership() -> Result<()> {
         let root = tempfile::tempdir()?;
-        let dir = root.path().join("generated");
+        let dir = root.path();
+        let generated = dir.join(OWNERSHIP_MARKER);
+        std::fs::write(&generated, MARKER_BODY)?;
+        let authored = dir.join(HUMAN_AUTHORED_MARKER);
+        std::os::unix::fs::symlink(dir.join("missing-target"), &authored)?;
 
-        GeneratedDir::claim(&dir)?.retain(|_| false)?;
-        assert!(dir.join(OWNERSHIP_MARKER).exists());
-
-        std::fs::write(dir.join("stale.txt"), "old")?;
-        GeneratedDir::claim(&dir)?.retain(|_| false)?;
+        let Err(error) = GeneratedDir::claim(dir) else {
+            bail!("a dangling authored marker was treated as absent");
+        };
+        assert!(error.to_string().contains("two owners"), "{error}");
         assert!(
-            !dir.join("stale.txt").exists(),
-            "stale output must be cleared"
+            std::fs::symlink_metadata(&authored)?
+                .file_type()
+                .is_symlink()
         );
-        assert!(
-            dir.join(OWNERSHIP_MARKER).exists(),
-            "the claim must survive"
-        );
+        assert_eq!(std::fs::read_to_string(&generated)?, MARKER_BODY);
         Ok(())
     }
 
+    /// Guards: unmarked existing data refuses generated ownership and survives
+    /// Kind: contract
+    /// Not a type: The ownership observation must distinguish an existing unmarked directory
+    ///   from an absent destination, which can be claimed during publication.
+    /// State: A temporary directory contains a real authored file and no marker.
+    /// Concurrency: The unmarked directory belongs to this invocation alone.
     #[test]
     fn refuses_a_directory_it_does_not_own() -> Result<()> {
         let root = tempfile::tempdir()?;
         let dir = root.path().join("shared");
         std::fs::create_dir_all(&dir)?;
         let precious = dir.join("marker_density.txt");
-        std::fs::write(&precious, "1468 lines of mined corpus data")?;
+        std::fs::write(&precious, "authored notes")?;
 
-        let error = GeneratedDir::claim(&dir).expect_err("an unmarked directory must be refused");
-        assert!(precious.exists(), "the hand-maintained file must survive");
+        let Err(error) = GeneratedDir::claim(&dir) else {
+            bail!("generated ownership admitted an existing unmarked directory");
+        };
+        assert_eq!(std::fs::read_to_string(&precious)?, "authored notes");
         assert!(
             error.to_string().contains(OWNERSHIP_MARKER),
             "the error must name the marker so the reader can act on it"

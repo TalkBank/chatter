@@ -1,62 +1,114 @@
-//! Imported language authority comes from headers, never a legacy cache.
+//! Raw JSON declaration admission and its actual validation findings.
 
+use talkbank_model::CompletedDiagnostics;
 use talkbank_model::model::{ChatFile, LanguageDeclarationError, TranscriptName};
-use talkbank_model::{ChatParser, ErrorCode, ErrorCollector};
-use talkbank_parser::TreeSitterParser;
-use talkbank_parser_tests::repo_paths::workspace_root;
+use talkbank_model::{ErrorCode, ErrorCollector};
 
+/// Guards: Empty and absent JSON language declarations retain their actual admission refusal.
+/// Kind: wire
+/// Not a type: Frozen file facts own one declaration and derive its default. External JSON can
+///   still contain an empty code array or no declaration. The actual decoder and header validator
+///   must preserve Empty or Absent and emit E507 for the explicitly empty array.
+/// State: none. Raw JSON bytes, decoded models and diagnostic collectors are local values.
+/// Concurrency: none
 #[test]
-fn imported_language_state_comes_from_headers_not_a_forged_legacy_cache() {
-    let source = std::fs::read_to_string(
-        workspace_root().join("corpus/reference/core/headers-metadata.cha"),
-    )
-    .expect("reference");
-    let parser = TreeSitterParser::new().expect("parser");
-    let errors = ErrorCollector::new();
-    let file = ChatParser::parse_chat_file(&parser, &source, 0, &errors)
-        .into_option()
-        .expect("reference model");
-    let mut wire = serde_json::to_value(&file).expect("wire");
-    let codes =
-        serde_json::to_value(file.language_declaration().expect("declaration")).expect("codes");
-    wire["languages"] = codes;
-    let lines = wire["lines"].as_array_mut().expect("lines");
-    let language_line = lines
-        .iter_mut()
-        .find(|line| line["header"]["type"] == "languages")
-        .expect("language header");
-    language_line["header"]["codes"] = serde_json::json!([]);
-    let empty: ChatFile = serde_json::from_value(wire.clone()).expect("explicit empty declaration");
-    assert_eq!(
-        empty.language_declaration(),
-        Err(LanguageDeclarationError::Empty)
-    );
-    let context_findings = ErrorCollector::new();
-    let context = empty.validate_headers_only(&context_findings, TranscriptName::Anonymous);
-    let current = talkbank_model::LanguageCode::new("eng").expect("code");
-    assert_eq!(
-        context.get_other_language(&current),
-        Err(LanguageDeclarationError::Empty)
-    );
-    assert_eq!(
-        context.is_tertiary_language(&current),
-        Err(LanguageDeclarationError::Empty)
-    );
-    let findings = ErrorCollector::new();
-    empty.validate(&findings, TranscriptName::Anonymous);
-    assert!(
-        findings
-            .to_vec()
+fn imported_language_declarations_retain_empty_and_absent_refusals() {
+    for (wire, expected) in [
+        (
+            r#"{"lines":[{"line_type":"header","header":{"type":"languages","codes":[]}}]}"#,
+            LanguageDeclarationError::Empty,
+        ),
+        (r#"{"lines":[]}"#, LanguageDeclarationError::Absent),
+    ] {
+        let file: ChatFile =
+            talkbank_parser_tests::test_error::json_import(wire).expect("raw declaration wire");
+        assert_eq!(file.language_declaration(), Err(expected));
+        let errors = ErrorCollector::new();
+        let context = file.validate_headers_only(&errors, TranscriptName::Anonymous);
+        assert_eq!(context.shared().language_declaration(), Err(expected));
+        let findings = CompletedDiagnostics::admit(errors.into_vec()).expect("header observation");
+        if expected == LanguageDeclarationError::Empty {
+            assert!(
+                findings
+                    .diagnostics()
+                    .iter()
+                    .any(|finding| finding.code == ErrorCode::EmptyLanguagesHeader)
+            );
+        }
+    }
+}
+
+/// Guards: Public JSON derives language assignments by authored word order and
+///   an imported analysis field cannot override an authored word marker.
+/// Kind: wire
+/// Not a type: The valid JSON view ties the authored utterance to a completed
+///   analysis. The reference bytes decide the scope of the outer Hindi marker
+///   and the priority of the first word's English marker. External JSON may
+///   still supply a different, well-formed derived assignment.
+/// State: Committed CHAT source, two local native parsers and in-memory JSON.
+/// Concurrency: Each execution owns its parser outputs and JSON values.
+#[test]
+fn exported_word_language_assignments_follow_authored_markers() {
+    use talkbank_model::validation::ValidChatFile;
+    use talkbank_model::{ChatParser, NullErrorSink, ParseOutcome, RuleSelection};
+
+    const SOURCE: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/reference/languages/code-switch-spans.cha"
+    ));
+
+    fn exercise(parser: &impl ChatParser) {
+        let errors = ErrorCollector::new();
+        let ParseOutcome::Parsed(document) = parser.parse_chat_file(SOURCE, 0, &errors) else {
+            panic!("authored code-switch source was refused");
+        };
+        assert!(!errors.has_errors(), "{:?}", errors.into_vec());
+        let file = document
+            .into_editable()
+            .expect("clean fixture")
+            .validate_construction(
+                RuleSelection::default(),
+                &NullErrorSink,
+                TranscriptName::Anonymous,
+            )
+            .expect("admit reference model");
+        let mut wire = serde_json::to_value(file).expect("serialize valid JSON");
+        let lines = wire["lines"].as_array_mut().expect("file lines");
+        let nested_switch = lines
+            .iter_mut()
+            .filter(|line| line["line_type"] == "utterance")
+            .nth(2)
+            .expect("authored nested switch");
+        let assignments = &mut nested_switch["language_analysis"]["word_languages"];
+        let languages = assignments
+            .as_array()
+            .expect("word assignments")
             .iter()
-            .any(|e| e.code == ErrorCode::EmptyLanguagesHeader)
-    );
-    wire["lines"]
-        .as_array_mut()
-        .expect("lines")
-        .retain(|line| line["header"]["type"] != "languages");
-    let absent: ChatFile = serde_json::from_value(wire).expect("absent declaration");
-    assert_eq!(
-        absent.language_declaration(),
-        Err(LanguageDeclarationError::Absent)
-    );
+            .map(|word| word["languages"]["Single"].as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            languages,
+            [Some("eng"), Some("hin"), Some("hin"), Some("hin")]
+        );
+        let expected = assignments.clone();
+        assignments[0]["languages"]["Single"] = "fra".into();
+
+        let imported = ValidChatFile::from_json(&wire.to_string(), TranscriptName::Anonymous)
+            .expect("admit authored content after reading derived fields");
+        let reexported = serde_json::to_value(imported).expect("serialize imported document");
+        let nested_switch = reexported["lines"]
+            .as_array()
+            .expect("file lines")
+            .iter()
+            .filter(|line| line["line_type"] == "utterance")
+            .nth(2)
+            .expect("authored nested switch");
+        assert_eq!(
+            nested_switch["language_analysis"]["word_languages"],
+            expected
+        );
+    }
+
+    exercise(&talkbank_parser::TreeSitterParser::new().expect("native parser"));
+    exercise(&talkbank_parser_re2c::Re2cParser::new());
 }

@@ -18,11 +18,11 @@ It does not store parsed models or diagnostic messages.
 flowchart TD
     read["Worker reads the file once"]
     hash["ContentHash::of(bytes read)"]
-    key["Cache key\n(path/parser namespace + RulesVersion\n+ AlignmentValidation + ContentHash)"]
-    db["SQLite WAL\nplatform cache directory\ntalkbank-cache.db"]
-    hit["Hit(Valid)\n→ reuse validation verdict"]
-    miss["CacheLookup::Miss\n→ validate the bytes read, store for that hash"]
-    err["Err(CacheError)\n→ validate without the cache,\ncount it in cache_errors"]
+    key["Cache key<br/>(path/parser namespace + RulesVersion<br/>+ AlignmentValidation + ContentHash)"]
+    db["SQLite WAL<br/>platform cache directory<br/>talkbank-cache.db"]
+    hit["Hit(Valid)<br/>→ reuse validation verdict"]
+    miss["CacheLookup::Miss<br/>→ validate the bytes read, store for that hash"]
+    err["Err(CacheError)<br/>→ validate without the cache,<br/>count it in cache_errors"]
 
     read --> hash --> key --> db
     db -->|"matching clean verdict"| hit
@@ -120,7 +120,7 @@ expansion counts a transcript once by it:
 
 ```mermaid
 flowchart LR
-    arg["argument or walk\n(a.cha, ./a.cha, /tmp/c/a.cha, sub/../a.cha)"] --> stored["StoredTranscript\n(stored name, ResolvedPath)"]
+    arg["argument or walk<br/>(a.cha, ./a.cha, /tmp/c/a.cha, sub/../a.cha)"] --> stored["StoredTranscript<br/>(stored name, ResolvedPath)"]
     stored --> key["CacheKey (lookups, stores)"]
     stored --> clear["clear_paths: every namespace's key (--refresh-cache)"]
     stored --> dedup["one transcript per ResolvedPath"]
@@ -185,11 +185,11 @@ build is the key every later build computes:
 ```mermaid
 flowchart LR
     path["ResolvedPath"] --> comps["components()"]
-    comps --> enc["per component: kind tag\n1 prefix, 2 root, 3 ., 4 .., 5 name\nthen for a prefix or name:\nlength (u64 LE) + bytes"]
-    ns["KeyNamespace label"] --> sep["0 byte, then\nlength (u64 LE) + bytes"]
+    comps --> enc["per component: kind tag<br/>1 prefix, 2 root, 3 ., 4 .., 5 name<br/>then for a prefix or name:<br/>length (u64 LE) + bytes"]
+    ns["KeyNamespace label"] --> sep["0 byte, then<br/>length (u64 LE) + bytes"]
     enc --> h["blake3"]
     sep --> h
-    h --> key["CacheKey\n(64 hex digits)"]
+    h --> key["CacheKey<br/>(64 hex digits)"]
 ```
 
 A name's bytes are the raw `OsStr` bytes on Unix and the UTF-16 code units
@@ -241,9 +241,9 @@ The CLI decides the mode once, as a `CachePolicy`:
 flowchart LR
     pres["presentation"] --> pol["CachePolicy::for_run"]
     force["--refresh-cache"] --> pol
-    pol -->|"Audit, no --refresh-cache"| ro["ReadOnly\nReadOnlyCache::open: an existing,\ncurrent cache only; creates, migrates,\nprunes, clears and writes nothing"]
+    pol -->|"Audit, no --refresh-cache"| ro["ReadOnly<br/>ReadOnlyCache::open: an existing,<br/>current cache only; creates, migrates,<br/>prunes, clears and writes nothing"]
     pol -->|"Audit + --refresh-cache"| err["usage error (exit 2)"]
-    pol -->|"anything else"| rw["ReadWrite { refresh }\nCachePool::new: prune reported;\n--refresh-cache clears the run's files"]
+    pol -->|"anything else"| rw["ReadWrite { refresh }<br/>CachePool::new: prune reported;<br/>--refresh-cache clears the run's files"]
     ro --> run["RunCache"]
     rw --> run
 ```
@@ -266,6 +266,28 @@ How each file used the cache is a `CacheUse` (`Hit`, `Miss`,
 cache: a cached Valid verdict, or a cached roundtrip verdict (also after a
 fresh validation). A run with no cache consulted nothing and counts no misses,
 and `cache_hit_rate()` is `None` when nothing was consulted.
+
+The worker binds the cache capability once to the transcript's resolved path,
+the hash of the bytes it just read and its validation coverage. An uncached
+run skips hashing. A roundtrip carries any cache miss already observed during
+validation and checks only a pending lookup. A completed roundtrip can then
+record its verdict through the same binding.
+
+```mermaid
+flowchart TD
+    source["Read stored transcript"] --> mode{"Run cache capability"}
+    mode -->|Absent| fresh["Validate without hashing"]
+    mode -->|Read-only or read-write| key["Bind path, source hash and coverage"]
+    key --> cached{"Cached verdict suffices?"}
+    cached -->|Yes| hit["Return cached status"]
+    cached -->|No| check["Validate with pending or missed roundtrip lookup"]
+    fresh --> run["Run requested roundtrip for valid input"]
+    check --> lookup{"Resolve roundtrip lookup"}
+    lookup -->|Hit| hit
+    lookup -->|Miss| run
+    run --> verdict["Completed roundtrip verdict"]
+    verdict -->|Writing capability| store["Record through the original binding"]
+```
 
 ## Identity and handle states
 
@@ -368,10 +390,10 @@ The cache therefore serializes initialization explicitly:
 
 ```mermaid
 sequenceDiagram
-    participant A as "Opener A\n(CachePool::with_directory)"
-    participant L as "Lockfile\n(talkbank-cache.init.lock)"
-    participant D as "SQLite db\n(talkbank-cache.db)"
-    participant B as "Opener B\n(CachePool::with_directory)"
+    participant A as "Opener A<br/>(CachePool::with_directory)"
+    participant L as "Lockfile<br/>(talkbank-cache.init.lock)"
+    participant D as "SQLite db<br/>(talkbank-cache.db)"
+    participant B as "Opener B<br/>(CachePool::with_directory)"
 
     A->>L: try_lock (exclusive) succeeds
     B->>L: try_lock fails, bounded poll wait
@@ -414,15 +436,15 @@ same answer for every run, whatever any given run chooses to display.
 `RuleSelection` contributes the semantic-policy part of the identity through
 `RulesVersion::current_with_rule_selection`; the parser fingerprint is also
 required. Resolved path, content hash, parser namespace and alignment coverage
-remain independent lookup dimensions. A `PresentationPolicy`
-(`--suppress`, severity remapping) never does: it is applied to diagnostics that
+remain independent lookup dimensions. A `SuppressedCodes`
+(`--suppress`) never does: it is applied to diagnostics that
 have already been computed and have already decided what gets cached.
 
 This is a fact of the crate graph, not a convention: `talkbank-transform` (home
-of `PresentationPolicy`) depends on `talkbank-cache`, so the cache crate cannot
+of `SuppressedCodes`) depends on `talkbank-cache`, so the cache crate cannot
 name the type, and folding one into the key is a dependency cycle rather than a
 judgement call. A suppression set in the key would make `chatter validate`
-followed by `chatter validate --suppress xphon` re-validate a whole corpus
+followed by `chatter validate --suppress E726` re-validate a whole corpus
 from cold.
 
 ## Only a clean file skips work, and that asymmetry is deliberate

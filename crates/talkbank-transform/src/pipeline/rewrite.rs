@@ -18,19 +18,25 @@
 //! mistake made and caught on 2026-08-27: they change content ON PURPOSE, so a
 //! did-anything-vanish test applied to their output refuses every legitimate
 //! edit they make. `fix-s` removes the very `@s:` markers this would look for.
-//! Their proof is `parse_faithfully_or_report` in `chatter`'s debug module:
-//! the model must reproduce the source BYTE FOR BYTE before the edit, which is
-//! the only point at which faithfulness is a clean question for them.
+//! Their proof is `InPlace::open` in `chatter`'s debug module: the model must
+//! reproduce the source BYTE FOR BYTE before the edit, which is the only
+//! point at which faithfulness is a clean question for them.
+//!
+//! Both proofs start from a valid transcript: [`Rewrite::of`] takes an
+//! [`ErrorFreeDocument`](talkbank_model::ErrorFreeDocument), which only a
+//! valid-bearing owner implements, because the canonical writer belongs to
+//! valid transcripts alone. A model the parser recovered, or one that parses
+//! but breaks a validation rule, never reaches a rewriter, so the loss check
+//! guards a canonicalisation, not a recovery.
 //!
 //! # What this type promises, and what it does NOT
 //!
 //! [`Rewrite`] requires ordered, disjoint witnesses for source-line content.
 //! One output occurrence cannot stand in for repeated source lines. That is a claim
 //! about LOSS, and it is deliberately not a claim about FAITHFULNESS: it
-//! cannot prove a rewrite preserved meaning, and it is not a validity check.
-//! An invalid transcript may still be rewritten, because validity and
-//! representability are different questions and `normalize` is entitled to
-//! canonicalise a file the validator would reject.
+//! cannot prove a rewrite preserved meaning, and it is not itself a validity
+//! check: validity is the input's admission, and this check is the separate
+//! question of whether serialization lost a line.
 //!
 //! # Why whitespace is stripped, and why containment rather than equality
 //!
@@ -41,16 +47,13 @@
 //! as measured before/after pairs, on `the_normalizations_this_must_not_refuse`
 //! below.
 
-use talkbank_model::WriteChat;
-use talkbank_model::model::ChatFile;
-
 /// CHAT text that may be written over the source it was derived from.
 ///
 /// The only constructor is [`Rewrite::of`]. A caller holding one of these has
 /// already matched every nonblank source line in order without reusing output
 /// bytes (ignoring whitespace); a caller that wants
-/// the bytes without that assurance is asking for `ChatFile::to_chat_string`
-/// and is not rewriting a file in place.
+/// the bytes without that assurance is asking for the valid transcript's own
+/// writer and is not rewriting a file in place.
 #[derive(Debug, Clone)]
 pub struct Rewrite {
     text: String,
@@ -132,7 +135,10 @@ impl Rewrite {
     ///
     /// [`DroppedContent`] naming the first source line whose content does not
     /// appear after the preceding witness in the serialization.
-    pub fn of(model: &ChatFile, source: &str) -> Result<Self, DroppedContent> {
+    pub fn of(
+        model: &impl talkbank_model::ErrorFreeDocument,
+        source: &str,
+    ) -> Result<Self, DroppedContent> {
         let text = model.to_chat_string();
 
         // EQUAL BYTES END IT, and this is not an optimisation of the answer,
@@ -197,6 +203,15 @@ mod tests {
 
     use super::{consume_witness, strip_whitespace_into};
 
+    /// Guards: Source line discovery recognizes LF CRLF CR and mixed endings without losing blank
+    ///   lines.
+    /// Kind: boundary
+    /// Not a type: Rewrite has a private checked constructor and the witness matcher returns only
+    ///   the unconsumed suffix, preventing reuse of already-matched output bytes. The controls
+    ///   observe raw normalization and loss policy. The exact delimiter bytes must produce the
+    ///   independently listed source lines and preserve their order.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn source_line_numbers_follow_all_chat_line_endings() {
         for ending in ["\n", "\r\n", "\r"] {
@@ -222,6 +237,15 @@ mod tests {
     /// The comparison is whitespace-blind, which is the single line every
     /// acceptance below depends on, and one a future edit could quietly
     /// narrow.
+    /// Guards: CHAT spacing normalization discards separators without changing nonwhitespace
+    ///   content.
+    /// Kind: boundary
+    /// Not a type: Rewrite has a private checked constructor and the witness matcher returns only
+    ///   the unconsumed suffix, preventing reuse of already-matched output bytes. The controls
+    ///   observe raw normalization and loss policy. Space tab comma and all-space examples must
+    ///   produce the explicit compacted strings used by loss admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn comparison_ignores_every_kind_of_whitespace() {
         assert_eq!(without_whitespace("spa , eng"), "spa,eng");
@@ -239,6 +263,14 @@ mod tests {
     /// pairs from `corpus/reference` on 2026-08-27, the six files `normalize`
     /// changes. Each must pass the predicate, because a content-loss guard
     /// that refuses these has replaced a data-loss bug with a useless tool.
+    /// Guards: Allowed speech ID language and interposed-action spacing retains a content witness.
+    /// Kind: boundary
+    /// Not a type: Rewrite has a private checked constructor and the witness matcher returns only
+    ///   the unconsumed suffix, preventing reuse of already-matched output bytes. The controls
+    ///   observe raw normalization and loss policy. The four authored before-after spellings must
+    ///   enter the matcher despite their specific whitespace differences.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn the_normalizations_this_must_not_refuse() {
         for (before, after) in [
@@ -269,6 +301,14 @@ mod tests {
 
     /// A wrapped header joined onto one line is why this asks for CONTAINMENT
     /// rather than equality.
+    /// Guards: Three wrapped participant lines consume disjoint witnesses from one joined header.
+    /// Kind: boundary
+    /// Not a type: Rewrite has a private checked constructor and the witness matcher returns only
+    ///   the unconsumed suffix, preventing reuse of already-matched output bytes. The controls
+    ///   observe raw normalization and loss policy. Actual CHI MOT FAT byte fragments must each
+    ///   match the remaining output suffix in sequence.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_joined_continuation_is_not_a_loss() {
         let joined = format!(
@@ -288,6 +328,14 @@ mod tests {
 
     /// And the three real losses, none of which any amount of whitespace
     /// folding can hide.
+    /// Guards: Missing speech relation and prose text cannot issue rewrite witnesses.
+    /// Kind: boundary
+    /// Not a type: Rewrite has a private checked constructor and the witness matcher returns only
+    ///   the unconsumed suffix, preventing reuse of already-matched output bytes. The controls
+    ///   observe raw normalization and loss policy. The production witness matcher must refuse the
+    ///   absent third turn, erased GRA content and emptied file text.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_deleted_line_leaves_no_trace_to_match() {
         let two_utterances = without_whitespace("*CHI:\tone .*CHI:\ttwo .");
@@ -300,7 +348,11 @@ mod tests {
             "an emptied dependent tier must not appear to survive"
         );
         assert!(
-            !without_whitespace("").contains(&without_whitespace("notes about this session")),
+            consume_witness(
+                &without_whitespace(""),
+                &without_whitespace("notes about this session")
+            )
+            .is_none(),
             "a file emptied to zero bytes must not appear to survive"
         );
     }

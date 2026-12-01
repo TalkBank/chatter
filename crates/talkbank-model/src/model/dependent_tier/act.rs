@@ -71,7 +71,8 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// use talkbank_model::Location;
 /// use talkbank_model::model::{ActTier, BulletContent};
 ///
-/// let act = ActTier::new(Location::Unlocated, BulletContent::from_text("<1w-2w> reaches toward shelf"));
+/// let content = BulletContent::from_text("<1w-2w> reaches toward shelf").expect("physical-line text");
+/// let act = ActTier::new(Location::Unlocated, content);
 /// assert_eq!(act.to_chat(), "%act:\t<1w-2w> reaches toward shelf");
 /// ```
 ///
@@ -80,7 +81,9 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// *CHI: I want that .
 /// %act: <3w> points at cookie jar
 /// ```
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct ActTier {
     /// Action description with optional timing markers and inline bullets.
     pub content: BulletContent,
@@ -103,22 +106,28 @@ impl ActTier {
     /// Convenience constructor for plain action text.
     ///
     /// Use [`Self::new`] when callers already have parsed [`BulletContent`].
+    ///
+    /// # Errors
+    /// Returns [`super::InvalidBulletText`] for CR, LF or a media delimiter;
+    /// use explicit continuation, bullet or picture segments.
     pub fn from_text(
         location: impl Into<crate::Location>,
         text: impl Into<smol_str::SmolStr>,
-    ) -> Self {
-        Self {
-            content: BulletContent::from_text(text),
+    ) -> Result<Self, super::InvalidBulletText> {
+        Ok(Self {
+            content: BulletContent::from_text(text)?,
             location: location.into(),
-        }
+        })
     }
 
     /// Returns `true` when the tier has no serializable payload.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.content.is_empty()
     }
 
     /// Allocating helper that writes `%act:\t...` into a `String`.
+    #[must_use]
     pub fn to_chat(&self) -> String {
         crate::model::ChatString::render(|w| self.write_chat(w))
     }
@@ -137,28 +146,39 @@ mod tests {
     use super::*;
 
     /// Ensures plain action text round-trips to `%act` form.
+    /// Guards: Action text writes the exact ACT prefix and payload.
+    /// Kind: wire
+    /// Not a type: Action tiers own admitted physical-line bullet text while its annotation-looking
+    ///   bytes remain uninterpreted text. The picks-up-toy input must emit percent-act colon tab
+    ///   and unchanged text.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn test_act_tier_simple() {
-        let tier = ActTier::from_text(crate::Location::Unlocated, "picks up toy");
+    fn test_act_tier_simple() -> Result<(), Box<dyn std::error::Error>> {
+        let tier = ActTier::from_text(crate::Location::Unlocated, "picks up toy")
+            .map_err(|error| format!("physical-line text: {error:?}"))?;
         assert_eq!(tier.to_chat(), "%act:\tpicks up toy");
         assert!(!tier.is_empty());
+        Ok(())
     }
 
     /// Ensures word-index timing markers are preserved.
+    /// Guards: Action word-index notation survives as authored plain text.
+    /// Kind: wire
+    /// Not a type: Action tiers own admitted physical-line bullet text while its annotation-looking
+    ///   bytes remain uninterpreted text. The angle-bracket 1w-2w spelling must retain exact
+    ///   characters during ACT serialization.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn test_act_tier_with_timing() {
+    fn test_act_tier_with_timing() -> Result<(), Box<dyn std::error::Error>> {
         let tier = ActTier::from_text(
             crate::Location::Unlocated,
             "<1w-2w> holds object out to Amy",
-        );
+        )
+        .map_err(|error| format!("physical-line text: {error:?}"))?;
         assert_eq!(tier.to_chat(), "%act:\t<1w-2w> holds object out to Amy");
         assert!(!tier.is_empty());
-    }
-
-    /// Empty text produces an empty payload according to `is_empty`.
-    #[test]
-    fn test_act_tier_empty() {
-        let tier = ActTier::from_text(crate::Location::Unlocated, "");
-        assert!(tier.is_empty());
+        Ok(())
     }
 }

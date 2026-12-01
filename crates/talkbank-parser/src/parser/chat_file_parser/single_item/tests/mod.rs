@@ -2,10 +2,7 @@
 //!
 //! These tests document expected behavior and regressions.
 
-use crate::parser::{ParserInitError, TreeSitterParser};
-use talkbank_model::{
-    DiagnosticLocation, ErrorCode, ErrorContext, ParseError, ParseErrors, Severity,
-};
+use crate::parser::TreeSitterParser;
 
 mod utterance;
 mod word;
@@ -13,31 +10,26 @@ mod word;
 // Helper functions for tests - made pub so test submodules can use them
 /// Parses word.
 pub fn parse_word(input: &str) -> crate::error::ParseResult<crate::model::Word> {
-    let parser = TreeSitterParser::new().map_err(parser_init_errors)?;
-    parser.parse_word(input)
+    let parser = TreeSitterParser::new().expect("Tree-sitter language initializes");
+    crate::api::fragment_result(|errors| {
+        talkbank_model::ChatParser::parse_word(&parser, input, 0, errors)
+    })
 }
 
 /// Parses utterance.
 pub fn parse_utterance(input: &str) -> crate::error::ParseResult<crate::model::Utterance> {
-    let parser = TreeSitterParser::new().map_err(parser_init_errors)?;
-    parser.parse_utterance(input)
+    let parser = TreeSitterParser::new().expect("Tree-sitter language initializes");
+    crate::api::fragment_result(|errors| {
+        talkbank_model::ChatParser::parse_utterance(&parser, input, 0, errors)
+    })
 }
 
 /// Parses main tier.
 pub fn parse_main_tier(input: &str) -> crate::error::ParseResult<crate::model::MainTier> {
-    let parser = TreeSitterParser::new().map_err(parser_init_errors)?;
-    parser.parse_main_tier(input)
-}
-
-/// Converts parser-initialization failures into test-local `ParseErrors`.
-fn parser_init_errors(err: ParserInitError) -> ParseErrors {
-    ParseErrors::from(vec![ParseError::new(
-        ErrorCode::TreeParsingError,
-        Severity::Error,
-        DiagnosticLocation::from_offsets(0, 0),
-        ErrorContext::new("", talkbank_model::Span::new(0, 0), "TreeSitterParser::new"),
-        err.to_string(),
-    )])
+    let parser = TreeSitterParser::new().expect("Tree-sitter language initializes");
+    crate::api::fragment_result(|errors| {
+        talkbank_model::ChatParser::parse_main_tier(&parser, input, 0, errors)
+    })
 }
 
 /// Executes a test closure with local snapshot path/settings overrides.

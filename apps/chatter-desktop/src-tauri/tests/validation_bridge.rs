@@ -42,7 +42,7 @@ use std::sync::OnceLock;
 
 use chatter_desktop_lib::commands::{ValidationState, resolve_open_in_clan};
 use chatter_desktop_lib::errors::TargetError;
-use chatter_desktop_lib::events::FrontendEvent;
+use chatter_desktop_lib::events::{FrontendEvent, FrontendFileStatus};
 use chatter_desktop_lib::protocol;
 use chatter_desktop_lib::protocol::commands::{
     ExportFormat, ExportResultsRequest, OpenInClanRequest, ValidateRequest,
@@ -51,14 +51,20 @@ use chatter_desktop_lib::validation::{initialize_cache_at, validate_target_strea
 use crossbeam_channel::Receiver;
 use talkbank_transform::validation_runner::{ValidationConfig, ValidationRun};
 
+/// Guards: Desktop wire preserves internal failure classification and unresolved validity
+/// Kind: wire
+/// Not a type: CompletedDiagnostics and the explicit source-context/status variants retain producer
+///   failure independently from presentation admission. The actual serialized internalFailure tag
+///   and explanatory message must survive JSON conversion of a real admitted producer fault.
+/// State: none
+/// Concurrency: none
 #[test]
 fn internal_failure_wire_status_is_not_invalidity_or_success() {
     use chatter_desktop_lib::events::to_frontend_events;
-    use talkbank_model::{CompletedDiagnostics, ErrorCode, ParseError, Severity, Span};
+    use talkbank_model::{CompletedDiagnostics, ErrorCode, ParseError, Span};
     use talkbank_transform::validation_runner::{FileCompleteEvent, FileStatus, ValidationEvent};
     let failure = CompletedDiagnostics::admit(vec![ParseError::at_span(
         ErrorCode::InternalError,
-        Severity::Warning,
         Span::new(0, 1),
         "producer fault",
     )])
@@ -86,6 +92,14 @@ fn internal_failure_wire_status_is_not_invalidity_or_success() {
 }
 
 /// Context admission is a separate wire result, not a new finding or verdict.
+/// Guards: Rejected Unicode source coordinates preserve producer evidence and visible context
+///   refusal
+/// Kind: wire
+/// Not a type: CompletedDiagnostics and the explicit source-context/status variants retain producer
+///   failure independently from presentation admission. The exact é🙂 byte boundaries distinguish
+///   available from unavailable presentation while both must retain internalFailure on the wire.
+/// State: none
+/// Concurrency: none
 #[test]
 fn unavailable_source_context_preserves_original_evidence_and_wire_status() {
     use chatter_desktop_lib::events::to_frontend_events;
@@ -159,9 +173,20 @@ fn unavailable_source_context_preserves_original_evidence_and_wire_status() {
 /// shared user cache directory, so running these tests operated on the
 /// developer's real cache and, on 2026-08-03, pruned a 243 MB working cache
 /// down to 1.3 MB mid-session. The claim was in a comment; nothing enforced it.
-fn validate_target_streaming(
-    target: PathBuf,
-) -> Result<(Receiver<FrontendEvent>, talkbank_transform::Canceller), TargetError> {
+#[derive(Debug)]
+struct NativeRun {
+    events: Receiver<FrontendEvent>,
+    _canceller: talkbank_transform::Canceller,
+    _cache_dir: tempfile::TempDir,
+}
+
+impl NativeRun {
+    fn complete(self) -> CompletedRun {
+        CompletedRun::admit(self.events.iter().collect())
+    }
+}
+
+fn validate_target_streaming(target: PathBuf) -> Result<NativeRun, TargetError> {
     let config = ValidationConfig {
         // These integration tests exercise event semantics, not scheduler
         // throughput. A bounded pool prevents parallel tests from each
@@ -169,29 +194,24 @@ fn validate_target_streaming(
         jobs: std::num::NonZeroUsize::new(2),
         ..ValidationConfig::default()
     };
-    {
-        let cache = initialize_cache_at(test_cache_dir(), config.cache_identity())
-            .expect("test cache opens");
-        validate_target_streaming_with_config(target, &bound(config, cache))
-    }
+    let cache_dir = tempfile::tempdir().expect("owned cache directory");
+    let cache = initialize_cache_at(cache_dir.path().to_path_buf(), config.cache_identity())
+        .expect("test cache opens");
+    let (events, canceller) = validate_target_streaming_with_config(target, &bound(config, cache))?;
+    Ok(NativeRun {
+        events,
+        _canceller: canceller,
+        _cache_dir: cache_dir,
+    })
 }
 
 /// `config` bound to `cache`, which the test opened for `config`'s identity.
 fn bound(
     config: ValidationConfig,
-    cache: std::sync::Arc<talkbank_transform::UnifiedCache>,
+    cache: std::sync::Arc<talkbank_transform::CachePool>,
 ) -> ValidationRun {
     ValidationRun::new(config, talkbank_transform::RunCache::ReadWrite(cache))
         .expect("a cache opened for this run's identity")
-}
-
-/// A cache root private to this test binary, so a test run can never touch the
-/// developer's real cache.
-fn test_cache_dir() -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "chatter-desktop-validation-bridge-cache-{}",
-        std::process::id()
-    ))
 }
 
 /// Reference corpus path. Every `.cha` file under it must be valid CHAT.
@@ -215,25 +235,36 @@ fn reference_corpus() -> PathBuf {
 fn reference_corpus_cha_count() -> usize {
     walkdir::WalkDir::new(reference_corpus())
         .into_iter()
-        .filter_map(Result::ok)
+        .map(|entry| entry.expect("reference discovery must be complete"))
         .filter(|entry| entry.file_type().is_file())
         .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("cha"))
         .count()
 }
 
 /// Collect all frontend events from a validation run.
-fn collect_events(target: &Path) -> Vec<FrontendEvent> {
-    let (rx, _cancel_tx) =
-        validate_target_streaming(target.to_path_buf()).expect("desktop validation should start");
-
-    let mut events = Vec::new();
-    while let Ok(event) = rx.recv() {
-        events.push(event);
-    }
-    events
+fn collect_events(target: &Path) -> CompletedRun {
+    validate_target_streaming(target.to_path_buf())
+        .expect("desktop validation should start")
+        .complete()
 }
 
+// Test concurrency src-tauri-validation-bridge-isolation-2: bounded native workers and bridge
+// channels belong to each run. Reference OnceLock publishes immutable completed evidence;
+// temporary cache owners isolate mutable storage.
+
+// Test state src-tauri-validation-bridge-state-2: native runner and bridge read committed source
+// bytes; each collected run owns its temporary cache through stream completion. Read-only
+// reference events and their admitted summary are shared once.
+
 #[cfg(target_os = "macos")]
+/// Guards: Desktop Unicode filename aliases retain stored warning identity without E531
+/// Kind: journey
+/// Not a type: CompletedRun admits one complete native event stream and retains a single typed
+///   summary for every consumer; emitted bytes and source-derived diagnostics remain external
+///   observations. The filesystem normalization behavior for decomposed and composed filenames and
+///   actual W109 rendered output require the native volume and runner.
+/// State: [src-tauri-validation-bridge-state-2]
+/// Concurrency: [src-tauri-validation-bridge-isolation-2]
 #[test]
 fn unicode_media_warning_uses_stored_identity_through_desktop_runtime() {
     let directory = tempfile::tempdir().expect("owned fixture directory");
@@ -241,8 +272,7 @@ fn unicode_media_warning_uses_stored_identity_through_desktop_runtime() {
     let stored = root.join("Schlu\u{0308}ssel.cha");
     let composed = root.join("Schlüssel.cha");
     std::fs::copy(
-        workspace_root()
-            .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/W109_2.cha"),
+        workspace_root().join("spec/rules/W109/decomposed-media-name.cha"),
         &stored,
     )
     .expect("copy canonical decomposed-media spec");
@@ -252,13 +282,14 @@ fn unicode_media_warning_uses_stored_identity_through_desktop_runtime() {
         } // Case-sensitive volumes need not admit aliases.
         let events = tauri::async_runtime::block_on(async { collect_events(target) });
         let summary = summarize(&events);
-        assert!(summary.finished);
         assert_eq!(summary.total_files, 1);
         let diagnostics: Vec<_> = events
             .iter()
-            .filter_map(|event| match event {
-                FrontendEvent::Errors { diagnostics, .. } => Some(diagnostics),
-                _ => None,
+            .filter_map(|event| {
+                let FrontendEvent::Errors { diagnostics, .. } = event else {
+                    return None;
+                };
+                Some(diagnostics)
             })
             .flatten()
             .collect();
@@ -283,8 +314,8 @@ fn unicode_media_warning_uses_stored_identity_through_desktop_runtime() {
 /// progress even though this integration binary passed in isolation. The
 /// events are immutable evidence: sharing them removes duplicate work without
 /// sharing mutable test state or weakening any assertion.
-fn reference_corpus_events() -> &'static [FrontendEvent] {
-    static EVENTS: OnceLock<Vec<FrontendEvent>> = OnceLock::new();
+fn reference_corpus_events() -> &'static CompletedRun {
+    static EVENTS: OnceLock<CompletedRun> = OnceLock::new();
     EVENTS.get_or_init(|| collect_events(&reference_corpus()))
 }
 
@@ -294,7 +325,7 @@ fn reference_corpus_events() -> &'static [FrontendEvent] {
 /// developer's real cache, and not shared with the other cache test in this
 /// binary. Passing the directory is what makes that possible without touching
 /// process-global state.
-fn collect_events_with_cache(target: &Path, cache_dir: &Path) -> Vec<FrontendEvent> {
+fn collect_events_with_cache(target: &Path, cache_dir: &Path) -> CompletedRun {
     let config = ValidationConfig {
         jobs: std::num::NonZeroUsize::new(2),
         ..ValidationConfig::default()
@@ -309,7 +340,7 @@ fn collect_events_with_cache(target: &Path, cache_dir: &Path) -> Vec<FrontendEve
     while let Ok(event) = rx.recv() {
         events.push(event);
     }
-    events
+    CompletedRun::admit(events)
 }
 
 /// Extract file-level stats from collected events.
@@ -321,81 +352,139 @@ struct RunSummary {
     errors_by_file: BTreeMap<String, usize>,
     /// file path → count of Severity::Error only
     hard_errors_by_file: BTreeMap<String, usize>,
-    finished: bool,
 }
 
-fn summarize(events: &[FrontendEvent]) -> RunSummary {
-    let mut summary = RunSummary {
-        total_files: 0,
-        valid_files: 0,
-        invalid_files: 0,
-        errors_by_file: BTreeMap::new(),
-        hard_errors_by_file: BTreeMap::new(),
-        finished: false,
-    };
+/// One observed stream admitted only after complete lifecycle/count accounting.
+struct CompletedRun {
+    events: Vec<FrontendEvent>,
+    summary: RunSummary,
+}
 
-    for event in events {
-        match event {
-            FrontendEvent::Started { total_files } => {
-                summary.total_files = *total_files;
-            }
-            FrontendEvent::Errors {
-                file, diagnostics, ..
-            } => {
-                *summary.errors_by_file.entry(file.clone()).or_default() += diagnostics.len();
-                let hard = diagnostics
-                    .iter()
-                    .filter(|diagnostic| {
-                        let json = serde_json::to_value(&diagnostic.error).unwrap();
-                        json["severity"].as_str() == Some("Error")
-                    })
-                    .count();
-                if hard > 0 {
-                    *summary.hard_errors_by_file.entry(file.clone()).or_default() += hard;
-                }
-            }
-            FrontendEvent::FileComplete { status, .. } => {
-                let json = serde_json::to_value(status).unwrap();
-                match json["type"].as_str() {
-                    Some("valid") => summary.valid_files += 1,
-                    Some("invalid") => summary.invalid_files += 1,
-                    _ => {}
-                }
-            }
-            FrontendEvent::Finished { .. } => {
-                summary.finished = true;
-            }
-            _ => {}
-        }
+impl std::ops::Deref for CompletedRun {
+    type Target = [FrontendEvent];
+    fn deref(&self) -> &Self::Target {
+        &self.events
     }
-    summary
+}
+
+impl<'a> IntoIterator for &'a CompletedRun {
+    type Item = &'a FrontendEvent;
+    type IntoIter = std::slice::Iter<'a, FrontendEvent>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.events.iter()
+    }
+}
+
+impl IntoIterator for CompletedRun {
+    type Item = FrontendEvent;
+    type IntoIter = std::vec::IntoIter<FrontendEvent>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.events.into_iter()
+    }
+}
+
+impl CompletedRun {
+    fn admit(events: Vec<FrontendEvent>) -> Self {
+        assert!(matches!(events.first(), Some(FrontendEvent::Discovering)));
+        let Some(FrontendEvent::Started { total_files }) = events.get(1) else {
+            panic!("discovery must announce its file population")
+        };
+        let Some(FrontendEvent::Finished { stats, .. }) = events.last() else {
+            panic!("collected run must finish completely")
+        };
+        let mut summary = RunSummary {
+            total_files: *total_files,
+            valid_files: 0,
+            invalid_files: 0,
+            errors_by_file: BTreeMap::new(),
+            hard_errors_by_file: BTreeMap::new(),
+        };
+        let mut completed = std::collections::BTreeSet::new();
+        let mut internal = 0;
+        let mut roundtrip = 0;
+        for event in &events[2..events.len() - 1] {
+            match event {
+                FrontendEvent::Errors {
+                    file, diagnostics, ..
+                } => {
+                    assert!(!diagnostics.is_empty(), "empty Errors event");
+                    assert!(
+                        summary
+                            .errors_by_file
+                            .insert(file.clone(), diagnostics.len())
+                            .is_none()
+                    );
+                    let hard = diagnostics.iter().filter(|d| d.error.is_error()).count();
+                    if hard > 0 {
+                        summary.hard_errors_by_file.insert(file.clone(), hard);
+                    }
+                }
+                FrontendEvent::FileComplete { file, status } => {
+                    assert!(completed.insert(file), "duplicate file completion");
+                    match status {
+                        FrontendFileStatus::Valid { .. } => summary.valid_files += 1,
+                        FrontendFileStatus::Invalid { .. } => summary.invalid_files += 1,
+                        FrontendFileStatus::Unverified { .. } => {
+                            panic!("the desktop runs the complete check")
+                        }
+                        FrontendFileStatus::InternalFailure { .. } => internal += 1,
+                        FrontendFileStatus::RoundtripFailed { .. } => {
+                            summary.invalid_files += 1;
+                            roundtrip += 1;
+                        }
+                        FrontendFileStatus::ReadError { .. } => summary.invalid_files += 1,
+                    }
+                }
+                other @ (FrontendEvent::CacheUnavailable { .. }
+                | FrontendEvent::Discovering
+                | FrontendEvent::Started { .. }
+                | FrontendEvent::Aborted { .. }
+                | FrontendEvent::FinishedIncomplete { .. }
+                | FrontendEvent::Stopped { .. }
+                | FrontendEvent::Finished { .. }
+                | FrontendEvent::NothingFound) => {
+                    panic!("unexpected event inside a completed stream: {other:?}")
+                }
+            }
+        }
+        assert_eq!(completed.len(), summary.total_files);
+        assert_eq!(stats.total_files, summary.total_files);
+        assert_eq!(stats.valid_files, summary.valid_files);
+        assert_eq!(stats.invalid_files, summary.invalid_files);
+        assert_eq!(stats.internal_failures, internal);
+        assert_eq!(stats.roundtrip_failed, roundtrip);
+        assert!(
+            summary
+                .errors_by_file
+                .keys()
+                .all(|file| completed.contains(file))
+        );
+        Self { events, summary }
+    }
+}
+
+fn summarize(run: &CompletedRun) -> &RunSummary {
+    &run.summary
 }
 
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
+/// Guards: Desktop reference discovery accounts for every file without hard diagnostic errors
+/// Kind: journey
+/// Not a type: CompletedRun admits one complete native event stream and retains a single typed
+///   summary for every consumer; emitted bytes and source-derived diagnostics remain external
+///   observations. An independent checked filesystem walk supplies the exact population and real
+///   parser/bridge findings must satisfy that population.
+/// State: [src-tauri-validation-bridge-state-2]
+/// Concurrency: [src-tauri-validation-bridge-isolation-2]
 #[test]
 fn reference_corpus_no_hard_errors() {
-    let corpus = reference_corpus();
-    if !corpus.exists() {
-        println!(
-            "Skipping: reference corpus not present at {}",
-            corpus.display()
-        );
-        return;
-    }
-
     let events = reference_corpus_events();
     let summary = summarize(events);
     let expected_files = reference_corpus_cha_count();
 
-    assert!(summary.finished, "validation run did not finish");
-    assert!(
-        expected_files > 0,
-        "no .cha files discovered under {}",
-        corpus.display()
-    );
     assert_eq!(
         summary.total_files, expected_files,
         "validation should discover all {expected_files} reference corpus .cha files"
@@ -419,56 +508,16 @@ fn reference_corpus_no_hard_errors() {
     );
 }
 
-#[test]
-fn event_lifecycle_has_correct_sequence() {
-    let corpus = reference_corpus();
-    if !corpus.exists() {
-        println!("Skipping: reference corpus not present");
-        return;
-    }
-
-    let events = reference_corpus_events();
-
-    // First event should be Discovering
-    assert!(
-        matches!(events.first(), Some(FrontendEvent::Discovering)),
-        "first event should be Discovering"
-    );
-
-    // Second event should be Started
-    assert!(
-        matches!(events.get(1), Some(FrontendEvent::Started { .. })),
-        "second event should be Started"
-    );
-
-    // Last event should be Finished
-    assert!(
-        matches!(events.last(), Some(FrontendEvent::Finished { .. })),
-        "last event should be Finished"
-    );
-
-    // Count FileComplete events, should equal total_files
-    let file_completes = events
-        .iter()
-        .filter(|e| matches!(e, FrontendEvent::FileComplete { .. }))
-        .count();
-
-    if let Some(FrontendEvent::Started { total_files }) = events.get(1) {
-        assert_eq!(
-            file_completes, *total_files,
-            "number of FileComplete events should match total_files"
-        );
-    }
-}
-
+/// Guards: Actual desktop validation events serialize required frontend keys
+/// Kind: wire
+/// Not a type: CompletedRun admits one complete native event stream and retains a single typed
+///   summary for every consumer; emitted bytes and source-derived diagnostics remain external
+///   observations. The JSON tags and fields produced from the real stream must satisfy the frontend
+///   protocol independently of typed Rust event construction.
+/// State: [src-tauri-validation-bridge-state-2]
+/// Concurrency: [src-tauri-validation-bridge-isolation-2]
 #[test]
 fn frontend_events_serialize_to_expected_json_shape() {
-    let corpus = reference_corpus();
-    if !corpus.exists() {
-        println!("Skipping: reference corpus not present");
-        return;
-    }
-
     let events = reference_corpus_events();
 
     for event in events {
@@ -544,6 +593,15 @@ fn frontend_events_serialize_to_expected_json_shape() {
     }
 }
 
+/// Guards: Desktop command JSON retains current field names and rejects malformed identity digest
+///   or jobs
+/// Kind: wire
+/// Not a type: ValidateRequest and SourceRevision admit nonempty identities, positive optional jobs
+///   and fixed-width digest bytes before native command execution. External camelCase keys, the
+///   32-byte digest, null versus zero jobs, and omitted runId/sourceRevision are independent
+///   serialization contracts.
+/// State: none
+/// Concurrency: none
 #[test]
 fn protocol_contracts_serialize_to_expected_json_shape() {
     assert_eq!(protocol::events::VALIDATION, "validation-event");
@@ -635,7 +693,7 @@ fn protocol_contracts_serialize_to_expected_json_shape() {
         malformed["sourceRevision"] = revision;
         assert!(serde_json::from_value::<OpenInClanRequest>(malformed).is_err());
     }
-    let mut missing = open_in_clan.clone();
+    let mut missing = open_in_clan;
     missing.as_object_mut().unwrap().remove("sourceRevision");
     assert!(serde_json::from_value::<OpenInClanRequest>(missing).is_err());
 
@@ -650,24 +708,23 @@ fn protocol_contracts_serialize_to_expected_json_shape() {
     assert_eq!(export_request["path"], "/tmp/results.json");
 }
 
+/// Guards: Desktop file selection completes only the selected reference transcript
+/// Kind: journey
+/// Not a type: CompletedRun admits one complete native event stream and retains a single typed
+///   summary for every consumer; emitted bytes and source-derived diagnostics remain external
+///   observations. Native dispatch must select exactly the requested file and retain its emitted
+///   path while producing no hard parser findings.
+/// State: [src-tauri-validation-bridge-state-2]
+/// Concurrency: [src-tauri-validation-bridge-isolation-2]
 #[test]
 fn single_file_validation() {
     // Use a known file from the reference corpus
     let file = workspace_root().join("corpus/reference/core/basic-conversation.cha");
-    if !file.exists() {
-        println!("Skipping: {} not present", file.display());
-        return;
-    }
 
     // Desktop single-file validation should validate exactly the selected file.
     let events = collect_events(&file);
     let summary = summarize(&events);
 
-    assert!(
-        summary.finished,
-        "run did not finish, got {} events",
-        events.len()
-    );
     assert_eq!(
         summary.total_files, 1,
         "single-file runs should report one file"
@@ -702,66 +759,33 @@ fn single_file_validation() {
     );
 }
 
-#[test]
-fn finished_stats_match_file_events() {
-    let corpus = reference_corpus();
-    if !corpus.exists() {
-        println!("Skipping: reference corpus not present");
-        return;
-    }
-
-    let events = reference_corpus_events();
-
-    let file_completes = events
-        .iter()
-        .filter(|e| matches!(e, FrontendEvent::FileComplete { .. }))
-        .count();
-
-    if let Some(FrontendEvent::Finished { stats, .. }) = events.last() {
-        assert_eq!(
-            file_completes, stats.total_files,
-            "FileComplete count should match stats.totalFiles"
-        );
-        assert_eq!(
-            stats.valid_files + stats.invalid_files + stats.internal_failures,
-            stats.total_files,
-            "every file must have one terminal outcome"
-        );
-    } else {
-        panic!("last event should be Finished");
-    }
-}
-
 /// Test with a corpus that has known subdirectories to verify tree structure.
 /// Uses the reference corpus which has core/, tiers/, etc. subdirectories.
+/// Guards: Desktop recursive discovery emits absolute paths from distinct native subdirectories
+/// Kind: journey
+/// Not a type: CompletedRun admits one complete native event stream and retains a single typed
+///   summary for every consumer; emitted bytes and source-derived diagnostics remain external
+///   observations. Actual directory discovery and event path conversion must expose the committed
+///   nested population using native Path semantics.
+/// State: [src-tauri-validation-bridge-state-2]
+/// Concurrency: [src-tauri-validation-bridge-isolation-2]
 #[test]
 fn nested_directory_produces_relative_paths_with_subdirs() {
-    let corpus = reference_corpus();
-    if !corpus.exists() {
-        println!("Skipping: reference corpus not present");
-        return;
-    }
-
     let events = reference_corpus_events();
 
     // Collect all file paths from Errors and FileComplete events
-    let mut all_files: Vec<String> = Vec::new();
+    let mut all_files = std::collections::BTreeSet::new();
     for event in events {
-        match event {
-            FrontendEvent::Errors { file, .. } => {
-                all_files.push(file.clone());
-            }
-            FrontendEvent::FileComplete { file, .. } if !all_files.contains(file) => {
-                all_files.push(file.clone());
-            }
-            _ => {}
+        if let FrontendEvent::Errors { file, .. } | FrontendEvent::FileComplete { file, .. } = event
+        {
+            all_files.insert(file);
         }
     }
 
     // All paths should be absolute (the event bridge sends absolute paths)
     for file in &all_files {
         assert!(
-            file.starts_with('/') || file.contains(":\\"),
+            Path::new(file).is_absolute(),
             "file path should be absolute: {file}"
         );
     }
@@ -786,60 +810,44 @@ fn nested_directory_produces_relative_paths_with_subdirs() {
     }
 }
 
-/// Verify that files with errors (including warnings) appear in Errors events.
-/// This is what the FileTree filters on.
-#[test]
-fn files_with_any_errors_appear_in_error_events() {
-    let corpus = reference_corpus();
-    if !corpus.exists() {
-        println!("Skipping: reference corpus not present");
-        return;
-    }
-
-    let events = reference_corpus_events();
-
-    let mut error_files: Vec<String> = Vec::new();
-    for event in events {
-        if let FrontendEvent::Errors {
-            file, diagnostics, ..
-        } = event
-        {
-            println!("Errors event: {} ({} diagnostics)", file, diagnostics.len());
-            for diagnostic in diagnostics {
-                let json = serde_json::to_value(&diagnostic.error).unwrap();
-                println!(
-                    "  {} [{}] {}",
-                    json["code"], json["severity"], json["message"]
-                );
-            }
-            error_files.push(file.clone());
-        }
-    }
-
-    println!("\nTotal files with errors: {}", error_files.len());
-    println!("These are the files the FileTree would show.");
-}
-
 /// Recursive discovery uses canonical spec data, not an optional external
 /// corpus. The temporary directory owns both copies through event completion.
+/// Guards: Every nested invalid spec emits E605 with styled HTML and plain diagnostics
+/// Kind: journey
+/// Not a type: CompletedRun admits one complete native event stream and retains a single typed
+///   summary for every consumer; emitted bytes and source-derived diagnostics remain external
+///   observations. The two copied E605 sources must both be discovered and rendered, preventing
+///   empty or missing error streams from satisfying presentation checks.
+/// State: [src-tauri-validation-bridge-state-2]
+/// Concurrency: [src-tauri-validation-bridge-isolation-2]
 #[test]
 fn canonical_spec_errors_survive_nested_directory_discovery() {
     let directory = tempfile::tempdir().expect("owned fixture directory");
     let root = directory.path().canonicalize().expect("fixture root");
     let nested = root.join("nested");
     std::fs::create_dir(&nested).expect("nested fixture directory");
-    let fixture = workspace_root()
-        .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E605_1.cha");
+    let fixture = workspace_root().join("spec/rules/E605/unknown-tier.cha");
     let paths = [root.join("root.cha"), nested.join("child.cha")];
     for path in &paths {
         std::fs::copy(&fixture, path).expect("copy canonical unsupported-tier spec");
     }
     let events = tauri::async_runtime::block_on(async { collect_events(&root) });
     let summary = summarize(&events);
-    assert!(summary.finished);
     assert_eq!(summary.total_files, paths.len());
     assert_eq!(summary.invalid_files, paths.len());
     assert_eq!(summary.errors_by_file.len(), paths.len());
+    for event in &events {
+        if let FrontendEvent::Errors { diagnostics, .. } = event {
+            for diagnostic in diagnostics {
+                assert!(!diagnostic.rendered_text.is_empty());
+                assert!(
+                    diagnostic.rendered_html.contains("style="),
+                    "{}",
+                    diagnostic.rendered_html
+                );
+            }
+        }
+    }
     for path in paths {
         let key = path.to_string_lossy();
         assert!(
@@ -859,69 +867,37 @@ fn canonical_spec_errors_survive_nested_directory_discovery() {
     }
 }
 
-/// Verify that error events carry paired rendered miette HTML per diagnostic.
-#[test]
-fn rendered_html_present_for_errors() {
-    let corpus = reference_corpus();
-    if !corpus.exists() {
-        println!("Skipping: reference corpus not present");
-        return;
-    }
+// Test concurrency src-tauri-validation-bridge-isolation: every file belongs to a unique TempDir;
+// no timestamps, environment mutation or shared cleanup paths are used.
 
-    let events = reference_corpus_events();
+// Test state src-tauri-validation-bridge-state: an owned temporary directory supplies actual
+// existing native files. Uncached ValidationRun avoids creating a database for a rejected target.
 
-    for event in events {
-        if let FrontendEvent::Errors { diagnostics, .. } = event {
-            for diagnostic in diagnostics {
-                assert!(
-                    !diagnostic.rendered_html.is_empty(),
-                    "rendered HTML must not be empty"
-                );
-                // Should contain miette box-drawing characters
-                assert!(
-                    diagnostic.rendered_html.contains("│")
-                        || diagnostic.rendered_html.contains("╭")
-                        || diagnostic.rendered_html.contains("warning")
-                        || diagnostic.rendered_html.contains("error"),
-                    "rendered HTML should contain miette-style content, got: {}",
-                    &diagnostic.rendered_html[..diagnostic.rendered_html.len().min(200)]
-                );
-                // ANSI colors should be converted to HTML style attributes
-                assert!(
-                    diagnostic.rendered_html.contains("style="),
-                    "rendered HTML should contain ANSI-to-HTML color styles, got: {}",
-                    &diagnostic.rendered_html[..diagnostic.rendered_html.len().min(200)]
-                );
-            }
-        }
-    }
-}
-
+/// Guards: Existing text files receive the exact NotChatTranscript rejection
+/// Kind: boundary
+/// Not a type: Native target dispatch retains TargetError variants and uses the shared
+///   transcript-path predicate before starting the validator. The native filesystem must report an
+///   existing regular file before extension admission can select the rejection reason.
+/// State: [src-tauri-validation-bridge-state]
+/// Concurrency: [src-tauri-validation-bridge-isolation]
 #[test]
 fn non_chat_files_are_rejected_by_path_contract() {
-    // A process-wide counter, not a timestamp: `SystemTime::now()` has
-    // microsecond-or-worse effective granularity here (measured: 19,584 of
-    // 20,000 consecutive samples identical), and the pid is constant across a
-    // test binary, so "pid + nanos" is not unique between parallel tests.
-    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let file = std::env::temp_dir().join(format!(
-        "chatter-desktop-path-contract-{}-{}.txt",
-        std::process::id(),
-        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("input.txt");
     std::fs::write(&file, "not a .cha file").unwrap();
-
-    let result = validate_target_streaming(file.clone());
-
-    std::fs::remove_file(&file).ok();
+    let result = validate_target_streaming_with_config(
+        file.clone(),
+        &ValidationRun::uncached(ValidationConfig::default()),
+    );
 
     // Match the VARIANT, not the message text. The rejection reason is now a
     // fact the type carries, so this no longer breaks on rewording and no
     // longer passes if a different rejection happens to share a substring.
-    match result.expect_err("non-.cha file should be rejected") {
-        TargetError::NotChatTranscript { path } => assert_eq!(path, file),
-        other => panic!("expected a not-a-transcript rejection, got: {other}"),
-    }
+    let rejection = result.expect_err("non-.cha file should be rejected");
+    let TargetError::NotChatTranscript { path } = rejection else {
+        panic!("expected a not-a-transcript rejection, got: {rejection}");
+    };
+    assert_eq!(path, file);
 }
 
 /// REGRESSION GUARD (highest-level desktop boundary test for the wrong-line bug):
@@ -931,25 +907,27 @@ fn non_chat_files_are_rejected_by_path_contract() {
 /// while the CLI rendered the same error correctly. Root cause: the ANSI/colored
 /// render path resolved the error's window-relative label span against the FULL
 /// file instead of the error's own windowed `"input"` source (see
-/// `talkbank-transform::render_error_with_miette_with_source_colored`).
+/// `talkbank-transform::render_text_and_ansi_diagnostics`).
 ///
 /// This pins the boundary against the committed spec fixture E601, whose invalid
 /// `%mor:\t|||` tier sits on line 8 (after the @UTF8/@Begin/@Languages/
 /// @Participants/@ID/@Comment header lines). miette renders the location header as
 /// `[input:8:1]`, so both the plain `rendered_text` (the CLI reference, already
 /// correct) and the HTML `rendered_html` (the GUI path) must contain `:8:`.
+/// Guards: Desktop rendered caret and text name the canonical eighth source line
+/// Kind: journey
+/// Not a type: CompletedRun admits one complete native event stream and retains a single typed
+///   summary for every consumer; emitted bytes and source-derived diagnostics remain external
+///   observations. Miette source-window and ANSI-to-HTML transformations must both render line 7
+///   from the actual malformed MOR fixture.
+/// State: [src-tauri-validation-bridge-state-2]
+/// Concurrency: [src-tauri-validation-bridge-isolation-2]
 #[test]
 fn desktop_bridge_renders_error_at_true_line() {
-    // E601's `%mor:\t|||` is on line 8; the miette header is `[input:8:1]`.
-    const TRUE_LINE_MARKER: &str = ":8:";
+    // E601's `%mor:\t|||` is on line 7; the miette header is `[input:7:1]`.
+    const TRUE_LINE_MARKER: &str = ":7:";
 
-    let fixture = workspace_root()
-        .join("tests/error_corpus/validation_errors/E601_invalid_dependent_tier.cha");
-    assert!(
-        fixture.exists(),
-        "committed fixture missing: {}",
-        fixture.display()
-    );
+    let fixture = workspace_root().join("spec/rules/E601/malformed-mor.cha");
 
     let events = collect_events(&fixture);
     let mut checked = false;
@@ -957,16 +935,16 @@ fn desktop_bridge_renders_error_at_true_line() {
         if let FrontendEvent::Errors { diagnostics, .. } = event {
             for d in diagnostics {
                 checked = true;
-                // The CLI (plain) path is the reference and already renders line 8.
+                // The CLI (plain) path is the reference and already renders line 7.
                 assert!(
                     d.rendered_text.contains(TRUE_LINE_MARKER),
-                    "rendered_text should point at line 8 (the CLI reference):\n{}",
+                    "rendered_text should point at line 7 (the CLI reference):\n{}",
                     d.rendered_text
                 );
                 // The GUI (HTML) path must match the CLI line, not diverge to another.
                 assert!(
                     d.rendered_html.contains(TRUE_LINE_MARKER),
-                    "rendered_html must point at line 8 like the CLI, but did not:\n{}",
+                    "rendered_html must point at line 7 like the CLI, but did not:\n{}",
                     &d.rendered_html[..d.rendered_html.len().min(800)]
                 );
             }
@@ -978,23 +956,31 @@ fn desktop_bridge_renders_error_at_true_line() {
     );
 }
 
+// Test concurrency src-tauri-validation-bridge-isolation-3: each cache journey owns its directory
+// and per-config state; sequential complete runs establish cache order, and bounded workers
+// publish through owned channels.
+
+// Test state src-tauri-validation-bridge-state-3: owned temporary cache directories and real
+// SQLite/native validation test durable lookup and runtime context; the async journey drains
+// completion before cleanup.
+
 /// REGRESSION GUARD: the desktop's single-file validation path must hit the
 /// same on-disk validation cache the CLI and the desktop's own directory path
 /// use, not silently skip caching. Isolates the cache by passing this test's
 /// own temp directory to `initialize_cache_at`, so it neither touches the
 /// developer's real cache nor collides with the other cache test in this
 /// binary.
+/// Guards: Unchanged single-file validation misses once then hits the same durable cache
+/// Kind: journey
+/// Not a type: ValidationRun binds each immutable configuration to its admitted cache identity, and
+///   CompletedRun retains completed native status accounting. Actual SQLite persistence and the
+///   native worker cache lookup must produce false then true on Valid completion.
+/// State: [src-tauri-validation-bridge-state-3]
+/// Concurrency: [src-tauri-validation-bridge-isolation-3]
 #[test]
 fn single_file_validation_hits_cache_on_second_run() {
-    let cache_dir = std::env::temp_dir().join(format!(
-        "chatter-desktop-cache-test-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&cache_dir).unwrap();
+    let cache_owner = tempfile::tempdir().expect("owned cache directory");
+    let cache_dir = cache_owner.path().to_path_buf();
 
     let file = workspace_root().join("corpus/reference/core/basic-conversation.cha");
     assert!(file.exists(), "fixture missing: {}", file.display());
@@ -1002,14 +988,17 @@ fn single_file_validation_hits_cache_on_second_run() {
     let cache_hit_flag = |events: &[FrontendEvent]| -> bool {
         events
             .iter()
-            .find_map(|event| match event {
-                FrontendEvent::FileComplete { status, .. } => {
-                    let json = serde_json::to_value(status).unwrap();
-                    json["cacheHit"].as_bool()
-                }
-                _ => None,
+            .find_map(|event| {
+                let FrontendEvent::FileComplete {
+                    status: FrontendFileStatus::Valid { cache_hit },
+                    ..
+                } = event
+                else {
+                    return None;
+                };
+                Some(*cache_hit)
             })
-            .expect("single-file run should produce one FileComplete with a cacheHit field")
+            .expect("one valid completion with an actual cache observation")
     };
 
     let first_run = collect_events_with_cache(&file, &cache_dir);
@@ -1024,8 +1013,6 @@ fn single_file_validation_hits_cache_on_second_run() {
         "second validation of the same unchanged file must hit the cache, \
          like the CLI and the desktop's directory-validation path already do"
     );
-
-    std::fs::remove_dir_all(&cache_dir).ok();
 }
 
 /// REGRESSION GUARD: validating a single `.cha` file directly must run the
@@ -1034,20 +1021,24 @@ fn single_file_validation_hits_cache_on_second_run() {
 /// bypassed the shared worker loop (and its file-stem-derived checks)
 /// entirely, so the identical file validated via "select this file" vs.
 /// "select its parent folder" produced different rule sets.
+/// Guards: Desktop single-file native dispatch retains E531 filename diagnostics
+/// Kind: journey
+/// Not a type: CompletedRun admits one complete native event stream and retains a single typed
+///   summary for every consumer; emitted bytes and source-derived diagnostics remain external
+///   observations. The actual stored filename must activate the same media-basename semantic check
+///   as directory dispatch.
+/// State: [src-tauri-validation-bridge-state-2]
+/// Concurrency: [src-tauri-validation-bridge-isolation-2]
 #[test]
 fn single_file_validation_runs_media_filename_check() {
-    let fixture = workspace_root()
-        .join("tests/error_corpus/validation_errors/E531_media_filename_mismatch.cha");
-    assert!(fixture.exists(), "fixture missing: {}", fixture.display());
-
+    let fixture = workspace_root().join("spec/rules/E531/different-media-name.cha");
     let events = collect_events(&fixture);
 
     let found_e531 = events.iter().any(|event| {
         if let FrontendEvent::Errors { diagnostics, .. } = event {
-            diagnostics.iter().any(|d| {
-                let json = serde_json::to_value(&d.error).unwrap();
-                json["code"].as_str() == Some("E531")
-            })
+            diagnostics
+                .iter()
+                .any(|d| d.error.code == talkbank_model::ErrorCode::MediaFilenameMismatch)
         } else {
             false
         }
@@ -1067,37 +1058,36 @@ fn single_file_validation_runs_media_filename_check() {
 /// the `.cha` extension and excludes macOS AppleDouble sidecar files
 /// (`._name.cha`); a local case-insensitive/sidecar-inclusive copy would
 /// accept files the directory walk (and CLAN) never would.
+/// Guards: Uppercase extensions and AppleDouble sidecars receive NotChatTranscript
+/// Kind: boundary
+/// Not a type: Native target dispatch retains TargetError variants and uses the shared
+///   transcript-path predicate before starting the validator. Existing .CHA and ._input.cha files
+///   must reach the real path predicate rather than pass because of a missing-file error.
+/// State: [src-tauri-validation-bridge-state]
+/// Concurrency: [src-tauri-validation-bridge-isolation]
 #[test]
 fn single_file_gate_matches_shared_chat_transcript_predicate() {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-
-    let uppercase_ext = std::env::temp_dir().join(format!(
-        "chatter-desktop-predicate-test-{}-{}.CHA",
-        std::process::id(),
-        now
-    ));
+    let directory = tempfile::tempdir().unwrap();
+    let uppercase_ext = directory.path().join("input.CHA");
     std::fs::write(&uppercase_ext, "@UTF8\n@Begin\n@End\n").unwrap();
-    let uppercase_result = validate_target_streaming(uppercase_ext.clone());
-    std::fs::remove_file(&uppercase_ext).ok();
+    let uppercase_result = validate_target_streaming_with_config(
+        uppercase_ext,
+        &ValidationRun::uncached(ValidationConfig::default()),
+    );
     assert!(
-        uppercase_result.is_err(),
+        matches!(uppercase_result, Err(TargetError::NotChatTranscript { .. })),
         "a `.CHA` (uppercase) file must be rejected by the single-file gate, \
          matching the case-sensitive shared predicate used by directory validation"
     );
 
-    let sidecar = std::env::temp_dir().join(format!(
-        "._chatter-desktop-predicate-test-{}-{}.cha",
-        std::process::id(),
-        now
-    ));
+    let sidecar = directory.path().join("._input.cha");
     std::fs::write(&sidecar, "@UTF8\n@Begin\n@End\n").unwrap();
-    let sidecar_result = validate_target_streaming(sidecar.clone());
-    std::fs::remove_file(&sidecar).ok();
+    let sidecar_result = validate_target_streaming_with_config(
+        sidecar,
+        &ValidationRun::uncached(ValidationConfig::default()),
+    );
     assert!(
-        sidecar_result.is_err(),
+        matches!(sidecar_result, Err(TargetError::NotChatTranscript { .. })),
         "an AppleDouble sidecar file (`._name.cha`) must be rejected by the \
          single-file gate, matching the shared predicate directory validation uses"
     );
@@ -1116,43 +1106,52 @@ fn single_file_gate_matches_shared_chat_transcript_predicate() {
 /// re-validate every run, which is the true root of "it does not use the cache."
 /// Cache isolated by passing this test's own directory to
 /// `initialize_cache_at`, so it shares no state with any other test.
+/// Guards: Repeated directory validation reuses clean verdicts while redisplaying diagnostics
+/// Kind: journey
+/// Not a type: ValidationRun binds each immutable configuration to its admitted cache identity, and
+///   CompletedRun retains completed native status accounting. Native persistence must distinguish
+///   diagnostic-bearing files from clean files over two complete runs of the identical corpus.
+/// State: [src-tauri-validation-bridge-state-3]
+/// Concurrency: [src-tauri-validation-bridge-isolation-3]
 #[test]
 fn directory_cache_serves_clean_files_and_rechecks_warned_files() {
-    let cache_dir = std::env::temp_dir().join(format!(
-        "chatter-desktop-dircache-test-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&cache_dir).unwrap();
+    let cache_owner = tempfile::tempdir().expect("owned cache directory");
+    let cache_dir = cache_owner.path().to_path_buf();
 
     let corpus = reference_corpus();
-    if !corpus.exists() {
-        println!("Skipping: reference corpus not present");
-        return;
-    }
 
     // Files that emitted at least one diagnostic (warning or error) on a run.
     let files_with_diagnostics = |events: &[FrontendEvent]| -> std::collections::BTreeSet<String> {
         events
             .iter()
-            .filter_map(|event| match event {
-                FrontendEvent::Errors { file, .. } => Some(file.clone()),
-                _ => None,
+            .filter_map(|event| {
+                let FrontendEvent::Errors { file, .. } = event else {
+                    return None;
+                };
+                Some(file.clone())
             })
             .collect()
     };
     let cache_hit_files = |events: &[FrontendEvent]| -> std::collections::BTreeSet<String> {
         events
             .iter()
-            .filter_map(|event| match event {
-                FrontendEvent::FileComplete { file, status } => {
-                    let json = serde_json::to_value(status).unwrap();
-                    (json["cacheHit"].as_bool() == Some(true)).then(|| file.clone())
-                }
-                _ => None,
+            .filter_map(|event| {
+                let FrontendEvent::FileComplete { file, status } = event else {
+                    return None;
+                };
+                matches!(
+                    status,
+                    FrontendFileStatus::Valid { cache_hit: true }
+                        | FrontendFileStatus::Invalid {
+                            cache_hit: true,
+                            ..
+                        }
+                        | FrontendFileStatus::RoundtripFailed {
+                            cache_hit: true,
+                            ..
+                        }
+                )
+                .then(|| file.clone())
             })
             .collect()
     };
@@ -1169,7 +1168,18 @@ fn directory_cache_serves_clean_files_and_rechecks_warned_files() {
     for event in &second_run {
         if let FrontendEvent::FileComplete { file, status } = event {
             completed += 1;
-            let hit = serde_json::to_value(status).unwrap()["cacheHit"].as_bool() == Some(true);
+            let hit = matches!(
+                status,
+                FrontendFileStatus::Valid { cache_hit: true }
+                    | FrontendFileStatus::Invalid {
+                        cache_hit: true,
+                        ..
+                    }
+                    | FrontendFileStatus::RoundtripFailed {
+                        cache_hit: true,
+                        ..
+                    }
+            );
             if diag_files.contains(file) {
                 assert!(
                     !hit,
@@ -1185,75 +1195,40 @@ fn directory_cache_serves_clean_files_and_rechecks_warned_files() {
         }
     }
     assert!(completed > 0, "directory run should complete some files");
-
-    std::fs::remove_dir_all(&cache_dir).ok();
 }
 
-/// Open-in-CLAN parity (FFI-free portion): the desktop must resolve an error to
-/// the SAME CLAN-adjusted coordinates and highlight message the CLI/TUI uses.
-/// The actual Apple-Event send (`send2clan::send_to_clan`) cannot run in CI, so
-/// this pins the testable seam: read file + `resolve_clan_location` + pick the
-/// message. E601's error is on source line 8; CLAN hides the `@UTF8` header, so
-/// the CLAN line is 7. The highlight message must be the bare `error.message`,
-/// NOT a `"{code}: {message}"` reconstruction (the old desktop divergence).
-#[test]
-fn open_in_clan_resolves_clan_adjusted_line_and_bare_message() {
-    let fixture = workspace_root()
-        .join("tests/error_corpus/validation_errors/E601_invalid_dependent_tier.cha");
-    assert!(fixture.exists(), "fixture missing: {}", fixture.display());
+// Test concurrency src-tauri-validation-bridge-isolation-4: the immutable committed fixture is
+// read-only; each replacement journey owns its source path and performs ordered edits before
+// rereading.
 
-    // Use checked presentation coordinates, not possibly stale producer fields.
-    let events = collect_events(&fixture);
-    let error = events
-        .iter()
-        .find_map(|e| match e {
-            FrontendEvent::Errors { diagnostics, .. } => diagnostics.first().cloned(),
-            _ => None,
-        })
-        .expect("E601 fixture should yield one error diagnostic");
-
-    let json = serde_json::to_value(&error.source_context).expect("presentation wire");
-    assert_eq!(json["kind"], "available");
-    let location = &json["location"];
-    let request = OpenInClanRequest {
-        file: fixture.to_string_lossy().into_owned(),
-        source_revision: serde_json::from_value(json["sourceRevision"].clone()).unwrap(),
-        line: location["line"].as_i64().expect("admitted line") as i32,
-        col: location["column"].as_i64().expect("admitted column") as i32,
-        byte_offset: usize::try_from(location["start"].as_u64().expect("admitted offset"))
-            .expect("offset fits usize"),
-        msg: error.error.message.clone(),
-    };
-
-    let resolved = resolve_open_in_clan(request.clone()).expect("resolve should succeed for E601");
-
-    assert_eq!(
-        resolved.line(),
-        7,
-        "CLAN line should be source line 8 minus the hidden @UTF8 header (= 7)"
-    );
-    assert_eq!(resolved.column(), 1, "CLAN column should be 1");
-    assert_eq!(
-        resolved.message(),
-        error.error.message,
-        "highlight message must be the bare error.message, not '{{code}}: {{message}}'"
-    );
-}
+// Test state src-tauri-validation-bridge-state-4: real source reads and one owned temporary source
+// copy exercise revision admission and changed bytes. No CLAN application or Apple Event is
+// required for coordinate resolution.
 
 /// A displayed diagnostic cannot authorize coordinates against replacement bytes.
+/// Guards: CLAN maps the authored malformed %mor finding on source line 7 to line 6 and
+///   preserves its bare message. Shifted, same-length or missing replacement source
+///   refuses navigation using the prior revision. Restoring the original bytes admits it.
+/// Kind: journey
+/// Not a type: The source revision and checked coordinates travel together. A later
+///   filesystem read can supply different or missing bytes, and the CLAN line mapping
+///   uses the physical headers of the current transcript.
+/// State: [src-tauri-validation-bridge-state-4]
+/// Concurrency: [src-tauri-validation-bridge-isolation-4]
 #[test]
 fn open_in_clan_refuses_source_changed_after_validation() {
-    let fixture = workspace_root()
-        .join("tests/error_corpus/validation_errors/E601_invalid_dependent_tier.cha");
+    let fixture = workspace_root().join("spec/rules/E601/malformed-mor.cha");
     let original = std::fs::read_to_string(&fixture).unwrap();
     let temporary = tempfile::tempdir().unwrap();
     let path = temporary.path().join(fixture.file_name().unwrap());
     std::fs::write(&path, &original).unwrap();
     let diagnostic = collect_events(&path)
         .into_iter()
-        .find_map(|event| match event {
-            FrontendEvent::Errors { diagnostics, .. } => diagnostics.into_iter().next(),
-            _ => None,
+        .find_map(|event| {
+            let FrontendEvent::Errors { diagnostics, .. } = event else {
+                return None;
+            };
+            diagnostics.into_iter().next()
         })
         .expect("reference diagnostic");
     let context = serde_json::to_value(&diagnostic.source_context).unwrap();
@@ -1267,7 +1242,10 @@ fn open_in_clan_refuses_source_changed_after_validation() {
         byte_offset: location["start"].as_u64().unwrap() as usize,
         msg: diagnostic.error.message,
     };
-    assert!(resolve_open_in_clan(request.clone()).is_ok());
+    let first = resolve_open_in_clan(request.clone()).expect("original revision is current");
+    assert_eq!(first.line(), 6, "CLAN omits the authored @UTF8 line");
+    assert_eq!(first.column(), 1);
+    assert_eq!(first.message(), request.msg.as_str());
     std::fs::write(
         &path,
         format!("@Comment:\tchanged since validation\n{original}"),
@@ -1314,36 +1292,31 @@ fn open_in_clan_refuses_source_changed_after_validation() {
 /// no precedent for that anywhere; the actual `#[tauri::command] async fn
 /// validate(...)` wrapper, with real event emission, is one level above
 /// what this test reaches).
+/// Guards: A lenient cached verdict cannot suppress strict linker invalidity
+/// Kind: journey
+/// Not a type: ValidationRun binds each immutable configuration to its admitted cache identity, and
+///   CompletedRun retains completed native status accounting. The same canonical E351 source must
+///   change outcome under strict rules through the real per-identity cache map.
+/// State: [src-tauri-validation-bridge-state-3]
+/// Concurrency: [src-tauri-validation-bridge-isolation-3]
 #[test]
 fn cache_does_not_leak_a_verdict_across_strict_linkers_toggle() {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-
-    let cache_dir = std::env::temp_dir().join(format!(
-        "chatter-desktop-strict-linkers-cache-test-{}-{now}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&cache_dir).unwrap();
+    let cache_owner = tempfile::tempdir().expect("owned cache directory");
+    let cache_dir = cache_owner.path().to_path_buf();
 
     // Self-completion linker (`+,`) with no preceding interrupted
     // utterance: valid under lenient rules, E351 under strict-linkers.
     // Same fixture `crates/chatter/tests/integration/integration_tests.rs`'s
     // `CHAT_WITH_SELF_COMPLETION_ORPHAN` uses for the CLI-level version of
     // this exact distinction.
-    let fixture = std::env::temp_dir().join(format!(
-        "chatter-desktop-strict-linkers-cache-test-{}-{now}.cha",
-        std::process::id()
-    ));
-    std::fs::write(
+    let fixture = cache_owner.path().join("orphan.cha");
+    std::fs::copy(
+        workspace_root().join("spec/rules/E351/a-self-completion-with-no-earlier-turn.cha"),
         &fixture,
-        "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n\
-         @ID:\teng|corpus|CHI|||||Child|||\n*CHI:\t+, hello world .\n@End\n",
     )
-    .unwrap();
+    .expect("canonical self-completion orphan");
 
-    let state = ValidationState::new_at(cache_dir.clone());
+    let state = ValidationState::new_at(cache_dir);
 
     let lenient = ValidationConfig::default();
     let strict = ValidationConfig {
@@ -1351,7 +1324,7 @@ fn cache_does_not_leak_a_verdict_across_strict_linkers_toggle() {
         ..ValidationConfig::default()
     };
 
-    let run = |config: ValidationConfig| -> Vec<FrontendEvent> {
+    let run = |config: ValidationConfig| -> CompletedRun {
         let cache = state.cache_for_config(&config).expect("test cache opens");
         let (rx, _cancel_tx) =
             validate_target_streaming_with_config(fixture.clone(), &bound(config, cache))
@@ -1360,17 +1333,19 @@ fn cache_does_not_leak_a_verdict_across_strict_linkers_toggle() {
         while let Ok(event) = rx.recv() {
             events.push(event);
         }
-        events
+        CompletedRun::admit(events)
     };
 
-    let lenient_summary = summarize(&run(lenient));
+    let lenient_run = run(lenient);
+    let lenient_summary = summarize(&lenient_run);
     assert_eq!(
         lenient_summary.valid_files, 1,
         "the self-completion orphan must be Valid WITHOUT strict-linkers: {:?}",
         lenient_summary.hard_errors_by_file
     );
 
-    let strict_summary = summarize(&run(strict));
+    let strict_run = run(strict);
+    let strict_summary = summarize(&strict_run);
     assert_eq!(
         strict_summary.invalid_files, 1,
         "the SAME file, now with strict-linkers ON, must be Invalid (E351): \
@@ -1378,9 +1353,6 @@ fn cache_does_not_leak_a_verdict_across_strict_linkers_toggle() {
          valid={} invalid={} errors={:?}",
         strict_summary.valid_files, strict_summary.invalid_files, strict_summary.errors_by_file
     );
-
-    std::fs::remove_file(&fixture).ok();
-    std::fs::remove_dir_all(&cache_dir).ok();
 }
 
 // ============================================================================
@@ -1402,21 +1374,21 @@ fn cache_does_not_leak_a_verdict_across_strict_linkers_toggle() {
 /// The fix is confinement in `talkbank_cache::blocking`, so this is a regression
 /// guard rather than the enforcement. It stays because it pins the CONTEXT (an
 /// async caller), which no signature can express.
+/// Guards: Native desktop validation opens cache emits events and finishes inside async caller
+///   context
+/// Kind: journey
+/// Not a type: ValidationRun binds each immutable configuration to its admitted cache identity, and
+///   CompletedRun retains completed native status accounting. Runtime nesting and actual event
+///   delivery are properties of Tauri and the cache adapter that the cancellation double cannot
+///   establish.
+/// State: [src-tauri-validation-bridge-state-3]
+/// Concurrency: [src-tauri-validation-bridge-isolation-3]
 #[test]
 fn a_run_starts_when_the_caller_is_driving_an_async_runtime() {
     let corpus = reference_corpus();
-    if !corpus.exists() {
-        eprintln!("Skipping: reference corpus not present");
-        return;
-    }
 
-    // Isolated cache root: never the developer's real cache.
-    let cache_dir = std::env::temp_dir().join(format!(
-        "chatter-desktop-async-start-test-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&cache_dir);
-    let state = ValidationState::new_at(cache_dir.clone());
+    let cache_owner = tempfile::tempdir().expect("owned async cache");
+    let state = ValidationState::new_at(cache_owner.path().to_path_buf());
 
     let request = ValidateRequest {
         run_id: serde_json::from_value(serde_json::json!("async-start")).unwrap(),
@@ -1454,7 +1426,9 @@ fn a_run_starts_when_the_caller_is_driving_an_async_runtime() {
          silence here is exactly what the user saw"
     );
 
-    let _ = std::fs::remove_dir_all(&cache_dir);
+    let first = first.unwrap();
+    assert!(matches!(first, FrontendEvent::Discovering));
+    CompletedRun::admit(std::iter::once(first).chain(events.iter()).collect());
 }
 
 #[path = "validation_bridge/parser_identity.rs"]

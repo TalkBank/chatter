@@ -40,7 +40,7 @@ word_markers: two @ suffixes, form marker then language suffix (the ruled case)
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -52,19 +52,19 @@ word_markers: two @ suffixes, form marker then language suffix (the ruled case)
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             code: (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -144,7 +144,7 @@ word_markers: two @ suffixes, both form markers
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -156,19 +156,19 @@ word_markers: two @ suffixes, both form markers
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             code: (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -234,7 +234,7 @@ word_markers: doubled @ sigil, empty first run
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -246,19 +246,19 @@ word_markers: doubled @ sigil, empty first run
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             code: (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -324,7 +324,7 @@ word_markers: two @ suffixes, second not a language suffix
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -336,19 +336,19 @@ word_markers: two @ suffixes, second not a language suffix
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             code: (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents

@@ -1,6 +1,6 @@
 ---
 source: crates/talkbank-parser-re2c/tests/integration/parser_fixtures.rs
-expression: tier
+expression: Some(&tier)
 ---
 tier_type: Gra
 relations:
@@ -9,22 +9,10 @@ relations:
     relation: DET
   - index: 2
     head: 3
-    relation: OBJ
+    relation: SUBJ
   - index: 3
     head: 0
     relation: ROOT
   - index: 4
-    head: 3
-    relation: OBJ
-  - index: 5
-    head: 7
-    relation: CASE
-  - index: 6
-    head: 7
-    relation: DET
-  - index: 7
-    head: 3
-    relation: OBL
-  - index: 8
     head: 3
     relation: PUNCT

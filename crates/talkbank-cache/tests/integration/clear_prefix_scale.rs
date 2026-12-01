@@ -16,46 +16,66 @@ use talkbank_cache::CachePool;
 use tempfile::tempdir;
 
 /// Seed `count` cached validation entries for real (tiny) files under `dir`.
-fn seed_entries(cache: &CachePool, dir: &Path, count: usize) {
+fn seed_entries(
+    cache: &CachePool,
+    dir: &Path,
+    count: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
     for i in 0..count {
         let file = dir.join(format!("f{i:05}.cha"));
-        std::fs::write(&file, b"@UTF8\n").unwrap();
+        std::fs::write(&file, b"@UTF8\n")?;
         crate::shim::set_validation(
             cache,
             &file,
             talkbank_model::validation::AlignmentValidation::IncludeTierAlignment,
             talkbank_cache::CacheOutcome::Valid,
-        )
-        .unwrap();
+        )?;
     }
+    Ok(())
 }
+
+// Test concurrency talkbank-cache-clear-prefix-scale-isolation: all storage is unique to the test
+// with no competing writer. Assertions bind deletion counts and membership to that owned
+// population, independent of other cache users.
+
+// Test state talkbank-cache-clear-prefix-scale-state: each contract owns temporary SQLite and
+// source-directory populations. The scale control also observes a monotonic clock for its explicit
+// sixty-second hang bound.
 
 /// Clearing a corpus-sized prefix must be a single bulk statement:
 /// thousands of entries clear in well under a second. The pre-fix
 /// implementation (per-file DELETE loop) takes multiple seconds at this
 /// size and minutes at real corpus size, so the bound separates the two
 /// implementations with a wide margin on any development machine.
+/// Guards: Bulk prefix clearing removes its complete seeded population within the bounded hang
+///   threshold.
+/// Kind: boundary
+/// Not a type: `ResolvedPrefix` admits the filesystem scope before `CacheScope` Under selects deletion.
+///   Typed row identities are retained by the real cache while SQL still determines prefix
+///   membership and bulk execution. The actual 4000-row database must remove all selected entries
+///   in under sixty seconds; this is a hang regression threshold rather than a throughput
+///   benchmark.
+/// State: [talkbank-cache-clear-prefix-scale-state]
+/// Concurrency: [talkbank-cache-clear-prefix-scale-isolation]
 #[test]
-fn clear_prefix_is_bulk_not_per_file() {
-    let cache_dir = tempdir().unwrap();
-    let data_dir = tempdir().unwrap();
+fn clear_prefix_is_bulk_not_per_file() -> Result<(), Box<dyn std::error::Error>> {
+    let cache_dir = tempdir()?;
+    let data_dir = tempdir()?;
     let cache = CachePool::with_directory(
         cache_dir.path().to_path_buf(),
         talkbank_cache::CacheIdentity::new(
             talkbank_cache::RulesVersion::current(),
             talkbank_model::ParserKind::TreeSitter,
         ),
-    )
-    .unwrap();
+    )?;
 
-    seed_entries(&cache, data_dir.path(), 4000);
+    seed_entries(&cache, data_dir.path(), 4000)?;
 
     let started = Instant::now();
-    let removed = cache
-        .clear(&talkbank_cache::CacheScope::Under(
-            talkbank_cache::ResolvedPrefix::of(data_dir.path()).expect("resolvable prefix"),
-        ))
-        .unwrap();
+    let removed = cache.clear(&talkbank_cache::CacheScope::Under(
+        talkbank_cache::ResolvedPrefix::of(data_dir.path())
+            .map_err(|error| format!("resolvable prefix: {error:?}"))?,
+    ))?;
     let elapsed = started.elapsed();
 
     assert_eq!(removed, 4000, "every entry under the prefix is cleared");
@@ -75,21 +95,30 @@ fn clear_prefix_is_bulk_not_per_file() {
         "clear_prefix took {elapsed:?} for 4000 entries, which is hang \
          territory: the per-file delete loop is back"
     );
+    Ok(())
 }
 
 /// `clear_prefix` semantics are PATH-COMPONENT prefix semantics
 /// (`Path::starts_with`), not string prefix: `/a/b` covers `/a/b/c.cha`
 /// and `/a/b` itself, but never `/a/bc/…`. Pins the boundary so the SQL
 /// rewrite cannot broaden it.
+/// Guards: Prefix clearing preserves a sibling whose name merely shares the same text prefix.
+/// Kind: boundary
+/// Not a type: `ResolvedPrefix` admits the filesystem scope before `CacheScope` Under selects deletion.
+///   Typed row identities are retained by the real cache while SQL still determines prefix
+///   membership and bulk execution. The actual data row must be removed while datax remains
+///   readable with its valid verdict.
+/// State: [talkbank-cache-clear-prefix-scale-state]
+/// Concurrency: [talkbank-cache-clear-prefix-scale-isolation]
 #[test]
-fn clear_prefix_respects_path_component_boundaries() {
-    let cache_dir = tempdir().unwrap();
-    let root = tempdir().unwrap();
+fn clear_prefix_respects_path_component_boundaries() -> Result<(), Box<dyn std::error::Error>> {
+    let cache_dir = tempdir()?;
+    let root = tempdir()?;
     let inside = root.path().join("data");
     // A sibling whose name extends the prefix STRING but not the path.
     let sibling = root.path().join("datax");
-    std::fs::create_dir_all(&inside).unwrap();
-    std::fs::create_dir_all(&sibling).unwrap();
+    std::fs::create_dir_all(&inside)?;
+    std::fs::create_dir_all(&sibling)?;
 
     let cache = CachePool::with_directory(
         cache_dir.path().to_path_buf(),
@@ -97,32 +126,28 @@ fn clear_prefix_respects_path_component_boundaries() {
             talkbank_cache::RulesVersion::current(),
             talkbank_model::ParserKind::TreeSitter,
         ),
-    )
-    .unwrap();
+    )?;
     let in_file = inside.join("kept.cha");
     let out_file = sibling.join("outside.cha");
-    std::fs::write(&in_file, b"@UTF8\n").unwrap();
-    std::fs::write(&out_file, b"@UTF8\n").unwrap();
+    std::fs::write(&in_file, b"@UTF8\n")?;
+    std::fs::write(&out_file, b"@UTF8\n")?;
     crate::shim::set_validation(
         &cache,
         &in_file,
         talkbank_model::validation::AlignmentValidation::IncludeTierAlignment,
         talkbank_cache::CacheOutcome::Valid,
-    )
-    .unwrap();
+    )?;
     crate::shim::set_validation(
         &cache,
         &out_file,
         talkbank_model::validation::AlignmentValidation::IncludeTierAlignment,
         talkbank_cache::CacheOutcome::Valid,
-    )
-    .unwrap();
+    )?;
 
-    let removed = cache
-        .clear(&talkbank_cache::CacheScope::Under(
-            talkbank_cache::ResolvedPrefix::of(&inside).expect("resolvable prefix"),
-        ))
-        .unwrap();
+    let removed = cache.clear(&talkbank_cache::CacheScope::Under(
+        talkbank_cache::ResolvedPrefix::of(&inside)
+            .map_err(|error| format!("resolvable prefix: {error:?}"))?,
+    ))?;
 
     assert_eq!(removed, 1, "only the entry under the prefix directory goes");
     assert_eq!(
@@ -130,7 +155,7 @@ fn clear_prefix_respects_path_component_boundaries() {
             &cache,
             &out_file,
             talkbank_model::validation::AlignmentValidation::IncludeTierAlignment
-        ),
+        )?,
         Some(talkbank_cache::CacheOutcome::Valid),
         "an entry in a sibling directory sharing the string prefix survives"
     );
@@ -139,7 +164,8 @@ fn clear_prefix_respects_path_component_boundaries() {
             &cache,
             &in_file,
             talkbank_model::validation::AlignmentValidation::IncludeTierAlignment
-        ),
+        )?,
         None
     );
+    Ok(())
 }

@@ -4,7 +4,7 @@ use talkbank_model::Line;
 use tower_lsp::lsp_types::*;
 
 use crate::backend::diagnostics::DocumentAnalysis;
-use crate::backend::utils::{LineIndex, protocol_lines};
+use crate::backend::utils::protocol_lines;
 
 /// Present only model-owned symbols, using their own source for editor ranges.
 /// A recovered analysis can still expose the healthy structures it retained.
@@ -15,16 +15,17 @@ pub(crate) fn workspace_symbols_for_document(
 ) -> Vec<SymbolInformation> {
     let query_lower = query.to_lowercase();
     let document = analysis.source();
-    let index = LineIndex::new(document);
-    let file = analysis.file();
-    file.lines
+    let index = analysis.line_index();
+    let shared = analysis.file();
+    let file = shared.file();
+    file.lines()
         .iter()
         .filter_map(|entry| {
             let span = entry.location().span()?;
             let source = document.get(span.start()..span.end())?;
             let first_line = protocol_lines(source).next()?.text();
             let (name, kind) = match entry {
-                Line::Header { .. } => {
+                Line::Header(_) => {
                     // This is a display label for an already-parsed header, not
                     // an independent classifier for arbitrary @-prefixed text.
                     let label = first_line
@@ -36,6 +37,8 @@ pub(crate) fn workspace_symbols_for_document(
                     format!("*{}:", utterance.main.speaker),
                     SymbolKind::FUNCTION,
                 ),
+                // A refused line names nothing.
+                Line::Unreadable(_) | Line::Record(_) => return None,
             };
             if !name.to_lowercase().contains(&query_lower) {
                 return None;
@@ -71,10 +74,29 @@ mod tests {
     fn symbols(source: &str, query: &str) -> Vec<SymbolInformation> {
         let uri = Url::parse("file:///reference.cha").unwrap();
         let parser = TreeSitterParser::new().unwrap();
-        let analysis = DocumentAnalysis::parse(&parser, &uri, Arc::from(source), None);
+        let analysis = DocumentAnalysis::parse(
+            &parser,
+            &uri,
+            crate::backend::utils::SourceCoordinates::new(Arc::from(source)),
+            None,
+        );
         workspace_symbols_for_document(&uri, &analysis, query)
     }
 
+    // Test concurrency features-workspace-symbol-isolation: all source snapshots query values and
+    // results are independent; no shared editor session or mutable cache is used.
+
+    // Test state features-workspace-symbol-state: each query owns its native document analysis and
+    // source-indexed symbol population; no workspace files are opened.
+
+    /// Guards: Workspace symbol identity and ranges survive protocol line-ending changes.
+    /// Kind: boundary
+    /// Not a type: Workspace symbol projection consumes retained source-bound document indexes and
+    ///   compares the query to typed symbol names. Protocol coordinates come from the same analyzed
+    ///   source. The actual source rewritten from LF to CRLF and CR must retain the complete
+    ///   independently observed symbol list.
+    /// State: [features-workspace-symbol-state]
+    /// Concurrency: [features-workspace-symbol-isolation]
     #[test]
     fn protocol_line_endings_keep_workspace_symbol_ranges() {
         let expected = symbols(SOURCE, "");
@@ -84,6 +106,14 @@ mod tests {
         }
     }
 
+    /// Guards: Workspace symbol search distinguishes header names and speaker turns.
+    /// Kind: boundary
+    /// Not a type: Workspace symbol projection consumes retained source-bound document indexes and
+    ///   compares the query to typed symbol names. Protocol coordinates come from the same analyzed
+    ///   source. The actual source must yield thirteen symbols and exactly two CHI-name results
+    ///   without matching header payloads.
+    /// State: [features-workspace-symbol-state]
+    /// Concurrency: [features-workspace-symbol-isolation]
     #[test]
     fn test_workspace_symbols_finds_headers_and_speakers() {
         let all = symbols(SOURCE, "");
@@ -93,11 +123,27 @@ mod tests {
         assert!(chi_only.iter().all(|symbol| symbol.name == "*CHI:"));
     }
 
+    /// Guards: Workspace symbol query matching ignores letter case.
+    /// Kind: boundary
+    /// Not a type: Workspace symbol projection consumes retained source-bound document indexes and
+    ///   compares the query to typed symbol names. Protocol coordinates come from the same analyzed
+    ///   source. The actual CHI and chi queries must select equal results from the same source
+    ///   index.
+    /// State: [features-workspace-symbol-state]
+    /// Concurrency: [features-workspace-symbol-isolation]
     #[test]
     fn workspace_symbols_query_is_case_insensitive() {
         assert_eq!(symbols(SOURCE, "CHI"), symbols(SOURCE, "chi"));
     }
 
+    /// Guards: Header and speech symbols retain their respective protocol kinds.
+    /// Kind: boundary
+    /// Not a type: Workspace symbol projection consumes retained source-bound document indexes and
+    ///   compares the query to typed symbol names. Protocol coordinates come from the same analyzed
+    ///   source. The actual nine header-name results must be PROPERTY and four speaker-turn results
+    ///   must be FUNCTION.
+    /// State: [features-workspace-symbol-state]
+    /// Concurrency: [features-workspace-symbol-isolation]
     #[test]
     fn workspace_symbols_assigns_correct_kinds() {
         let headers = symbols(SOURCE, "@");
@@ -116,6 +162,14 @@ mod tests {
         );
     }
 
+    /// Guards: Workspace symbol origins retain exact reference line positions.
+    /// Kind: boundary
+    /// Not a type: Workspace symbol projection consumes retained source-bound document indexes and
+    ///   compares the query to typed symbol names. Protocol coordinates come from the same analyzed
+    ///   source. The actual UTF8 Begin first CHI and End names must start at lines zero one eight
+    ///   and twelve with column zero.
+    /// State: [features-workspace-symbol-state]
+    /// Concurrency: [features-workspace-symbol-isolation]
     #[test]
     fn workspace_symbols_line_positions_are_correct() {
         let all = symbols(SOURCE, "");

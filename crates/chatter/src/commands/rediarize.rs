@@ -12,7 +12,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use tracing::{Level, info, span, warn};
 
-use talkbank_model::ParseValidateOptions;
 use talkbank_transform::rediarize::{
     ContestedThreshold, RediarizeSummary, TurnsJsonError, parse_turns_json, rediarize_content,
 };
@@ -180,14 +179,25 @@ pub fn run_rediarize(
 
     let (rewritten, outcome) = match rediarize_content(
         &content,
+        // Validated under the name of the file actually written: `-o`, or
+        // the input's when it goes to stdout.
+        talkbank_model::model::TranscriptName::for_path(
+            output.map_or(input, |path| path.as_path()),
+        ),
         turns_file.timeline(),
-        ParseValidateOptions::default(),
         contested_at,
     ) {
         Ok(result) => result,
         Err(e) => {
             warn!("rediarize failed: {}", e);
             eprintln!("Error: {}", e);
+            // Say which rules the input or result broke, not just how many.
+            if let Some(diagnostics) = e.diagnostics() {
+                eprintln!(
+                    "{}",
+                    talkbank_model::ParseErrors::from(diagnostics.to_vec())
+                );
+            }
             return Err(crate::exit_codes::ReportedFailure::Input.into());
         }
     };

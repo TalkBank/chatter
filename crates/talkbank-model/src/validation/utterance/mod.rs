@@ -1,7 +1,7 @@
 //! Utterance-level validation checks shared across main/dependent tiers.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#CA_Overlaps>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#CA_Delimiters>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#QuotationFollows_Linker>
@@ -11,35 +11,40 @@
 //! rules (for example quotation/linker continuity across turns) live in the
 //! `validation::cross_utterance` module.
 
-mod ca_delimiter;
-mod comma;
 pub(crate) mod gra_relation_vocabulary;
-mod phon_xtier;
-mod repetition_segment;
-mod separator;
+mod markup;
+mod phon_tier;
 mod spacing;
 mod tiers;
-mod underline;
-
-#[cfg(test)]
-mod tests;
 
 // Re-export check functions so callers can keep using `validation::utterance::*`.
-#[allow(unused_imports)]
-pub(crate) use ca_delimiter::CADelimiterRole;
-#[allow(unused_imports)]
-pub(crate) use ca_delimiter::analyze_ca_delimiter_roles;
-pub(crate) use ca_delimiter::check_ca_delimiter_balance;
-pub(crate) use comma::{
-    check_comma_after_non_spoken, check_comma_glued_to_next, check_consecutive_commas,
+pub(crate) use markup::check_markup;
+pub(crate) use phon_tier::{
+    JudgedSources as JudgedPhonSources, JudgedTier as JudgedPhonTier, ObservedPhonTiers,
+    PhonAdmission, PhonFindings, PhonUnitCounts, Side as PhonSide,
 };
-pub(crate) use gra_relation_vocabulary::check_gra_relation_vocabulary;
-pub(crate) use phon_xtier::check_phon_xtiers;
-pub(crate) use repetition_segment::check_repetition_segment_has_stem;
-pub(crate) use separator::check_semicolon_separators;
-pub(crate) use spacing::{
-    check_code_glued_to_following_content, check_pause_glued_to_word,
-    check_prefixed_form_glued_to_preceding_word, check_separator_glued_to_following_content,
-};
-pub(crate) use tiers::check_no_duplicate_dependent_tiers;
-pub(crate) use underline::check_underline_balance;
+pub(crate) use spacing::check_spacing;
+pub(crate) use tiers::check_dependent_tier_structure;
+
+/// The parse provenance of this exact immutable utterance.
+pub(crate) struct ObservedUtterance<'source> {
+    utterance: &'source crate::Utterance,
+    health: crate::model::ParseHealthState,
+}
+
+impl<'source> ObservedUtterance<'source> {
+    pub(crate) fn of(utterance: &'source crate::Utterance) -> Self {
+        Self {
+            utterance,
+            health: utterance.parse_health(),
+        }
+    }
+
+    pub(crate) const fn utterance(&self) -> &'source crate::Utterance {
+        self.utterance
+    }
+
+    pub(crate) const fn health(&self) -> crate::model::ParseHealthState {
+        self.health
+    }
+}

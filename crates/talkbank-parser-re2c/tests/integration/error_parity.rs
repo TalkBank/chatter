@@ -10,13 +10,11 @@
     clippy::unimplemented
 )]
 
-//! One-way error detection for the independent parser backends.
+//! Verdict agreement for the independent parser backends.
 //!
-//! Every authored error-spec example is measured, including legal claims and
-//! deferred codes. If tree-sitter reports an error, re2c must report some error.
-//! Codes, wording, counts, order, locations, recovery and rejection stage may
-//! differ. Actual severities and separate parser/validator observations survive
-//! measurement; warnings and internal tool failure cannot satisfy rejection.
+//! Both backends must detect an error in each authored invalid example.
+//! Parsing and validation retain their own findings. Warnings and tool
+//! failures cannot establish input rejection.
 //!
 //! The former named diagnostic-set baseline admitted silent invalid input and
 //! rejected acceptable generic errors. It no longer controls acceptance. Dated
@@ -36,31 +34,61 @@ mod remaining_fragments;
 mod spec_corpus;
 mod tier_population;
 
-use talkbank_model::ErrorCollector;
+use talkbank_model::{CompletedDiagnostics, ErrorCollector};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::gate::{listing, report};
 
 use crate::fixture_utils::LineEnding;
 use model::{CaseReport, Detection};
-use spec_corpus::{SpecCorpus, load_spec_corpus};
+use spec_corpus::{RejectionCase, SpecCorpus, load_spec_corpus};
 
-/// Run both native backends once per variant, retaining every example and phase.
-fn measure(corpus: &SpecCorpus, ending: LineEnding) -> Result<Vec<CaseReport>, String> {
-    let parser = TreeSitterParser::new()
-        .map_err(|error| format!("cannot load the CHAT grammar: {error}"))?;
-    Ok(corpus
-        .cases
-        .iter()
-        .map(|case| {
-            let input = case.input.with_line_ending(ending);
-            CaseReport {
-                label: case.label.clone(),
-                tree_sitter: input
-                    .measure_with(|input, errors| parser.parse_chat_file_streaming(input, errors)),
-                re2c: input.measure_with(talkbank_parser_re2c::parser::parse_chat_file_to_model),
-            }
-        })
-        .collect())
+/// Consume one invalid authored claim, running each whole-file parser once.
+fn observe_rejection(
+    case: RejectionCase<'_>,
+    ending: LineEnding,
+    parser: &TreeSitterParser,
+) -> Result<(), String> {
+    let case = case.example();
+    let input = case.input.with_line_ending(ending);
+    let tree_sitter = input.measure_with(|input, errors| {
+        talkbank_model::ParseOutcome::parsed(parser.parse_chat_file_streaming(input, errors))
+    });
+    let re2c = input.measure_with(talkbank_parser_re2c::parser::parse_chat_file_to_model);
+    let report = match (tree_sitter, re2c) {
+        (Ok(tree_sitter), Ok(re2c)) => CaseReport {
+            label: case.label.clone(),
+            tree_sitter,
+            re2c,
+        },
+        (Err(primary), Err(native)) => {
+            return Err(format!(
+                "{}: tree-sitter {primary}; re2c {native}",
+                case.label
+            ));
+        }
+        (Err(error), Ok(_)) => return Err(format!("{}: tree-sitter {error}", case.label)),
+        (Ok(_), Err(error)) => return Err(format!("{}: re2c {error}", case.label)),
+    };
+    match report.detection() {
+        Detection::BothRejected => Ok(()),
+        Detection::BothAccepted => Err(format!(
+            "both accepted a claim of invalidity: {}",
+            report.detail()
+        )),
+        Detection::Disagreement {
+            rejected_by,
+            finding,
+        } => Err(format!(
+            "{}; only {rejected_by} rejects, with {} at {:?}",
+            report.detail(),
+            finding.diagnostic().code,
+            finding.diagnostic().location
+        )),
+        Detection::ToolFailure { backend, finding } => Err(format!(
+            "{}: {backend} tool failure {} at {:?}",
+            report.label, finding.code, finding.location
+        )),
+    }
 }
 
 /// Produce the complete failure inventory and its verdict in the same pass.
@@ -71,7 +99,7 @@ fn audit() -> Result<String, String> {
     for ending in LineEnding::ALL {
         // Keep every transport variant's complete inventory, even if an
         // earlier variant fails. A later success cannot erase that refusal.
-        match audit_variant(&corpus, ending) {
+        match audit_variant(corpus, ending) {
             Ok(summary) => summaries.push(summary),
             Err(refusal) => refusals.push(refusal),
         }
@@ -84,82 +112,67 @@ fn audit() -> Result<String, String> {
 }
 
 fn audit_variant(corpus: &SpecCorpus, ending: LineEnding) -> Result<String, String> {
-    let reports = measure(corpus, ending)?;
-    let mut detected = 0;
-    let mut not_required = 0;
-    let mut equal_codes = 0;
-    let mut missing = Vec::new();
+    let parser = TreeSitterParser::new()
+        .map_err(|error| format!("cannot load the CHAT grammar: {error}"))?;
+    let mut cases = corpus.rejection_cases();
+    let first = cases.next().ok_or("no authored invalid examples")?;
+    let mut rejected = 0;
     let mut failures = Vec::new();
-    for measured in &reports {
-        if measured.tree_sitter.codes() == measured.re2c.codes() {
-            equal_codes += 1;
-        }
-        match measured.detection() {
-            Detection::Reported => detected += 1,
-            Detection::NotRequired => not_required += 1,
-            Detection::Missing(finding) => missing.push(format!(
-                "{}; required by {} at {:?}",
-                measured.detail(),
-                finding.diagnostic().code,
-                finding.diagnostic().location
-            )),
-            Detection::ToolFailure { backend, finding } => failures.push(format!(
-                "{}: {backend} tool failure {} at {:?}",
-                measured.label, finding.code, finding.location
-            )),
+    for case in std::iter::once(first).chain(cases) {
+        match observe_rejection(case, ending, &parser) {
+            Ok(()) => rejected += 1,
+            Err(reason) => failures.push(reason),
         }
     }
     let summary = format!(
-        "{ending:?}: {} example(s) over {} spec file(s); {detected} required detections satisfied, {} missing, {not_required} without tree-sitter errors, {} tool failures\n     {} legal-claim examples and {} not-implemented spec files INCLUDED\n     {equal_codes} equal code sets, {} different (informational only)",
-        reports.len(),
-        corpus.files_scanned,
-        missing.len(),
+        "{ending:?}: {rejected} authored invalid examples rejected by both; {} failures",
         failures.len(),
-        corpus.legal,
-        corpus.not_implemented,
-        reports.len() - equal_codes,
     );
-    if missing.is_empty() && failures.is_empty() {
+    if failures.is_empty() {
         Ok(summary)
     } else {
         Err(report(vec![
             listing(
-                "MISSED TREE-SITTER ERRORS: warnings and silence are not errors:",
-                &missing,
-            ),
-            listing(
-                "BROKEN MEASUREMENT: internal failure is not input rejection:",
+                "AUTHORED INVALID EXAMPLES WITHOUT TWO COMPLETED REJECTIONS",
                 &failures,
             ),
-            format!("Measured over: {summary}"),
+            format!("Measured: {summary}"),
         ]))
     }
 }
 
-/// Survives: independent implementations must meet the one-way error policy.
-#[test]
-fn backends_report_every_tree_sitter_error() -> Result<(), String> {
-    println!("ok  one-way backend error detection: {}", audit()?);
-    Ok(())
-}
+// Test state spec-examples-reference: committed reference bytes and the committed specification
+// examples, admitted once, supply the input; parsers and diagnostic collectors are in memory and
+// local to the test, and no child process or mutable external resource is used.
 
-/// Survives: malformed authored input must not panic during native recovery.
+// Test concurrency spec-examples-once: a OnceLock admits the committed specification examples
+// (and any measurement plan) once; parsers, models, mutations and findings are local to each test.
+
+/// Survives: independent implementations must reach the same verdict.
+/// Guards: Both backends reject every authored example claimed invalid.
+/// Kind: contract
+/// Not a type: A rejection case carries its authored invalidity, exact bytes, name and rule
+///   profile. Success is issued only when both native invocations produce completed rejection.
+///   Only the independent grammars and validation can determine that verdict for these bytes.
+/// State: [spec-examples-reference]
+/// Concurrency: [spec-examples-once]
 #[test]
-fn re2c_never_panics_on_invalid_input() -> Result<(), String> {
-    let corpus = load_spec_corpus()?;
-    for case in &corpus.cases {
-        let errors = ErrorCollector::new();
-        let _ = talkbank_parser_re2c::parser::parse_chat_file_to_model(case.input.text(), &errors);
-    }
-    println!(
-        "ok  {} authored example(s) parsed without panic",
-        corpus.cases.len()
-    );
+fn backends_reject_each_invalid_authored_example() -> Result<(), String> {
+    println!("ok  backend verdict agreement: {}", audit()?);
     Ok(())
 }
 
 /// Surviving behavior: lexer locations and fragment rebasing must agree with
 /// the source spec; the type system cannot decide which byte is the comma.
+/// Guards: Participant recovery retains entries and the original comma location; the recovered
+///   header fragment is refused while its diagnostic keeps the caller's coordinates
+/// Kind: wire
+/// Not a type: The admitted specification population and private `SpecCorpus` construction
+///   carry admitted names, examples and rule selection. Native parse findings remain associated
+///   with the invocation until completion.  Multiline participant bytes and an authored trailing
+///   comma must select the expected native model and document coordinates.
+/// State: [spec-examples-reference]
+/// Concurrency: [spec-examples-once]
 #[test]
 fn participants_recovery_preserves_entries_and_fragment_locations() {
     use talkbank_model::model::Header;
@@ -196,15 +209,7 @@ fn participants_recovery_preserves_entries_and_fragment_locations() {
         };
         assert_eq!(entries.len(), 3);
     }
-    let root = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .as_path();
-    let specs = talkbank_parser_tests::error_specs::load(root).unwrap();
-    let spec = specs
-        .iter()
-        .find(|spec| spec.filename == "E550.md")
-        .unwrap();
-    let source = spec.examples()[0].chat.as_str();
+    let source = talkbank_parser_tests::repo_paths::spec_example("rules/E550/trailing-comma.cha");
     let header = source
         .lines()
         .find(|line| line.starts_with("@Participants:"))
@@ -212,16 +217,37 @@ fn participants_recovery_preserves_entries_and_fragment_locations() {
     let offset = source.find(header).unwrap();
     let comma = offset + header.rfind(',').unwrap();
     let parser = talkbank_parser_re2c::Re2cParser::new();
+    // The recovered header fragment is refused; its diagnostic is still
+    // placed at the comma, in the caller's coordinates.
     let errors = ErrorCollector::new();
-    let ParseOutcome::Parsed(Header::UnparsedParticipants(raw)) =
-        parser.parse_header(header, offset, &errors)
-    else {
-        panic!("trailing-comma recovery must retain rejected participant source");
+    assert!(parser.parse_header(header, offset, &errors).is_rejected());
+    // The whole-file parse retains the rejected participant source.
+    let file_errors = ErrorCollector::new();
+    let ParseOutcome::Parsed(file) = parser.parse_chat_file(&source, 0, &file_errors) else {
+        panic!("the document parses leniently");
     };
+    let raw = file
+        .lines()
+        .iter()
+        .find_map(|line| match line {
+            talkbank_model::Line::Header(line) => {
+                if let Header::UnparsedParticipants(raw) = line.header() {
+                    Some(raw)
+                } else {
+                    None
+                }
+            }
+            talkbank_model::Line::Utterance(_)
+            | talkbank_model::Line::Unreadable(_)
+            | talkbank_model::Line::Record(_) => None,
+        })
+        .expect("trailing-comma recovery must retain rejected participant source");
     assert_eq!(raw.source().trim_end_matches(['\r', '\n']), header);
-    let diagnostic = errors
-        .into_vec()
-        .into_iter()
+    let completed =
+        CompletedDiagnostics::admit(errors.into_vec()).expect("completed participant recovery");
+    let diagnostic = completed
+        .diagnostics()
+        .iter()
         .find(|error| error.code == ErrorCode::TrailingCommaInParticipants)
         .unwrap();
     assert_eq!(
@@ -230,63 +256,26 @@ fn participants_recovery_preserves_entries_and_fragment_locations() {
     );
 }
 
-/// Wire behavior: both backends must preserve utterances and locate the same
-/// blank logical line across the line-ending forms declared by the spec.
-#[test]
-fn blank_line_recovery_matches_for_each_spec_line_ending() {
-    use talkbank_model::{ChatParser, ErrorCode};
-    use talkbank_spec_vocabulary::frontmatter::Claim;
-    let root = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .as_path();
-    let specs = talkbank_parser_tests::error_specs::load(root).unwrap();
-    let spec = specs
-        .iter()
-        .find(|spec| spec.filename == "E747.md")
-        .unwrap();
-    let canonical = TreeSitterParser::new().unwrap();
-    let re2c = talkbank_parser_re2c::Re2cParser::new();
-    fn parse<P: ChatParser>(parser: &P, input: &str) -> Vec<talkbank_model::Span> {
-        let errors = ErrorCollector::new();
-        let talkbank_model::ParseOutcome::Parsed(file) = parser.parse_chat_file(input, 0, &errors)
-        else {
-            panic!("blank-line recovery must preserve the parsed document");
-        };
-        assert_eq!(file.utterances().count(), 2);
-        errors
-            .into_vec()
-            .into_iter()
-            .filter(|error| error.code == ErrorCode::BlankLineNotAllowed)
-            .map(|error| error.location.span().expect("located diagnostic"))
-            .collect()
-    }
-    for example in spec.examples() {
-        let canonical_spans = parse(&canonical, example.chat.as_str());
-        let re2c_spans = parse(&re2c, example.chat.as_str());
-        let expected = usize::from(matches!(example.claim, Claim::Violates));
-        for (backend, spans) in [("tree-sitter", &canonical_spans), ("re2c", &re2c_spans)] {
-            assert_eq!(spans.len(), expected, "{backend}: {:?}", example.chat);
-        }
-        assert_eq!(canonical_spans, re2c_spans, "{:?}", example.chat);
-    }
-}
-
 /// Separator admission is independent of whether the malformed tier has content.
+/// Guards: Malformed tier prefixes retain whole original line diagnostics
+/// Kind: wire
+/// Not a type: The admitted specification population and private `SpecCorpus` construction
+///   carry admitted names, examples and rule selection. Native parse findings remain associated
+///   with the invocation until completion.  A missing separator in authored dependent lines must
+///   retain preceding content and report its exact lexer-owned extent.
+/// State: [spec-examples-reference]
+/// Concurrency: [spec-examples-once]
 #[test]
 fn malformed_tier_prefixes_report_the_complete_source_line() {
     use talkbank_model::{ChatParser, ErrorCode, ParseOutcome, Span};
-    use talkbank_spec_vocabulary::frontmatter::Claim;
-    let root = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .as_path();
-    let specs = talkbank_parser_tests::error_specs::load(root).unwrap();
-    let spec = specs
-        .iter()
-        .find(|spec| spec.filename == "E602.md")
-        .unwrap();
+    let page = talkbank_parser_tests::example_claims::ExampleDirectory::rule(
+        ErrorCode::MalformedTierHeader,
+    )
+    .unwrap();
     let parser = talkbank_parser_re2c::Re2cParser::new();
-    for example in spec.examples() {
-        let source = example.chat.as_str();
+    for row in page.examples() {
+        let source = row.read().unwrap();
+        let source = source.as_str();
         let line = source.lines().find(|line| line.starts_with('%')).unwrap();
         let start = source.find(line).unwrap();
         let errors = ErrorCollector::new();
@@ -294,43 +283,49 @@ fn malformed_tier_prefixes_report_the_complete_source_line() {
             panic!("tier recovery must retain the preceding utterance");
         };
         assert_eq!(file.utterances().count(), 1);
-        let spans: Vec<_> = errors
-            .into_vec()
-            .into_iter()
+        let completed = CompletedDiagnostics::admit(errors.into_vec())
+            .expect("completed malformed tier recovery");
+        let spans: Vec<_> = completed
+            .diagnostics()
+            .iter()
             .filter(|error| error.code == ErrorCode::MalformedTierHeader)
             .map(|error| error.location.span().expect("located diagnostic"))
             .collect();
-        match example.claim {
-            // The canonical parser now rejects these through E316. re2c owns
-            // a lexer-level malformed-header token and retains E602 honestly.
-            Claim::Violates | Claim::SubsumedBy(_) => {
-                assert_eq!(spans, vec![Span::new(start, start + line.len())]);
-            }
-            Claim::Legal => assert!(spans.is_empty()),
+        // The canonical parser rejects these through E316. re2c owns a
+        // lexer-level malformed-header token and retains E602 honestly.
+        match row.claim().invalidates() {
+            true => assert_eq!(spans, vec![Span::new(start, start + line.len())]),
+            false => assert!(spans.is_empty()),
         }
     }
 }
 
 /// Report the grammar-owned opening token, without imitating CST recovery.
+/// Guards: Glued replacements report their grammar owned opening token
+/// Kind: wire
+/// Not a type: The admitted specification population and private `SpecCorpus` construction
+///   carry admitted names, examples and rule selection. Native parse findings remain associated
+///   with the invocation until completion.  The authored spaced and glued replacement bytes must
+///   distinguish legal attachment from the offending two-byte opener.
+/// State: none; the two examples are compiled in with `include_str!`
+/// Concurrency: none
 #[test]
 fn glued_replacement_reports_its_own_opening_token() {
     use talkbank_model::{ChatParser, ErrorCode, Span};
-    use talkbank_spec_vocabulary::frontmatter::Claim;
-    let root = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .as_path();
-    let specs = talkbank_parser_tests::error_specs::load(root).unwrap();
-    let spec = specs
-        .iter()
-        .find(|spec| spec.filename == "E375.md")
-        .unwrap();
+    /// Whether the replacement is written with a space before its bracket.
+    enum Attachment {
+        Glued,
+        Separated,
+    }
     let re2c = talkbank_parser_re2c::Re2cParser::new();
     fn diagnostics(parser: &impl ChatParser, source: &str) -> Vec<(String, Span)> {
         let errors = ErrorCollector::new();
         let _ = parser.parse_chat_file(source, 0, &errors);
-        let mut result: Vec<_> = errors
-            .into_vec()
-            .into_iter()
+        let completed =
+            CompletedDiagnostics::admit(errors.into_vec()).expect("completed replacement recovery");
+        let mut result: Vec<_> = completed
+            .diagnostics()
+            .iter()
             .filter(|error| {
                 matches!(
                     error.code,
@@ -347,26 +342,25 @@ fn glued_replacement_reports_its_own_opening_token() {
         result.sort_by(|a, b| a.0.cmp(&b.0));
         result
     }
-    let examples: Vec<_> = spec
-        .examples()
-        .iter()
-        .filter(|example| example.chat.as_str().contains("[: foo]"))
-        .collect();
-    assert_eq!(
-        examples.len(),
-        2,
-        "the source spec must retain the violation and its legal control"
-    );
-    for example in examples {
-        let source = example.chat.as_str();
-        let expected = if matches!(example.claim, Claim::Legal) {
-            Vec::new()
-        } else {
-            let start = source.find("[: foo]").expect("authored replacement opener");
-            vec![(
-                ErrorCode::ContentAnnotationParseError.to_string(),
-                Span::new(start, start + 2),
-            )]
+    for (source, attachment) in [
+        (
+            include_str!("../../../../spec/rules/E375/a-replacement-glued-to-its-word.cha"),
+            Attachment::Glued,
+        ),
+        (
+            include_str!("../../../../spec/rules/E375/a-replacement-separated-from-its-word.cha"),
+            Attachment::Separated,
+        ),
+    ] {
+        let expected = match attachment {
+            Attachment::Separated => Vec::new(),
+            Attachment::Glued => {
+                let start = source.find("[: foo]").expect("authored replacement opener");
+                vec![(
+                    ErrorCode::ContentAnnotationParseError.to_string(),
+                    Span::new(start, start + 2),
+                )]
+            }
         };
         assert_eq!(diagnostics(&re2c, source), expected);
     }

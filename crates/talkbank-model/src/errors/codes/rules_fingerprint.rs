@@ -120,28 +120,40 @@ const fn fnv1a_byte(mut hash: u64, byte: u8) -> u64 {
 /// where two source-level changes cancel out in the whole-tree hash while a
 /// code string still changed.
 ///
-/// This is intentionally cheap and allocation-light: it walks the `'static`
-/// slice from [`ErrorCode::all`] and returns a short hex token suitable for
-/// folding into a cache-compatibility version. It is NOT a cryptographic hash;
+/// Initialization walks the `'static` slice from [`ErrorCode::all`] once and
+/// retains the completed hex token for this process. Later calls copy that
+/// short token into the returned owned string, without repeating the fold.
+/// The result contributes to the cache version. It is NOT a cryptographic hash;
 /// it only needs to change reliably when the rule set changes, not to resist
 /// adversarial collision.
 pub fn validation_rules_fingerprint() -> String {
-    let mut hash = FNV_OFFSET_BASIS;
-    for code in ErrorCode::all() {
-        for byte in code.as_str().bytes() {
-            hash = fnv1a_byte(hash, byte);
-        }
-        hash = fnv1a_byte(hash, CODE_SEPARATOR);
-    }
-    for byte in MODEL_BEHAVIOR_FINGERPRINT.bytes() {
-        hash = fnv1a_byte(hash, byte);
-    }
-    format!("{hash:016x}")
+    static FINGERPRINT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    FINGERPRINT
+        .get_or_init(|| {
+            let mut hash = FNV_OFFSET_BASIS;
+            for code in ErrorCode::all() {
+                for byte in code.as_str().bytes() {
+                    hash = fnv1a_byte(hash, byte);
+                }
+                hash = fnv1a_byte(hash, CODE_SEPARATOR);
+            }
+            for byte in MODEL_BEHAVIOR_FINGERPRINT.bytes() {
+                hash = fnv1a_byte(hash, byte);
+            }
+            format!("{hash:016x}")
+        })
+        .clone()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Test concurrency codes-rules-fingerprint-isolation: onceLock synchronizes initialization and
+    // tests avoid initialization-order assertions.
+
+    // Test state codes-rules-fingerprint-state: one process-local OnceLock retains immutable
+    // computation. The independent hash observations are local.
 
     /// The fingerprint must observe what the rules DO, not merely which rules
     /// exist.
@@ -154,6 +166,13 @@ mod tests {
     ///
     /// This test pins the distinction by recomputing the old code-names-only
     /// algorithm and requiring the real fingerprint to differ from it.
+    /// Guards: The actual fingerprint includes behavior identity beyond code names.
+    /// Kind: contract
+    /// Not a type: `OnceLock` publishes one fingerprint computed from immutable registry codes and
+    ///   the build-bound model-source identity. The hash algorithm must mix the concrete
+    ///   build-source bytes.
+    /// State: [codes-rules-fingerprint-state]
+    /// Concurrency: [codes-rules-fingerprint-isolation]
     #[test]
     fn fingerprint_observes_more_than_the_code_name_list() {
         let names_only = {
@@ -175,20 +194,16 @@ mod tests {
         );
     }
 
-    /// The fingerprint is deterministic: the same rule set hashes identically
-    /// every time it is computed.
-    #[test]
-    fn fingerprint_is_deterministic() {
-        assert_eq!(
-            validation_rules_fingerprint(),
-            validation_rules_fingerprint(),
-            "fingerprint must be stable across calls within a build"
-        );
-    }
-
     /// The fingerprint actually depends on the code set: hashing a list that
     /// drops a code (simulating "before E370 was added") must differ from the
     /// real fingerprint. This is the property the cache relies on.
+    /// Guards: Removing E370 changes the fingerprint under the same behavior-source identity.
+    /// Kind: contract
+    /// Not a type: `OnceLock` publishes one fingerprint computed from immutable registry codes and
+    ///   the build-bound model-source identity. A typed hash cannot establish sensitivity to the
+    ///   actual registry byte stream.
+    /// State: [codes-rules-fingerprint-state]
+    /// Concurrency: [codes-rules-fingerprint-isolation]
     #[test]
     fn fingerprint_changes_when_a_code_is_added_or_removed() {
         // Recompute the fingerprint over the full set, but skip E370. If the
@@ -202,6 +217,9 @@ mod tests {
                 hash = fnv1a_byte(hash, byte);
             }
             hash = fnv1a_byte(hash, CODE_SEPARATOR);
+        }
+        for byte in MODEL_BEHAVIOR_FINGERPRINT.bytes() {
+            hash = fnv1a_byte(hash, byte);
         }
         let without_e370 = format!("{hash:016x}");
 

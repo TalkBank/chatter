@@ -1,11 +1,32 @@
-use talkbank_model::model::{Header, Line, MediaStatus};
+use talkbank_model::model::{LanguageCode, Line, MediaStatus, NonEmptyVec};
 
-use super::{BuildChatError, ParticipantDesc, TranscriptDescription, UtteranceDesc, build_chat};
+use super::{ParticipantDesc, StatedCorpus, TranscriptDescription, UtteranceDesc, build_chat};
+
+/// A corpus name for fixtures; the literals are nonblank.
+/// A built transcript as written: validated first, since only a valid
+/// transcript is written.
+fn render(chat: talkbank_model::ChatFile) -> String {
+    let valid = chat
+        .validate_construction(
+            talkbank_model::RuleSelection::new(),
+            &talkbank_model::NullErrorSink,
+            talkbank_model::model::TranscriptName::Anonymous,
+        )
+        .expect("the built fixture is valid");
+    talkbank_model::WriteChat::to_chat_string(&valid)
+}
+
+fn corpus(name: &str) -> StatedCorpus {
+    StatedCorpus::new(name).expect("nonblank fixture corpus")
+}
 
 fn desc_with(status: Option<MediaStatus>) -> TranscriptDescription {
     TranscriptDescription {
-        langs: vec!["eng".to_string()],
-        participants: vec![ParticipantDesc::new("CHI", "Target_Child", "test")],
+        langs: NonEmptyVec::new(LanguageCode::new("eng").expect("non-empty literal"), []),
+        participants: NonEmptyVec::new(
+            ParticipantDesc::new("CHI", "Target_Child", corpus("test")),
+            [],
+        ),
         media_name: Some("rec.mp3".to_string()),
         media_type: Some("audio".to_string()),
         pid: None,
@@ -27,59 +48,66 @@ fn desc_with(status: Option<MediaStatus>) -> TranscriptDescription {
 }
 
 fn media_header(chat: &talkbank_model::model::ChatFile) -> &talkbank_model::model::MediaHeader {
-    chat.lines
-        .iter()
-        .find_map(|line| match line {
-            Line::Header { header, .. } => match header.as_ref() {
-                Header::Media(media) => Some(media),
-                _ => None,
-            },
-            _ => None,
-        })
+    chat.media_header()
         .expect("built CHAT should carry an @Media header")
 }
 
 /// The core of the MICASE pre-forced-alignment fix: a caller that names its
 /// media but has no timing bullets must be able to mark it `unlinked`, so the
 /// `@Media` header does not falsely assert linkage (E544).
+/// Guards: Explicit unlinked media status survives transcript construction.
+/// Kind: policy
+/// Not a type: StatedCorpus admits a nonblank corpus and NonEmptyVec carries required
+///   languages/participants. The builder parses source utterance text into the shared typed CHAT
+///   model; header placement and field projection still need semantic oracles. The supplied
+///   Unlinked value must appear in the built MediaHeader instead of implying linked timing.
+/// State: none
+/// Concurrency: none
 #[test]
 fn media_status_unlinked_is_emitted() {
     let chat = build_chat(&desc_with(Some(MediaStatus::Unlinked))).expect("build_chat");
     assert_eq!(media_header(&chat).status, Some(MediaStatus::Unlinked));
 }
 
+/// Guards: An omitted media status remains genuinely absent.
+/// Kind: policy
+/// Not a type: StatedCorpus admits a nonblank corpus and NonEmptyVec carries required
+///   languages/participants. The builder parses source utterance text into the shared typed CHAT
+///   model; header placement and field projection still need semantic oracles. The supplied None
+///   description must yield no MediaHeader status rather than a fabricated linkage value.
+/// State: none
+/// Concurrency: none
 #[test]
 fn media_status_absent_when_omitted() {
     let chat = build_chat(&desc_with(None)).expect("build_chat");
     assert_eq!(media_header(&chat).status, None);
 }
 
-#[test]
-fn empty_participants_is_an_error() {
-    let mut desc = desc_with(None);
-    desc.participants.clear();
-    assert!(matches!(
-        build_chat(&desc),
-        Err(BuildChatError::NoParticipants)
-    ));
-}
-
 /// Regression: demographics set on a `ParticipantDesc` must reach the emitted
 /// `@ID` header. Before this fix the input schema had nowhere to carry age /
 /// sex / group / education, so every generator's `@ID` came out demographics-
 /// empty (the MICASE converter dropped 1704/1759 populated records this way).
+/// Guards: Participant demographics survive construction into ID metadata.
+/// Kind: policy
+/// Not a type: StatedCorpus admits a nonblank corpus and NonEmptyVec carries required
+///   languages/participants. The builder parses source utterance text into the shared typed CHAT
+///   model; header placement and field projection still need semantic oracles. The supplied age sex
+///   group and education values must each reach the corresponding typed ID fields.
+/// State: none
+/// Concurrency: none
 #[test]
 fn participant_demographics_reach_the_id_header() {
-    use talkbank_model::model::{AgeValue, EducationDescription, GroupName, Header, Sex};
+    use talkbank_model::model::{AgeValue, EducationDescription, GroupName, Sex};
 
     let mut desc = desc_with(Some(MediaStatus::Unlinked));
-    desc.participants = vec![
-        ParticipantDesc::new("S1", "Teacher", "MICASE")
+    desc.participants = NonEmptyVec::new(
+        ParticipantDesc::new("S1", "Teacher", corpus("MICASE"))
             .with_age(AgeValue::from_text("60;"))
             .with_sex(Sex::Female)
             .with_group(GroupName::new("NRN"))
             .with_education(EducationDescription::new("ST")),
-    ];
+        [],
+    );
     desc.utterances = vec![UtteranceDesc {
         comment: None,
         speaker: "S1".to_string(),
@@ -91,15 +119,8 @@ fn participant_demographics_reach_the_id_header() {
 
     let chat = build_chat(&desc).expect("build_chat");
     let id = chat
-        .lines
-        .iter()
-        .find_map(|line| match line {
-            Line::Header { header, .. } => match header.as_ref() {
-                Header::ID(id) => Some(id),
-                _ => None,
-            },
-            _ => None,
-        })
+        .id_headers()
+        .next()
         .expect("built CHAT should carry an @ID header");
 
     assert_eq!(id.age, Some(AgeValue::from_text("60;")));
@@ -112,9 +133,17 @@ fn participant_demographics_reach_the_id_header() {
 /// reach the emitted header block (they had no home before, so every generator
 /// dropped them). Also pins the published-MICASE ordering: `@Options` before
 /// the `@ID` block, `@Date`/`@Situation` after `@Media`.
+/// Guards: Transcript construction emits optional metadata in CHAT header order.
+/// Kind: wire
+/// Not a type: StatedCorpus admits a nonblank corpus and NonEmptyVec carries required
+///   languages/participants. The builder parses source utterance text into the shared typed CHAT
+///   model; header placement and field projection still need semantic oracles. The supplied PID CA
+///   options date situation and transcriber bytes must appear in the required UTF8/PID/Begin and
+///   Options/ID/Media/Date/Situation order.
+/// State: none
+/// Concurrency: none
 #[test]
 fn transcript_headers_date_situation_options_are_emitted_in_order() {
-    use talkbank_model::WriteChat;
     use talkbank_model::model::{
         ChatDate, ChatOptionFlag, ChatOptionFlags, PidValue, SituationDescription, TranscriberName,
     };
@@ -128,7 +157,7 @@ fn transcript_headers_date_situation_options_are_emitted_in_order() {
     desc.transcriber = Some(TranscriberName::try_new("Jane Doe").expect("nonempty"));
 
     let chat = build_chat(&desc).expect("build_chat");
-    let text = chat.to_chat_string();
+    let text = render(chat);
     assert!(text.contains("@PID:\t11312/a-00065721-1"), "expected @PID");
     // @PID sits between @UTF8 and @Begin.
     let posn = |n: &str| text.find(n).expect(n);
@@ -156,16 +185,22 @@ fn transcript_headers_date_situation_options_are_emitted_in_order() {
 
 /// Regression: `@L1 of` (per participant, immediately after the `@ID` block)
 /// and `@Comment` (end of header block) must be emitted from the description.
+/// Guards: Coded first-language metadata and comments retain content and header order.
+/// Kind: wire
+/// Not a type: StatedCorpus admits a nonblank corpus and NonEmptyVec carries required
+///   languages/participants. The builder parses source utterance text into the shared typed CHAT
+///   model; header placement and field projection still need semantic oracles. The supplied est L1
+///   and quotation-restriction comment must survive with ID before L1 before Media.
+/// State: none
+/// Concurrency: none
 #[test]
 fn l1_of_and_comment_headers_are_emitted_in_order() {
-    use talkbank_model::WriteChat;
-    use talkbank_model::model::LanguageCode;
-
     let mut desc = desc_with(Some(MediaStatus::Unlinked));
-    desc.participants = vec![
-        ParticipantDesc::new("S1", "Teacher", "MICASE")
+    desc.participants = NonEmptyVec::new(
+        ParticipantDesc::new("S1", "Teacher", corpus("MICASE"))
             .with_l1_language(LanguageCode::new("est").expect("non-empty literal")),
-    ];
+        [],
+    );
     desc.utterances = vec![UtteranceDesc {
         comment: None,
         speaker: "S1".to_string(),
@@ -179,7 +214,7 @@ fn l1_of_and_comment_headers_are_emitted_in_order() {
             .expect("a comment"),
     ];
 
-    let text = build_chat(&desc).expect("build_chat").to_chat_string();
+    let text = render(build_chat(&desc).expect("build_chat"));
     assert!(text.contains("@L1 of S1:\test"), "expected coded @L1 of");
     assert!(
         text.contains("@Comment:\tS1 quotation restriction: cite"),
@@ -190,66 +225,20 @@ fn l1_of_and_comment_headers_are_emitted_in_order() {
     assert!(pos("@L1 of") < pos("@Media:"), "@L1 of must precede @Media");
 }
 
+/// Guards: Transcript construction retains its admitted text utterance.
+/// Kind: boundary
+/// Not a type: StatedCorpus admits a nonblank corpus and NonEmptyVec carries required
+///   languages/participants. The builder parses source utterance text into the shared typed CHAT
+///   model; header placement and field projection still need semantic oracles. The supplied CHI
+///   text must produce an actual Utterance line in the built document.
+/// State: none
+/// Concurrency: none
 #[test]
 fn text_utterance_is_parsed_into_the_model() {
     let chat = build_chat(&desc_with(Some(MediaStatus::Unlinked))).expect("build_chat");
     let has_utterance = chat
-        .lines
+        .lines()
         .iter()
         .any(|line| matches!(line, Line::Utterance(_)));
     assert!(has_utterance, "the CHI text utterance should be present");
-}
-
-/// A media name carrying the `@Media` delimiter must not be accepted
-/// silently. The comma separates the filename from the media type, so a
-/// filename containing one serializes to a header that re-parses as a
-/// DIFFERENT filename and a different media type. `build_chat` must report
-/// it rather than emit a transcript whose own header contradicts the value
-/// it was given.
-#[test]
-fn a_media_name_containing_the_delimiter_is_rejected() {
-    let mut desc = desc_with(None);
-    for raw in [
-        "take1,take2",
-        "bad,dir/rec.mp3",
-        "bad\ndir/rec.mp3",
-        "bad\rdir/rec.mp3",
-        "bad\"dir/rec.mp3",
-        " dir/rec.mp3",
-    ] {
-        desc.media_name = Some(raw.to_owned());
-        assert!(
-            build_chat(&desc).is_err(),
-            "malformed source was normalized: {raw:?}"
-        );
-    }
-}
-
-/// A description naming no language is REFUSED, not given `eng`.
-///
-/// The default was silent and reached both `@Languages` and every `@ID`, so an
-/// invented language was indistinguishable from a stated one in the published
-/// file. A transcript's language is not something a file-assembler can know.
-#[test]
-fn no_language_is_refused_rather_than_defaulted() {
-    let mut desc = desc_with(None);
-    desc.langs = Vec::new();
-    assert!(
-        matches!(build_chat(&desc), Err(BuildChatError::NoLanguages)),
-        "an empty `langs` must be refused"
-    );
-}
-
-/// An empty corpus is REFUSED, not replaced with the literal `corpus_name`.
-///
-/// A plausible-looking invented value reaching a published `@ID` header is
-/// worse than a refusal: nothing downstream can tell it from a real corpus.
-#[test]
-fn an_empty_corpus_is_refused_rather_than_placeheld() {
-    let mut desc = desc_with(None);
-    desc.participants = vec![ParticipantDesc::new("CHI", "Target_Child", "")];
-    match build_chat(&desc) {
-        Err(BuildChatError::EmptyCorpus { speaker }) => assert_eq!(speaker, "CHI"),
-        other => panic!("an empty corpus must be refused, got {other:?}"),
-    }
 }

@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Child
+@ID:	eng|corpus|CHI|3;00.||||Child|||
+@Comment:	Authored witness of padding inside a replacement: extra whitespace, trimmed.
+@Comment:	Constructs: padded_right_bracket
+*CHI:	horsie [: horse ] go .
+*CHI:	wanna [:  want to ] play .
+@End

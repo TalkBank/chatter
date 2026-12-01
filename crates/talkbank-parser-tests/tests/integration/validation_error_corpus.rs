@@ -10,42 +10,18 @@
     clippy::unimplemented
 )]
 
-//! Data-driven runner for the generated validation corpus.
+//! Recovery and diagnostic contracts over specification examples.
 //!
-//! `just spec-gen` emits one `.cha` fixture per error-spec EXAMPLE (every
-//! spec, both pipeline stages, since R4 made the corpus total) plus a
-//! `manifest.json` recording each fixture's spec code and its CLAIM. This
-//! test:
-//!
-//! 1. Reads the manifest (fails if missing: regenerate with `just spec-gen`).
-//! 2. Parses each implemented fixture with streaming diagnostics, then runs
-//!    `validate_with_alignment`, collecting BOTH stages' codes.
-//! 3. Judges the fixture's claim via the shared `Claim::satisfied_by`,
-//!    negative halves included (`legal`, and `subsumed_by`'s own-code-absent
-//!    part).
-//! 4. Enforces the manifest's per-code coverage gate
-//!    (`implemented_codes_without_examples`), so a newly-implemented rule
-//!    cannot silently ship with no triggering example anywhere.
-use std::fs;
-use std::path::PathBuf;
+//! Each test here reads committed examples under `spec/rules/` and pins a
+//! contract the claim tables do not state: what the native recovery tree
+//! looks like, which source survives, which sibling tiers stay intact.
+//! Whether each example satisfies its claim is the example harness's
+//! business (`example_specification.rs`), not this file's.
+use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::{FileStem, TranscriptName};
 
 use talkbank_model::ErrorCollector;
-use talkbank_model::ParseOutcome;
 use talkbank_parser::TreeSitterParser;
-use talkbank_parser_tests::test_error::TestError;
-
-// The manifest types are the GENERATOR'S OWN, read from the crate both cargo
-// workspaces share. A hand-written mirror of `ValidationFixtureEntry` and
-// `ValidationManifest` stood here until 2026-09-08, matched to the generator
-// by field name and by nothing else; its own doc recorded that a previous
-// local status enum had already drifted, and adding `rules` to the format
-// would have meant adding it here too. Moving the wire types into
-// `talkbank-spec-vocabulary` deleted both structs and the drift with them.
-use talkbank_spec_vocabulary::SpecErrorCode;
-use talkbank_spec_vocabulary::paths::RepoRelativePath;
-use talkbank_spec_vocabulary::validation_manifest::FixtureTranscriptName;
-use talkbank_spec_vocabulary::validation_manifest::ValidationManifest as Manifest;
 
 #[path = "nested_group_recovery_corpus.rs"]
 mod nested_group_recovery_contracts;
@@ -74,26 +50,38 @@ mod id_recovery_contracts;
 #[path = "interposed_word_corpus.rs"]
 mod interposed_word_contracts;
 
-/// The validation corpus dir under this crate (where the generator writes).
-fn corpus_dir() -> PathBuf {
-    talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors")
-}
+// Test concurrency talkbank-parser-tests-validation-error-corpus-isolation: local
+// parser/sink/model ownership and immutable source artifacts; no output publication.
+
+// Test state talkbank-parser-tests-validation-error-corpus-state: read-only committed specification
+// examples; per-source parse/model reviews retain their findings. Opt-in controls consume the same
+// parse after withdrawing only policy computations.
 
 /// Recovery carrier choice is a native producer observation. The policy
-/// boundary is that an ERROR optional group never becomes the bare shortcut.
+/// boundary is that a close reached over an ERROR never becomes the bare
+/// shortcut.
+/// Guards: malformed code-switch source preserves native slot recovery exact diagnostics and
+///   surviving language scope
+/// Kind: boundary
+/// Not a type: Typed source-bound CST slots retain actual recovery, explicit model recovery
+///   variants cannot acquire admitted validity, and ModelReview carries completed findings while
+///   withdrawal permits a distinct rule scope without reparsing. Where recovery places the ERROR
+///   (before the close or outside the annotation) and source-label extents remain native behavior.
+/// State: [talkbank-parser-tests-validation-error-corpus-state]
+/// Concurrency: [talkbank-parser-tests-validation-error-corpus-isolation]
 #[test]
 fn code_switch_annotation_recovery_specs_preserve_native_refusal_and_source() {
     use talkbank_model::ErrorCode;
     use talkbank_model::model::{ContentAnnotation, Descend};
-    use talkbank_parser::generated_traversal::{CodeSwitchAnnotationNode, SourceSlotView};
+    use talkbank_parser::generated_views::{
+        AsRawNode, CodeSwitchAnnotationNode, SourceMember, code_switch_annotation::Choice0,
+    };
 
     #[derive(Debug)]
     enum Native {
         Explicit(&'static str),
         Shortcut,
-        OptionalError(&'static str),
+        ErrorBeforeClose(&'static str),
         OutsideAnnotation,
     }
     enum Verdict {
@@ -102,29 +90,63 @@ fn code_switch_annotation_recovery_specs_preserve_native_refusal_and_source() {
         GrammarOnly,
     }
     let cases = [
-        (26, Native::Explicit("spa"), Verdict::Clean),
-        (27, Native::OptionalError(":"), Verdict::Scoped("[@s:]")),
-        (28, Native::OptionalError(":"), Verdict::Scoped("[@s:]")),
         (
-            29,
-            Native::OptionalError("::spa"),
+            "explicit-code-switch-annotation-with-a-preceding-comment.cha",
+            Native::Explicit("spa"),
+            Verdict::Clean,
+        ),
+        (
+            "an-explicit-word-code-switch-marker-with-no-language-code.cha",
+            Native::ErrorBeforeClose(":"),
+            Verdict::Scoped("[@s:]"),
+        ),
+        (
+            "an-explicit-group-code-switch-marker-with-no-language-code.cha",
+            Native::ErrorBeforeClose(":"),
+            Verdict::Scoped("[@s:]"),
+        ),
+        (
+            "a-doubled-colon-in-an-explicit-code-switch-annotation.cha",
+            Native::ErrorBeforeClose("::spa"),
             Verdict::Scoped("[@s::spa]"),
         ),
-        (30, Native::OptionalError(":"), Verdict::Scoped("[@s:]")),
-        (31, Native::OptionalError(":"), Verdict::Scoped("[@s:]")),
-        (32, Native::OptionalError(":"), Verdict::Scoped("[@s:]")),
-        (33, Native::Explicit("sp"), Verdict::GrammarOnly),
-        (34, Native::OutsideAnnotation, Verdict::GrammarOnly),
-        (35, Native::Shortcut, Verdict::Clean),
+        (
+            "a-malformed-explicit-code-switch-annotation-after-a-quotatio.cha",
+            Native::ErrorBeforeClose(":"),
+            Verdict::Scoped("[@s:]"),
+        ),
+        (
+            "a-malformed-explicit-code-switch-annotation-after-an-event.cha",
+            Native::ErrorBeforeClose(":"),
+            Verdict::Scoped("[@s:]"),
+        ),
+        (
+            "a-malformed-explicit-code-switch-annotation-after-an-action.cha",
+            Native::ErrorBeforeClose(":"),
+            Verdict::Scoped("[@s:]"),
+        ),
+        (
+            "a-split-language-code-in-a-code-switch-annotation.cha",
+            Native::ErrorBeforeClose(":sp a"),
+            Verdict::Scoped("[@s:sp a]"),
+        ),
+        (
+            "a-code-switch-annotation-missing-its-closing-bracket.cha",
+            Native::OutsideAnnotation,
+            Verdict::GrammarOnly,
+        ),
+        (
+            "bare-code-switch-annotation-has-genuine-optional-absence.cha",
+            Native::Shortcut,
+            Verdict::Clean,
+        ),
     ];
     let parser = TreeSitterParser::new().expect("parser");
     let mut failures = Vec::new();
     for (index, native, verdict) in cases {
-        let source = fs::read_to_string(corpus_dir().join(format!("E375_{index}.cha")))
-            .expect("canonical code-switch recovery spec");
-        let parsed = parser
-            .parse_source_incremental(&source, None)
-            .expect("native parse");
+        let source =
+            talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E375/{index}"));
+        let parsed = parser.parse_source(&source).expect("native parse");
         let root = parsed.root().expect("producing source");
         let mut carriers = Vec::new();
         for source_node in root.descendants() {
@@ -132,39 +154,50 @@ fn code_switch_annotation_recovery_specs_preserve_native_refusal_and_source() {
             let Some(annotation) = source_node.typed::<CodeSwitchAnnotationNode>() else {
                 continue;
             };
-            let associated = annotation.extract();
-            let observed = match associated.field_child_1().slot().optional() {
-                None => "shortcut".to_owned(),
-                Some(group) => match group.view() {
-                    SourceSlotView::Present(group) => match group.field_code().slot().view() {
-                        SourceSlotView::Present(code) => {
-                            format!("explicit:{}", code.read().expect("own source").text())
-                        }
-                        other => format!("code-recovery:{other:?}"),
-                    },
-                    SourceSlotView::Error(error) => {
-                        format!(
-                            "optional-error:{}",
-                            error.read_raw().expect("own ERROR source").text()
-                        )
+            let view = talkbank_parser::generated_views::code_switch_annotation::SourceView::of(
+                annotation,
+            )
+            .expect("annotation placement");
+            let observed = match view.body().part1() {
+                Choice0::Alternative0(SourceMember::Present(_))
+                | Choice0::Alternative1(SourceMember::Present(_)) => {
+                    let texts: Vec<_> = view
+                        .walk()
+                        .children()
+                        .iter()
+                        .filter(|(child, _)| child.raw_node().is_error())
+                        .map(|(child, _)| child.text())
+                        .collect();
+                    if texts.is_empty() {
+                        "shortcut".to_owned()
+                    } else {
+                        format!("error-before-close:{}", texts.concat())
                     }
-                    SourceSlotView::Absent(never) => match never {},
+                }
+                Choice0::Alternative2(group) => match group.code() {
+                    SourceMember::Present(code) => format!("explicit:{}", code.text()),
+                    other @ (SourceMember::Missing(_) | SourceMember::Absent) => {
+                        format!("code-recovery:{other:?}")
+                    }
                 },
+                other @ (Choice0::Alternative0(SourceMember::Missing(_) | SourceMember::Absent)
+                | Choice0::Alternative1(SourceMember::Missing(_) | SourceMember::Absent)
+                | Choice0::Absent) => format!("close-recovery:{other:?}"),
             };
             carriers.push(observed);
         }
         let expected_carriers = match native {
             Native::Explicit(code) => vec![format!("explicit:{code}")],
             Native::Shortcut => vec!["shortcut".to_owned()],
-            Native::OptionalError(text) => vec![format!("optional-error:{text}")],
+            Native::ErrorBeforeClose(text) => vec![format!("error-before-close:{text}")],
             Native::OutsideAnnotation => Vec::new(),
         };
         if carriers != expected_carriers {
-            failures.push(format!("E375_{index}: native {native:?}, got {carriers:?}"));
+            failures.push(format!("{index}: native {native:?}, got {carriers:?}"));
         }
 
         let sink = ErrorCollector::new();
-        let file = parser.parse_chat_file_streaming(&source, &sink);
+        let mut file = parser.parse_chat_file_streaming(&source, &sink);
         let diagnostics = sink.into_vec();
         let diagnostic_codes: Vec<_> = diagnostics.iter().map(|error| error.code).collect();
         let expected_diagnostics: &[ErrorCode] = match verdict {
@@ -173,9 +206,7 @@ fn code_switch_annotation_recovery_specs_preserve_native_refusal_and_source() {
             Verdict::GrammarOnly => &[ErrorCode::UnparsableContent],
         };
         if diagnostic_codes != expected_diagnostics {
-            failures.push(format!(
-                "E375_{index}: parse diagnostics {diagnostic_codes:?}"
-            ));
+            failures.push(format!("{index}: parse diagnostics {diagnostic_codes:?}"));
         }
         let scoped: Vec<_> = diagnostics
             .iter()
@@ -184,10 +215,16 @@ fn code_switch_annotation_recovery_specs_preserve_native_refusal_and_source() {
         match verdict {
             Verdict::Clean => {
                 if !diagnostics.is_empty() {
-                    failures.push(format!("E375_{index}: clean control {diagnostics:?}"));
+                    failures.push(format!("{index}: clean control {diagnostics:?}"));
                 }
                 file.clone()
-                    .validate_into(&ErrorCollector::new(), TranscriptName::Anonymous)
+                    .into_editable()
+                    .expect("clean fixture")
+                    .validate_construction(
+                        talkbank_model::RuleSelection::new(),
+                        &ErrorCollector::new(),
+                        TranscriptName::Anonymous,
+                    )
                     .expect("clean control admits the real language scope");
             }
             Verdict::Scoped(spelling) => {
@@ -199,13 +236,13 @@ fn code_switch_annotation_recovery_specs_preserve_native_refusal_and_source() {
                     })
                     .collect();
                 if labels != [Some(spelling)] {
-                    failures.push(format!("E375_{index}: scoped source labels {labels:?}"));
+                    failures.push(format!("{index}: scoped source labels {labels:?}"));
                 }
             }
             Verdict::GrammarOnly => {
                 if !scoped.is_empty() {
                     failures.push(format!(
-                        "E375_{index}: broader recovery invented E375: {scoped:?}"
+                        "{index}: broader recovery invented E375: {scoped:?}"
                     ));
                 }
             }
@@ -216,20 +253,23 @@ fn code_switch_annotation_recovery_specs_preserve_native_refusal_and_source() {
                     .iter()
                     .any(|error| error.code == ErrorCode::UnparsableContent)
             {
-                failures.push(format!(
-                    "E375_{index}: grammar recovery lost: {diagnostics:?}"
-                ));
+                failures.push(format!("{index}: grammar recovery lost: {diagnostics:?}"));
             }
             if talkbank_parser_tests::test_error::strict_parse(parser.parse_chat_file(&source))
                 .is_ok()
             {
-                failures.push(format!(
-                    "E375_{index}: strict source workflow accepted recovery"
-                ));
+                failures.push(format!("{index}: strict source workflow accepted recovery"));
             }
         }
         let validation = ErrorCollector::new();
-        file.validate(&validation, TranscriptName::Anonymous);
+        file.report(
+            talkbank_model::validation::ReportCoverage::new(
+                talkbank_model::RuleSelection::new(),
+                talkbank_model::validation::AlignmentValidation::Structure,
+            ),
+            &validation,
+            TranscriptName::Anonymous,
+        );
         let validation_errors = validation.into_vec();
         let validation_sites: Vec<_> = validation_errors
             .iter()
@@ -245,11 +285,14 @@ fn code_switch_annotation_recovery_specs_preserve_native_refusal_and_source() {
                 ("E519".to_owned(), Some("casa")),
                 ("E519".to_owned(), Some("azul")),
             ],
-            _ => Vec::new(),
+            Native::Explicit(_)
+            | Native::Shortcut
+            | Native::ErrorBeforeClose(_)
+            | Native::OutsideAnnotation => Vec::new(),
         };
         if validation_sites != expected_validation {
             failures.push(format!(
-                "E375_{index}: registry/validation source sites {validation_sites:?}"
+                "{index}: registry/validation source sites {validation_sites:?}"
             ));
         }
         let mut switches = Vec::new();
@@ -268,32 +311,57 @@ fn code_switch_annotation_recovery_specs_preserve_native_refusal_and_source() {
         let expected_switches = match native {
             Native::Explicit(code) => vec![format!("[@s:{code}]")],
             Native::Shortcut => vec!["[@s]".to_owned()],
-            Native::OptionalError(_) | Native::OutsideAnnotation => Vec::new(),
+            Native::ErrorBeforeClose(_) | Native::OutsideAnnotation => Vec::new(),
         };
         if switches != expected_switches {
-            failures.push(format!("E375_{index}: recovered scopes {switches:?}"));
+            failures.push(format!("{index}: recovered scopes {switches:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// Independent syntax faults must survive both recovery and typed validation.
+/// Guards: every retained speaker site reports independent length and character faults
+/// Kind: boundary
+/// Not a type: Typed source-bound CST slots retain actual recovery, explicit model recovery
+///   variants cannot acquire admitted validity, and ModelReview carries completed findings while
+///   withdrawal permits a distinct rule scope without reparsing. Raw source can violate multiple
+///   admission rules at once and must retain both actual findings.
+/// State: [talkbank-parser-tests-validation-error-corpus-state]
+/// Concurrency: [talkbank-parser-tests-validation-error-corpus-isolation]
 #[test]
 fn speaker_boundary_specs_report_length_and_ascii_faults_independently() {
     use talkbank_model::ErrorCode;
     let parser = TreeSitterParser::new().expect("parser");
     for (example, length_fault, character_fault) in [
-        (1, false, false),
-        (2, true, false),
-        (3, false, true),
-        (4, true, true),
+        (
+            "rules/E307/seven-ascii-characters-are-within-the-supported-limit.cha",
+            false,
+            false,
+        ),
+        (
+            "rules/E307/appending-one-ascii-character-exceeds-the-limit.cha",
+            true,
+            false,
+        ),
+        (
+            "rules/E307/accent-in-the-seventh-character.cha",
+            false,
+            true,
+        ),
+        ("rules/E307/eight-characters-with-an-accent.cha", true, true),
     ] {
-        let source =
-            fs::read_to_string(corpus_dir().join(format!("E307_boundaries_{example}.cha")))
-                .expect("canonical speaker boundary");
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let sink = ErrorCollector::new();
-        let file = parser.parse_chat_file_streaming(&source, &sink);
-        file.validate(&sink, TranscriptName::Anonymous);
+        let mut file = parser.parse_chat_file_streaming(&source, &sink);
+        file.report(
+            talkbank_model::validation::ReportCoverage::new(
+                talkbank_model::RuleSelection::new(),
+                talkbank_model::validation::AlignmentValidation::Structure,
+            ),
+            &sink,
+            TranscriptName::Anonymous,
+        );
         let diagnostics = sink.into_vec();
         let mut sites = std::collections::BTreeMap::<(usize, usize), (bool, bool)>::new();
         for error in diagnostics
@@ -326,34 +394,85 @@ fn speaker_boundary_specs_report_length_and_ascii_faults_independently() {
 }
 
 /// Named rule counts and source spans survive nested traversal and recovery.
+/// Guards: E770 counts exact leading bullets while retaining source timing and recovery
+/// Kind: boundary
+/// Not a type: Typed source-bound CST slots retain actual recovery, explicit model recovery
+///   variants cannot acquire admitted validity, and ModelReview carries completed findings while
+///   withdrawal permits a distinct rule scope without reparsing. Runtime source placement across
+///   nested scopes determines independent diagnostic sites.
+/// State: [talkbank-parser-tests-validation-error-corpus-state]
+/// Concurrency: [talkbank-parser-tests-validation-error-corpus-isolation]
 #[test]
 fn leading_bullet_specs_preserve_scope_diagnostics_and_timing() {
     use talkbank_model::ErrorCode;
-    use talkbank_model::model::WriteChat;
+
     let parser = TreeSitterParser::new().expect("parser");
-    for (example, expected) in [
-        (1, 1),
-        (2, 0),
-        (3, 0),
-        (4, 0),
-        (5, 1),
-        (6, 0),
-        (7, 1),
-        (8, 2),
-        (9, 0),
+    /// Whether the example parses cleanly or only by recovery.
+    #[derive(PartialEq)]
+    enum Parse {
+        Clean,
+        Recovered,
+    }
+    // Each example, its number of leading-bullet findings, and its parse.
+    for (example, expected, parse_kind) in [
+        (
+            "rules/E770/leading-bullet-before-later-speech.cha",
+            1,
+            Parse::Clean,
+        ),
+        (
+            "rules/E770/explicit-zero-establishes-nonverbal-material.cha",
+            0,
+            Parse::Clean,
+        ),
+        (
+            "rules/E770/an-event-establishes-material.cha",
+            0,
+            Parse::Clean,
+        ),
+        (
+            "rules/E770/a-pause-establishes-timed-material.cha",
+            0,
+            Parse::Clean,
+        ),
+        (
+            "rules/E770/a-retraced-group-cannot-conceal-a-leading-bullet.cha",
+            1,
+            Parse::Clean,
+        ),
+        (
+            "rules/E770/material-inside-a-retraced-group-precedes-its-bullet.cha",
+            0,
+            Parse::Clean,
+        ),
+        (
+            "rules/E770/a-linker-does-not-supply-preceding-material.cha",
+            1,
+            Parse::Clean,
+        ),
+        (
+            "rules/E770/each-leading-bullet-retains-its-own-invalid-scope.cha",
+            2,
+            Parse::Clean,
+        ),
+        (
+            "rules/E770/recovered-material-before-a-bullet.cha",
+            0,
+            Parse::Recovered,
+        ),
     ] {
-        let source = fs::read_to_string(corpus_dir().join(format!("E770_{example}.cha")))
-            .expect("canonical leading-bullet spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let sink = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &sink);
         let parse = sink.into_vec();
         assert_eq!(
             parse.is_empty(),
-            example != 9,
+            parse_kind == Parse::Clean,
             "example {example}: {parse:?}"
         );
         let sink = ErrorCollector::new();
-        file.validate_with_alignment(
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
             &sink,
             TranscriptName::Named(FileStem::from_stem("leading-bullet").expect("a stem")),
         );
@@ -374,21 +493,49 @@ fn leading_bullet_specs_preserve_scope_diagnostics_and_timing() {
                 ["\u{15}100_200\u{15}", "\u{15}200_300\u{15}"][index]
             );
         }
-        if example != 9 {
-            assert_eq!(file.to_chat_string(), source, "example {example}");
+        if parse_kind == Parse::Clean {
+            assert_eq!(
+                file.unvalidated_text().into_unvalidated_string(),
+                source,
+                "example {example}"
+            );
         }
     }
 }
 
 /// Parsing and serialization preserve each timing scope, including invalid tiers.
+/// Guards: internal and terminal bullet roles retain exact source serialization
+/// Kind: wire
+/// Not a type: Typed source-bound CST slots retain actual recovery, explicit model recovery
+///   variants cannot acquire admitted validity, and ModelReview carries completed findings while
+///   withdrawal permits a distinct rule scope without reparsing. The native grammar must preserve
+///   separate timing roles instead of promoting one to another.
+/// State: [talkbank-parser-tests-validation-error-corpus-state]
+/// Concurrency: [talkbank-parser-tests-validation-error-corpus-isolation]
 #[test]
 fn bullet_retention_specs_preserve_each_timing_scope() {
-    use talkbank_model::model::{UtteranceContent, WriteChat};
+    use talkbank_model::model::UtteranceContent;
     let parser = TreeSitterParser::new().expect("parser");
-    for (example, internal_count, terminal) in [(1, 1, true), (2, 1, true), (3, 1, false)] {
-        let source =
-            fs::read_to_string(corpus_dir().join(format!("E305_bullet_retention_{example}.cha")))
-                .expect("canonical timing specimen");
+    /// Whether the utterance ends with a terminal bullet.
+    #[derive(PartialEq)]
+    enum Terminal {
+        Bullet,
+        None,
+    }
+    // Each example, its number of internal bullets, and its ending.
+    for (example, internal_count, terminal) in [
+        (
+            "rules/E305/two-trailing-bullets-on-an-unterminated-utterance.cha",
+            1,
+            Terminal::Bullet,
+        ),
+        (
+            "rules/E305/an-internal-bullet-before-a-terminator-stays-internal.cha",
+            1,
+            Terminal::None,
+        ),
+    ] {
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let file = parser.parse_chat_file_streaming(&source, &errors);
         assert!(errors.into_vec().is_empty(), "example {example}");
@@ -403,9 +550,13 @@ fn bullet_retention_specs_preserve_each_timing_scope() {
             internal_count,
             "example {example}"
         );
-        assert_eq!(content.bullet.is_some(), terminal, "example {example}");
         assert_eq!(
-            file.to_chat_string(),
+            content.bullet.is_some(),
+            terminal == Terminal::Bullet,
+            "example {example}"
+        );
+        assert_eq!(
+            file.unvalidated_text().into_unvalidated_string(),
             source,
             "retain every timing scope: example {example}"
         );
@@ -414,50 +565,54 @@ fn bullet_retention_specs_preserve_each_timing_scope() {
 
 /// Named spec inputs preserve normalization-side advice without turning
 /// canonical equivalence into a filename mismatch or modifying source bytes.
+/// Guards: W109 identifies file/media/both Unicode sides without E531 or source rewrite
+/// Kind: policy
+/// Not a type: Typed source-bound CST slots retain actual recovery, explicit model recovery
+///   variants cannot acquire admitted validity, and ModelReview carries completed findings while
+///   withdrawal permits a distinct rule scope without reparsing. Exact stored-name metadata and
+///   source Unicode spellings determine independent warning prose.
+/// State: [talkbank-parser-tests-validation-error-corpus-state]
+/// Concurrency: [talkbank-parser-tests-validation-error-corpus-isolation]
 #[test]
 fn media_normalization_specs_identify_the_noncanonical_side() {
-    use talkbank_model::model::WriteChat;
-    use talkbank_model::{ErrorCode, Severity};
-    let dir = corpus_dir();
-    let manifest: Manifest = serde_json::from_str(
-        &fs::read_to_string(dir.join("manifest.json")).expect("canonical manifest"),
+    use talkbank_model::ErrorCode;
+    let examples = talkbank_parser_tests::example_claims::ExampleDirectory::rule(
+        ErrorCode::MediaFilenameNonCanonicalUnicode,
     )
-    .expect("typed fixture manifest");
+    .expect("the W109 rule directory");
     let parser = TreeSitterParser::new().expect("parser");
     for (fixture, expected_message) in [
         (
-            "W109_1.cha",
+            "decomposed-transcript-name.cha",
             "The file name uses a nonstandard Unicode spelling (such as a letter plus a separate accent mark); rename it to \"Höchste.cha\" using the standard spelling.",
         ),
         (
-            "W109_2.cha",
+            "decomposed-media-name.cha",
             "The @Media name uses a nonstandard Unicode spelling (such as a letter plus a separate accent mark); use \"Schlüssel\".",
         ),
         (
-            "W109_3.cha",
+            "both-decomposed-in-different-orders.cha",
             "The @Media name uses a nonstandard Unicode spelling (such as a letter plus a separate accent mark); use \"ạ́\". The file name uses a nonstandard Unicode spelling (such as a letter plus a separate accent mark); rename it to \"ạ́.cha\" using the standard spelling.",
         ),
         (
-            "W109_5.cha",
+            "both-decomposed-identically.cha",
             "The @Media name uses a nonstandard Unicode spelling (such as a letter plus a separate accent mark); use \"Schlüssel\". The file name uses a nonstandard Unicode spelling (such as a letter plus a separate accent mark); rename it to \"Schlüssel.cha\" using the standard spelling.",
         ),
     ] {
-        let entry = manifest
-            .fixtures
+        let row = examples
+            .examples()
             .iter()
-            .find(|entry| entry.fixture.as_str() == fixture)
+            .find(|row| row.file().as_os_str() == fixture)
             .expect("canonical normalization example");
-        let FixtureTranscriptName::Named(stem) = &entry.transcript_name else {
-            panic!("normalization requires the authored transcript name");
-        };
-        let source = fs::read_to_string(dir.join(fixture)).expect("canonical fixture");
+        let source = row.read().expect("canonical fixture");
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
         assert!(errors.into_vec().is_empty(), "clean syntax: {fixture}");
         let errors = ErrorCollector::new();
-        file.validate_with_alignment(
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
             &errors,
-            TranscriptName::Named(FileStem::from_stem(stem).expect("a stem")),
+            row.transcript_name(),
         );
         let diagnostics = errors.into_vec();
         assert!(
@@ -470,10 +625,9 @@ fn media_normalization_specs_identify_the_noncanonical_side() {
             .filter(|error| error.code == ErrorCode::MediaFilenameNonCanonicalUnicode)
             .collect();
         assert_eq!(warnings.len(), 1, "{fixture}: {diagnostics:?}");
-        assert_eq!(warnings[0].severity, Severity::Warning);
         assert_eq!(warnings[0].message, expected_message);
         assert_eq!(
-            file.to_chat_string(),
+            file.unvalidated_text().into_unvalidated_string(),
             source,
             "normalization advice is not a repair"
         );
@@ -481,37 +635,43 @@ fn media_normalization_specs_identify_the_noncanonical_side() {
 }
 
 /// Parse recovery is a refusal, but must not discard healthy sibling tiers.
+/// The unreadable tier itself leaves a marker in its place, which writes no
+/// line.
+/// Guards: unreadable tier retains its slot marker and one E316 while healthy siblings survive
+/// Kind: boundary
+/// Not a type: Typed source-bound CST slots retain actual recovery, explicit model recovery
+///   variants cannot acquire admitted validity, and ModelReview carries completed findings while
+///   withdrawal permits a distinct rule scope without reparsing. Actual malformed body bytes must
+///   not fabricate empty data or corrupt adjacent source tiers.
+/// State: [talkbank-parser-tests-validation-error-corpus-state]
+/// Concurrency: [talkbank-parser-tests-validation-error-corpus-isolation]
 #[test]
 fn free_text_recovery_specs_preserve_unaffected_sibling_tiers() {
     use talkbank_model::ErrorCode;
-    use talkbank_model::model::WriteChat;
+    use talkbank_model::model::{DependentTier, WriteChat};
     enum Admission {
         Clean,
+        /// The tier, by its line prefix, whose body cannot be read.
         Recovered {
             label: &'static str,
-            retained: &'static [&'static str],
         },
     }
     let parser = TreeSitterParser::new().expect("parser");
     for (example, admission) in [
-        (4, Admission::Clean),
         (
-            5,
-            Admission::Recovered {
-                label: "%com:",
-                retained: &["eng", "xnote"],
-            },
+            "rules/E330/valid-text-in-all-three-free-text-body-dispatch-families.cha",
+            Admission::Clean,
         ),
         (
-            6,
-            Admission::Recovered {
-                label: "%xnote:",
-                retained: &["eng", "com"],
-            },
+            "rules/E330/insert-a-bare-bullet-opener-only-in-the-comment-body.cha",
+            Admission::Recovered { label: "%com:" },
+        ),
+        (
+            "rules/E330/insert-a-bare-bullet-opener-only-in-the-user-defined-body.cha",
+            Admission::Recovered { label: "%xnote:" },
         ),
     ] {
-        let source = fs::read_to_string(corpus_dir().join(format!("E330_{example}.cha")))
-            .expect("canonical free-text recovery spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let file = parser.parse_chat_file_streaming(&source, &errors);
         let diagnostics = errors.into_vec();
@@ -525,18 +685,39 @@ fn free_text_recovery_specs_preserve_unaffected_sibling_tiers() {
             Admission::Clean => {
                 assert!(diagnostics.is_empty(), "{diagnostics:?}");
                 assert_eq!(labels, ["eng", "com", "xnote"]);
-                assert_eq!(file.to_chat_string(), source);
+                assert_eq!(file.unvalidated_text().into_unvalidated_string(), source);
             }
-            Admission::Recovered { label, retained } => {
-                let mut codes: Vec<_> = diagnostics.iter().map(|error| error.code).collect();
-                codes.sort_by_key(|code| code.to_string());
-                assert_eq!(
-                    codes,
-                    [ErrorCode::UnparsableContent, ErrorCode::TreeParsingError]
-                );
-                assert_eq!(labels, retained);
+            Admission::Recovered { label } => {
+                // One E316, at the NAK that does not begin a media bullet.
+                let codes: Vec<_> = diagnostics.iter().map(|error| error.code).collect();
+                assert_eq!(codes, [ErrorCode::UnparsableContent]);
+                let span = diagnostics[0].location.span().expect("located diagnostic");
+                assert_eq!(&source[span.start()..span.end()], "\u{15}");
+                // Every tier keeps its slot; the damaged one as a marker.
+                assert_eq!(labels, ["eng", "com", "xnote"]);
                 let start = source.find(label).expect("authored damaged tier");
                 let end = start + source[start..].find('\n').expect("tier newline") + 1;
+                let kind = label.trim_start_matches('%').trim_end_matches(':');
+                let marker = utterance
+                    .dependent_tiers
+                    .iter()
+                    .find_map(|entry| {
+                        let DependentTier::UnreadableText(marker) = &entry.tier else {
+                            return None;
+                        };
+                        Some(marker)
+                    })
+                    .expect("the unreadable tier leaves a marker");
+                assert_eq!(marker.label(), kind);
+                let located = marker.location().span().expect("located marker");
+                assert!(located.start() == start && located.end() <= end);
+                assert!(
+                    !file
+                        .unvalidated_text()
+                        .into_unvalidated_string()
+                        .contains(label),
+                    "the marker writes no line"
+                );
                 assert!(
                     diagnostics.iter().all(|error| error
                         .location
@@ -551,7 +732,11 @@ fn free_text_recovery_specs_preserve_unaffected_sibling_tiers() {
                 // dependent tier that would acquire a fabricated E756.
                 let validation = ErrorCollector::new();
                 let mut recovered = file.clone();
-                recovered.validate_with_alignment(&validation, TranscriptName::Anonymous);
+                recovered.report(
+                    talkbank_model::validation::ReportCoverage::complete(),
+                    &validation,
+                    TranscriptName::Anonymous,
+                );
                 assert!(
                     !validation
                         .into_vec()
@@ -575,13 +760,24 @@ fn free_text_recovery_specs_preserve_unaffected_sibling_tiers() {
 
 /// An empty comment header is empty content, not a recovered body, and must
 /// not become a serialized continuation.
+/// Guards: empty comment stays explicit empty content while its actual continuation control
+///   survives
+/// Kind: boundary
+/// Not a type: Typed source-bound CST slots retain actual recovery, explicit model recovery
+///   variants cannot acquire admitted validity, and ModelReview carries completed findings while
+///   withdrawal permits a distinct rule scope without reparsing. Source absence versus written
+///   continuation determines different model/diagnostic behavior.
+/// State: [talkbank-parser-tests-validation-error-corpus-state]
+/// Concurrency: [talkbank-parser-tests-validation-error-corpus-isolation]
 #[test]
 fn comment_recovery_does_not_invent_continuations() {
-    use talkbank_model::model::{EmptyHeader, PlainKind, StructuredKind, WriteChat};
+    use talkbank_model::model::{EmptyHeader, PlainKind, StructuredKind};
     use talkbank_model::{ErrorCode, Header};
 
     let parser = TreeSitterParser::new().expect("parser");
-    let source = fs::read_to_string(corpus_dir().join("E342_9.cha")).expect("empty comment spec");
+    let source = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E342/an-empty-comment-header-cannot-invent-a-continuation.cha",
+    );
     let errors = ErrorCollector::new();
     let mut file = parser.parse_chat_file_streaming(&source, &errors);
     let diagnostics = errors.into_vec();
@@ -590,7 +786,7 @@ fn comment_recovery_does_not_invent_continuations() {
         file.headers()
             .all(|header| !matches!(header, Header::Comment { .. })),
         "no comment body was written: {}",
-        file.to_chat_string()
+        file.unvalidated_text().into_unvalidated_string()
     );
     assert!(file.headers().any(|header| matches!(
         header,
@@ -599,241 +795,29 @@ fn comment_recovery_does_not_invent_continuations() {
             ..
         })
     )));
-    assert_eq!(file.to_chat_string(), source, "written as authored");
+    assert_eq!(
+        file.unvalidated_text().into_unvalidated_string(),
+        source,
+        "written as authored"
+    );
     let utterance = file.utterances().next().expect("healthy sibling utterance");
     assert_eq!(utterance.dependent_tiers.len(), 1);
     assert_eq!(utterance.dependent_tiers[0].kind(), "com");
     let errors = ErrorCollector::new();
-    file.validate_with_alignment(&errors, TranscriptName::Anonymous);
+    file.report(
+        talkbank_model::validation::ReportCoverage::complete(),
+        &errors,
+        TranscriptName::Anonymous,
+    );
     let codes: Vec<_> = errors.into_vec().iter().map(|error| error.code).collect();
     assert!(codes.contains(&ErrorCode::EmptyDependentTier), "{codes:?}");
     assert!(codes.contains(&ErrorCode::EmptyHeaderContent), "{codes:?}");
 
-    let source =
-        fs::read_to_string(corpus_dir().join("E342_10.cha")).expect("written continuation control");
+    let source = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E342/a-written-comment-continuation-remains-content.cha",
+    );
     let errors = ErrorCollector::new();
     let file = parser.parse_chat_file_streaming(&source, &errors);
     assert!(errors.into_vec().is_empty());
-    assert_eq!(file.to_chat_string(), source);
-}
-
-/// Verify each implemented fixture SATISFIES ITS CLAIM, absences included.
-#[test]
-fn validation_errors_detected() -> Result<(), TestError> {
-    let parser = TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
-    let dir = corpus_dir();
-
-    let manifest_text = fs::read_to_string(dir.join("manifest.json")).map_err(|err| {
-        TestError::Failure(format!(
-            "Failed to read manifest.json in {} (regenerate with `just spec-gen`): {err}",
-            dir.display()
-        ))
-    })?;
-    let manifest: Manifest = serde_json::from_str(&manifest_text)
-        .map_err(|err| TestError::Failure(format!("Failed to parse manifest.json: {err}")))?;
-
-    if manifest.fixtures.is_empty() {
-        return Err(TestError::Failure(
-            "Validation manifest has no fixtures!".to_string(),
-        ));
-    }
-
-    println!("Testing {} manifest fixtures...\n", manifest.fixtures.len());
-
-    let mut failures = Vec::new();
-    let mut skipped = 0usize;
-
-    for entry in &manifest.fixtures {
-        if entry.status != talkbank_spec_vocabulary::Status::Implemented {
-            skipped += 1;
-            println!(
-                "  ⊘ {} → skipped (status: {:?}, {})",
-                entry.fixture, entry.status, entry.source_spec
-            );
-            continue;
-        }
-
-        let content = fs::read_to_string(dir.join(&entry.fixture)).map_err(|err| {
-            TestError::Failure(format!("Failed to read fixture {}: {err}", entry.fixture))
-        })?;
-
-        // Parse with streaming diagnostics so recovered parser errors are visible,
-        // then validate. Collect both parse- and validation-level codes.
-        let parse_errors = ErrorCollector::new();
-        let parse_result = parser.parse_chat_file_fragment(&content, 0, &parse_errors);
-        let mut codes: Vec<String> = parse_errors
-            .to_vec()
-            .iter()
-            .map(|e| e.code.to_string())
-            .collect();
-        if let ParseOutcome::Parsed(mut chat_file) = parse_result {
-            let validation_errors = ErrorCollector::new();
-            let transcript_name = match &entry.transcript_name {
-                FixtureTranscriptName::Anonymous => TranscriptName::Anonymous,
-                FixtureTranscriptName::Named(stem) => {
-                    TranscriptName::Named(FileStem::from_stem(stem).expect("a stem"))
-                }
-            };
-            // The fixture runs under the rules its own code declares. Before
-            // the manifest carried them, every fixture ran under the default
-            // rule set, so a fixture for an opt-in rule could only ever report
-            // nothing; eight such codes were marked `not_implemented` to keep
-            // this runner quiet about them.
-            chat_file.validate_with_alignment_and_rules(
-                entry.rules.selection(),
-                &validation_errors,
-                transcript_name,
-            );
-            codes.extend(
-                validation_errors
-                    .to_vec()
-                    .iter()
-                    .map(|e| e.code.to_string()),
-            );
-        }
-
-        // The claim's MEANING lives on the claim (`Claim::satisfied_by`, the
-        // one owner in the vocabulary crate); only the rendering of what was
-        // wanted is local to this report.
-        use talkbank_spec_vocabulary::frontmatter::Claim;
-        let satisfied = entry.claim.satisfied_by(&entry.code, |code| {
-            codes.iter().any(|got| got == code.as_str())
-        });
-        let wants = match &entry.claim {
-            Claim::Violates => entry.code.as_str().to_owned(),
-            Claim::Legal => format!("absence of {}", entry.code.as_str()),
-            Claim::SubsumedBy(targets) => format!(
-                "{} and absence of {}",
-                targets
-                    .as_slice()
-                    .iter()
-                    .map(|target| target.as_str())
-                    .collect::<Vec<_>>()
-                    .join("+"),
-                entry.code.as_str()
-            ),
-        };
-        // THE OTHER HALF OF AN OPT-IN CLAIM, and without it the declaration
-        // is decoration. A fixture whose code declares an option is run a
-        // SECOND time with no options at all, and the code must be absent.
-        //
-        // Why it has to exist: everything above runs the fixture only with the
-        // option ON, so deleting the four `enable_quotation_validation` guards
-        // in `validation/cross_utterance/mod.rs` (or flipping the default in
-        // `validation/context.rs`) leaves every fixture emitting its code,
-        // every claim satisfied, the observation snapshot byte-identical and
-        // the gate green, while eight published pages go on telling readers a
-        // default run is silent. This is the assertion those pages rest on.
-        //
-        // Only `violates` is checked: `legal` and `subsumed_by` already assert
-        // the code is absent, so asserting it again under weaker rules says
-        // nothing new.
-        if matches!(entry.claim, Claim::Violates) && !entry.rules.is_default() {
-            let default_errors = ErrorCollector::new();
-            let mut default_codes: Vec<String> = Vec::new();
-            let parse_errors = ErrorCollector::new();
-            if let ParseOutcome::Parsed(mut chat_file) =
-                parser.parse_chat_file_fragment(&content, 0, &parse_errors)
-            {
-                chat_file.validate_with_alignment(
-                    &default_errors,
-                    TranscriptName::for_path(&dir.join(&entry.fixture)),
-                );
-                default_codes.extend(
-                    parse_errors
-                        .to_vec()
-                        .iter()
-                        .chain(default_errors.to_vec().iter())
-                        .map(|e| e.code.to_string()),
-                );
-            }
-            if default_codes.iter().any(|got| got == entry.code.as_str()) {
-                failures.push(format!(
-                    "{}: {} is declared to need {} but a DEFAULT run reports it \
-                     anyway (got {:?}). Either the rule is no longer opt-in, in \
-                     which case drop `rules` from its registry entry, or a guard \
-                     was lost. Every generated page for this code currently \
-                     tells readers a default run does not report it. [{}]",
-                    entry.fixture,
-                    entry.code.as_str(),
-                    entry
-                        .rules
-                        .cli_flag()
-                        .unwrap_or("an option this build does not name"),
-                    default_codes,
-                    entry.source_spec
-                ));
-            }
-        }
-
-        if satisfied {
-            println!("  ✓ {} → {} ({})", wants, entry.fixture, codes.join(", "));
-        } else {
-            failures.push(format!(
-                "{} (claim wants {}, got {:?}) [{}]",
-                entry.fixture, wants, codes, entry.source_spec
-            ));
-            println!(
-                "  ✗ {} → {:?} (claim wants {}) [{}]",
-                entry.fixture, codes, wants, entry.source_spec
-            );
-        }
-    }
-
-    println!("\nskipped (status not `implemented`): {skipped}");
-
-    // Hard coverage gate: every implemented validation spec must contribute at
-    // least one example, so a newly-implemented spec cannot silently ship without
-    // a test. The generator records any offenders in the manifest; a
-    // non-empty list fails the run alongside any fixture mismatches above.
-    let coverage_gaps = &manifest.implemented_codes_without_examples;
-
-    // Collect each non-empty failure category as its own section, then join.
-    let mut sections = Vec::new();
-    if !failures.is_empty() {
-        sections.push(format!(
-            "{} validation fixtures did not produce their expected codes:\n  {}",
-            failures.len(),
-            failures.join("\n  ")
-        ));
-    }
-    if !coverage_gaps.is_empty() {
-        sections.push(format!(
-            "{} implemented codes have no triggering example in any spec (add a triggering \
-             example; or Status: not_implemented with a reason; or, only when \
-             no CHAT input can reach the rule at all, Status: \
-             unreachable_from_chat naming its out-of-corpus test):\n  {}",
-            coverage_gaps.len(),
-            // Typed now that the manifest is the generator's own struct rather
-            // than a `Vec<String>` mirror: rendered here, never re-parsed.
-            coverage_gaps
-                .iter()
-                .map(SpecErrorCode::as_str)
-                .collect::<Vec<_>>()
-                .join("\n  ")
-        ));
-    }
-    // The converse of the escape hatch: an `unreachable_from_chat` spec that
-    // has an example is reachable, so the status is wrong. Without this the
-    // new state would be a way to opt any rule out of its fixture.
-    let mislabelled = &manifest.unreachable_specs_with_examples;
-    if !mislabelled.is_empty() {
-        sections.push(format!(
-            "{} specs marked unreachable_from_chat carry an example, so CHAT \
-             input does reach them and the status is wrong:\n  {}",
-            mislabelled.len(),
-            mislabelled
-                .iter()
-                .map(RepoRelativePath::as_str)
-                .collect::<Vec<_>>()
-                .join("\n  ")
-        ));
-    }
-    if !sections.is_empty() {
-        return Err(TestError::Failure(sections.join("\n")));
-    }
-
-    println!("\n✓ All implemented validation fixtures produced their expected codes");
-    println!("✓ Every implemented validation spec contributes at least one example");
-    Ok(())
+    assert_eq!(file.unvalidated_text().into_unvalidated_string(), source);
 }

@@ -59,20 +59,22 @@ fn edit(action: &Value, version: i32) -> TextEdit {
     edit.clone()
 }
 
-fn shutdown(editor: &mut Editor) {
-    editor.send(json!({"jsonrpc":"2.0","id":99,"method":"shutdown"}));
-    assert!(editor.response(99)["error"].is_null());
-    editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-    editor.expect_exit(0);
-}
-
+/// Guards: Quick fixes use current server evidence and reject stale reopened-session findings.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual
+///   missing-UTF8 trace must offer the real fix, ignore spoofed message text and withhold edits
+///   after repair close and reopening.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn stale_and_foreign_diagnostics_do_not_authorize_edits() {
     let mut editor = Editor::start();
     editor.initialize();
     let missing_utf8 = SOURCE.strip_prefix("@UTF8\n").unwrap();
     editor.open(missing_utf8);
-    let stale = diagnostic(&editor.diagnostics(), "E503");
+    let stale = diagnostic(&editor.diagnostics(1), "E503");
     let positive = actions(&mut editor, 3, &stale);
     assert_eq!(positive.as_array().unwrap().len(), 1);
     assert_eq!(edit(&positive[0], 1).new_text, "@UTF8\n");
@@ -102,9 +104,18 @@ fn stale_and_foreign_diagnostics_do_not_authorize_edits() {
     editor.open(SOURCE); // Reopened version 1 is a different document instance.
     assert_eq!(pull(&mut editor, 9, 1), json!([]));
     assert_eq!(actions(&mut editor, 10, &stale), Value::Null);
-    shutdown(&mut editor);
+    editor.shutdown(99).exit();
 }
 
+/// Guards: Quick-fix capability negotiation agrees with actual request refusal.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. Both absent
+///   and false documentChanges capabilities must advertise false and return no edit over the real
+///   diagnostic request.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn unsupported_clients_receive_no_quick_fix_edits() {
     for capabilities in [
@@ -118,12 +129,21 @@ fn unsupported_clients_receive_no_quick_fix_edits() {
             false
         );
         editor.open(SOURCE.strip_prefix("@UTF8\n").unwrap());
-        let current = diagnostic(&editor.diagnostics(), "E503");
+        let current = diagnostic(&editor.diagnostics(1), "E503");
         assert_eq!(actions(&mut editor, 3, &current), Value::Null);
-        shutdown(&mut editor);
+        editor.shutdown(99).exit();
     }
 }
 
+/// Guards: Current quick fixes preserve UTF-16 CRLF geometry and reject half-surrogate selections.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual
+///   emoji-bearing missing-terminator trace must issue the exact version-one insertion, clear
+///   diagnostics after application and withhold its stale finding.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn versioned_quick_fix_preserves_utf16_crlf_and_repairs_current_text() {
     let mut editor = Editor::start();
@@ -134,13 +154,11 @@ fn versioned_quick_fix_preserves_utf16_crlf_and_repairs_current_text() {
         initialized["result"]["capabilities"]["codeActionProvider"],
         true
     );
-    let source = include_str!(
-        "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E305_1.cha"
-    )
-    .replace("hello world", "hello [= 😀] world")
-    .replace('\n', "\r\n");
+    let source = include_str!("../../../../spec/rules/E305/no-terminator.cha")
+        .replace("hello world", "hello [= 😀] world")
+        .replace('\n', "\r\n");
     editor.open(&source);
-    let current = diagnostic(&editor.diagnostics(), "E305");
+    let current = diagnostic(&editor.diagnostics(1), "E305");
     let middle = "*CHI:\thello [= ".encode_utf16().count() + 1;
     editor.send(
         json!({"jsonrpc":"2.0","id":20,"method":"textDocument/codeAction",
@@ -192,35 +210,63 @@ fn versioned_quick_fix_preserves_utf16_crlf_and_repairs_current_text() {
     let formatted: Vec<TextEdit> = serde_json::from_value(formatted["result"].clone()).unwrap();
     assert_eq!(formatted.len(), 1);
     assert_eq!(formatted[0].new_text, expected.replace("\r\n", "\n"));
-    shutdown(&mut editor);
+    editor.shutdown(99).exit();
 }
 
+/// Guards: Real End, empty-turn, interior comma and leading comma fixes retain their exact source edits and repair
+///   effects.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. Each
+///   authored fixture must select its exact catalog range and remove its own
+///   diagnostic after actual didChange, using distinct document sessions in one process.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn existing_fix_policies_emit_versioned_edits_from_real_diagnostics() {
-    for (source, code) in [
-        (
-            include_str!(
-                "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E502_1.cha"
-            ),
-            "E502",
-        ),
-        (
-            include_str!(
-                "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E306_separator_only_2.cha"
-            ),
-            "E306",
-        ),
-        (
-            include_str!(
-                "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E259_1.cha"
-            ),
-            "E259",
-        ),
+    #[derive(Clone, Copy)]
+    enum FixCase {
+        End,
+        EmptyTurn,
+        Comma,
+        LeadingComma,
+    }
+    impl FixCase {
+        fn source(self) -> &'static str {
+            match self {
+                Self::End => include_str!("../../../../spec/rules/E502/no-end-header.cha"),
+                Self::EmptyTurn => include_str!(
+                    "../../../../spec/rules/E306/a-comma-alone-does-not-supply-utterance-content.cha"
+                ),
+                Self::Comma => {
+                    include_str!("../../../../spec/rules/E259/a-comma-after-an-event.cha")
+                }
+                Self::LeadingComma => include_str!(
+                    "../../../../spec/rules/E259/initial-comma-before-several-separating-spaces.cha"
+                ),
+            }
+        }
+        fn code(self) -> &'static str {
+            match self {
+                Self::End => "E502",
+                Self::EmptyTurn => "E306",
+                Self::Comma | Self::LeadingComma => "E259",
+            }
+        }
+    }
+    let mut editor = Editor::start();
+    editor.initialize();
+    for case in [
+        FixCase::End,
+        FixCase::EmptyTurn,
+        FixCase::Comma,
+        FixCase::LeadingComma,
     ] {
-        let mut editor = Editor::start();
-        editor.initialize();
+        let source = case.source();
+        let code = case.code();
         editor.open(source);
-        let current = diagnostic(&editor.diagnostics(), code);
+        let current = diagnostic(&editor.diagnostics(1), code);
         let suggestions = actions(&mut editor, 3, &current);
         let matching: Vec<_> = suggestions
             .as_array()
@@ -238,21 +284,24 @@ fn existing_fix_policies_emit_versioned_edits_from_real_diagnostics() {
         let proposed = edit(matching[0], 1);
         let start = position_to_offset(source, proposed.range.start);
         let end = position_to_offset(source, proposed.range.end);
-        match code {
-            "E502" => {
+        match case {
+            FixCase::End => {
                 assert_eq!(start, source.len());
                 assert_eq!(end, start);
                 assert_eq!(proposed.new_text, "@End\n");
             }
-            "E306" => {
+            FixCase::EmptyTurn => {
                 assert_eq!(&source[start..end], "*CHI:\t, .\n");
                 assert!(proposed.new_text.is_empty());
             }
-            "E259" => {
+            FixCase::Comma => {
                 assert_eq!(&source[start..end], ",");
                 assert!(proposed.new_text.is_empty());
             }
-            _ => unreachable!(),
+            FixCase::LeadingComma => {
+                assert_eq!(&source[start..end], ",   ");
+                assert!(proposed.new_text.is_empty());
+            }
         }
         editor.send(
             json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
@@ -268,19 +317,29 @@ fn existing_fix_policies_emit_versioned_edits_from_real_diagnostics() {
                 .any(|item| item["code"] == code),
             "{code}: {after}"
         );
-        shutdown(&mut editor);
+        editor.close();
     }
+    editor.shutdown(99).exit();
 }
 
+/// Guards: An empty turn owning a dependent tier cannot issue whole-turn deletion.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual
+///   E306-with-tier source must offer its E259 edit for the initial comma and following space
+///   while preserving the dependent tier.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn empty_turn_with_dependent_tier_is_not_deleted() {
     let mut editor = Editor::start();
     editor.initialize();
     let source = include_str!(
-        "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E306_separator_only_3.cha"
+        "../../../../spec/rules/E306/dependent-text-does-not-supply-missing-main-tier-content.cha"
     );
     editor.open(source);
-    let current = diagnostic(&editor.diagnostics(), "E306");
+    let current = diagnostic(&editor.diagnostics(1), "E306");
     let suggestions = actions(&mut editor, 3, &current);
     // The overlapping comma fix is allowed; deleting the tier is not.
     let offered = suggestions.as_array().unwrap();
@@ -289,17 +348,27 @@ fn empty_turn_with_dependent_tier_is_not_deleted() {
     let proposed = edit(&offered[0], 1);
     let start = position_to_offset(source, proposed.range.start);
     let end = position_to_offset(source, proposed.range.end);
-    assert_eq!(&source[start..end], ",");
+    assert_eq!(&source[start..end], ", ");
     assert!(proposed.new_text.is_empty());
-    shutdown(&mut editor);
+    editor.shutdown(99).exit();
 }
 
+/// Guards: Quick-fix filtering uses requested kinds and current source scope independently of
+///   echoed findings.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual
+///   nine kind selections and three invalid ranges must offer only eligible current UTF8 insertion
+///   under the explicit protocol inputs.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn quick_fixes_use_current_range_and_requested_kind_without_echoed_diagnostics() {
     let mut editor = Editor::start();
     editor.initialize();
     editor.open(SOURCE.strip_prefix("@UTF8\n").unwrap());
-    let current = diagnostic(&editor.diagnostics(), "E503");
+    let current = diagnostic(&editor.diagnostics(1), "E503");
     enum Expected {
         Fix,
         None,
@@ -350,9 +419,18 @@ fn quick_fixes_use_current_range_and_requested_kind_without_echoed_diagnostics()
         assert!(response["error"].is_null(), "{response}");
         assert_eq!(response["result"], Value::Null);
     }
-    shutdown(&mut editor);
+    editor.shutdown(99).exit();
 }
 
+/// Guards: Header insertion retains LF CRLF or CR including a missing terminal newline.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. All nine
+///   actual missing-UTF8 or missing-End sessions must issue the independently expected insertion
+///   bytes, clear current diagnostics and withdraw stale actions.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn header_quick_fixes_preserve_protocol_line_endings() {
     #[derive(Clone, Copy)]
@@ -380,6 +458,8 @@ fn header_quick_fixes_preserve_protocol_line_endings() {
         insertion: String,
     }
     let mut failures = Vec::new();
+    let mut editor = Editor::start();
+    editor.initialize();
     for ending in ["\n", "\r\n", "\r"] {
         let without_end = SOURCE.strip_suffix("@End\n").expect("reference end header");
         for case in [
@@ -405,10 +485,8 @@ fn header_quick_fixes_preserve_protocol_line_endings() {
                 insertion: format!("{ending}@End{ending}"),
             },
         ] {
-            let mut editor = Editor::start();
-            editor.initialize();
             editor.open(&case.source);
-            let current = diagnostic(&editor.diagnostics(), case.header.code());
+            let current = diagnostic(&editor.diagnostics(1), case.header.code());
             let suggestions = actions(&mut editor, 3, &current);
             let matching: Vec<_> = suggestions
                 .as_array()
@@ -445,8 +523,9 @@ fn header_quick_fixes_preserve_protocol_line_endings() {
             );
             assert_eq!(pull(&mut editor, 4, 2), json!([]), "{repaired:?}");
             assert_eq!(actions(&mut editor, 5, &current), Value::Null);
-            shutdown(&mut editor);
+            editor.close();
         }
     }
+    editor.shutdown(99).exit();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

@@ -1,0 +1,6 @@
+name = "splice-assembly"
+version = "0.1.0"
+defaultTargets = ["SpliceAssembly"]
+
+[[lean_lib]]
+name = "SpliceAssembly"

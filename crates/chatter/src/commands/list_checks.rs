@@ -1,9 +1,9 @@
-//! Implementation of `chatter validate --list-checks`.
+//! Implementation of `chatter checks list`.
 //!
 //! Prints every known error code together with its implementation status
 //! (Active, Opt-in or Planned). This gives users and successors a human-readable
 //! view of which validation checks the running binary enforces and which
-//! are only documented in `spec/errors/`.
+//! are only documented on their `spec/rules/<CODE>/` page.
 //!
 //! The status comes from `ErrorCode::check_status()`, read off the
 //! `#[status(planned)]` attributes on the variants. Since R1 those attributes
@@ -21,8 +21,8 @@ use talkbank_model::{CheckStatus, ErrorCode};
 /// Relies on `ErrorCode::iter()` from the `#[error_code_enum]` macro, which
 /// guarantees one entry per variant AND, since the macro enforces ascending
 /// declaration order, that the sequence is already sorted by code.
-pub fn all_error_codes() -> Vec<ErrorCode> {
-    ErrorCode::iter().copied().collect()
+pub fn all_error_codes() -> &'static [ErrorCode] {
+    ErrorCode::iter().as_slice()
 }
 
 /// Print the list of all error checks with their status.
@@ -38,33 +38,28 @@ pub fn print_check_list() -> crate::exit_codes::CommandResult {
     // lexicographic one at that.
     let codes = all_error_codes();
 
-    let active_count = codes
-        .iter()
-        .filter(|c| c.check_status() == CheckStatus::Active)
-        .count();
-    let opt_in_count = codes
-        .iter()
-        .filter(|c| c.check_status() == CheckStatus::OptIn)
-        .count();
-    // Derived by subtraction no longer: with three states, `len - active`
-    // would silently fold opt-in checks into the planned count, which is the
-    // arithmetic version of the same false claim this variant exists to end.
-    let planned_count = codes
-        .iter()
-        .filter(|c| c.check_status() == CheckStatus::Planned)
-        .count();
+    let (mut active_count, mut opt_in_count, mut planned_count) = (0, 0, 0);
 
     outln!("Validation checks (Active / Opt-in / Planned):");
     outln!();
-    for code in &codes {
+    for code in codes {
         let (badge, label) = match code.check_status() {
-            CheckStatus::Active => ("[Active] ", "Active"),
+            CheckStatus::Active => {
+                active_count += 1;
+                ("[Active] ", "Active")
+            }
             // NOT "Active". A user who reads that runs `chatter validate`,
             // sees nothing, and has been told something false; the fix that
             // used to be reached for instead was marking the code
             // `not_implemented`, which is false in the other direction.
-            CheckStatus::OptIn => ("[Opt-in] ", "Opt-in: needs its rule option"),
-            CheckStatus::Planned => ("[Planned]", "Planned"),
+            CheckStatus::OptIn => {
+                opt_in_count += 1;
+                ("[Opt-in] ", "Opt-in: needs its rule option")
+            }
+            CheckStatus::Planned => {
+                planned_count += 1;
+                ("[Planned]", "Planned")
+            }
         };
         // Debug print of the variant gives the canonical Rust name
         // (e.g., `UnclosedBracket`) which is more informative than the
@@ -92,11 +87,6 @@ pub fn explain_check(code: ErrorCode) -> crate::exit_codes::CommandResult {
 mod tests {
     use super::*;
 
-    #[test]
-    fn all_error_codes_is_nonempty() {
-        assert!(!all_error_codes().is_empty());
-    }
-
     // DELETED: `planned_codes_are_known_variants`. It checked that every
     // string in a hand-written list named a real variant. The list is gone;
     // `#[status(planned)]` sits on the variant itself, so an entry for a code
@@ -115,6 +105,14 @@ mod tests {
     /// `SpecStatusGate` was deleted for, one layer down, in the very change
     /// that deleted it. The wiring can be checked without naming a single
     /// code's status.
+    /// Guards: all three published status categories have real codes and match generated policy
+    /// Kind: contract
+    /// Not a type: The generated ErrorCode vocabulary and CheckStatus mapping have one registry
+    ///   owner; the CLI borrows the static sequence and counts each status during its rendering
+    ///   traversal. Independent status-population completeness is a current presentation contract,
+    ///   not proof of individual rule enforcement.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn every_check_status_arm_is_reachable() {
         let planned = ErrorCode::planned();

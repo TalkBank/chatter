@@ -427,6 +427,78 @@ expression: snapshot
       }
     },
     {
+      "line_type": "utterance",
+      "main": {
+        "content": {
+          "content": [
+            {
+              "content": {
+                "content": [
+                  {
+                    "cleaned_text": "café",
+                    "content": [
+                      {
+                        "content": "café",
+                        "type": "text"
+                      }
+                    ],
+                    "raw_text": "café",
+                    "type": "word"
+                  },
+                  {
+                    "duration": {
+                      "type": "short"
+                    },
+                    "type": "pause"
+                  },
+                  {
+                    "duration": {
+                      "type": "medium"
+                    },
+                    "type": "pause"
+                  },
+                  {
+                    "duration": {
+                      "type": "long"
+                    },
+                    "type": "pause"
+                  },
+                  {
+                    "duration": {
+                      "seconds": "1:02.5",
+                      "type": "timed"
+                    },
+                    "type": "pause"
+                  },
+                  {
+                    "cleaned_text": "there",
+                    "content": [
+                      {
+                        "content": "there",
+                        "type": "text"
+                      }
+                    ],
+                    "raw_text": "there",
+                    "type": "word"
+                  }
+                ]
+              },
+              "scoped_annotations": [
+                {
+                  "type": "stressing"
+                }
+              ],
+              "type": "annotated_group"
+            }
+          ],
+          "terminator": {
+            "type": "period"
+          }
+        },
+        "speaker": "CHI"
+      }
+    },
+    {
       "header": {
         "type": "end"
       },

@@ -50,7 +50,7 @@
 
 use talkbank_model::model::Terminator;
 
-use crate::common::parse_utterances_and_diags;
+use crate::common::SourceObservation;
 
 /// A valid line with all three utterance-end adjuncts: `.` terminator, `[+ trn]`
 /// postcode, and a `·0_1000·` media bullet (the `·` is the 0x15 time-bullet
@@ -63,16 +63,23 @@ const VALID_END: &str = "@UTF8\n@Begin\n*CHI:\thello . [+ trn] \u{15}0_1000\u{15
 /// `InvalidMediaBullet`.
 const MALFORMED_BULLET: &str = "@UTF8\n@Begin\n*CHI:\thello . \u{15}123_456-\u{15}\n@End\n";
 
+/// Guards: Utterance ending source retains terminator postcode and bullet payloads.
+/// Kind: boundary
+/// Not a type: Source-bound extraction retains tree identity and lexical ranges before closed model
+///   variants represent the decoded alternatives. The raw period trn postcode and
+///   zero-to-one-thousand bullet must retain their exact document spans and timing values.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [parser-findings-owned]
 #[test]
 fn valid_terminator_postcode_bullet_unchanged() {
-    let (utterances, diags) = parse_utterances_and_diags(VALID_END);
+    let observed = SourceObservation::capture(VALID_END);
+    let diags = observed.parse_diagnostics();
 
     assert!(
         diags.is_empty(),
         "a valid terminator + postcode + bullet line must emit zero diagnostics, got: {diags:?}"
     );
-    assert_eq!(utterances.len(), 1, "exactly one utterance");
-    let content = &utterances[0].main.content;
+    let content = &observed.single_utterance().main.content;
 
     // Period terminator at the captured span (25..26).
     match &content.terminator {
@@ -115,9 +122,17 @@ fn valid_terminator_postcode_bullet_unchanged() {
     );
 }
 
+/// Guards: Malformed ending bullets remain explicit unparsed recovery.
+/// Kind: boundary
+/// Not a type: Source-bound extraction retains tree identity and lexical ranges before closed model
+///   variants represent the decoded alternatives. The bad bullet bytes must report one E360 over
+///   bytes twenty-seven through thirty-seven while preserving the preceding period.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [parser-findings-owned]
 #[test]
 fn malformed_bullet_emits_exact_e360() {
-    let (utterances, diags) = parse_utterances_and_diags(MALFORMED_BULLET);
+    let observed = SourceObservation::capture(MALFORMED_BULLET);
+    let diags = observed.diagnostic_records();
 
     // EXACTLY one diagnostic: E360 at the bullet's byte span (27..37). There is
     // NO additional whole-tree-backstop diagnostic on this input. The CODE and
@@ -142,8 +157,7 @@ fn malformed_bullet_emits_exact_e360() {
         "malformed bullet must emit exactly one E360 at span (27..37)"
     );
 
-    assert_eq!(utterances.len(), 1, "exactly one utterance");
-    let content = &utterances[0].main.content;
+    let content = &observed.single_utterance().main.content;
 
     // The period terminator is still parsed (terminator decode is independent of
     // the malformed bullet).

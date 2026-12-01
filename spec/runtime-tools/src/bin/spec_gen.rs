@@ -22,7 +22,7 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use clap::Parser;
-use generators::artifacts::BOOTSTRAP_ARTIFACTS;
+use generators::artifacts::{ArtifactSources, BOOTSTRAP_ARTIFACTS};
 use generators::repo_paths::RepoRoot;
 use spec_runtime_tools::artifacts::{after_bootstrap, all};
 
@@ -51,11 +51,12 @@ fn main() -> Result<()> {
     // that newtype exists, and an `unwrap_or_else` here used to flatten both
     // branches back to a bare path to make their types agree.
     let root = RepoRoot::resolve(args.repo_root)?;
+    let sources = ArtifactSources::new(root.as_path());
     // Updating a source file cannot update code already linked into this process.
     // Refuse before observing or writing any downstream artifact.
     if !args.check {
         for artifact in BOOTSTRAP_ARTIFACTS {
-            if !artifact.check(root.as_path())?.is_empty() {
+            if !artifact.check(&sources)?.is_empty() {
                 bail!(
                     "bootstrap sources are stale; run `just spec-gen` to regenerate them before rebuilding the runtime generator"
                 );
@@ -81,7 +82,7 @@ fn main() -> Result<()> {
     if args.check {
         let mut stale = 0usize;
         for artifact in &artifacts {
-            let differences = artifact.check(root.as_path())?;
+            let differences = artifact.check(&sources)?;
             if differences.is_empty() {
                 println!("current  {}", artifact.what);
             } else {
@@ -108,7 +109,7 @@ fn main() -> Result<()> {
     }
 
     for artifact in artifacts {
-        let written = artifact.write(root.as_path())?;
+        let written = artifact.write(&sources)?;
         println!("wrote {written:4} file(s)  {}", artifact.what);
     }
     println!("\nRegenerated. Review the diff before committing.");

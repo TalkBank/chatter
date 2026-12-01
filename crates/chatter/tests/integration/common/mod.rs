@@ -4,6 +4,7 @@
 
 pub mod closed_stdout;
 pub mod command_surface;
+pub mod json_output;
 #[cfg(unix)]
 pub mod terminal;
 
@@ -26,14 +27,31 @@ static SHARED_CACHE_DIR: std::sync::OnceLock<TempDir> = std::sync::OnceLock::new
 struct TestProgram(PathBuf);
 
 impl TestProgram {
-    fn at(path: PathBuf) -> std::io::Result<Self> {
-        if !path.is_absolute() || !fs::metadata(&path)?.is_file() {
+    fn admit(
+        path: PathBuf,
+        observe_regular_file: impl FnOnce(&Path) -> std::io::Result<()>,
+    ) -> std::io::Result<Self> {
+        if !path.is_absolute() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "the test program must be an absolute regular-file path",
             ));
         }
+        observe_regular_file(&path)?;
         Ok(Self(path))
+    }
+
+    fn at(path: PathBuf) -> std::io::Result<Self> {
+        Self::admit(path, |path| {
+            if fs::metadata(path)?.is_file() {
+                Ok(())
+            } else {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "the test program must be a regular file",
+                ))
+            }
+        })
     }
 
     fn selected() -> std::io::Result<Self> {
@@ -48,31 +66,56 @@ impl TestProgram {
         Self::at(path)
     }
 
-    fn command(self) -> assert_cmd::Command {
-        assert_cmd::Command::new(self.0)
+    fn command(&self) -> assert_cmd::Command {
+        assert_cmd::Command::new(&self.0)
     }
 }
 
+/// Guards: Program admission refuses relative inputs and preserves exact observation errors.
+/// Kind: contract
+/// Not a type: TestProgram admits an absolute selected path through one regular-file observation.
+///   CliHarness and the shared command owner retain that admitted selection across commands;
+///   spawning still observes actual execution failure. Scripted metadata outcomes pin
+///   InvalidInput/NotFound propagation without directories. One actual Cargo-binary metadata
+///   observation qualifies the filesystem adapter.
+/// State: The negative matrix uses a pure observation closure. One read-only metadata probe of the
+///   actual Cargo-built binary qualifies the real adapter. No scratch directories or child
+///   processes are needed.
+/// Concurrency: none
 #[test]
 fn native_program_selection_refuses_relative_directory_and_missing_paths() {
     assert!(matches!(
-        TestProgram::at(PathBuf::from("chatter")),
+        TestProgram::admit(PathBuf::from("chatter"), |_| panic!("relative paths cannot probe")),
         Err(error) if error.kind() == std::io::ErrorKind::InvalidInput
     ));
-    let directory = tempdir().expect("isolated program admission");
-    assert!(matches!(
-        TestProgram::at(directory.path().to_owned()),
-        Err(error) if error.kind() == std::io::ErrorKind::InvalidInput
-    ));
-    assert!(matches!(
-        TestProgram::at(directory.path().join("missing-program")),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound
-    ));
-    assert!(TestProgram::at(PathBuf::from(env!("CARGO_BIN_EXE_chatter"))).is_ok());
+    let program = PathBuf::from(env!("CARGO_BIN_EXE_chatter"));
+    for kind in [
+        std::io::ErrorKind::InvalidInput,
+        std::io::ErrorKind::NotFound,
+    ] {
+        let result = TestProgram::admit(program.clone(), |observed| {
+            assert_eq!(observed, program);
+            Err(std::io::Error::new(kind, "scripted metadata outcome"))
+        });
+        assert!(matches!(result, Err(error) if error.kind() == kind));
+    }
+    assert!(
+        TestProgram::at(program).is_ok(),
+        "actual Cargo program metadata adapter"
+    );
 }
 
 /// A supplied missing program must fail the real child contract, never silently
 /// substitute the otherwise working Cargo-produced executable.
+/// Guards: An explicitly missing executable fails the actual test child without fallback.
+/// Kind: journey
+/// Not a type: The admitted program owner retains its selected path and cannot substitute another
+///   executable on failure. A child receives a unique missing program path and must fail with the
+///   admitted-program diagnostic instead of using the Cargo executable.
+/// State: An owned TempDir guarantees an absent program path. A real child integration-test process
+///   exercises environment selection and its startup error.
+/// Concurrency: The override is set only on the child. The parent process environment and unrelated
+///   test selections remain untouched.
 #[test]
 fn native_program_selection_missing_override_never_falls_back() {
     let directory = tempdir().expect("isolated missing program");
@@ -109,8 +152,9 @@ pub fn chatter_cmd() -> assert_cmd::Command {
     let cache_dir = SHARED_CACHE_DIR
         .get_or_init(|| tempdir().expect("create shared test cache dir"))
         .path();
-    let mut cmd = TestProgram::selected()
-        .expect("admitted CLI test program")
+    static PROGRAM: std::sync::OnceLock<TestProgram> = std::sync::OnceLock::new();
+    let mut cmd = PROGRAM
+        .get_or_init(|| TestProgram::selected().expect("admitted CLI test program"))
         .command();
     cmd.env("TALKBANK_CHAT_CACHE_DIR", cache_dir);
     cmd
@@ -119,6 +163,7 @@ pub fn chatter_cmd() -> assert_cmd::Command {
 /// Isolated integration-test harness for running the `chatter` binary.
 #[allow(dead_code)]
 pub struct CliHarness {
+    program: TestProgram,
     _scratch: TempDir,
     home_dir: PathBuf,
     xdg_cache_home: PathBuf,
@@ -128,12 +173,14 @@ pub struct CliHarness {
 impl CliHarness {
     /// Create a new harness with isolated HOME and XDG cache roots.
     pub fn new() -> Result<Self, TestError> {
+        let program = TestProgram::selected().expect("admitted CLI test program");
         let scratch = tempdir()?;
         let home_dir = scratch.path().join("home");
         let xdg_cache_home = home_dir.join(".cache");
         fs::create_dir_all(&xdg_cache_home)?;
 
         Ok(Self {
+            program,
             _scratch: scratch,
             home_dir,
             xdg_cache_home,
@@ -154,8 +201,7 @@ impl CliHarness {
 
     /// Build an isolated command for tests that interact with a running child.
     pub fn streaming_command(&self) -> std::process::Command {
-        let program = TestProgram::selected().expect("admitted CLI test program");
-        let mut cmd = std::process::Command::new(program.0);
+        let mut cmd = std::process::Command::new(&self.program.0);
         cmd.env("HOME", self.home_dir());
         cmd.env("XDG_CACHE_HOME", self.xdg_cache_home());
         cmd.env("TALKBANK_CHAT_CACHE_DIR", self.cache_dir());
@@ -208,10 +254,29 @@ pub fn reference_fixture(relative: &str) -> PathBuf {
 mod fixture_root_tests {
     use super::*;
 
+    // Test concurrency chatter-common-isolation: fixture-root and binary overrides are set only on
+    // children. Temporary roots isolate parallel tests, and the ignored child probe is explicitly
+    // selected by exact name.
+
+    // Test state chatter-common-state: the JSONL decision matrix uses in-memory process Output
+    // doubles. The relocation journey alone requires temporary checkout markers, copied fixture
+    // bytes and its actual child executable.
+
+    /// Guards: Reused binaries bind fixtures to the actual runtime checkout
+    /// Kind: journey
+    /// Not a type: TestProgram admits an absolute executable observation, and CliHarness retains
+    ///   that path and isolated roots. Runtime fixture discovery admits an actual checkout instead
+    ///   of relying on the build path. CompletedValidation now owns parsed stream roles, and its
+    ///   consuming singleton transition withholds file access from zero/multiple populations. Real
+    ///   child environment and working-directory selection must resolve the relocated fixture tree
+    ///   and refuse an explicitly invalid checkout. An admitted root type cannot establish process
+    ///   environment routing.
+    /// State: [chatter-common-state]
+    /// Concurrency: [chatter-common-isolation]
     #[test]
     fn reused_test_binary_reads_the_runtime_checkout() -> std::io::Result<()> {
         let relocated = tempdir()?;
-        for directory in ["spec/errors", "crates", "corpus/reference/core"] {
+        for directory in ["spec/rules", "crates", "corpus/reference/core"] {
             fs::create_dir_all(relocated.path().join(directory))?;
         }
         fs::write(relocated.path().join("Cargo.toml"), "[workspace]\n")?;
@@ -244,6 +309,17 @@ mod fixture_root_tests {
         Ok(())
     }
 
+    /// Guards: Relocated child probe reads its admitted runtime fixture
+    /// Kind: contract
+    /// Not a type: TestProgram admits an absolute executable observation, and CliHarness retains
+    ///   that path and isolated roots. Runtime fixture discovery admits an actual checkout instead
+    ///   of relying on the build path. CompletedValidation now owns parsed stream roles, and its
+    ///   consuming singleton transition withholds file access from zero/multiple populations. The
+    ///   real reused test executable must resolve and read the nonempty fixture under its current
+    ///   directory. This explicitly ignored child probe is selected only by its owning relocation
+    ///   journey.
+    /// State: [chatter-common-state]
+    /// Concurrency: [chatter-common-isolation]
     #[test]
     #[ignore = "subprocess probe selected by reused_test_binary_reads_the_runtime_checkout"]
     fn runtime_fixture_probe() -> std::io::Result<()> {
@@ -331,6 +407,17 @@ pub fn parse_json_lines(bytes: &[u8]) -> Result<Vec<Value>, TestError> {
         .collect()
 }
 
+/// Guards: Whole JSONL streams refuse corruption before selecting typed observations
+/// Kind: wire
+/// Not a type: TestProgram admits an absolute executable observation, and CliHarness retains that
+///   path and isolated roots. Runtime fixture discovery admits an actual checkout instead of
+///   relying on the build path. CompletedValidation now owns parsed stream roles, and its consuming
+///   singleton transition withholds file access from zero/multiple populations. Exact CRLF, LF,
+///   empty, malformed JSON and invalid UTF-8 bytes must be admitted as a complete stream. Pure
+///   Output values additionally exercise missing/duplicate summary rejection and zero/multiple file
+///   refusal before singleton access.
+/// State: [chatter-common-state]
+/// Concurrency: [chatter-common-isolation]
 #[test]
 fn json_lines_admission_rejects_corruption_before_record_selection() -> Result<(), TestError> {
     let records = parse_json_lines(b"{\"type\":\"file\"}\r\n{\"type\":\"summary\"}\n")?;
@@ -355,6 +442,35 @@ fn json_lines_admission_rejects_corruption_before_record_selection() -> Result<(
             "corrupt stream admitted: {bytes:?}"
         );
     }
+    fn output(bytes: &[u8]) -> Output {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
+        Output {
+            status: std::process::ExitStatus::from_raw(0),
+            stdout: bytes.to_vec(),
+            stderr: Vec::new(),
+        }
+    }
+    use json_output::CompletedValidation;
+    for bytes in [
+        b"".as_slice(),
+        b"{\"type\":\"file\"}\n",
+        b"{\"type\":\"summary\"}\n{\"type\":\"summary\"}\n",
+    ] {
+        assert!(CompletedValidation::admit(output(bytes)).is_err());
+    }
+    let empty = CompletedValidation::admit(output(b"{\"type\":\"summary\"}\n"))?;
+    assert!(empty.into_single().is_err());
+    let multiple = CompletedValidation::admit(output(
+        b"{\"type\":\"file\"}\n{\"type\":\"file\"}\n{\"type\":\"summary\"}\n",
+    ))?;
+    assert!(multiple.into_single().is_err());
+    let one = CompletedValidation::admit(output(b"{\"type\":\"file\"}\n{\"type\":\"summary\"}\n"))?
+        .into_single()?;
+    assert_eq!(one.file()["type"], "file");
+    assert_eq!(one.summary()["type"], "summary");
     Ok(())
 }
 
@@ -377,6 +493,34 @@ pub enum Verdict {
     /// rather than by a string means retiring or renaming it breaks the test at
     /// compile time instead of silently matching nothing.
     Rejected(talkbank_model::ErrorCode),
+}
+
+/// Observe a source-only semantic policy through the shared native admission
+/// pipeline. CompletedDiagnostics carries the one parse/review result, so a
+/// policy matrix needs no filesystem, process, cache or invented effect double.
+pub fn assert_source_validation(
+    name: &str,
+    content: &str,
+    expected: Verdict,
+) -> Result<(), TestError> {
+    let observed = talkbank_parser_tests::from_source::diagnostics_of(
+        content,
+        talkbank_parser_tests::from_source::Rules::Default,
+    )?;
+    let errors = observed.diagnostics();
+    match expected {
+        Verdict::Valid => assert!(
+            errors.iter().all(|error| !error.is_error()),
+            "{name}: {errors:?}",
+        ),
+        Verdict::Rejected(code) => {
+            assert!(
+                errors.iter().any(|error| error.code == code),
+                "{name}: expected {code}, observed {errors:?}",
+            )
+        }
+    }
+    Ok(())
 }
 
 /// Write `content` to a temp file and assert `chatter validate`'s verdict.

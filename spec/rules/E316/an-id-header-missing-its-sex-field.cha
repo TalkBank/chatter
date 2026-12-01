@@ -1,0 +1,13 @@
+@UTF8
+@Begin
+@Languages:	zho
+@Participants:	CHI Target_Child, FAT Father
+@ID:	zho|corpus|CHI|5;01.|Target_Child|||
+@ID:	zho|corpus|FAT|35;00.||||Father|||
+*CHI:	这 一 个 这 礼拜 不是 <动> [/] 动物 .
+%mor:	det|这-Def num|一 noun|个 det|这-Def noun|礼拜 aux|是-Inf-Neg-S noun|动物 .
+%gra:	1|3|DET 2|3|NUMMOD 3|5|NMOD 4|5|DET 5|7|NSUBJ 6|7|COP 7|0|ROOT 8|7|PUNCT
+*FAT:	动物 课 吗 ?
+%mor:	noun|动物 part|课 part|吗 ?
+%gra:	1|2|COMPOUND 2|0|ROOT 3|2|DISCOURSE 4|2|PUNCT
+@End

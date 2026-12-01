@@ -20,7 +20,7 @@ word_markers: lengthening interior x1 (attested U:m)
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -29,19 +29,19 @@ word_markers: lengthening interior x1 (attested U:m)
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -122,7 +122,7 @@ word_markers: lengthening trailing x1 (attested a:)
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -131,19 +131,19 @@ word_markers: lengthening trailing x1 (attested a:)
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -223,7 +223,7 @@ word_markers: lengthening interior x3 (attested m::)
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -232,19 +232,19 @@ word_markers: lengthening interior x3 (attested m::)
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -329,7 +329,7 @@ word_markers: lengthening trailing dense x4 (attested a::::)
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -338,19 +338,19 @@ word_markers: lengthening trailing dense x4 (attested a::::)
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -430,7 +430,7 @@ word_markers: lengthening interior dense x5
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -439,19 +439,19 @@ word_markers: lengthening interior dense x5
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -540,7 +540,7 @@ word_markers: syllable pause interior x1 (attested class)
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -549,19 +549,19 @@ word_markers: syllable pause interior x1 (attested class)
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -642,7 +642,7 @@ word_markers: syllable pause interior x2
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -651,19 +651,19 @@ word_markers: syllable pause interior x2
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -746,7 +746,7 @@ word_markers: syllable pause interior x3
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -755,19 +755,19 @@ word_markers: syllable pause interior x3
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -852,7 +852,7 @@ word_markers: syllable pause interior x4 (field-regression class)
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -861,19 +861,19 @@ word_markers: syllable pause interior x4 (field-regression class)
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -960,7 +960,7 @@ word_markers: syllable pause interior x6 (cliff margin)
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -969,19 +969,19 @@ word_markers: syllable pause interior x6 (cliff margin)
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -1072,7 +1072,7 @@ word_markers: syllable pause with form marker (attested a^a@p)
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -1081,19 +1081,19 @@ word_markers: syllable pause with form marker (attested a^a@p)
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -1175,7 +1175,7 @@ word_markers: tilde clitic interior x1 (attested class)
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -1184,19 +1184,19 @@ word_markers: tilde clitic interior x1 (attested class)
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -1277,7 +1277,7 @@ word_markers: compound interior x2 (attested I+C+E)
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -1286,19 +1286,19 @@ word_markers: compound interior x2 (attested I+C+E)
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -1379,7 +1379,7 @@ word_markers: mixed markers dense (pause + lengthening)
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -1388,19 +1388,19 @@ word_markers: mixed markers dense (pause + lengthening)
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents

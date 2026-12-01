@@ -1,12 +1,13 @@
 //! Word bodies, annotation categories and their source representations.
 
-use super::RetraceKindParsed;
 use serde::Serialize;
+use talkbank_model::content::word::WrittenWordText;
+use talkbank_model::model::RetraceKind;
 use talkbank_model::model::{CADelimiterType, CAElementType, WordStressMarkerType};
 
 /// Lexer payload admitted once, retaining the token (its index digit as the
 /// payload, the whole `[<1]` as the lexeme) and its valid index.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScopedOverlapIndex<'a> {
     source: crate::token::Extracted<'a>,
     index: Option<talkbank_model::model::OverlapMarkerIndex>,
@@ -25,25 +26,26 @@ impl<'a> ScopedOverlapIndex<'a> {
     }
 
     /// The marker as written, for placement.
-    pub fn lexeme(&self) -> &'a str {
+    #[must_use]
+    pub const fn lexeme(&self) -> &'a str {
         self.source.lexeme()
     }
 
-    pub(crate) fn index(&self) -> Option<talkbank_model::model::OverlapMarkerIndex> {
+    pub(crate) const fn index(&self) -> Option<talkbank_model::model::OverlapMarkerIndex> {
         self.index
     }
 }
 
-/// grammar.js: standalone_word = seq(optional(prefix|zero), word_body, optional(form_marker),
-///   optional(word_lang_suffix), optional(pos_tag))
-/// word_with_optional_annotations = seq(standalone_word, optional(replacement), base_annotations?)
+/// grammar.js: `standalone_word` = seq(optional(prefix|zero), `word_body`, `optional(form_marker)`,
+///   `optional(word_lang_suffix)`, `optional(pos_tag)`)
+/// `word_with_optional_annotations` = `seq(standalone_word`, optional(replacement), `base_annotations`?)
 ///
 /// Mirrors the model Word structure: category prefix, body content, suffix markers.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct WordWithAnnotations<'a> {
-    /// Category prefix: Zero (0), PrefixFiller (&-), PrefixNonword (&~), PrefixFragment (&+).
+    /// Category prefix: Zero (0), `PrefixFiller` (&-), `PrefixNonword` (&~), `PrefixFragment` (&+).
     pub(crate) category: Option<talkbank_model::model::WordCategory>,
-    /// Word body content, mirrors model WordContent.
+    /// Word body content, mirrors model `WordContent`.
     pub(crate) body: Vec<WordBodyItem<'a>>,
     /// One form or language suffix, admitted by the shared model before lowering.
     #[serde(flatten, serialize_with = "serialize_word_suffix")]
@@ -95,50 +97,49 @@ fn serialize_word_suffix<S: serde::Serializer>(
 
 impl<'a> WordWithAnnotations<'a> {
     /// Original word bytes and their admitted position in the full parser source.
-    pub fn source(&self) -> crate::source_text::SourceSlice<'a> {
+    #[must_use]
+    pub const fn source(&self) -> crate::source_text::SourceSlice<'a> {
         self.source
     }
 
     /// Original word spelling, including its prefix and suffixes.
-    pub fn raw_text(&self) -> &'a str {
+    #[must_use]
+    #[cfg(test)]
+    pub const fn raw_text(&self) -> &'a str {
         self.source.text()
     }
 
     /// Admitted word category, absent for ordinary lexical words.
-    pub fn category(&self) -> Option<&talkbank_model::model::WordCategory> {
+    #[must_use]
+    #[cfg(test)]
+    pub const fn category(&self) -> Option<&talkbank_model::model::WordCategory> {
         self.category.as_ref()
     }
 
     /// Parsed body items in their authored order.
+    #[must_use]
+    #[cfg(test)]
     pub fn body(&self) -> &[WordBodyItem<'a>] {
         &self.body
     }
 
     /// Form admitted by the shared registry.
+    #[cfg(test)]
     pub fn form_marker(&self) -> Option<&talkbank_model::model::FormType> {
         self.suffix
             .as_ref()
             .and_then(talkbank_model::WordSuffix::form_type)
     }
 
-    /// Admitted language suffix.
-    pub fn lang(&self) -> Option<&talkbank_model::model::WordLanguageMarker> {
-        self.suffix
-            .as_ref()
-            .and_then(talkbank_model::WordSuffix::language_marker)
-    }
-
-    /// Lexed part-of-speech suffix payload.
-    pub fn pos_tag(&self) -> Option<&talkbank_model::WordPosTag> {
-        self.pos_tag.as_ref()
-    }
-
     /// The word's optional replacement, admitted before scoped annotations.
-    pub fn replacement(&self) -> Option<&ReplacementParsed<'a>> {
+    #[must_use]
+    pub const fn replacement(&self) -> Option<&ReplacementParsed<'a>> {
         self.replacement.as_ref()
     }
 
     /// Trailing annotations admitted by the grammar.
+    #[must_use]
+    #[cfg(test)]
     pub fn annotations(&self) -> &[ScopedAnnotationParsed<'a>] {
         &self.annotations
     }
@@ -155,17 +156,19 @@ pub struct RetraceMarker<'a>(
 );
 
 impl<'a> RetraceMarker<'a> {
-    pub(crate) fn new(source: crate::source_text::SourceSlice<'a>) -> Self {
+    pub(crate) const fn new(source: crate::source_text::SourceSlice<'a>) -> Self {
         Self(source)
     }
 
     /// The complete marker exactly as written.
-    pub fn lexeme(self) -> &'a str {
+    #[must_use]
+    pub const fn lexeme(self) -> &'a str {
         self.0.text()
     }
 
     /// Coordinates in the source retained at admission.
-    pub fn span(self) -> talkbank_model::Span {
+    #[must_use]
+    pub const fn span(self) -> talkbank_model::Span {
         self.0.span()
     }
 }
@@ -177,13 +180,13 @@ impl PartialEq for RetraceMarker<'_> {
 }
 
 /// A bracketed construct, classified once by the token-to-AST producer.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub enum ParsedAnnotation<'a> {
     /// A shared scoped annotation plus its original source lexeme.
     Scoped(ScopedAnnotationParsed<'a>),
     /// Retrace markers change the preceding content structure. The marker is
     /// kept as written (`[/]`, `[//]`, ...), for placement.
-    Retrace(RetraceKindParsed, RetraceMarker<'a>),
+    Retrace(RetraceKind, RetraceMarker<'a>),
     /// A replacement changes the word's structure.
     Replacement(ReplacementParsed<'a>),
     /// An utterance language code: payload `eng`, lexeme `[- eng]`.
@@ -225,12 +228,14 @@ impl<'a> ReplacementParsed<'a> {
     }
 
     /// The complete extent retained at admission.
-    pub fn span(&self) -> talkbank_model::Span {
+    #[must_use]
+    pub const fn span(&self) -> talkbank_model::Span {
         self.lexeme.span()
     }
 
     /// The construct's extent in `source`, from `[:` through `]`; `None` when
     /// its retained lexeme is not a slice of `source`.
+    #[must_use]
     pub fn span_in(
         &self,
         source: crate::source_text::SourceText<'_>,
@@ -239,24 +244,21 @@ impl<'a> ReplacementParsed<'a> {
     }
 
     /// The required first word, admitted by the replacement grammar.
+    #[must_use]
     pub fn first(&self) -> &WordWithAnnotations<'a> {
         &self.first
     }
 
     /// Additional intended words, in authored order.
+    #[must_use]
     pub fn rest(&self) -> &[WordWithAnnotations<'a>] {
         &self.rest
     }
 
     /// Exact source bytes retained when the replacement was admitted.
-    pub fn lexeme(&self) -> &'a str {
+    #[must_use]
+    pub const fn lexeme(&self) -> &'a str {
         self.lexeme.text()
-    }
-}
-
-impl PartialEq for ReplacementParsed<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.first == other.first && self.rest == other.rest && self.lexeme() == other.lexeme()
     }
 }
 
@@ -269,16 +271,9 @@ pub struct ScopedAnnotationParsed<'a> {
     lexeme: crate::source_text::SourceSlice<'a>,
 }
 
-// Preserve semantic-and-spelling equality; source coordinates are evidence,
-// not part of the annotation's existing equality contract.
-impl PartialEq for ScopedAnnotationParsed<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.annotation == other.annotation && self.lexeme() == other.lexeme()
-    }
-}
-
 impl<'a> ParsedAnnotation<'a> {
     /// The annotation as written, preserving delimiters and whitespace.
+    #[must_use]
     pub fn chat_text(&self) -> String {
         match self {
             Self::Scoped(scoped) => scoped.lexeme().to_owned(),
@@ -292,6 +287,8 @@ impl<'a> ParsedAnnotation<'a> {
     /// The annotation as written in `source`, delimiters included; `None`
     /// when its slices are not from `source`. This borrows the same exact
     /// bytes that [`Self::chat_text`] returns as an owned string.
+    #[must_use]
+    #[cfg(test)]
     pub fn source_text(&self, source: crate::source_text::SourceText<'a>) -> Option<&'a str> {
         match source.slice(self.span_in(source)?.to_range()) {
             Ok(slice) => Some(slice.text()),
@@ -302,6 +299,7 @@ impl<'a> ParsedAnnotation<'a> {
     /// Where the annotation is in `source`: its lexeme, or for a replacement
     /// the extent from `[:` through `]`. `None` when the slices are not from
     /// `source`.
+    #[must_use]
     pub fn span_in(
         &self,
         source: crate::source_text::SourceText<'_>,
@@ -316,7 +314,9 @@ impl<'a> ParsedAnnotation<'a> {
     }
 
     /// Shared scoped annotations, distinct from structural parser constructs.
-    pub fn scoped(&self) -> Option<&ScopedAnnotationParsed<'a>> {
+    #[must_use]
+    #[cfg(test)]
+    pub const fn scoped(&self) -> Option<&ScopedAnnotationParsed<'a>> {
         match self {
             Self::Scoped(scoped) => Some(scoped),
             Self::Retrace(..) | Self::Replacement(_) | Self::Langcode(_) | Self::Postcode(_) => {
@@ -324,66 +324,57 @@ impl<'a> ParsedAnnotation<'a> {
             }
         }
     }
-
-    /// Return admitted replacement words, without reparsing their spelling.
-    pub fn replacement(&self) -> Option<&ReplacementParsed<'a>> {
-        match self {
-            Self::Replacement(replacement) => Some(replacement),
-            Self::Scoped(_) | Self::Retrace(..) | Self::Langcode(_) | Self::Postcode(_) => None,
-        }
-    }
-
-    /// Postfix constructs cannot start an utterance (E759).
-    pub fn is_postfix(&self) -> bool {
-        match self {
-            Self::Retrace(..) | Self::Replacement(_) => true,
-            Self::Scoped(scoped) => matches!(
-                scoped.annotation(),
-                talkbank_model::ContentAnnotation::OverlapBegin(_)
-                    | talkbank_model::ContentAnnotation::OverlapEnd(_)
-            ),
-            Self::Langcode(_) | Self::Postcode(_) => false,
-        }
-    }
 }
 
 impl<'a> ScopedAnnotationParsed<'a> {
-    pub(crate) fn new(
+    pub(crate) fn admit(
         annotation: talkbank_model::ContentAnnotation,
         lexeme: crate::source_text::SourceSlice<'a>,
-    ) -> Self {
-        Self { annotation, lexeme }
+    ) -> Option<Self> {
+        if matches!(annotation, talkbank_model::ContentAnnotation::Unknown(_)) {
+            return None;
+        }
+        Some(Self { annotation, lexeme })
     }
 
     /// Shared semantic payload, already constructed by token admission.
-    pub fn annotation(&self) -> &talkbank_model::ContentAnnotation {
+    #[must_use]
+    pub const fn annotation(&self) -> &talkbank_model::ContentAnnotation {
         &self.annotation
     }
 
     /// The marker as written, including its delimiters.
-    pub fn lexeme(&self) -> &'a str {
+    #[must_use]
+    pub const fn lexeme(&self) -> &'a str {
         self.lexeme.text()
     }
 
     /// Coordinates retained when the annotation was admitted by the parser.
-    pub fn span(&self) -> talkbank_model::Span {
+    #[must_use]
+    pub const fn span(&self) -> talkbank_model::Span {
         self.lexeme.span()
     }
 }
 
-impl<'a> ParsedAnnotation<'a> {
-    /// Whether this annotation is a retrace marker.
-    pub fn is_retrace(&self) -> bool {
-        matches!(self, ParsedAnnotation::Retrace(..))
-    }
+impl<'a> ParsedAnnotation<'a> {}
 
-    /// The retrace kind and the marker as written, for a retrace annotation.
-    pub fn retrace(&self) -> Option<(RetraceKindParsed, &'a str)> {
-        match self {
-            ParsedAnnotation::Retrace(kind, marker) => Some((*kind, marker.lexeme())),
-            _ => None,
-        }
-    }
+/// A shortening as the word-body scanner read it, before placement: each
+/// parenthesis and linkage join as the slice it was read from, so the
+/// converter can locate it, and the body nonempty by construction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShorteningParsed<'a> {
+    pub(crate) open: &'a str,
+    pub(crate) body: talkbank_model::model::NonEmptyVec<ShorteningBodyItem<'a>>,
+    pub(crate) close: &'a str,
+}
+
+/// One item of a shortening's body: text, or a `_` as written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub enum ShorteningBodyItem<'a> {
+    /// Word text between joins.
+    Text(WrittenWordText),
+    /// A linkage join, the same item as a `_` outside a shortening.
+    Linkage(&'a str),
 }
 
 /// A single item inside a word body. Mirrors model `WordContent`.
@@ -391,13 +382,14 @@ impl<'a> ParsedAnnotation<'a> {
 /// Every marker carries its lexeme, the slice of the word it was read from,
 /// so the converter can place it with `convert::locate`; the word itself is
 /// placed from its `raw_text`, a slice of the same source on both parse paths.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum WordBodyItem<'a> {
     /// Plain text segment (e.g., "hello", "want")
-    Text(talkbank_model::model::WordText),
-    /// Shortened syllable, tag-extracted content (e.g., "be" from "(be)")
-    Shortening(talkbank_model::model::WordShortening),
-    /// Syllable lengthening (:, ::, :::): the run of colons as written.
+    Text(WrittenWordText),
+    /// A shortening (`(be)` in `(be)cause`): its parentheses as written and
+    /// its nonempty body of text and linkage joins (`(a_b)c`).
+    Shortening(ShorteningParsed<'a>),
+    /// Syllable lengthening (:, ::, `:::)`: the run of colons as written.
     Lengthening(LengtheningRun<'a>),
     /// Compound marker (+), as written.
     CompoundMarker(&'a str),
@@ -409,6 +401,8 @@ pub enum WordBodyItem<'a> {
     SyllablePause(&'a str),
     /// Clitic boundary (~), as written.
     CliticBoundary(&'a str),
+    /// Linkage marker (_), as written: joins the parts of one word.
+    LinkageMarker(&'a str),
     /// CA element (single symbol like ↑, ↓, ≠, etc.), as written.
     CaElement(CAElementType, &'a str),
     /// CA delimiter (paired like °softer°, ∆faster∆, etc.), as written.
@@ -443,6 +437,8 @@ pub struct LengtheningRun<'a> {
 
 impl<'a> LengtheningRun<'a> {
     /// `None` unless `run` is one or more colons and nothing else.
+    #[must_use]
+    #[cfg(test)]
     pub fn new(run: &'a str) -> Option<Self> {
         let (run, remainder) = Self::take_prefix(run)?;
         remainder.is_empty().then_some(run)
@@ -462,12 +458,14 @@ impl<'a> LengtheningRun<'a> {
     }
 
     /// The colons as written, for placement.
-    pub fn text(self) -> &'a str {
+    #[must_use]
+    pub const fn text(self) -> &'a str {
         self.text
     }
 
     /// How many colons.
-    pub fn count(self) -> std::num::NonZeroUsize {
+    #[must_use]
+    pub const fn count(self) -> std::num::NonZeroUsize {
         self.count
     }
 }
@@ -483,25 +481,41 @@ impl Serialize for LengtheningRun<'_> {
 mod lengthening_run_tests {
     use super::LengtheningRun;
 
+    /// Guards: Lengthening admission refuses empty or mixed text and retains a positive colon
+    ///   count.
+    /// Kind: boundary
+    /// Not a type: `LengtheningRun` and `ReplacementParsed` retain admitted lexical shape and source
+    ///   ownership through read-only projection. Empty letters whitespace and one or three literal
+    ///   colons exercise the raw text edge.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn only_a_nonempty_run_of_colons_admits() {
+    fn only_a_nonempty_run_of_colons_admits() -> Result<(), Box<dyn std::error::Error>> {
         for rejected in ["", "a:", ": ", "::a", " "] {
             assert!(LengtheningRun::new(rejected).is_none(), "{rejected:?}");
         }
-        let run = LengtheningRun::new(":::").expect("three colons admit");
+        let run = LengtheningRun::new(":::").ok_or("expected three colons to admit")?;
         assert_eq!(run.count().get(), 3);
         assert_eq!(run.text(), ":::");
         assert_eq!(
             LengtheningRun::new(":")
-                .expect("one colon admits")
+                .ok_or("expected one colon to admit")?
                 .count()
                 .get(),
             1
         );
+        Ok(())
     }
 
+    /// Guards: Lengthening prefix admission borrows exactly the leading colon run and remainder.
+    /// Kind: boundary
+    /// Not a type: `LengtheningRun` and `ReplacementParsed` retain admitted lexical shape and source
+    ///   ownership through read-only projection. Accented text emoji spaces and trailing colons
+    ///   exercise UTF-8 consumption and pointer provenance.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn prefix_admission_retains_the_unconsumed_source() {
+    fn prefix_admission_retains_the_unconsumed_source() -> Result<(), Box<dyn std::error::Error>> {
         for source in ["", "a:", "😀::"] {
             assert!(LengtheningRun::take_prefix(source).is_none());
         }
@@ -511,7 +525,8 @@ mod lengthening_run_tests {
             ("::😀a", "::", "😀a"),
             (": a:", ":", " a:"),
         ] {
-            let (run, remainder) = LengtheningRun::take_prefix(source).expect("leading colons");
+            let (run, remainder) =
+                LengtheningRun::take_prefix(source).ok_or("expected leading colons")?;
             assert_eq!(run.text(), expected_run);
             assert_eq!(run.count().get(), expected_run.len());
             assert_eq!(remainder, expected_remainder);
@@ -519,6 +534,7 @@ mod lengthening_run_tests {
             assert_eq!(remainder.as_ptr(), source[expected_run.len()..].as_ptr());
             assert_eq!(LengtheningRun::new(source).is_some(), remainder.is_empty());
         }
+        Ok(())
     }
 }
 
@@ -527,19 +543,32 @@ mod replacement_source_tests {
     use super::*;
     use crate::source_text::SourceText;
 
+    /// Guards: Replacement admission retains exact spacing and refuses foreign or reversed source
+    ///   delimiters.
+    /// Kind: contract
+    /// Not a type: `LengtheningRun` and `ReplacementParsed` retain admitted lexical shape and source
+    ///   ownership through read-only projection. Native reference replacement bytes and
+    ///   equal-content foreign allocations exercise identity admission JSON shape and explicit
+    ///   unlocated recovery.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn replacement_admission_retains_bytes_and_refuses_foreign_or_reversed_delimiters() {
+    fn replacement_admission_retains_bytes_and_refuses_foreign_or_reversed_delimiters()
+    -> Result<(), Box<dyn std::error::Error>> {
         let reference = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../corpus/reference/annotation/errors-and-replacements.cha"
         ));
         // Whitespace variation of the reference's existing multiword replacement.
-        let source = reference.replace("[: a+er b]", "[:  a+er  b ]");
+        // Interior runs vary; the last word meets `]` directly here (padding
+        // before `]` is accepted and trimmed, ruling of 2026-11-18).
+        let source = reference.replace("[: a+er b]", "[:  a+er  b]");
         let line = source
             .split_inclusive('\n')
             .find(|line| line.contains("[:  a+er"))
-            .unwrap();
-        let parsed = crate::parser::parse_main_tier_with_source(line).unwrap();
+            .ok_or("expected a line holding the multiword replacement")?;
+        let parsed = crate::parser::parse_main_tier_with_source(line)
+            .ok_or("expected the main tier line to parse with source")?;
         let replacement = parsed
             .main_tier
             .tier()
@@ -552,9 +581,9 @@ mod replacement_source_tests {
                 };
                 word.replacement()
             })
-            .unwrap();
+            .ok_or("expected a word carrying a replacement")?;
         let annotation = ParsedAnnotation::Replacement(replacement.clone());
-        let expected = "[:  a+er  b ]";
+        let expected = "[:  a+er  b]";
         assert_eq!(annotation.chat_text(), expected);
         assert_eq!(annotation.source_text(parsed.source()), Some(expected));
         assert_eq!(replacement.lexeme(), expected);
@@ -562,9 +591,12 @@ mod replacement_source_tests {
             replacement.span_in(parsed.source()),
             Some(replacement.span())
         );
-        let encoded = serde_json::to_value(replacement).unwrap();
+        let encoded = serde_json::to_value(replacement)?;
         assert_eq!(encoded["lexeme"], expected);
-        assert_eq!(encoded.as_object().unwrap().len(), 3);
+        assert_eq!(
+            encoded.as_object().ok_or("expected a JSON object")?.len(),
+            3
+        );
 
         let foreign = line.to_owned();
         assert_eq!(annotation.source_text(SourceText::new(&foreign)), None);
@@ -572,7 +604,7 @@ mod replacement_source_tests {
         let talkbank_model::UtteranceContent::OrphanAnnotation(raw) =
             crate::convert::content_item_to_model(&orphan, SourceText::new(&foreign))
         else {
-            panic!("orphan must remain explicit recovery content")
+            return Err("orphan must remain explicit recovery content".into());
         };
         assert_eq!(raw.source(), expected);
         assert!(raw.location().span().is_none());
@@ -595,5 +627,6 @@ mod replacement_source_tests {
                 .is_err()
             );
         }
+        Ok(())
     }
 }

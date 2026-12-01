@@ -16,7 +16,9 @@ use talkbank_derive::{SemanticEq, SpanShift};
 ///
 /// `filename` and `media_type` are required by CHAT. `status` is optional and
 /// used by some corpora to mark missing or not-yet-linked assets.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct MediaHeader {
     /// Media basename without extension.
     pub filename: MediaFilename,
@@ -27,24 +29,6 @@ pub struct MediaHeader {
     /// Optional availability status (`missing`, `unlinked`, `notrans`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<MediaStatus>,
-
-    /// Source span of illegal whitespace between the filename and the comma,
-    /// if any. `None` when the comma follows the filename directly.
-    ///
-    /// PROVENANCE ONLY, exactly like `TierSeparator::trailing_space` carries
-    /// the E758 fact: whether a space sat before the comma is a property of
-    /// the source text, not of the header, so it is skipped on the wire, in
-    /// the schema and in semantic comparison. It is retained because E767 has
-    /// to report it, and a rule that lives in VALIDATION fires for every parser
-    /// front end, whereas the same rule emitted from one parser's lowering
-    /// fires only there. That is not hypothetical: E767 was emitted from the
-    /// tree-sitter lowering when it was introduced, and the re2c front end
-    /// silently did not report it, which is the same drift this crate already
-    /// recorded for E758.
-    #[serde(skip)]
-    #[schemars(skip)]
-    #[semantic_eq(skip)]
-    pub whitespace_before_comma: Option<crate::Location>,
 }
 
 impl MediaHeader {
@@ -54,24 +38,26 @@ impl MediaHeader {
     /// only way to reach this constructor is through
     /// [`MediaFilename::parse`], which is where the "can this be written to a
     /// `@Media` line and read back" question is answered.
-    pub fn new(filename: MediaFilename, media_type: MediaType) -> Self {
+    #[must_use]
+    pub const fn new(filename: MediaFilename, media_type: MediaType) -> Self {
         Self {
             filename,
             media_type,
             status: None,
-            whitespace_before_comma: None,
         }
     }
 
-    /// Records illegal whitespace between the filename and the comma.
-    ///
-    /// Mirrors `TierSeparator::with_trailing_space`; see the field docs.
-    pub fn with_whitespace_before_comma(mut self, location: impl Into<crate::Location>) -> Self {
-        self.whitespace_before_comma = Some(location.into());
-        self
+    /// The same header naming `filename`: media type and status unchanged.
+    #[must_use]
+    pub fn with_filename(&self, filename: MediaFilename) -> Self {
+        Self {
+            filename,
+            ..self.clone()
+        }
     }
 
     /// Sets optional media-link status metadata.
+    #[must_use]
     pub fn with_status(mut self, status: MediaStatus) -> Self {
         self.status = Some(status);
         self
@@ -79,27 +65,26 @@ impl MediaHeader {
 
     /// What this header claims about whether a recording EXISTS.
     ///
-    /// The answer is a function of the `(media_type, status)` PAIR, and that
-    /// pair is what consumers kept getting wrong. Its combinations include ones
-    /// with no meaning (`missing` type beside an `unlinked` status), and the
-    /// distinction that matters is not the one the shape suggests: `unlinked`
-    /// and `notrans` sit in the same `Option<MediaStatus>` slot as `missing`
-    /// and mean the OPPOSITE, that the recording is there.
+    /// The answer is a function of the status alone: the type is `audio` or
+    /// `video` (`missing` is a status, never a type, E535), and the status
+    /// that matters is not the one the shape suggests. `unlinked` and
+    /// `notrans` sit in the same `Option<MediaStatus>` slot as `missing` and
+    /// mean the OPPOSITE, that the recording is there.
     ///
     /// It was documented on [`MediaStatus`] in prose and derived nowhere, so
     /// every consumer re-decided it. Two independent ones wrote
     /// `status.is_some()` and thereby told operators that a transcript awaiting
     /// forced alignment had declared its media absent, on the exact command
     /// that exists to align it.
-    pub fn declared_recording(&self) -> DeclaredRecording {
-        // Exhaustive over both halves on purpose: a status added to CHAT has to
-        // be classified here, where the meaning is documented, rather than
-        // falling into a catch-all in whichever crate happens to read it next.
-        match (&self.media_type, &self.status) {
-            (MediaType::Missing, _) | (_, Some(MediaStatus::Missing)) => DeclaredRecording::Absent,
-            (_, Some(MediaStatus::Unlinked | MediaStatus::Notrans))
-            | (_, Some(MediaStatus::Unsupported(_)))
-            | (_, None) => DeclaredRecording::Expected,
+    #[must_use]
+    pub const fn declared_recording(&self) -> DeclaredRecording {
+        // Exhaustive on purpose: a status added to CHAT has to be classified
+        // here, where the meaning is documented, rather than falling into a
+        // catch-all in whichever crate happens to read it next.
+        match &self.status {
+            Some(MediaStatus::Missing) => DeclaredRecording::Absent,
+            Some(MediaStatus::Unlinked | MediaStatus::Notrans | MediaStatus::Unsupported(_))
+            | None => DeclaredRecording::Expected,
         }
     }
 }
@@ -157,25 +142,43 @@ mod declared_recording_tests {
     use super::*;
     use crate::model::header::codes::MediaFilename;
 
-    fn header(media_type: MediaType, status: Option<MediaStatus>) -> MediaHeader {
-        let filename = MediaFilename::parse("sample").expect("a bare stem is a valid filename");
+    fn header(
+        media_type: MediaType,
+        status: Option<MediaStatus>,
+    ) -> Result<MediaHeader, Box<dyn std::error::Error>> {
+        let filename = MediaFilename::parse("sample")
+            .map_err(|error| format!("a bare stem is a valid filename: {error:?}"))?;
         let header = MediaHeader::new(filename, media_type);
-        match status {
+        Ok(match status {
             Some(status) => header.with_status(status),
             None => header,
-        }
+        })
     }
 
+    /// Guards: An audio declaration without status expects an existing recording.
+    /// Kind: policy
+    /// Not a type: `DeclaredRecording` is a closed interpretation of `MediaType` and optional
+    ///   `MediaStatus`. The absence-of-status policy must keep audio eligible for alignment.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn a_plain_declaration_expects_a_recording() {
+    fn a_plain_declaration_expects_a_recording() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(
-            header(MediaType::Audio, None).declared_recording(),
+            header(MediaType::Audio, None)?.declared_recording(),
             DeclaredRecording::Expected
         );
+        Ok(())
     }
 
+    /// Guards: Unlinked and notrans status both preserve expected media availability.
+    /// Kind: policy
+    /// Not a type: `DeclaredRecording` is a closed interpretation of `MediaType` and optional
+    ///   `MediaStatus`. These two status values mean pending alignment or transcription while
+    ///   retaining recording existence.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn unlinked_and_notrans_expect_a_recording() {
+    fn unlinked_and_notrans_expect_a_recording() -> Result<(), Box<dyn std::error::Error>> {
         // The distinction this method exists for. Both sit in the same
         // `Option<MediaStatus>` slot as `missing` and mean the opposite: the
         // recording is there, it just has no bullets (or no transcription) yet.
@@ -184,37 +187,51 @@ mod declared_recording_tests {
         // its media absent, on the very command that exists to align it.
         for status in [MediaStatus::Unlinked, MediaStatus::Notrans] {
             assert_eq!(
-                header(MediaType::Audio, Some(status.clone())).declared_recording(),
+                header(MediaType::Audio, Some(status.clone()))?.declared_recording(),
                 DeclaredRecording::Expected,
                 "{status:?} asserts the recording exists"
             );
         }
+        Ok(())
     }
 
+    /// Guards: An explicit `missing` status declares recording absence.
+    /// Kind: policy
+    /// Not a type: `DeclaredRecording` is a closed interpretation of the optional
+    ///   `MediaStatus`. The one missing encoding, a status after the type, must map to the absent
+    ///   outcome (`missing` is not a type: E535).
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn only_missing_declares_a_recording_absent() {
+    fn only_missing_declares_a_recording_absent() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(
-            header(MediaType::Audio, Some(MediaStatus::Missing)).declared_recording(),
+            header(MediaType::Audio, Some(MediaStatus::Missing))?.declared_recording(),
             DeclaredRecording::Absent
         );
-        assert_eq!(
-            header(MediaType::Missing, None).declared_recording(),
-            DeclaredRecording::Absent
-        );
+        Ok(())
     }
 
+    /// Guards: An unknown nonblank media status preserves expected recording availability.
+    /// Kind: policy
+    /// Not a type: `DeclaredRecording` is a closed interpretation of `MediaType` and optional
+    ///   `MediaStatus`. The wat recovery token must remain a validation issue without suppressing
+    ///   media work.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn an_unrecognised_status_still_expects_a_recording() {
+    fn an_unrecognised_status_still_expects_a_recording() -> Result<(), Box<dyn std::error::Error>>
+    {
         // An unsupported token is a validation problem, and validation reports
         // it. It is not a reason to conclude the recording is gone, which would
         // make a typo suppress alignment.
         assert_eq!(
             header(
                 MediaType::Audio,
-                Some(MediaStatus::try_new("wat").expect("nonblank"))
-            )
+                Some(MediaStatus::try_new("wat").map_err(|error| format!("nonblank: {error:?}"))?)
+            )?
             .declared_recording(),
             DeclaredRecording::Expected
         );
+        Ok(())
     }
 }

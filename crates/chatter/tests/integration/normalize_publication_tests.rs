@@ -21,6 +21,169 @@ fn refused(output: &std::process::Output) {
     assert!(!String::from_utf8_lossy(&output.stderr).contains("✓ Normalized"));
 }
 
+fn media_filename_source() -> String {
+    let root = talkbank_repo::root().expect("runtime chatter checkout");
+    fs::read_to_string(root.as_path().join("spec/rules/E531/media_sample.cha"))
+        .expect("authored media filename example")
+}
+
+// Test concurrency chatter-normalize-publication-tests-isolation: unique temporary trees and child
+// environments; ACLs are removed for cleanup, and only the limited-write child receives a size
+// limit. Foreign-platform contracts are cfg-gated.
+
+// Test state chatter-normalize-publication-tests-state: per-test isolated real source/destination
+// objects establish publication. Platform-qualified contracts additionally use their native
+// metadata/ACL/xattr/stream adapters; macOS failure cases use owned ACL/flags or child resource
+// limits.
+
+/// Guards: writing to stdout, filename validation uses the input name and succeeds or refuses
+///   before anything reaches stdout
+/// Kind: journey
+/// Not a type: Checked Rewrite binds admitted source and output, SourceSnapshot retains input
+///   identity, and staged publication re-observes actual destination/metadata before replacement.
+///   Actual command input identity and stdout gating must match source E531 policy.
+/// State: [chatter-normalize-publication-tests-state]
+/// Concurrency: [chatter-normalize-publication-tests-isolation]
+#[test]
+fn validation_checks_the_source_filename_before_stdout() {
+    enum Filename {
+        Matching,
+        Mismatched,
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let source = media_filename_source();
+    for filename in [Filename::Matching, Filename::Mismatched] {
+        let input = directory.path().join(match filename {
+            Filename::Matching => "media_sample.cha",
+            Filename::Mismatched => "other_sample.cha",
+        });
+        fs::write(&input, &source).unwrap();
+        let result = chatter_cmd().arg("format").arg(&input).output().unwrap();
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        match filename {
+            Filename::Matching => {
+                assert!(result.status.success(), "{result:?}");
+                assert!(!result.stdout.is_empty());
+                assert!(stderr.contains("✓ Validation passed"), "{stderr}");
+                assert!(!stderr.contains("E531"), "{stderr}");
+            }
+            Filename::Mismatched => {
+                assert_eq!(result.status.code(), Some(1), "{result:?}");
+                assert!(result.stdout.is_empty(), "{result:?}");
+                assert!(stderr.contains("E531"), "{stderr}");
+                assert!(!stderr.contains("✓ Validation passed"), "{stderr}");
+            }
+        }
+        assert_eq!(fs::read_to_string(&input).unwrap(), source);
+    }
+}
+
+/// Guards: validation uses the name of the file written, not the input's, when `-o` names
+///   another file
+/// Kind: journey
+/// Not a type: Checked Rewrite binds admitted source and output and SourceSnapshot retains input
+///   identity, but which of two real path identities names the written transcript is a policy on
+///   argv, decided at the command (the same rule as `convert from-json`).
+/// State: [chatter-normalize-publication-tests-state]
+/// Concurrency: [chatter-normalize-publication-tests-isolation]
+#[test]
+fn validation_uses_the_name_of_the_written_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = media_filename_source();
+    // A mismatched input name written to a matching output name validates.
+    let input = directory.path().join("other_sample.cha");
+    let output = directory.path().join("media_sample.cha");
+    fs::write(&input, &source).unwrap();
+    let result = chatter_cmd()
+        .arg("format")
+        .arg(&input)
+        .arg("--output")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!stderr.contains("E531"), "{stderr}");
+    assert_eq!(fs::read_to_string(&output).unwrap(), source);
+    // A matching input name written to a mismatched output name is refused.
+    let input = directory
+        .path()
+        .join("media_sample_copy")
+        .join("media_sample.cha");
+    fs::create_dir(input.parent().unwrap()).unwrap();
+    let refused_output = directory.path().join("normalized.cha");
+    fs::write(&input, &source).unwrap();
+    let result = chatter_cmd()
+        .arg("format")
+        .arg(&input)
+        .arg("--output")
+        .arg(&refused_output)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    refused(&result);
+    assert!(String::from_utf8_lossy(&result.stderr).contains("E531"));
+    assert!(!refused_output.exists());
+    assert_eq!(fs::read_to_string(input).unwrap(), source);
+}
+
+/// Guards: filename refusal preserves existing destination and leaves new destination absent
+/// Kind: journey
+/// Not a type: Checked Rewrite binds admitted source and output, SourceSnapshot retains input
+///   identity, and staged publication re-observes actual destination/metadata before replacement.
+///   Native pre-publication ordering must prevent every destination effect after semantic refusal.
+/// State: [chatter-normalize-publication-tests-state]
+/// Concurrency: [chatter-normalize-publication-tests-isolation]
+#[test]
+fn filename_validation_refusal_preserves_output_destinations() {
+    enum Destination {
+        Existing,
+        New,
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("other_sample.cha");
+    let source = media_filename_source();
+    fs::write(&input, &source).unwrap();
+    for destination in [Destination::Existing, Destination::New] {
+        let output = directory.path().join(match destination {
+            Destination::Existing => "existing.cha",
+            Destination::New => "new.cha",
+        });
+        if let Destination::Existing = destination {
+            fs::write(&output, b"retained output").unwrap();
+        }
+        let result = chatter_cmd()
+            .arg("format")
+            .arg(&input)
+            .arg("--output")
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        refused(&result);
+        assert!(result.stdout.is_empty(), "{result:?}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains("E531"), "{stderr}");
+        assert!(!stderr.contains("✓ Validation passed"), "{stderr}");
+        match destination {
+            Destination::Existing => {
+                assert_eq!(fs::read(&output).unwrap(), b"retained output");
+            }
+            Destination::New => assert!(!output.exists()),
+        }
+        assert_eq!(fs::read_to_string(&input).unwrap(), source);
+    }
+}
+
+/// Guards: new normalized output equals the reference and leaves input unchanged
+/// Kind: journey
+/// Not a type: Checked Rewrite binds admitted source and output, SourceSnapshot retains input
+///   identity, and staged publication re-observes actual destination/metadata before replacement.
+///   Native complete-write publication and exact source bytes remain filesystem effects.
+/// State: [chatter-normalize-publication-tests-state]
+/// Concurrency: [chatter-normalize-publication-tests-isolation]
 #[test]
 fn new_output_publishes_the_reference() {
     let directory = tempfile::tempdir().unwrap();
@@ -34,6 +197,13 @@ fn new_output_publishes_the_reference() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("✓ Normalized"));
 }
 
+/// Guards: directory destination refuses without changing its kind
+/// Kind: contract
+/// Not a type: Checked Rewrite binds admitted source and output, SourceSnapshot retains input
+///   identity, and staged publication re-observes actual destination/metadata before replacement.
+///   Real filesystem object kind cannot be guaranteed by a path value.
+/// State: [chatter-normalize-publication-tests-state]
+/// Concurrency: [chatter-normalize-publication-tests-isolation]
 #[test]
 fn nonregular_output_is_refused() {
     let directory = tempfile::tempdir().unwrap();
@@ -46,6 +216,13 @@ fn nonregular_output_is_refused() {
 }
 
 #[cfg(unix)]
+/// Guards: both existing and dangling output links survive refusal with targets untouched
+/// Kind: contract
+/// Not a type: Checked Rewrite binds admitted source and output, SourceSnapshot retains input
+///   identity, and staged publication re-observes actual destination/metadata before replacement.
+///   Kernel link identity must be observed at publication rather than followed.
+/// State: [chatter-normalize-publication-tests-state]
+/// Concurrency: [chatter-normalize-publication-tests-isolation]
 #[test]
 fn symlink_and_dangling_symlink_outputs_are_refused() {
     use std::os::unix::fs::symlink;
@@ -62,6 +239,13 @@ fn symlink_and_dangling_symlink_outputs_are_refused() {
     assert_eq!(fs::read_to_string(&input).unwrap(), REFERENCE);
 }
 
+/// Guards: hardlinked output refuses preserving both names' bytes
+/// Kind: contract
+/// Not a type: Checked Rewrite binds admitted source and output, SourceSnapshot retains input
+///   identity, and staged publication re-observes actual destination/metadata before replacement.
+///   Native inode alias multiplicity is a filesystem admission fact.
+/// State: [chatter-normalize-publication-tests-state]
+/// Concurrency: [chatter-normalize-publication-tests-isolation]
 #[test]
 fn multiply_linked_output_is_refused() {
     let directory = tempfile::tempdir().unwrap();
@@ -91,6 +275,14 @@ mod macos {
         output
     }
 
+    /// Guards: macOS replacement preserves all qualified metadata while changing inode and bytes
+    /// Kind: contract
+    /// Not a type: Checked Rewrite binds admitted source and output, SourceSnapshot retains input
+    ///   identity, and staged publication re-observes actual destination/metadata before
+    ///   replacement. Kernel inode identity ACL xattr flags birth/access/modify times and ownership
+    ///   require native observation.
+    /// State: [chatter-normalize-publication-tests-state]
+    /// Concurrency: [chatter-normalize-publication-tests-isolation]
     #[test]
     fn replacement_preserves_metadata_and_really_replaces_the_inode() {
         let directory = tempfile::tempdir().unwrap();
@@ -160,6 +352,13 @@ mod macos {
         assert_eq!(fs::read_to_string(&output).unwrap(), REFERENCE);
     }
 
+    /// Guards: macOS in-place formatting preserves exact source bytes
+    /// Kind: journey
+    /// Not a type: Checked Rewrite binds admitted source and output, SourceSnapshot retains input
+    ///   identity, and staged publication re-observes actual destination/metadata before
+    ///   replacement. Native replacement alias handling remains an actual filesystem effect.
+    /// State: [chatter-normalize-publication-tests-state]
+    /// Concurrency: [chatter-normalize-publication-tests-isolation]
     #[test]
     fn inplace_reference_is_preserved() {
         let directory = tempfile::tempdir().unwrap();
@@ -170,6 +369,13 @@ mod macos {
         assert_eq!(fs::read_to_string(&path).unwrap(), REFERENCE);
     }
 
+    /// Guards: macOS unsupported flags refuse while preserving flagged input
+    /// Kind: contract
+    /// Not a type: Checked Rewrite binds admitted source and output, SourceSnapshot retains input
+    ///   identity, and staged publication re-observes actual destination/metadata before
+    ///   replacement. Actual kernel file flags must be observed before replacing metadata.
+    /// State: [chatter-normalize-publication-tests-state]
+    /// Concurrency: [chatter-normalize-publication-tests-isolation]
     #[test]
     fn unsupported_file_flags_refuse_without_changing_bytes() {
         let directory = tempfile::tempdir().unwrap();
@@ -181,6 +387,13 @@ mod macos {
         assert_ne!(fs::metadata(&path).unwrap().st_flags(), 0);
     }
 
+    /// Guards: late macOS ACL rename refusal keeps old destination and original input
+    /// Kind: contract
+    /// Not a type: Checked Rewrite binds admitted source and output, SourceSnapshot retains input
+    ///   identity, and staged publication re-observes actual destination/metadata before
+    ///   replacement. A real rename failure can occur after staging/metadata admission.
+    /// State: [chatter-normalize-publication-tests-state]
+    /// Concurrency: [chatter-normalize-publication-tests-isolation]
     #[test]
     fn late_rename_refusal_preserves_the_old_file() {
         let directory = tempfile::tempdir().unwrap();
@@ -216,6 +429,14 @@ mod macos {
         assert_eq!(fs::read_to_string(&input).unwrap(), REFERENCE);
     }
 
+    /// Guards: macOS write-size signal preserves existing input and absent new output
+    /// Kind: contract
+    /// Not a type: Checked Rewrite binds admitted source and output, SourceSnapshot retains input
+    ///   identity, and staged publication re-observes actual destination/metadata before
+    ///   replacement. Actual child resource-limit failure during write cannot be inferred from an
+    ///   admitted rewrite.
+    /// State: [chatter-normalize-publication-tests-state]
+    /// Concurrency: [chatter-normalize-publication-tests-isolation]
     #[test]
     fn actual_limited_write_preserves_existing_and_absent_destinations() {
         use std::os::unix::process::ExitStatusExt;
@@ -277,6 +498,13 @@ mod macos {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+/// Guards: unsupported platform metadata replacement refuses retaining input bytes
+/// Kind: contract
+/// Not a type: Checked Rewrite binds admitted source and output, SourceSnapshot retains input
+///   identity, and staged publication re-observes actual destination/metadata before replacement.
+///   Native platform capability absence must prevent unsafe replacement.
+/// State: [chatter-normalize-publication-tests-state]
+/// Concurrency: [chatter-normalize-publication-tests-isolation]
 #[test]
 fn unqualified_existing_metadata_is_refused() {
     let directory = tempfile::tempdir().unwrap();
@@ -287,6 +515,14 @@ fn unqualified_existing_metadata_is_refused() {
 }
 
 #[cfg(target_os = "linux")]
+/// Guards: Linux replacement preserves POSIX times permissions ownership xattr and ACL while
+///   changing inode
+/// Kind: contract
+/// Not a type: Checked Rewrite binds admitted source and output, SourceSnapshot retains input
+///   identity, and staged publication re-observes actual destination/metadata before replacement.
+///   Actual Linux metadata adapters require platform-native filesystem evidence.
+/// State: [chatter-normalize-publication-tests-state]
+/// Concurrency: [chatter-normalize-publication-tests-isolation]
 #[test]
 fn linux_replacement_preserves_posix_metadata_attributes_and_acl() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -340,6 +576,13 @@ fn linux_replacement_preserves_posix_metadata_attributes_and_acl() {
 }
 
 #[cfg(windows)]
+/// Guards: Windows replacement preserves stream metadata and old open-handle bytes
+/// Kind: contract
+/// Not a type: Checked Rewrite binds admitted source and output, SourceSnapshot retains input
+///   identity, and staged publication re-observes actual destination/metadata before replacement.
+///   Actual named streams file attributes timestamps and handle semantics are platform effects.
+/// State: [chatter-normalize-publication-tests-state]
+/// Concurrency: [chatter-normalize-publication-tests-isolation]
 #[test]
 fn windows_replacement_preserves_named_streams_and_timestamps() {
     use std::io::Read;

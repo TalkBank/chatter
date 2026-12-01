@@ -1,23 +1,30 @@
 //! Top-level orchestration.
 
+use smallvec::SmallVec;
 use talkbank_model::alignment::helpers::{ContentItemMut, walk_content_mut};
-use talkbank_model::{ChatFile, EventType, Freecode, Line, OtherSpokenEvent, Word, WriteChat};
+use talkbank_model::validation::ValidChatFile;
+use talkbank_model::{
+    ChatFile, DependentTier, ErrorFreeChatFile, ErrorFreeDocument, ErrorSink, EventType, Freecode,
+    Line, MainTier, OtherSpokenEvent, Word, WriteChat,
+};
 
 use super::dependent_tier::{keep_dependent_tier, sanitize_dependent_tier};
-use super::error::RedactError;
+use super::error::{RedactError, SourceSanitizationError};
 use super::header::sanitize_header;
 use super::placeholder::PlaceholderState;
 use super::policy::SanitizationPolicy;
-use super::wor::WorPlan;
+use super::wor::WorRedaction;
 use super::word::sanitize_word;
 
-/// The result of sanitizing a parsed `ChatFile`.
+/// The result of sanitizing a valid transcript: itself a valid transcript,
+/// validated under the source's rules and name after redaction, so it is
+/// written by the canonical writer like any other.
 ///
-/// Spans become stale after sanitization; `WriteChat` doesn't depend on
+/// Spans become stale after sanitization; the writer doesn't depend on
 /// them, but downstream JSON consumers should treat sanitized output as
 /// a fresh document with no offsets back into the original.
 pub struct SanitizedDocument {
-    inner: ChatFile,
+    inner: ValidChatFile,
 }
 
 impl SanitizedDocument {
@@ -32,20 +39,37 @@ impl SanitizedDocument {
     }
 }
 
-/// Sanitizes a parsed `ChatFile` according to `policy`.
+/// Sanitizes a valid transcript according to `policy`, then validates the
+/// redacted result under the input's rules and name. Redaction diagnostics
+/// and the result's validation diagnostics are reported to `errors`.
 pub fn sanitize(
-    mut input: ChatFile,
-    _policy: &SanitizationPolicy,
-) -> Result<SanitizedDocument, RedactError> {
+    input: ErrorFreeChatFile<ValidChatFile>,
+    policy: &SanitizationPolicy,
+    errors: &impl ErrorSink,
+) -> Result<SanitizedDocument, SourceSanitizationError> {
+    let rules = input.rules();
+    let name = input.name().to_owned_name();
+    let redacted = redact(input.into_editable().into_document(), policy)?;
+    let inner = redacted
+        .validate_construction(rules, errors, name.borrow())
+        .map_err(|failure| SourceSanitizationError::InvalidResult(Box::new(failure)))?;
+    Ok(SanitizedDocument { inner })
+}
+
+/// The redaction edit itself, over the released model.
+fn redact(mut input: ChatFile, _policy: &SanitizationPolicy) -> Result<ChatFile, RedactError> {
     let mut state = PlaceholderState::new();
     let event_replacement = EventType::new("redacted")?;
 
-    for line in input.lines.as_mut_slice().iter_mut() {
+    for line in input.lines_mut().as_mut_slice().iter_mut() {
         match line {
-            Line::Header { header, .. } => {
-                sanitize_header(header)?;
+            // The bytes are not read, so nothing in them can be sanitized.
+            Line::Unreadable(_) | Line::Record(_) => return Err(RedactError::UnreadableLine),
+            Line::Header(header) => {
+                sanitize_header(header.header_mut())?;
             }
             Line::Utterance(utt) => {
+                let utt = utt.edit_tiers();
                 if utt
                     .main
                     .content
@@ -61,36 +85,76 @@ pub fn sanitize(
 
                 utt.dependent_tiers
                     .retain(|entry| keep_dependent_tier(&entry.tier));
-                // Whether each `%wor` tier is the main tier's words is
-                // decided while both still carry their text.
-                let wor_plan =
-                    WorPlan::decide(&utt.main, utt.dependent_tiers.iter().map(|e| &e.tier));
-
-                let main_content = utt.main.content.content.as_mut_slice();
-                let mut rejection = None;
-                walk_content_mut(main_content, None, &mut |item| {
-                    if let Err(error) = sanitize_content_item(item, &mut state, &event_replacement)
-                    {
-                        rejection = Some(error);
-                    }
-                });
-                if let Some(error) = rejection {
-                    return Err(error);
-                }
-
-                for entry in utt.dependent_tiers.iter_mut() {
-                    sanitize_dependent_tier(&mut entry.tier, &mut state)?;
-                }
-                wor_plan.apply(
-                    &utt.main,
+                TierRedaction::plan(
+                    &mut utt.main,
                     utt.dependent_tiers.iter_mut().map(|e| &mut e.tier),
-                    &mut state,
-                );
+                )
+                .apply(&mut state, &event_replacement)?;
             }
         }
     }
 
-    Ok(SanitizedDocument { inner: input })
+    Ok(input)
+}
+
+/// An utterance's exact edit targets, selected while the source words are intact.
+///
+/// The placeholder stream follows the main tier, ordinary dependents in file
+/// order, then timing dependents in file order. Each timing verdict retains
+/// its own target across those phases.
+struct TierRedaction<'tier> {
+    main: &'tier mut MainTier,
+    ordinary: SmallVec<[&'tier mut DependentTier; 4]>,
+    timing: SmallVec<[WorRedaction<'tier>; 1]>,
+}
+
+impl<'tier> TierRedaction<'tier> {
+    fn plan(
+        main: &'tier mut MainTier,
+        dependents: impl Iterator<Item = &'tier mut DependentTier>,
+    ) -> Self {
+        let mut ordinary = SmallVec::new();
+        let mut timing = SmallVec::new();
+        for tier in dependents {
+            if let DependentTier::Wor(target) = tier {
+                timing.push(WorRedaction::decide(main, target));
+            } else {
+                ordinary.push(tier);
+            }
+        }
+        Self {
+            main,
+            ordinary,
+            timing,
+        }
+    }
+
+    fn apply(
+        self,
+        state: &mut PlaceholderState,
+        event_replacement: &EventType,
+    ) -> Result<(), RedactError> {
+        let mut rejection = None;
+        walk_content_mut(
+            self.main.content.content.as_mut_slice(),
+            None,
+            &mut |item| {
+                if let Err(error) = sanitize_content_item(item, state, event_replacement) {
+                    rejection = Some(error);
+                }
+            },
+        );
+        if let Some(error) = rejection {
+            return Err(error);
+        }
+        for target in self.ordinary {
+            sanitize_dependent_tier(target, state)?;
+        }
+        for target in self.timing {
+            target.apply(self.main, state);
+        }
+        Ok(())
+    }
 }
 
 /// Single-pass redaction of every leaf item visited by `walk_content_mut`.
@@ -101,6 +165,7 @@ fn sanitize_content_item(
 ) -> Result<(), RedactError> {
     match item {
         ContentItemMut::OrphanAnnotation(_) => return Err(RedactError::OrphanAnnotation),
+        ContentItemMut::Unreadable(_) => return Err(RedactError::UnreadableContent),
         ContentItemMut::Word(word) => sanitize_word(word, state),
         ContentItemMut::ReplacedWord(replaced) => {
             sanitize_word(&mut replaced.word, state);
@@ -146,10 +211,7 @@ impl InlineRedaction<'_> {
             Self::Freecode(code) => *code = Freecode::new(code.location, TOKEN),
             Self::OtherSpokenEvent(event) => {
                 let word = event.word_mut();
-                *word = Word::new(
-                    word.location,
-                    talkbank_model::non_empty_literal!("redacted").into(),
-                );
+                *word = Word::new(word.location, talkbank_model::word_text!("redacted").into());
             }
         }
     }

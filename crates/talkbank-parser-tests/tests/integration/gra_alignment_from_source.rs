@@ -30,150 +30,161 @@
 //! one `PUNCT` relation with no `ROOT` is E722, so the terminator-only row
 //! says so; the alignment it asserts is unchanged.
 
-use talkbank_model::alignment::{GraAlignment, align_mor_to_gra};
-use talkbank_model::model::Utterance;
+use talkbank_model::alignment::GraIndex;
+use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::from_source::SingleSpeaker;
 use talkbank_parser_tests::test_error::TestError;
 
-/// Parse a main tier with its `%mor` and `%gra`, checked to report exactly
-/// `codes`, and align the two dependent tiers.
-fn aligned(
-    main: &str,
-    mor: &str,
-    gra: &str,
-    codes: &[&str],
-) -> Result<(Utterance, GraAlignment), TestError> {
-    let lines = format!("*CHI:\t{main}\n%mor:\t{mor}\n%gra:\t{gra}");
-    let utterance = SingleSpeaker::english(&lines).utterance(codes)?;
-    let mor = utterance
-        .mor_tier()
-        .ok_or_else(|| TestError::Failure("the fixture built no %mor tier".into()))?;
-    let gra = utterance
-        .gra_tier()
-        .ok_or_else(|| TestError::Failure("the fixture built no %gra tier".into()))?;
-    let alignment = align_mor_to_gra(mor, gra);
-    Ok((utterance, alignment))
+struct GraCase {
+    main: &'static str,
+    mor: &'static str,
+    gra: &'static str,
+    codes: &'static [&'static str],
+    rows: &'static [(Option<usize>, Option<usize>)],
+    fragments: &'static [&'static str],
 }
 
-/// Equal chunk and relation counts align without error, the terminator's
-/// `PUNCT` relation included.
+/// Guards: Native MOR/GRA pairing preserves clitic hosts, punctuation, complete/gap rows and the
+///   actual diagnostic columns and missing/extra glyphs across all six retained source shapes.
+/// Kind: contract
+/// Not a type: GraPairing borrows actual source tiers and their completed result, while private
+///   metadata and immutable tier access prevent stale or foreign attachments. Actual source bytes
+///   still determine lexical expansion, count disagreements and explanatory diagnostic text.
+/// State: One native parser handles the six independent original fixtures. Each declared verdict
+///   retains its immutable ModelReview through row, host and diagnostic observations. The reviews
+///   reuse actual computations, and the duplicated go/extra-relations source is admitted once.
+/// Concurrency: Parser, reviews, pairing borrows and expected values belong to this one local
+///   contract. No filesystem, external service, process or clock is involved.
 #[test]
-fn perfect_match_aligns_every_chunk() -> Result<(), TestError> {
-    let (utterance, alignment) = aligned(
-        "I go home .",
-        "pron|I verb|go noun|home .",
-        "1|2|NSUBJ 2|0|ROOT 3|2|OBL 4|2|PUNCT",
-        &[],
-    )?;
-    assert_eq!(alignment.pairs.len(), 4);
-    assert!(alignment.is_error_free());
-    assert_eq!(utterance.mor_tier().expect("mor").count_chunks(), 4);
-    Ok(())
-}
-
-/// A post-clitic is its own chunk, and `%gra` supplies a relation for it.
-#[test]
-fn a_post_clitic_is_a_chunk_of_its_own() -> Result<(), TestError> {
-    let (utterance, alignment) = aligned(
-        "it's .",
-        "pron|it~aux|be .",
-        "1|2|EXPL 2|0|ROOT 3|2|PUNCT",
-        &[],
-    )?;
-    // main + 1 post-clitic + terminator
-    assert_eq!(utterance.mor_tier().expect("mor").count_chunks(), 3);
-    assert_eq!(alignment.pairs.len(), 3);
-    assert!(alignment.is_error_free());
-    Ok(())
-}
-
-/// Extra `%mor` chunks get placeholder `%gra` entries and one E720.
-#[test]
-fn a_longer_mor_tier_gets_placeholders() -> Result<(), TestError> {
-    let (_, alignment) = aligned("a b c .", "verb|a verb|b verb|c .", "1|0|ROOT", &["E720"])?;
-    // 1 valid + 3 placeholders
-    assert_eq!(alignment.pairs.len(), 4);
-    assert!(!alignment.is_error_free());
-    assert_eq!(alignment.errors.len(), 1);
-    assert_eq!(alignment.errors[0].code.as_str(), "E720");
-    assert!(alignment.pairs[0].is_complete());
-    assert!(alignment.pairs[1].is_placeholder());
-    assert!(alignment.pairs[2].is_placeholder());
-    assert!(alignment.pairs[3].is_placeholder());
-    Ok(())
-}
-
-/// Extra `%gra` relations get placeholder `%mor` entries and one E720.
-#[test]
-fn a_longer_gra_tier_gets_placeholders() -> Result<(), TestError> {
-    let (_, alignment) = aligned("go .", "verb|go .", "1|0|ROOT 2|1|PUNCT 3|1|OBJ", &["E720"])?;
-    // 2 valid + 1 placeholder
-    assert_eq!(alignment.pairs.len(), 3);
-    assert!(!alignment.is_error_free());
-    assert_eq!(alignment.errors.len(), 1);
-    assert_eq!(alignment.errors[0].code.as_str(), "E720");
-    assert!(alignment.pairs[0].is_complete());
-    assert!(alignment.pairs[1].is_complete());
-    assert!(alignment.pairs[2].is_placeholder());
-    Ok(())
-}
-
-/// A terminator-only `%mor` tier is one chunk, aligned to the one `PUNCT`
-/// relation; that `%gra` has no `ROOT` (E722) is a fact about the fixture,
-/// not about the alignment.
-#[test]
-fn a_terminator_only_mor_tier_is_one_pair() -> Result<(), TestError> {
-    let (_, alignment) = aligned("&=laughs .", ".", "1|0|PUNCT", &["E722"])?;
-    assert_eq!(alignment.pairs.len(), 1);
-    assert!(alignment.is_error_free());
-    Ok(())
-}
-
-/// The `%mor`-longer diagnostic renders both tiers in columns and marks the
-/// missing `%gra` entries.
-#[test]
-fn the_mor_longer_diagnostic_shows_both_columns() -> Result<(), TestError> {
-    let (_, alignment) = aligned(
-        "I'll give you .",
-        "pron|I~aux|will verb|give pron|you .",
-        "1|3|NSUBJ 2|3|AUX 3|0|ROOT",
-        &["E720"],
-    )?;
-    assert!(!alignment.is_error_free());
-    let msg = &alignment.errors[0].message;
-    assert!(
-        msg.contains("%mor chunks"),
-        "should have %mor header: {msg}"
-    );
-    assert!(
-        msg.contains("%gra relations"),
-        "should have %gra header: {msg}"
-    );
-    assert!(msg.contains("pron|I"), "should show pron|I chunk: {msg}");
-    assert!(
-        msg.contains("aux|will"),
-        "should show aux|will clitic: {msg}"
-    );
-    assert!(msg.contains("1|3|NSUBJ"), "should show gra relation: {msg}");
-    assert!(
-        msg.contains("\u{2296}"),
-        "should mark missing gra entries: {msg}"
-    );
-    Ok(())
-}
-
-/// The `%gra`-longer diagnostic shows the chunk and marks the extra
-/// relations.
-#[test]
-fn the_gra_longer_diagnostic_marks_the_extras() -> Result<(), TestError> {
-    let (_, alignment) = aligned("go .", "verb|go .", "1|0|ROOT 2|1|PUNCT 3|1|OBJ", &["E720"])?;
-    assert!(!alignment.is_error_free());
-    let msg = &alignment.errors[0].message;
-    assert!(msg.contains("verb|go"), "should show mor chunk: {msg}");
-    assert!(msg.contains("3|1|OBJ"), "should show extra gra: {msg}");
-    assert!(
-        msg.contains("\u{2295}"),
-        "should mark extra gra entries: {msg}"
-    );
+fn native_gra_pairing_retains_rows_hosts_and_diagnostic_columns() -> Result<(), TestError> {
+    let parser = TreeSitterParser::new().map_err(|error| TestError::Failure(error.to_string()))?;
+    for case in [
+        GraCase {
+            main: "I go home .",
+            mor: "pron|I verb|go noun|home .",
+            gra: "1|2|NSUBJ 2|0|ROOT 3|2|OBL 4|2|PUNCT",
+            codes: &[],
+            rows: &[
+                (Some(0), Some(0)),
+                (Some(1), Some(1)),
+                (Some(2), Some(2)),
+                (Some(3), Some(3)),
+            ],
+            fragments: &[],
+        },
+        GraCase {
+            main: "it's .",
+            mor: "pron|it~aux|be .",
+            gra: "1|2|EXPL 2|0|ROOT 3|2|PUNCT",
+            codes: &[],
+            rows: &[(Some(0), Some(0)), (Some(1), Some(1)), (Some(2), Some(2))],
+            fragments: &[],
+        },
+        GraCase {
+            main: "a b c .",
+            mor: "verb|a verb|b verb|c .",
+            gra: "1|0|ROOT",
+            codes: &["E720"],
+            rows: &[
+                (Some(0), Some(0)),
+                (Some(1), None),
+                (Some(2), None),
+                (Some(3), None),
+            ],
+            fragments: &[],
+        },
+        GraCase {
+            main: "go .",
+            mor: "verb|go .",
+            gra: "1|0|ROOT 2|1|PUNCT 3|1|OBJ",
+            codes: &["E720"],
+            rows: &[(Some(0), Some(0)), (Some(1), Some(1)), (None, Some(2))],
+            fragments: &["verb|go", "3|1|OBJ", "⊕"],
+        },
+        GraCase {
+            main: "&=laughs .",
+            mor: ".",
+            gra: "1|0|PUNCT",
+            codes: &["E722"],
+            rows: &[(Some(0), Some(0))],
+            fragments: &[],
+        },
+        GraCase {
+            main: "I'll give you .",
+            mor: "pron|I~aux|will verb|give pron|you .",
+            gra: "1|3|NSUBJ 2|3|AUX 3|0|ROOT",
+            codes: &["E720"],
+            rows: &[
+                (Some(0), Some(0)),
+                (Some(1), Some(1)),
+                (Some(2), Some(2)),
+                (Some(3), None),
+                (Some(4), None),
+            ],
+            fragments: &[
+                "%mor chunks",
+                "%gra relations",
+                "pron|I",
+                "aux|will",
+                "1|3|NSUBJ",
+                "⊖",
+            ],
+        },
+    ] {
+        let lines = format!(
+            "*CHI:\t{}\n%mor:\t{}\n%gra:\t{}",
+            case.main, case.mor, case.gra
+        );
+        let review = SingleSpeaker::english(&lines).reviewed(&parser, case.codes)?;
+        let utterance = review
+            .document()
+            .utterances()
+            .next()
+            .ok_or_else(|| TestError::Failure("fixture utterance".into()))?;
+        let pairing = utterance
+            .gra_pairing()
+            .map_err(|error| TestError::Failure(error.to_string()))?;
+        let alignment = pairing.alignment();
+        let rows: Vec<_> = alignment
+            .pairs()
+            .map(|row| {
+                (
+                    row.mor_chunk_index.map(|i| i.as_usize()),
+                    row.gra_index.map(|i| i.as_usize()),
+                )
+            })
+            .collect();
+        assert_eq!(rows, case.rows, "{}", case.main);
+        let mismatch = case.codes.contains(&"E720");
+        assert_eq!(alignment.is_error_free(), !mismatch);
+        assert_eq!(alignment.errors().len(), usize::from(mismatch));
+        if let Some(error) = alignment.errors().first() {
+            assert_eq!(error.code.as_str(), "E720");
+            for fragment in case.fragments {
+                assert!(
+                    error.message.contains(fragment),
+                    "{fragment} in {}",
+                    error.message
+                );
+            }
+        }
+        if case.main == "it's ." {
+            let first = pairing.source_of(GraIndex::new(0)).expect("main chunk");
+            let clitic = pairing
+                .source_of(GraIndex::new(1))
+                .expect("post-clitic chunk");
+            let punctuation = pairing
+                .source_of(GraIndex::new(2))
+                .expect("punctuation chunk");
+            assert_eq!(
+                first.host(),
+                Some(talkbank_model::alignment::MorItemIndex::new(0))
+            );
+            assert_eq!(clitic.host(), first.host());
+            assert_eq!(clitic.chunk().lemma(), Some("be"));
+            assert_eq!(clitic.index().as_usize(), 1);
+            assert_eq!(punctuation.host(), None);
+        }
+    }
     Ok(())
 }

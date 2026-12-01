@@ -1,19 +1,19 @@
-//! Phon project extension tiers: `%xmodsyl`, `%xphosyl`, `%xphoaln`, `%xphoint`.
+//! Phon dependent tiers: `%modsyl`, `%phosyl`, `%phoaln`, `%phoint`.
 //!
 //! These tiers originate from the [Phon](https://www.phon.ca/) phonological
 //! analysis tool and provide syllable-annotated phonological transcription,
 //! segmental alignment between target (model) and actual (phone) IPA forms, and
-//! per-phone time intervals. Phon writes them with a leading `x` (extension
-//! tiers); the grammar also accepts the historical non-`x` names.
+//! per-phone time intervals. Only the four canonical names select these model
+//! types. The custom `%x` namespace carries uninterpreted annotations.
 //!
 //! # Tier Types
 //!
 //! | CHAT Tier   | Phon Internal Name | Aligns With                                |
 //! |-------------|--------------------|--------------------------------------------|
-//! | `%xmodsyl`  | `TargetSyllables`  | `%mod` (content-based)                      |
-//! | `%xphosyl`  | `ActualSyllables`  | `%pho` (content-based)                      |
-//! | `%xphoaln`  | `PhoneAlignment`   | `%mod` & `%pho` (positional, word-by-word)  |
-//! | `%xphoint`  | `PhoneIntervals`   | `%pho` (per-phone time bullets)             |
+//! | `%modsyl`  | `TargetSyllables`  | `%mod` (content-based)                      |
+//! | `%phosyl`  | `ActualSyllables`  | `%pho` (content-based)                      |
+//! | `%phoaln`  | `PhoneAlignment`   | `%mod` & `%pho` (source-owned slots)         |
+//! | `%phoint`  | `PhoneIntervals`   | `%pho` (per-phone time bullets)             |
 //!
 //! # Format Examples
 //!
@@ -34,11 +34,12 @@
 //!
 //! # Alignment Semantics
 //!
-//! - **%modsyl → %mod**: Stripping position codes (`:N`, `:O`, `:C`, etc.) and
-//!   stress markers (`ˈ`, `ˌ`) from %modsyl should yield the same phonemes as %mod.
+//! - **%modsyl → %mod**: Removing position codes (`:N`, `:O`, `:C`, etc.)
+//!   reconstructs the source comparison text, with bare marks preserved.
 //! - **%phosyl → %pho**: Same content-based alignment as %modsyl → %mod.
-//! - **%phoaln → %mod & %pho**: Word N in %phoaln aligns with word N in both
-//!   %mod and %pho. `∅` represents insertions/deletions.
+//! - **%phoaln → %mod & %pho**: Alignment words follow source-owned D5 slots,
+//!   which pair the two tiers' words by position; a pause stands at the same
+//!   position on both (rule 2.8). `∅` is explicit null.
 //!
 //! Reference: Phon CHAT Extension Tier Alignment specification.
 
@@ -46,26 +47,222 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talkbank_derive::{SemanticEq, SpanShift};
 
-use crate::model::{Bullet, RecoveryText};
+use crate::model::required_field::Required;
+use crate::model::{Bullet, NonEmptyVec};
 
+mod companion;
+mod identity;
+mod notation;
+mod parse;
+mod refused;
+mod source;
+mod source_tier;
+mod syllable;
+mod text;
 mod write;
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod constituent_code_tests {
+    use super::{ConstituentCode, PositionCode};
+
+    /// The constructor refuses the colon, and classifies every other
+    /// character it can be offered as known or unknown.
+    /// Guards: Colon is refused while known N and unknown Unicode or tab codes retain their
+    ///   distinct meanings.
+    /// Kind: boundary
+    /// Not a type: `ConstituentCode` privately classifies admitted lexical scalars as known or
+    ///   unknown. External characters need lexical classification before a code proof exists.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn a_code_is_any_character_but_a_colon() -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(ConstituentCode::new(':'), None);
+        assert_eq!(
+            ConstituentCode::new('N').and_then(ConstituentCode::known),
+            Some(PositionCode::Nucleus)
+        );
+        // Grammatical but unknown, including a no-break space, which is
+        // lexical in a Phon token and not a separator.
+        for unknown in ['X', 'n', '\u{00a0}', '\t'] {
+            let code = ConstituentCode::new(unknown).ok_or("grammatical")?;
+            assert_eq!(code.known(), None);
+            assert_eq!(code.as_char(), unknown);
+        }
+        Ok(())
+    }
+}
+
+pub use companion::{PhonCompanion, PhonCompanionTier};
+pub(crate) use identity::{BoundRelation, PhonSources, SylRelation};
+pub use identity::{
+    ModSource, ModsylRelation, PhoSource, PhoalnRelation, PhointRelation, PhonCompanionRole,
+    PhonItemIndex, PhonRelation, PhonRule, PhonRuleCitation, PhonSource, PhosylRelation,
+    SyllabifiedRelation,
+};
+pub(crate) use notation::PhonPauseRef;
+pub use notation::{AlignmentSegment, AlignmentSegmentError, PhonBareMark};
+pub use parse::{
+    PhoalnParseError, PhointParseError, PhonBody, PhonTokenError, PhonTokenPosition,
+    PhonWhitespaceError, SylContentError, parse_phoaln_content, parse_phoint_content,
+    parse_syl_content,
+};
+pub use refused::{
+    PhoalnGrammar, PhointGrammar, PhonBodyGrammar, PhonLabelMismatch, PhonLineSyntax, PhonRefusal,
+    RefusedPhonTier, SylGrammar,
+};
+pub(crate) use source::{
+    IndexedSourceWords, JudgedTier, PhonSourceWord, PhonSourceWords, SourceAdmission,
+    SourceReading, SourceVerdict, VerdictOnly, WithWords, is_one_phone_or_pause,
+};
+pub use source_tier::{PhonologyTierRef, SourceTier};
+pub(crate) use syllable::{SylWordError, SylWordRef};
+pub use text::{PhointText, PhointTextError, SylWordText};
+
+// ---------------------------------------------------------------------------
+// The body of a parsed companion tier
+// ---------------------------------------------------------------------------
+
+/// What a parsed Phon companion tier declares: its words or groups, at least
+/// one, or nothing at all.
+///
+/// A tier line with no body (`%modsyl:` and a tab, then the line end) is a
+/// declared tier that says nothing. That is one state, [`Self::Empty`], and
+/// not a list that happens to have length zero: the lowering that reads the
+/// line decides it once, and a reader matches on it instead of asking a list
+/// whether it is empty. A declared body keeps the nonemptiness its section
+/// grammar proved ([`NonEmptyVec`]), so `first()` on it is total.
+///
+/// On the wire the body is a plain JSON array, as it always was: an empty
+/// array is the empty declared tier.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "Vec<T>", bound(deserialize = "T: Deserialize<'de>"))]
+pub enum PhonTierBody<T> {
+    /// The tier declares these words or groups, in order.
+    Declared(NonEmptyVec<T>),
+    /// The tier line has no body.
+    Empty,
+}
+
+impl<T> PhonTierBody<T> {
+    /// The declared words or groups with the proof that there is at least
+    /// one, or `None` for a tier that declares nothing.
+    #[must_use]
+    pub const fn declared(&self) -> Option<&NonEmptyVec<T>> {
+        match self {
+            Self::Declared(items) => Some(items),
+            Self::Empty => None,
+        }
+    }
+
+    /// The declared words or groups as a slice, for readers that only walk
+    /// them. A tier that declares nothing has none to walk.
+    #[must_use]
+    pub fn items(&self) -> &[T] {
+        match self {
+            Self::Declared(items) => items.as_slice(),
+            Self::Empty => &[],
+        }
+    }
+
+    /// How many words or groups the tier declares.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.items().len()
+    }
+
+    /// Whether the tier declares nothing.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        match self {
+            Self::Declared(_) => false,
+            Self::Empty => true,
+        }
+    }
+}
+
+impl<T> From<NonEmptyVec<T>> for PhonTierBody<T> {
+    fn from(items: NonEmptyVec<T>) -> Self {
+        Self::Declared(items)
+    }
+}
+
+impl<T> From<Vec<T>> for PhonTierBody<T> {
+    /// The one place a plain list becomes a body: an empty list is the tier
+    /// that declares nothing.
+    fn from(items: Vec<T>) -> Self {
+        match NonEmptyVec::try_from(items) {
+            Ok(items) => Self::Declared(items),
+            Err(_) => Self::Empty,
+        }
+    }
+}
+
+/// Written as the plain array of its items, borrowed: serializing clones no
+/// item.
+impl<T: Serialize> Serialize for PhonTierBody<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.items().serialize(serializer)
+    }
+}
+
+impl<T: JsonSchema> JsonSchema for PhonTierBody<T> {
+    // The wire form is the plain array, written where it is used.
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        Vec::<T>::schema_name()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        Vec::<T>::schema_id()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        Vec::<T>::json_schema(generator)
+    }
+}
+
+impl<T: crate::model::SemanticEq> crate::model::SemanticEq for PhonTierBody<T> {
+    fn semantic_eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Declared(left), Self::Declared(right)) => left.semantic_eq(right),
+            (Self::Empty, Self::Empty) => true,
+            (Self::Declared(_), Self::Empty) | (Self::Empty, Self::Declared(_)) => false,
+        }
+    }
+}
+
+impl<T: crate::SpanShift> crate::SpanShift for PhonTierBody<T> {
+    fn try_map_spans<E>(
+        self,
+        map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>,
+    ) -> Result<Self, E> {
+        Ok(match self {
+            Self::Declared(items) => Self::Declared(items.try_map_spans(map)?),
+            Self::Empty => Self::Empty,
+        })
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Syllabified phonology tier (%modsyl, %phosyl)
 // ---------------------------------------------------------------------------
 
-/// Which flavour of syllabified phonology tier this is.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
-)]
-pub enum SylTierType {
-    /// `%modsyl`, syllabified target/model pronunciation.
-    Modsyl,
-    /// `%phosyl`, syllabified actual/phone production.
-    Phosyl,
-}
-
-/// A syllabified phonology tier (`%modsyl` or `%phosyl`).
+/// A syllabified phonology tier: `%modsyl` (`SylTier<ModsylRelation>`) or
+/// `%phosyl` (`SylTier<PhosylRelation>`).
+///
+/// The tier carries its relation in its type, `R`. The two tiers share a
+/// grammar and a body shape, and before they were told apart by type a
+/// hand table paired each `DependentTier` variant with a tier kind, so a
+/// `%modsyl` value could be written, keyed or reported as `%phosyl` and
+/// still compile. Now the kind, the written prefix and the source tier are
+/// read from `R`, and a `%phosyl` body cannot be stored in the `%modsyl`
+/// variant.
 ///
 /// Content is organized as space-separated **words**, each containing
 /// IPA phonemes annotated with syllable position codes
@@ -79,63 +276,128 @@ pub enum SylTierType {
 ///
 /// Each word aligns 1-to-1 with a word in the corresponding phonological
 /// tier (`%mod` for modsyl, `%pho` for phosyl). Stripping position codes
-/// and stress markers yields the raw phonemes which must match the
-/// corresponding tier's content.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
-pub struct SylTier {
-    /// Which tier this is (Modsyl or Phosyl).
-    pub tier_type: SylTierType,
-
+/// yields the source word's comparison text, preserving every bare mark.
+///
+/// # Wire
+///
+/// The JSON is the same for both relations, `{"words": ...}`; the
+/// `DependentTier` variant tag says which tier it is. The schema names the
+/// definition for the relation (`ModsylTier`, `PhosylTier`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, SemanticEq, SpanShift)]
+#[serde(deny_unknown_fields, bound = "")]
+pub struct SylTier<R: SyllabifiedRelation> {
     /// Syllabified words (space-separated in CHAT serialization).
     ///
-    /// Each word is a raw string containing `phoneme:Position` sequences.
-    /// Full segment-level parsing of these strings is deferred, the word
-    /// boundary structure is sufficient for alignment validation.
-    pub words: Vec<RecoveryText>,
+    /// Each word is the retained text of one `phoneme:Position` sequence:
+    /// one nonempty token, so the word boundaries are settled. The unit
+    /// grammar inside a word is Phon rule 1.1 and is judged from this text
+    /// by validation, so a word here is not yet known to be grammatical.
+    ///
+    /// [`PhonTierBody::Empty`] is a tier that declares nothing (`%modsyl:`
+    /// with no body); the empty-content rule and rule 1.1 both report it.
+    pub words: PhonTierBody<SylWordText>,
 
     /// Source span for error reporting.
     #[serde(skip, default = "crate::Location::unlocated")]
-    #[schemars(skip)]
     pub location: crate::Location,
+
+    /// The relation: which tier this is. A marker with no value.
+    #[serde(skip)]
+    #[semantic_eq(skip)]
+    #[span_shift(skip)]
+    relation: std::marker::PhantomData<fn() -> R>,
 }
 
-impl SylTier {
-    /// Creates a new syllabified tier from pre-split words.
+/// `%modsyl`, the syllabification of `%mod`.
+pub type ModsylTier = SylTier<ModsylRelation>;
+
+/// `%phosyl`, the syllabification of `%pho`.
+pub type PhosylTier = SylTier<PhosylRelation>;
+
+// The schema of a syllabified tier, shared by both relations; its doc comment
+// is the schema's description of `ModsylTier` and `PhosylTier`.
+/// Content of a syllabified phonology tier (`%modsyl` or `%phosyl`).
+/// The enclosing `DependentTier` variant owns the identity.
+///
+/// Content is organized as space-separated **words**, each containing
+/// IPA phonemes annotated with syllable position codes
+/// (`phoneme:Position` pairs, e.g. `b:Oɛ:Nt:C`).
+///
+/// Each unit is `phone:CODE`; the legal constituent codes are
+/// `O N C L R E A D U` (see [`PositionCode`]). Stress markers (`ˈ` primary,
+/// `ˌ` secondary) may precede a segment.
+///
+/// # Alignment
+///
+/// Each word aligns 1-to-1 with a word in the corresponding phonological
+/// tier (`%mod` for modsyl, `%pho` for phosyl). Stripping position codes
+/// yields the source word's comparison text, preserving every bare mark.
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)] // Read only by the schema generator.
+struct SylTierWire {
+    /// Syllabified words (space-separated in CHAT serialization).
+    ///
+    /// Each word is the retained text of one `phoneme:Position` sequence:
+    /// one nonempty token, so the word boundaries are settled. The unit
+    /// grammar inside a word is Phon rule 1.1 and is judged from this text
+    /// by validation, so a word here is not yet known to be grammatical.
+    ///
+    /// [`PhonTierBody::Empty`] is a tier that declares nothing (`%modsyl:`
+    /// with no body); the empty-content rule and rule 1.1 both report it.
+    words: PhonTierBody<SylWordText>,
+}
+
+impl<R: SyllabifiedRelation> JsonSchema for SylTier<R> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        R::TIER_SCHEMA_NAME.into()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        format!("{}::{}", module_path!(), R::TIER_SCHEMA_NAME).into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        SylTierWire::json_schema(generator)
+    }
+}
+
+impl<R: SyllabifiedRelation> SylTier<R> {
+    /// Creates a new syllabified tier from its body: the words a section
+    /// grammar admitted, or [`PhonTierBody::Empty`].
     pub fn new(
         location: impl Into<crate::Location>,
-        tier_type: SylTierType,
-        words: Vec<RecoveryText>,
+        words: impl Into<PhonTierBody<SylWordText>>,
     ) -> Self {
         Self {
-            tier_type,
-            words,
+            words: words.into(),
             location: location.into(),
+            relation: std::marker::PhantomData,
         }
     }
 
-    /// Returns `true` when this tier declares nothing. Derived from
-    /// [`Self::word_count`] so the two answers cannot drift.
+    /// Which tier this is, read from the relation.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.word_count() == 0
+    pub const fn kind(&self) -> crate::generated::phon_tier_labels::PhonTierKind {
+        R::KIND
+    }
+
+    /// Returns `true` when this tier declares nothing.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.words.is_empty()
     }
 
     /// Returns the number of syllabified words.
+    #[must_use]
     pub fn word_count(&self) -> usize {
         self.words.len()
     }
 
-    /// Returns the CHAT tier prefix.
-    ///
-    /// Outputs Chatter's current canonical `%xmodsyl` / `%xphosyl` spelling.
-    /// Both input spellings are accepted; current Phon exports omit `x`.
-    /// Input compatibility and canonical output policy are distinct; see the
-    /// book's Phon tiers chapter.
-    pub fn prefix(&self) -> &'static str {
-        match self.tier_type {
-            SylTierType::Modsyl => "%xmodsyl",
-            SylTierType::Phosyl => "%xphosyl",
-        }
+    /// The word at a position in this tier's own index space.
+    #[must_use]
+    pub fn word(&self, index: crate::alignment::SylWordIndex) -> Option<&SylWordText> {
+        self.words.items().get(index.as_usize())
     }
 }
 
@@ -144,19 +406,19 @@ impl SylTier {
 // ---------------------------------------------------------------------------
 
 /// The syllable-constituent code following the `:` in a `phone:CODE` unit on
-/// `%xmodsyl` / `%xphosyl`.
+/// `%modsyl` / `%phosyl`.
 ///
 /// These are the Phon `SyllableConstituentType` mnemonics that appear on the
 /// syllabification tiers. IPA length is written `ː` (U+02D0), so the ASCII `:`
 /// (U+003A) separating phone from code is unambiguous. A phone may carry `U`
 /// (Unknown) when Phon could not assign it a concrete constituent; this is
-/// common on `%xphosyl` (the actual production) even when the model `%xmodsyl`
+/// common on `%phosyl` (the actual production) even when the model `%modsyl`
 /// is fully syllabified. The remaining mnemonics, `B` (boundary), `S` (stress),
 /// `W` (word boundary) and `T` (tone), are never emitted on these tiers:
-/// boundary, stress, and tone need no per-phone marker.
+/// stress and syllable-boundary marks are bare units. Tone numbers remain
+/// lexical content and take a constituent code, for example `⁶:U`.
 ///
-/// Reference: Greg Hedlund, "Phon `%x` Dependent Tiers, Format & Validation"
-/// (the published spec mistakenly omitted `U`; corrected by Greg 2026-06-23).
+/// Reference: [Phon syllabification grammar](https://github.com/speechmetrics/phon-chat-tiers/blob/c9fc896612fe251e4b147e32e1a8c97904335f83/spec/phon-chat-tiers.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PositionCode {
     /// `O`, syllable onset.
@@ -176,24 +438,25 @@ pub enum PositionCode {
     /// `D`, nucleus member of a diphthong/triphthong (treated as a nucleus).
     Diphthong,
     /// `U`, unknown: Phon could not assign a concrete syllable constituent to
-    /// this phone. Common on `%xphosyl` (the actual production) where the model
-    /// `%xmodsyl` is fully syllabified but a produced segment is unsyllabifiable.
+    /// this phone. Common on `%phosyl` (the actual production) where the model
+    /// `%modsyl` is fully syllabified but a produced segment is unsyllabifiable.
     Unknown,
 }
 
 impl PositionCode {
     /// The single CHAT character for this constituent code.
+    #[must_use]
     pub const fn as_char(self) -> char {
         match self {
-            PositionCode::Onset => 'O',
-            PositionCode::Nucleus => 'N',
-            PositionCode::Coda => 'C',
-            PositionCode::LeftAppendix => 'L',
-            PositionCode::RightAppendix => 'R',
-            PositionCode::Oehs => 'E',
-            PositionCode::Ambisyllabic => 'A',
-            PositionCode::Diphthong => 'D',
-            PositionCode::Unknown => 'U',
+            Self::Onset => 'O',
+            Self::Nucleus => 'N',
+            Self::Coda => 'C',
+            Self::LeftAppendix => 'L',
+            Self::RightAppendix => 'R',
+            Self::Oehs => 'E',
+            Self::Ambisyllabic => 'A',
+            Self::Diphthong => 'D',
+            Self::Unknown => 'U',
         }
     }
 }
@@ -204,15 +467,15 @@ impl TryFrom<char> for PositionCode {
 
     fn try_from(c: char) -> Result<Self, char> {
         match c {
-            'O' => Ok(PositionCode::Onset),
-            'N' => Ok(PositionCode::Nucleus),
-            'C' => Ok(PositionCode::Coda),
-            'L' => Ok(PositionCode::LeftAppendix),
-            'R' => Ok(PositionCode::RightAppendix),
-            'E' => Ok(PositionCode::Oehs),
-            'A' => Ok(PositionCode::Ambisyllabic),
-            'D' => Ok(PositionCode::Diphthong),
-            'U' => Ok(PositionCode::Unknown),
+            'O' => Ok(Self::Onset),
+            'N' => Ok(Self::Nucleus),
+            'C' => Ok(Self::Coda),
+            'L' => Ok(Self::LeftAppendix),
+            'R' => Ok(Self::RightAppendix),
+            'E' => Ok(Self::Oehs),
+            'A' => Ok(Self::Ambisyllabic),
+            'D' => Ok(Self::Diphthong),
+            'U' => Ok(Self::Unknown),
             other => Err(other),
         }
     }
@@ -224,230 +487,191 @@ impl std::fmt::Display for PositionCode {
     }
 }
 
-/// One `phone:CODE` unit parsed from a syllabification word.
+/// A grammatical constituent code whose semantic admission is still explicit.
 ///
-/// Produced on demand by [`tokenize_syl_word`] for validation. `SylTier` stores
-/// words as raw strings (consistent with how `%pho`/`%mod` store flat phone
-/// words), so this typed view is the boundary at which the `phone:CODE`
-/// structure is checked.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SyllableUnit {
-    /// The IPA phone, verbatim, identical to the corresponding source-tier phone.
-    pub phone: RecoveryText,
-    /// The syllable constituent this phone fills.
-    pub code: PositionCode,
+/// A value is one character that can stand in the code slot of a `phone:CODE`
+/// unit: any character except the colon, which separates the unit's two
+/// halves, and the characters that end a Phon token (U+0020 and the two line
+/// breaks), which cannot occur inside a syllabification word at all. That is
+/// rule 1.1; rule 1.2 separately rejects unknown codes. Keeping that
+/// distinction preserves the lexical phone and permits reconstruction after
+/// an unknown code is reported.
+///
+/// The type is not part of the JSON form: a code reaches the model only
+/// inside a [`SylWordText`], whose own admission refuses the separators, and
+/// only the syllable lexer reading that text can make one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConstituentCode {
+    /// One of the nine defined syllable positions.
+    Known(PositionCode),
+    /// An observed grammatical code absent from the closed vocabulary.
+    Unknown(UnknownConstituentCode),
 }
 
-/// The intra-word pause marker (`^`, U+005E) on syllabification tiers.
-///
-/// Per the Phon `%x` tier spec: intra-word pauses occur inside a word on
-/// `%mod`/`%pho`, pass through verbatim on the syllabification tiers, and are
-/// excluded from `%xphoaln` alignment while still occupying time. A bare `^`
-/// carries no `:CODE` suffix and may appear between units or after the last
-/// unit in a word (word-final placement is legal; rule 3 governs
-/// reconstruction, not rule 2's "between units" wording).
-const INTRA_WORD_PAUSE: char = '^';
+/// An unknown code that nevertheless satisfies the single-character grammar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnknownConstituentCode(char);
 
-/// One token of a tokenized syllabification word: either a `phone:CODE` unit
-/// or a bare intra-word pause.
-///
-/// Reconstruction (Phon `%x` tier spec rule 3: strip `:CODE` from every unit
-/// and concatenate the phones, in order, with pause characters preserved in
-/// place, to reproduce the source `%mod`/`%pho` word exactly) must visit
-/// every variant here. Representing a syllabification word as `Vec<SylToken>`
-/// rather than `Vec<SyllableUnit>` is what makes an exhaustive match the only
-/// way to write that reconstruction: the prior struct-only representation let
-/// a `^` silently fuse into a phone string instead of being carried as its
-/// own token, and [`reconstruct_syl_word`]'s exhaustive match is the fix.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SylToken {
-    /// A `phone:CODE` syllable-constituent unit.
-    Unit(SyllableUnit),
-    /// A bare `^` intra-word pause, carrying no `:CODE` suffix.
-    IntraWordPause,
-}
-
-/// Reconstructs the source-tier word text from tokenized syllabification
-/// tokens.
-///
-/// Phon `%x` tier spec rule 3: stripping the `:CODE` from every unit and
-/// concatenating the phones, in order, must reproduce the corresponding
-/// `%mod`/`%pho` word exactly; pause characters, which carry no code, are
-/// preserved in place. The match is exhaustive over [`SylToken`] (no `_ =>`
-/// arm), so a future variant cannot be silently dropped from reconstruction
-/// the way `^` previously was.
-pub fn reconstruct_syl_word(tokens: &[SylToken]) -> String {
-    tokens
-        .iter()
-        .map(|token| match token {
-            SylToken::Unit(unit) => unit.phone.as_str(),
-            SylToken::IntraWordPause => "^",
-        })
-        .collect()
-}
-
-/// Why a syllabification word failed to tokenize into `phone:CODE` units.
-///
-/// These map to the syllabification validation diagnostics: a structurally
-/// malformed unit and an illegal constituent code are distinct conditions.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum SylWordError {
-    /// The word (or a trailing fragment) contains no `:` separator.
-    #[error("syllabification unit has no ':' separator: {0:?}")]
-    MissingColon(String),
-    /// A unit had an empty phone before its `:CODE`.
-    #[error("syllabification unit has an empty phone before ':{0}'")]
-    EmptyPhone(char),
-    /// A unit ended at `:` with no constituent code character.
-    #[error("syllabification unit is missing its constituent code after ':'")]
-    EmptyCode,
-    /// The character after `:` is not one of the legal codes `O N C L R E A D U`.
-    #[error("'{0}' is not a legal syllable-constituent code (expected one of O N C L R E A D U)")]
-    IllegalCode(char),
-}
-
-impl SylWordError {
-    /// True when this is the illegal-constituent-code condition (vs a structural
-    /// malformation), so the validator can pick the right diagnostic.
-    pub fn is_illegal_code(&self) -> bool {
-        matches!(self, SylWordError::IllegalCode(_))
-    }
-}
-
-/// Classification of one whitespace-delimited word on a syllabification tier.
-///
-/// Phon keeps every word-aligned phonology tier in index lockstep with the
-/// main tier. When the main tier carries a pause, Phon mirrors the pause
-/// token at the same word position on `%mod`, `%pho`, `%xmodsyl`, and
-/// `%xphosyl` (and as a `(..)↔(..)` pair on `%xphoaln`). Such a filler is
-/// not a syllabified word and carries no `phone:CODE` structure, so the
-/// classifier recognizes it BEFORE unit tokenization.
-#[derive(Debug, Clone, PartialEq)]
-pub enum SylWordKind {
-    /// A pause filler (`(.)`, `(..)`, `(...)`, or numeric `(x.x)`) mirroring
-    /// a pause at the same word position on the source tier. Greg Hedlund's
-    /// "Phon `%x` Dependent Tiers" spec lists numeric inter-word pauses as
-    /// legal alongside the three untimed forms (§"Pauses"); an earlier
-    /// version of this classifier excluded them on "unattested in the wild
-    /// corpora" grounds, which is not a basis for rejecting a construct the
-    /// authority declares legal.
-    PauseFiller(crate::model::PauseDuration),
-    /// A syllabified word: a sequence of `phone:CODE` units and bare `^`
-    /// intra-word pauses, in source order.
-    Units(Vec<SylToken>),
-}
-
-/// True when `word` is a legal inter-word pause marker: `(.)`, `(..)`,
-/// `(...)`, or numeric `(<duration>)` (seconds, or minutes:seconds).
-///
-/// Shared by the syllabification-tier pause-filler classifier and the
-/// `%xphoaln` one-sided-pause word-count exception (Greg Hedlund's spec,
-/// §2 rule 5): a pause word present on only one of `%mod`/`%pho` consumes a
-/// word slot only on the tier that contains it.
-pub fn is_pause_marker(word: &str) -> bool {
-    matches!(word, "(.)" | "(..)" | "(...)") || numeric_pause_duration(word).is_some()
-}
-
-/// Parse `word` as a numeric inter-word pause marker `(<duration>)`, returning
-/// its typed duration when it is one, `None` otherwise (including for the
-/// three untimed forms, which [`classify_syl_word`] matches directly).
-fn numeric_pause_duration(word: &str) -> Option<crate::model::TimedPause> {
-    use crate::model::TimedPause;
-    let inner = word.strip_prefix('(')?.strip_suffix(')')?;
-    TimedPause::new(inner).ok()
-}
-
-/// Classify one syllabification-tier word: pause filler or `phone:CODE` units.
-///
-/// The untimed pause forms are matched exactly (the serialized forms of the
-/// untimed [`crate::model::PauseDuration`] variants); a numeric pause is
-/// recognized via `numeric_pause_duration`; anything else must tokenize as
-/// units via [`tokenize_syl_word`].
-pub fn classify_syl_word(word: &str) -> Result<SylWordKind, SylWordError> {
-    use crate::model::PauseDuration;
-    match word {
-        "(.)" => Ok(SylWordKind::PauseFiller(PauseDuration::Short)),
-        "(..)" => Ok(SylWordKind::PauseFiller(PauseDuration::Medium)),
-        "(...)" => Ok(SylWordKind::PauseFiller(PauseDuration::Long)),
-        _ => match numeric_pause_duration(word) {
-            Some(duration) => Ok(SylWordKind::PauseFiller(PauseDuration::Timed(duration))),
-            None => tokenize_syl_word(word).map(SylWordKind::Units),
-        },
-    }
-}
-
-/// Tokenize one syllabification word (e.g. `k:Oæ:Nt:C`) into `phone:CODE`
-/// units and bare `^` intra-word pauses.
-///
-/// Units concatenate with no internal whitespace; a phone may be any
-/// multi-codepoint IPA sequence (length is written `ː`, U+02D0, never ASCII
-/// `:`), so each ASCII `:` unambiguously introduces a one-character constituent
-/// code. A bare `^` (with no `:CODE` suffix) may occur between units or after
-/// the last unit; it is checked for at each token boundary before attempting
-/// to find a `:`, so it can never fuse into an adjacent phone string.
-pub fn tokenize_syl_word(word: &str) -> Result<Vec<SylToken>, SylWordError> {
-    const COLON: char = ':';
-    if !word.contains(COLON) {
-        return Err(SylWordError::MissingColon(word.to_string()));
-    }
-    let mut tokens = Vec::new();
-    let mut rest = word;
-    while !rest.is_empty() {
-        if let Some(after_pause) = rest.strip_prefix(INTRA_WORD_PAUSE) {
-            tokens.push(SylToken::IntraWordPause);
-            rest = after_pause;
-            continue;
+impl ConstituentCode {
+    /// Admit the grammar before classifying the code's semantic meaning.
+    ///
+    /// `None` for the colon, and for nothing else. Private to the `phon`
+    /// module: its one caller is the syllable lexer (`phon::syllable`), which
+    /// offers a character of an admitted [`SylWordText`]. That text is one
+    /// Phon token, so the character is never a token separator, and nothing
+    /// here needs to ask.
+    fn new(character: char) -> Option<Self> {
+        if character == ':' {
+            return None;
         }
-        let Some(colon) = rest.find(COLON) else {
-            return Err(SylWordError::MissingColon(rest.to_string()));
-        };
-        let phone_str = &rest[..colon];
-        let after = &rest[colon + COLON.len_utf8()..];
-        let Some(code_char) = after.chars().next() else {
-            return Err(SylWordError::EmptyCode);
-        };
-        let phone =
-            RecoveryText::new(phone_str).map_err(|_| SylWordError::EmptyPhone(code_char))?;
-        let code = PositionCode::try_from(code_char).map_err(SylWordError::IllegalCode)?;
-        tokens.push(SylToken::Unit(SyllableUnit { phone, code }));
-        rest = &after[code_char.len_utf8()..];
+        Some(match PositionCode::try_from(character) {
+            Ok(code) => Self::Known(code),
+            Err(character) => Self::Unknown(UnknownConstituentCode(character)),
+        })
     }
-    Ok(tokens)
+
+    /// The exact code character, including an unknown one.
+    #[must_use]
+    pub const fn as_char(self) -> char {
+        match self {
+            Self::Known(code) => code.as_char(),
+            Self::Unknown(UnknownConstituentCode(character)) => character,
+        }
+    }
+
+    /// The admitted constituent, when rule 1.2 accepts this code.
+    #[must_use]
+    pub const fn known(self) -> Option<PositionCode> {
+        match self {
+            Self::Known(code) => Some(code),
+            Self::Unknown(_) => None,
+        }
+    }
+}
+
+impl std::fmt::Display for ConstituentCode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", self.as_char())
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Phone alignment tier (%phoaln)
 // ---------------------------------------------------------------------------
 
-/// A single segment alignment pair from `%phoaln`.
+/// A pair of lexically admitted alignment sides.
 ///
-/// Represents the mapping of one phonological segment (from %mod/modsyl)
-/// to one phonetic segment (from %pho/phosyl). `None` represents the null
-/// symbol `∅`, indicating an insertion or deletion.
+/// Ordinary pairs encode correspondence, insertion or deletion. `NullPair`
+/// explicitly preserves the grammatical but semantically invalid `∅↔∅`
+/// spelling, so validation can report rule 2.2 after grammar admission.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[serde(from = "AlignmentPairWire<AlignmentSegment>")]
+#[schemars(with = "AlignmentPairWire<AlignmentSegment>")]
+pub enum AlignmentPair {
+    /// Both tiers supply a sound or a pause.
+    Correspondence {
+        /// The phone or pause on the model tier.
+        source: AlignmentSegment,
+        /// The phone or pause on the actual tier.
+        target: AlignmentSegment,
+    },
+    /// A sound or pause occurs only on the actual tier.
+    Insertion {
+        /// The inserted phone or pause on the actual tier.
+        target: AlignmentSegment,
+    },
+    /// A sound or pause occurs only on the model tier.
+    Deletion {
+        /// The deleted phone or pause on the model tier.
+        source: AlignmentSegment,
+    },
+    /// Observed `∅↔∅`; invalid under rule 2.2, never an admitted sound pair.
+    NullPair,
+}
+
+impl AlignmentPair {
+    /// Preserve the distinction between lexical sides and explicit nulls.
+    #[must_use]
+    pub fn new(source: Option<AlignmentSegment>, target: Option<AlignmentSegment>) -> Self {
+        match (source, target) {
+            (Some(source), Some(target)) => Self::Correspondence { source, target },
+            (None, Some(target)) => Self::Insertion { target },
+            (Some(source), None) => Self::Deletion { source },
+            (None, None) => Self::NullPair,
+        }
+    }
+
+    /// The model-side lexical segment; `None` means the authored `∅` only.
+    #[must_use]
+    pub const fn source(&self) -> Option<&AlignmentSegment> {
+        match self {
+            Self::Correspondence { source, .. } | Self::Deletion { source } => Some(source),
+            Self::Insertion { .. } | Self::NullPair => None,
+        }
+    }
+
+    /// The actual-side lexical segment; `None` means the authored `∅` only.
+    #[must_use]
+    pub const fn target(&self) -> Option<&AlignmentSegment> {
+        match self {
+            Self::Correspondence { target, .. } | Self::Insertion { target } => Some(target),
+            Self::Deletion { .. } | Self::NullPair => None,
+        }
+    }
+
+    /// Whether this explicitly records the rule 2.2 violation.
+    #[must_use]
+    pub const fn is_null_pair(&self) -> bool {
+        matches!(self, Self::NullPair)
+    }
+}
+
+/// The JSON object of an [`AlignmentPair`]: `{"source": .., "target": ..}`,
+/// each side an [`AlignmentSegment`] or an explicit `null` for `∅`.
 ///
-/// # Format
-///
-/// `source↔target` where either side may be `∅`:
-/// - `a↔a`, identity mapping
-/// - `ɪ↔ɛ`, substitution (lowering)
-/// - `∅↔ʔ`, insertion (epenthesis)
-/// - `b↔∅`, deletion (elision)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
-pub struct AlignmentPair {
-    /// Source segment (from target/model), `None` = `∅` (insertion).
-    pub source: Option<RecoveryText>,
-    /// Target segment (from actual/phone), `None` = `∅` (deletion).
-    pub target: Option<RecoveryText>,
+/// Both keys are required and no other key is read. Each side is a
+/// [`Required`] option, so a MISSING key is refused instead of silently
+/// becoming a null side, and a side that is present is admitted by
+/// [`AlignmentSegment`]'s own constructor. `S` is the side: owned when
+/// reading, borrowed when writing, so serializing a pair clones nothing.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "AlignmentPair")]
+#[serde(deny_unknown_fields)]
+struct AlignmentPairWire<S> {
+    /// The model side, or `null` for `∅`.
+    source: Required<Option<S>>,
+    /// The actual side, or `null` for `∅`.
+    target: Required<Option<S>>,
+}
+
+impl From<AlignmentPairWire<AlignmentSegment>> for AlignmentPair {
+    fn from(wire: AlignmentPairWire<AlignmentSegment>) -> Self {
+        Self::new(wire.source.0, wire.target.0)
+    }
+}
+
+impl Serialize for AlignmentPair {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AlignmentPairWire {
+            source: Required(self.source()),
+            target: Required(self.target()),
+        }
+        .serialize(serializer)
+    }
 }
 
 /// Word-level alignment: a sequence of segment alignment pairs.
 ///
 /// Corresponds to one word position in the utterance. Pairs are
 /// comma-separated in CHAT serialization.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
+#[serde(deny_unknown_fields)]
 pub struct WordAlignment {
-    /// Segment-level alignment pairs for this word.
-    pub pairs: Vec<AlignmentPair>,
+    /// Segment-level alignment pairs for this word: at least one, because a
+    /// word of the alignment grammar is `pair ("," pair)*`.
+    pub pairs: NonEmptyVec<AlignmentPair>,
 }
 
 /// Phone alignment tier (`%phoaln`).
@@ -467,12 +691,16 @@ pub struct WordAlignment {
 ///
 /// # Alignment
 ///
-/// Each side advances independently: a one-sided pause consumes a position
-/// only on the tier bearing that pause. Ordinary lexical words consume both.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+/// Word `n` aligns the `%mod` and `%pho` words at position `n` (definition
+/// D5); a pause stands at the same position on both tiers (rule 2.8).
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
+#[serde(deny_unknown_fields)]
 pub struct PhoalnTier {
-    /// Per-word alignment data.
-    pub words: Vec<WordAlignment>,
+    /// Per-word alignment data, or [`PhonTierBody::Empty`] for a tier that
+    /// declares nothing.
+    pub words: PhonTierBody<WordAlignment>,
 
     /// Source span for error reporting.
     #[serde(skip, default = "crate::Location::unlocated")]
@@ -481,67 +709,85 @@ pub struct PhoalnTier {
 }
 
 impl PhoalnTier {
-    /// Creates a new phone alignment tier from pre-parsed word alignments.
-    pub fn new(location: impl Into<crate::Location>, words: Vec<WordAlignment>) -> Self {
+    /// Creates a new phone alignment tier from its body: the word
+    /// alignments the section grammar admitted, or [`PhonTierBody::Empty`].
+    pub fn new(
+        location: impl Into<crate::Location>,
+        words: impl Into<PhonTierBody<WordAlignment>>,
+    ) -> Self {
         Self {
-            words,
+            words: words.into(),
             location: location.into(),
         }
     }
 
-    /// Returns `true` when this tier declares nothing. Derived from
-    /// [`Self::word_count`] so the two answers cannot drift.
+    /// Returns `true` when this tier declares nothing.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.word_count() == 0
+    pub const fn is_empty(&self) -> bool {
+        self.words.is_empty()
     }
 
     /// Returns the number of aligned words.
+    #[must_use]
     pub fn word_count(&self) -> usize {
         self.words.len()
+    }
+
+    /// The word at a position in this tier's own index space.
+    #[must_use]
+    pub fn word(&self, index: crate::alignment::PhoalnWordIndex) -> Option<&WordAlignment> {
+        self.words.items().get(index.as_usize())
     }
 }
 
 // ---------------------------------------------------------------------------
-// Phone interval tier (%xphoint)
+// Phone interval tier (%phoint)
 // ---------------------------------------------------------------------------
 
 /// The CLAN time-bullet delimiter (`0x15`, NEGATIVE ACKNOWLEDGE).
 const BULLET_DELIM: char = '\u{0015}';
 
-/// Word-group separator on `%xphoint`: space, slash, space. A distinct separator
-/// is needed because single spaces already separate phone and bullet tokens
-/// inside a group.
-const XPHOINT_GROUP_SEP: &str = " / ";
-
-/// One phone and its CLAN time-alignment bullet on `%xphoint`.
+/// One phone and its CLAN time-alignment bullet on `%phoint`.
 ///
 /// The bullet uses the same `\u{0015}start_end\u{0015}` convention CLAN uses on
 /// `%wor` and utterance lines, but per phone rather than per word.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
+#[serde(deny_unknown_fields)]
 pub struct PhoneInterval {
-    /// The phone, identical to the corresponding phone of the `%pho` word.
-    pub phone: RecoveryText,
+    /// The timed element's text as written. Phon rule 3.2 requires it to
+    /// equal the corresponding timed element (D4) of the `%pho` word; this
+    /// field holds what the tier says and does not prove that.
+    pub phone: PhointText,
     /// The phone's time interval (start/end media offsets, milliseconds).
     pub bullet: Bullet,
 }
 
-/// One word-group on `%xphoint`: the time-aligned phones of a single `%pho`
+/// One word-group on `%phoint`: the time-aligned phones of a single `%pho`
 /// word. Groups are separated by ` / ` in serialization.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
-pub struct XphointGroup {
-    /// The phones of this word, each with its bullet, in order.
-    pub phones: Vec<PhoneInterval>,
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
+#[serde(deny_unknown_fields)]
+pub struct PhointGroup {
+    /// The phones of this word, each with its bullet, in order: at least
+    /// one, because a group of the interval grammar is never empty.
+    pub phones: NonEmptyVec<PhoneInterval>,
 }
 
-/// Phone interval tier (`%xphoint`): the per-phone time segmentation of `%pho`.
+/// Phone interval tier (`%phoint`): the per-phone time segmentation of `%pho`.
 ///
 /// Each `%pho` word becomes a group of `(phone, bullet)` pairs; groups are
 /// separated by ` / `. Analogous to `%wor` word timing, one level finer.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
-pub struct XphointTier {
-    /// One group per `%pho` word, in order.
-    pub groups: Vec<XphointGroup>,
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
+#[serde(deny_unknown_fields)]
+pub struct PhointTier {
+    /// One group per `%pho` word, in order, or [`PhonTierBody::Empty`] for
+    /// a tier that declares nothing.
+    pub groups: PhonTierBody<PhointGroup>,
 
     /// Source span for error reporting.
     #[serde(skip, default = "crate::Location::unlocated")]
@@ -549,492 +795,28 @@ pub struct XphointTier {
     pub location: crate::Location,
 }
 
-impl XphointTier {
-    /// Creates a new phone interval tier from parsed groups.
-    pub fn new(location: impl Into<crate::Location>, groups: Vec<XphointGroup>) -> Self {
+impl PhointTier {
+    /// Creates a new phone interval tier from its body: the groups the
+    /// section grammar admitted, or [`PhonTierBody::Empty`].
+    pub fn new(
+        location: impl Into<crate::Location>,
+        groups: impl Into<PhonTierBody<PhointGroup>>,
+    ) -> Self {
         Self {
-            groups,
+            groups: groups.into(),
             location: location.into(),
         }
     }
 
-    /// Returns `true` when this tier declares nothing. Derived from
-    /// [`Self::word_count`] so the two answers cannot drift.
+    /// Returns `true` when this tier declares nothing.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.word_count() == 0
+    pub const fn is_empty(&self) -> bool {
+        self.groups.is_empty()
     }
 
     /// Number of word groups (aligns 1-to-1 with `%pho` words).
+    #[must_use]
     pub fn word_count(&self) -> usize {
         self.groups.len()
-    }
-}
-
-/// Errors from parsing `%xphoint` content into time-aligned phone groups.
-///
-/// Structural problems (a phone with no bullet, a bullet that is not
-/// `\u{0015}<int>_<int>\u{0015}`) are parse errors. Semantic problems
-/// (`start >= end`, non-monotonic intervals, phones not reproducing `%pho`) are
-/// validation concerns checked later, so a well-formed-but-invalid bullet still
-/// parses here.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum XphointParseError {
-    /// A group contained no phone/bullet tokens.
-    #[error("empty %xphoint group")]
-    EmptyGroup,
-    /// A phone token was not followed by a bullet token.
-    #[error("%xphoint phone {0:?} is not followed by a time bullet")]
-    MissingBullet(String),
-    /// A bullet token was not `\u{0015}<int>_<int>\u{0015}`.
-    #[error("malformed %xphoint bullet: {0:?}")]
-    MalformedBullet(String),
-    /// A bullet's start or end was not a non-negative integer.
-    #[error("%xphoint bullet has a non-integer offset: {0:?}")]
-    NonIntegerOffset(String),
-    /// An empty phone token.
-    #[error("empty phone token in %xphoint group")]
-    EmptyPhone,
-}
-
-/// Parse a `%xphoint` content string into time-aligned phone groups.
-///
-/// Groups are separated by ` / `; within a group, tokens alternate phone then
-/// bullet (`\u{0015}start_end\u{0015}`).
-pub fn parse_xphoint_content(content: &str) -> Result<Vec<XphointGroup>, XphointParseError> {
-    let mut groups = Vec::new();
-    for group_str in content.trim().split(XPHOINT_GROUP_SEP) {
-        groups.push(parse_xphoint_group(group_str)?);
-    }
-    Ok(groups)
-}
-
-/// Parse one ` / `-delimited group: alternating phone and bullet tokens.
-fn parse_xphoint_group(group: &str) -> Result<XphointGroup, XphointParseError> {
-    let tokens: Vec<&str> = group.split_whitespace().collect();
-    let mut phones = Vec::new();
-    let mut i = 0;
-    while i < tokens.len() {
-        let phone_tok = tokens[i];
-        let bullet_tok = tokens
-            .get(i + 1)
-            .ok_or_else(|| XphointParseError::MissingBullet(phone_tok.to_string()))?;
-        let phone = RecoveryText::new(phone_tok).map_err(|_| XphointParseError::EmptyPhone)?;
-        let bullet = parse_xphoint_bullet(bullet_tok)?;
-        phones.push(PhoneInterval { phone, bullet });
-        i += 2;
-    }
-    if phones.is_empty() {
-        return Err(XphointParseError::EmptyGroup);
-    }
-    Ok(XphointGroup { phones })
-}
-
-/// Parse one `\u{0015}start_end\u{0015}` bullet token into a [`Bullet`].
-///
-/// Only the integer parse is enforced here; `start < end` is a validation rule.
-fn parse_xphoint_bullet(tok: &str) -> Result<Bullet, XphointParseError> {
-    let inner = tok
-        .strip_prefix(BULLET_DELIM)
-        .and_then(|s| s.strip_suffix(BULLET_DELIM))
-        .ok_or_else(|| XphointParseError::MalformedBullet(tok.to_string()))?;
-    let (start, end) = inner
-        .split_once('_')
-        .ok_or_else(|| XphointParseError::MalformedBullet(tok.to_string()))?;
-    let start: u64 = start
-        .parse()
-        .map_err(|_| XphointParseError::NonIntegerOffset(tok.to_string()))?;
-    let end: u64 = end
-        .parse()
-        .map_err(|_| XphointParseError::NonIntegerOffset(tok.to_string()))?;
-    // The token text carries no offsets of its own.
-    Ok(Bullet::new(crate::Location::Unlocated, start, end))
-}
-
-// ---------------------------------------------------------------------------
-// Parsing helpers
-// ---------------------------------------------------------------------------
-
-/// Parse a `%phoaln` content string into word alignments.
-///
-/// Format: space-separated words, each word has comma-separated `source↔target`
-/// pairs where either side may be `∅`.
-pub fn parse_phoaln_content(content: &str) -> Result<Vec<WordAlignment>, PhoalnParseError> {
-    let mut words = Vec::new();
-
-    for word_str in content.split_whitespace() {
-        let mut pairs = Vec::new();
-        for pair_str in word_str.split(',') {
-            let pair = parse_alignment_pair(pair_str)?;
-            pairs.push(pair);
-        }
-        if pairs.is_empty() {
-            return Err(PhoalnParseError::EmptyWord);
-        }
-        words.push(WordAlignment { pairs });
-    }
-
-    Ok(words)
-}
-
-/// Parse a single `source↔target` alignment pair.
-///
-/// The spec requires exactly one `↔` per pair; a second arrow most often
-/// means a missing space swallowed a word boundary (`a↔b c↔c` typed as
-/// `a↔bc↔c`), which would otherwise silently fold into one malformed
-/// segment rather than surface as the structural error it is.
-fn parse_alignment_pair(s: &str) -> Result<AlignmentPair, PhoalnParseError> {
-    // The ↔ character is U+2194 (LEFT RIGHT ARROW), 3 bytes in UTF-8
-    let mut arrows = s.match_indices('↔');
-    let Some((arrow_pos, _)) = arrows.next() else {
-        return Err(PhoalnParseError::MissingArrow(s.to_string()));
-    };
-    if arrows.next().is_some() {
-        return Err(PhoalnParseError::MultipleArrows(s.to_string()));
-    }
-
-    let source_str = &s[..arrow_pos];
-    let target_str = &s[arrow_pos + '↔'.len_utf8()..];
-
-    let source = if source_str == "∅" || source_str.is_empty() {
-        None
-    } else {
-        Some(RecoveryText::new(source_str).map_err(|_| PhoalnParseError::EmptySegment)?)
-    };
-
-    let target = if target_str == "∅" || target_str.is_empty() {
-        None
-    } else {
-        Some(RecoveryText::new(target_str).map_err(|_| PhoalnParseError::EmptySegment)?)
-    };
-
-    Ok(AlignmentPair { source, target })
-}
-
-/// Errors from parsing `%phoaln` content.
-#[derive(Debug, Clone, thiserror::Error)]
-pub enum PhoalnParseError {
-    /// Missing `↔` separator in an alignment pair.
-    #[error("missing '↔' separator in alignment pair: {0}")]
-    MissingArrow(String),
-    /// More than one `↔` separator in an alignment pair (the spec requires
-    /// exactly one).
-    #[error("more than one '↔' separator in alignment pair: {0}")]
-    MultipleArrows(String),
-    /// Empty word (no alignment pairs).
-    #[error("empty word in alignment (no pairs)")]
-    EmptyWord,
-    /// Empty segment string (not ∅, just empty).
-    #[error("empty segment string in alignment pair")]
-    EmptySegment,
-}
-
-/// Parse `%modsyl` or `%phosyl` content into word strings.
-///
-/// Simply splits on whitespace to get word-level boundaries.
-/// Within-word segment parsing (position codes) is deferred.
-pub fn parse_syl_content(content: &str) -> Vec<RecoveryText> {
-    content
-        .split_whitespace()
-        .filter_map(|token| RecoveryText::new(token).ok())
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_simple_phoaln() {
-        let words = parse_phoaln_content("a↔a,p↔p b↔b,ɛ↔ɛ,t↔t̪").unwrap();
-        assert_eq!(words.len(), 2);
-        assert_eq!(words[0].pairs.len(), 2);
-        assert_eq!(words[1].pairs.len(), 3);
-        assert_eq!(words[0].to_string(), "a↔a,p↔p");
-        assert_eq!(words[1].to_string(), "b↔b,ɛ↔ɛ,t↔t̪");
-    }
-
-    #[test]
-    fn parse_phoaln_with_null_segments() {
-        let words = parse_phoaln_content("∅↔ʔ,æ̃↔ʌ̃,n↔n ð↔d,æ↔æ,t↔tʰ").unwrap();
-        assert_eq!(words.len(), 2);
-        assert!(words[0].pairs[0].source.is_none());
-        assert_eq!(words[0].pairs[0].target.as_ref().unwrap().as_str(), "ʔ");
-    }
-
-    #[test]
-    fn parse_phoaln_deletion() {
-        let words = parse_phoaln_content("b↔∅").unwrap();
-        assert_eq!(words[0].pairs[0].source.as_ref().unwrap().as_str(), "b");
-        assert!(words[0].pairs[0].target.is_none());
-    }
-
-    #[test]
-    fn roundtrip_phoaln() {
-        let input = "a↔a,p↔p b↔b,ɛ↔ɛ,t↔t̪";
-        let words = parse_phoaln_content(input).unwrap();
-        let tier = PhoalnTier::new(crate::Location::Unlocated, words);
-        assert_eq!(tier.to_string(), input);
-    }
-
-    #[test]
-    fn roundtrip_phoaln_with_nulls() {
-        let input = "∅↔ʔ,æ̃↔ʌ̃ b↔∅";
-        let words = parse_phoaln_content(input).unwrap();
-        let tier = PhoalnTier::new(crate::Location::Unlocated, words);
-        assert_eq!(tier.to_string(), input);
-    }
-
-    #[test]
-    fn parse_syl_words() {
-        let words = parse_syl_content("ˈb:Oe:Ns:Ct:R m:Oɔ̃:N");
-        assert_eq!(words.len(), 2);
-        assert_eq!(words[0].as_str(), "ˈb:Oe:Ns:Ct:R");
-        assert_eq!(words[1].as_str(), "m:Oɔ̃:N");
-    }
-
-    #[test]
-    fn syl_tier_roundtrip() {
-        let words = parse_syl_content("ˈb:Oe:Ns:Ct:R m:Oɔ̃:N");
-        let tier = SylTier::new(crate::Location::Unlocated, SylTierType::Modsyl, words);
-        assert_eq!(tier.to_string(), "ˈb:Oe:Ns:Ct:R m:Oɔ̃:N");
-
-        let mut chat = String::new();
-        super::super::WriteChat::write_chat(&tier, &mut chat).unwrap();
-        assert_eq!(chat, "%xmodsyl:\tˈb:Oe:Ns:Ct:R m:Oɔ̃:N");
-    }
-
-    #[test]
-    fn phoaln_write_chat() {
-        let words = parse_phoaln_content("a↔a,p↔p").unwrap();
-        let tier = PhoalnTier::new(crate::Location::Unlocated, words);
-        let mut chat = String::new();
-        super::super::WriteChat::write_chat(&tier, &mut chat).unwrap();
-        assert_eq!(chat, "%xphoaln:\ta↔a,p↔p");
-    }
-
-    #[test]
-    fn missing_arrow_error() {
-        let result = parse_phoaln_content("a,b");
-        assert!(result.is_err());
-    }
-
-    /// The spec requires exactly one `↔` per pair; a second arrow (e.g. a
-    /// swallowed space between two pairs) must be rejected, not silently
-    /// folded into one malformed segment.
-    #[test]
-    fn multiple_arrows_error() {
-        let result = parse_phoaln_content("a↔b↔c");
-        assert!(matches!(result, Err(PhoalnParseError::MultipleArrows(_))));
-    }
-
-    #[test]
-    fn position_code_roundtrips_all_legal_chars() {
-        for c in ['O', 'N', 'C', 'L', 'R', 'E', 'A', 'D', 'U'] {
-            let code = PositionCode::try_from(c).expect("legal code");
-            assert_eq!(code.as_char(), c);
-        }
-    }
-
-    #[test]
-    fn position_code_rejects_illegal_char() {
-        assert_eq!(PositionCode::try_from('Z'), Err('Z'));
-        // 'S' (stress) and 'B' (boundary) are not emitted on these tiers.
-        assert_eq!(PositionCode::try_from('S'), Err('S'));
-    }
-
-    /// Unwraps a [`SylToken::Unit`], panicking (test-only) with a clear
-    /// message if the token was an [`SylToken::IntraWordPause`] instead.
-    fn unit(token: &SylToken) -> &SyllableUnit {
-        match token {
-            SylToken::Unit(u) => u,
-            SylToken::IntraWordPause => panic!("expected a Unit token, got IntraWordPause"),
-        }
-    }
-
-    #[test]
-    fn tokenize_syl_word_splits_units() {
-        let units = tokenize_syl_word("k:Oæ:Nt:C").expect("well-formed");
-        assert_eq!(units.len(), 3);
-        assert_eq!(unit(&units[0]).phone.as_str(), "k");
-        assert_eq!(unit(&units[0]).code, PositionCode::Onset);
-        assert_eq!(unit(&units[1]).phone.as_str(), "æ");
-        assert_eq!(unit(&units[1]).code, PositionCode::Nucleus);
-        assert_eq!(unit(&units[2]).code, PositionCode::Coda);
-    }
-
-    #[test]
-    fn tokenize_syl_word_preserves_multibyte_phone() {
-        // ʌ̾ is U+028C + U+033E (combining); the ASCII ':' still delimits.
-        let units = tokenize_syl_word("ʌ̾:N").expect("well-formed");
-        assert_eq!(units.len(), 1);
-        assert_eq!(unit(&units[0]).phone.as_str(), "ʌ̾");
-        assert_eq!(unit(&units[0]).code, PositionCode::Nucleus);
-    }
-
-    /// Phon `%x` tier spec: "An intra-word pause appears inside a word as a
-    /// bare `^` between units, with no `:CODE` suffix, e.g.
-    /// `b:Oʌ:N^b:Oʌ:N`." The pause must land as its own token, never fused
-    /// into the phone before or after it.
-    #[test]
-    fn tokenize_syl_word_mid_word_intra_word_pause() {
-        let tokens = tokenize_syl_word("b:Oʌ:N^b:Oʌ:N").expect("well-formed");
-        assert_eq!(tokens.len(), 5);
-        assert_eq!(unit(&tokens[0]).phone.as_str(), "b");
-        assert_eq!(unit(&tokens[0]).code, PositionCode::Onset);
-        assert_eq!(unit(&tokens[1]).phone.as_str(), "ʌ");
-        assert_eq!(unit(&tokens[1]).code, PositionCode::Nucleus);
-        assert_eq!(tokens[2], SylToken::IntraWordPause);
-        assert_eq!(unit(&tokens[3]).phone.as_str(), "b");
-        assert_eq!(unit(&tokens[3]).code, PositionCode::Onset);
-        assert_eq!(unit(&tokens[4]).phone.as_str(), "ʌ");
-        assert_eq!(unit(&tokens[4]).code, PositionCode::Nucleus);
-    }
-
-    /// Already adjudicated (do not re-litigate): word-final `^` is legal.
-    /// Rule 2's "between units" describes the common case; rule 3 governs.
-    /// Verified against the real corpus occurrence `%xphosyl: d:Oo:Nd:Oo:N^`
-    /// (source `%pho: dodo^`), minimized here to one unit.
-    #[test]
-    fn tokenize_syl_word_word_final_intra_word_pause() {
-        let tokens = tokenize_syl_word("k:O^").expect("well-formed");
-        assert_eq!(tokens.len(), 2);
-        assert_eq!(unit(&tokens[0]).phone.as_str(), "k");
-        assert_eq!(unit(&tokens[0]).code, PositionCode::Onset);
-        assert_eq!(tokens[1], SylToken::IntraWordPause);
-    }
-
-    /// A bare caret with no `phone:CODE` unit at all is not a legal
-    /// syllabification word (the spec's intra-word-pause wording presupposes
-    /// at least one unit); it must still be rejected as code-less, not
-    /// silently accepted as a zero-unit tokenization.
-    #[test]
-    fn tokenize_syl_word_rejects_bare_pause_with_no_units() {
-        assert_eq!(
-            tokenize_syl_word("^").unwrap_err(),
-            SylWordError::MissingColon("^".to_string())
-        );
-    }
-
-    #[test]
-    fn tokenize_syl_word_reports_illegal_code() {
-        let err = tokenize_syl_word("t:Z").unwrap_err();
-        assert_eq!(err, SylWordError::IllegalCode('Z'));
-        assert!(err.is_illegal_code());
-    }
-
-    #[test]
-    fn tokenize_syl_word_reports_missing_colon() {
-        assert_eq!(
-            tokenize_syl_word("kæt").unwrap_err(),
-            SylWordError::MissingColon("kæt".to_string())
-        );
-    }
-
-    #[test]
-    fn tokenize_syl_word_reports_empty_phone() {
-        assert_eq!(
-            tokenize_syl_word(":O").unwrap_err(),
-            SylWordError::EmptyPhone('O')
-        );
-    }
-
-    #[test]
-    fn reconstruct_syllabification_yields_source_word() {
-        let tokens = tokenize_syl_word("k:Oæ:Nt:C").unwrap();
-        assert_eq!(reconstruct_syl_word(&tokens), "kæt");
-    }
-
-    /// Real corpus occurrence: `%pho: dodo^`, `%xphosyl: d:Oo:Nd:Oo:N^`.
-    /// Reconstruction must reproduce the source word exactly, caret included.
-    #[test]
-    fn reconstruct_syl_word_preserves_word_final_pause() {
-        let tokens = tokenize_syl_word("d:Oo:Nd:Oo:N^").unwrap();
-        assert_eq!(reconstruct_syl_word(&tokens), "dodo^");
-    }
-
-    /// Real corpus occurrence: `%pho: u̯e̞ə^ˈtʰ^`, `%xphosyl:
-    /// u̯:Ne̞:Nə:N^ˈtʰ:C^`. Exercises BOTH a mid-word pause (between `ə:N` and
-    /// `ˈtʰ:C`) and a word-final pause in the same word.
-    #[test]
-    fn reconstruct_syl_word_preserves_mid_and_final_pause() {
-        let tokens = tokenize_syl_word("u̯:Ne̞:Nə:N^ˈtʰ:C^").unwrap();
-        assert_eq!(reconstruct_syl_word(&tokens), "u̯e̞ə^ˈtʰ^");
-    }
-
-    #[test]
-    fn parse_xphoint_groups_and_bullets() {
-        let content =
-            "t \u{0015}0_110\u{0015} w \u{0015}110_220\u{0015} / b \u{0015}220_330\u{0015}";
-        let groups = parse_xphoint_content(content).expect("well-formed");
-        assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0].phones.len(), 2);
-        assert_eq!(groups[0].phones[0].phone.as_str(), "t");
-        assert_eq!(groups[0].phones[0].bullet.timing.start_ms, 0);
-        assert_eq!(groups[0].phones[0].bullet.timing.end_ms, 110);
-        assert_eq!(groups[1].phones[0].phone.as_str(), "b");
-    }
-
-    #[test]
-    fn xphoint_roundtrips_via_display() {
-        let content =
-            "t \u{0015}0_110\u{0015} w \u{0015}110_220\u{0015} / b \u{0015}220_330\u{0015}";
-        let groups = parse_xphoint_content(content).unwrap();
-        let tier = XphointTier::new(crate::Location::Unlocated, groups);
-        assert_eq!(tier.to_string(), content);
-    }
-
-    #[test]
-    fn parse_xphoint_accepts_inverted_bullet() {
-        // start >= end is a validation concern (E742), not a parse error.
-        let groups = parse_xphoint_content("t \u{0015}60_5\u{0015}").expect("parses");
-        assert_eq!(groups[0].phones[0].bullet.timing.start_ms, 60);
-        assert_eq!(groups[0].phones[0].bullet.timing.end_ms, 5);
-    }
-
-    #[test]
-    fn parse_xphoint_rejects_dangling_phone() {
-        assert_eq!(
-            parse_xphoint_content("t").unwrap_err(),
-            XphointParseError::MissingBullet("t".to_string())
-        );
-    }
-
-    /// Greg Hedlund's spec (§"Pauses") lists numeric inter-word pauses
-    /// (`(x.x)`) as legal alongside `(.)`/`(..)`/`(...)`; a numeric pause
-    /// word on a syllabification tier must classify as a pause filler, not
-    /// fail `phone:CODE` tokenization.
-    #[test]
-    fn classify_syl_word_accepts_numeric_pause() {
-        use crate::model::{PauseDuration, TimedPause};
-        let kind = classify_syl_word("(1.5)").expect("numeric pause is a legal filler");
-        assert_eq!(
-            kind,
-            SylWordKind::PauseFiller(PauseDuration::Timed(TimedPause::new("1.5").unwrap()))
-        );
-    }
-
-    #[test]
-    fn classify_syl_word_accepts_minutes_seconds_numeric_pause() {
-        let kind = classify_syl_word("(1:02.5)").expect("minutes:seconds pause is legal");
-        assert!(matches!(
-            kind,
-            SylWordKind::PauseFiller(crate::model::PauseDuration::Timed(_))
-        ));
-    }
-
-    #[test]
-    fn is_pause_marker_recognizes_all_legal_forms() {
-        // Phon's numeric form is CHAT's `(x.x)`, not every spelling the
-        // standalone numeric projection accepts (such as integer-only `2`).
-        for marker in ["(.)", "(..)", "(...)", "(1.5)", "(2.)", "(1:02.5)"] {
-            assert!(is_pause_marker(marker), "{marker} should be a pause marker");
-        }
-        for not_a_pause in ["(x)", "k:O", "kæt", "()", "(2)", "(+1.5)", "(1:02)"] {
-            assert!(
-                !is_pause_marker(not_a_pause),
-                "{not_a_pause} should not be a pause marker"
-            );
-        }
     }
 }

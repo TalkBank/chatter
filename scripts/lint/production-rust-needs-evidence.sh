@@ -24,8 +24,9 @@
 #   * a `#[test]`, `#[cfg(test)]` or similar marker ADDED by this diff, which
 #     is how most of this repo's unit tests live: inside the file they test
 #   * a file under `spec/`. In this repo the spec system IS the test corpus: a
-#     construct or parser bug is fixed by writing the spec first, and `just
-#     regen` turns it into fixtures. A spec example is a failing test.
+#     construct or parser bug is fixed by writing the spec first, and an
+#     example file under `spec/rules/` is judged as it is by the example
+#     harness. A spec example is a failing test.
 #   * a file under `corpus/` or `grammar/test/`, the two other fixture homes
 #
 # # The escape hatch, which is the every-touch rule's own words
@@ -67,7 +68,7 @@ is_generated_path() {
     local path=$1
     local base=${path##*/}
     case "$base" in
-        node_types.rs|generated_traversal.rs|generated_*.rs) return 0 ;;
+        node_types.rs|generated_*.rs) return 0 ;;
     esac
     case "$path" in
         */generated/*|generated/*) return 0 ;;
@@ -173,7 +174,7 @@ THE LOOP is red first, then green. Three ways forward, in preference order:
   1. Make the change a TYPE change the compiler refuses before it, and say so
      in the message:   Red: the compiler, at N call sites of X
   2. Stage the failing test or the spec example that was red. In this repo a
-     spec file under spec/ IS the failing test; \`just regen\` makes it fixtures.
+     spec file under spec/ IS the failing test; the example harness judges it.
   3. If the edit genuinely admits neither, say so and say why, in a trailer on
      its own line in the message body:
 

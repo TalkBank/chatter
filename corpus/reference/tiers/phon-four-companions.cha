@@ -1,0 +1,14 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	phon-four-companions, audio
+*CHI:	cat . 0_300
+%mod:	kæt
+%pho:	kæt
+%modsyl:	k:Oæ:Nt:C
+%phosyl:	k:Oæ:Nt:C
+%phoaln:	k↔k,æ↔æ,t↔t
+%phoint:	k 0_100 æ 100_200 t 200_300
+@End

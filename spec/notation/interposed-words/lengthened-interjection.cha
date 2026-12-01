@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	spa
+@Participants:	CHI Target_Child, INV Investigator
+@ID:	spa|sample|CHI|||||Target_Child|||
+@ID:	spa|sample|INV|||||Investigator|||
+*CHI:	esta caja pesa mucho &*INV:a:nda@i .
+%mor:	det|este-Dem-Fem-Sing noun|caja-Fem-Sing verb|pesar-Fin-Ind-Pres-S3 adv|mucho .
+@End

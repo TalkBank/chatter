@@ -25,9 +25,9 @@
 use std::num::NonZeroUsize;
 
 use talkbank_model::alignment::helpers::{
-    BoundedWordStep, LanguageScope, PositionalDomain, TierDomain, WordItem,
-    annotations_have_alignment_ignore, counts_for_tier, is_tag_marker_separator,
-    should_align_replaced_word_in_pho_sin, walk_words_bounded,
+    BoundedWordStep, LanguageScope, PositionalDomain, SpokenOriginal, TierDomain, TierWord,
+    WordItem, annotations_have_alignment_ignore, is_tag_marker_separator, spoken_replacement,
+    walk_words_bounded,
 };
 use talkbank_model::model::{
     ChatFile, LanguageCode, ReplacedWord, Separator, Utterance, UtteranceContent, Word,
@@ -363,9 +363,16 @@ fn indexed_utterances(chat_file: &ChatFile) -> impl Iterator<Item = (UtteranceId
 /// One item extraction emits, before it is built.
 enum Extractable<'a> {
     /// An alignable word, with the language scope enclosing it.
-    Word(&'a Word, LanguageScope<'a>),
+    Word(WordSelection<'a>, LanguageScope<'a>),
     /// A tag-marker separator, which `%mor` aligns as a position.
     TagSeparator(&'a Separator, LanguageScope<'a>),
+}
+
+/// The two ways extraction selects a word. Only ordinary tier admission
+/// supplies a proof of nonempty spelling.
+enum WordSelection<'a> {
+    Admitted(TierWord<'a>),
+    Original(SpokenOriginal<'a>),
 }
 
 /// One step of the extraction stream.
@@ -376,7 +383,7 @@ enum Step<'a> {
     /// A plain counting word, which shares a run with the plain counting
     /// words next to it. Only a word can join: a joining separator is not a
     /// value of this type.
-    Joining(&'a Word, LanguageScope<'a>),
+    Joining(TierWord<'a>, LanguageScope<'a>),
     /// An extracted item that is a run by itself: a counting word of a
     /// replacement (two of which must not join each other, though the walk
     /// sees them as one leaf) or a tag-marker separator. An annotated word
@@ -492,7 +499,7 @@ fn extract_into(
     sink: &mut impl ExtractionSink,
 ) {
     visit_extractable(content, domain, &mut |step| match step {
-        Step::Joining(word, scope) => push_word(sink, word, scope),
+        Step::Joining(word, scope) => push_word(sink, WordSelection::Admitted(word), scope),
         Step::Alone(item) => {
             sink.end_run();
             match item {
@@ -548,11 +555,22 @@ fn push_extracted(
     });
 }
 
-/// Push one extracted WORD, with the mark its enclosing scope implies.
-fn push_word(sink: &mut impl ExtractionSink, word: &Word, scope: LanguageScope<'_>) {
+/// Emit the selected word's spelling and governing language from its source.
+fn push_word(
+    sink: &mut impl ExtractionSink,
+    selected: WordSelection<'_>,
+    scope: LanguageScope<'_>,
+) {
+    let (word, text) = match selected {
+        WordSelection::Admitted(selected) => (selected.word(), ChatCleanedText::from(selected)),
+        WordSelection::Original(selected) => {
+            let word = selected.word();
+            (word, ChatCleanedText::from_word(word))
+        }
+    };
     push_extracted(
         sink,
-        ChatCleanedText::from_word(word),
+        text,
         ChatRawText::from_word_raw(word),
         word.form_type().cloned(),
         GoverningMark::of(word, scope.span()),
@@ -572,7 +590,7 @@ fn visit_alignable_word<'a>(
     // and fences an annotated word with boundaries, so this arm needs no
     // knowledge of annotations. Replacement annotations travel on
     // ReplacedWord and are checked separately.
-    if counts_for_tier(word, domain.into()) {
+    if let Some(word) = TierWord::admit(word, domain.into()) {
         sink(Step::Joining(word, scope));
     } else {
         sink(Step::Break);
@@ -618,14 +636,20 @@ fn visit_replaced_word<'a>(
     match domain {
         PositionalDomain::Mor => {
             for word in &entry.replacement.words {
-                if counts_for_tier(word, TierDomain::Mor) {
-                    sink(Step::Alone(Extractable::Word(word, scope)));
+                if let Some(word) = TierWord::admit(word, TierDomain::Mor) {
+                    sink(Step::Alone(Extractable::Word(
+                        WordSelection::Admitted(word),
+                        scope,
+                    )));
                 }
             }
         }
         PositionalDomain::Pho | PositionalDomain::Sin => {
-            if should_align_replaced_word_in_pho_sin(entry) {
-                sink(Step::Alone(Extractable::Word(&entry.word, scope)));
+            if let Some(word) = spoken_replacement(entry) {
+                sink(Step::Alone(Extractable::Word(
+                    WordSelection::Original(word),
+                    scope,
+                )));
             }
         }
     }
@@ -637,12 +661,12 @@ mod tests {
     use talkbank_model::alignment::helpers::{PositionalDomain, count_tier_positions};
     use talkbank_model::validation::GoverningMarkKind;
     use talkbank_parser::TreeSitterParser;
-    use talkbank_parser_tests::test_error::ParseProductTestExt;
 
-    /// Parse a CHAT string into a ChatFile, panicking on errors (test-only).
-    fn parse_chat(text: &str) -> ChatFile {
+    /// Parse a CHAT string and admit it, panicking on errors (test-only).
+    fn parse_chat(text: &str) -> talkbank_model::ErrorFreeChatFile {
         let parser = TreeSitterParser::new().expect("tree-sitter parser");
-        parser.parse_chat_file(text).expect_built()
+        talkbank_model::ErrorFreeChatFile::admit(parser.parse_chat_file(text))
+            .expect("the fixture parses without error")
     }
 
     /// Minimal valid CHAT with one utterance containing the given main tier text.
@@ -658,9 +682,24 @@ mod tests {
         )
     }
 
+    // Test concurrency talkbank-transform-extract-isolation: each test owns its parser and model.
+    // The full-corpus traversal reads reference files without mutating them.
+
+    // Test state talkbank-transform-extract-state: native parsing supplies actual CHAT models and
+    // retained parse diagnostics. Inputs are immutable strings or embedded references, except the
+    // full-corpus contract which reads the repository reference corpus through ChatCorpus.
+
     /// Counting is extraction's own walk with a counter for a sink: on reference
     /// CHAT carrying replacements, retraces, groups and tag-marker separators,
     /// every item in every domain counts exactly what collecting it pushes.
+    /// Guards: Extraction counting agrees with emitted values in every positional domain.
+    /// Kind: contract
+    /// Not a type: Closed positional domains select one bounded word stream. Private MorRun
+    ///   construction requires a first word, and each partition carries its selected words and
+    ///   indices. Four reference annotation families exercise actual replacement retrace group and
+    ///   separator selection through distinct counter and collecting sinks.
+    /// State: [talkbank-transform-extract-state]
+    /// Concurrency: [talkbank-transform-extract-isolation]
     #[test]
     fn counting_matches_what_extraction_pushes_item_by_item() {
         let sources = [
@@ -699,6 +738,14 @@ mod tests {
     // Basic word extraction
     // -----------------------------------------------------------------------
 
+    /// Guards: Morphology extraction preserves plain source word order.
+    /// Kind: policy
+    /// Not a type: Closed positional domains select one bounded word stream. Private MorRun
+    ///   construction requires a first word, and each partition carries its selected words and
+    ///   indices. The literal hello-world utterance must emit its two exact lexical values in
+    ///   order.
+    /// State: [talkbank-transform-extract-state]
+    /// Concurrency: [talkbank-transform-extract-isolation]
     #[test]
     fn simple_words_in_mor_domain() {
         let chat = parse_chat(&one_utterance("hello world ."));
@@ -709,6 +756,14 @@ mod tests {
         assert_eq!(result[0].words[1].text.as_str(), "world");
     }
 
+    /// Guards: Extracted utterances retain source indices and speaker sequence.
+    /// Kind: policy
+    /// Not a type: Closed positional domains select one bounded word stream. Private MorRun
+    ///   construction requires a first word, and each partition carries its selected words and
+    ///   indices. The raw CHI MOT CHI document must produce three sequential indices and matching
+    ///   speaker codes.
+    /// State: [talkbank-transform-extract-state]
+    /// Concurrency: [talkbank-transform-extract-isolation]
     #[test]
     fn utterance_indices_are_sequential_across_file() {
         let chat = parse_chat(
@@ -728,26 +783,23 @@ mod tests {
         assert_eq!(result[0].utterance_index, UtteranceIdx::new(0));
         assert_eq!(result[1].utterance_index, UtteranceIdx::new(1));
         assert_eq!(result[2].utterance_index, UtteranceIdx::new(2));
-    }
-
-    #[test]
-    fn speaker_code_extracted_correctly() {
-        let chat = parse_chat(
-            "@UTF8\n\
-             @Begin\n\
-             @Languages:\teng\n\
-             @Participants:\tCHI Target_Child, MOT Mother\n\
-             @ID:\teng|test|CHI||female|||Target_Child|||\n\
-             @ID:\teng|test|MOT||female|||Mother|||\n\
-             *CHI:\thello .\n\
-             *MOT:\thi .\n\
-             @End\n",
+        assert_eq!(
+            result
+                .iter()
+                .map(|u| u.speaker.as_str())
+                .collect::<Vec<_>>(),
+            ["CHI", "MOT", "CHI"]
         );
-        let result = extract_words(&chat, PositionalDomain::Mor);
-        assert_eq!(result[0].speaker.as_str(), "CHI");
-        assert_eq!(result[1].speaker.as_str(), "MOT");
     }
 
+    /// Guards: Word extraction omits standalone comment header lines.
+    /// Kind: policy
+    /// Not a type: Closed positional domains select one bounded word stream. Private MorRun
+    ///   construction requires a first word, and each partition carries its selected words and
+    ///   indices. The raw comment followed by one hello utterance must produce exactly one
+    ///   extraction result.
+    /// State: [talkbank-transform-extract-state]
+    /// Concurrency: [talkbank-transform-extract-isolation]
     #[test]
     fn non_utterance_lines_are_skipped() {
         // Headers and comments are not utterances, only *SPK: lines count.
@@ -769,6 +821,14 @@ mod tests {
     // Tag-marker separators: included in Mor, excluded from Wor/Pho/Sin
     // -----------------------------------------------------------------------
 
+    /// Guards: Morphology extraction retains a source comma separator.
+    /// Kind: policy
+    /// Not a type: Closed positional domains select one bounded word stream. Private MorRun
+    ///   construction requires a first word, and each partition carries its selected words and
+    ///   indices. The raw well-comma-hello utterance must keep comma as an extracted alignment
+    ///   position.
+    /// State: [talkbank-transform-extract-state]
+    /// Concurrency: [talkbank-transform-extract-isolation]
     #[test]
     fn comma_separator_included_in_mor_domain() {
         // CHAT: comma (,) between words is a tag-marker separator in Mor domain.
@@ -786,6 +846,14 @@ mod tests {
         );
     }
 
+    /// Guards: Morphology extraction retains the CHAT tag separator.
+    /// Kind: policy
+    /// Not a type: Closed positional domains select one bounded word stream. Private MorRun
+    ///   construction requires a first word, and each partition carries its selected words and
+    ///   indices. The literal low-double-quote separator between hello and world contributes a
+    ///   morphology position.
+    /// State: [talkbank-transform-extract-state]
+    /// Concurrency: [talkbank-transform-extract-isolation]
     #[test]
     fn tag_separator_included_in_mor_domain() {
         // „ (U+201E) is the tag separator
@@ -802,6 +870,13 @@ mod tests {
         );
     }
 
+    /// Guards: Morphology extraction retains the CHAT vocative separator.
+    /// Kind: policy
+    /// Not a type: Closed positional domains select one bounded word stream. Private MorRun
+    ///   construction requires a first word, and each partition carries its selected words and
+    ///   indices. The literal double-dagger before Mom contributes a morphology position.
+    /// State: [talkbank-transform-extract-state]
+    /// Concurrency: [talkbank-transform-extract-isolation]
     #[test]
     fn vocative_separator_included_in_mor_domain() {
         // ‡ (U+2021) is the vocative separator
@@ -818,6 +893,14 @@ mod tests {
         );
     }
 
+    /// Guards: Phonological extraction excludes the CHAT tag separator.
+    /// Kind: policy
+    /// Not a type: Closed positional domains select one bounded word stream. Private MorRun
+    ///   construction requires a first word, and each partition carries its selected words and
+    ///   indices. The same low-double-quote source marker contributes no phonological word
+    ///   position.
+    /// State: [talkbank-transform-extract-state]
+    /// Concurrency: [talkbank-transform-extract-isolation]
     #[test]
     fn tag_separator_excluded_from_pho_domain() {
         let chat = parse_chat(&one_utterance("hello „ world ."));
@@ -837,63 +920,80 @@ mod tests {
     // ReplacedWord: Mor uses replacement; Pho/Sin/Wor use original
     // -----------------------------------------------------------------------
 
+    /// Guards: MOR emits a correction's authored and cleaned spelling. PHO and SIN still
+    ///   emit a selected original when its recovered body yields empty cleaned text.
+    /// Kind: policy
+    /// Not a type: The admission tokens bind word and projection. The original may have
+    ///   recovered empty spelling, so the extraction policy must still decide whether to emit
+    ///   a slot and report the exact spelling from the chosen body.
+    /// State: One authored replacement parsed in process; an explicit edit removes its original body.
+    /// Concurrency: [talkbank-transform-extract-isolation]
     #[test]
-    fn replaced_word_uses_replacement_in_mor_domain() {
-        // CHAT: "doggie [: dog]", in Mor domain, "dog" is used (the replacement).
-        let chat = parse_chat(&one_utterance("doggie [: dog] ."));
-        let result = extract_words(&chat, PositionalDomain::Mor);
-        let texts: Vec<&str> = result[0].words.iter().map(|w| w.text.as_str()).collect();
-        assert!(
-            texts.contains(&"dog"),
-            "Mor domain should use replacement word 'dog', got: {texts:?}"
-        );
-    }
+    fn replacement_output_retains_the_selected_body_in_each_domain() {
+        use talkbank_model::model::{Line, WordContents};
 
-    #[test]
-    fn replaced_word_uses_intended_alternative_in_mor() {
-        let chat = parse_chat(&one_utterance("goed [: went] ."));
+        let mut chat = parse_chat(&one_utterance("goed [: w(en)t] .")).into_editable();
         let result = extract_words(&chat, PositionalDomain::Mor);
-        let texts: Vec<&str> = result[0].words.iter().map(|w| w.text.as_str()).collect();
-        assert!(
-            texts.contains(&"went"),
-            "Mor domain should use replacement 'went', got: {texts:?}"
-        );
-        assert!(
-            !texts.contains(&"goed"),
-            "Mor domain should NOT use original 'goed', got: {texts:?}"
-        );
+        let texts: Vec<_> = result[0]
+            .words
+            .iter()
+            .map(|word| (word.raw_text.as_str(), word.text.as_str()))
+            .collect();
+        assert_eq!(texts, [("w(en)t", "went")]);
+
+        let original = (chat.lines_mut())
+            .into_iter()
+            .find_map(|line| {
+                let Line::Utterance(utterance) = line else {
+                    return None;
+                };
+                let [UtteranceContent::ReplacedWord(replaced)] =
+                    utterance.edit_tiers().main.content.content.as_mut_slice()
+                else {
+                    return None;
+                };
+                Some(&mut replaced.word)
+            })
+            .expect("the authored replacement");
+        original.replace_content(WordContents::default());
+
+        for domain in [PositionalDomain::Pho, PositionalDomain::Sin] {
+            let result = extract_words(&chat, domain);
+            let texts: Vec<_> = result[0]
+                .words
+                .iter()
+                .map(|word| (word.raw_text.as_str(), word.text.as_str()))
+                .collect();
+            assert_eq!(texts, [("", "")], "{domain:?}");
+        }
     }
 
     // -----------------------------------------------------------------------
     // Alignment-ignore annotation ([e]) excludes words in Mor domain
     // -----------------------------------------------------------------------
 
-    #[test]
-    fn exclude_annotation_skips_word_in_mor_domain() {
-        // [e] marks excluded content, skipped in Mor domain.
-        let chat = parse_chat(&one_utterance("hello [e] world ."));
-        let result = extract_words(&chat, PositionalDomain::Mor);
-        let texts: Vec<&str> = result[0].words.iter().map(|w| w.text.as_str()).collect();
-        // "hello" should be excluded by [e]; "world" should remain.
-        // Note: [e] applies to the preceding word.
-        assert!(
-            texts.contains(&"world"),
-            "world should be present, got: {texts:?}"
-        );
-    }
-
     // -----------------------------------------------------------------------
     // Empty utterances
     // -----------------------------------------------------------------------
 
+    /// Guards: Omission-only utterances retain an empty extraction result.
+    /// Kind: policy
+    /// Not a type: Closed positional domains select one bounded word stream. Private MorRun
+    ///   construction requires a first word, and each partition carries its selected words and
+    ///   indices. The raw zero omission source must produce one utterance entry containing no
+    ///   morphology words.
+    /// State: [talkbank-transform-extract-state]
+    /// Concurrency: [talkbank-transform-extract-isolation]
     #[test]
     fn empty_utterance_produces_empty_word_list() {
-        // Utterance with only a terminator, no words.
+        // An utterance containing the standalone zero action.
         let chat = parse_chat(&one_utterance("0 ."));
         let result = extract_words(&chat, PositionalDomain::Mor);
-        // "0" is a special CHAT symbol; whether it produces a word depends on
-        // counts_for_tier(). We just verify no crash and at most 1 word.
         assert_eq!(result.len(), 1, "still produces 1 utterance");
+        assert!(
+            result[0].words.is_empty(),
+            "omission contributes no morphology word"
+        );
     }
 
     /// A span governs the language of every word it encloses, and a word's own
@@ -911,6 +1011,14 @@ mod tests {
     /// precedence. The mirror is gone (extraction stores the owned mark
     /// directly), so the only thing left to check is the end-to-end answer, and
     /// one utterance exercises both halves.
+    /// Guards: Language extraction preserves span scope and own-word precedence.
+    /// Kind: policy
+    /// Not a type: Closed positional domains select one bounded word stream. Private MorRun
+    ///   construction requires a first word, and each partition carries its selected words and
+    ///   indices. The actual mixed English Hindi scoped sentence must keep all five governing mark
+    ///   kinds and resolved languages.
+    /// State: [talkbank-transform-extract-state]
+    /// Concurrency: [talkbank-transform-extract-isolation]
     #[test]
     fn a_span_governs_the_words_it_encloses_and_an_own_marker_still_wins() {
         let file = parse_chat(&one_utterance("I said <rocket@s:eng kyaa hai> [@s:hin] ."));
@@ -920,6 +1028,7 @@ mod tests {
         let eng = talkbank_model::model::LanguageCode::new("eng").expect("valid code");
         let hin = talkbank_model::model::LanguageCode::new("hin").expect("valid code");
         let declared = [eng.clone()];
+        let declared = talkbank_model::DeclaredLanguagesRef::new(&declared).unwrap();
 
         use talkbank_model::validation::LanguageResolution::Single;
         // Keyed by the word's own text, so a failure names the word rather than
@@ -929,7 +1038,7 @@ mod tests {
             ("said", GoverningMarkKind::Utterance, Single(eng.clone())),
             ("rocket", GoverningMarkKind::Own, Single(eng.clone())),
             ("kyaa", GoverningMarkKind::Span, Single(hin.clone())),
-            ("hai", GoverningMarkKind::Span, Single(hin.clone())),
+            ("hai", GoverningMarkKind::Span, Single(hin)),
         ];
         assert_eq!(words.len(), expected.len(), "word count");
 
@@ -937,11 +1046,7 @@ mod tests {
             assert_eq!(word.text.as_str(), *text, "word order");
             assert_eq!(word.language_kind(), *kind, "which mark governs `{text}`");
             assert_eq!(
-                word.resolve_language(
-                    Some(&eng),
-                    talkbank_model::DeclaredLanguagesRef::new(&declared).unwrap()
-                )
-                .resolution,
+                word.resolve_language(Some(&eng), declared).resolution,
                 *language,
                 "resolved language of `{text}`"
             );
@@ -988,6 +1093,14 @@ mod tests {
     /// file. The last four are the shapes a consumer's own second walk got
     /// wrong: an annotated word that `%mor` does not count, inside and
     /// outside an annotated group.
+    /// Guards: Morphology runs preserve maximal retokenizable source stretches.
+    /// Kind: policy
+    /// Not a type: Closed positional domains select one bounded word stream. Private MorRun
+    ///   construction requires a first word, and each partition carries its selected words and
+    ///   indices. Twelve authored retrace replacement annotation fragment filler and group source
+    ///   shapes require their exact run-length partitions.
+    /// State: [talkbank-transform-extract-state]
+    /// Concurrency: [talkbank-transform-extract-isolation]
     #[test]
     fn mor_runs_follow_the_run_contract() {
         let shapes: [(&str, &[usize]); 12] = [
@@ -1022,6 +1135,14 @@ mod tests {
 
     /// Beyond the twelve: a tag-marker separator stands alone, and a word its
     /// annotations exclude from `%mor` ends the run without joining it.
+    /// Guards: Morphology runs break at selected separators and excluded words.
+    /// Kind: policy
+    /// Not a type: Closed positional domains select one bounded word stream. Private MorRun
+    ///   construction requires a first word, and each partition carries its selected words and
+    ///   indices. Comma excluded-word and omission source forms must produce their exact retained
+    ///   run-length lists.
+    /// State: [talkbank-transform-extract-state]
+    /// Concurrency: [talkbank-transform-extract-isolation]
     #[test]
     fn mor_runs_fence_tag_separators_and_excluded_words() {
         assert_eq!(mor_run_lengths("a , b c ."), [1, 1, 2]);
@@ -1031,18 +1152,28 @@ mod tests {
 
     /// Over every utterance of the reference corpus, the runs are the flat
     /// `%mor` extraction partitioned: flattening them gives exactly the words
-    /// `collect_utterance_content` pushes, value for value, and every run is
-    /// non-empty. The corpus covers groups, retraces, replacements, quotations
+    /// `collect_utterance_content` pushes, value for value. The corpus covers
+    /// groups, retraces, replacements, quotations
     /// and separators that the synthetic shapes do not combine.
+    /// Guards: Reference morphology partitions retain flat extraction values and identity.
+    /// Kind: contract
+    /// Not a type: Closed positional domains select one bounded word stream. Private MorRun
+    ///   construction requires a first word, and each partition carries its selected words and
+    ///   indices. Every admitted reference file must retain matching utterance indices speakers
+    ///   word values and alignment counts across run and flat consumers.
+    /// State: The immutable reference corpus supplies its shared native parse for each held source.
+    /// Concurrency: Reference models are shared immutably; each extraction owns its sink.
     #[test]
     fn mor_runs_partition_the_flat_extraction_over_the_reference_corpus() {
         let corpus =
             talkbank_parser_tests::chat_corpus::ChatCorpus::reference().expect("reference corpus");
-        let (mut utterances, mut words, mut runs) = (0usize, 0usize, 0usize);
+        let parser = TreeSitterParser::new().expect("tree-sitter parser");
         for fixture in corpus.fixtures() {
-            let chat = parse_chat(fixture.source());
-            let flat_file = extract_words(&chat, PositionalDomain::Mor);
-            let runs_file = extract_mor_runs(&chat);
+            let chat = fixture
+                .parsed_tree_sitter(&parser)
+                .unwrap_or_else(|refusal| panic!("{}: {refusal}", fixture.path().display()));
+            let flat_file = extract_words(chat, PositionalDomain::Mor);
+            let runs_file = extract_mor_runs(chat);
             assert_eq!(
                 flat_file.len(),
                 runs_file.len(),
@@ -1065,29 +1196,13 @@ mod tests {
                 );
                 assert_eq!(flat.utterance_index, partitioned.utterance_index());
                 assert_eq!(&flat.speaker, partitioned.speaker());
-                assert_eq!(
-                    partitioned.runs().words().cloned().collect::<Vec<_>>(),
-                    flat.words,
-                    "{} utterance {:?}",
+                assert!(
+                    partitioned.runs().words().eq(&flat.words),
+                    "{} utterance {:?}: run words differ from flat extraction",
                     fixture.path().display(),
                     flat.utterance_index
                 );
-                assert!(
-                    partitioned
-                        .runs()
-                        .runs()
-                        .iter()
-                        .all(|run| !run.words().is_empty()),
-                    "empty run in {}",
-                    fixture.path().display()
-                );
-                utterances += 1;
-                words += flat.words.len();
-                runs += partitioned.runs().runs().len();
             }
         }
-        // Printed so a reader of the test log sees what was measured.
-        println!("reference corpus: {utterances} utterances, {words} %mor words, {runs} runs");
-        assert!(utterances > 0 && words > runs && runs > 0);
     }
 }

@@ -1,49 +1,72 @@
 use crate::ChatOptionFlag;
+use crate::Location;
+use crate::model::content::word::ca::NormalizeCaOmissions;
+use crate::model::{CaOptionEffect, MainTier};
+use crate::validation::ConversationMode;
 
-/// Semantic context supplied to fragment parsers.
+/// Retained semantic mode for a fragment parse.
 ///
-/// Whole-file parsing derives these semantics from headers. Fragment parsing does
-/// not have that information unless the caller provides it explicitly.
-///
-/// The context starts conservative and only carries semantics that are already
-/// known to affect fragment interpretation. More fields can be added as more
-/// file-level dependencies are formalized.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Whole-file admission observes its header. A fragment caller supplies this
+/// same mode explicitly when the surrounding file selects it.
+#[talkbank_derive::chat_model(infrastructure)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FragmentSemanticContext {
-    /// Effective `@Options` flags for the fragment.
-    pub option_flags: Vec<ChatOptionFlag>,
+    mode: ConversationMode,
 }
 
 impl FragmentSemanticContext {
-    /// Construct an empty fragment context.
-    #[inline]
-    pub fn new() -> Self {
-        Self::default()
+    /// A fragment without an enclosing option uses standard interpretation.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self::for_mode(ConversationMode::Standard)
     }
 
-    /// Replace the option flags carried by this context.
-    #[inline]
-    pub fn with_option_flags(mut self, option_flags: Vec<ChatOptionFlag>) -> Self {
-        self.option_flags = option_flags;
-        self
+    /// Retain an already established mode.
+    #[must_use]
+    pub const fn for_mode(mode: ConversationMode) -> Self {
+        Self { mode }
     }
 
-    /// Append one effective `@Options` flag.
-    #[inline]
-    pub fn with_option_flag(mut self, option_flag: ChatOptionFlag) -> Self {
-        self.option_flags.push(option_flag);
-        self
+    /// Use the producing header flags once to derive fragment semantics.
+    #[must_use]
+    pub fn from_flags<'a>(flags: impl IntoIterator<Item = &'a ChatOptionFlag>) -> Self {
+        Self::for_mode(ConversationMode::from_flags(flags))
     }
 
-    /// Return whether this fragment's `@Options` carry the `CA` flag.
+    /// The admitted semantic choice, which serves each fragment operation.
+    #[must_use]
+    pub const fn conversation_mode(&self) -> ConversationMode {
+        self.mode
+    }
+
+    /// Interpret the main tier in the caller's context.
     ///
-    /// The presence of the FLAG, not a claim that the fragment uses
-    /// CA-originated notation; see
-    /// [`CaOptionEffect`](crate::model::CaOptionEffect).
-    #[inline]
-    pub fn ca_mode(&self) -> bool {
-        self.option_flags
-            .iter()
-            .any(|flag| matches!(flag, ChatOptionFlag::Ca))
+    /// # Errors
+    ///
+    /// The location of a standalone parenthetical requiring CA context when
+    /// the caller's context does not supply it.
+    pub fn interpret_main_tier(&self, main: MainTier) -> Result<MainTier, Location> {
+        self.interpret_tier(main)
+    }
+
+    pub(super) fn interpret_tier<T: NormalizeCaOmissions>(
+        &self,
+        mut tier: T,
+    ) -> Result<T, Location> {
+        if self
+            .mode
+            .has_effect(CaOptionEffect::ParentheticalIsCaOmission)
+        {
+            tier.normalize_ca_omissions();
+        } else if let Some(location) = tier.main_tier().find_context_dependent_ca_omission() {
+            return Err(location);
+        }
+        Ok(tier)
+    }
+}
+
+impl Default for FragmentSemanticContext {
+    fn default() -> Self {
+        Self::new()
     }
 }

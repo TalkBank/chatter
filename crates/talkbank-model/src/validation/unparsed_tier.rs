@@ -1,7 +1,7 @@
-//! Validation for a dependent tier that declares no content (E756).
+//! Shared dependent-tier naming warnings (W111) and empty-content checks (E756).
 //!
-//! One rule lives here: a tier line whose payload is absent or whitespace-only
-//! asserts an annotation that is not there.
+//! An absent or whitespace-only payload declares no annotation. A custom label
+//! that shadows a standard tier is diagnosed without interpreting its payload.
 //!
 //! History: born as W601 firing at Error severity (the warning-prefixed code
 //! was the bug; renumbered 2026-07-16, rejection unchanged), and wired ONLY to
@@ -13,14 +13,12 @@
 //! third code, on the grounds that E756's rule ("a tier whose content is empty
 //! declares nothing") was never `%x`-specific and only its NAME was.
 //!
-//! A sibling W602 check (deprecated `%xLABEL` where LABEL was a standard tier)
-//! was DELETED 2026-07-16 as dead code: the Phon `%x`-tier fold routes every
-//! known label to typed tier parsers, so labels like `xpho` never reach this
-//! path.
+//! W111 separately warns when a custom label shadows a supported standard tier.
+//! Payloads remain uninterpreted. The retired W602 number is never reused.
 //!
-//! Reference: <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! Reference: <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
+use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
 
 /// Report a dependent tier that declares no content.
 ///
@@ -45,7 +43,6 @@ pub(crate) fn check_dependent_tier_content(
 ) {
     let err = ParseError::new(
         ErrorCode::EmptyDependentTier,
-        Severity::Error,
         DiagnosticLocation::from(location),
         ErrorContext::new("", crate::Span::new(0, 0), ""),
         format!("Dependent tier %{label} has no content"),
@@ -54,4 +51,27 @@ pub(crate) fn check_dependent_tier_content(
         "A dependent tier must carry the annotation it declares; remove the empty tier line otherwise",
     );
     errors.report(err);
+}
+
+/// Warn from the admitted label classification, without inspecting its payload.
+///
+/// W111 examines the label only, so it is asked of every tier that carries
+/// a user-defined label: a `UserDefined` tier, and a user-defined line kept
+/// as unparsed text because its body could not be read. Whether the body is
+/// readable does not change what the label looks like.
+pub(crate) fn check_commented_standard_tier(
+    label: &crate::model::UserDefinedDependentTierLabel,
+    location: crate::Location,
+    errors: &impl ErrorSink,
+) {
+    if let Some(standard) = label.shadowed_standard_tier() {
+        errors.report(ParseError::at_location(
+            ErrorCode::CommentedStandardTier,
+            location,
+            format!("User-defined tier %{} looks like %{} commented out with x", label, standard.key()),
+        ).with_suggestion(format!(
+            "Restore %{} if this is standard annotation and validate its contents; choose a distinct custom name for a genuinely custom tier",
+            standard.key(),
+        )));
+    }
 }

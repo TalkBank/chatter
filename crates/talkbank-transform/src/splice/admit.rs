@@ -14,7 +14,7 @@
 //! utterance near its top and an unrelated parse error hundreds of lines
 //! later, and the whole file was refused for want of exactly this gate.
 
-use talkbank_model::model::{ChatFile, ParseHealthState, Utterance};
+use talkbank_model::model::{ParseHealthState, ReadChatFile, Utterance};
 
 use super::engine::{EditProvenance, EditTarget, RecoverySafety, SpliceEdit};
 
@@ -47,6 +47,12 @@ pub struct Skipped {
 
 /// The partition of offered edits into applied and skipped.
 ///
+/// Guards: health admission cannot be forged from raw edit vectors.
+/// Kind: contract
+/// Not a type: this compiler control pins a public capability restriction because the external struct-literal caller must remain rejected at the health-admission boundary.
+/// State: an isolated downstream caller is compiled with typed parameters or a struct literal, without runtime resources.
+/// Concurrency: none, the compiler checks one caller.
+///
 /// ```compile_fail
 /// use talkbank_transform::splice::Admission;
 /// let forged = Admission { admitted: Vec::new(), skipped: Vec::new() };
@@ -77,6 +83,12 @@ impl Admission {
 /// Edits issued by health admission, not a publicly constructible success vector.
 /// This records the model's decision, not model/source identity or byte validity.
 ///
+/// Guards: accepted edit receipts cannot be constructed from an unchecked vector.
+/// Kind: contract
+/// Not a type: this compiler control pins a public capability restriction because the external tuple-constructor caller must remain rejected when accepted-edit payloads evolve.
+/// State: an isolated downstream caller is compiled with typed parameters or a struct literal, without runtime resources.
+/// Concurrency: none, the compiler checks one caller.
+///
 /// ```compile_fail
 /// use talkbank_transform::splice::AdmittedEdits;
 /// let forged = AdmittedEdits(Vec::new());
@@ -104,7 +116,7 @@ struct UtteranceScopedEdit<'a> {
 }
 
 impl<'a> UtteranceScopedEdit<'a> {
-    fn bind(file: &'a ChatFile, edit: SpliceEdit) -> Result<Self, Skipped> {
+    fn bind<F: ReadChatFile + ?Sized>(file: &'a F, edit: SpliceEdit) -> Result<Self, Skipped> {
         let utterance = file
             .utterance_containing(edit.target().start_offset())
             .filter(|utterance| match edit.target() {
@@ -129,11 +141,7 @@ impl<'a> UtteranceScopedEdit<'a> {
         let reason = match self.utterance.parse_health() {
             ParseHealthState::Clean => return Ok(self.edit),
             ParseHealthState::Unknown | ParseHealthState::Constructed => SkipReason::UnknownHealth,
-            ParseHealthState::Tainted(_) => match self.edit.recovery_safety() {
-                RecoverySafety::RequiresClean => SkipReason::TaintedUtterance,
-                RecoverySafety::RepairsTaintingSyntax => return Ok(self.edit),
-                RecoverySafety::VerifiedHeaderToken => return Ok(self.edit),
-            },
+            ParseHealthState::Tainted(_) => SkipReason::TaintedUtterance,
         };
         Err(Skipped {
             provenance: self.edit.provenance().clone(),
@@ -143,7 +151,7 @@ impl<'a> UtteranceScopedEdit<'a> {
 }
 
 /// Admit edits whose enclosing utterance parsed clean, plus catalog-owned
-/// edits typed as repairing their own recovery-tainted syntax.
+/// edits to a verified token of a recovery-free header.
 ///
 /// Health is tested for `Clean` EXPLICITLY rather than for "not Tainted".
 /// The two states differ precisely on `Unknown`, the derive default: an
@@ -153,18 +161,22 @@ impl<'a> UtteranceScopedEdit<'a> {
 /// the sentinel-shaped failure this engine exists to rule out, so the match
 /// below also rejects checked construction, which cannot certify source spans;
 /// `Clean` is the only one that admits.
-pub fn admit_edits(file: &ChatFile, edits: Vec<SpliceEdit>) -> Admission {
+pub fn admit_edits(file: &(impl ReadChatFile + ?Sized), edits: Vec<SpliceEdit>) -> Admission {
     let mut admission = Admission {
         admitted: Vec::new(),
         skipped: Vec::new(),
     };
 
     for edit in edits {
-        if matches!(edit.recovery_safety(), RecoverySafety::VerifiedHeaderToken) {
-            admission.admitted.push(edit);
-            continue;
-        }
-        match UtteranceScopedEdit::bind(file, edit).and_then(UtteranceScopedEdit::admit) {
+        // A header-token edit carries the catalog's proof and has no
+        // utterance; every other edit needs a clean enclosing utterance.
+        let admitted = match edit.recovery_safety() {
+            RecoverySafety::VerifiedHeaderToken => Ok(edit),
+            RecoverySafety::RequiresClean => {
+                UtteranceScopedEdit::bind(file, edit).and_then(UtteranceScopedEdit::admit)
+            }
+        };
+        match admitted {
             Ok(edit) => admission.admitted.push(edit),
             Err(skipped) => admission.skipped.push(skipped),
         }
@@ -189,7 +201,7 @@ mod tests {
     /// `crates/talkbank-parser/tests/integration/test_parse_health_recovery.rs`
     /// to taint the parsing utterance without affecting any other utterance
     /// in the file. Discovered by running the real parser, not assumed.
-    fn parse_two_utterance_fixture() -> ChatFile {
+    fn parse_two_utterance_fixture() -> talkbank_model::LenientChatFile {
         let parser = TreeSitterParser::new().expect("grammar loads");
         let errors = ErrorCollector::new();
         let input = "@UTF8\n@Begin\n*CHI:\thello .\n*CHI:\thello .\n%mor no_tab_separator\n@End\n";
@@ -214,6 +226,15 @@ mod tests {
 
     /// The whole point of the ruling: a broken region elsewhere in the file
     /// must not block a fix in a region that parsed clean.
+    /// Guards: Unrelated recovered content does not block editing a clean utterance.
+    /// Kind: boundary
+    /// Not a type: Admission privately owns the accepted/refused partition and consumes it into
+    ///   AdmittedEdits. RecoverySafety restricts catalog-issued recovery authority. Raw ChatFile
+    ///   models and edit locations still cross the health/policy admission edge. The supplied
+    ///   two-utterance source must admit the first utterance insertion despite malformed morphology
+    ///   in the second.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn an_edit_in_a_clean_utterance_is_admitted_despite_damage_elsewhere() {
         let file = parse_two_utterance_fixture();
@@ -242,6 +263,14 @@ mod tests {
     /// `ParseHealthState::Unknown` is `#[default]`, so it is indistinguishable
     /// from "no provenance was ever attached". Treating it as clean is exactly
     /// the silent-sentinel failure this engine exists to stop.
+    /// Guards: A constructed model without parse provenance cannot authorize a clean edit.
+    /// Kind: boundary
+    /// Not a type: Admission privately owns the accepted/refused partition and consumes it into
+    ///   AdmittedEdits. RecoverySafety restricts catalog-issued recovery authority. Raw ChatFile
+    ///   models and edit locations still cross the health/policy admission edge. The explicitly
+    ///   constructed Unknown-health main tier must refuse the insertion with UnknownHealth.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn unknown_health_is_refused_not_treated_as_clean() {
         // Ordinary construction cannot certify parser provenance, even when
@@ -259,7 +288,7 @@ mod tests {
             },
         );
         let utterance = Utterance::new(main);
-        let file = ChatFile::new(vec![Line::Utterance(Box::new(utterance))]);
+        let file = talkbank_model::ChatFile::new(vec![Line::Utterance(Box::new(utterance))]);
 
         let admission = admit_edits(&file, vec![make_edit(EditTarget::InsertAt(5))]);
 
@@ -272,6 +301,15 @@ mod tests {
         assert_eq!(admission.skipped()[0].reason, SkipReason::UnknownHealth);
     }
 
+    /// Guards: A recovered utterance refuses an ordinary transform edit.
+    /// Kind: boundary
+    /// Not a type: Admission privately owns the accepted/refused partition and consumes it into
+    ///   AdmittedEdits. RecoverySafety restricts catalog-issued recovery authority. Raw ChatFile
+    ///   models and edit locations still cross the health/policy admission edge. The supplied
+    ///   malformed morphology must taint its own utterance and produce TaintedUtterance for the
+    ///   insertion.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn an_edit_in_a_tainted_utterance_is_skipped_with_a_reason() {
         let file = parse_two_utterance_fixture();
@@ -297,41 +335,14 @@ mod tests {
         assert_eq!(admission.skipped()[0].reason, SkipReason::TaintedUtterance);
     }
 
-    #[test]
-    fn an_e750_edit_is_admitted_to_repair_the_recovery_that_tainted_its_utterance() {
-        let source = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\t< dog> [/] dog .\n@End\n";
-        let parser = TreeSitterParser::new().expect("grammar loads");
-        let diagnosis = crate::splice::FixDiagnosis::observe(
-            &parser,
-            source,
-            talkbank_model::validation::ValidationPolicy::new(
-                talkbank_model::RuleSelection::new(),
-                talkbank_model::validation::AlignmentValidation::Structure,
-            ),
-            talkbank_model::model::TranscriptName::Anonymous,
-        );
-        let diagnostic = diagnosis
-            .findings()
-            .find(|error| error.code.as_str() == "E750")
-            .expect("fixture emits E750");
-        let fix = diagnostic.catalog().into_offer().expect("E750 has a fix");
-        let edits = match fix.into_kind() {
-            crate::splice::FixKind::Mechanical(edits) | crate::splice::FixKind::Semantic(edits) => {
-                edits
-            }
-            crate::splice::FixKind::Alternatives(_) => panic!("E750 is deterministic"),
-        };
-
-        let admission = admit_edits(diagnosis.document(), edits);
-
-        assert_eq!(admission.admitted().len(), 1);
-        assert!(
-            admission.skipped().is_empty(),
-            "got {:?}",
-            admission.skipped()
-        );
-    }
-
+    /// Guards: An ordinary transform edit outside utterances receives no speech authority.
+    /// Kind: boundary
+    /// Not a type: Admission privately owns the accepted/refused partition and consumes it into
+    ///   AdmittedEdits. RecoverySafety restricts catalog-issued recovery authority. Raw ChatFile
+    ///   models and edit locations still cross the health/policy admission edge. The byte-zero
+    ///   insertion before the supplied utterances must yield OutsideAnyUtterance.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn an_edit_matching_no_utterance_is_skipped_rather_than_applied() {
         let file = parse_two_utterance_fixture();

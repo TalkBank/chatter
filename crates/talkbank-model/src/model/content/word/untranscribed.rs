@@ -4,7 +4,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Untranscribed_Material>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#UntranscribedMaterial_Code>
 
-use crate::model::WriteChat;
+use crate::model::{NonEmptyLiteral, NonEmptyStr, WriteChat};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talkbank_derive::{SemanticEq, SpanShift};
@@ -67,9 +67,21 @@ pub enum UntranscribedStatus {
 /// because there is nowhere to put the omission.
 struct Spellings {
     /// What CHAT requires: the marker's letter, three times, lowercase.
-    canonical: &'static str,
+    canonical: NonEmptyLiteral,
     /// The letter twice, which CHAT rejects and which E241 offers to repair.
     shortened: &'static str,
+}
+
+// The three literals are checked in const evaluation, before the vocabulary
+// can expose a nonempty marker to a consumer.
+macro_rules! marker_literal {
+    ($text:literal) => {{
+        const CHECKED: NonEmptyLiteral = match NonEmptyLiteral::new($text) {
+            Ok(text) => text,
+            Err(_) => panic!("empty untranscribed marker"),
+        };
+        CHECKED
+    }};
 }
 
 /// How a token is spelled, relative to the untranscribed-marker vocabulary.
@@ -121,6 +133,7 @@ impl MarkerSpelling {
                 canonical,
                 shortened,
             } = status.spellings();
+            let canonical = canonical.as_non_empty().as_str();
             // Order matters, and only here: the exact spelling is also a
             // case-insensitive match for itself, so `Canonical` has to be
             // decided before `Miscased` or nothing would ever be canonical.
@@ -137,6 +150,15 @@ impl MarkerSpelling {
         Self::NotAMarker
     }
 
+    /// Marker identity from its full spelling, including the miscased recovery form.
+    #[must_use]
+    pub const fn recognized(self) -> Option<UntranscribedStatus> {
+        match self {
+            Self::Canonical(status) | Self::Miscased(status) => Some(status),
+            Self::Shortened(_) | Self::NotAMarker => None,
+        }
+    }
+
     /// The marker this token was meant to be, when it is spelled WRONGLY.
     ///
     /// `None` for a canonical spelling as well as for a non-marker, because both
@@ -147,7 +169,7 @@ impl MarkerSpelling {
     /// An exhaustive match rather than an `if let`, so a fifth spelling class
     /// has to decide this at compile time instead of inheriting `None`.
     #[must_use]
-    pub fn misspelled(self) -> Option<UntranscribedStatus> {
+    pub const fn misspelled(self) -> Option<UntranscribedStatus> {
         match self {
             Self::Shortened(status) | Self::Miscased(status) => Some(status),
             Self::Canonical(_) | Self::NotAMarker => None,
@@ -174,15 +196,15 @@ impl UntranscribedStatus {
     const fn spellings(self) -> Spellings {
         match self {
             Self::Unintelligible => Spellings {
-                canonical: "xxx",
+                canonical: marker_literal!("xxx"),
                 shortened: "xx",
             },
             Self::Phonetic => Spellings {
-                canonical: "yyy",
+                canonical: marker_literal!("yyy"),
                 shortened: "yy",
             },
             Self::Untranscribed => Spellings {
-                canonical: "www",
+                canonical: marker_literal!("www"),
                 shortened: "ww",
             },
         }
@@ -194,29 +216,45 @@ impl UntranscribedStatus {
     /// below, asks here.
     #[must_use]
     pub const fn canonical(self) -> &'static str {
-        self.spellings().canonical
+        self.canonical_text().as_str()
     }
 
-    /// The marker this text spells, ignoring case.
-    ///
-    /// Case-insensitive because legacy corpora contain `XXX`, which is illegal
-    /// (E241) but unambiguously means untranscribed material. Treating it as an
-    /// ordinary word sent it to the morphotagger and produced spurious `%mor`.
-    ///
-    /// A SHORTENED form is deliberately not recognised here, and that is the
-    /// shipped behaviour rather than an oversight: `xx` has been rejected by
-    /// E241 for years without ever counting as untranscribed material, so a
-    /// file containing it is invalid and gets repaired rather than
-    /// reinterpreted. Recognising short forms would change what `%mor` is asked
-    /// to tag, which is a separate decision from whether the spelling is legal.
-    #[must_use]
-    pub fn from_marker_text(text: &str) -> Option<Self> {
-        match MarkerSpelling::of(text) {
-            MarkerSpelling::Canonical(status) | MarkerSpelling::Miscased(status) => Some(status),
-            MarkerSpelling::Shortened(_) | MarkerSpelling::NotAMarker => None,
+    pub(crate) const fn canonical_text(self) -> NonEmptyStr<'static> {
+        self.spellings().canonical.as_non_empty()
+    }
+
+    /// The canonical spelling as the text of a bare word (`xxx`), for a
+    /// builder that writes the marker as a word. Each kind's text is
+    /// admitted when this crate compiles, from the one spelling above.
+    pub(crate) const fn word_text(self) -> super::WordTextLiteral {
+        match self {
+            Self::Unintelligible => WORD_TEXTS[0],
+            Self::Phonetic => WORD_TEXTS[1],
+            Self::Untranscribed => WORD_TEXTS[2],
         }
     }
 }
+
+/// [`UntranscribedStatus::word_text`] for each kind, in declaration order.
+const WORD_TEXTS: [super::WordTextLiteral; 3] = {
+    // The panic is evaluated only while compiling this constant: it is how
+    // a marker spelling that is not word text becomes a compile error.
+    #[allow(
+        clippy::panic,
+        reason = "const evaluation: a refused marker spelling fails to compile"
+    )]
+    const fn admitted(kind: UntranscribedStatus) -> super::WordTextLiteral {
+        match super::WordTextLiteral::new(kind.canonical()) {
+            Ok(text) => text,
+            Err(_) => panic!("an untranscribed marker is admissible word text"),
+        }
+    }
+    [
+        admitted(UntranscribedStatus::Unintelligible),
+        admitted(UntranscribedStatus::Phonetic),
+        admitted(UntranscribedStatus::Untranscribed),
+    ]
+};
 
 impl WriteChat for UntranscribedStatus {
     /// Writes canonical CHAT marker text (`xxx`, `yyy`, or `www`).

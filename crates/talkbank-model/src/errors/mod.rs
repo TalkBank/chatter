@@ -8,9 +8,9 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //!
 //! # Examples
 //!
@@ -19,7 +19,7 @@
 //!
 //! // Create a span and push an error into a streaming sink
 //! let span = Span::new(0, 5);
-//! let error = ParseError::at_span(ErrorCode::ParseFailed, Severity::Error, span, "bad token");
+//! let error = ParseError::at_span(ErrorCode::ParseFailed, span, "bad token");
 //! let sink = ErrorCollector::new();
 //! sink.report(error);
 //! assert_eq!(sink.len(), 1);
@@ -45,6 +45,7 @@ pub mod config;
 pub mod context;
 /// Diagnostic KIND (Axis 1) and validation PROFILE (Axis 2): the exhaustive
 /// per-code registry that severity is derived from, never stored.
+///
 pub mod diagnostic_kind;
 /// Error enhancement utilities for adding line/column and source context.
 pub mod enhance;
@@ -58,15 +59,20 @@ mod generated_diagnostic_kind;
 /// Byte-offset line index for O(log n) line/column lookups.
 pub mod line_map;
 /// Offset-adjusting error sink for wrapper technique offset adjustment.
-pub mod offset_adjusting_sink;
+///
 /// Core diagnostic type: `ParseError` with source-backed context.
 pub mod parse_error;
 /// Collection type: `ParseErrors` and `ParseResult` type alias.
 pub mod parse_errors;
 mod physical_lines;
+mod positioned;
+pub use positioned::{
+    DisplayDiagnostics, OwnedDisplayDiagnostics, PositionedDiagnostics, SourceDiagnostics,
+};
 mod rebased_sink;
 pub use fragment_source::{
-    FragmentRangeError, FragmentRebaseError, FragmentSource, MAX_PARSER_INPUT_BYTES,
+    FragmentCoordinateError, FragmentCoordinates, FragmentLine, FragmentRangeError,
+    FragmentRebaseError, FragmentSource, MAX_PARSER_INPUT_BYTES,
 };
 /// Source location types: `DiagnosticLocation`, `ErrorLabel`, `Severity`, `ErrorVec`.
 pub mod location;
@@ -75,6 +81,7 @@ pub mod source_location;
 pub mod span_shift;
 /// Error sink adapter that duplicates diagnostics to two downstream sinks.
 pub mod tee_sink;
+mod tier_findings;
 
 #[cfg(test)]
 mod tests;
@@ -83,12 +90,12 @@ mod tests;
 pub use async_channel_sink::AsyncChannelErrorSink;
 pub use builder::ParseErrorBuilder;
 pub use clan_location::{ClanLocation, ClanLocationError, resolve_clan_location};
-pub use codes::{CheckStatus, ErrorCode, XPHON_ERROR_CODES, validation_rules_fingerprint};
+pub use codes::{CheckStatus, ErrorCode, validation_rules_fingerprint};
 pub use collectors::{ErrorCollector, ParseTracker};
 pub use completed_diagnostics::{CompletedDiagnostics, InternalFailure};
 pub use config::{LinkerChecks, RuleSelection};
 pub use context::{ErrorContext, SourceExcerptError};
-pub use diagnostic_kind::{DiagnosticKind, ValidationProfile, kind_of, severity};
+pub use diagnostic_kind::{DiagnosticKind, kind_of};
 pub use enhance::{enhance_errors_with_index, enhance_errors_with_source};
 mod source_diagnostic;
 #[cfg(feature = "channels")]
@@ -96,7 +103,6 @@ pub use error_sink::ChannelErrorSink;
 pub use error_sink::{ErrorSink, NullErrorSink};
 pub use line_map::{LineMap, SourceIndex};
 pub use location::Location;
-pub use offset_adjusting_sink::OffsetAdjustingErrorSink;
 pub use parse_error::ParseError;
 pub use parse_errors::{ParseErrors, ParseResult};
 pub use rebased_sink::RebasedErrorSink;
@@ -110,6 +116,10 @@ pub use source_location::{
 };
 pub use span_shift::SpanShift;
 pub use tee_sink::TeeErrorSink;
+pub use tier_findings::{
+    FragmentFindings, FunnelSink, ParseFindings, ParseFunnel, ParseResidue, RecoveryFinding,
+    ReportedParseErrors, TierFindings, TierParse,
+};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -153,7 +163,7 @@ impl TryFrom<SpanWire> for Span {
     type Error = InvertedSpan;
 
     fn try_from(wire: SpanWire) -> Result<Self, Self::Error> {
-        Span::try_new(wire.start, wire.end)
+        Self::try_new(wire.start, wire.end)
     }
 }
 
@@ -184,6 +194,7 @@ impl Span {
     /// measures wrongly. In a `const` context the check runs at compile time.
     #[inline]
     #[track_caller]
+    #[must_use]
     pub const fn new(start: usize, end: usize) -> Self {
         assert!(start <= end, "Span::new: start lies after end");
         Self { start, end }
@@ -191,7 +202,7 @@ impl Span {
 
     /// A span from untrusted offsets, refusing `start > end`.
     #[inline]
-    pub fn try_new(start: usize, end: usize) -> Result<Self, InvertedSpan> {
+    pub const fn try_new(start: usize, end: usize) -> Result<Self, InvertedSpan> {
         if start <= end {
             Ok(Self { start, end })
         } else {
@@ -201,7 +212,8 @@ impl Span {
 
     /// A zero-width span at a single byte offset.
     #[inline]
-    pub fn at(offset: usize) -> Self {
+    #[must_use]
+    pub const fn at(offset: usize) -> Self {
         Self {
             start: offset,
             end: offset,
@@ -210,31 +222,36 @@ impl Span {
 
     /// Start byte offset (inclusive).
     #[inline]
-    pub fn start(&self) -> usize {
+    #[must_use]
+    pub const fn start(&self) -> usize {
         self.start
     }
 
     /// End byte offset (exclusive).
     #[inline]
-    pub fn end(&self) -> usize {
+    #[must_use]
+    pub const fn end(&self) -> usize {
         self.end
     }
 
     /// Length in bytes.
     #[inline]
-    pub fn len(&self) -> usize {
+    #[must_use]
+    pub const fn len(&self) -> usize {
         self.end - self.start
     }
 
     /// Check if span is empty (zero-width)
     #[inline]
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.start == self.end
     }
 
     /// Convert to `Range<usize>` for slicing.
     #[inline]
-    pub fn to_range(&self) -> Range<usize> {
+    #[must_use]
+    pub const fn to_range(&self) -> Range<usize> {
         self.start..self.end
     }
 
@@ -244,8 +261,9 @@ impl Span {
     /// `max(self.end, other.end)`. Useful for computing the span of a
     /// composite AST node from its children.
     #[inline]
-    pub fn merge(&self, other: Span) -> Span {
-        Span {
+    #[must_use]
+    pub fn merge(&self, other: Self) -> Self {
+        Self {
             start: self.start.min(other.start),
             end: self.end.max(other.end),
         }
@@ -253,13 +271,15 @@ impl Span {
 
     /// Check if this span fully contains another span
     #[inline]
-    pub fn contains_span(&self, other: Span) -> bool {
+    #[must_use]
+    pub const fn contains_span(&self, other: Self) -> bool {
         self.start <= other.start && other.end <= self.end
     }
 
     /// Check if this span contains a byte offset
     #[inline]
-    pub fn contains_offset(&self, offset: usize) -> bool {
+    #[must_use]
+    pub const fn contains_offset(&self, offset: usize) -> bool {
         self.start <= offset && offset < self.end
     }
 
@@ -274,7 +294,8 @@ impl Span {
     ///
     /// [`contains_span`]: Span::contains_span
     #[inline]
-    pub fn overlaps(&self, other: Span) -> bool {
+    #[must_use]
+    pub const fn overlaps(&self, other: Self) -> bool {
         !self.is_empty() && !other.is_empty() && self.start < other.end && other.start < self.end
     }
 }
@@ -284,7 +305,7 @@ impl TryFrom<Range<usize>> for Span {
 
     /// A span from a range whose order is not known, refusing `start > end`.
     fn try_from(range: Range<usize>) -> Result<Self, Self::Error> {
-        Span::try_new(range.start, range.end)
+        Self::try_new(range.start, range.end)
     }
 }
 

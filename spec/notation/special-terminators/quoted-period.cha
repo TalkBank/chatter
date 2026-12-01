@@ -1,0 +1,12 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+@Media:	quoted-period, audio
+*MOT:	and then he said +". 0_900
+%wor:	and 0_200 then 200_400 he 400_600 said 600_900 +".
+*CHI:	woof woof . 1000_1600
+%wor:	woof 1000_1300 woof 1300_1600 .
+@End

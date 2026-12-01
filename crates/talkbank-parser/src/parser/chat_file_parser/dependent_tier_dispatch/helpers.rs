@@ -1,93 +1,15 @@
 //! Shared helper routines for dependent-tier dispatch.
 //!
 //! CHAT reference anchors:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
-use crate::generated_traversal::{
-    AsRawNode, RangeAdmittedChildren, Ranged, ReadableSlot, SelectedNonMissingKindSlot,
-    SourceBound, SourceSlice, TextWithBulletsNode,
-};
-use crate::model::RecoveryText;
-use crate::model::TextTier;
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::generated_views::{AsRawNode, SourceBound, SourceSlice, TextWithBulletsNode};
+use crate::model::{NonEmptyStr, NonEmptyString, TextTier};
 use crate::parser::node_span::span_of;
-use crate::parser::tree_parsing::parser_helpers::analyze_dependent_tier_error;
+use crate::parser::tier_parsers::located::{FlatBody, LocatedFlatTier};
+use crate::parser::tree_parsing::parser_helpers::analyze_dependent_tier_error_with_context;
 use talkbank_model::ParseOutcome;
-
-/// The optional body shape of the range-admitted simple text-like tier carriers.
-pub(super) type OptionalTierBodySlot<'tree, 'source> = Option<
-    SelectedNonMissingKindSlot<
-        'tree,
-        SourceBound<'tree, 'source, TextWithBulletsNode<'tree>>,
-        Ranged<'source>,
-    >,
->;
-
-/// Project this carrier's body, never independently supplied text.
-/// Implementations are emitted beside their concrete appliers in `raw`.
-pub(super) trait OptionalTierBody<'tree, 'source> {
-    fn body(&self) -> &OptionalTierBodySlot<'tree, 'source>;
-}
-
-/// Read the retained text of a range-admitted dependent-tier body slot.
-///
-/// The raw text-like tiers share the grammar shape
-/// `seq(<x>_tier_prefix, tier_sep, optional(text_with_bullets), newline)`.
-/// Each concrete applier retains its source-bound tier, extracts under the
-/// compiled kind proof, surfaces the displaced sink and consumes range admission.
-/// The optional readers receive the whole admitted carrier: its parent and body
-/// cannot be supplied independently.
-///
-/// Since the E756 widening made those bodies optional, NOTHING calls this
-/// directly: every caller goes through [`read_optional_tier_body_text`] or
-/// [`read_optional_tier_body_raw_text`], which unwrap the `Option` and then
-/// delegate here for a body that IS present. This function therefore describes
-/// what to do with a body that exists, and the absent case is not its business.
-/// The selected slot cannot be `Absent`; optional `None` owns that outcome.
-///
-/// This replaces the removed `extract_unparsed_tier_content` hand-walk, which
-/// located the body by scanning `node.children()` for a child of kind
-/// `free_text` / `text_with_bullets` / `text_with_bullets_and_pics`. Behavior is
-/// preserved byte for byte:
-///
-/// - `Present`: the body node's raw text is decoded. A non-empty text yields
-///   `Parsed`; an empty text reports "Tier has empty content" at the tier-node
-///   span. Source failure has already refused admission with E001 before this
-///   reader can run; it cannot become empty content.
-/// - Compiled kind admission excludes `Missing` at this composite body slot.
-///   Range admission alone would not establish that fact.
-/// - `Error`: the recovery node is reported first, in the dependent-tier
-///   analyzer's words (E316 for text nothing could parse), then "Tier is
-///   missing content node" at the tier-node span: E330.md's pair. Until
-///   2026-09-08 the utterance parser's pre-attach walk reported the recovery
-///   node; with that walk gone, the whole-tree backstop would have dropped it
-///   as overlapping the tier-span report, and E330.md#3 lost its E316.
-///
-/// Selection rules out `Unexpected` and `Absent`; producer faults remain
-/// distinct from these source-recovery states.
-///
-/// The applier surfaces displaced recovery FIRST, before consuming admission,
-/// retaining the body-versus-outside-body diagnostic order.
-fn read_tier_body_text<'tree, 'source>(
-    tier: SourceSlice<'tree, 'source>,
-    body: &SelectedNonMissingKindSlot<
-        'tree,
-        SourceBound<'tree, 'source, TextWithBulletsNode<'tree>>,
-        Ranged<'source>,
-    >,
-    errors: &impl ErrorSink,
-) -> ParseOutcome<RecoveryText> {
-    match body {
-        ReadableSlot::Present(text) => decode_body_text(tier, *text, errors),
-        ReadableSlot::Error(node) => {
-            errors.report(analyze_dependent_tier_error(node.raw_node(), node.source()));
-            report_missing_content_node(tier, errors);
-            ParseOutcome::rejected()
-        }
-        ReadableSlot::Missing(missing) => match missing.0 {},
-        ReadableSlot::Unexpected(never) | ReadableSlot::Absent(never) => match *never {},
-    }
-}
 
 /// E330 at the tier: the typed walk arrived at the body slot and found no
 /// content node there.
@@ -95,7 +17,6 @@ fn report_missing_content_node(tier: SourceSlice<'_, '_>, errors: &impl ErrorSin
     let tier_node = tier.raw_node();
     errors.report(ParseError::new(
         ErrorCode::TreeParsingError,
-        Severity::Error,
         DiagnosticLocation::new(span_of(tier_node)),
         ErrorContext::new(tier.source(), span_of(tier_node), "tier"),
         "Tier is missing content node",
@@ -119,21 +40,18 @@ fn report_missing_content_node(tier: SourceSlice<'_, '_>, errors: &impl ErrorSin
 /// `TextTier::empty` is called here and in the re2c converter's own lowering;
 /// both are parsers saying what the file contains, which is what that
 /// constructor's doc asks for.
-pub(super) fn read_optional_tier_body_text<'tree, 'source, C>(
+pub(super) fn read_optional_tier_body_text<'tree, 'source>(
     location: impl Into<talkbank_model::Location>,
-    tier: &RangeAdmittedChildren<'tree, 'source, C>,
+    tier: &LocatedFlatTier<'tree, 'source, TextWithBulletsNode<'tree>>,
     errors: &impl ErrorSink,
-) -> ParseOutcome<TextTier>
-where
-    C: OptionalTierBody<'tree, 'source>,
-{
+) -> ParseOutcome<TextTier> {
     // Defined over the raw reader rather than repeating its `match`, so the
     // absent-body policy (report nothing, return a
     // payload that says it is empty) is stated in exactly one place. Two copies
     // thirty lines apart would agree only by inspection.
     let location: talkbank_model::Location = location.into();
-    read_optional_tier_body_raw_text(tier, errors).map(|content| match content {
-        Some(text) => TextTier::new(location, text),
+    read_optional_tier_body(tier, errors).map(|content| match content {
+        Some(text) => TextTier::new(location, NonEmptyString::free_text(text).into()),
         None => TextTier::empty(location),
     })
 }
@@ -143,7 +61,7 @@ where
 ///
 /// Sibling of [`read_optional_tier_body_text`], which owns [`TextTier`]
 /// construction because all ten of its callers build the same type. The five
-/// remaining free-text tiers (`%tim %modsyl %phosyl %phoaln %xphoint`) each
+/// remaining free-text tiers (`%tim %modsyl %phosyl %phoaln %phoint`) each
 /// lower their text differently: `%tim` classifies it into time segments, the
 /// Phon tiers run their own fallible content parsers. So this returns the
 /// question rather than an answer, and each caller says what an absent body
@@ -155,16 +73,22 @@ where
 /// was one to read. Collapsing the two would make an empty tier
 /// indistinguishable from an unreadable one, and they get different diagnostics
 /// (E756 versus a parse error).
-pub(super) fn read_optional_tier_body_raw_text<'tree, 'source, C>(
-    tier: &RangeAdmittedChildren<'tree, 'source, C>,
+pub(super) fn read_optional_tier_body<'tree, 'source>(
+    tier: &LocatedFlatTier<'tree, 'source, TextWithBulletsNode<'tree>>,
     errors: &impl ErrorSink,
-) -> ParseOutcome<Option<RecoveryText>>
-where
-    C: OptionalTierBody<'tree, 'source>,
-{
-    match tier.children().body() {
-        Some(slot) => read_tier_body_text(tier.parent(), slot, errors).map(Some),
-        None => ParseOutcome::Parsed(None),
+) -> ParseOutcome<Option<NonEmptyStr<'source>>> {
+    match tier.body() {
+        FlatBody::Present(body) => decode_body_text(tier.parent(), body, errors).map(Some),
+        FlatBody::Absent => ParseOutcome::Parsed(None),
+        FlatBody::Missing(node) | FlatBody::Error(node) => {
+            errors.report(analyze_dependent_tier_error_with_context(
+                node.raw_node(),
+                node.source(),
+                None,
+            ));
+            report_missing_content_node(tier.parent(), errors);
+            ParseOutcome::Rejected
+        }
     }
 }
 
@@ -173,14 +97,13 @@ fn decode_body_text<'tree, 'source>(
     tier: SourceSlice<'tree, 'source>,
     body: SourceBound<'tree, 'source, TextWithBulletsNode<'tree>>,
     errors: &impl ErrorSink,
-) -> ParseOutcome<RecoveryText> {
-    match RecoveryText::new(body.text()) {
+) -> ParseOutcome<NonEmptyStr<'source>> {
+    match NonEmptyStr::new(body.text()) {
         Ok(content) => ParseOutcome::parsed(content),
         Err(_) => {
             let tier_node = tier.raw_node();
             errors.report(ParseError::new(
                 ErrorCode::TreeParsingError,
-                Severity::Error,
                 DiagnosticLocation::new(span_of(tier_node)),
                 ErrorContext::new(tier.source(), span_of(tier_node), "tier"),
                 "Tier has empty content",
@@ -189,6 +112,3 @@ fn decode_body_text<'tree, 'source>(
         }
     }
 }
-
-// Accepted dispatch callers share the tier parser's unchanged separator policy.
-pub(crate) use crate::parser::tier_parsers::dependent_tier_separator;

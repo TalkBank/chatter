@@ -13,12 +13,14 @@ impl UtteranceIdx {
     /// Tags the position's domain; every `usize` is representable. This does
     /// not establish bounds or bind the position to a particular source.
     /// The consumer must admit it against the sequence being indexed.
-    pub fn new(index: usize) -> Self {
+    #[must_use]
+    pub const fn new(index: usize) -> Self {
         Self(index)
     }
 
     /// Returns the wrapped raw index value.
-    pub fn raw(self) -> usize {
+    #[must_use]
+    pub const fn raw(self) -> usize {
         self.0
     }
 }
@@ -39,12 +41,14 @@ impl WordIdx {
     /// Tags the position's domain; every `usize` is representable. This does
     /// not establish bounds or bind the position to a particular source.
     /// The consumer must admit it against the sequence being indexed.
-    pub fn new(index: usize) -> Self {
+    #[must_use]
+    pub const fn new(index: usize) -> Self {
         Self(index)
     }
 
     /// Returns the wrapped raw index value.
-    pub fn raw(self) -> usize {
+    #[must_use]
+    pub const fn raw(self) -> usize {
         self.0
     }
 }

@@ -1,14 +1,13 @@
 //! Shared validation context and language-policy helpers.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Languages_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Participants_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Options_Header>
 
-use crate::model::{CodeSwitchSpan, LanguageCode, SpeakerCode};
+use crate::model::{CodeSwitchSpan, LanguageCode};
 use crate::{ErrorCode, Location};
-use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Languages that allow numeric digits (`0-9`) inside word tokens.
@@ -30,6 +29,7 @@ const LANGUAGES_ALLOWING_NUMBERS: &[&str] = &[
 ///
 /// This is a policy helper used by word-level digit checks after language
 /// resolution and mirrors legacy CHAT parser behavior.
+#[must_use]
 pub fn language_allows_numbers(lang: &str) -> bool {
     LANGUAGES_ALLOWING_NUMBERS.contains(&lang)
 }
@@ -100,71 +100,15 @@ impl<'a> ShortcutLanguage<'a> {
             Self::Undeclared
         }
     }
-
-    pub(crate) fn alternate(self) -> Option<LanguageCode> {
-        match self {
-            Self::Alternate(language) => Some(language.clone()),
-            Self::MissingAlternate | Self::Tertiary | Self::Undeclared => None,
-        }
-    }
 }
 
-/// File-level constant data shared across all validation contexts via `Arc`.
-///
-/// These fields are set once per file (from headers) and never change during
-/// validation. Wrapping them in `Arc` makes `ValidationContext::clone()` cheap
-///, only the `Arc` pointer is copied instead of the `HashSet`, `Vec`, etc.
-#[derive(Clone, Debug)]
-pub struct SharedValidationData {
-    /// Declaration evidence from @Participants, independent of ID metadata.
-    pub participant_roster: crate::model::ParticipantRoster,
-
-    /// Default language code (affects character validation)
-    /// This is typically the primary language from @Languages header
-    pub default_language: Option<LanguageCode>,
-
-    /// All declared languages from @Languages header (in order)
-    /// First is primary, second is secondary, rest are tertiary
-    /// Successful evidence cannot contain an empty raw list.
-    ///
-    /// ```compile_fail,E0308
-    /// use talkbank_model::validation::SharedValidationData;
-    /// fn forge_empty_success(data: &mut SharedValidationData) {
-    ///     data.declared_languages = Ok(Vec::new());
-    /// }
-    /// ```
-    pub declared_languages:
-        Result<crate::model::DeclaredLanguages, crate::model::LanguageDeclarationError>,
-
-    /// Whether this file is in Conversation Analysis mode (from @Options: CA)
-    /// In CA mode, terminators are optional
-    pub ca_mode: bool,
-
-    /// Whether to perform strict quotation marker cross-utterance validation
-    /// Disabled by default - legacy CHAT system never performed these checks
-    /// and real-world corpora don't follow strict sequential patterns.
-    /// Includes: E341 (quotation follows), E344 (quotation precedes),
-    /// E346 (quoted linker), E352 (self-completion linker)
-    pub enable_quotation_validation: bool,
-}
-
-impl Default for SharedValidationData {
-    /// Builds empty file-level defaults before headers are applied.
-    fn default() -> Self {
-        Self {
-            participant_roster: crate::model::ParticipantRoster::unscoped(),
-            default_language: None,
-            declared_languages: Err(crate::model::LanguageDeclarationError::Absent),
-            ca_mode: false,
-            enable_quotation_validation: false,
-        }
-    }
-}
+mod file;
+pub use file::{ConversationMode, SharedValidationData, ValidationContextBuilder};
 
 /// Validation context propagated through file, tier, and token validators.
 ///
 /// This struct represents **file-level knowledge** (participants, languages, options)
-/// that flows down the validation hierarchy from ChatFile → Utterance → MainTier → Word.
+/// that flows down the validation hierarchy from `ChatFile` → Utterance → `MainTier` → Word.
 ///
 /// # Design Notes
 ///
@@ -179,7 +123,7 @@ impl Default for SharedValidationData {
 pub struct ValidationContext {
     /// File-level constants (participants, languages, options, config).
     /// Shared across clones via `Arc`, cloning copies only the pointer.
-    pub shared: Arc<SharedValidationData>,
+    shared: Arc<SharedValidationData>,
 
     /// Optional tier language override for the active tier.
     /// Set by the main tier when a language marker is present (for example `*CHI@s:spa`).
@@ -211,95 +155,86 @@ pub struct ValidationContext {
     /// of every word outside a span, which is nearly all of them.
     pub enclosing_code_switch: Option<CodeSwitchSpan>,
 
-    /// Whether the active utterance's MAIN tier was parse-recovered.
+    /// Whether the active utterance's MAIN tier was read by its parse or
+    /// recovered.
     ///
     /// Set per-utterance from [`crate::model::ParseHealth`] before the main
-    /// tier validates. Structural claims about content the parser never saw
-    /// (E306 "utterance is empty", the model-side E305 "expected terminator
-    /// not found") are unknowable on a recovered tier and gate on this flag:
-    /// the parse-layer E316 alone marks the utterance invalid. Recovery is
-    /// not validity; it is also not license to invent findings.
-    pub main_parse_tainted: bool,
+    /// tier validates ([`MainTierParse::of_utterance`]). Structural claims
+    /// about content the parser never saw (E306 "utterance is empty", the
+    /// model-side E305 "expected terminator not found") are unknowable on a
+    /// recovered tier and are not made: the parse-layer E316 alone marks the
+    /// utterance invalid. Recovery is not validity; it is also not license
+    /// to invent findings.
+    pub main_tier_parse: MainTierParse,
+}
+
+/// Whether the main tier under validation is content its parse read, or
+/// content a parse recovered (so claims about what the source holds there
+/// are not made).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MainTierParse {
+    /// Content as read, or authored: every claim about it is made. A context
+    /// not scoped to an utterance's parse validates a main tier as read,
+    /// which is what any main tier outside a parsed utterance is (authored,
+    /// or a fragment, which is refused when it needed recovery).
+    Read,
+    /// The parse recovered the tier: structural claims about content the
+    /// parser never saw are withheld.
+    Recovered,
+}
+
+impl MainTierParse {
+    /// The main tier's parse as `utterance`'s parse health records it.
+    #[must_use]
+    pub fn of_utterance(utterance: &crate::model::Utterance) -> Self {
+        Self::of_health(utterance.parse_health())
+    }
+
+    pub(crate) const fn of_health(health: crate::model::ParseHealthState) -> Self {
+        if health.is_tier_tainted(crate::model::ParseHealthTier::Main) {
+            Self::Recovered
+        } else {
+            Self::Read
+        }
+    }
 }
 
 impl Default for ValidationContext {
-    /// Builds a context with empty shared data and no field-level overlays.
     fn default() -> Self {
-        Self {
-            shared: Arc::new(SharedValidationData::default()),
-            tier_language: None,
-            field_location: Location::Unlocated,
-            field_text: None,
-            field_label: None,
-            field_error_code: None,
-            enclosing_code_switch: None,
-            main_parse_tainted: false,
-        }
+        Self::builder().build()
     }
 }
 
 impl ValidationContext {
-    /// Creates a new validation context with empty file-level defaults.
-    ///
-    /// Header parsing normally populates participants/languages immediately
-    /// after construction via the builder helpers below.
+    /// Begin validation with unscoped file facts and no local overlays.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Creates a context from pre-built shared data.
-    ///
-    /// Use this when upstream code already assembled file-level metadata and
-    /// wants to avoid re-copying large participant/language collections.
-    pub fn from_shared(shared: Arc<SharedValidationData>) -> Self {
+    /// Configure file facts before freezing them into a validation context.
+    #[must_use]
+    pub fn builder() -> ValidationContextBuilder {
+        ValidationContextBuilder::default()
+    }
+
+    /// Read frozen file facts. Context clones share the same immutable owner.
+    #[must_use]
+    pub fn shared(&self) -> &SharedValidationData {
+        &self.shared
+    }
+
+    fn from_file_data(data: SharedValidationData) -> Self {
         Self {
-            shared,
+            shared: Arc::new(data),
             tier_language: None,
             field_location: Location::Unlocated,
             field_text: None,
             field_label: None,
             field_error_code: None,
             enclosing_code_switch: None,
-            main_parse_tainted: false,
+            main_tier_parse: MainTierParse::Read,
         }
-    }
-
-    // ── Shared-field builder methods (construct the Arc) ──
-
-    /// Sets the allowed speaker IDs from `@Participants`.
-    ///
-    /// Any `*SPK:` line not in this set is eligible for speaker-id diagnostics.
-    pub fn with_participant_ids(mut self, ids: HashSet<SpeakerCode>) -> Self {
-        Arc::make_mut(&mut self.shared).participant_roster =
-            crate::model::ParticipantRoster::from_codes(ids);
-        self
-    }
-
-    /// Sets the default language from the `@Languages` header.
-    ///
-    /// This baseline is used when tiers/words do not provide narrower language markers.
-    pub fn with_default_language(mut self, lang: impl Into<LanguageCode>) -> Self {
-        Arc::make_mut(&mut self.shared).default_language = Some(lang.into());
-        self
-    }
-
-    /// Sets all declared languages from `@Languages`, in source order.
-    ///
-    /// Ordering matters because shortcut markers (for example `@s`) depend on
-    /// primary-vs-secondary position. An empty supplied list records the explicit
-    /// `LanguageDeclarationError::Empty` state rather than a successful declaration.
-    pub fn with_declared_languages(mut self, langs: Vec<LanguageCode>) -> Self {
-        Arc::make_mut(&mut self.shared).declared_languages =
-            crate::model::DeclaredLanguages::new(langs);
-        self
-    }
-
-    /// Sets whether Conversation Analysis mode is active.
-    ///
-    /// CA mode relaxes selected punctuation/terminator expectations.
-    pub fn with_ca_mode(mut self, ca_mode: bool) -> Self {
-        Arc::make_mut(&mut self.shared).ca_mode = ca_mode;
-        self
     }
 
     // ── Overlay-field builder methods (mutate inline, cheap) ──
@@ -308,6 +243,7 @@ impl ValidationContext {
     ///
     /// This does not mutate shared file-level metadata; it only changes this
     /// context instance's overlay field.
+    #[must_use]
     pub fn with_tier_language(mut self, lang: Option<LanguageCode>) -> Self {
         self.tier_language = lang;
         self
@@ -323,15 +259,17 @@ impl ValidationContext {
         self
     }
 
-    /// Marks the active utterance's main tier as parse-recovered.
-    pub fn with_main_parse_taint(mut self, tainted: bool) -> Self {
-        self.main_parse_tainted = tainted;
+    /// Sets how the active utterance's main tier was parsed.
+    #[must_use]
+    pub const fn with_main_tier_parse(mut self, parse: MainTierParse) -> Self {
+        self.main_tier_parse = parse;
         self
     }
 
     /// Sets the active field location used when emitting diagnostics.
     ///
     /// Parents typically call this before validating one child token.
+    #[must_use]
     pub fn with_field_location(mut self, location: impl Into<Location>) -> Self {
         self.field_location = location.into();
         self
@@ -351,6 +289,7 @@ impl ValidationContext {
     /// Sets the active field text used in diagnostic context blocks.
     ///
     /// This allows errors to quote the exact offending token even when nested.
+    #[must_use]
     pub fn with_field_text(mut self, text: impl Into<String>) -> Self {
         self.field_text = Some(text.into());
         self
@@ -359,7 +298,8 @@ impl ValidationContext {
     /// Sets the diagnostic label for field-level errors.
     ///
     /// Typical values are domain nouns such as `"word"` or `"speaker"`.
-    pub fn with_field_label(mut self, label: &'static str) -> Self {
+    #[must_use]
+    pub const fn with_field_label(mut self, label: &'static str) -> Self {
         self.field_label = Some(label);
         self
     }
@@ -367,64 +307,9 @@ impl ValidationContext {
     /// Sets an explicit error code override for field-level checks.
     ///
     /// Useful for shared validators that are reused under multiple rule IDs.
-    pub fn with_field_error_code(mut self, code: ErrorCode) -> Self {
+    #[must_use]
+    pub const fn with_field_error_code(mut self, code: ErrorCode) -> Self {
         self.field_error_code = Some(code);
         self
-    }
-
-    // ── Convenience accessors for shared fields ──
-
-    /// Get the "other" language for @s shortcut resolution.
-    ///
-    /// Given the current language, returns the alternate language:
-    /// - If in primary language → returns secondary (may be None)
-    /// - If in secondary language → returns primary
-    /// - If in tertiary language → returns None (error - @s not allowed)
-    ///
-    /// This implements the canonical other-language resolution logic.
-    pub fn get_other_language(
-        &self,
-        current_lang: &LanguageCode,
-    ) -> Result<Option<LanguageCode>, crate::model::LanguageDeclarationError> {
-        match &self.shared.declared_languages {
-            Ok(codes) => Ok(ShortcutLanguage::classify(current_lang, codes.as_ref()).alternate()),
-            Err(error) => Err(*error),
-        }
-    }
-
-    /// Returns whether a language is tertiary in the declared-language order.
-    ///
-    /// Tertiary languages cannot use the bare `@s` shortcut and must be named
-    /// explicitly (`@s:code`) to avoid ambiguous fallback behavior.
-    pub fn is_tertiary_language(
-        &self,
-        lang: &LanguageCode,
-    ) -> Result<bool, crate::model::LanguageDeclarationError> {
-        match &self.shared.declared_languages {
-            Ok(codes) => Ok(matches!(
-                ShortcutLanguage::classify(lang, codes.as_ref()),
-                ShortcutLanguage::Tertiary
-            )),
-            Err(error) => Err(*error),
-        }
-    }
-}
-
-#[cfg(test)]
-mod declaration_admission_tests {
-    use super::*;
-
-    #[test]
-    fn empty_declared_languages_are_unavailable_not_successful_evidence() {
-        let context = ValidationContext::new().with_declared_languages(Vec::new());
-        let current = LanguageCode::new("eng").unwrap();
-        assert_eq!(
-            context.get_other_language(&current),
-            Err(crate::model::LanguageDeclarationError::Empty)
-        );
-        assert_eq!(
-            context.is_tertiary_language(&current),
-            Err(crate::model::LanguageDeclarationError::Empty)
-        );
     }
 }

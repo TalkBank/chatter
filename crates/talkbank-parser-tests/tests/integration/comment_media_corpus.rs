@@ -2,6 +2,7 @@
 
 #![allow(clippy::expect_used)]
 
+use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::{BulletContentSegment, Header, TranscriptName};
 use talkbank_model::{ErrorCollector, WriteChat};
 use talkbank_parser::TreeSitterParser;
@@ -9,6 +10,18 @@ use talkbank_transform::parse_source_with_parser;
 
 const SOURCE: &str = include_str!("../../../../corpus/reference/tiers/comment-media-segments.cha");
 
+/// Guards: Borrowed to owned source admission retains mixed comment media ordering and actual
+///   source content
+/// Kind: transcript
+/// Not a type: Private source capture retains the exact source origin immutable native model and
+///   intrinsically completed findings. A consuming replay encodes and decodes that same held model
+///   once. Raw replay exposes no writer admission. Accepted replay first consumes completed
+///   diagnostics through ParseWarnings and actual recovery admission.  Actual picture filenames
+///   three picture segments two timing segments one continuation and the independent snapshot
+///   require native lexical lowering and rendered structure. The final rendering after ownership
+///   transfer subsumes its earlier identical rendering.
+/// State: [spec-curated-inputs]
+/// Concurrency: [spec-curated-isolation]
 #[test]
 fn authored_comments_keep_picture_timing_and_continuation_order() {
     let source = SOURCE.to_owned();
@@ -21,7 +34,6 @@ fn authored_comments_keep_picture_timing_and_continuation_order() {
         )
         .expect("authored mixed-media reference is valid");
     assert!(errors.is_empty(), "{:?}", errors.to_vec());
-    assert_eq!(admitted.document().to_chat_string(), SOURCE);
     let owned = admitted.into_owned();
     drop(source);
     assert_eq!(owned.source(), SOURCE);
@@ -68,9 +80,11 @@ fn authored_comments_keep_picture_timing_and_continuation_order() {
     );
     let headers: Vec<_> = document
         .headers()
-        .filter_map(|header| match header {
-            Header::Comment { content, .. } => Some(content),
-            _ => None,
+        .filter_map(|header| {
+            let Header::Comment { content, .. } = header else {
+                return None;
+            };
+            Some(content)
         })
         .collect();
     let action = utterance.act().expect("authored action tier");
@@ -80,69 +94,100 @@ fn authored_comments_keep_picture_timing_and_continuation_order() {
     );
 }
 
+/// Guards: Rejected media bullets preserve exact source and cannot become accepted timing through
+///   JSON
+/// Kind: wire
+/// Not a type: Private source capture retains the exact source origin immutable native model and
+///   intrinsically completed findings. A consuming replay encodes and decodes that same held model
+///   once. Raw replay exposes no writer admission. Accepted replay first consumes completed
+///   diagnostics through ParseWarnings and actual recovery admission.  Authored overflow and
+///   all-zero media pairs must retain their exact located spelling and surrounding line across both
+///   backends and nine structured text carriers. Native header-fragment diagnostics at origin 173
+///   retain their own public boundary. Real serde must preserve invalidity: the JSON is refused
+///   as recovered, for a header carrier and a dependent-tier carrier alike.
+/// State: [spec-curated-inputs]
+/// Concurrency: [spec-curated-isolation]
 #[test]
 fn rejected_bullet_segments_preserve_source_and_invalidity() {
-    use talkbank_model::{ChatFile, ChatParser, ErrorCode};
+    use talkbank_model::{ChatParser, ErrorCode};
     fn check(parser: &impl ChatParser, source: &str) {
-        let errors = ErrorCollector::new();
-        let file = parser
-            .parse_chat_file(source, 0, &errors)
-            .into_option()
-            .expect("recovery file");
+        let captured = crate::source_capture::NativeCapture::observe(parser, source, 0).replay();
+        let file = captured.native();
         assert!(
-            errors
-                .to_vec()
+            captured
+                .diagnostics()
                 .iter()
                 .any(|e| e.code == ErrorCode::InvalidMediaBullet)
         );
         let spelling = &source[source.find('\u{15}').expect("opening delimiter")..];
         let spelling = &spelling[..spelling[1..].find('\u{15}').expect("closing delimiter") + 2];
-        fn contents(file: &ChatFile) -> Vec<&talkbank_model::BulletContent> {
+        fn contents(
+            file: &(impl talkbank_model::ReadChatFile + ?Sized),
+        ) -> Vec<&talkbank_model::BulletContent> {
             use talkbank_model::DependentTier;
             let mut result: Vec<_> = file
                 .headers()
-                .filter_map(|h| match h {
-                    Header::Comment { content } => Some(content.as_bullet_content()),
-                    _ => None,
+                .filter_map(|h| {
+                    let Header::Comment { content } = h else {
+                        return None;
+                    };
+                    Some(content.as_bullet_content())
                 })
                 .collect();
             for utterance in file.utterances() {
                 for entry in &utterance.dependent_tiers {
-                    let content = match &entry.tier {
-                        DependentTier::Act(t) => &t.content,
-                        DependentTier::Cod(t) => &t.content,
-                        DependentTier::Add(t) => &t.content,
-                        DependentTier::Com(t) => &t.content,
-                        DependentTier::Exp(t) => &t.content,
-                        DependentTier::Gpx(t) => &t.content,
-                        DependentTier::Int(t) => &t.content,
-                        DependentTier::Sit(t) => &t.content,
-                        DependentTier::Spa(t) => &t.content,
-                        _ => continue,
+                    let content = if let DependentTier::Act(t) = &entry.tier {
+                        &t.content
+                    } else if let DependentTier::Cod(t) = &entry.tier {
+                        t.content()
+                    } else if let DependentTier::Add(t) = &entry.tier {
+                        &t.content
+                    } else if let DependentTier::Com(t) = &entry.tier {
+                        &t.content
+                    } else if let DependentTier::Exp(t) = &entry.tier {
+                        &t.content
+                    } else if let DependentTier::Gpx(t) = &entry.tier {
+                        &t.content
+                    } else if let DependentTier::Int(t) = &entry.tier {
+                        &t.content
+                    } else if let DependentTier::Sit(t) = &entry.tier {
+                        &t.content
+                    } else if let DependentTier::Spa(t) = &entry.tier {
+                        &t.content
+                    } else {
+                        continue;
                     };
                     result.push(content);
                 }
             }
             result
         }
-        let raw = contents(&file)
+        let raw = contents(file)
             .into_iter()
             .flat_map(|c| c.segments.iter())
-            .find_map(|s| match s {
-                BulletContentSegment::UnparsedBullet(raw) => Some(raw),
-                _ => None,
+            .find_map(|s| {
+                let BulletContentSegment::UnparsedBullet(raw) = s else {
+                    return None;
+                };
+                Some(raw)
             })
             .expect("explicit rejected bullet");
         assert_eq!(raw.source(), spelling);
         let span = raw.location().span().expect("located source");
-        assert_eq!(&source[span.start()..span.end()], spelling);
-        assert!(file.to_chat_string().contains(spelling));
+        assert_eq!(captured.native_text(span), Some(spelling));
+        assert!(
+            file.unvalidated_text()
+                .into_unvalidated_string()
+                .contains(spelling)
+        );
         let source_line = source
             .lines()
             .find(|line| line.contains(spelling))
             .expect("bullet line");
         assert!(
-            file.to_chat_string().contains(source_line),
+            file.unvalidated_text()
+                .into_unvalidated_string()
+                .contains(source_line),
             "surrounding content and order retained"
         );
         if source_line.starts_with("@Comment:") {
@@ -164,9 +209,11 @@ fn rejected_bullet_segments_preserve_source_and_invalidity() {
                     .as_bullet_content()
                     .segments
                     .iter()
-                    .find_map(|s| match s {
-                        BulletContentSegment::UnparsedBullet(raw) => Some(raw),
-                        _ => None,
+                    .find_map(|s| {
+                        let BulletContentSegment::UnparsedBullet(raw) = s else {
+                            return None;
+                        };
+                        Some(raw)
                     })
                     .expect("fragment recovery");
                 assert_eq!(raw.source(), spelling);
@@ -178,13 +225,30 @@ fn rejected_bullet_segments_preserve_source_and_invalidity() {
                 assert_eq!(span.end() - span.start(), spelling.len());
             }
         }
-        let json = serde_json::to_string(&file).expect("serialize recovery");
-        assert!(json.contains("unparsed_bullet"));
-        let decoded: ChatFile = serde_json::from_str(&json).expect("deserialize recovery");
-        assert!(decoded.to_chat_string().contains(spelling));
-        for document in [&file, &decoded] {
+        assert!(
+            std::str::from_utf8(captured.json())
+                .unwrap()
+                .contains("unparsed_bullet")
+        );
+        // Every carrier, header or dependent tier, records the damage (the
+        // header line's record, the tier's record), so the JSON is refused
+        // as recovered, never admitted and never left to validation.
+        match captured.imported() {
+            Err(talkbank_model::validation::JsonImportRefusal::Recovered(_)) => {}
+            Ok(_) => panic!("a rejected bullet is never admitted through JSON"),
+            Err(other) => panic!("{source_line:?}: refused, but not as recovered: {other}"),
+        }
+        {
+            let document = file;
             let errors = ErrorCollector::new();
-            document.validate(&errors, TranscriptName::Anonymous);
+            document.clone().report(
+                talkbank_model::validation::ReportCoverage::new(
+                    talkbank_model::RuleSelection::new(),
+                    talkbank_model::validation::AlignmentValidation::Structure,
+                ),
+                &errors,
+                TranscriptName::Anonymous,
+            );
             assert!(
                 errors
                     .to_vec()
@@ -200,28 +264,16 @@ fn rejected_bullet_segments_preserve_source_and_invalidity() {
             );
         }
     }
-    let root = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .as_path();
-    let specs = talkbank_parser_tests::error_specs::load(root).expect("authored specs");
-    let spec = specs
-        .iter()
-        .find(|s| s.filename == "E360.md")
-        .expect("E360");
     let native = talkbank_parser_re2c::Re2cParser::new();
     let tree = TreeSitterParser::new().expect("grammar");
     for title in [
-        "Comment header overflow is not a zero timestamp",
-        "Overflow only the inline start timestamp",
-        "Overflow only the inline end timestamp",
-        "An inline dependent-tier bullet rejects the all-zero pair",
+        "comment-header-overflow-is-not-a-zero-timestamp.cha",
+        "overflow-only-the-inline-start-timestamp.cha",
+        "overflow-only-the-inline-end-timestamp.cha",
+        "an-inline-dependent-tier-bullet-rejects-the-all-zero-pair.cha",
     ] {
-        let source = &spec
-            .examples()
-            .iter()
-            .find(|e| e.title.as_deref() == Some(title))
-            .expect("example")
-            .chat;
+        let source =
+            talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E360/{title}"));
         let source = source.as_str();
         if source.contains("%com:\t") {
             // The nine structured text tiers share one recovery/validation owner.

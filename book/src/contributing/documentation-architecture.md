@@ -9,17 +9,17 @@ User-facing and contributor-facing prose lives in **mdBook**
 (`book/`). The repo-level `docs/` directory holds operator-facing
 material (release contract, versioning, code-signing, platform
 support, validation feature flags). The checked-in error-reference tree under
-`docs/errors/` is generated from `spec/errors/`; edit the specs and regenerate,
-not the rendered pages. It complements the book, rather than supplying a
+`docs/errors/` is generated from the rule pages under `spec/rules/`; edit those
+and regenerate, not the rendered pages. It complements the book, rather than supplying a
 second handwritten user guide. Subsystem-specific working docs stay in place
 only when tightly coupled to files in that directory.
 
 ```mermaid
 flowchart TD
-    main["book/ (the unified Chatter mdBook)\nSurfaces: chatter, chat-format, architecture, contributing\nAudiences: users, integrators, contributors"]
-    spec["spec/docs/\nSpec authoring guides"]
-    errors["docs/errors/\nChecked-in generated error reference"]
-    api["cargo doc\nRust API docs (auto-generated)"]
+    main["book/ (the unified Chatter mdBook)<br/>Surfaces: chatter, chat-format, architecture, contributing<br/>Audiences: users, integrators, contributors"]
+    spec["spec/docs/<br/>Spec authoring guides"]
+    errors["docs/errors/<br/>Checked-in generated error reference"]
+    api["cargo doc<br/>Rust API docs (auto-generated)"]
 
     main -->|"links to"| spec
     main -->|"links to"| errors
@@ -35,8 +35,8 @@ flowchart TD
 | Contributor workflows | `book/src/contributing/` | Grammar workflow, testing, coding standards |
 | Integrator contracts | `book/src/chatter/integrating/` | JSON schema, diagnostic contract |
 | Technical reference and audits | `book/src/` (Technical Reference section) | Parity audits, UTF-8 audit, risk register |
-| Spec authoring guides | `spec/docs/` | Error spec format, curation workflow |
-| Generated error docs | `docs/errors/` | Registry artifact, written by `just spec-gen` and gated by `just spec-check`; source of truth stays in `spec/errors/` |
+| Spec authoring guides | `spec/docs/` | Diagnostic taxonomy, curation workflow |
+| Generated error docs | `docs/errors/` | Registry artifact, written by `just spec-gen` and gated by `just spec-check`; source of truth stays in `spec/rules/` |
 | Historical/archived docs | project archive | Old audits, superseded proposals |
 | AI assistant context | `AGENTS.md` files (per repo/subdir) | Not documentation for humans |
 
@@ -75,6 +75,20 @@ against actual and prospective commit dates; update them from real `date`
 output when editing. Existing known-stale handwritten dates remain in the
 ratchet until their pages are reviewed and corrected.
 
+The Git-date preprocessor admits the current mdBook 0.5 tagged `items`
+protocol once. Source-bearing chapters retain their exact content and source
+path; drafts remain untouched while their children are still traversed.
+Separators and part titles are explicit protocol alternatives. Obsolete
+`sections` payloads are refused, and arbitrary dictionaries with similarly named
+fields cannot masquerade as chapters.
+
+Rendered-date verification reads visible text from actual HTML footers and
+checks each label, date and short hash together. Finding a hash elsewhere on the
+page is insufficient: swapped page/book hashes must fail even when both hashes
+appear. Pure renderer/placeholder policy uses admitted commit values without Git
+fixtures; native history, shallow-clone, command-cwd and rendered-file contracts
+remain real adapter checks.
+
 ## One unified book
 
 There is one mdBook for this repo at `book/`,
@@ -91,11 +105,51 @@ under `book/src/`:
 One `book.toml` and one `SUMMARY.md` for the whole tree. Cross-section
 links resolve as ordinary in-book paths.
 
+### Search granularity and tool warnings
+
+Book search splits at H1/H2. Deeper headings and body text remain searchable
+inside their enclosing section. This reduces duplicated search documents while
+retaining chapter content. Qualify index size and representative browser queries
+after changes to this setting.
+
+The pinned Mermaid 0.17.1 lockfile selects mdBook's 0.5.0 preprocessor library.
+Its exact-version comparison warns under the pinned mdBook 0.5.4 runtime.
+Retain that upstream warning until a released fix is qualified, and verify real
+diagram rendering separately. [Upstream lockfile](https://docs.rs/crate/mdbook-mermaid/0.17.1/source/Cargo.lock)
+
 ## Diagram Authoring Rules (canonical)
 
 **Architecture and design documentation MUST include Mermaid
 diagrams.** GitHub renders Mermaid natively; all mdBook builds have
 `mdbook-mermaid` enabled.
+
+### Diagram runtime and theme ownership
+
+`book/mermaid-init.js` reads mdBook's active CSS theme from the document root
+and initializes Mermaid with one immutable `DiagramTheme` (`default` or `dark`).
+A `MutationObserver` watches only root-class changes. A sidebar change or a
+change between themes of the same polarity keeps the existing diagrams; a
+light/dark transition reloads the page to render with the new mode. The
+initializer does not bind to theme-menu element IDs.
+
+The rendering mode belongs to the current page generation. Reloading creates
+new mode evidence; changing a flag without rendering would leave colors and
+state inconsistent. Verify both light and dark transitions, same-polarity theme
+changes, actual diagram readability and browser errors. A book/link build alone
+does not execute this lifecycle.
+
+```mermaid
+stateDiagram-v2
+    state "Rendered page with captured DiagramTheme" as Page
+    state "Reloading page" as Reload
+    [*] --> Page: Initialize with diagramTheme()
+    Page --> Page: Same mode after root class changes
+    Page --> Reload: diagramTheme() differs
+    Reload --> Page: Initialize a new page generation
+```
+
+The owner is `book/mermaid-init.js`; mdBook owns setting and persisting the CSS
+theme. Rendering does not change command behavior or CLIARE output contracts.
 
 #### When to Create a Diagram
 

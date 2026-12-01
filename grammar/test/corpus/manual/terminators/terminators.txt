@@ -1,0 +1,260 @@
+; Terminators and a separator the generated construct corpus no longer reaches.
+;
+; One valid transcript whose utterances end with the transcription break
+; `+.`, the broken question `+!?` and the quoted new line `+"/.`, and hold
+; the tag marker `„`. Validity and meaning are specified by the notation
+; examples (`special-terminators`, `separators`); this case pins only the
+; tree shape.
+============================================================
+terminators: transcription break, broken question, quoted new line, tag marker
+============================================================
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*CHI:	smells good +.
+*MOT:	it is good „ isn't it +!?
+*CHI:	and he said +"/.
+*CHI:	+" I am a dog .
+@End
+
+---
+
+(source_file
+  (full_document
+    (utf8_header
+      (newline))
+    (begin_header
+      (newline))
+    (line
+      (languages_header
+        (languages_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (languages_contents
+          (language_code))
+        (newline)))
+    (line
+      (participants_header
+        (participants_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (participants_contents
+          (participant
+            code: (speaker)
+            (participant_word_separator)
+            (participant_word))
+          (comma)
+          (whitespaces)
+          (participant
+            code: (speaker)
+            (participant_word_separator)
+            (participant_word)))
+        (newline)))
+    (line
+      (id_header
+        (id_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (id_contents
+          (id_languages
+            (id_language
+              (language_code)))
+          (pipe)
+          (id_corpus)
+          (pipe)
+          (id_speaker)
+          (pipe)
+          (pipe)
+          (pipe)
+          (pipe)
+          (pipe)
+          (id_role)
+          (pipe)
+          (pipe)
+          (pipe))
+        (newline)))
+    (line
+      (id_header
+        (id_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (id_contents
+          (id_languages
+            (id_language
+              (language_code)))
+          (pipe)
+          (id_corpus)
+          (pipe)
+          (id_speaker)
+          (pipe)
+          (pipe)
+          (pipe)
+          (pipe)
+          (pipe)
+          (id_role)
+          (pipe)
+          (pipe)
+          (pipe))
+        (newline)))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (break_for_coding)
+              (newline))))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (separator
+                (non_colon_separator
+                  (tag_marker)))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (broken_question)
+              (newline))))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (quoted_new_line)
+              (newline))))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            linkers: (linkers
+              (linker_quotation_follows)
+              (whitespaces))
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))))
+    (end_header
+      (newline))))

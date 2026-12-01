@@ -1,7 +1,7 @@
 //! [`ParseErrors`] collection type and [`ParseResult`] type alias.
 
 use super::parse_error::ParseError;
-use super::source_location::{ErrorVec, Severity};
+use super::source_location::ErrorVec;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -20,7 +20,8 @@ pub struct ParseErrors {
 
 impl ParseErrors {
     /// Create an empty error collection.
-    pub fn new() -> Self {
+    #[must_use]
+    pub const fn new() -> Self {
         Self { errors: Vec::new() }
     }
 
@@ -29,46 +30,27 @@ impl ParseErrors {
         self.errors.push(error);
     }
 
-    /// Add multiple errors from another ParseErrors collection
-    pub fn extend(&mut self, other: ParseErrors) {
+    /// Add multiple errors from another `ParseErrors` collection
+    pub fn extend(&mut self, other: Self) {
         self.errors.extend(other.errors);
     }
 
-    /// Add multiple errors from an ErrorVec
-    pub fn extend_from_vec(&mut self, errors: ErrorVec) {
-        self.errors.extend(errors);
-    }
-
     /// Check if there are any errors
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.errors.is_empty()
     }
 
     /// Get the number of errors
-    pub fn len(&self) -> usize {
+    #[must_use]
+    pub const fn len(&self) -> usize {
         self.errors.len()
     }
 
     /// Convert into an `ErrorVec` (smallvec-optimized) without cloning.
+    #[must_use]
     pub fn into_error_vec(self) -> ErrorVec {
         self.errors.into_iter().collect()
-    }
-
-    /// Clone the contained errors into an `ErrorVec`.
-    pub fn to_error_vec(&self) -> ErrorVec {
-        self.errors.iter().cloned().collect()
-    }
-
-    /// Partition into errors and warnings by severity.
-    ///
-    /// Returns `(errors, warnings)` where each vector contains references
-    /// to the diagnostics of the corresponding severity.
-    pub fn errors_and_warnings(&self) -> (Vec<&ParseError>, Vec<&ParseError>) {
-        let (errors, warnings): (Vec<_>, Vec<_>) = self
-            .errors
-            .iter()
-            .partition(|e| e.severity == Severity::Error);
-        (errors, warnings)
     }
 }
 
@@ -90,7 +72,7 @@ impl fmt::Display for ParseErrors {
     /// Render each contained diagnostic on its own line.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for error in &self.errors {
-            writeln!(f, "{}", error)?;
+            writeln!(f, "{error}")?;
         }
         Ok(())
     }

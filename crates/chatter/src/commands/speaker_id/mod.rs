@@ -15,7 +15,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
-use talkbank_model::ParseValidateOptions;
 use talkbank_transform::PipelineError;
 use talkbank_transform::speaker_id::{
     ConfidenceThreshold, RecordedSpeakerIdentificationAttempt, RecordedSpeakerIdentificationInput,
@@ -95,10 +94,14 @@ pub fn run_speaker_id(
             return Err(crate::exit_codes::ReportedFailure::Input.into());
         }
     };
-    let options = ParseValidateOptions::default();
+    // The relabeled transcript is validated under the name of the file
+    // actually written: `-o`, or the input's when it goes to stdout.
+    let name = talkbank_model::model::TranscriptName::for_path(
+        output.map_or(input, |path| path.as_path()),
+    );
     let relabeled = match request {
         SpeakerRequest::Map { specification } => {
-            run_explicit_mode(&input_content, specification, options)?
+            run_explicit_mode(&input_content, name, specification)?
         }
         SpeakerRequest::Match {
             reference,
@@ -118,7 +121,7 @@ pub fn run_speaker_id(
                 write_match_report_path,
                 write_pending_path,
                 input_path: input,
-                options,
+                name,
             })?;
             if let Some(path) = write_override_path {
                 write_override_entry(path, input, &outcome)?;
@@ -126,7 +129,7 @@ pub fn run_speaker_id(
             outcome.relabeled
         }
         SpeakerRequest::Replay { overrides, session } => {
-            run_override_file_mode(&input_content, overrides, session, options)?
+            run_override_file_mode(&input_content, overrides, session, name)?
         }
     };
     match output {

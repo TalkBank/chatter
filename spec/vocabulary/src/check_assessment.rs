@@ -140,6 +140,85 @@ pub struct ParityEntry {
     pub note: String,
 }
 
+/// Why CLAN CHECK accepts a construct chatter deliberately rejects.
+///
+/// Each reason is read from CHECK's source, never inferred from the bare fact
+/// that CHECK printed no error: an acceptance that is an accident of CHECK's
+/// implementation is not a CHAT rule.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckAcceptance {
+    /// A depfile wildcard absorbs the construct: `[: x ]` passes because
+    /// `isSqCodes` keeps one trailing space and the pattern `[: _*]` ends in
+    /// `*`, while the same space fails on a code without content.
+    PatternWildcard,
+    /// CHECK's field splitting treats the construct's separators loosely:
+    /// `@Media` fields split on spaces and commas alike.
+    PermissiveTokenizer,
+    /// CHECK does not parse the construct's tier into its parts.
+    UncheckedTier,
+}
+
+impl CheckAcceptance {
+    /// Stable manifest label, shared by reports.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PatternWildcard => "pattern_wildcard",
+            Self::PermissiveTokenizer => "permissive_tokenizer",
+            Self::UncheckedTier => "unchecked_tier",
+        }
+    }
+}
+
+/// Chatter's error codes for a construct it rejects: never empty, because a
+/// stricter-than-CHECK record with no rejection would claim nothing.
+///
+/// Its own type rather than the model's `NonEmptyVec`: this crate takes
+/// `talkbank-model` only behind an optional feature, and the assessment must
+/// load without it.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "Vec<String>")]
+pub struct RejectionCodes(Vec<String>);
+
+impl TryFrom<Vec<String>> for RejectionCodes {
+    type Error = &'static str;
+
+    fn try_from(codes: Vec<String>) -> Result<Self, Self::Error> {
+        match codes.is_empty() {
+            true => Err("a stricter-than-CHECK record needs chatter's rejection codes"),
+            false => Ok(Self(codes)),
+        }
+    }
+}
+
+impl RejectionCodes {
+    /// The codes, in authored order.
+    pub fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+}
+
+/// A construct chatter deliberately rejects although CLAN CHECK accepts it.
+///
+/// The CHECK-code inventory ([`ParityEntry`]) can only record what CHECK
+/// rejects; this is the other direction. Each record is a resolved decision:
+/// CHECK's acceptance was read from its source and judged incidental, and the
+/// CHAT manual and authored practice support the stricter reading.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StricterThanCheck {
+    /// What the construct is, in a few words.
+    pub construct: String,
+    /// The fixture under `tests/check_parity/fixtures/` that CHECK accepts.
+    pub fixture: String,
+    /// Error codes chatter reports on the fixture.
+    pub expected_chatter_codes: RejectionCodes,
+    /// Why CHECK accepts it.
+    pub check_acceptance: CheckAcceptance,
+    /// The evidence and the ruling.
+    pub note: String,
+}
+
 /// The single authored CHECK assessment record, shared by reports and tests.
 #[derive(Deserialize)]
 pub struct ParityManifest {
@@ -147,6 +226,10 @@ pub struct ParityManifest {
     pub policy: AssessmentPolicy,
     /// Adjudicated CHECK obligations.
     pub entries: Vec<ParityEntry>,
+    /// Constructs chatter deliberately rejects although CHECK accepts them.
+    /// Required, possibly empty: an omitted list is a refused file, not a
+    /// silent claim that there are none.
+    pub stricter_than_check: Vec<StricterThanCheck>,
 }
 
 /// Human policy is authored once; status and counts are derived from entries.
@@ -212,6 +295,24 @@ impl ParityManifest {
                 return Err("missing obligation fixture");
             }
         }
+        // Every fixture backs one record: the CHECK-code entries' fixtures
+        // and then each stricter record's must all be distinct.
+        let mut fixtures: std::collections::BTreeSet<&str> = self
+            .entries
+            .iter()
+            .filter_map(|entry| entry.fixture.as_deref())
+            .collect();
+        for stricter in &self.stricter_than_check {
+            if [&stricter.construct, &stricter.fixture, &stricter.note]
+                .iter()
+                .any(|field| field.trim().is_empty())
+            {
+                return Err("incomplete stricter-than-CHECK record");
+            }
+            if !fixtures.insert(stricter.fixture.as_str()) {
+                return Err("a stricter-than-CHECK fixture must be its own");
+            }
+        }
         Ok(AssessedInventory {
             manifest: self,
             gaps: self
@@ -231,6 +332,10 @@ impl AssessedInventory<'_> {
     /// All entries, including resolved divergences and exclusions.
     pub fn total(&self) -> usize {
         self.manifest.entries.len()
+    }
+    /// Constructs chatter deliberately rejects although CHECK accepts them.
+    pub fn stricter_than_check(&self) -> &[StricterThanCheck] {
+        &self.manifest.stricter_than_check
     }
     /// Completion refers only to this inventoried assessment.
     pub const fn is_complete(&self) -> bool {

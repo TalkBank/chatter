@@ -3,6 +3,13 @@
 
 use talkbank_model::{ChatParser, ErrorCollector};
 
+/// Guards: Both one-header APIs refuse trailing headers speech and unsupported source.
+/// Kind: contract
+/// Not a type: Fragment admission carries a checked source range and headers use closed shared
+///   model variants. Complete consumption and native byte interpretation remain observed at the
+///   public parser edge. Four exact two-line strings exercise complete consumption at origin 200.
+/// State: none
+/// Concurrency: none
 #[test]
 fn header_fragment_requires_the_complete_input() {
     fn rejected(parser: &impl ChatParser, input: &str) {
@@ -27,6 +34,14 @@ fn header_fragment_requires_the_complete_input() {
     }
 }
 
+/// Guards: Both header APIs accept supported newline and folded comment source.
+/// Kind: contract
+/// Not a type: Fragment admission carries a checked source range and headers use closed shared
+///   model variants. Complete consumption and native byte interpretation remain observed at the
+///   public parser edge. LF CRLF accented content and a tabbed continuation exercise transport
+///   bytes through real parsers.
+/// State: none
+/// Concurrency: none
 #[test]
 fn header_fragment_preserves_folding_and_line_endings() {
     fn accepted(parser: &impl ChatParser, input: &str) {
@@ -54,10 +69,19 @@ fn header_fragment_preserves_folding_and_line_endings() {
     }
 }
 
+/// Guards: Header refusal reports document coordinates with fragment-relative context.
+/// Kind: contract
+/// Not a type: Fragment admission carries a checked source range and headers use closed shared
+///   model variants. Complete consumption and native byte interpretation remain observed at the
+///   public parser edge. The two-header café source at origins zero and 200 must preserve exact
+///   diagnostic geometry.
+/// State: none
+/// Concurrency: none
 #[test]
-fn header_fragment_diagnostic_keeps_source_and_document_coordinates() {
+fn header_fragment_diagnostic_keeps_source_and_document_coordinates()
+-> Result<(), Box<dyn std::error::Error>> {
     use talkbank_model::{ErrorCode, Span};
-    fn check(parser: &impl ChatParser) {
+    fn check(parser: &impl ChatParser) -> Result<(), Box<dyn std::error::Error>> {
         let input = "@Languages:\teng\n@Comment:\tcafé";
         for offset in [0, 200] {
             let errors = ErrorCollector::new();
@@ -68,22 +92,35 @@ fn header_fragment_diagnostic_keeps_source_and_document_coordinates() {
                 .find(|error| error.code == ErrorCode::TierValidationError)
                 .unwrap();
             assert_eq!(
-                error.location.span().expect("located diagnostic"),
+                error
+                    .location
+                    .span()
+                    .ok_or("expected a located diagnostic")?,
                 Span::new(offset, offset + input.len())
             );
             let context = error.context.as_ref().unwrap();
             assert_eq!(context.source_text, input);
             assert_eq!(context.span, Span::new(0, input.len()));
         }
+        Ok(())
     }
-    check(&talkbank_parser::TreeSitterParser::new().unwrap());
-    check(&crate::Re2cParser::new());
+    check(&talkbank_parser::TreeSitterParser::new().unwrap())?;
+    check(&crate::Re2cParser::new())?;
+    Ok(())
 }
 
+/// Guards: Media file and fragment parsing preserve shared semantics and trim comma padding.
+/// Kind: contract
+/// Not a type: Fragment admission carries a checked source range and headers use closed shared
+///   model variants. Complete consumption and native byte interpretation remain observed at the
+///   public parser edge. Five compiled media specimens across three transports exercise actual
+///   header extraction, normalization (the padded comma written clean) and JSON.
+/// State: none
+/// Concurrency: none
 #[test]
-fn media_shared_construction_preserves_fields_and_comma_provenance() {
+fn media_shared_construction_preserves_fields_and_trims_comma_padding() {
     use talkbank_model::{
-        SemanticEq, Span,
+        SemanticEq,
         model::{Header, WriteChat},
     };
     let parser = crate::Re2cParser::new();
@@ -92,14 +129,13 @@ fn media_shared_construction_preserves_fields_and_comma_provenance() {
         include_str!("../../../corpus/reference/core/headers-media-notrans.cha"),
         include_str!("../../../corpus/reference/core/headers-media-url.cha"),
         include_str!("../../../corpus/reference/core/headers-media-http-url.cha"),
-        include_str!("../../talkbank-parser-tests/tests/error_corpus/validation_errors/E767_1.cha"),
-        include_str!("../../talkbank-parser-tests/tests/error_corpus/validation_errors/E767_2.cha"),
+        include_str!("../../../corpus/reference/headers/media-comma-padding.cha"),
     ] {
         let authored = fixture
             .lines()
             .find(|line| line.starts_with("@Media:"))
             .unwrap();
-        let normalized = authored.replace("  ,", ",").replace(" ,", ",");
+        let normalized = authored.replace(" ,", ",");
         for newline in ["\n", "\r\n", "\r"] {
             let source = fixture.replace('\n', newline);
             let errors = ErrorCollector::new();
@@ -121,31 +157,6 @@ fn media_shared_construction_preserves_fields_and_comma_provenance() {
             let decoded: Header =
                 serde_json::from_str(&serde_json::to_string(&fragment).unwrap()).unwrap();
             assert!(decoded.semantic_eq(&fragment));
-            let Header::Media(media) = fragment else {
-                panic!("media fragment")
-            };
-            let Header::Media(whole_media) = whole else {
-                panic!("media file")
-            };
-            if let Some(comma) = authored.find(" ,") {
-                let gap_start = authored[..=comma].trim_end().len();
-                let gap_end = comma + 1;
-                assert_eq!(
-                    media.whitespace_before_comma.unwrap().span(),
-                    Some(Span::new(200 + gap_start, 200 + gap_end))
-                );
-                let line_start = source.find(authored).unwrap();
-                assert_eq!(
-                    whole_media.whitespace_before_comma.unwrap().span(),
-                    Some(Span::new(
-                        200 + line_start + gap_start,
-                        200 + line_start + gap_end
-                    ))
-                );
-            } else {
-                assert!(media.whitespace_before_comma.is_none());
-                assert!(whole_media.whitespace_before_comma.is_none());
-            }
         }
     }
 }

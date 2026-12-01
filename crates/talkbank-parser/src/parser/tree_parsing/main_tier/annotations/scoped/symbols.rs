@@ -6,4 +6,4 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>

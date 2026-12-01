@@ -1,6 +1,6 @@
-//! Lexical corroboration for count-matched `%wor` timing.
+//! Lexical corroboration for placed `%wor` timing.
 //!
-//! Count equality permits a positional comparison, but it cannot detect a
+//! Unique slot placement permits a positional comparison, but it cannot detect a
 //! same-count edit. This module refines that weak state by comparing the
 //! canonical display token for every selected main-tier word with the token
 //! physically stored in the corresponding `%wor` slot. The `%wor` token is
@@ -9,9 +9,9 @@
 
 use super::{
     CountMatchedWorTimings, WorRecordedInterval, WorSlotIndex, WorSlotMembershipPolicy,
-    WorSlotTiming,
+    WorSlotTiming, WorUntranscribedStretch,
 };
-use crate::model::Word;
+use crate::model::{NonEmptyStr, NonEmptyVec, WorTier, Word};
 
 /// Result of checking canonical display-token correspondence after counts match.
 ///
@@ -36,18 +36,37 @@ pub enum WorTimingCorrespondence<'source> {
 #[derive(Debug, PartialEq)]
 pub struct CorroboratedWorTimings<'source> {
     pub(super) policy: WorSlotMembershipPolicy,
+    pub(super) tier: &'source WorTier,
     pub(super) slots: Vec<CorroboratedWorTimingSlot<'source>>,
+    pub(super) stretches: Vec<WorUntranscribedStretch<'source>>,
 }
 
 impl<'source> CorroboratedWorTimings<'source> {
+    /// The exact sidecar supplying the corroborating slots and separators.
+    #[must_use]
+    pub const fn tier(&self) -> &'source WorTier {
+        self.tier
+    }
+
     /// Membership policy whose projection was corroborated.
-    pub fn membership_policy(&self) -> WorSlotMembershipPolicy {
+    #[must_use]
+    pub const fn membership_policy(&self) -> WorSlotMembershipPolicy {
         self.policy
     }
 
-    /// Corroborated slots in main-tier order.
+    /// Corroborated word slots in main-tier order. An unintelligible
+    /// stretch is never among them, whether or not the tier writes its slot.
+    #[must_use]
     pub fn slots(&self) -> &[CorroboratedWorTimingSlot<'source>] {
         &self.slots
+    }
+
+    /// The main-tier `xxx` stretches whose slot the tier writes, in
+    /// main-tier order, each with the time recorded for it. Empty for a tier
+    /// that writes no `xxx` slot.
+    #[must_use]
+    pub fn untranscribed_stretches(&self) -> &[WorUntranscribedStretch<'source>] {
+        &self.stretches
     }
 }
 
@@ -62,27 +81,32 @@ pub struct CorroboratedWorTimingSlot<'source> {
 impl<'source> CorroboratedWorTimingSlot<'source> {
     /// Exact corroborating word, for source-bound updates that preserve timing.
     /// Lexical identity continues to belong to [`Self::main_word`].
-    pub fn wor_word(&self) -> &'source Word {
+    #[must_use]
+    pub const fn wor_word(&self) -> &'source Word {
         self.wor_word
     }
 
     /// Typed main-tier word that owns lexical identity.
-    pub fn main_word(&self) -> &'source Word {
+    #[must_use]
+    pub const fn main_word(&self) -> &'source Word {
         self.main_slot.word()
     }
 
     /// Producing root content from the canonical word-selection projection.
-    pub fn source_content(&self) -> super::WorSourceContent<'source> {
+    #[must_use]
+    pub const fn source_content(&self) -> super::WorSourceContent<'source> {
         self.main_slot.source_content()
     }
 
     /// Cleaned lexical text from the typed main-tier word.
+    #[must_use]
     pub fn main_text(&self) -> &str {
-        self.main_word().cleaned_text()
+        self.main_slot.display_text().as_str()
     }
 
     /// Timing observation from the corroborating `%wor` slot.
-    pub fn timing(&self) -> WorSlotTiming {
+    #[must_use]
+    pub const fn timing(&self) -> WorSlotTiming {
         self.timing
     }
 }
@@ -94,18 +118,20 @@ impl<'source> CorroboratedWorTimingSlot<'source> {
 #[derive(Debug, PartialEq)]
 pub struct UncorroboratedWorTimings<'source> {
     policy: WorSlotMembershipPolicy,
-    mismatches: Vec<WorLexicalMismatch<'source>>,
+    mismatches: NonEmptyVec<WorLexicalMismatch<'source>>,
 }
 
 impl<'source> UncorroboratedWorTimings<'source> {
     /// Membership policy whose projection was compared.
-    pub fn membership_policy(&self) -> WorSlotMembershipPolicy {
+    #[must_use]
+    pub const fn membership_policy(&self) -> WorSlotMembershipPolicy {
         self.policy
     }
 
     /// Exhaustive canonical display-token mismatches.
+    #[must_use]
     pub fn mismatches(&self) -> &[WorLexicalMismatch<'source>] {
-        &self.mismatches
+        self.mismatches.as_slice()
     }
 }
 
@@ -116,24 +142,27 @@ impl<'source> UncorroboratedWorTimings<'source> {
 #[derive(Debug, PartialEq)]
 pub struct WorLexicalMismatch<'source> {
     slot: WorSlotIndex,
-    main_word: &'source Word,
-    wor_word: &'source Word,
+    main_text: NonEmptyStr<'source>,
+    wor_text: &'source str,
 }
 
 impl WorLexicalMismatch<'_> {
     /// Position under the selected main-tier membership policy.
-    pub fn slot(&self) -> WorSlotIndex {
+    #[must_use]
+    pub const fn slot(&self) -> WorSlotIndex {
         self.slot
     }
 
     /// Canonical cleaned display text derived from the main tier.
+    #[must_use]
     pub fn main_text(&self) -> &str {
-        super::projection::canonical_wor_display_text(self.main_word)
+        self.main_text.as_str()
     }
 
     /// Display text physically recorded in the parsed `%wor` slot.
+    #[must_use]
     pub fn wor_text(&self) -> &str {
-        self.wor_word.cleaned_text()
+        self.wor_text
     }
 }
 
@@ -147,41 +176,70 @@ pub fn corroborate_wor_timing(
 ) -> WorTimingCorrespondence<'_> {
     let CountMatchedWorTimings {
         policy,
-        main_slots,
-        wor_slots,
+        tier,
+        slots: matched_slots,
+        stretches,
     } = count_matched;
-    let mut mismatches = Vec::new();
+    let count = matched_slots.len();
+    let mut pairs = matched_slots.into_iter().enumerate();
+    let mut slots = Vec::new();
 
-    for (raw_index, (main_slot, wor_word)) in main_slots.iter().zip(&wor_slots).enumerate() {
-        let main_word = main_slot.word();
-        if super::projection::canonical_wor_display_text(main_word) != wor_word.cleaned_text() {
-            mismatches.push(WorLexicalMismatch {
-                slot: WorSlotIndex(raw_index),
-                main_word,
-                wor_word,
+    while let Some((index, pair)) = pairs.next() {
+        let main_slot = pair.main;
+        let wor_word = pair.recorded;
+        if let Some(first) = mismatch(index, main_slot, wor_word) {
+            // A refusal retains only diagnostics. No later pair can restore
+            // corroboration or obtain a timing capability.
+            drop(slots);
+            let remaining =
+                pairs.filter_map(|(index, pair)| mismatch(index, pair.main, pair.recorded));
+            return WorTimingCorrespondence::Uncorroborated(UncorroboratedWorTimings {
+                policy,
+                mismatches: NonEmptyVec::new(first, remaining),
             });
         }
-    }
 
-    if !mismatches.is_empty() {
-        return WorTimingCorrespondence::Uncorroborated(UncorroboratedWorTimings {
-            policy,
-            mismatches,
-        });
-    }
-
-    let slots = main_slots
-        .into_iter()
-        .zip(wor_slots)
-        .map(|(main_slot, wor_word)| CorroboratedWorTimingSlot {
+        if slots.is_empty() {
+            slots.reserve_exact(count);
+        }
+        slots.push(CorroboratedWorTimingSlot {
             main_slot,
             wor_word,
             timing: match wor_word.inline_bullet.as_ref() {
                 Some(bullet) => WorSlotTiming::Timed(WorRecordedInterval::from_bullet(bullet)),
                 None => WorSlotTiming::Unaligned,
             },
+        });
+    }
+
+    // A placed stretch is `xxx` on both tiers by type: nothing to compare.
+    let stretches = stretches
+        .into_iter()
+        .map(|stretch| {
+            WorUntranscribedStretch::new(
+                stretch.main,
+                stretch.bullet.map(WorRecordedInterval::from_bullet),
+            )
         })
         .collect();
+    WorTimingCorrespondence::Corroborated(CorroboratedWorTimings {
+        policy,
+        tier,
+        slots,
+        stretches,
+    })
+}
 
-    WorTimingCorrespondence::Corroborated(CorroboratedWorTimings { policy, slots })
+fn mismatch<'source>(
+    index: usize,
+    main: super::projection::ProjectedWorWord<'source>,
+    wor: &'source Word,
+) -> Option<WorLexicalMismatch<'source>> {
+    let main_text = main.display_text();
+    let wor_text = wor.cleaned_text();
+    (main_text.as_str() != wor_text).then_some(WorLexicalMismatch {
+        slot: WorSlotIndex(index),
+        main_text,
+        wor_text,
+    })
 }

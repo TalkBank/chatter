@@ -11,7 +11,7 @@ use talkbank_derive::{SemanticEq, SpanShift};
 
 use super::super::WriteChat;
 use crate::ErrorSink;
-use crate::model::RecoveryText;
+use crate::model::{NonEmptyVec, RecoveryText};
 use crate::validation::{Validate, ValidationContext};
 
 /// Gesture/sign tier content item
@@ -26,7 +26,7 @@ use crate::validation::{Validate, ValidationContext};
 /// - Gesture code: `g:referent:type` (e.g., `g:ball:dpoint`)
 /// - No gesture: `0` (word spoken without accompanying gesture)
 ///
-/// **SinGroup**: Multiple gestures for one word using `〔...〕` brackets
+/// **`SinGroup`**: Multiple gestures for one word using `〔...〕` brackets
 /// - Captures multiple simultaneous or sequential gestures
 /// - Example: `〔g:toy:hold g:toy:shake〕`
 ///
@@ -37,7 +37,7 @@ use crate::validation::{Validate, ValidationContext};
 /// Where:
 /// - **g**: Fixed gesture marker
 /// - **referent**: What the gesture refers to (ball, mom, toy, cookie, etc.)
-/// - **gesture_type**: Type of gesture (dpoint, hold, give, show, reach, etc.)
+/// - **`gesture_type`**: Type of gesture (dpoint, hold, give, show, reach, etc.)
 ///
 /// # Common Gesture Types
 ///
@@ -70,14 +70,16 @@ use crate::validation::{Validate, ValidationContext};
 /// Complete tier example:
 /// ```text
 /// *CHI: I want ball .
-/// %sin: 0 0 g:ball:dpoint .
+/// %sin: 0 0 g:ball:dpoint
 /// ```
 ///
 /// # References
 ///
 /// - [Gesture Coding](https://talkbank.org/0info/manuals/CHAT.html#Gestures)
 /// - [Sign Language](https://talkbank.org/0info/manuals/CHAT.html#SignLanguage)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(tag = "type", content = "content", rename_all = "lowercase")]
 pub enum SinItem {
     /// Simple gesture token
@@ -93,7 +95,9 @@ pub enum SinItem {
 /// References:
 /// - <https://talkbank.org/0info/manuals/CHAT.html#Gestures>
 /// - <https://talkbank.org/0info/manuals/CHAT.html#Sign_Tier>
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(transparent)]
 pub struct SinToken(RecoveryText);
 
@@ -143,47 +147,33 @@ impl Validate for SinToken {
 /// References:
 /// - <https://talkbank.org/0info/manuals/CHAT.html#Sign_Group>
 /// - <https://talkbank.org/0info/manuals/CHAT.html#Sign_Tier>
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(transparent)]
 #[schemars(transparent)]
-pub struct SinGroupGestures(Vec<SinToken>);
-
-crate::collection_newtype_ops!(SinGroupGestures, SinToken);
+pub struct SinGroupGestures(NonEmptyVec<SinToken>);
 
 impl SinGroupGestures {
-    /// Create a new gesture group from a list of tokens.
-    ///
-    /// Order is preserved because grouped `%sin` serialization is positional and
-    /// should not be normalized.
-    pub fn new(gestures: Vec<SinToken>) -> Self {
+    /// Create a gesture group from an ordered, nonempty sequence.
+    #[must_use]
+    pub const fn new(gestures: NonEmptyVec<SinToken>) -> Self {
         Self(gestures)
     }
 
-    /// Returns `true` if the group contains no gestures.
-    ///
-    /// Empty groups are represented directly and can be handled by alignment-
-    /// aware validation at the tier level.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    /// Consumes the group and keeps its nonempty token sequence.
+    #[must_use]
+    pub fn into_tokens(self) -> NonEmptyVec<SinToken> {
+        self.0
     }
 }
 
 impl Deref for SinGroupGestures {
-    type Target = Vec<SinToken>;
+    type Target = NonEmptyVec<SinToken>;
 
-    /// Borrows the underlying gesture-token list.
+    /// Borrows the admitted gesture tokens.
     fn deref(&self) -> &Self::Target {
         &self.0
-    }
-}
-
-impl From<Vec<SinToken>> for SinGroupGestures {
-    /// Wraps gesture tokens without allocating.
-    ///
-    /// This keeps parser output conversion lightweight when building large
-    /// gesture corpora.
-    fn from(gestures: Vec<SinToken>) -> Self {
-        Self(gestures)
     }
 }
 
@@ -210,8 +200,8 @@ impl WriteChat for SinItem {
     /// Serializes one `%sin` item, including tortoise-shell brackets for grouped gestures.
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         match self {
-            SinItem::Token(token) => token.write_chat(w),
-            SinItem::SinGroup(gestures) => {
+            Self::Token(token) => token.write_chat(w),
+            Self::SinGroup(gestures) => {
                 w.write_char('〔')?; // U+3014 LEFT TORTOISE SHELL BRACKET
                 for (i, gesture) in gestures.iter().enumerate() {
                     if i > 0 {

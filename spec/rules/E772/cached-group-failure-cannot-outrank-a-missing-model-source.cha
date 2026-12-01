@@ -1,0 +1,12 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@Media:	cached-group-failure-cannot-outrank-a-missing-model-source, audio
+*CHI:	a . 0_10
+%pho:	‹a (.)›
+%phosyl:	a
+%phoaln:	↔a
+%phoint:	a
+@End

@@ -6,3 +6,6 @@
 // Preserve and exercise the unwired protocol without shipping a dead command path.
 #[cfg(test)]
 mod receipt;
+
+#[cfg(test)]
+mod fixture;

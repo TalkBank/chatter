@@ -13,11 +13,23 @@ use talkbank_parser::{ParseProduct, TreeSitterParser};
 #[derive(Debug, thiserror::Error)]
 pub enum SeedRejection {
     /// Parsing required recovery or emitted another diagnostic.
-    #[error("seed parsing was not diagnostic-free: {0:?}")]
+    #[error("seed parsing was not diagnostic-free: {}", listed(.0))]
     Parse(Vec<ParseError>),
+    /// The parse reported nothing yet recorded a recovery on the model.
+    #[error("seed parse recorded a recovery: {0}")]
+    Recovered(String),
     /// Contextual validation emitted at least one diagnostic.
-    #[error("seed validation was not diagnostic-free: {0:?}")]
+    #[error("seed validation was not diagnostic-free: {}", listed(.0))]
     Validation(Vec<ParseError>),
+}
+
+/// The diagnostics as a person reads them: each code and its message.
+fn listed(diagnostics: &[ParseError]) -> String {
+    diagnostics
+        .iter()
+        .map(|diagnostic| format!("{} {}", diagnostic.code, diagnostic.message))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// Immutable source and its privately owned, validated model.
@@ -41,14 +53,22 @@ impl<'source, 'name> AdmittedSeed<'source, 'name> {
                 if !diagnostics.is_empty() {
                     return Err(SeedRejection::Parse(diagnostics));
                 }
-                file
+                file.into_editable()
+                    .map_err(|refusal| SeedRejection::Recovered(refusal.to_string()))?
             }
             ParseProduct::Unbuildable { diagnostics } => {
                 return Err(SeedRejection::Parse(diagnostics));
             }
         };
         let sink = ErrorCollector::new();
-        file.validate_with_alignment_and_rules(rules, &sink, name);
+        file.report(
+            talkbank_model::validation::ReportCoverage::new(
+                rules,
+                talkbank_model::validation::AlignmentValidation::IncludeTierAlignment,
+            ),
+            &sink,
+            name,
+        );
         let diagnostics = sink.into_vec();
         if !diagnostics.is_empty() {
             return Err(SeedRejection::Validation(diagnostics));

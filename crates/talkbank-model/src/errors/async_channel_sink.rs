@@ -48,11 +48,19 @@ impl ErrorSink for AsyncChannelErrorSink {
 mod tests {
     //! Async sink tests.
 
-    use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
+    use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
 
     use super::AsyncChannelErrorSink;
 
     /// Channel-backed async sinks should forward reported diagnostics.
+    /// Guards: The actual Tokio receiver obtains the reported IllegalUntranscribed finding.
+    /// Kind: contract
+    /// Not a type: AsyncChannelErrorSink owns the sending capability while the runtime owns
+    ///   receiver readiness. The asynchronous channel effect must deliver the supplied payload
+    ///   through its real adapter.
+    /// State: A test-owned Tokio runtime and unbounded sender/receiver pair observe actual
+    ///   asynchronous transport.
+    /// Concurrency: The pair is private and receiver readiness is awaited directly.
     #[tokio::test]
     async fn async_channel_sink_forwards_errors() -> Result<(), String> {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -60,7 +68,6 @@ mod tests {
 
         sink.report(ParseError::new(
             ErrorCode::IllegalUntranscribed,
-            Severity::Error,
             DiagnosticLocation::at_offset(0),
             ErrorContext::new("test", crate::Span::new(0, 4), "test"),
             "Test error",

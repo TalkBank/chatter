@@ -15,11 +15,12 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use std::collections::HashMap;
 use std::fs;
+use talkbank_model::ChatParser;
 use talkbank_model::ErrorCollector;
 use talkbank_model::ParseOutcome;
 use talkbank_parser::TreeSitterParser;
@@ -42,7 +43,7 @@ fn main() -> Result<(), TestError> {
 
     for word in &words {
         let errors = ErrorCollector::new();
-        let parsed = parser.parse_word_fragment(word, 0, &errors);
+        let parsed = parser.parse_word(word, 0, &errors);
 
         if let ParseOutcome::Parsed(parsed_word) = parsed {
             let sig = WordFeatureSignature::from_word(&parsed_word);

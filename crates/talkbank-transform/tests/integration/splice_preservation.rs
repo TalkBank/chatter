@@ -7,7 +7,28 @@ use talkbank_transform::splice::{
     verify_splice,
 };
 
-/// A generated disjoint edit set, its immutable source and an independent oracle.
+/// A first scalar makes a source gap nonempty by construction.
+#[derive(Debug)]
+struct NonEmptyGap {
+    first: char,
+    rest: String,
+}
+
+impl NonEmptyGap {
+    fn append_to(self, source: &mut String) {
+        source.push(self.first);
+        source.push_str(&self.rest);
+    }
+}
+
+#[derive(Debug)]
+struct Segment {
+    gap: NonEmptyGap,
+    removed: String,
+    replacement: Replacement,
+}
+
+/// A generated disjoint edit set, its immutable source and independent oracle.
 struct DisjointCase {
     source: String,
     edits: Vec<SpliceEdit>,
@@ -15,14 +36,17 @@ struct DisjointCase {
 }
 
 impl DisjointCase {
-    fn from_segments(segments: Vec<(String, String, String)>, tail: String) -> Self {
+    fn from_segments(segments: Vec<Segment>, tail: String) -> Self {
         let mut source = String::new();
         let mut ranges = Vec::new();
-        for (gap, removed, replacement) in segments {
-            // A nonempty gap keeps insertion points distinct, including when
-            // the preceding edit was an insertion or a deletion.
-            assert!(!gap.is_empty());
-            source.push_str(&gap);
+        for Segment {
+            gap,
+            removed,
+            replacement,
+        } in segments
+        {
+            // Each first scalar separates this target from every previous start.
+            gap.append_to(&mut source);
             let start = source.len();
             source.push_str(&removed);
             ranges.push((start..source.len(), replacement));
@@ -30,10 +54,10 @@ impl DisjointCase {
         source.push_str(&tail);
         let mut expected = source.clone();
         let mut edits = Vec::new();
-        // Reverse in-place editing uses original coordinates throughout. It
-        // does not share the production cumulative-delta mapping or gap walk.
         for (range, replacement) in ranges.into_iter().rev() {
-            expected.replace_range(range.clone(), &replacement);
+            // Reverse in-place editing uses original coordinates independently
+            // of production cumulative-delta arithmetic and assembly.
+            expected.replace_range(range.clone(), replacement.as_str());
             let target = if range.is_empty() {
                 EditTarget::InsertAt(range.start)
             } else {
@@ -41,7 +65,7 @@ impl DisjointCase {
             };
             edits.push(SpliceEdit::new(
                 target,
-                Replacement::new(replacement),
+                replacement,
                 EditProvenance::Transform(TransformName::new("byte-oracle")),
             ));
         }
@@ -53,15 +77,69 @@ impl DisjointCase {
     }
 }
 
-fn text(min: usize) -> impl Strategy<Value = String> {
-    prop::collection::vec(any::<char>(), min..9).prop_map(|chars| chars.into_iter().collect())
+/// Actual scalar observations retained together for the two tampering operations.
+struct NonEmptyOutput<'text> {
+    text: &'text str,
+    first: char,
+    last_start: usize,
+}
+
+impl<'text> NonEmptyOutput<'text> {
+    fn observe(text: &'text str) -> Option<Self> {
+        let mut scalars = text.char_indices();
+        let (first_start, first) = scalars.next()?;
+        let last_start = scalars.next_back().map_or(first_start, |(start, _)| start);
+        Some(Self {
+            text,
+            first,
+            last_start,
+        })
+    }
+
+    fn changed_first(&self) -> String {
+        let mut changed = self.text.to_owned();
+        let replacement = match self.first {
+            '#' => "!",
+            _ => "#",
+        };
+        changed.replace_range(..self.first.len_utf8(), replacement);
+        changed
+    }
+
+    fn truncated(&self) -> &'text str {
+        &self.text[..self.last_start]
+    }
+}
+
+fn text() -> impl Strategy<Value = String> {
+    prop::collection::vec(any::<char>(), 0..9).prop_map(|chars| chars.into_iter().collect())
+}
+
+fn segment() -> impl Strategy<Value = Segment> {
+    (any::<char>(), text(), text(), text()).prop_map(|(first, rest, removed, replacement)| {
+        Segment {
+            gap: NonEmptyGap { first, rest },
+            removed,
+            replacement: Replacement::new(replacement),
+        }
+    })
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig {
+        failure_persistence: None,
+        .. ProptestConfig::default()
+    })]
+
+    /// Guards: production splice output and replacement coordinates match independent reverse edits, while changed, extended and truncated candidates refuse verification.
+    /// Kind: contract
+    /// Not a type: source-bound plan ownership rules out re-association, but production arithmetic and concatenation still must agree with the independent reverse-edit oracle for generated Unicode bytes. Nonempty-gap and nonempty-output witnesses remove invalid fixture setup and repeated scalar observations.
+    /// State: the runner-owned generator samples in-memory Unicode cases. Qualification records its seed and case count. Failure persistence is disabled because this byte oracle needs no filesystem state.
+    /// Concurrency: each case owns its strings, edit values and observations, with the runner-owned generator isolated to this property invocation.
     #[test]
     fn splice_preservation_matches_independent_reverse_edits(
-        segments in prop::collection::vec((text(1), text(0), text(0)), 0..12),
-        tail in text(0),
+        segments in prop::collection::vec(segment(), 0..12),
+        tail in text(),
     ) {
         let case = DisjointCase::from_segments(segments, tail);
         let plan = mapped_edit_sites(&case.source, &case.edits).unwrap();
@@ -75,16 +153,10 @@ proptest! {
         }
         let extended = format!("{}#", case.expected);
         prop_assert!(verify_splice(&case.source, &extended, &case.edits).is_err());
-        if let Some(first) = case.expected.chars().next() {
-            // Every nonempty generated output begins with an untouched gap
-            // (or, for no edits, the untouched tail). Change one whole scalar
-            // so the candidate remains valid UTF-8 even for non-BMP sources.
-            let mut tampered = case.expected.clone();
-            let replacement = match first { '#' => "!", _ => "#" };
-            tampered.replace_range(..first.len_utf8(), replacement);
+        if let Some(output) = NonEmptyOutput::observe(&case.expected) {
+            let tampered = output.changed_first();
             prop_assert!(verify_splice(&case.source, &tampered, &case.edits).is_err());
-            let truncated = &case.expected[..case.expected.char_indices().last().unwrap().0];
-            prop_assert!(verify_splice(&case.source, truncated, &case.edits).is_err());
+            prop_assert!(verify_splice(&case.source, output.truncated(), &case.edits).is_err());
         }
     }
 }

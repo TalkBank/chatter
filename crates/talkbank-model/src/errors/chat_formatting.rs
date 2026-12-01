@@ -30,7 +30,7 @@ pub struct ChatTextProcessor<'a> {
 }
 
 /// A display event produced by [`ChatTextProcessor`] when processing CHAT text.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DisplayEvent {
     /// Regular character to display
     Char(char),
@@ -46,6 +46,7 @@ pub enum DisplayEvent {
 
 impl<'a> ChatTextProcessor<'a> {
     /// Create a new processor for the given CHAT text.
+    #[must_use]
     pub fn new(text: &'a str) -> Self {
         Self {
             chars: text.chars().peekable(),
@@ -56,17 +57,20 @@ impl<'a> ChatTextProcessor<'a> {
     }
 
     /// Current byte offset in original text.
-    pub fn char_pos(&self) -> usize {
+    #[must_use]
+    pub const fn char_pos(&self) -> usize {
         self.char_pos
     }
 
     /// Current byte offset in display output.
-    pub fn display_pos(&self) -> usize {
+    #[must_use]
+    pub const fn display_pos(&self) -> usize {
         self.display_pos
     }
 
     /// Whether we're currently in an underlined region
-    pub fn is_underlined(&self) -> bool {
+    #[must_use]
+    pub const fn is_underlined(&self) -> bool {
         self.is_underlined
     }
 
@@ -143,16 +147,16 @@ pub(super) struct ProjectedDisplayRange<'a> {
 }
 
 impl ProjectedDisplayRange<'_> {
-    pub(super) fn start(&self) -> usize {
+    pub(super) const fn start(&self) -> usize {
         self.start
     }
 
-    pub(super) fn end(&self) -> usize {
+    pub(super) const fn end(&self) -> usize {
         self.end
     }
 
     /// Preserve an insertion point at the already admitted start boundary.
-    pub(super) fn collapsed(mut self) -> Self {
+    pub(super) const fn collapsed(mut self) -> Self {
         self.end = self.start;
         self
     }
@@ -168,11 +172,13 @@ impl PlainDisplayResult {
     }
 
     /// Display text whose byte coordinates are owned by this mapping.
+    #[must_use]
     pub fn text(&self) -> &str {
         &self.text
     }
 
     /// Consume the mapping when transferring its display text to a diagnostic.
+    #[must_use]
     pub fn into_text(self) -> String {
         self.text
     }
@@ -180,6 +186,7 @@ impl PlainDisplayResult {
     /// Map one original byte offset to the corresponding display byte offset.
     ///
     /// Uses binary search on the breakpoint table built during processing.
+    #[must_use]
     pub fn map_offset(&self, original: usize) -> usize {
         match self
             .offset_map
@@ -198,6 +205,7 @@ impl PlainDisplayResult {
     /// Map a span to valid UTF-8 boundaries within the owned display text.
     /// A collapsed span highlights the next complete character when available;
     /// empty text and end-of-text locations remain zero-width insertion points.
+    #[must_use]
     pub fn map_span(&self, start: usize, end: usize) -> (usize, usize) {
         let projected = self.project_range(start, end);
         (projected.start, projected.end)
@@ -240,6 +248,7 @@ impl PlainDisplayResult {
 /// Process CHAT text into normalized display text and a reusable byte-offset map.
 ///
 /// Single pass: builds output text and records offset breakpoints.
+#[must_use]
 pub fn process_for_plain_display_mapped(text: &str) -> PlainDisplayResult {
     let mut processor = ChatTextProcessor::new(text);
     let mut display = String::with_capacity(text.len() * 2);
@@ -282,6 +291,12 @@ mod tests {
     use super::*;
 
     /// Tests processor tabs.
+    /// Guards: Tab expansion advances display columns to the next eight-column stop.
+    /// Kind: wire
+    /// Not a type: The borrowed processor owns its cursor and underline state and emits closed
+    ///   display events. Actual a-tab-b bytes must produce seven spaces after the first character.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_processor_tabs() {
         let mut proc = ChatTextProcessor::new("a\tb");
@@ -297,6 +312,13 @@ mod tests {
     }
 
     /// Tests processor bullet.
+    /// Guards: The NAK byte becomes a structural bullet display event.
+    /// Kind: wire
+    /// Not a type: The borrowed processor owns its cursor and underline state and emits closed
+    ///   display events. Actual a-NAK-b bytes must preserve surrounding characters and classify the
+    ///   delimiter separately.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_processor_bullet() {
         let mut proc = ChatTextProcessor::new("a\u{0015}b");
@@ -307,6 +329,13 @@ mod tests {
     }
 
     /// Tests processor underline.
+    /// Guards: Underline control pairs update state around the enclosed character.
+    /// Kind: wire
+    /// Not a type: The borrowed processor owns its cursor and underline state and emits closed
+    ///   display events. The exact two-byte begin and end sequences must bracket only b in the
+    ///   event stream.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_processor_underline() {
         let mut proc = ChatTextProcessor::new("a\u{0002}\u{0001}b\u{0002}\u{0002}c");

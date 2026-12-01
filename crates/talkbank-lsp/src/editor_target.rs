@@ -32,12 +32,10 @@
 //! - **Phonological/sign groups and quotations**: they have spans; not targeting them is a POLICY, and it
 //!   is inherited from the five copies rather than adjudicated here.
 //! - **Retraces and every leaf**: also policy, also inherited. Retraces are
-//!   the exclusion most worth revisiting, because the model's `%mor` counting
-//!   descends INTO them, so a `%mor` item aligned to a retraced word currently
-//!   has no goto target.
+//!   excluded from direct main-tier targeting. Canonical reverse links use their
+//!   domain's selected payload geometry independently of this local policy.
 
 use talkbank_model::Span;
-use talkbank_model::alignment::{PositionalDomain, count_tier_positions_until};
 use talkbank_model::model::{ContentStructure, GroupKind, UtteranceContent};
 
 /// The span an editor feature should target for `content`, if any.
@@ -77,41 +75,28 @@ pub(crate) fn span_contains(span: Span, offset: usize) -> bool {
 /// just move the duplication to the next caller". It was byte-identical in the
 /// hover and highlight paths.
 #[must_use]
-pub(crate) fn find_content_index_at_offset(
-    content: &[UtteranceContent],
-    offset: usize,
-) -> Option<usize> {
-    content
-        .iter()
-        .enumerate()
-        .find_map(|(index, item)| match editor_target_span(item) {
-            Some(span) if span_contains(span, offset) => Some(index),
-            Some(_) | None => None,
-        })
+pub(crate) struct EditorTarget<'a> {
+    content: &'a UtteranceContent,
+    span: Span,
 }
 
-/// The `%mor` alignment index of the item at `index`, if it has one.
-///
-/// # Why this is one function and not two
-///
-/// Both callers used to ask two questions: `count_alignable_before` for the
-/// index, and `is_alignable_content` for whether the item had one. That is a
-/// bool beside the number it qualifies, and the pair can disagree. One caller
-/// even computed the index BEFORE checking, so a non-aligned item briefly had
-/// an alignment position that meant nothing; it was discarded by the early
-/// return, but nothing in the types said it had to be.
-///
-/// An `Option` says it instead: there is no index for an item that contributes
-/// none, and no way to hold one. That also removes a traversal, since the two
-/// questions were differencing counts over the same content.
-///
-/// The POLICY of which items contribute is the model's, not this crate's; this
-/// only reads `count_tier_positions_until`.
-#[must_use]
-pub(crate) fn mor_alignment_index(content: &[UtteranceContent], index: usize) -> Option<usize> {
-    let before = count_tier_positions_until(content, index, PositionalDomain::Mor);
-    let after = count_tier_positions_until(content, index + 1, PositionalDomain::Mor);
-    (after > before).then_some(before)
+impl<'a> EditorTarget<'a> {
+    pub(crate) fn content(&self) -> &'a UtteranceContent {
+        self.content
+    }
+    pub(crate) fn span(&self) -> Span {
+        self.span
+    }
+}
+
+pub(crate) fn find_content_at_offset(
+    content: &[UtteranceContent],
+    offset: usize,
+) -> Option<EditorTarget<'_>> {
+    content.iter().find_map(|content| {
+        let span = editor_target_span(content)?;
+        span_contains(span, offset).then_some(EditorTarget { content, span })
+    })
 }
 
 #[cfg(test)]
@@ -120,8 +105,7 @@ mod tests {
 
     use super::*;
     use talkbank_model::model::{
-        Action, BracketedContent, BracketedItem, Group, Pause, PauseDuration, PhoGroup, Quotation,
-        Word,
+        Action, BracketedContent, BracketedItem, Group, PhoGroup, Quotation, Word,
     };
 
     /// A located word: the editor can only target what has a span.
@@ -132,7 +116,7 @@ mod tests {
     fn one_word() -> BracketedContent {
         BracketedContent::new(vec![BracketedItem::Word(Box::new(Word::new(
             located(1, 6),
-            talkbank_model::WordText::from(talkbank_model::non_empty_literal!("hello")),
+            talkbank_model::WordText::from(talkbank_model::word_text!("hello")),
         )))])
     }
 
@@ -147,12 +131,22 @@ mod tests {
     /// module replaced answered `None` for it the day
     /// `UtteranceContent::Action` was added, and nothing failed, because this
     /// crate had no test over the question at all.
+    /// Guards: Editor targeting selects located words and angle groups while excluding the listed
+    ///   other structures.
+    /// Kind: boundary
+    /// Not a type: ContentStructure closes structural dispatch. Location preserves explicit
+    ///   absence, while direct main-tier editor eligibility
+    ///   remains a separate documented policy. The actual constructed payload matrix must retain a
+    ///   word span, refuse an unlocated word and exclude action quotation and phonological-group
+    ///   targets under current policy.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn the_editor_targets_words_and_angle_groups_and_nothing_else() {
         assert_eq!(
             editor_target_span(&UtteranceContent::Word(Box::new(Word::new(
                 located(0, 5),
-                talkbank_model::WordText::from(talkbank_model::non_empty_literal!("hello"))
+                talkbank_model::WordText::from(talkbank_model::word_text!("hello"))
             )))),
             Some(Span::new(0, 5)),
             "a bare word is the primary target"
@@ -160,7 +154,7 @@ mod tests {
         assert_eq!(
             editor_target_span(&UtteranceContent::Word(Box::new(Word::new(
                 talkbank_model::Location::Unlocated,
-                talkbank_model::WordText::from(talkbank_model::non_empty_literal!("hello"))
+                talkbank_model::WordText::from(talkbank_model::word_text!("hello"))
             )))),
             None,
             "an unlocated word has nothing to target"
@@ -198,52 +192,25 @@ mod tests {
         );
     }
 
-    /// Which items contribute a `%mor` alignment position, and which do not.
-    ///
-    /// Written 2026-08-26 because `cargo mutants` reported both of this
-    /// function's mutants MISSED: replacing its body with `true`, and widening
-    /// its `>` to `>=`, each left the whole suite green. It had been moved into
-    /// this module from two byte-identical copies without anything pinning what
-    /// it answers, which is the exact gap that shipped a regression earlier the
-    /// same day.
-    ///
-    /// SURVIVES a type, as a MEASUREMENT: it reads the model's `%mor` counting,
-    /// and what that counting includes is the model's policy, not this crate's.
-    #[test]
-    fn only_alignable_items_have_a_mor_index() {
-        let content = vec![
-            UtteranceContent::Word(Box::new(Word::new(
-                talkbank_model::Location::Unlocated,
-                talkbank_model::WordText::from(talkbank_model::non_empty_literal!("hello")),
-            ))),
-            UtteranceContent::Pause(Pause::new(
-                talkbank_model::Location::Unlocated,
-                PauseDuration::Short,
-            )),
-        ];
-        assert!(
-            mor_alignment_index(&content, 0).is_some(),
-            "a word contributes a %mor position"
-        );
-        // Kills both mutants: a body of `true` fails here, and `>=` would read
-        // an unchanged count as a contribution.
-        assert!(
-            mor_alignment_index(&content, 1).is_none(),
-            "a pause contributes none, so there is no index to hold"
-        );
-    }
-
     /// `span_contains` is inclusive at BOTH ends, unlike the model's half-open
     /// `span_contains_half_open`.
     ///
     /// SURVIVES a type: a boundary convention two functions disagree about on
     /// purpose. A cursor resting on the closing character still targets the
     /// item, which is what an editor wants.
+    /// Guards: Editor hit testing preserves its inclusive endpoint policy.
+    /// Kind: boundary
+    /// Not a type: Canonical positions retain actual geometry, while the editor chooses inclusive
+    ///   hit testing at the admission edge. The actual 10-to-20 span must include ten fifteen
+    ///   and twenty and exclude nine and twenty-one.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn span_contains_includes_both_ends() {
         let span = Span::new(10, 20);
         assert!(span_contains(span, 10), "start is inside");
         assert!(span_contains(span, 20), "end is inside, unlike the model's");
+        assert!(span_contains(span, 15), "middle is inside");
         assert!(!span_contains(span, 9));
         assert!(!span_contains(span, 21));
     }

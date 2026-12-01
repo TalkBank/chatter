@@ -141,8 +141,15 @@ pub enum BracketedItem {
     InternalBullet(super::BulletState),
     /// Freecode - free-form inline annotation (e.g., `[^ comment]`)
     Freecode(super::Freecode),
+    /// A stretch neither parser could read, kept as written (E316).
+    /// Recovery-only: omitted from the valid-transcript schema.
+    #[schemars(skip)]
+    Unreadable(super::UnreadableContent),
     /// Annotation source with no preceding host inside this group.
     #[serde(rename = "orphan_annotation")]
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
     OrphanAnnotation(super::OrphanAnnotation),
     /// Long feature begin marker (&{l=LABEL)
     #[serde(rename = "long_feature_begin")]
@@ -174,43 +181,44 @@ impl WriteChat for BracketedItem {
     /// Serializes one bracket-internal item in its canonical CHAT surface form.
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         match self {
-            BracketedItem::Word(word) => word.write_chat(w),
-            BracketedItem::AnnotatedWord(ann) => ann.write_chat(w),
-            BracketedItem::ReplacedWord(rw) => rw.write_chat(w),
-            BracketedItem::Event(event) => event.write_chat(w),
-            BracketedItem::AnnotatedEvent(ann) => ann.write_chat(w),
-            BracketedItem::Pause(pause) => pause.write_chat(w),
-            BracketedItem::Action(action) => action.write_chat(w),
-            BracketedItem::AnnotatedAction(ann) => ann.write_chat(w),
-            BracketedItem::Group(group) => group.write_chat(w),
-            BracketedItem::AnnotatedGroup(ann) => ann.write_chat(w),
-            BracketedItem::PhoGroup(pho) => pho.write_chat(w),
-            BracketedItem::SinGroup(sin) => sin.write_chat(w),
-            BracketedItem::Quotation(quot) => quot.write_chat(w),
-            BracketedItem::AnnotatedQuotation(ann) => ann.write_chat(w),
-            BracketedItem::OverlapPoint(marker) => marker.write_chat(w),
-            BracketedItem::Separator(sep) => sep.write_chat(w),
-            BracketedItem::InternalBullet(bullet) => bullet.write_chat(w),
-            BracketedItem::Freecode(freecode) => freecode.write_chat(w),
-            BracketedItem::OrphanAnnotation(raw) => raw.write_chat(w),
-            BracketedItem::LongFeatureBegin(marker) => marker.write_chat(w),
-            BracketedItem::LongFeatureEnd(marker) => marker.write_chat(w),
-            BracketedItem::UnderlineBegin(_) => {
+            Self::Word(word) => word.write_chat(w),
+            Self::AnnotatedWord(ann) => ann.write_chat(w),
+            Self::ReplacedWord(rw) => rw.write_chat(w),
+            Self::Event(event) => event.write_chat(w),
+            Self::AnnotatedEvent(ann) => ann.write_chat(w),
+            Self::Pause(pause) => pause.write_chat(w),
+            Self::Action(action) => action.write_chat(w),
+            Self::AnnotatedAction(ann) => ann.write_chat(w),
+            Self::Group(group) => group.write_chat(w),
+            Self::AnnotatedGroup(ann) => ann.write_chat(w),
+            Self::PhoGroup(pho) => pho.write_chat(w),
+            Self::SinGroup(sin) => sin.write_chat(w),
+            Self::Quotation(quot) => quot.write_chat(w),
+            Self::AnnotatedQuotation(ann) => ann.write_chat(w),
+            Self::OverlapPoint(marker) => marker.write_chat(w),
+            Self::Separator(sep) => sep.write_chat(w),
+            Self::InternalBullet(bullet) => bullet.write_chat(w),
+            Self::Freecode(freecode) => freecode.write_chat(w),
+            Self::OrphanAnnotation(raw) => raw.write_chat(w),
+            Self::Unreadable(stretch) => stretch.write_chat(w),
+            Self::LongFeatureBegin(marker) => marker.write_chat(w),
+            Self::LongFeatureEnd(marker) => marker.write_chat(w),
+            Self::UnderlineBegin(_) => {
                 w.write_char('\u{0002}')?;
                 w.write_char('\u{0001}')
             }
-            BracketedItem::UnderlineEnd(_) => {
+            Self::UnderlineEnd(_) => {
                 w.write_char('\u{0002}')?;
                 w.write_char('\u{0002}')
             }
-            BracketedItem::NonvocalBegin(marker) => marker.write_chat(w),
-            BracketedItem::NonvocalEnd(marker) => marker.write_chat(w),
-            BracketedItem::NonvocalSimple(marker) => marker.write_chat(w),
-            BracketedItem::Retrace(retrace) => retrace.write_chat(w),
+            Self::NonvocalBegin(marker) => marker.write_chat(w),
+            Self::NonvocalEnd(marker) => marker.write_chat(w),
+            Self::NonvocalSimple(marker) => marker.write_chat(w),
+            Self::Retrace(retrace) => retrace.write_chat(w),
             // `Annotated<T>` writes `inner` then each annotation, which IS the
             // post-marker position, so no special case is needed here.
-            BracketedItem::AnnotatedRetrace(annotated) => annotated.write_chat(w),
-            BracketedItem::OtherSpokenEvent(event) => event.write_chat(w),
+            Self::AnnotatedRetrace(annotated) => annotated.write_chat(w),
+            Self::OtherSpokenEvent(event) => event.write_chat(w),
         }
     }
 }
@@ -262,6 +270,7 @@ pub struct BracketedContent {
 
 impl BracketedContent {
     /// Wraps bracket-internal items as bracketed payload content.
+    #[must_use]
     pub fn new(content: Vec<BracketedItem>) -> Self {
         Self {
             content: content.into(),
@@ -269,11 +278,63 @@ impl BracketedContent {
     }
 
     /// Returns `true` when the payload has no items.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.content.is_empty()
     }
 
+    /// The first freecode of content that holds freecodes and nothing else.
+    ///
+    /// A freecode `[^ text]` is a note at the place it is written, so it may
+    /// stand anywhere in a group, first included. It is not material: a
+    /// group whose every item is a freecode encloses nothing. This is the
+    /// one answer to "does this group hold anything", for the validation
+    /// that reports such a group; empty content has no freecode and
+    /// answers `None`.
+    #[must_use]
+    pub fn only_freecodes(&self) -> Option<&super::Freecode> {
+        let mut first = None;
+        for item in &self.content {
+            match item {
+                BracketedItem::Freecode(code) => {
+                    first.get_or_insert(code);
+                }
+                BracketedItem::Word(_)
+                | BracketedItem::AnnotatedWord(_)
+                | BracketedItem::ReplacedWord(_)
+                | BracketedItem::Event(_)
+                | BracketedItem::AnnotatedEvent(_)
+                | BracketedItem::Pause(_)
+                | BracketedItem::Action(_)
+                | BracketedItem::AnnotatedAction(_)
+                | BracketedItem::Group(_)
+                | BracketedItem::AnnotatedGroup(_)
+                | BracketedItem::Retrace(_)
+                | BracketedItem::AnnotatedRetrace(_)
+                | BracketedItem::PhoGroup(_)
+                | BracketedItem::SinGroup(_)
+                | BracketedItem::Quotation(_)
+                | BracketedItem::AnnotatedQuotation(_)
+                | BracketedItem::OverlapPoint(_)
+                | BracketedItem::Separator(_)
+                | BracketedItem::InternalBullet(_)
+                | BracketedItem::Unreadable(_)
+                | BracketedItem::OrphanAnnotation(_)
+                | BracketedItem::LongFeatureBegin(_)
+                | BracketedItem::LongFeatureEnd(_)
+                | BracketedItem::UnderlineBegin(_)
+                | BracketedItem::UnderlineEnd(_)
+                | BracketedItem::NonvocalBegin(_)
+                | BracketedItem::NonvocalEnd(_)
+                | BracketedItem::NonvocalSimple(_)
+                | BracketedItem::OtherSpokenEvent(_) => return None,
+            }
+        }
+        first
+    }
+
     /// Returns number of bracket-internal items.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.content.len()
     }
@@ -310,12 +371,14 @@ crate::collection_newtype_ops!(BracketedItems, BracketedItem);
 
 impl BracketedItems {
     /// Wraps an owned bracket-item vector.
-    pub fn new(items: Vec<BracketedItem>) -> Self {
+    #[must_use]
+    pub const fn new(items: Vec<BracketedItem>) -> Self {
         Self(items)
     }
 
     /// Returns `true` when no bracket items are present.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }

@@ -31,7 +31,9 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// # References
 ///
 /// - [Action Code](https://talkbank.org/0info/manuals/CHAT.html#Action_Code)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct Action {
     /// Source location metadata for diagnostics.
     #[serde(skip, default = "crate::Location::unlocated")]

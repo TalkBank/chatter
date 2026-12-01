@@ -12,7 +12,7 @@
 
 //! Unified Offset Parameter Tests
 //!
-//! Comprehensive tests for offset parameter functionality across ALL parser implementations.
+//! Source-coordinate contracts for the tree-sitter fragment entry points.
 //! These tests verify that parsers correctly handle the offset parameter, which indicates
 //! where a fragment starts in a larger document.
 //!
@@ -23,8 +23,9 @@
 //! - Verify roundtrip stability with offsets
 //! - Verify UTF-8 multi-byte character handling
 //!
-//! All tests use insta snapshots for easy review and maintenance.
+//! Diagnostic and morphology snapshots supplement the semantic fragment checks.
 
+use talkbank_model::ChatParser;
 use talkbank_model::ErrorCollector;
 use talkbank_model::{SemanticEq, WriteChat};
 use talkbank_parser::TreeSitterParser;
@@ -43,92 +44,98 @@ fn make_parser() -> Result<TreeSitterParser, TestError> {
 // Word Parsing with Offsets
 // ============================================================================
 
-/// Tests parse word offset zero.
-#[test]
-fn test_parse_word_offset_zero() -> Result<(), TestError> {
-    let parser = make_parser()?;
-    let errors = ErrorCollector::new();
-    let word = parser
-        .parse_word_fragment("hello", 0, &errors)
-        .into_option();
+// Test concurrency talkbank-parser-tests-offset-tests-isolation: snapshot names isolate cases.
+// Qualification runs without snapshot-update mode, so differing observations fail instead of
+// replacing the stored oracle.
 
-    insta::with_settings!({
-        snapshot_suffix => "TreeSitter"
-    }, {
-        insta::assert_debug_snapshot!((word, errors.into_vec()));
-    });
+// Test state talkbank-parser-tests-offset-tests-state: each transcript control reads its committed
+// Insta snapshot through the normal snapshot adapter. Source inputs parser state produced models
+// and diagnostic collectors are local. No transcript file or environment variable is mutated.
+
+/// Guards: Reusing a parser for word fragments retains each word's own byte origin.
+/// Kind: contract
+/// Not a type: Admission ties a fragment to its input and offset. The native
+///   lexer must still locate the exact UTF-8 bytes and keep each authored suffix.
+/// State: The linked parser reads embedded UTF-8 fragments in order.
+/// Concurrency: The parser and every observation are test-local.
+#[test]
+fn word_fragment_keeps_its_authored_suffix_and_byte_range() -> Result<(), TestError> {
+    use talkbank_model::{FormType, Span, WordLanguageMarker, WordSuffix};
+
+    let parser = make_parser()?;
+    for (source, offset, end, expected) in [
+        ("hello", 0, 5, None),
+        ("world", 100, 105, None),
+        ("dog@c", 500, 505, Some(WordSuffix::Form(FormType::C))),
+        ("你好", 700, 706, None),
+        ("hello😊world", 1000, 1014, None),
+        (
+            "hello@s",
+            100,
+            107,
+            Some(WordSuffix::Language(WordLanguageMarker::Shortcut)),
+        ),
+    ] {
+        let errors = ErrorCollector::new();
+        let word = parser
+            .parse_word(source, offset, &errors)
+            .into_option()
+            .ok_or_else(|| TestError::Failure(format!("refused {source:?}")))?;
+        assert!(errors.is_empty(), "{source}: {:?}", errors.into_vec());
+        assert_eq!(word.location.span(), Some(Span::new(offset, end)));
+        assert_eq!(word.suffix(), expected.as_ref());
+        assert_eq!(word.to_chat(), source);
+    }
     Ok(())
 }
 
-/// Tests parse word with offset.
+/// Guards: A main-tier fragment assigns positions to its words and retains
+///   that geometry when re-parsing its canonical CHAT output.
+/// Kind: contract
+/// Not a type: Valid coordinate ranges do not establish whether the parser
+///   found the authored speaker prefix or the two lexical words at the right offsets.
+/// State: The linked parser reads and writes embedded main-tier fragments.
+/// Concurrency: Each parse owns its model and diagnostic collector.
 #[test]
-fn test_parse_word_with_offset() -> Result<(), TestError> {
+fn main_tier_roundtrip_preserves_each_origin_and_word_span() -> Result<(), TestError> {
+    use talkbank_model::{Span, UtteranceContent};
+
     let parser = make_parser()?;
-    let errors = ErrorCollector::new();
-    let word = parser
-        .parse_word_fragment("world", 1000, &errors)
-        .into_option();
-
-    insta::with_settings!({
-        snapshot_suffix => "TreeSitter"
-    }, {
-        insta::assert_debug_snapshot!((word, errors.into_vec()));
-    });
-    Ok(())
-}
-
-/// Tests parse word complex with offset.
-#[test]
-fn test_parse_word_complex_with_offset() -> Result<(), TestError> {
-    let parser = make_parser()?;
-    let errors = ErrorCollector::new();
-    let word = parser
-        .parse_word_fragment("dog@c", 500, &errors)
-        .into_option();
-
-    insta::with_settings!({
-        snapshot_suffix => "TreeSitter"
-    }, {
-        insta::assert_debug_snapshot!((word, errors.into_vec()));
-    });
-    Ok(())
-}
-
-// ============================================================================
-// Main Tier Parsing with Offsets
-// ============================================================================
-
-/// Tests parse main tier offset zero.
-#[test]
-fn test_parse_main_tier_offset_zero() -> Result<(), TestError> {
-    let parser = make_parser()?;
-    let errors = ErrorCollector::new();
-    let main = parser
-        .parse_main_tier_fragment("*CHI:\thello .", 0, &errors)
-        .into_option();
-
-    insta::with_settings!({
-        snapshot_suffix => "TreeSitter"
-    }, {
-        insta::assert_debug_snapshot!((main, errors.into_vec()));
-    });
-    Ok(())
-}
-
-/// Tests parse main tier with offset.
-#[test]
-fn test_parse_main_tier_with_offset() -> Result<(), TestError> {
-    let parser = make_parser()?;
-    let errors = ErrorCollector::new();
-    let main = parser
-        .parse_main_tier_fragment("*CHI:\thello world .", 200, &errors)
-        .into_option();
-
-    insta::with_settings!({
-        snapshot_suffix => "TreeSitter"
-    }, {
-        insta::assert_debug_snapshot!((main, errors.into_vec()));
-    });
+    let input = "*CHI:\thello world .";
+    for offset in [0, 200] {
+        let errors = ErrorCollector::new();
+        let main = parser
+            .parse_main_tier(input, offset, &errors)
+            .into_option()
+            .ok_or_else(|| TestError::Failure(format!("refused tier at {offset}")))?;
+        assert!(errors.is_empty(), "{offset}");
+        assert_eq!(main.speaker.as_str(), "CHI");
+        let [
+            UtteranceContent::Word(first),
+            UtteranceContent::Word(second),
+        ] = main.content.content.as_slice()
+        else {
+            return Err(TestError::Failure("expected both authored words".into()));
+        };
+        assert_eq!(
+            first.location.span(),
+            Some(Span::new(offset + 6, offset + 11))
+        );
+        assert_eq!(
+            second.location.span(),
+            Some(Span::new(offset + 12, offset + 17))
+        );
+        let rendered = main.to_chat_string();
+        assert_eq!(rendered.trim_end_matches('\n'), input);
+        let reparse_errors = ErrorCollector::new();
+        let reparsed = parser
+            .parse_main_tier(&rendered, offset, &reparse_errors)
+            .into_option()
+            .ok_or_else(|| TestError::Failure("writer output refused".into()))?;
+        assert!(reparse_errors.is_empty(), "{offset}");
+        assert!(main.semantic_eq(&reparsed));
+        assert_eq!(main.location, reparsed.location);
+    }
     Ok(())
 }
 
@@ -137,12 +144,21 @@ fn test_parse_main_tier_with_offset() -> Result<(), TestError> {
 // ============================================================================
 
 /// Tests parse mor tier offset zero.
+/// Guards: A MOR fragment retains origin-zero morphology structure and findings.
+/// Kind: transcript
+/// Not a type: Fragment admission binds source slices and admitted origins before rebasing its
+///   produced model/findings. These public raw-byte entry points still need an independent
+///   stored-output oracle for lexical decisions and exact document coordinates; a valid range type
+///   cannot choose that oracle. The literal pro-I v-want tier at origin zero must match its
+///   reviewed morphology/terminator snapshot.
+/// State: [talkbank-parser-tests-offset-tests-state]
+/// Concurrency: [talkbank-parser-tests-offset-tests-isolation]
 #[test]
 fn test_parse_mor_tier_offset_zero() -> Result<(), TestError> {
     let parser = make_parser()?;
     let errors = ErrorCollector::new();
     let mor = parser
-        .parse_mor_tier_fragment("pro|I v|want .", 0, &errors)
+        .parse_mor_tier("pro|I v|want .", 0, &errors)
         .into_option();
 
     insta::with_settings!({
@@ -154,12 +170,21 @@ fn test_parse_mor_tier_offset_zero() -> Result<(), TestError> {
 }
 
 /// Tests parse mor tier with offset.
+/// Guards: A nonzero MOR origin shifts the supplied tier's locations.
+/// Kind: transcript
+/// Not a type: Fragment admission binds source slices and admitted origins before rebasing its
+///   produced model/findings. These public raw-byte entry points still need an independent
+///   stored-output oracle for lexical decisions and exact document coordinates; a valid range type
+///   cannot choose that oracle. The literal pro-I v-want tier at origin three hundred must match
+///   its complete reviewed model/finding snapshot.
+/// State: [talkbank-parser-tests-offset-tests-state]
+/// Concurrency: [talkbank-parser-tests-offset-tests-isolation]
 #[test]
 fn test_parse_mor_tier_with_offset() -> Result<(), TestError> {
     let parser = make_parser()?;
     let errors = ErrorCollector::new();
     let mor = parser
-        .parse_mor_tier_fragment("pro|I v|want .", 300, &errors)
+        .parse_mor_tier("pro|I v|want .", 300, &errors)
         .into_option();
 
     insta::with_settings!({
@@ -175,26 +200,28 @@ fn test_parse_mor_tier_with_offset() -> Result<(), TestError> {
 // ============================================================================
 
 /// Tests error offset in word.
+/// Guards: Malformed word findings retain their actual fragment origin.
+/// Kind: transcript
+/// Not a type: Fragment admission binds source slices and admitted origins before rebasing its
+///   produced model/findings. These public raw-byte entry points still need an independent
+///   stored-output oracle for lexical decisions and exact document coordinates; a valid range type
+///   cannot choose that oracle. The literal hello@@ at origin one hundred must emit a located
+///   finding at or after that origin and retain its full reviewed result snapshot.
+/// State: [talkbank-parser-tests-offset-tests-state]
+/// Concurrency: [talkbank-parser-tests-offset-tests-isolation]
 #[test]
 fn test_error_offset_in_word() -> Result<(), TestError> {
     let parser = make_parser()?;
     let errors = ErrorCollector::new();
-    let word = parser
-        .parse_word_fragment("hello@@", 100, &errors)
-        .into_option();
+    let word = parser.parse_word("hello@@", 100, &errors).into_option();
 
     // Require a real diagnostic before checking its document coordinates.
     let error_vec = errors.into_vec();
-    assert!(!error_vec.is_empty());
-    if let Some(first) = error_vec.first()
-        && first.location.span().expect("located diagnostic").start() < 100
-    {
-        return Err(TestError::Failure(format!(
-            "Error span should be offset-adjusted: got start={}, expected >=100",
-            first.location.span().expect("located diagnostic").start()
-        )));
-    }
-
+    let first = error_vec
+        .first()
+        .expect("the authored malformed fragment must report a diagnostic");
+    let start = first.location.span().expect("located diagnostic").start();
+    assert!(start >= 100, "diagnostic before fragment origin: {start}");
     insta::with_settings!({
         snapshot_suffix => "TreeSitter"
     }, {
@@ -204,201 +231,34 @@ fn test_error_offset_in_word() -> Result<(), TestError> {
 }
 
 /// Tests error offset in main tier.
+/// Guards: Malformed main-tier findings retain their actual fragment origin.
+/// Kind: transcript
+/// Not a type: Fragment admission binds source slices and admitted origins before rebasing its
+///   produced model/findings. These public raw-byte entry points still need an independent
+///   stored-output oracle for lexical decisions and exact document coordinates; a valid range type
+///   cannot choose that oracle. The supplied CHI tier containing an unmatched closing brace at
+///   origin five hundred must retain located findings and the full reviewed result snapshot.
+/// State: [talkbank-parser-tests-offset-tests-state]
+/// Concurrency: [talkbank-parser-tests-offset-tests-isolation]
 #[test]
 fn test_error_offset_in_main_tier() -> Result<(), TestError> {
     let parser = make_parser()?;
     let errors = ErrorCollector::new();
     let main = parser
-        .parse_main_tier_fragment("*CHI:\thello } .", 500, &errors)
+        .parse_main_tier("*CHI:\thello } .", 500, &errors)
         .into_option();
 
     // Require a real diagnostic before checking its document coordinates.
     let error_vec = errors.into_vec();
-    assert!(!error_vec.is_empty());
-    if let Some(first) = error_vec.first()
-        && first.location.span().expect("located diagnostic").start() < 500
-    {
-        return Err(TestError::Failure(format!(
-            "Error span should be offset-adjusted: got start={}, expected >=500",
-            first.location.span().expect("located diagnostic").start()
-        )));
-    }
-
+    let first = error_vec
+        .first()
+        .expect("the authored malformed fragment must report a diagnostic");
+    let start = first.location.span().expect("located diagnostic").start();
+    assert!(start >= 500, "diagnostic before fragment origin: {start}");
     insta::with_settings!({
         snapshot_suffix => "TreeSitter"
     }, {
         insta::assert_debug_snapshot!((main, error_vec));
     });
-    Ok(())
-}
-
-// ============================================================================
-// Roundtrip with Offsets
-// ============================================================================
-
-/// Tests roundtrip with offset.
-#[test]
-fn test_roundtrip_with_offset() -> Result<(), TestError> {
-    let parser = make_parser()?;
-    let input = "*CHI:\thello world .";
-    let offset = 100;
-
-    // Parse with offset
-    let errors1 = ErrorCollector::new();
-    let main1 = parser
-        .parse_main_tier_fragment(input, offset, &errors1)
-        .into_option()
-        .ok_or_else(|| TestError::Failure("Should parse successfully".to_string()))?;
-
-    // Serialize back to string
-    let mut buf = String::new();
-    main1.write_chat(&mut buf)?;
-    let serialized = buf;
-
-    // Parse again with same offset
-    let errors2 = ErrorCollector::new();
-    let main2 = parser
-        .parse_main_tier_fragment(&serialized, offset, &errors2)
-        .into_option()
-        .ok_or_else(|| TestError::Failure("Should parse successfully on roundtrip".to_string()))?;
-
-    // Verify semantic equality
-    let is_semantically_equal = main1.semantic_eq(&main2);
-
-    insta::with_settings!({
-        snapshot_suffix => "TreeSitter"
-    }, {
-        insta::assert_debug_snapshot!((is_semantically_equal, main1, main2));
-    });
-    Ok(())
-}
-
-// ============================================================================
-// Multiple Fragments with Different Offsets
-// ============================================================================
-
-/// Tests multiple fragments different offsets.
-#[test]
-fn test_multiple_fragments_different_offsets() -> Result<(), TestError> {
-    let parser = make_parser()?;
-    let fragments = [("hello", 0), ("world", 100), ("foo", 200), ("bar", 300)];
-
-    let results: Vec<_> = fragments
-        .iter()
-        .map(|(input, offset)| {
-            let errors = ErrorCollector::new();
-            let word = parser
-                .parse_word_fragment(input, *offset, &errors)
-                .into_option();
-            (input, offset, word, errors.into_vec())
-        })
-        .collect();
-
-    insta::with_settings!({
-        snapshot_suffix => "TreeSitter"
-    }, {
-        insta::assert_debug_snapshot!(results);
-    });
-    Ok(())
-}
-
-// ============================================================================
-// UTF-8 Multi-byte Characters with Offset
-// ============================================================================
-
-/// Tests offset with multibyte utf8.
-#[test]
-fn test_offset_with_multibyte_utf8() -> Result<(), TestError> {
-    let parser = make_parser()?;
-    let errors = ErrorCollector::new();
-
-    let input = "hello😊world";
-    let offset = 1000;
-
-    let word = parser
-        .parse_word_fragment(input, offset, &errors)
-        .into_option();
-
-    insta::with_settings!({
-        snapshot_suffix => "TreeSitter"
-    }, {
-        insta::assert_debug_snapshot!((input.len(), word, errors.into_vec()));
-    });
-    Ok(())
-}
-
-/// Tests offset with chinese characters.
-#[test]
-fn test_offset_with_chinese_characters() -> Result<(), TestError> {
-    let parser = make_parser()?;
-    let errors = ErrorCollector::new();
-
-    let input = "你好";
-    let offset = 500;
-
-    let word = parser
-        .parse_word_fragment(input, offset, &errors)
-        .into_option();
-
-    insta::with_settings!({
-        snapshot_suffix => "TreeSitter"
-    }, {
-        insta::assert_debug_snapshot!((input.len(), word, errors.into_vec()));
-    });
-    Ok(())
-}
-
-// ============================================================================
-// Fragment Parsing with Offsets
-// ============================================================================
-
-/// Tests word parsing with offset.
-#[test]
-fn test_word_parses_with_offset() -> Result<(), TestError> {
-    let parser = make_parser()?;
-    let input = "hello@s";
-    let offset = 100;
-
-    let errors = ErrorCollector::new();
-    let word = parser
-        .parse_word_fragment(input, offset, &errors)
-        .into_option();
-
-    insta::assert_debug_snapshot!(word);
-
-    Ok(())
-}
-
-/// Tests main tier parsing with offset.
-#[test]
-fn test_main_tier_parses_with_offset() -> Result<(), TestError> {
-    let parser = make_parser()?;
-    let input = "*CHI:\thello world .";
-    let offset = 200;
-
-    let errors = ErrorCollector::new();
-    let main = parser
-        .parse_main_tier_fragment(input, offset, &errors)
-        .into_option();
-
-    insta::assert_debug_snapshot!(main);
-
-    Ok(())
-}
-
-/// Tests mor tier parsing with offset.
-#[test]
-fn test_mor_tier_parses_with_offset() -> Result<(), TestError> {
-    let parser = make_parser()?;
-    let input = "pro|I v|want .";
-    let offset = 300;
-
-    let errors = ErrorCollector::new();
-    let mor = parser
-        .parse_mor_tier_fragment(input, offset, &errors)
-        .into_option();
-
-    insta::assert_debug_snapshot!(mor);
-
     Ok(())
 }

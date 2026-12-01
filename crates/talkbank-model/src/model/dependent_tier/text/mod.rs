@@ -8,7 +8,7 @@
 //! - [Comment Tier](https://talkbank.org/0info/manuals/CHAT.html#Comment_Tier)
 //! - [Explanation Tier](https://talkbank.org/0info/manuals/CHAT.html#Explanation_Tier)
 //! - [Addressee Tier](https://talkbank.org/0info/manuals/CHAT.html#Addressee_Tier)
-//! - [Dependent Tiers](https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers)
+//! - [Dependent Tiers](https://talkbank.org/0info/manuals/CHAT.html#DependentTiers)
 
 use super::{BulletContent, WriteChat};
 use schemars::JsonSchema;
@@ -18,7 +18,7 @@ use talkbank_derive::{SemanticEq, SpanShift};
 macro_rules! define_text_tier {
     ($(#[$meta:meta])* $name:ident, $prefix:expr) => {
         $(#[$meta])*
-        #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+        #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
         pub struct $name {
             /// Tier content with optional inline bullets and picture references.
             pub content: BulletContent,
@@ -45,11 +45,15 @@ macro_rules! define_text_tier {
             ///
             /// Use [`Self::new`] when callers already have parsed [`BulletContent`].
             /// This helper is mainly for tests and hand-built model values.
-            pub fn from_text(location: impl Into<crate::Location>, text: impl Into<smol_str::SmolStr>) -> Self {
-                Self {
-                    content: BulletContent::from_text(text),
+            ///
+            /// # Errors
+            /// Returns [`super::InvalidBulletText`] for CR, LF or a media
+            /// delimiter. Use explicit continuation, bullet or picture segments.
+            pub fn from_text(location: impl Into<crate::Location>, text: impl Into<smol_str::SmolStr>) -> Result<Self, super::InvalidBulletText> {
+                Ok(Self {
+                    content: BulletContent::from_text(text)?,
                     location: location.into(),
-                }
+                })
             }
 
             /// Returns `true` when no serializable payload is present.
@@ -98,7 +102,8 @@ define_text_tier!(
     /// # References
     ///
     /// - [Comment Tier](https://talkbank.org/0info/manuals/CHAT.html#Comment_Tier)
-    ComTier, "com"
+    ComTier,
+    "com"
 );
 
 define_text_tier!(
@@ -117,7 +122,8 @@ define_text_tier!(
     /// # References
     ///
     /// - [Explanation Tier](https://talkbank.org/0info/manuals/CHAT.html#Explanation_Tier)
-    ExpTier, "exp"
+    ExpTier,
+    "exp"
 );
 
 define_text_tier!(
@@ -136,7 +142,8 @@ define_text_tier!(
     /// # References
     ///
     /// - [Addressee Tier](https://talkbank.org/0info/manuals/CHAT.html#Addressee_Tier)
-    AddTier, "add"
+    AddTier,
+    "add"
 );
 
 define_text_tier!(
@@ -155,7 +162,8 @@ define_text_tier!(
     /// # References
     ///
     /// - [Speech Act Tier](https://talkbank.org/0info/manuals/CHAT.html#SpeechAct_Tier)
-    SpaTier, "spa"
+    SpaTier,
+    "spa"
 );
 
 define_text_tier!(
@@ -173,7 +181,8 @@ define_text_tier!(
     /// # References
     ///
     /// - [Situation Tier](https://talkbank.org/0info/manuals/CHAT.html#Situation_Tier)
-    SitTier, "sit"
+    SitTier,
+    "sit"
 );
 
 define_text_tier!(
@@ -191,7 +200,8 @@ define_text_tier!(
     /// # References
     ///
     /// - [Gesture Position Tier](https://talkbank.org/0info/manuals/CHAT.html#GesturePosition_Tier)
-    GpxTier, "gpx"
+    GpxTier,
+    "gpx"
 );
 
 define_text_tier!(
@@ -209,7 +219,8 @@ define_text_tier!(
     /// # References
     ///
     /// - [Intonational Tier](https://talkbank.org/0info/manuals/CHAT.html#Intonational_Tier)
-    IntTier, "int"
+    IntTier,
+    "int"
 );
 
 #[cfg(test)]
@@ -219,84 +230,129 @@ mod tests {
     /// `%com` tier round-trips plain text payloads.
     ///
     /// This guards the macro-generated prefix and payload serializer wiring.
+    /// Guards: Comment text serializes with the COM label.
+    /// Kind: wire
+    /// Not a type: Distinct tier wrappers share admitted `BulletContent` while each owns its emitted
+    ///   tier prefix. The This-is-a-comment payload must retain its exact percent-com prefix and
+    ///   lexical spacing.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn test_com_tier() {
-        let tier = ComTier::from_text(crate::Location::Unlocated, "This is a comment");
+    fn test_com_tier() -> Result<(), Box<dyn std::error::Error>> {
+        let tier = ComTier::from_text(crate::Location::Unlocated, "This is a comment")
+            .map_err(|error| format!("physical-line text: {error:?}"))?;
         assert_eq!(tier.to_chat(), "%com:\tThis is a comment");
         assert!(!tier.is_empty());
+        Ok(())
     }
 
     /// `%exp` tier round-trips plain text payloads.
     ///
     /// This ensures explanations are emitted verbatim with the `%exp` prefix.
+    /// Guards: Explanation text serializes with the EXP label.
+    /// Kind: wire
+    /// Not a type: Distinct tier wrappers share admitted `BulletContent` while each owns its emitted
+    ///   tier prefix. The Explanation-text payload must retain its exact percent-exp prefix and
+    ///   case.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn test_exp_tier() {
-        let tier = ExpTier::from_text(crate::Location::Unlocated, "Explanation text");
+    fn test_exp_tier() -> Result<(), Box<dyn std::error::Error>> {
+        let tier = ExpTier::from_text(crate::Location::Unlocated, "Explanation text")
+            .map_err(|error| format!("physical-line text: {error:?}"))?;
         assert_eq!(tier.to_chat(), "%exp:\tExplanation text");
         assert!(!tier.is_empty());
+        Ok(())
     }
 
     /// `%add` tier round-trips plain text payloads.
     ///
     /// The test protects the shared macro path for addressee-tier formatting.
+    /// Guards: Addressee text serializes with the ADD label.
+    /// Kind: wire
+    /// Not a type: Distinct tier wrappers share admitted `BulletContent` while each owns its emitted
+    ///   tier prefix. The MOT payload must emit the addressee prefix through its generated wrapper.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn test_add_tier() {
-        let tier = AddTier::from_text(crate::Location::Unlocated, "MOT");
+    fn test_add_tier() -> Result<(), Box<dyn std::error::Error>> {
+        let tier = AddTier::from_text(crate::Location::Unlocated, "MOT")
+            .map_err(|error| format!("physical-line text: {error:?}"))?;
         assert_eq!(tier.to_chat(), "%add:\tMOT");
         assert!(!tier.is_empty());
+        Ok(())
     }
 
     /// `%spa` tier round-trips plain text payloads.
     ///
     /// This confirms speech-act codes are preserved as plain text content.
+    /// Guards: Speech-act text serializes with the SPA label.
+    /// Kind: wire
+    /// Not a type: Distinct tier wrappers share admitted `BulletContent` while each owns its emitted
+    ///   tier prefix. The DECL payload must emit the speech-act prefix without reinterpretation.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn test_spa_tier() {
-        let tier = SpaTier::from_text(crate::Location::Unlocated, "DECL");
+    fn test_spa_tier() -> Result<(), Box<dyn std::error::Error>> {
+        let tier = SpaTier::from_text(crate::Location::Unlocated, "DECL")
+            .map_err(|error| format!("physical-line text: {error:?}"))?;
         assert_eq!(tier.to_chat(), "%spa:\tDECL");
         assert!(!tier.is_empty());
+        Ok(())
     }
 
     /// `%sit` tier round-trips plain text payloads.
     ///
     /// It verifies that contextual descriptions serialize without transformation.
+    /// Guards: Situation text serializes with the SIT label.
+    /// Kind: wire
+    /// Not a type: Distinct tier wrappers share admitted `BulletContent` while each owns its emitted
+    ///   tier prefix. The at-the-table payload must retain its exact situation prefix and spaces.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn test_sit_tier() {
-        let tier = SitTier::from_text(crate::Location::Unlocated, "at the table");
+    fn test_sit_tier() -> Result<(), Box<dyn std::error::Error>> {
+        let tier = SitTier::from_text(crate::Location::Unlocated, "at the table")
+            .map_err(|error| format!("physical-line text: {error:?}"))?;
         assert_eq!(tier.to_chat(), "%sit:\tat the table");
         assert!(!tier.is_empty());
-    }
-
-    /// Empty text payloads are treated as empty tier content.
-    ///
-    /// All macro-generated text tiers share this behavior via `BulletContent`.
-    #[test]
-    fn test_empty_tiers() {
-        assert!(ComTier::from_text(crate::Location::Unlocated, "").is_empty());
-        assert!(ExpTier::from_text(crate::Location::Unlocated, "").is_empty());
-        assert!(AddTier::from_text(crate::Location::Unlocated, "").is_empty());
-        assert!(SpaTier::from_text(crate::Location::Unlocated, "").is_empty());
-        assert!(SitTier::from_text(crate::Location::Unlocated, "").is_empty());
-        assert!(GpxTier::from_text(crate::Location::Unlocated, "").is_empty());
-        assert!(IntTier::from_text(crate::Location::Unlocated, "").is_empty());
+        Ok(())
     }
 
     /// `%gpx` tier round-trips plain text payloads.
     ///
     /// This keeps gesture-description tier formatting aligned with other macro-generated tiers.
+    /// Guards: Gesture text serializes with the GPX label.
+    /// Kind: wire
+    /// Not a type: Distinct tier wrappers share admitted `BulletContent` while each owns its emitted
+    ///   tier prefix. The looks-at-chicken payload must retain its exact gesture-description
+    ///   prefix.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn test_gpx_tier() {
-        let tier = GpxTier::from_text(crate::Location::Unlocated, "looks at chicken");
+    fn test_gpx_tier() -> Result<(), Box<dyn std::error::Error>> {
+        let tier = GpxTier::from_text(crate::Location::Unlocated, "looks at chicken")
+            .map_err(|error| format!("physical-line text: {error:?}"))?;
         assert_eq!(tier.to_chat(), "%gpx:\tlooks at chicken");
         assert!(!tier.is_empty());
+        Ok(())
     }
 
     /// `%int` tier round-trips plain text payloads.
     ///
     /// The test ensures prosodic notes are emitted verbatim with the `%int` prefix.
+    /// Guards: Intonation text serializes with the INT label.
+    /// Kind: wire
+    /// Not a type: Distinct tier wrappers share admitted `BulletContent` while each owns its emitted
+    ///   tier prefix. The draws-out-the-letter-h payload must retain its exact intonation prefix.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn test_int_tier() {
-        let tier = IntTier::from_text(crate::Location::Unlocated, "draws out the letter h");
+    fn test_int_tier() -> Result<(), Box<dyn std::error::Error>> {
+        let tier = IntTier::from_text(crate::Location::Unlocated, "draws out the letter h")
+            .map_err(|error| format!("physical-line text: {error:?}"))?;
         assert_eq!(tier.to_chat(), "%int:\tdraws out the letter h");
         assert!(!tier.is_empty());
+        Ok(())
     }
 }

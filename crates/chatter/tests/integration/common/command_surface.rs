@@ -85,8 +85,76 @@ const SCHEMA_COVERAGE: &[CoverageExpectation] = &[
 
 const MAINTENANCE_COVERAGE: &[CoverageExpectation] = &[CoverageExpectation::HelpContract];
 
+/// One compile-time admitted immutable command manifest.
+/// Its constructor checks raw declarations before set projections can hide duplicates.
+pub struct SurfaceManifest(&'static [SurfaceGroup]);
+
+impl SurfaceManifest {
+    const fn admit(groups: &'static [SurfaceGroup]) -> Self {
+        assert!(!groups.is_empty(), "command manifest must have groups");
+        let mut group_index = 0;
+        while group_index < groups.len() {
+            let group = &groups[group_index];
+            assert!(!group.commands.is_empty(), "surface group needs commands");
+            assert!(!group.coverage.is_empty(), "surface group needs coverage");
+            assert!(!group.note.is_empty(), "surface group needs rationale");
+            // There is one declared scope. Adding another requires an explicit
+            // decision about its uniqueness domain here.
+            match group.scope {
+                SurfaceScope::TopLevel => {}
+            }
+            let mut command_index = 0;
+            while command_index < group.commands.len() {
+                let command = group.commands[command_index];
+                assert!(!command.is_empty(), "command name must be nonempty");
+                let mut earlier_group = 0;
+                while earlier_group <= group_index {
+                    let limit = if earlier_group == group_index {
+                        command_index
+                    } else {
+                        groups[earlier_group].commands.len()
+                    };
+                    let mut earlier_command = 0;
+                    while earlier_command < limit {
+                        assert!(
+                            !same_name(command, groups[earlier_group].commands[earlier_command]),
+                            "duplicate command in surface manifest"
+                        );
+                        earlier_command += 1;
+                    }
+                    earlier_group += 1;
+                }
+                command_index += 1;
+            }
+            group_index += 1;
+        }
+        Self(groups)
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'static, SurfaceGroup> {
+        self.0.iter()
+    }
+}
+
+/// Const string equality keeps all manifest admission in compiler evaluation.
+const fn same_name(left: &str, right: &str) -> bool {
+    let left = left.as_bytes();
+    let right = right.as_bytes();
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < left.len() {
+        if left[index] != right[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 /// Reviewed release-facing command-surface groups.
-pub const SURFACE_GROUPS: &[SurfaceGroup] = &[
+pub const SURFACE_GROUPS: SurfaceManifest = SurfaceManifest::admit(&[
     SurfaceGroup {
         scope: SurfaceScope::TopLevel,
         family: SurfaceFamily::Validation,
@@ -129,7 +197,7 @@ pub const SURFACE_GROUPS: &[SurfaceGroup] = &[
         coverage: MAINTENANCE_COVERAGE,
         note: "in-process self-update against GitHub Releases (experimental)",
     },
-];
+]);
 
 /// Top-level commands that exist in `chatter --help` but are deliberately NOT
 /// part of the release-facing manifest above, each with the reason.

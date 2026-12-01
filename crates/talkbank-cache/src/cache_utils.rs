@@ -22,16 +22,12 @@ pub(crate) enum KeyNamespace {
     Validation(talkbank_model::ParserKind),
     /// Roundtrip verdicts produced with this parser.
     Roundtrip(talkbank_model::ParserKind),
-    /// The parser-unqualified validation namespace older builds wrote, for
-    /// tests proving such rows are never served.
-    #[cfg(test)]
-    LegacyValidation,
 }
 
 impl KeyNamespace {
     /// Every namespace a row can be written under today: what clearing a
     /// path must cover.
-    pub(crate) fn every_written() -> [Self; 4] {
+    pub(crate) const fn every_written() -> [Self; 4] {
         use talkbank_model::ParserKind;
         // Exhaustive over ParserKind: a new parser fails to compile here, so
         // this list is revisited rather than left short.
@@ -56,8 +52,6 @@ impl KeyNamespace {
             Self::Validation(ParserKind::TreeSitter) => "validation:tree-sitter",
             Self::Validation(ParserKind::Re2c) => "validation:re2c",
             Self::Roundtrip(parser) => parser.cache_label(),
-            #[cfg(test)]
-            Self::LegacyValidation => "validation",
         }
     }
 }
@@ -165,19 +159,19 @@ impl CachedAt {
     }
 
     /// The same instant `days` days earlier.
-    pub(crate) fn days_before(self, days: i64) -> Self {
+    pub(crate) const fn days_before(self, days: i64) -> Self {
         Self(self.0.saturating_sub(days.saturating_mul(86_400)))
     }
 
     /// The value bound to the `cached_at` column.
-    pub(crate) fn column(self) -> i64 {
+    pub(crate) const fn column(self) -> i64 {
         self.0
     }
 }
 
 /// The integer the `check_alignment` column holds for a coverage: the SQL
 /// boundary, and the only place the typed coverage becomes a number.
-pub(crate) fn alignment_column(alignment: talkbank_model::validation::AlignmentValidation) -> i32 {
+pub const fn alignment_column(alignment: talkbank_model::validation::AlignmentValidation) -> i32 {
     use talkbank_model::validation::AlignmentValidation;
     match alignment {
         AlignmentValidation::Structure => 0,
@@ -186,7 +180,7 @@ pub(crate) fn alignment_column(alignment: talkbank_model::validation::AlignmentV
 }
 
 /// The integer a pass/fail verdict is stored as.
-pub(crate) fn outcome_column(outcome: crate::CacheOutcome) -> i32 {
+pub const fn outcome_column(outcome: crate::CacheOutcome) -> i32 {
     match outcome {
         crate::CacheOutcome::Valid => 1,
         crate::CacheOutcome::Invalid => 0,
@@ -195,7 +189,7 @@ pub(crate) fn outcome_column(outcome: crate::CacheOutcome) -> i32 {
 
 /// The integer a roundtrip verdict is stored as (`roundtrip_passed`, and
 /// mirrored in `is_valid` on a roundtrip row).
-pub(crate) fn roundtrip_column(outcome: crate::RoundtripOutcome) -> i32 {
+pub const fn roundtrip_column(outcome: crate::RoundtripOutcome) -> i32 {
     match outcome {
         crate::RoundtripOutcome::Passed => 1,
         crate::RoundtripOutcome::Failed => 0,
@@ -203,7 +197,7 @@ pub(crate) fn roundtrip_column(outcome: crate::RoundtripOutcome) -> i32 {
 }
 
 /// A stored roundtrip integer read back; anything but 0 or 1 is corrupt.
-pub(crate) fn roundtrip_from_column(
+pub const fn roundtrip_from_column(
     value: i64,
 ) -> Result<crate::RoundtripOutcome, crate::CacheError> {
     match value {
@@ -218,7 +212,7 @@ pub(crate) fn roundtrip_from_column(
 
 /// A stored pass/fail integer read back as a verdict; anything but 0 or 1
 /// is a corrupt row, never a guess.
-pub(crate) fn outcome_from_column(value: i64) -> Result<crate::CacheOutcome, crate::CacheError> {
+pub const fn outcome_from_column(value: i64) -> Result<crate::CacheOutcome, crate::CacheError> {
     match value {
         0 => Ok(crate::CacheOutcome::Invalid),
         1 => Ok(crate::CacheOutcome::Valid),
@@ -230,9 +224,7 @@ pub(crate) fn outcome_from_column(value: i64) -> Result<crate::CacheOutcome, cra
 }
 
 /// A SQLite count as a `usize`, refused rather than truncated or clamped.
-pub(crate) fn count<T: Copy + Into<i128> + TryInto<usize>>(
-    value: T,
-) -> Result<usize, crate::CacheError> {
+pub fn count<T: Copy + Into<i128> + TryInto<usize>>(value: T) -> Result<usize, crate::CacheError> {
     value
         .try_into()
         .map_err(|_| crate::CacheError::CountOutOfRange {
@@ -256,6 +248,14 @@ mod key_tests {
     /// The key is pinned: a change to the algorithm or encoding fails here,
     /// and must come with a new `KEY_SCHEME`. Unix here; Windows below.
     #[cfg(unix)]
+    /// Guards: Unix cache-key encoding preserves the adopted stable digest.
+    /// Kind: boundary
+    /// Not a type: `CacheKey` is privately produced from an admitted `ResolvedPath` and closed
+    ///   parser-qualified `KeyNamespace`. Its stable component encoding remains an external storage
+    ///   contract. The actual corpus-a path and validation namespace must hash to the independently
+    ///   pinned blake3 component encoding.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn the_key_is_pinned() {
         assert_eq!(key("/corpus/a.cha", VALIDATION).as_str(), PINNED_KEY,);
@@ -270,6 +270,14 @@ mod key_tests {
     /// The digest was computed from the specified byte sequence by hand,
     /// with the same arithmetic reproducing the Unix pin above.
     #[cfg(windows)]
+    /// Guards: Windows prefix and UTF-16 path encoding preserve their platform wire digest.
+    /// Kind: boundary
+    /// Not a type: CacheKey is privately produced from an admitted ResolvedPath and closed
+    ///   parser-qualified KeyNamespace. Its stable component encoding remains an external storage
+    ///   contract. On native Windows the supplied C-drive corpus path must match its independently
+    ///   pinned component digest.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn the_windows_key_is_pinned() {
         assert_eq!(
@@ -281,42 +289,68 @@ mod key_tests {
     /// One file is one key however it is spelled, because the key is of
     /// its resolved path; a trailing separator does not change the encoding.
     /// Another name, another namespace or another parser is another key.
+    /// Guards: Path identity and namespace identity contribute independently to cache keys.
+    /// Kind: boundary
+    /// Not a type: `ResolvedPath` retains canonical parent identity and stored filename before
+    ///   `CacheKey` combines it with a closed namespace. The actual parent/sub-parent spellings must
+    ///   agree, while different names, roundtrip scope and parser backend must differ under the
+    ///   same owned root.
+    /// State: The contract owns a temporary directory tree because parent canonicalization is the
+    ///   actual filesystem admission effect.
+    /// Concurrency: Unique temporary roots isolate canonical path observations; no process
+    ///   directory or global path configuration is changed.
     #[test]
-    fn equal_paths_share_a_key_and_different_ones_do_not() {
-        let dir = tempfile::tempdir().expect("temporary directory");
-        std::fs::create_dir_all(dir.path().join("corpus/sub")).expect("directories");
-        let of = |path: std::path::PathBuf, namespace| {
-            CacheKey::of(
-                &ResolvedPath::of_file(&path).expect("resolvable"),
+    fn equal_paths_share_a_key_and_different_ones_do_not() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempfile::tempdir().map_err(|error| format!("temporary directory: {error:?}"))?;
+        std::fs::create_dir_all(dir.path().join("corpus/sub"))
+            .map_err(|error| format!("directories: {error:?}"))?;
+        let of = |path: std::path::PathBuf,
+                  namespace|
+         -> Result<CacheKey, Box<dyn std::error::Error>> {
+            Ok(CacheKey::of(
+                &ResolvedPath::of_file(&path).map_err(|error| format!("resolvable: {error:?}"))?,
                 namespace,
-            )
+            ))
         };
-        let base = of(dir.path().join("corpus/a.cha"), VALIDATION);
-        assert_eq!(base, of(dir.path().join("corpus/sub/../a.cha"), VALIDATION));
+        let base = of(dir.path().join("corpus/a.cha"), VALIDATION)?;
+        assert_eq!(
+            base,
+            of(dir.path().join("corpus/sub/../a.cha"), VALIDATION)?
+        );
         assert_eq!(
             key("/corpus/sub", VALIDATION),
             key("/corpus/sub/", VALIDATION)
         );
-        assert_ne!(base, of(dir.path().join("corpus/b.cha"), VALIDATION));
+        assert_ne!(base, of(dir.path().join("corpus/b.cha"), VALIDATION)?);
         assert_ne!(
             base,
             of(
                 dir.path().join("corpus/a.cha"),
                 KeyNamespace::Roundtrip(ParserKind::TreeSitter)
-            )
+            )?
         );
         assert_ne!(
             base,
             of(
                 dir.path().join("corpus/a.cha"),
                 KeyNamespace::Validation(ParserKind::Re2c)
-            )
+            )?
         );
+        Ok(())
     }
 
     /// Distinct non-Unicode names stay distinct (not collapsed by a lossy
     /// conversion).
     #[cfg(unix)]
+    /// Guards: Distinct invalid-UTF8 Unix names cannot collapse to the same cache key.
+    /// Kind: boundary
+    /// Not a type: `CacheKey` is privately produced from an admitted `ResolvedPath` and closed
+    ///   parser-qualified `KeyNamespace`. Its stable component encoding remains an external storage
+    ///   contract. The raw FF and FE filename bytes must produce different actual encoded hashes
+    ///   without lossy text conversion.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn non_unicode_names_stay_distinct() {
         use std::os::unix::ffi::OsStrExt;

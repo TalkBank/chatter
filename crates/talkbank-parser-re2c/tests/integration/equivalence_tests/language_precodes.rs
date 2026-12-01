@@ -1,6 +1,7 @@
 //! Language precodes retain their admitted value and exact source location.
 
-use talkbank_model::{ChatParser, ErrorCollector, Span};
+use crate::fixture_utils::NativeSource;
+use talkbank_model::{ChatParser, Span};
 
 struct ExpectedPrecodes {
     main: usize,
@@ -8,12 +9,13 @@ struct ExpectedPrecodes {
 }
 
 fn check(parser: &impl ChatParser, source: &str, origin: usize, expected: &ExpectedPrecodes) {
-    let errors = ErrorCollector::new();
-    let file = parser
-        .parse_chat_file(source, origin, &errors)
-        .into_option()
+    let document = NativeSource::new(source, origin)
+        .unwrap()
+        .file(parser)
+        .unwrap()
+        .clean()
         .unwrap();
-    assert!(errors.is_empty(), "{:?}", errors.to_vec());
+    let file = document.model();
     let mut observed = 0;
     let mut wor_precodes = 0;
     for utterance in file.utterances() {
@@ -30,11 +32,13 @@ fn check(parser: &impl ChatParser, source: &str, origin: usize, expected: &Expec
 
         let line_span = utterance.main.location.span().unwrap();
         let input = &source[line_span.start() - origin..line_span.end() - origin];
-        let fragment = parser
-            .parse_main_tier(input, line_span.start(), &errors)
-            .into_option()
+        let observed_fragment = NativeSource::new(input, line_span.start())
+            .unwrap()
+            .main(parser)
+            .unwrap()
+            .clean()
             .unwrap();
-        assert!(errors.is_empty(), "{:?}", errors.to_vec());
+        let fragment = observed_fragment.model();
         assert_eq!(fragment.content.language_code.as_ref(), Some(precode));
         let precode_start = line_span.start() + input.find("[- zho]").unwrap();
         assert_eq!(
@@ -50,6 +54,15 @@ fn check(parser: &impl ChatParser, source: &str, origin: usize, expected: &Expec
     assert_eq!(wor_precodes, expected.wor);
 }
 
+/// Guards: Language precodes retain file and fragment coordinates
+/// Kind: wire
+/// Not a type: `NativeSource` admits the actual source range. Its consuming fixed parser operations
+///   alone can construct `CompletedNative`. Private state payloads retain the exact source, outcome
+///   and intrinsically completed findings. Clean and reported-refusal transitions expose distinct
+///   capabilities.  The authored zho precode must retain exact original bytes declared value and
+///   corresponding WOR language in full and selected main-tier models under transported sources.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_precodes_keep_file_and_fragment_locations() {
     let (tree, native) = super::both_parsers();

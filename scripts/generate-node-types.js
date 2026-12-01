@@ -41,7 +41,8 @@ const sortedTypes = Array.from(types).sort();
 function categorize(type) {
   // Document structure
   if (['document', 'line', 'utterance', 'utterance_end', 'header', 'header_gap',
-       'header_sep', 'pre_begin_header', 'continuation'].includes(type)) {
+       'header_sep', 'value_header_sep', 'value_lead', 'pre_begin_header',
+       'continuation'].includes(type)) {
     return '01_document_structure';
   }
   // Begin/End/UTF8
@@ -250,9 +251,9 @@ console.log('//! ```');
 console.log('//!');
 console.log('//! # Related CHAT Manual Sections');
 console.log('//!');
-console.log('//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>');
-console.log('//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>');
-console.log('//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>');
+console.log('//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>');
+console.log('//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>');
+console.log('//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>');
 console.log('');
 console.log('#![allow(dead_code)] // Generated full grammar catalog; downstream crates use subsets.');
 console.log('#![allow(clippy::doc_markdown)]');

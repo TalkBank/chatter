@@ -9,7 +9,7 @@
 use talkbank_transform::SCHEMA_JSON;
 
 /// Canonical URL for the current schema version.
-const SCHEMA_URL: &str = "https://talkbank.org/schemas/v0.1/chat-file.json";
+const SCHEMA_URL: &str = "https://talkbank.org/schemas/v0.2/chat-file.json";
 
 /// Print either the embedded CHAT JSON schema or the canonical schema URL.
 ///

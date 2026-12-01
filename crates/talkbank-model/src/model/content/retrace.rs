@@ -19,12 +19,6 @@
 //! 2026-08-07 ("clearly a mistake ... It's an error"), and the example is gone
 //! rather than corrected because there is no legal form of it.
 //!
-//! Note also that the variant NAMES are chatter's and are not the manual's:
-//! `RetraceKind::Multiple` is `[///]`, which the CHAT manual calls a
-//! reformulation, while `RetraceKind::Reformulation` is `[/-]`. Read the
-//! surface form, never the variant name, when reasoning about what a marker
-//! means.
-//!
 //! # Type Safety
 //!
 //! `Retrace` is a first-class `UtteranceContent` variant. This ensures that
@@ -70,7 +64,11 @@ use crate::model::content::bracketed::BracketedContent;
 pub struct Retrace {
     /// The retraced content (words the speaker corrected).
     pub content: BracketedContent,
-    /// What kind of retrace (repetition, correction, reformulation, etc.)
+    /// The CHAT meaning of the written marker.
+    ///
+    /// The wire property distinguishes this vocabulary from the former
+    /// `kind`, where `reformulation` referred to a different marker.
+    #[serde(rename = "retrace_kind")]
     pub kind: RetraceKind,
     /// Whether the original CHAT had angle brackets around the content.
     /// `<word> [/]` = true, `word [/]` = false.
@@ -114,7 +112,8 @@ impl Retrace {
     }
 
     /// Mark as originally having angle brackets (`<content> [/]`).
-    pub fn as_group(mut self) -> Self {
+    #[must_use]
+    pub const fn as_group(mut self) -> Self {
         self.is_group = true;
         self
     }
@@ -129,36 +128,49 @@ impl Retrace {
 ///
 /// - [Retracing](https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope)
 /// - [Correction](https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope)
+#[talkbank_derive::chat_model(construct(
+    "Retracing_Scope",
+    "retrace_partial",
+    "retrace_complete",
+    "retrace_multiple",
+    "retrace_reformulation"
+))]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, SemanticEq,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum RetraceKind {
-    /// `[/]`, partial repetition (speaker repeats part of what they said)
-    Partial,
-    /// `[//]`, full retracing/correction (speaker restarts with different words)
-    Full,
-    /// `[///]`, multiple retracing (multiple false starts)
-    Multiple,
-    /// `[/-]`, reformulation (speaker rephrases with different structure)
+    /// Repetition, written `[/]`.
+    Repetition,
+    /// Retracing, written `[//]`.
+    Retracing,
+    /// Reformulation, written `[///]`.
     Reformulation,
+    /// False start, written `[/-]`.
+    #[serde(rename = "false_start")]
+    FalseStart,
 }
 
-impl std::fmt::Display for RetraceKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl RetraceKind {
+    /// The authored CHAT marker for this kind.
+    #[must_use]
+    pub const fn as_chat(self) -> &'static str {
         match self {
-            Self::Partial => write!(f, "[/]"),
-            Self::Full => write!(f, "[//]"),
-            Self::Multiple => write!(f, "[///]"),
-            Self::Reformulation => write!(f, "[/-]"),
+            Self::Repetition => "[/]",
+            Self::Retracing => "[//]",
+            Self::Reformulation => "[///]",
+            Self::FalseStart => "[/-]",
         }
     }
 }
 
-impl crate::SpanShift for RetraceKind {
-    fn shift_spans_after(&mut self, _threshold: usize, _delta: isize) {
-        // No span fields, nothing to shift
+impl std::fmt::Display for RetraceKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_chat())
     }
+}
+
+impl crate::SpanShift for RetraceKind {
     fn try_map_spans<E>(
         self,
         _map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>,
@@ -169,12 +181,7 @@ impl crate::SpanShift for RetraceKind {
 
 impl crate::model::WriteChat for RetraceKind {
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
-        w.write_str(match self {
-            Self::Partial => "[/]",
-            Self::Full => "[//]",
-            Self::Multiple => "[///]",
-            Self::Reformulation => "[/-]",
-        })
+        w.write_str(self.as_chat())
     }
 }
 

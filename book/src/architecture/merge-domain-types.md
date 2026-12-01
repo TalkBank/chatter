@@ -18,6 +18,13 @@ Speaker evidence, mappings and override records live in
 They reuse `ChatFile`, `SpeakerCode`, `ParticipantRole` and the model's
 header types; they do not redefine those values.
 
+The default donor strip policy removes `%wor`, `%mor`, `%gra` and `%pho`,
+including the Phon companions `%phosyl`, `%phoaln` and `%phoint` that require
+the removed `%pho` source. It preserves model-only `%mod` and `%modsyl`.
+Explicit custom strip selections remain explicit: the `MergeDraft` to `Merged`
+validation transition refuses an orphaned companion rather than certifying an
+inconsistent output. The returned donor fate counts every tier actually removed.
+
 ## Designed vs shipped (quick map)
 
 Older design names are not APIs:
@@ -42,15 +49,32 @@ override-file field validated through it.
 `MergeOrigin` identifies each emitted utterance's source; source fates also
 account for utterances that were not emitted. Neither is a recording identity.
 
-`SourceBoundDonorSelection` binds selection to its donor. Its relative-order,
-timed gem-exterior and flagged-draft-order attachments enforce their own source
-relationships. The selected-source API should retain these relationships
-rather than serialize bare ordinals and reuse them with another document.
+`SourceBoundDonorSelection` binds selection to its donor and to the reference
+it will be merged into, once, in `bind(reference, original, selected,
+parents)`. Its relative-order, timed gem-exterior and flagged-draft-order
+attachments take no document: each describes coordinates of that bound
+reference, and the merge functions read the reference from the selection, so
+a policy cannot meet a reference it was not established for. The
+selected-source API should retain these relationships rather than serialize
+bare ordinals and reuse them with another document.
 
-`MergeDraft` owns an assembled but unvalidated model.
-Its `set_terminal_bullet` operation requires an existing terminal bullet and
-records original assembled timing versus replacement timing. Restoring the
-assembled timing removes that edit record; this is not an acoustic aligner.
+`MergeDraft` owns an assembled but unvalidated model. Its only edits are to
+an output utterance's end-of-line bullet, and both require an existing parsed
+terminal bullet:
+
+- `set_terminal_bullet` replaces it and records the assembled timing beside
+  `TerminalBulletOutcome::Replaced` with the new timing. Restoring the
+  assembled timing removes that edit record.
+- `withdraw_terminal_bullet` removes it, for timing that cannot be repaired
+  (a final bullet past the end of the measured media, for example). The
+  utterance's line and words stay. The record keeps the assembled timing,
+  even after an earlier replacement, beside `TerminalBulletOutcome::Withdrawn`.
+  A withdrawn bullet cannot be set or withdrawn again: a draft edit never
+  gives an utterance timing it does not have.
+
+`Merged::bullet_edits` carries every record, one per edited utterance in
+output order, so a caller comparing the merge with its sources can explain
+each timing the merge did not assemble. This is not an acoustic aligner.
 
 `validate` consumes the draft and returns `Merged` only after model policy,
 including tier alignment, accepts it. `Merged::report` yields `Reported`

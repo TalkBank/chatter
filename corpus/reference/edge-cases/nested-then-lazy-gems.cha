@@ -1,0 +1,19 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+@Birth of CHI:	17-FEB-2018
+@Birth of MOT:	29-JUL-1990
+@Comment:	An unlabeled inner gem closes before its labeled outer gem. A lazy gem begins after both close.
+@Bg:	reading
+*CHI:	let us read .
+@Bg
+*MOT:	here is the book .
+@Eg
+*CHI:	I found it .
+@Eg:	reading
+@G:	cleanup
+*MOT:	put it back .
+@End

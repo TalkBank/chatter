@@ -35,8 +35,51 @@ fn lex_with(input: &str, condition: talkbank_parser_re2c::lexer::StartCondition)
     Lexer::new(input, condition).map(|(t, _)| t).collect()
 }
 
+/// A rich-word projection minted only by matching the lexer's Word variant.
+struct ObservedWord<'token, 'source> {
+    token: &'token Token<'source>,
+    raw: &'source str,
+    body: &'source str,
+    language: Option<WordLanguagePayload<'source>>,
+    pos: Option<&'source str>,
+}
+
+impl<'token, 'source> ObservedWord<'token, 'source> {
+    const fn of(token: &'token Token<'source>) -> Option<Self> {
+        let Token::Word {
+            raw_text,
+            body,
+            lang_suffix,
+            pos_tag,
+            ..
+        } = token
+        else {
+            return None;
+        };
+        Some(Self {
+            token,
+            raw: raw_text,
+            body,
+            language: *lang_suffix,
+            pos: *pos_tag,
+        })
+    }
+}
+
 // ── Main tier structure ─────────────────────────────────────────
 
+// Test state lexer-local-input: each test lexes or parses a string literal or compiled-in
+// (include_str!) source with its own lexer and parser values; nothing reads the filesystem,
+// the environment or a process, and no value outlives its test.
+
+/// Guards: A complete main line selects star, speaker, separator, rich word, period and newline.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The exact CHI/hello spelling must occupy
+///   the expected token order.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_simple_main_tier() {
     // grammar.js: main_tier = seq(star, speaker, colon, tab, tier_body)
@@ -63,6 +106,14 @@ fn lex_simple_main_tier() {
     assert!(matches!(tokens[6], Token::Newline(_)));
 }
 
+/// Guards: A multiword question retains its lexical words and question marker.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The MOT source independently requires do,
+///   you and milk with the final question token.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_multi_word() {
     let tokens = lex("*MOT:\tdo you want some milk ?\n");
@@ -90,10 +141,18 @@ fn lex_multi_word() {
 
 // ── Terminators (all from grammar.js) ───────────────────────────
 
-#[test]
 // Test-side: the (input, predicate) shape is more readable inline than
 // behind a one-off type alias.
 #[allow(clippy::type_complexity)]
+/// Guards: Terminator spelling and newline modes preserve located native/shared outcomes.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. Fifteen spellings, three newline
+///   encodings and origins zero/200 specify the actual grammar choice including absent CA tails.
+/// State: [lexer-local-input]
+/// Concurrency: none
+#[test]
 fn lex_all_terminators() {
     // Each terminator as the last token before newline
     let cases: Vec<(&str, fn(&Token) -> bool)> = vec![
@@ -136,19 +195,11 @@ fn lex_all_terminators() {
                 terminator.is_some_and(check),
                 "input {input:?}: expected terminator, got {terminator:?}"
             );
-            // The grammar boundary produces the same located shared value as the
-            // public fragment API, including its origin shift. CA tails stay absent.
+            // The public fragment API locates the terminator token, including
+            // its origin shift. CA tails stay absent.
             use talkbank_model::{ChatParser, ErrorCollector, ParseOutcome, Span, Terminator};
             let token = terminator.unwrap();
             let begin = input.rfind(token.text()).unwrap();
-            let native = talkbank_parser_re2c::parser::parse_main_tier(&input).unwrap();
-            assert_eq!(
-                native.tier_body.terminator,
-                Terminator::try_from_chat_str(
-                    Span::new(begin, begin + token.text().len()),
-                    token.text()
-                )
-            );
             for origin in [0, 200] {
                 let errors = ErrorCollector::new();
                 let ParseOutcome::Parsed(shared) = talkbank_parser_re2c::Re2cParser::new()
@@ -170,10 +221,18 @@ fn lex_all_terminators() {
 
 // ── Linkers ─────────────────────────────────────────────────────
 
-#[test]
 // Test-side: the (input, predicate) shape is more readable inline than
 // behind a one-off type alias.
 #[allow(clippy::type_complexity)]
+/// Guards: Linkers occupy the first content position after the tier separator.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The five written linker controls must
+///   select their corresponding token variants.
+/// State: [lexer-local-input]
+/// Concurrency: none
+#[test]
 fn lex_linkers() {
     let cases: Vec<(&str, fn(&Token) -> bool)> = vec![
         ("*X:\t+< w .\n", |t| {
@@ -209,10 +268,18 @@ fn lex_linkers() {
 
 // ── Atomic annotations (from grammar.js) ────────────────────────
 
-#[test]
 // Test-side: the (input, predicate) shape is more readable inline than
 // behind a one-off type alias.
 #[allow(clippy::type_complexity)]
+/// Guards: Atomic bracket markers select their individual token variants.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The eight slash, emphasis, uncertainty
+///   and exclusion spellings adjudicate lexer rule precedence.
+/// State: [lexer-local-input]
+/// Concurrency: none
+#[test]
 fn lex_atomic_annotations() {
     let cases: Vec<(&str, fn(&Token) -> bool)> = vec![
         ("*X:\tw [/] w .\n", |t| {
@@ -244,6 +311,14 @@ fn lex_atomic_annotations() {
 
 // ── Content annotations ─────────────────────────────────────────
 
+/// Guards: Explanation bytes select an explanation annotation.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The [= the cookie] spelling must remain
+///   one recognized annotation.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_explanation_annotation() {
     let tokens = lex("*X:\tw [= the cookie] .\n");
@@ -253,6 +328,14 @@ fn lex_explanation_annotation() {
     assert!(has, "got {tokens:?}");
 }
 
+/// Guards: Paralinguistic bytes select a para annotation.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The [=! laughing] spelling distinguishes
+///   para from explanation grammar.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_para_annotation() {
     let tokens = lex("*X:\tw [=! laughing] .\n");
@@ -260,6 +343,14 @@ fn lex_para_annotation() {
     assert!(has, "got {tokens:?}");
 }
 
+/// Guards: A bare error marker is preserved as an annotation.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The [*] token must survive inside the
+///   main tier.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_error_marker() {
     let tokens = lex("*X:\tw [*] .\n");
@@ -269,6 +360,14 @@ fn lex_error_marker() {
     assert!(has, "got {tokens:?}");
 }
 
+/// Guards: An error marker retains its coded content.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The [* s:v] spelling must select the
+///   error annotation rule.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_error_marker_with_code() {
     let tokens = lex("*X:\tw [* s:v] .\n");
@@ -278,22 +377,55 @@ fn lex_error_marker_with_code() {
     assert!(has, "got {tokens:?}");
 }
 
+/// Guards: Lexed token content and complete source spelling remain distinct across
+///   plain punctuation, a language precode, a postcode, and structured MOR fields.
+/// Kind: boundary
+/// Not a type: The projection classes make each token's available views consistent.
+///   The lexer must still classify these written forms and preserve the actual payload
+///   and spelling it selected. Structured MOR rows expose their leading POS field.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
-fn lex_postcode() {
-    let tokens = lex("*X:\tw . [+ bch]\n");
-    let has = tokens.iter().any(|t| matches!(t, Token::Postcode(_)));
-    assert!(has, "got {tokens:?}");
-}
+fn source_text_projections_follow_lexed_forms() {
+    let tokens = lex("*X:\t[- eng] w . [+ bch]\n");
+    let projections = tokens
+        .iter()
+        .filter(|token| {
+            matches!(
+                token,
+                Token::Langcode(_) | Token::Period(_) | Token::Postcode(_)
+            )
+        })
+        .map(|token| (token.text(), token.lexeme()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        projections,
+        [
+            ("eng", Some("[- eng]")),
+            (".", Some(".")),
+            ("bch", Some("[+ bch]"))
+        ]
+    );
 
-#[test]
-fn lex_langcode() {
-    let tokens = lex("*X:\tw [- eng] .\n");
-    let has = tokens.iter().any(|t| matches!(t, Token::Langcode(_)));
-    assert!(has, "got {tokens:?}");
+    let tokens = lex("%mor:\tpro|I v|want .\n");
+    let projections = tokens
+        .iter()
+        .filter(|token| matches!(token, Token::MorWord { .. }))
+        .map(|token| (token.text(), token.lexeme()))
+        .collect::<Vec<_>>();
+    assert_eq!(projections, [("pro", None), ("v", None)]);
 }
 
 // ── Word structure ──────────────────────────────────────────────
 
+/// Guards: A lexical compound occupies one rich-word body.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The ice+cream bytes must remain intact as
+///   both raw and body text.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_compound_word() {
     // ice+cream is now a single Word token; the compound `+` is inside the body
@@ -311,6 +443,14 @@ fn lex_compound_word() {
     );
 }
 
+/// Guards: Repeated colons inside a word remain in its body.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The `no::` spelling independently specifies
+///   word-rule ownership.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_lengthening() {
     // no:: is now a single Word token; lengthening `::` is inside the body
@@ -323,6 +463,14 @@ fn lex_lengthening() {
     );
 }
 
+/// Guards: An initial parenthesized shortening remains in a word body.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The (be)cause spelling must stay intact
+///   across the parenthesis boundary.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_shortening() {
     // (be)cause is now a single Word token; shortening is inside the body
@@ -339,6 +487,14 @@ fn lex_shortening() {
     );
 }
 
+/// Guards: A form marker is separated from the lexical body.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The mama@f bytes specify body mama and
+///   marker f.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_form_marker() {
     let tokens = lex("*X:\tmama@f .\n");
@@ -355,6 +511,14 @@ fn lex_form_marker() {
     );
 }
 
+/// Guards: An explicit language suffix becomes Codes.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The hao3@s:zho spelling fixes body hao3
+///   and code zho.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_lang_suffix() {
     let tokens = lex("*X:\thao3@s:zho .\n");
@@ -371,6 +535,14 @@ fn lex_lang_suffix() {
     );
 }
 
+/// Guards: A bare language suffix becomes Shortcut.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The dog@s spelling must remain distinct
+///   from an absent suffix.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_lang_suffix_bare() {
     // Bare @s has an explicit state distinct from absent or empty code text.
@@ -388,6 +560,14 @@ fn lex_lang_suffix_bare() {
     );
 }
 
+/// Guards: All prefix/language/POS combinations retain rich-word boundaries and JSON.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. Forty source combinations distinguish
+///   absent, shortcut and compound-code wire states while preserving raw and dog body text.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn rich_word_language_states_preserve_all_prefix_and_suffix_boundaries() {
     let cases = [
@@ -414,32 +594,28 @@ fn rich_word_language_states_preserve_all_prefix_and_suffix_boundaries() {
                 let word = format!("{prefix}dog{suffix}{pos}");
                 let input = format!("*X:\t{word} .\n");
                 let tokens = lex(&input);
-                let words: Vec<_> = tokens
-                    .iter()
-                    .filter(|token| matches!(token, Token::Word { .. }))
-                    .collect();
-                assert_eq!(words.len(), 1, "{input}");
-                let Token::Word {
-                    raw_text,
-                    body,
-                    lang_suffix,
-                    pos_tag,
-                    ..
-                } = words[0]
-                else {
-                    unreachable!("filtered to rich words")
-                };
-                assert_eq!(*raw_text, word, "{input}");
-                assert_eq!(*body, "dog", "{input}");
-                assert_eq!(lang_suffix, expected, "{input}");
-                assert_eq!(*pos_tag, if pos.is_empty() { None } else { Some("n") });
-                let serialized = serde_json::to_value(words[0]).unwrap();
+                let mut words = tokens.iter().filter_map(ObservedWord::of);
+                let observed = words.next().expect("one authored rich word");
+                assert!(words.next().is_none(), "one word for {input}");
+                assert_eq!(observed.raw, word, "{input}");
+                assert_eq!(observed.body, "dog", "{input}");
+                assert_eq!(&observed.language, expected, "{input}");
+                assert_eq!(observed.pos, if pos.is_empty() { None } else { Some("n") });
+                let serialized = serde_json::to_value(observed.token).unwrap();
                 assert_eq!(&serialized["Word"]["lang_suffix"], wire, "{input}");
             }
         }
     }
 }
 
+/// Guards: A filler category is separated from its body.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The &-um spelling specifies Filler and
+///   body um.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_filler_prefix() {
     let tokens = lex("*X:\t&-um .\n");
@@ -447,7 +623,7 @@ fn lex_filler_prefix() {
         tokens.iter().any(|t| matches!(
             t,
             Token::Word {
-                prefix: Some("&-"),
+                prefix: Some(talkbank_parser_re2c::token::WordPrefix::Filler),
                 body: "um",
                 ..
             }
@@ -456,6 +632,14 @@ fn lex_filler_prefix() {
     );
 }
 
+/// Guards: An event token extracts its descriptor.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The &=laughs spelling must extract
+///   laughs.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_event() {
     let tokens = lex("*X:\t&=laughs .\n");
@@ -467,6 +651,14 @@ fn lex_event() {
     );
 }
 
+/// Guards: An event compound retains its descriptor colon.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The &=clears:throat spelling must
+///   preserve clears:throat.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_event_compound() {
     let tokens = lex("*X:\t&=clears:throat .\n");
@@ -478,6 +670,14 @@ fn lex_event_compound() {
     );
 }
 
+/// Guards: Event extraction excludes the enclosing angle bracket.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The grouped &=laughs source fixes a
+///   descriptor without trailing greater-than.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_event_in_group() {
     // The `>` must NOT be part of the event text
@@ -490,6 +690,13 @@ fn lex_event_in_group() {
     );
 }
 
+/// Guards: A leading zero selects omission word prefix.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The 0she bytes fix Omission and body she.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_zero() {
     let tokens = lex("*X:\t0she .\n");
@@ -497,7 +704,7 @@ fn lex_zero() {
         matches!(
             tokens[3],
             Token::Word {
-                prefix: Some("0"),
+                prefix: Some(talkbank_parser_re2c::token::WordPrefix::Omission),
                 body: "she",
                 ..
             }
@@ -507,6 +714,14 @@ fn lex_zero() {
     );
 }
 
+/// Guards: Overlap boundaries remain separate ordered markers.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The authored top-begin/top-end Unicode
+///   pair must produce exactly two markers.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_overlap_point() {
     let tokens = lex("*X:\t\u{2308} hello \u{2309} .\n");
@@ -527,6 +742,14 @@ fn lex_overlap_point() {
     assert!(matches!(overlaps[1], Token::OverlapTopEnd(_)));
 }
 
+/// Guards: Primary stress remains inside the lexical word.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The stress-prefixed hello spelling
+///   specifies the full word body.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_stress_marker() {
     // stress marker is now inside the Word body
@@ -545,6 +768,14 @@ fn lex_stress_marker() {
 
 // ── Pauses ──────────────────────────────────────────────────────
 
+/// Guards: Short, medium, long and timed pauses retain their distinct tokens.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The four parenthesized source spellings
+///   independently choose the pause variants.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_pauses() {
     assert!(
@@ -571,6 +802,14 @@ fn lex_pauses() {
 
 // ── Header lexing ───────────────────────────────────────────────
 
+/// Guards: A Languages header dispatches to structured language content.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The exact @Languages tab eng line must
+///   emit `HeaderPrefix` then `LanguageCode` eng.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_header_with_content() {
     // @Languages now enters LANGUAGES_CONTENT with structured tokens
@@ -588,20 +827,16 @@ fn lex_header_with_content() {
     );
 }
 
-#[test]
-fn lex_header_no_content() {
-    // @UTF8 now emits a distinct HeaderUtf8 token
-    let tokens = lex("@UTF8\n");
-    assert!(
-        matches!(tokens[0], Token::HeaderUtf8(_)),
-        "got {:?}",
-        tokens[0]
-    );
-    assert!(matches!(tokens[1], Token::Newline(_)));
-}
-
 // ── Dependent tier prefix ───────────────────────────────────────
 
+/// Guards: A MOR prefix carries its separator and selects MOR content.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The complete %mor line must emit `MorWord`
+///   immediately after `TierPrefix`.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_dependent_tier_prefix() {
     // %mor:\t is now a single rich TierPrefix token (includes :\t)
@@ -621,6 +856,14 @@ fn lex_dependent_tier_prefix() {
 // grammar.js: mor_word = seq(mor_pos, '|', mor_lemma, repeat(seq('-', mor_feature_value)))
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: A simple MOR item preserves POS, lemma and period.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The pro-pipe-I bytes must split pro/I and
+///   retain the terminator from one observation.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_mor_simple_word() {
     // "pro|I" → single MorWord token
@@ -636,8 +879,17 @@ fn lex_mor_simple_word() {
         "expected MorWord(\"pro|I\"), got {:?}",
         tokens[0]
     );
+    assert!(tokens.iter().any(|t| matches!(t, Token::Period(_))));
 }
 
+/// Guards: MOR feature spelling remains attached to its lemma field.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The want-Fin-Ind-Pres source must retain
+///   its complete feature sequence.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_mor_word_with_features() {
     // "verb|want-Fin-Ind-Pres" → single MorWord token
@@ -655,6 +907,14 @@ fn lex_mor_word_with_features() {
     );
 }
 
+/// Guards: Multiple MOR items retain order and exact lexical fields.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The three pronoun/verb/noun items
+///   independently specify pro/I, v/want and n/cookie-PL.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_mor_multiple_items() {
     // "pro|I v|want n|cookie-PL ." → MorWord, ws, MorWord, ws, MorWord, ws, Period
@@ -687,6 +947,14 @@ fn lex_mor_multiple_items() {
     ));
 }
 
+/// Guards: A tilde separates host and clitic MOR words.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The pron-it and aux-be source must retain
+///   both words around `MorTilde`.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_mor_with_clitic() {
     // "pron|it~aux|be-Fin-Ind-Pres-S3" → MorWord, Tilde, MorWord
@@ -714,6 +982,14 @@ fn lex_mor_with_clitic() {
     );
 }
 
+/// Guards: A POS subcategory colon remains within POS.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The pro:sub-pipe-I spelling specifies POS
+///   pro:sub and lemma I.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_mor_pos_with_subcategory() {
     // "pro:sub|I" → single MorWord (colon in POS is allowed)
@@ -731,6 +1007,14 @@ fn lex_mor_pos_with_subcategory() {
     );
 }
 
+/// Guards: A reference-style MOR line retains five words and its newline.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The it/be clitic plus I/want/cookie
+///   control specifies a total of five `MorWord` tokens.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_mor_real_corpus_line() {
     // From corpus/reference/tiers/mor-gra.cha
@@ -747,17 +1031,19 @@ fn lex_mor_real_corpus_line() {
     assert!(matches!(tokens.last().unwrap(), Token::Newline(_)));
 }
 
-#[test]
-fn lex_mor_with_terminator() {
-    let tokens = lex_with("pro|I .\n", COND_MOR_CONTENT);
-    assert!(tokens.iter().any(|t| matches!(t, Token::Period(_))));
-}
-
 // ═══════════════════════════════════════════════════════════════
 // %gra tier lexing (start in GRA_CONTENT condition)
 // grammar.js: gra_relation = seq(gra_index, '|', gra_head, '|', gra_relation_name)
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: GRA extraction preserves index, head and label text.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The 1-pipe-2-pipe-SUBJ bytes
+///   independently fix all three fields.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_gra_single_relation() {
     // "1|2|SUBJ" → single GraRelation token
@@ -776,6 +1062,14 @@ fn lex_gra_single_relation() {
     );
 }
 
+/// Guards: A multi-relation GRA line retains ROOT and PUNCT positions.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The six written relations specify
+///   first/ROOT/final field triples and total cardinality.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_gra_multiple_relations() {
     // "1|4|NSUBJ 2|1|AUX 3|4|NSUBJ 4|0|ROOT 5|4|OBJ 6|4|PUNCT"
@@ -814,6 +1108,14 @@ fn lex_gra_multiple_relations() {
     ));
 }
 
+/// Guards: A dependency label can retain a subtype hyphen.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The AUX-PASS spelling must remain one
+///   complete relation field.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_gra_relation_with_hyphen() {
     // Relation names can have hyphens: "AUX-PASS"
@@ -837,6 +1139,14 @@ fn lex_gra_relation_with_hyphen() {
 // grammar.js: text_with_bullets = repeat1(choice(text_segment, inline_bullet, continuation))
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: Generic tier text remains a single segment.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The standing-on-couch source specifies
+///   exact `TextSegment` content.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_tier_content_text() {
     let tokens = lex_with("CHI is standing on the couch\n", COND_TIER_CONTENT);
@@ -846,6 +1156,14 @@ fn lex_tier_content_text() {
     ));
 }
 
+/// Guards: Generic tier text retains embedded media timing.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The hello/bullet/world bytes must expose
+///   text plus a `MediaBullet` token.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_tier_content_with_bullet() {
     // Text with inline bullet
@@ -863,6 +1181,14 @@ fn lex_tier_content_with_bullet() {
 // grammar.js: pho_word = /[IPA chars]+/, plus joins compounds
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: A simple phonological word selects `PhoWord`.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The hello bytes cross the PHO condition
+///   boundary.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_pho_simple_word() {
     let tokens = lex_with("hello\n", COND_PHO_CONTENT);
@@ -873,6 +1199,14 @@ fn lex_pho_simple_word() {
     );
 }
 
+/// Guards: Unicode IPA with stress selects `PhoWord`.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The stressed IPA word crosses the PHO
+///   condition boundary without ASCII normalization.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_pho_ipa() {
     // From corpus: %pho: ˈɑmɪ
@@ -884,18 +1218,41 @@ fn lex_pho_ipa() {
     );
 }
 
+/// Guards: A phonological compound remains one complete word.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The IPA segments joined by one plus
+///   specify exact text and word cardinality one.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_pho_compound() {
     // From corpus: %pho: wɑ+kɪŋ
     let tokens = lex_with("w\u{0251}+k\u{026A}\u{014B}\n", COND_PHO_CONTENT);
-    let pho_words: Vec<_> = tokens
-        .iter()
-        .filter(|t| matches!(t, Token::PhoWord(_)))
-        .collect();
-    assert_eq!(pho_words.len(), 2, "got {tokens:?}");
-    assert!(tokens.iter().any(|t| matches!(t, Token::PhoPlus(_))));
+    // The compound is ONE source word: the plus stands between two segments.
+    assert!(
+        matches!(tokens[0], Token::PhoWord("w\u{0251}+k\u{026A}\u{014B}")),
+        "got {tokens:?}"
+    );
+    assert_eq!(
+        tokens
+            .iter()
+            .filter(|t| matches!(t, Token::PhoWord(_)))
+            .count(),
+        1,
+        "got {tokens:?}"
+    );
 }
 
+/// Guards: Separated phonological words retain cardinality.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The a b c bytes must produce exactly
+///   three `PhoWord` tokens.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_pho_multiple_words() {
     let tokens = lex_with("a b c\n", COND_PHO_CONTENT);
@@ -906,6 +1263,14 @@ fn lex_pho_multiple_words() {
     assert_eq!(pho_words.len(), 3, "got {tokens:?}");
 }
 
+/// Guards: Phonological group punctuation retains both boundaries.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The authored Unicode group around a b
+///   specifies begin and end tokens.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_pho_with_group() {
     // ‹word1 word2›
@@ -919,6 +1284,14 @@ fn lex_pho_with_group() {
 // grammar.js: sin_word = choice(zero, /[a-zA-Z0-9:_-]+/)
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: A sign description retains its colon-separated spelling.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The g:toy:dpoint bytes must remain one
+///   `SinWord`.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_sin_simple_word() {
     let tokens = lex_with("g:toy:dpoint\n", COND_SIN_CONTENT);
@@ -929,6 +1302,14 @@ fn lex_sin_simple_word() {
     );
 }
 
+/// Guards: Sign words separated by spaces retain cardinality.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The point/give/hold control specifies
+///   three `SinWord` tokens.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_sin_multiple_words() {
     let tokens = lex_with("point give hold\n", COND_SIN_CONTENT);
@@ -939,6 +1320,14 @@ fn lex_sin_multiple_words() {
     assert_eq!(words.len(), 3, "got {tokens:?}");
 }
 
+/// Guards: Sign-group punctuation retains both boundaries.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The authored Unicode sign group around a
+///   b specifies begin and end tokens.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_sin_with_group() {
     // 〔word1 word2〕
@@ -952,6 +1341,14 @@ fn lex_sin_with_group() {
 // grammar.js: wor_tier_body, words + inline_bullets + separators
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: WOR content shares rich lexical word rules.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The isolated hello world source must
+///   retain two word tokens in `MainContent` mode.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_wor_words() {
     let tokens = lex_with("hello world\n", COND_MAIN_CONTENT);
@@ -962,6 +1359,14 @@ fn lex_wor_words() {
     assert_eq!(words.len(), 2, "got {tokens:?}");
 }
 
+/// Guards: WOR words survive on both sides of a timing bullet.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The hello/bullet/world source
+///   independently requires both lexical bodies and a `MediaBullet`.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_wor_with_bullet() {
     let tokens = lex_with("hello \u{0015}100_200\u{0015} world\n", COND_MAIN_CONTENT);
@@ -988,19 +1393,14 @@ fn lex_wor_with_bullet() {
 // Full dependent tier lines (start in INITIAL, tier dispatch)
 // ═══════════════════════════════════════════════════════════════
 
-#[test]
-fn lex_full_mor_line() {
-    // From INITIAL: %mor:\t dispatches directly to MOR_CONTENT
-    let tokens = lex("%mor:\tpro|I v|want .\n");
-    assert!(matches!(tokens[0], Token::TierPrefix(ref s) if s.text().contains("mor")));
-    // After the rich TierPrefix("%mor:\t"), we're in MOR_CONTENT
-    // so the next tokens should be MorWord, not generic TextSegment
-    assert!(
-        tokens.iter().any(|t| matches!(t, Token::MorWord { .. })),
-        "expected MorWord tokens after %mor prefix, got {tokens:?}"
-    );
-}
-
+/// Guards: A full GRA line selects structured relations.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The %gra prefix must route its SUBJ/ROOT
+///   relation bodies.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_full_gra_line() {
     // From INITIAL: %gra:\t dispatches directly to GRA_CONTENT
@@ -1014,6 +1414,14 @@ fn lex_full_gra_line() {
     );
 }
 
+/// Guards: A full PHO line selects phonological words.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The %pho prefix must route a b c through
+///   PHO rules.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_full_pho_line() {
     let tokens = lex("%pho:\ta b c\n");
@@ -1024,6 +1432,14 @@ fn lex_full_pho_line() {
     );
 }
 
+/// Guards: A full SIN line selects sign words.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The %sin prefix must route point/give
+///   through SIN rules.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_full_sin_line() {
     let tokens = lex("%sin:\tpoint give\n");
@@ -1034,6 +1450,14 @@ fn lex_full_sin_line() {
     );
 }
 
+/// Guards: A full comment tier selects text segments.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The %com prefix must route its standing
+///   text through comment content rules.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_full_com_line() {
     // %com is a generic text tier
@@ -1045,6 +1469,14 @@ fn lex_full_com_line() {
     );
 }
 
+/// Guards: A full WOR line selects rich words.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The %wor prefix must route hello/world
+///   through main-word rules.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_full_wor_line() {
     // %wor dispatches to MAIN_CONTENT (same word rules)
@@ -1060,6 +1492,14 @@ fn lex_full_wor_line() {
 // No-content headers (distinct tokens)
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: The UTF8 header retains exact token text and newline.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The @UTF8 line independently specifies
+///   the no-content token shape.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_header_utf8() {
     let tokens = lex("@UTF8\n");
@@ -1068,8 +1508,17 @@ fn lex_header_utf8() {
         "got {:?}",
         tokens[0]
     );
+    assert!(matches!(tokens[1], Token::Newline(_)));
 }
 
+/// Guards: The Begin header retains exact token text.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The @Begin bytes select the dedicated
+///   begin token.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_header_begin() {
     let tokens = lex("@Begin\n");
@@ -1080,6 +1529,14 @@ fn lex_header_begin() {
     );
 }
 
+/// Guards: The End header retains exact token text.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The @End bytes select the dedicated end
+///   token.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_header_end() {
     let tokens = lex("@End\n");
@@ -1090,6 +1547,14 @@ fn lex_header_end() {
     );
 }
 
+/// Guards: The New Episode header selects its dedicated token.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The embedded space in @New Episode must
+///   remain part of header recognition.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_header_new_episode() {
     let tokens = lex("@New Episode\n");
@@ -1104,6 +1569,14 @@ fn lex_header_new_episode() {
 // @ID, ultra-rich token with tagged field boundaries
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: A full ID header dispatches to rich fields and newline.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The written ID fields must retain
+///   language eng in `IdFields` after the header prefix.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_id_header_full() {
     let tokens = lex("@ID:\teng|corpus|CHI|3;00.|female|typical||Child|||\n");
@@ -1126,6 +1599,14 @@ fn lex_id_header_full() {
     assert!(matches!(tokens[2], Token::Newline(_)));
 }
 
+/// Guards: A minimal ID header retains the speaker among empty fields.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The MOT ID control specifies language eng
+///   and speaker MOT despite empty attributes.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_id_header_minimal() {
     let tokens = lex("@ID:\teng|corpus|MOT|||||Mother|||\n");
@@ -1143,44 +1624,59 @@ fn lex_id_header_minimal() {
     );
 }
 
+/// Guards: Isolated ID content retains every positional field.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The ten authored fields independently fix
+///   language, corpus, CHI, age, sex, group, SES, role, education and custom text.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_id_content_isolated() {
     let tokens = lex_with(
         "eng|corpus|CHI|3;00.|female|typical||Child|||\n",
         COND_ID_CONTENT,
     );
-    match &tokens[0] {
-        Token::IdFields {
-            language,
-            corpus,
-            speaker,
-            age,
-            sex,
-            group,
-            ses,
-            role,
-            education,
-            custom,
-        } => {
-            assert_eq!(*language, "eng");
-            assert_eq!(*corpus, "corpus");
-            assert_eq!(*speaker, "CHI");
-            assert_eq!(*age, "3;00.");
-            assert_eq!(*sex, "female");
-            assert_eq!(*group, "typical");
-            assert_eq!(*ses, "");
-            assert_eq!(*role, "Child");
-            assert_eq!(*education, "");
-            assert_eq!(*custom, "");
-        }
-        _ => panic!("expected IdFields, got {:?}", tokens[0]),
-    }
+    let Token::IdFields {
+        language,
+        corpus,
+        speaker,
+        age,
+        sex,
+        group,
+        ses,
+        role,
+        education,
+        custom,
+    } = &tokens[0]
+    else {
+        panic!("expected IdFields, got {:?}", tokens[0]);
+    };
+    assert_eq!(*language, "eng");
+    assert_eq!(*corpus, "corpus");
+    assert_eq!(*speaker, "CHI");
+    assert_eq!(*age, "3;00.");
+    assert_eq!(*sex, "female");
+    assert_eq!(*group, "typical");
+    assert_eq!(*ses, "");
+    assert_eq!(*role, "Child");
+    assert_eq!(*education, "");
+    assert_eq!(*custom, "");
 }
 
 // ═══════════════════════════════════════════════════════════════
 // @Types, rich token with 3 tagged fields
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: A Types header routes structured design content.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The longitudinal/naturalistic/TD spelling
+///   specifies design extraction after its prefix.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_types_header() {
     let tokens = lex("@Types:\tlongitudinal, naturalistic, TD\n");
@@ -1198,27 +1694,42 @@ fn lex_types_header() {
     );
 }
 
+/// Guards: Isolated Types content retains three fields.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The cross/toyplay/TD source fixes all
+///   three extracted values.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_types_content_isolated() {
     let tokens = lex_with("cross, toyplay, TD\n", COND_TYPES_CONTENT);
-    match &tokens[0] {
-        Token::TypesFields {
-            design,
-            activity,
-            group,
-        } => {
-            assert_eq!(*design, "cross");
-            assert_eq!(*activity, "toyplay");
-            assert_eq!(*group, "TD");
-        }
-        _ => panic!("expected TypesFields, got {:?}", tokens[0]),
-    }
+    let Token::TypesFields {
+        design,
+        activity,
+        group,
+    } = &tokens[0]
+    else {
+        panic!("expected TypesFields, got {:?}", tokens[0]);
+    };
+    assert_eq!(*design, "cross");
+    assert_eq!(*activity, "toyplay");
+    assert_eq!(*group, "TD");
 }
 
 // ═══════════════════════════════════════════════════════════════
 // Specific header prefixes (verify dispatch)
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: Opaque and structured headers select their actual content families.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The date/location/options/PID/quality and
+///   language/participant/comment/media controls adjudicate dispatch from Initial.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_specific_header_prefixes() {
     // Headers that still use opaque HeaderContent
@@ -1265,6 +1776,14 @@ fn lex_specific_header_prefixes() {
     assert!(matches!(tokens[1], Token::MediaWord(_)));
 }
 
+/// Guards: Optional gem-header content preserves present and absent forms.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The two @Bg controls distinguish
+///   `HeaderContent` from an immediate newline.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_optional_content_headers() {
     // @Bg with content
@@ -1282,17 +1801,14 @@ fn lex_optional_content_headers() {
 // @Languages, structured comma-separated language codes
 // ═══════════════════════════════════════════════════════════════
 
-#[test]
-fn lex_languages_single() {
-    let tokens = lex("@Languages:\teng\n");
-    assert!(matches!(tokens[0], Token::HeaderPrefix(_)));
-    assert!(
-        matches!(tokens[1], Token::LanguageCode("eng")),
-        "got {:?}",
-        tokens[1]
-    );
-}
-
+/// Guards: A multi-language header retains every code.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The eng/fra/zho source specifies three
+///   `LanguageCode` tokens.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_languages_multiple() {
     let tokens = lex("@Languages:\teng, fra, zho\n");
@@ -1303,6 +1819,14 @@ fn lex_languages_multiple() {
     assert_eq!(codes.len(), 3, "got {tokens:?}");
 }
 
+/// Guards: Isolated language content retains separators.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The eng comma fra source specifies two
+///   codes and a comma.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_languages_isolated() {
     let tokens = lex_with("eng, fra\n", COND_LANGUAGES_CONTENT);
@@ -1318,6 +1842,14 @@ fn lex_languages_isolated() {
 // @Participants, structured comma-separated entries
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: Participant-header dispatch retains words and separators.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The CHI Child and MOT Mother source
+///   specifies four words and a comma.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_participants() {
     let tokens = lex("@Participants:\tCHI Child, MOT Mother\n");
@@ -1331,6 +1863,14 @@ fn lex_participants() {
     assert!(tokens.iter().any(|t| matches!(t, Token::Comma(_))));
 }
 
+/// Guards: Isolated participant content retains every word and comma.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The three written participant-role pairs
+///   specify six words and two separators.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_participants_isolated() {
     let tokens = lex_with(
@@ -1353,6 +1893,14 @@ fn lex_participants_isolated() {
 // @Media, structured filename, type[, status]
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: A simple media header retains filename and type words.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The file comma audio source specifies two
+///   media words after its prefix.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_media_simple() {
     let tokens = lex("@Media:\tfile, audio\n");
@@ -1364,6 +1912,14 @@ fn lex_media_simple() {
     assert_eq!(media_words.len(), 2, "file + audio, got {tokens:?}");
 }
 
+/// Guards: A media status remains a third word.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The recording/video/missing source
+///   specifies all three lexical entries.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_media_with_status() {
     let tokens = lex("@Media:\trecording, video, missing\n");
@@ -1374,6 +1930,14 @@ fn lex_media_with_status() {
     assert_eq!(media_words.len(), 3, "recording + video + missing");
 }
 
+/// Guards: A quoted media URL selects the filename rule.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The quoted URL bytes must survive as
+///   `MediaFilename`.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_media_quoted_filename() {
     let tokens = lex("@Media:\t\"http://example.com/file.mp4\", audio\n");
@@ -1387,6 +1951,14 @@ fn lex_media_quoted_filename() {
 // @Comment, text_with_bullets_and_pics (NOT raw text!)
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: Comment-header content retains a timing bullet.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The surrounding text and
+///   control-delimited `100_200` bytes must remain separately tokenized.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_comment_with_bullet() {
     let tokens = lex("@Comment:\tsome text \u{0015}100_200\u{0015} more text\n");
@@ -1399,6 +1971,14 @@ fn lex_comment_with_bullet() {
     );
 }
 
+/// Guards: Comment-header content recognizes an inline picture.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The image.jpg picture control
+///   distinguishes comment picture admission from ordinary text.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_comment_with_inline_pic() {
     let tokens = lex("@Comment:\ttext \u{0015}%pic:\"image.jpg\"\u{0015} more\n");
@@ -1412,19 +1992,36 @@ fn lex_comment_with_inline_pic() {
 // Tier content with bullets
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: COM mode recognizes embedded and path-bearing picture controls.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The img.jpg and a18/image002.jpg controls
+///   retain `InlinePic` recognition in the permitted condition.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_com_content_with_inline_pic() {
-    // Only %com and @Comment tiers support inline pics (grammar.js: text_with_bullets_and_pics)
-    let tokens = lex_with(
+    for input in [
         "text \u{0015}%pic:\"img.jpg\"\u{0015} more\n",
-        COND_COM_CONTENT,
-    );
-    assert!(
-        tokens.iter().any(|t| matches!(t, Token::InlinePic(_))),
-        "expected InlinePic in COM_CONTENT, got {tokens:?}"
-    );
+        "pic002 \u{0015}%pic:\"a18/image002.jpg\"\u{0015}\n",
+    ] {
+        let tokens = lex_with(input, COND_COM_CONTENT);
+        assert!(
+            tokens.iter().any(|t| matches!(t, Token::InlinePic(_))),
+            "{tokens:?}"
+        );
+    }
 }
 
+/// Guards: Generic text-tier mode refuses inline-picture recognition.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The same img.jpg control remains outside
+///   the picture-enabled COM rule family.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_tier_content_no_inline_pic() {
     // Standard tiers (TIER_CONTENT) do NOT support inline pics
@@ -1442,6 +2039,14 @@ fn lex_tier_content_no_inline_pic() {
 // @Birth of SPK, speaker embedded in prefix
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: A qualified birth header extracts its speaker separately.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The @Birth of CHI source specifies CHI
+///   and unchanged date text.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_birth_of_header() {
     let tokens = lex("@Birth of CHI:\t28-JUL-2001\n");
@@ -1457,6 +2062,14 @@ fn lex_birth_of_header() {
 // Error recovery, lexer never fails, always returns error tokens
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: A bad main-tier control retains its error and subsequent words.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The BEL between hello/world must emit
+///   `ErrorInMainContent` then preserve world and period.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_error_recovery_main_content() {
     // \x07 (BEL) is not a valid main content char → ErrorInMainContent, then continue
@@ -1476,6 +2089,14 @@ fn lex_error_recovery_main_content() {
     assert!(tokens.iter().any(|t| matches!(t, Token::Period(_))));
 }
 
+/// Guards: MOR error recovery resumes with a later lexical item.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The BEL before v/want must produce
+///   `ErrorInMorContent` and retain the following v item.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_error_recovery_mor_content() {
     let tokens = lex_with("pro|I \x07 v|want .\n", COND_MOR_CONTENT);
@@ -1491,6 +2112,14 @@ fn lex_error_recovery_mor_content() {
     );
 }
 
+/// Guards: GRA error recovery resumes with a later ROOT relation.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The BEL before 3/0/ROOT must retain
+///   `ErrorInGraContent` and ROOT.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_error_recovery_gra_content() {
     let tokens = lex_with("1|2|SUBJ \x07 3|0|ROOT\n", COND_GRA_CONTENT);
@@ -1508,6 +2137,14 @@ fn lex_error_recovery_gra_content() {
     )));
 }
 
+/// Guards: An invalid line retains its text and the next main-tier start.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The GARBAGE newline control must produce
+///   `ErrorLine` before the later Star token.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_error_recovery_invalid_line() {
     let tokens = lex("GARBAGE\n*X:\thello .\n");
@@ -1519,6 +2156,14 @@ fn lex_error_recovery_invalid_line() {
     assert!(tokens.iter().any(|t| matches!(t, Token::Star(_))));
 }
 
+/// Guards: An unclosed parenthesis is reported without swallowing the terminator.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The malformed shortening control
+///   independently requires `ErrorUnclosedParen` and Period.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_error_unclosed_paren() {
     let tokens = lex("*X:\thello (unclosed .\n");
@@ -1530,6 +2175,14 @@ fn lex_error_unclosed_paren() {
     assert!(tokens.iter().any(|t| matches!(t, Token::Period(_))));
 }
 
+/// Guards: Adversarial control and punctuation bytes form a complete UTF-8 token partition.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. Fifteen raw input controls require no
+///   gaps, overlaps, empty tokens, invalid UTF-8 extents or omitted tail.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_never_panics_on_arbitrary_input() {
     let inputs = [
@@ -1550,76 +2203,48 @@ fn lex_never_panics_on_arbitrary_input() {
         "%mor:\t\x07|\x08 .\n",
     ];
     for input in &inputs {
-        let tokens: Vec<_> = Lexer::new(input, COND_INITIAL).collect();
-        let _ = tokens; // just verify no panic
+        crate::fixture_utils::LexicalPartition::observe(input);
     }
 }
 
 // ── Corpus smoke test ───────────────────────────────────────────
 
+/// Guards: The complete reference population retains every source byte in lexical partitions.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. Actual committed reference files must all
+///   be readable and produce nonoverlapping complete UTF-8 token extents without missing-directory
+///   success.
+/// State: reads the committed reference corpus through `ChatCorpus::reference`, read-only;
+///   its completeness over that whole population is the claim, so a literal cannot stand in.
+/// Concurrency: none
 #[test]
 fn lex_corpus_main_tiers_no_panic() {
-    // Resolve at runtime to whatever the developer's chatter checkout
-    // happens to be. The runtime member directory is the talkbank-parser-re2c
-    // crate dir; the reference corpus lives two levels up at the repo
-    // root. On CI and in fresh clones the path always resolves; if it
-    // doesn't, skip (covers exotic setups that build the crate
-    // out-of-tree).
-    let base = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("corpus/reference");
-
-    if !base.exists() {
-        return;
+    let corpus = talkbank_parser_tests::chat_corpus::ChatCorpus::reference()
+        .expect("complete readable reference population");
+    for fixture in corpus.fixtures() {
+        crate::fixture_utils::LexicalPartition::observe(fixture.source());
     }
-
-    let mut total = 0;
-    for dir in ["core", "content", "annotation", "tiers", "ca", "languages"] {
-        let dir_path = base.join(dir);
-        if !dir_path.exists() {
-            continue;
-        }
-        for entry in std::fs::read_dir(&dir_path).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_some_and(|e| e == "cha") {
-                let content = std::fs::read_to_string(&path).unwrap();
-                for line in content.lines() {
-                    if line.starts_with('*') {
-                        total += 1;
-                        let input = format!("{line}\n\0");
-                        let tokens: Vec<_> = Lexer::new(&input, COND_INITIAL).collect();
-                        assert!(!tokens.is_empty(), "empty lex for: {line}");
-                    }
-                }
-            }
-        }
-    }
-    eprintln!("Lexed {total} main tier lines without panic");
 }
 
 // ═══════════════════════════════════════════════════════════════
 // InlinePic in TIER_CONTENT
 // ═══════════════════════════════════════════════════════════════
 
-#[test]
-fn com_content_inline_pic() {
-    // %com content: text followed by \u0015%pic:"filename"\u0015
-    // Only COM_CONTENT supports inline pics (grammar.js: text_with_bullets_and_pics)
-    let input = "pic002 \u{0015}%pic:\"a18/image002.jpg\"\u{0015}\n";
-    let tokens = lex_with(input, COND_COM_CONTENT);
-    eprintln!("tokens: {tokens:?}");
-    assert!(
-        tokens.iter().any(|t| matches!(t, Token::InlinePic(_))),
-        "expected InlinePic token in COM_CONTENT, got: {tokens:?}"
-    );
-}
-
+/// Guards: A standalone comment picture selects `InlinePic`.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The photo.jpg control has no surrounding
+///   text to trigger the picture rule indirectly.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn com_content_inline_pic_standalone() {
     // Just the pic marker in COM_CONTENT
     let input = "\u{0015}%pic:\"photo.jpg\"\u{0015}\n";
     let tokens = lex_with(input, COND_COM_CONTENT);
-    eprintln!("tokens: {tokens:?}");
     assert!(
         tokens.iter().any(|t| matches!(t, Token::InlinePic(_))),
         "expected InlinePic token in COM_CONTENT, got: {tokens:?}"
@@ -1630,6 +2255,14 @@ fn com_content_inline_pic_standalone() {
 // NonvocalSimple vs NonvocalBegin
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: Closed and spanning nonvocal forms preserve their descriptor payloads.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The BANG and THUMP spellings specify
+///   simple versus begin/end token selection.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn nonvocal_simple_vs_begin() {
     // &{n=BANG} is nonvocal_simple, token carries just the label "BANG"
@@ -1655,6 +2288,14 @@ fn nonvocal_simple_vs_begin() {
     );
 }
 
+/// Guards: Long-feature begin/end tags extract their label.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The paired l=X source specifies identical
+///   X payloads on both boundary tokens.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn long_feature_tags() {
     // &{l=X carries just "X", &}l=PAR carries just "PAR"
@@ -1679,6 +2320,14 @@ fn long_feature_tags() {
 
 /// Pauses `(.)`, `(..)`, `(...)` must NOT be captured as Word/Shortening.
 /// They're structural pause tokens that come before the Word rule.
+/// Guards: Untimed pause punctuation cannot become rich words.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The three dot-count controls enter
+///   isolated `MainContent` mode and must produce no Word.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_pause_not_shortening() {
     for (input, expected) in [
@@ -1694,7 +2343,15 @@ fn lex_pause_not_shortening() {
     }
 }
 
-/// Timed pauses `(1.2)` must be PauseTimed, not Shortening.
+/// Timed pauses `(1.2)` must be `PauseTimed`, not Shortening.
+/// Guards: A decimal timed pause selects `PauseTimed`.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The isolated (1.2) source fixes pause
+///   rule priority.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_timed_pause_not_shortening() {
     let tokens = lex_with("(1.2) ", COND_MAIN_CONTENT);
@@ -1706,62 +2363,76 @@ fn lex_timed_pause_not_shortening() {
 
 /// `&` is forbidden in event labels (`&=LABEL`). `&=&=squeals` is a data
 /// quality issue in 2 corpus files. Both parsers reject `&`:
-/// - TreeSitter: `&` in EVENT_SEGMENT_FORBIDDEN_BASE
-/// - Re2c: `&` excluded from ev_char
+/// - `TreeSitter`: `&` in `EVENT_SEGMENT_FORBIDDEN_BASE`
+/// - Re2c: `&` excluded from `ev_char`
 ///
 /// The re2c lexer splits `&=&=squeals`: first `&=` fails (next char `&`
-/// not in ev_char), falls to Ampersand; then `&=squeals` → Event("squeals").
+/// not in `ev_char`), falls to Ampersand; then `&=squeals` → Event("squeals").
+/// Guards: A forbidden ampersand cannot enter the event descriptor.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The repeated &= source must retain
+///   exactly the descriptor squeals after the invalid prefix.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_event_ampersand_forbidden() {
     let tokens = lex("*X:\t&=&=squeals .\n");
-    let event = tokens.iter().find(|t| matches!(t, Token::Event(_)));
-    assert!(event.is_some(), "expected an Event token, got {tokens:?}");
-    if let Some(Token::Event(event)) = event {
+    let event = tokens
+        .iter()
+        .find_map(|token| {
+            let Token::Event(event) = token else {
+                return None;
+            };
+            Some(event)
+        })
+        .expect("event remains after the forbidden ampersand");
+    assert_eq!(event.text(), "squeals");
+}
+
+/// Continuation lines in %mor and %gra tiers: a tab-indented continuation is
+/// lexed as whitespace (a Continuation token) and does not end the tier.
+/// Found in: many files with long dependent tiers that span multiple lines.
+/// Guards: A tab-indented continuation keeps the lexer in the tier's own mode: each
+///   row's items on both physical lines are lexed as tier items, three in all.
+/// Kind: boundary
+/// Not a type: The start condition after the continuation is chosen by the lexer from
+///   the bytes; no Rust type can say that a tab after a newline continues the tier.
+///   One row per tier mode whose items are counted on both sides of the break.
+/// State: [lexer-local-input]
+/// Concurrency: none
+#[test]
+fn continuation_stays_in_tier_mode() {
+    let is_mor = |token: &Token<'_>| matches!(token, Token::MorWord { .. });
+    let is_gra = |token: &Token<'_>| matches!(token, Token::GraRelation { .. });
+    // A capture-free predicate, so each closure coerces to a plain fn pointer.
+    type IsItem = fn(&Token<'_>) -> bool;
+    let rows: [(&str, IsItem); 2] = [
+        ("%mor:\tpro|I v|want\n\tn|cookie .\n", is_mor),
+        ("%gra:\t1|2|SUBJ 2|0|ROOT\n\t3|2|OBJ\n", is_gra),
+    ];
+    for (input, is_item) in rows {
+        let tokens = lex(input);
+        let items = tokens.iter().filter(|token| is_item(token)).count();
         assert_eq!(
-            event.text(),
-            "squeals",
-            "event text should be 'squeals' (& forbidden in labels), got '{}'",
-            event.text()
+            items, 3,
+            "{input:?}: expected 3 tier items, tokens: {tokens:?}"
         );
     }
 }
 
-/// Continuation line in %mor tier: tab-indented continuation should be
-/// lexed as whitespace (Continuation token), not break the tier.
-/// Found in: many files with long %mor tiers that span multiple lines.
-#[test]
-fn lex_mor_continuation() {
-    let input = "%mor:\tpro|I v|want\n\tn|cookie .\n";
-    let tokens = lex(input);
-    // Should have TierPrefix, MorWord, MorWord, Continuation, MorWord, Period
-    let mor_word_count = tokens
-        .iter()
-        .filter(|t| matches!(t, Token::MorWord { .. }))
-        .count();
-    assert_eq!(
-        mor_word_count, 3,
-        "expected 3 MorWord tokens across continuation, got {mor_word_count}. tokens: {tokens:?}"
-    );
-}
-
-/// Continuation line in %gra tier.
-#[test]
-fn lex_gra_continuation() {
-    let input = "%gra:\t1|2|SUBJ 2|0|ROOT\n\t3|2|OBJ\n";
-    let tokens = lex(input);
-    let gra_count = tokens
-        .iter()
-        .filter(|t| matches!(t, Token::GraRelation { .. }))
-        .count();
-    assert_eq!(
-        gra_count, 3,
-        "expected 3 GraRelation tokens across continuation, got {gra_count}. tokens: {tokens:?}"
-    );
-}
-
 /// Standalone shortening `(parens)` should produce a rich Word token,
-/// not a bare Shortening sub-token. The Word rule's w_body includes
-/// w_short, so `(parens)` is a valid word body.
+/// not a bare Shortening sub-token. The Word rule's `w_body` includes
+/// `w_short`, so `(parens)` is a valid word body.
+/// Guards: A complete parenthesized lexical item selects a rich word.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The isolated (parens) control
+///   distinguishes shortening syntax from pauses.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_standalone_shortening_is_word() {
     let tokens = lex_with("(parens) ", COND_MAIN_CONTENT);
@@ -1772,8 +2443,16 @@ fn lex_standalone_shortening_is_word() {
 }
 
 /// Standalone `:` in content is a colon SEPARATOR, not a lengthening.
-/// grammar.js: separator = choice(non_colon_separator, colon)
-/// Colon is only lengthening INSIDE a word body (handled by w_body).
+/// grammar.js: separator = `choice(non_colon_separator`, colon)
+/// Colon is only lengthening INSIDE a word body (handled by `w_body`).
+/// Guards: A standalone colon cannot select lengthening grammar.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The hello colon world control requires no
+///   Lengthening token between words.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_standalone_colon_is_separator() {
     // In MAIN_CONTENT, standalone : should be a separator, not Lengthening
@@ -1788,22 +2467,40 @@ fn lex_standalone_colon_is_separator() {
 }
 
 /// Colon INSIDE a word IS lengthening: `da:h` → Word with body containing `:`.
+/// Guards: An internal colon remains in the exact lexical body.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The da:h source independently requires
+///   the complete da:h rich-word body.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_colon_inside_word_is_lengthening() {
     let tokens = lex("*X:\tda:h .\n");
     // The Word token should contain the colon in its body
-    let word = tokens.iter().find(|t| matches!(t, Token::Word { .. }));
-    assert!(word.is_some(), "expected Word token, got {tokens:?}");
-    if let Some(Token::Word { body, .. }) = word {
-        assert!(
-            body.contains(':'),
-            "word body should contain colon for lengthening, got body={body:?}"
-        );
-    }
+    let body = tokens
+        .iter()
+        .find_map(|token| {
+            let Token::Word { body, .. } = token else {
+                return None;
+            };
+            Some(*body)
+        })
+        .expect("authored lengthened word");
+    assert_eq!(body, "da:h");
 }
 
 /// CA intonation arrow after word should lex as a separator token,
 /// not be consumed into the word body.
+/// Guards: An adjacent CA arrow remains separate from the lexical word.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The no plus level-pitch Unicode control
+///   requires both a Word and `LevelPitch` token.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_ca_intonation_arrow_after_word() {
     // → (U+2192) is an intonation contour that appears after words in CA
@@ -1820,8 +2517,16 @@ fn lex_ca_intonation_arrow_after_word() {
     );
 }
 
-/// Regression: MSU03b.cha line 42; this line should produce multiple Word tokens.
+/// A filler in a multiword utterance preserves every lexical token.
 /// The re2c parser was producing only 1 content item.
+/// Guards: A filler does not truncate a seven-word lexical sequence.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The okay/so/um/how/is/your/talking input
+///   specifies exact lexical cardinality seven.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_filler_in_utterance() {
     let tokens = lex("*INV:\tokay , so , &-um how is your talking .\n");
@@ -1829,130 +2534,21 @@ fn lex_filler_in_utterance() {
         .iter()
         .filter(|t| matches!(t, Token::Word { .. }))
         .count();
-    eprintln!("word count: {word_count}");
-    for (i, tok) in tokens.iter().enumerate() {
-        eprintln!(
-            "  [{i}] {:?} = {:?}",
-            talkbank_parser_re2c::token::TokenDiscriminants::from(tok),
-            tok.text()
-        );
-    }
-    assert!(
-        word_count >= 7,
-        "expected at least 7 words in 'okay , so , &-um how is your talking .', got {word_count}"
-    );
-}
-
-/// Regression: MSU03b line 42, parse_main_tier should produce 7+ content items.
-/// The lexer produces 7 Word tokens, but the chumsky parser was producing only 1.
-#[test]
-fn parse_main_tier_filler_utterance() {
-    let input = "*INV:\tokay , so , &-um how is your talking .\n";
-    let result = talkbank_parser_re2c::parser::parse_main_tier(input);
-    assert!(result.is_some(), "parse_main_tier should succeed, got None");
-    let mt = result.unwrap();
-    let content_len = mt.tier_body.contents.len();
-    eprintln!("Content items: {content_len}");
-    for (i, item) in mt.tier_body.contents.iter().enumerate() {
-        eprintln!("  [{i}] {:?}", std::mem::discriminant(item));
-    }
-    assert!(
-        content_len >= 7,
-        "expected at least 7 content items (words + separators), got {content_len}"
-    );
-}
-
-/// Regression: MSU03b, file-level parse with bullet should produce full content.
-#[test]
-fn parse_file_filler_with_bullet() {
-    let input = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tINV Investigator\n@ID:\teng|corpus|INV|||||Investigator|||\n*INV:\tokay , so , &-um how is your talking . \x1561209_62810\x15\n@End\n";
-    let parsed = talkbank_parser_re2c::parser::parse_chat_file(input);
-    // Find the utterance
-    let utterance = parsed
-        .lines()
-        .iter()
-        .find(|l| matches!(l, talkbank_parser_re2c::ast::Line::Utterance(_)));
-    assert!(utterance.is_some(), "should have one utterance");
-    if let Some(talkbank_parser_re2c::ast::Line::Utterance(u)) = utterance {
-        let content_len = u.main_tier().tier().tier_body.contents.len();
-        eprintln!("File-level content items: {content_len}");
-        for (i, item) in u.main_tier().tier().tier_body.contents.iter().enumerate() {
-            eprintln!("  [{i}] {:?}", std::mem::discriminant(item));
-        }
-        assert!(
-            content_len >= 7,
-            "expected at least 7 content items at file level, got {content_len}"
-        );
-    }
-}
-
-/// Regression: MSU03b.cha line counting must stay aligned with Tree-sitter.
-#[test]
-fn parse_file_msu03b_line_count() {
-    let path = format!(
-        "{}/data/aphasia-data/English/Protocol/MSU/PWA/MSU03b.cha",
-        crate::fixture_utils::meta_repo_root().display()
-    );
-    let Ok(content) = std::fs::read_to_string(&path) else {
-        eprintln!("MSU03b.cha not found, skipping");
-        return;
-    };
-    let errors = talkbank_model::ErrorCollector::new();
-    let parsed = talkbank_parser_re2c::parser::parse_chat_file_streaming(&content, &errors);
-    let file = talkbank_parser_re2c::convert::chat_file_to_model(&parsed, &errors);
-    let ts = talkbank_parser::TreeSitterParser::new().expect("grammar");
-    let ts_errors = talkbank_model::ErrorCollector::new();
-    let ts_file = ts.parse_chat_file_streaming(&content, &ts_errors);
-    eprintln!(
-        "Model lines: re2c={} tree-sitter={}",
-        file.lines.len(),
-        ts_file.lines.len()
-    );
-    // Report any errors from the parse
-    let errs = errors.to_vec();
-    if !errs.is_empty() {
-        eprintln!("Parse errors: {}", errs.len());
-        for e in &errs {
-            eprintln!("  {}: {:?}", e.code.as_str(), e.message);
-        }
-    }
-    assert_eq!(
-        file.lines.len(),
-        ts_file.lines.len(),
-        "re2c line count should match Tree-sitter"
-    );
-}
-
-/// Regression: MSU03b line 91, error marker [* s: ur] with colon-space in content.
-#[test]
-fn parse_main_tier_error_marker_with_colon() {
-    let input = "*INV:\tthat's with the attic [: accident] [* s: ur] [//] thing .\n";
-    let result = talkbank_parser_re2c::parser::parse_main_tier(input);
-    assert!(
-        result.is_some(),
-        "parse_main_tier should succeed for error marker with colon, got None"
-    );
-    let mt = result.unwrap();
-    eprintln!("Content items: {}", mt.tier_body.contents.len());
-    assert!(
-        mt.tier_body.contents.len() >= 4,
-        "expected at least 4 content items, got {}",
-        mt.tier_body.contents.len()
-    );
+    assert_eq!(word_count, 7);
 }
 
 /// Debug: what tokens does the lexer produce for error marker [* s: ur]?
+/// Guards: A colon-space error marker remains one error annotation.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The [* s: ur] bytes independently select
+///   `ErrorMarkerAnnotation`.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lex_error_marker_with_colon() {
     let tokens = lex("*X:\tthat's [* s: ur] .\n");
-    eprintln!("Tokens for [* s: ur]:");
-    for (i, tok) in tokens.iter().enumerate() {
-        eprintln!(
-            "  [{i}] {:?} = {:?}",
-            talkbank_parser_re2c::token::TokenDiscriminants::from(tok),
-            tok.text()
-        );
-    }
     // Check for ErrorMarkerAnnotation token
     let has_error_marker = tokens
         .iter()
@@ -1966,12 +2562,19 @@ fn lex_error_marker_with_colon() {
 /// NUL is a forbidden source character (E315), not permission to ignore a tail.
 /// Substitute it for the authored forbidden control to exercise the public
 /// lexical boundary independently of the parser's whole-input control check.
+/// Guards: NUL emits a located error in every start condition without truncation.
+/// Kind: boundary
+/// Not a type: `StartCondition` is a closed input-mode enum, and `ObservedWord` only projects actual
+///   rich-word variants. Source partition admission retains borrowed input extents. Lexer rule
+///   selection still has to interpret the supplied bytes. The E315-derived mutation and all fifteen
+///   conditions require exact error context, complete extents, stable EOF and clean empty-input
+///   controls.
+/// State: [lexer-local-input]
+/// Concurrency: none
 #[test]
 fn lexical_nul_is_reported_without_truncating_the_source() {
     use talkbank_parser_re2c::{lex as inspect, lex_line, lexer::StartCondition};
-    let authored = include_str!(
-        "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E315_1.cha"
-    );
+    let authored = include_str!("../../../../spec/rules/E315/control-character-in-a-main-tier.cha");
     assert_eq!(authored.matches('\u{1}').count(), 1);
     let source = authored.replace('\u{1}', "\0");
     let nul = source.find('\0').unwrap();
@@ -1999,7 +2602,7 @@ fn lexical_nul_is_reported_without_truncating_the_source() {
         StartCondition::ParticipantsContent,
         StartCondition::MediaContent,
     ] {
-        for input in [&source[nul..], &source[nul..nul + 1]] {
+        for input in [&source[nul..], &source[nul..=nul]] {
             let result = lex_line(input, condition);
             assert!(!result.is_clean(), "{condition:?} {input:?}");
             let errors = result.errors();

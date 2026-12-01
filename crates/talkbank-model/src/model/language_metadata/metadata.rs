@@ -5,7 +5,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Language_Switching>
 
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use std::collections::HashMap;
 use std::ops::Deref;
 use talkbank_derive::SpanShift;
@@ -66,7 +66,7 @@ use crate::validation::{Validate, ValidationContext};
 /// - `word_languages`:
 ///   - "I" → eng (Default)
 ///   - "want" → eng (Default)
-///   - "galletas" → spa (WordShortcut)
+///   - "galletas" → spa (`WordShortcut`)
 ///   - "please" → eng (Default)
 /// - `is_code_switching()`: true (uses both "eng" and "spa")
 ///
@@ -109,8 +109,8 @@ use crate::validation::{Validate, ValidationContext};
 ///
 /// - [Language Codes](https://talkbank.org/0info/manuals/CHAT.html#Language_Codes)
 /// - [Language Switching](https://talkbank.org/0info/manuals/CHAT.html#Language_Switching)
-/// - [Dependent Tiers](https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers)
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SpanShift)]
+/// - [Dependent Tiers](https://talkbank.org/0info/manuals/CHAT.html#DependentTiers)
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, SpanShift)]
 pub struct LanguageMetadata {
     /// Effective utterance baseline language.
     ///
@@ -124,12 +124,38 @@ pub struct LanguageMetadata {
     pub word_languages: WordLanguageInfos,
 }
 
+/// One field layout for owned metadata and streamed transcript JSON.
+#[derive(Serialize)]
+#[serde(rename = "LanguageMetadata")]
+pub(crate) struct LanguageMetadataWire<'input, Rows> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tier_language: Option<&'input LanguageCode>,
+    word_languages: Rows,
+}
+
+impl<'input, Rows> LanguageMetadataWire<'input, Rows> {
+    pub(crate) const fn new(tier_language: Option<&'input LanguageCode>, rows: Rows) -> Self {
+        Self {
+            tier_language,
+            word_languages: rows,
+        }
+    }
+}
+
+impl Serialize for LanguageMetadata {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        LanguageMetadataWire::new(self.tier_language.as_ref(), &self.word_languages)
+            .serialize(serializer)
+    }
+}
+
 impl LanguageMetadata {
     /// Create metadata with a baseline tier language and no word entries.
     ///
     /// This constructor is typically used before word-level resolution begins.
     /// Appended in in-order traversal order as content is walked.
-    pub fn new(tier_language: Option<LanguageCode>) -> Self {
+    #[must_use]
+    pub const fn new(tier_language: Option<LanguageCode>) -> Self {
         Self {
             tier_language,
             word_languages: WordLanguageInfos::new(Vec::new()),
@@ -145,20 +171,28 @@ impl LanguageMetadata {
     /// not stored; a stored copy of it is what silently disagreed with this
     /// list when the walk that filled it skipped containers.
     pub fn add_word(&mut self, languages: WordLanguages, source: LanguageSource) {
-        self.word_languages
-            .push(WordLanguageInfo::new(languages, source));
+        self.push(WordLanguageInfo::new(languages, source));
+    }
+
+    pub(crate) fn push(&mut self, observation: WordLanguageInfo) {
+        self.word_languages.push(observation);
     }
 
     /// Count word assignments by language code.
     ///
     /// For single-language words, increments the count for that language.
     /// For code-mixed or ambiguous words, increments counts for ALL applicable languages.
+    #[must_use]
     pub fn count_by_language(&self) -> HashMap<LanguageCode, usize> {
         let mut counts = HashMap::new();
         for word_info in self.word_languages.iter() {
             // Count all applicable languages, even for code-mixed or ambiguous words
             for lang in word_info.languages.languages() {
-                *counts.entry(lang.clone()).or_insert(0) += 1;
+                if let Some(count) = counts.get_mut(lang) {
+                    *count += 1;
+                } else {
+                    counts.insert(lang.clone(), 1);
+                }
             }
         }
         counts
@@ -169,6 +203,7 @@ impl LanguageMetadata {
     /// This returns `true` when at least two distinct languages appear across
     /// words, or when any word is explicitly marked as mixed (`@s:eng+spa`) or
     /// ambiguous (`@s:eng&spa`), even if distinct-language counts collapse.
+    #[must_use]
     pub fn is_code_switching(&self) -> bool {
         // No assignment yet versus one observed language are the only states
         // before switching is established. Borrow that evidence, rather than
@@ -196,7 +231,7 @@ impl LanguageMetadata {
 ///
 /// References:
 /// - <https://talkbank.org/0info/manuals/CHAT.html#Language_Switching>
-/// - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+/// - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SpanShift)]
 #[serde(transparent)]
 #[schemars(transparent)]
@@ -217,7 +252,8 @@ impl WordLanguageInfos {
     ///
     /// This constructor is mostly used by parser/build pipelines that already
     /// assembled a full utterance-level assignment vector.
-    pub fn new(infos: Vec<WordLanguageInfo>) -> Self {
+    #[must_use]
+    pub const fn new(infos: Vec<WordLanguageInfo>) -> Self {
         Self(infos)
     }
 
@@ -225,7 +261,8 @@ impl WordLanguageInfos {
     ///
     /// Empty metadata is valid for empty/error-recovered utterances and should
     /// not be interpreted as a parser failure by itself.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }

@@ -1,11 +1,7 @@
 //! Rejected phonology/sign tiers retain their source slot and invalidity.
 
-use super::completed;
-
-use talkbank_model::validation::{AlignmentValidation, ValidationPolicy};
 use talkbank_model::{
-    ChatParser, DependentTier, ErrorCode, ErrorCollector, ParseHealthTier, ParseOutcome, Severity,
-    UnparsedTier, WriteChat,
+    ChatParser, DependentTier, ErrorCode, ErrorCollector, ParseHealthTier, UnparsedTier, WriteChat,
 };
 use talkbank_parser_tests::repo_paths::workspace_root;
 
@@ -27,9 +23,9 @@ impl Family {
 
     fn raw(self, tier: &DependentTier) -> &UnparsedTier {
         match (self, tier) {
-            (Self::Pho, DependentTier::UnparsedPho(raw))
-            | (Self::Mod, DependentTier::UnparsedMod(raw))
-            | (Self::Sin, DependentTier::UnparsedSin(raw)) => raw,
+            (Self::Pho, DependentTier::UnparsedPho(raw)) => raw.raw(),
+            (Self::Mod, DependentTier::UnparsedMod(raw)) => raw.raw(),
+            (Self::Sin, DependentTier::UnparsedSin(raw)) => raw.raw(),
             _ => panic!("expected {self:?} recovery, got {tier:?}"),
         }
     }
@@ -51,50 +47,70 @@ impl Family {
     }
 }
 
+enum Replacement {
+    Pho(talkbank_model::PhoTier),
+    Mod(talkbank_model::PhoTier),
+    Sin(talkbank_model::SinTier),
+}
+impl Replacement {
+    fn observe(parser: &impl ChatParser, source: &str, family: Family, origin: usize) -> Self {
+        let errors = ErrorCollector::new();
+        let outcome = parser.parse_chat_file(source, origin, &errors);
+        let control =
+            talkbank_model::ErrorFreeChatFile::admit(talkbank_model::ParseProduct::Built {
+                file: outcome.into_option().expect("control model"),
+                diagnostics: errors.into_vec(),
+            })
+            .expect("clean, recovery-free control");
+        let tier = control
+            .utterances()
+            .flat_map(|turn| turn.dependent_tiers.iter())
+            .find(|entry| entry.kind() == family.kind())
+            .expect("actual control tier")
+            .tier
+            .clone();
+        match (tier, family) {
+            (DependentTier::Pho(tier), Family::Pho) => Self::Pho(tier),
+            (DependentTier::Mod(tier), Family::Mod) => Self::Mod(tier),
+            (DependentTier::Sin(tier), Family::Sin) => Self::Sin(tier),
+            _ => panic!("control must supply the requested actual parsed tier"),
+        }
+    }
+    fn family(&self) -> Family {
+        match self {
+            Self::Pho(_) => Family::Pho,
+            Self::Mod(_) => Family::Mod,
+            Self::Sin(_) => Family::Sin,
+        }
+    }
+    fn tier(&self) -> DependentTier {
+        match self {
+            Self::Pho(tier) => DependentTier::Pho(tier.clone()),
+            Self::Mod(tier) => DependentTier::Mod(tier.clone()),
+            Self::Sin(tier) => DependentTier::Sin(tier.clone()),
+        }
+    }
+    fn matches(&self, actual: &DependentTier) -> bool {
+        match (self, actual) {
+            (Self::Pho(expected), DependentTier::Pho(actual)) => expected == actual,
+            (Self::Mod(expected), DependentTier::Mod(actual)) => expected == actual,
+            (Self::Sin(expected), DependentTier::Sin(actual)) => expected == actual,
+            _ => false,
+        }
+    }
+}
 fn check(
     parser: &impl ChatParser,
-    control: &str,
     source: &str,
-    family: Family,
+    replacement: &Replacement,
     offset: usize,
     ending: &str,
 ) {
-    let errors = ErrorCollector::new();
-    let ParseOutcome::Parsed(control_file) = parser.parse_chat_file(control, offset, &errors)
-    else {
-        panic!("control rejected");
-    };
-    assert!(
-        !completed(errors)
-            .into_diagnostics()
-            .iter()
-            .any(|error| error.severity == Severity::Error)
-    );
-    let replacement = control_file
-        .utterances()
-        .flat_map(|u| u.dependent_tiers.iter())
-        .find(|entry| entry.kind() == family.kind())
-        .expect("authored control tier")
-        .tier
-        .clone();
-    // A valid control must supply an actual parsed tier, not raw recovery.
-    assert!(matches!(
-        (&replacement, family),
-        (DependentTier::Pho(_), Family::Pho)
-            | (DependentTier::Mod(_), Family::Mod)
-            | (DependentTier::Sin(_), Family::Sin)
-    ));
-
-    let errors = ErrorCollector::new();
-    let ParseOutcome::Parsed(file) = parser.parse_chat_file(source, offset, &errors) else {
-        panic!("recovery file rejected");
-    };
-    let diagnostics = completed(errors).into_diagnostics();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|error| error.severity == Severity::Error)
-    );
+    let family = replacement.family();
+    let captured = crate::source_capture::NativeCapture::observe(parser, source, offset).replay();
+    let file = captured.native();
+    let diagnostics = captured.diagnostics();
+    assert!(diagnostics.iter().any(|error| error.is_error()));
     assert!(
         !diagnostics
             .iter()
@@ -115,75 +131,66 @@ fn check(
         .unwrap();
     let raw = family.raw(&entry.tier);
     let span = raw.location().span().expect("located source");
-    assert_eq!(
-        raw.source(),
-        &source[span.start() - offset..span.end() - offset]
-    );
+    assert_eq!(captured.native_text(span), Some(raw.source()));
     assert_eq!(format!("{}{ending}", raw.to_chat_string()), raw.source());
     assert!(family.cannot_align(utterance));
     assert!(utterance.parse_health().is_tier_tainted(family.health()));
 
-    let encoded = serde_json::to_string(&file).unwrap();
-    let decoded: talkbank_model::ChatFile = serde_json::from_str(&encoded).unwrap();
-    let decoded_utterance = decoded
-        .utterances()
-        .find(|u| {
-            u.dependent_tiers
-                .iter()
-                .any(|entry| entry.kind() == family.kind())
-        })
-        .unwrap();
-    let decoded_entry = decoded_utterance
-        .dependent_tiers
-        .iter()
-        .find(|entry| entry.kind() == family.kind())
-        .unwrap();
-    assert_eq!(family.raw(&decoded_entry.tier).source(), raw.source());
-    assert!(family.cannot_align(decoded_utterance));
-    let errors = ErrorCollector::new();
+    let mut tiers = utterance.dependent_tiers.clone();
+    let count = tiers.len();
+    talkbank_transform::dependent_tiers::replace_or_add_tier(&mut tiers, replacement.tier());
+    assert_eq!(tiers.len(), count);
     assert!(
-        decoded
-            .validate_construction_with_policy(
-                ValidationPolicy::new(
-                    talkbank_model::RuleSelection::new(),
-                    AlignmentValidation::IncludeTierAlignment
-                ),
-                &errors,
-                talkbank_model::TranscriptName::Anonymous,
-            )
-            .is_err()
+        replacement.matches(
+            &tiers
+                .iter()
+                .find(|entry| entry.kind() == family.kind())
+                .unwrap()
+                .tier
+        )
+    );
+    // The recovered tier keeps the model from every writer, and its JSON
+    // from import, naming the tier.
+    let Err(refusal) = captured.imported() else {
+        panic!("a recovered phonology tier is not error-free");
+    };
+    assert!(
+        refusal
+            .to_string()
+            .contains(&format!("(%{}) did not parse", family.kind()))
+    );
+    let findings = talkbank_model::ErrorCollector::new();
+    file.clone().report(
+        talkbank_model::validation::ReportCoverage::new(
+            talkbank_model::RuleSelection::new(),
+            talkbank_model::validation::AlignmentValidation::Structure,
+        ),
+        &findings,
+        talkbank_model::TranscriptName::Anonymous,
     );
     assert!(
-        completed(errors)
-            .into_diagnostics()
+        findings
+            .into_vec()
             .iter()
             .any(|error| error.code == ErrorCode::UnparsableContent)
     );
-
-    let mut tiers = utterance.dependent_tiers.clone();
-    let count = tiers.len();
-    talkbank_transform::dependent_tiers::replace_or_add_tier(&mut tiers, replacement.clone());
-    assert_eq!(tiers.len(), count);
-    assert_eq!(
-        tiers
-            .iter()
-            .find(|entry| entry.kind() == family.kind())
-            .unwrap()
-            .tier,
-        replacement
-    );
-    let sanitized = talkbank_transform::redact::sanitize(
-        file,
-        &talkbank_transform::redact::SanitizationPolicy::strict(),
-    )
-    .unwrap();
-    assert!(
-        !sanitized
-            .to_chat_string()
-            .contains(&format!("%{}:", family.kind()))
-    );
 }
 
+/// Guards: Rejected phone model and sign tiers retain source slot taint and invalidity across
+///   native and wire boundaries
+/// Kind: wire
+/// Not a type: NativeCapture binds the exact input and origin to its immutable actual native model
+///   and completed diagnostics. Replay encodes that model once and keeps the one import outcome,
+///   ValidChatFile::from_json's acceptance or refusal, beside the native peer. A private Replacement enum
+///   carries the actual parsed Pho Mod or Sin payload, so the requested family is derived from that
+///   owner and cannot disagree with a separately supplied tag. Each accepted control is admitted
+///   once and reused for its two damaged variants.  Seventy-two actual damaged cases span three
+///   families both backends three line endings two origins and empty/unclosed groups. Actual parsed
+///   replacement controls retain their matching kind. Raw location spelling JSON recovery
+///   construction refusal and real slot replacement remain semantic and wire outcomes. Thirty-six
+///   repeated control parses and selected-tier clones are removed.
+/// State: [recovery-json-inputs]
+/// Concurrency: [recovery-json-isolation]
 #[test]
 fn both_backends_preserve_rejected_phonology_and_sign_source_through_json() {
     let primary = talkbank_parser::TreeSitterParser::new().unwrap();
@@ -220,13 +227,15 @@ fn both_backends_preserve_rejected_phonology_and_sign_source_through_json() {
                 .unwrap();
         assert_eq!(source.matches(group).count(), 1);
         let control = source.replacen(prefix, &format!("%{}:", family.kind()), 1);
-        for damaged in [empty, unclosed] {
-            for ending in ["\n", "\r\n", "\r"] {
-                let control = control.replace('\n', ending);
-                let source = control.replacen(group, damaged, 1);
-                for offset in [0, 200] {
-                    check(&primary, &control, &source, family, offset, ending);
-                    check(&native, &control, &source, family, offset, ending);
+        for ending in ["\n", "\r\n", "\r"] {
+            let control = control.replace('\n', ending);
+            for offset in [0, 200] {
+                let tree_control = Replacement::observe(&primary, &control, family, offset);
+                let native_control = Replacement::observe(&native, &control, family, offset);
+                for damaged in [empty, unclosed] {
+                    let source = control.replacen(group, damaged, 1);
+                    check(&primary, &source, &tree_control, offset, ending);
+                    check(&native, &source, &native_control, offset, ending);
                     cases += 2;
                 }
             }

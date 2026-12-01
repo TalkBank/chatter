@@ -253,7 +253,6 @@
 *PAR1:	Ζάχαρη , τι είναι , στο άλλο η κυρία πλένει τα πιάτα .
 *PAR1:	Ναι να σας τα πω , είναι ένα παιδάκι , ταχτοποιεί κάτι στο ντουλάπι , ζάχαρη , καφέ τι είναι .
 *SOF:	l'escargot dort parc(e) qu'il fait beau dehors . 2930_7293
-*SOF:	un nuage arrive et fait tomber la pluie \ ! 9996_14239
 *SPE:	Triangle kept going .
 *SPE:	and he twirled up the hill until he got to the top .
 *SPK:	CA can use xx , XX , and even XXX .

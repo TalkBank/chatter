@@ -25,15 +25,24 @@ const CHAT_WITH_BARE_AMP: &str = "@UTF8\n\
     *CHI:\t&um something .\n\
     @End\n";
 
+/// Guards: Incomplete ampersand source retains recovery and its legal filler control.
+/// Kind: boundary
+/// Not a type: Source-bound recovery preserves actual marker identity and findings before semantic
+///   validation. Canonical E207 examples five and six plus the declared bare-ampersand document
+///   must distinguish valid filler source from E316 recovery without fabricated UnknownAnnotation identity.
+/// State: Two canonical E207 files compiled in with include_str and one declared document are parsed
+///   only; each parse owns a fresh native parser and error collector, and no model review runs.
+/// Concurrency: Every parser and collector is created inside the call that uses it; the compiled-in
+///   inputs are immutable.
 #[test]
 fn incomplete_ampersand_retains_recovery_and_valid_filler_control() {
     let control = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../talkbank-parser-tests/tests/error_corpus/validation_errors/E207_5.cha"
+        "/../../spec/rules/E207/filler-marker-before-truncation.cha"
     ));
     let truncated = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../talkbank-parser-tests/tests/error_corpus/validation_errors/E207_6.cha"
+        "/../../spec/rules/E207/truncate-a-filler-marker-to-a-bare-ampersand.cha"
     ));
     assert!(parse_and_collect_errors(control).is_empty());
     for source in [truncated, CHAT_WITH_BARE_AMP] {

@@ -6,8 +6,8 @@
 // keeps `escapeRegexClassSymbol` rather than sharing the Rust literal escaper:
 // a regex class escapes `[`, `]` and `^`, and a Rust literal does not.
 
-const path = require('node:path');
-const { loadRegistry, writeGenerated } = require('./registry.js');
+const { emitGenerated } = require('./generated_output.js');
+const { loadRegistry } = require('./registry.js');
 
 // Every value reaching this has already been proved a single Unicode scalar by
 // `loadRegistry`, which validates each character class as it builds the view. An
@@ -61,6 +61,21 @@ function renderGeneratedFile(categories) {
   const wordSegmentForbiddenCommon = categories.word_segment_forbidden_common_symbols
     .map(escapeRegexClassSymbol)
     .join('');
+  const compoundPartForbiddenAlone = categories.compound_part_forbidden_alone_symbols
+    .map(escapeRegexClassSymbol)
+    .join('');
+  const phoWordForbidden = categories.pho_word_forbidden_symbols
+    .map(escapeRegexClassSymbol)
+    .join('');
+  const morLemmaForbiddenRest = categories.mor_lemma_forbidden_rest_symbols
+    .map(escapeRegexClassSymbol)
+    .join('');
+  const morLemmaForbiddenFirst = categories.mor_lemma_forbidden_first_symbols
+    .map(escapeRegexClassSymbol)
+    .join('');
+  const morPosSymbols = categories.mor_pos_symbols
+    .map(escapeRegexClassSymbol)
+    .join('');
   const eventSegmentForbiddenBase = categories.event_segment_forbidden_symbols
     .map(escapeRegexClassSymbol)
     .join('');
@@ -83,6 +98,11 @@ export const ALL_MARKER_SYMBOLS = String.raw\`${renderRawTemplateLiteral(allMark
 export const WORD_SEGMENT_FORBIDDEN_START_BASE = ${JSON.stringify(wordSegmentForbiddenStartBase)};
 export const WORD_SEGMENT_FORBIDDEN_REST_BASE = ${JSON.stringify(wordSegmentForbiddenRestBase)};
 export const WORD_SEGMENT_FORBIDDEN_COMMON = ${JSON.stringify(wordSegmentForbiddenCommon)};
+export const COMPOUND_PART_FORBIDDEN_ALONE = ${JSON.stringify(compoundPartForbiddenAlone)};
+export const PHO_WORD_FORBIDDEN = ${JSON.stringify(phoWordForbidden)};
+export const MOR_LEMMA_FORBIDDEN_REST = ${JSON.stringify(morLemmaForbiddenRest)};
+export const MOR_LEMMA_FORBIDDEN_FIRST = ${JSON.stringify(morLemmaForbiddenFirst)};
+export const MOR_POS_SYMBOLS = ${JSON.stringify(morPosSymbols)};
 
 export const SCOPED_MARKER_LABEL_SYMBOLS = ${JSON.stringify(categories.scoped_marker_label_symbols.map(escapeRegexClassSymbol).join(''))};
 export const EVENT_SEGMENT_FORBIDDEN_BASE = ${JSON.stringify(eventSegmentForbiddenBase)};
@@ -92,11 +112,9 @@ export const EVENT_SEGMENT_FORBIDDEN_COMMON = ${JSON.stringify(eventSegmentForbi
 
 function main() {
   const { repoRoot, categories } = loadRegistry();
-  writeGenerated(
-    repoRoot,
-    path.join(repoRoot, 'grammar', 'src', 'generated_symbol_sets.js'),
-    renderGeneratedFile(categories),
-  );
+  emitGenerated(repoRoot, process.argv.slice(2), [
+    ['grammar/src/generated_symbol_sets.js', renderGeneratedFile(categories)],
+  ]);
 }
 
 main();

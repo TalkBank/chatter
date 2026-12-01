@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@ID:	eng|corpus|MOT|||||Mother|||
+@Media:	cross-speaker-overlap-control, audio
+*CHI:	hello . 1000_3000
+*MOT:	hi . 2000_4000
+@End

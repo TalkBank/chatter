@@ -7,7 +7,7 @@ use talkbank_model::{
     alignment::helpers::{ContentItem, walk_content},
 };
 use talkbank_parser::TreeSitterParser;
-use talkbank_parser_tests::{chat_corpus::ChatCorpus, test_error::strict_parse};
+use talkbank_parser_tests::chat_corpus::ChatCorpus;
 
 fn check(value: &(impl WriteChat + Display), path: &Path) {
     let mut chat = String::new();
@@ -44,14 +44,32 @@ fn check_source_and_wire<T>(
     assert_eq!(restored.to_string(), spelling, "{}", path.display());
 }
 
+// Test concurrency talkbank-parser-tests-event-display-corpus-isolation: the shared canonical
+// cache uses OnceLock. Every native parser and writer double is private to this invocation.
+
+// Test state talkbank-parser-tests-event-display-corpus-state: immutable canonical source is
+// admitted once per process. Native captures schema validator and serde buffers are local. Writer
+// doubles own their counters and failure positions. No real I/O sink process or network is needed.
+
+/// Guards: All thirteen native nonword adapters preserve CHAT and every observed writer refusal
+/// Kind: contract
+/// Not a type: Canonical fixture admission retains exact paths source bytes and immutable parsed
+///   owners. Shifted event captures carry their actual origin and completed diagnostics. Private
+///   writer doubles measure the exact prefix at each refused write; typed tokens cannot predict a
+///   sink effect. The real committed corpus supplies all thirteen shapes. Exact Display and
+///   WriteChat bytes leaf serde omission of locations and failure propagation through each observed
+///   sink position remain external contracts.
+/// State: [talkbank-parser-tests-event-display-corpus-state]
+/// Concurrency: [talkbank-parser-tests-event-display-corpus-isolation]
 #[test]
 fn reference_nonword_display_preserves_chat_and_every_writer_refusal() {
     let parser = TreeSitterParser::new().expect("parser");
     let corpus = ChatCorpus::reference().expect("reference corpus");
     let mut witnessed = [0; 13];
     for fixture in corpus.fixtures() {
-        let file =
-            strict_parse(parser.parse_chat_file(fixture.source())).expect("reference syntax");
+        let file = fixture
+            .parsed_tree_sitter(&parser)
+            .expect("reference syntax");
         for utterance in file.utterances() {
             // The canonical traversal owns nesting. No domain filter removes
             // retraced or nonalignable content from the presentation contract.
@@ -124,6 +142,7 @@ fn reference_nonword_display_preserves_chat_and_every_writer_refusal() {
                     // Word/replacement display has separate canonical owners;
                     // underline markers have no standalone Display adapter.
                     ContentItem::OrphanAnnotation(_)
+                    | ContentItem::Unreadable(_)
                     | ContentItem::Word(_)
                     | ContentItem::ReplacedWord(_)
                     | ContentItem::UnderlineBegin(_)
@@ -139,9 +158,18 @@ fn reference_nonword_display_preserves_chat_and_every_writer_refusal() {
     );
 }
 
+/// Guards: Event schema serde and native source geometry agree on authored descriptions
+/// Kind: wire
+/// Not a type: Canonical fixture admission retains exact paths source bytes and immutable parsed
+///   owners. Shifted event captures carry their actual origin and completed diagnostics. Private
+///   writer doubles measure the exact prefix at each refused write; typed tokens cannot predict a
+///   sink effect. Six forbidden raw strings six accepted Unicode strings and actual shifted native
+///   event labels require concrete schema serde and byte-span observations from both backends.
+/// State: [talkbank-parser-tests-event-display-corpus-state]
+/// Concurrency: [talkbank-parser-tests-event-display-corpus-isolation]
 #[test]
 fn event_descriptions_preserve_source_and_admission_through_both_parsers() {
-    use talkbank_model::{ChatParser, ErrorCollector, Event, EventType};
+    use talkbank_model::{ChatParser, Event, EventType};
     let schema = serde_json::to_value(schemars::schema_for!(EventType)).unwrap();
     let schema = jsonschema::validator_for(&schema).unwrap();
     for text in ["", "two words", "laughs.", "cough°", "laughs\n", "laughs\0"] {
@@ -166,25 +194,23 @@ fn event_descriptions_preserve_source_and_admission_through_both_parsers() {
         let corpus = ChatCorpus::reference().unwrap();
         let mut witnessed = 0;
         for fixture in corpus.fixtures() {
-            let errors = ErrorCollector::new();
-            let parsed = parser
-                .parse_chat_file(fixture.source(), 71, &errors)
-                .into_option()
-                .unwrap();
+            let captured =
+                crate::source_capture::NativeCapture::observe(parser, fixture.source(), 71);
             assert!(
-                errors.is_empty(),
+                captured.diagnostics().is_empty(),
                 "{}: {:?}",
                 fixture.path().display(),
-                errors.to_vec()
+                captured.diagnostics()
             );
+            let parsed = captured.document();
             for utterance in parsed.utterances() {
                 walk_content(&utterance.main.content.content, None, &mut |item| {
                     if let ContentItem::Event(event) = item {
                         witnessed += 1;
                         let span = event.location.span().unwrap();
                         assert_eq!(
-                            &fixture.source()[span.start() - 71..span.end() - 71],
-                            event.to_chat_string()
+                            captured.native_text(span),
+                            Some(event.to_chat_string().as_str())
                         );
                         let wire = serde_json::to_value(event).unwrap();
                         let restored: Event = serde_json::from_value(wire.clone()).unwrap();

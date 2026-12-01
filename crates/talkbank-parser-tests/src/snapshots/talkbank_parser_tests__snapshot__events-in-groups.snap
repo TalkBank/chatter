@@ -145,7 +145,7 @@ expression: snapshot
               },
               "scoped_annotations": [
                 {
-                  "type": "overlap_end"
+                  "type": "overlap_follows"
                 }
               ],
               "type": "annotated_group"
@@ -185,7 +185,7 @@ expression: snapshot
               },
               "scoped_annotations": [
                 {
-                  "type": "overlap_begin"
+                  "type": "overlap_precedes"
                 }
               ],
               "type": "annotated_group"
@@ -214,7 +214,7 @@ expression: snapshot
               },
               "scoped_annotations": [
                 {
-                  "type": "overlap_end"
+                  "type": "overlap_follows"
                 }
               ],
               "type": "annotated_group"
@@ -264,7 +264,7 @@ expression: snapshot
                 ]
               },
               "is_group": true,
-              "kind": "full",
+              "retrace_kind": "retracing",
               "type": "retrace"
             },
             {
@@ -317,7 +317,7 @@ expression: snapshot
               },
               "scoped_annotations": [
                 {
-                  "type": "overlap_begin"
+                  "type": "overlap_precedes"
                 }
               ],
               "type": "annotated_group"

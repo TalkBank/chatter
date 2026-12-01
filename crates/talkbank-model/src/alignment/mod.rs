@@ -1,10 +1,16 @@
 //! Tier alignment module
 //!
 //! This module provides 1-1 alignment between tiers:
-//! - Main tier → %mor tier items
-//! - Main tier → %pho/%mod tier tokens (PhoAlignment)
-//! - Main tier → %sin tier tokens
-//! - %mor tier chunks → %gra tier relations
+//! - Main tier → %mor tier items ([`MorAlignment`])
+//! - Main tier → %pho tier items ([`PhoAlignment`]) and main tier → %mod
+//!   tier items ([`ModAlignment`]): two instances of one generic result,
+//!   [`PhonologyAlignment`], each with its own target index space
+//! - Main tier → %sin tier tokens ([`SinAlignment`])
+//! - %mor tier chunks → %gra tier relations ([`GraAlignment`])
+//!
+//! and the bindings of the Phon companion tiers to their source tiers
+//! (`phon.rs`: `%modsyl` to `%mod`, `%phosyl` to `%pho`, `%phoaln` to both),
+//! which are not main-tier alignments and use their own index spaces.
 //!
 //! # Alignment Rules
 //!
@@ -17,28 +23,34 @@
 //! - Each alignable unit in main tier corresponds to exactly one token
 //! - Alignable content: words, tag markers, groups (recursively), replacements
 //! - Count mismatches reported as E714 (too few) / E715 (too many)
+//! - With equal counts, each main-tier pause must meet a pause token at the
+//!   same position, and a pause token a main-tier pause: E775 otherwise
+//!   (never added to a count mismatch)
 //!
 //! ## Main → %mod Alignment
 //! - Same structural rules as %pho, but %mod = target/model pronunciation
-//! - Uses the same `PhoAlignment` type but different error codes:
-//!   E733 (too few) / E734 (too many)
+//! - The result is [`ModAlignment`], whose targets are [`ModItemIndex`]:
+//!   a `%mod` position cannot be read against the `%pho` tier. The codes
+//!   and wording come from the tier's source tag ([`PhonSource`]):
+//!   E733 (too few) / E734 (too many), and E775 for a misplaced pause
 //!
 //! ## Main ↔ %wor (timing sidecar, not an alignment)
 //! - `%wor` is **not** a structural alignment tier. It is a timing sidecar:
 //!   bullets attached to the subset of main-tier words that passed the
 //!   Wor-domain filter at `align` time.
 //! - Expressed as [`WorTimingSidecar`] (see `wor.rs`), not a `TierAlignmentResult`.
-//! - [`WorTimingBinding`] proves only whether slot counts match under the named
-//!   membership policy. Count matching exposes no timing slots.
+//! - [`WorTimingBinding`] places required words and explicitly supplied
+//!   `xxx` under the named membership policy, withholding timing slots.
 //! - [`WorTimingCorrespondence`] then compares `%wor` display tokens with the
 //!   canonical tokens derived from the main tier. Only `Corroborated` exposes
 //!   timing. `%wor` text can refuse reuse but never becomes lexical authority.
 //! - No positional indexing is defined when filtered counts differ; this
 //!   is the normal state of any transcript edited without re-running `align`.
-//! - Count mismatches are reported as [`WorTimingSidecar::Drifted`], never as
-//!   `ParseError`s. `%wor` has no validation contract against the main tier.
-//! - See KIB-016 in the VS Code extension backlog for the history of this
-//!   reclassification.
+//! - Count drift and unplaced `xxx` are structural sidecar outcomes.
+//!   `%wor` placement is independent of CHAT validity.
+//! - `%wor` is a timing sidecar, not a positional alignment like `%pho`: a
+//!   drifted `%wor` tier is a data state of an edited transcript, not an
+//!   error in it.
 //!
 //! ## Main → %sin Alignment
 //! - Each alignable unit in main tier corresponds to exactly one gesture/sign token
@@ -61,7 +73,7 @@
 //! # fn inspect(main: &MainTier, mor: &MorTier) {
 //!
 //! let alignment = align_main_to_mor(main, mor);
-//! for error in &alignment.errors {
+//! for error in alignment.errors() {
 //!     eprintln!("{error:?}");
 //! }
 //! # }
@@ -70,8 +82,10 @@
 //! # Implementation Notes
 //!
 //! - Alignment counts alignable content recursively
-//! - %wor alignment mirrors %pho alignment rules
-//! - New tiers must update `AlignmentSet` units and tests
+//! - `%wor` slot membership is its own policy ([`WorSlotMembershipPolicy`]);
+//!   it is not the `%pho` rule
+//! - A new aligned tier needs its result in `AlignmentSet`, its unit
+//!   inventory in `AlignmentUnits` and tests of both
 //!
 //! # Parse-Health Gating Rules
 //!
@@ -82,50 +96,69 @@
 //! - Add targeted tests whenever alignment gating semantics change
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Word_Tier>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier>
 
 mod format;
-pub(crate) use format::{location_of, unknown_alignment_warning};
+pub(crate) use format::{Ordinal, join_with_and, location_of, unknown_alignment_warning};
 mod gra;
 pub mod helpers;
-/// Typed index-space newtypes for `%mor`/`%gra` alignment.
+/// Typed index-space newtypes, one per sequence an alignment or a Phon
+/// binding points into: main-tier words, `%mor` items and chunks, `%gra`
+/// relations, `%pho`, `%mod` and `%sin` items, and the words of the
+/// syllabification and `%phoaln` tiers.
 ///
-/// See the module-level docs: these types distinguish the four integer
-/// "positions" that used to share `usize` and caused silent chunk↔item
-/// confusion bugs (notably in the LSP `%gra` hover / highlight handlers
-/// before 2026-04-16).
+/// See the module-level docs: these types distinguish positions that all
+/// used to be `usize`, where a chunk index read as an item index compiled
+/// and answered wrong.
 pub mod indices;
 mod mor;
 mod mor_gra_construction;
 mod pho;
+mod positional;
+mod row_cursor;
+pub use positional::MainTierAlignment;
+mod phon;
 mod sin;
 pub mod traits;
 mod types;
 mod wor;
 
-#[cfg(test)]
-mod location_tests;
-
 // Re-export public API
-pub use gra::{GraAlignment, GraAlignmentPair, align_mor_to_gra};
-pub use helpers::{
-    PositionalDomain, TierDomain, count_tier_positions_until, counts_for_tier, walk_words,
-    walk_words_mut,
+pub use crate::model::dependent_tier::{
+    ModSource, PhoSource, PhonItemIndex, PhonSource, PhonologyTierRef,
 };
+pub(crate) use gra::MorChunkInventory;
+pub use gra::{
+    GraAlignment, GraAlignmentPair, GraCardinality, GraDependencies, GraDependency,
+    GraDependencyError, GraDependencyTarget, GraNodeId, GraPairing, GraPairingUnavailable,
+    GraTable, GraTableRow, align_mor_to_gra,
+};
+pub use helpers::{PositionalDomain, TierDomain, walk_words, walk_words_mut};
 pub use indices::{
-    GraHeadRef, GraIndex, MainWordIndex, MorChunkIndex, MorItemIndex, PhoItemIndex,
-    SemanticWordIndex1, SemanticWordIndexError, SinItemIndex,
+    GraDigitRejection, GraHeadRef, GraIndex, GraIndexRejection, MainWordIndex, ModItemIndex,
+    MorChunkIndex, MorItemIndex, PhoItemIndex, PhoalnWordIndex, SemanticWordIndex1,
+    SemanticWordIndexError, SinItemIndex, SylWordIndex,
 };
-pub use mor::{MorAlignment, align_main_to_mor};
+pub(crate) use mor::MainMorphologyPositions;
+pub use mor::{MorAlignment, MorCardinality, align_main_to_mor};
 pub use mor_gra_construction::{MorGraConstructionError, MorGraTerminatorSlot, try_align_mor_gra};
-pub use pho::{PhoAlignment, align_main_to_pho};
+pub(crate) use pho::MainPhonologyPositions;
+pub use pho::{ModAlignment, PhoAlignment, PhonologyAlignment, align_main_to_pho};
+pub(crate) use phon::PhoalnExcess;
+pub use phon::{
+    ModsylOutcome, PhoalnBindings, PhoalnOutcome, PhoalnRow, PhoalnSlot, PhonAlignmentOutcome,
+    PhonAlignmentOutcomes, PhonBinding, PhosylOutcome, SlotCountMismatch, SylBindings,
+    SylCountMismatch,
+};
+pub(crate) use sin::MainSignPositions;
 pub use sin::{SinAlignment, align_main_to_sin};
-pub use traits::{AlignableTier, IndexPair, TierAlignmentResult, TierCountable, positional_align};
+pub use traits::{AlignableTier, IndexPair, TierAlignmentResult};
 pub use types::AlignmentPair;
+pub(crate) use wor::ObservedWorCounts;
 pub use wor::{
     CompleteWorTimingSlot, CompleteWorTimingSlots, CompleteWorTimings, CorroboratedWorTimingSlot,
     CorroboratedWorTimings, CountMatchedWorTimings, EmptyWorTimingSequence, MainWorSlotCount,
@@ -134,6 +167,6 @@ pub use wor::{
     WorMediaOffsetMs, WorRecordedInterval, WorSlotIndex, WorSlotMembershipPolicy, WorSlotTiming,
     WorSourceContent, WorTierSlotCount, WorTimingBinding, WorTimingCorrespondence, WorTimingDrift,
     WorTimingHull, WorTimingSequence, WorTimingSequenceIssue, WorTimingSidecar,
-    assess_wor_timing_sequence, bind_wor_timing, corroborate_wor_timing,
-    resolve_wor_timing_sidecar,
+    WorUntranscribedPlacement, WorUntranscribedStretch, assess_wor_timing_sequence,
+    bind_wor_timing, corroborate_wor_timing, resolve_wor_timing_sidecar,
 };

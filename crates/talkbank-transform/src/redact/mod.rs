@@ -18,10 +18,11 @@
 //!
 //! ```no_run
 //! use talkbank_transform::redact::{sanitize, SanitizationPolicy};
-//! # fn parse_input() -> talkbank_model::ChatFile { unimplemented!() }
+//! # fn parse_input() -> talkbank_model::ErrorFreeChatFile<talkbank_model::validation::ValidChatFile> { unimplemented!() }
 //! let input = parse_input();
 //! let policy = SanitizationPolicy::strict();
-//! let sanitized = sanitize(input, &policy).expect("structurally sound");
+//! let sanitized = sanitize(input, &policy, &talkbank_model::NullErrorSink)
+//!     .expect("structurally sound");
 //! let chat_text = sanitized.to_chat_string();
 //! ```
 //!
@@ -41,9 +42,12 @@
 //!   `@Participants` names, `@ID` `custom_field`/`education`, free-text
 //!   annotations.
 //!
-//! Unattached annotations, rejected participant headers, MOR and GRA return [`RedactError`] rather
-//! than guessing lexical fields. Rejected WOR, text and phonological/sign tiers
-//! are dropped. Unknown headers remain raw and require manual privacy review.
+//! [`sanitize`] takes a valid transcript
+//! (`ErrorFreeChatFile<ValidChatFile>`), so a file with parse or validation
+//! errors never reaches it: fix the CHAT source first. The redacted result is
+//! validated again before it can be written. Content
+//! it still cannot classify returns a [`RedactError`] rather than a guessed
+//! lexical field. Unknown headers remain raw and require manual privacy review.
 //!
 //! # Determinism + Idempotence
 //!
@@ -67,6 +71,15 @@ mod word;
 
 /// Marker text emitted in place of redacted free-text content.
 pub(crate) const REDACTED_TEXT: &str = "[redacted]";
+
+/// The placeholder's plain-text proof is checked once at compile time.
+pub(crate) const REDACTED_BULLET_TEXT: talkbank_model::BulletContentText =
+    talkbank_model::BulletContentText::from_literal(
+        match talkbank_model::BulletTextLiteral::new(REDACTED_TEXT) {
+            Ok(text) => text,
+            Err(_) => panic!("the redaction placeholder has no structural CHAT bytes"),
+        },
+    );
 
 /// [`REDACTED_TEXT`] admitted as header content, at compile time, for the
 /// header payload types that cannot hold blank text.

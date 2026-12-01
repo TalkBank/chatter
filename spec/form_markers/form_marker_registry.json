@@ -47,7 +47,7 @@
       "marker": "fp",
       "variant": "FP",
       "gloss": "Filled pause",
-      "manual_anchor": "FilledPause_Marker",
+      "manual_anchor": null,
       "example_stem": "um",
       "example_note": null,
       "label": "forbidden",
@@ -176,9 +176,9 @@
     {
       "marker": "u",
       "variant": "U",
-      "gloss": "Unibet transcription",
-      "manual_anchor": "Unibet_Marker",
-      "example_stem": "binga",
+      "gloss": "Phonetic transcription",
+      "manual_anchor": null,
+      "example_stem": "ŋa",
       "example_note": null,
       "label": "forbidden"
     },

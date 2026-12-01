@@ -9,10 +9,11 @@
 //! apply here.
 
 use crate::ast::*;
+use crate::ast::{ShorteningBodyItem, ShorteningParsed};
+use talkbank_model::content::word::WrittenWordText;
 use talkbank_model::generated::symbol_sets::is_word_segment_rest_char;
-use talkbank_model::model::{
-    CADelimiterType, CAElementType, EmptyText, WordShortening, WordStressMarkerType, WordText,
-};
+use talkbank_model::model::NonEmptyVec;
+use talkbank_model::model::{CADelimiterType, CAElementType, EmptyText, WordStressMarkerType};
 
 /// A word body cannot supply the lexical structure required by the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -20,6 +21,11 @@ pub enum WordBodyError {
     /// A lexical segment has no content.
     #[error(transparent)]
     EmptySegment(#[from] EmptyText),
+    /// A text segment is not admissible word text. The scan stops a segment
+    /// at the registry class, which refuses every join, so this is the
+    /// scanner and the model disagreeing.
+    #[error("parser fault: a scanned word segment is not word text: {0}")]
+    SegmentText(#[from] talkbank_model::WordTextRefusal),
     /// An opening shortening delimiter has no observed closing delimiter.
     #[error("shortening has no closing parenthesis")]
     UnclosedShortening,
@@ -29,27 +35,56 @@ pub enum WordBodyError {
 }
 
 /// A shortening admitted only after consuming its closing delimiter.
-struct ClosedShortening(WordShortening);
+struct ClosedShortening<'a>(ShorteningParsed<'a>);
 
-impl ClosedShortening {
-    /// The scanner has consumed the opening delimiter; retain its continuation.
+impl<'a> ClosedShortening<'a> {
+    /// The scanner has consumed the opening delimiter at `open`; read the body
+    /// up to the closing one, splitting it at each `_` into text and linkage
+    /// items, as the body outside a shortening is split.
     fn consume(
-        body: &str,
-        chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>,
+        body: &'a str,
+        open: usize,
+        chars: &mut std::iter::Peekable<std::str::CharIndices<'a>>,
     ) -> Result<Self, WordBodyError> {
         let &(start, _) = chars.peek().ok_or(WordBodyError::UnclosedShortening)?;
         let (end, _) = chars
             .find(|&(_, ch)| ch == ')')
             .ok_or(WordBodyError::UnclosedShortening)?;
-        Ok(Self(WordShortening::new(&body[start..end])?))
+        let mut items = Vec::new();
+        let mut run = start;
+        for (offset, ch) in body[start..end].char_indices() {
+            if ch == '_' {
+                let at = start + offset;
+                if run < at {
+                    items.push(ShorteningBodyItem::Text(WrittenWordText::new(
+                        &body[run..at],
+                    )?));
+                }
+                items.push(ShorteningBodyItem::Linkage(&body[at..=at]));
+                run = at + 1;
+            }
+        }
+        if run < end {
+            items.push(ShorteningBodyItem::Text(WrittenWordText::new(
+                &body[run..end],
+            )?));
+        }
+        let body_items =
+            NonEmptyVec::try_from(items).map_err(|_| WordBodyError::EmptySegment(EmptyText))?;
+        Ok(Self(ShorteningParsed {
+            open: &body[open..start],
+            body: body_items,
+            close: &body[end..=end],
+        }))
     }
 
-    fn into_item<'a>(self) -> WordBodyItem<'a> {
+    fn into_item(self) -> WordBodyItem<'a> {
         WordBodyItem::Shortening(self.0)
     }
 }
 
 /// Parse a word body string into structured `WordBodyItem` list.
+///
 /// The body is the interior of a word (no prefix, no suffixes).
 /// Empty segments and unclosed shortenings reject instead of fabricating structure.
 ///
@@ -80,7 +115,7 @@ pub fn parse_word_body(body: &str) -> Result<Vec<WordBodyItem<'_>>, WordBodyErro
             // Shortening: (text)
             '(' => {
                 chars.next();
-                items.push(ClosedShortening::consume(body, &mut chars)?.into_item());
+                items.push(ClosedShortening::consume(body, i, &mut chars)?.into_item());
             }
             // Compound marker
             '+' => {
@@ -112,14 +147,19 @@ pub fn parse_word_body(body: &str) -> Result<Vec<WordBodyItem<'_>>, WordBodyErro
                 chars.next();
                 items.push(WordBodyItem::CliticBoundary(&body[i..i + ch.len_utf8()]));
             }
+            // Linkage marker: `_` joins the parts of one word
+            '_' => {
+                chars.next();
+                items.push(WordBodyItem::LinkageMarker(&body[i..i + ch.len_utf8()]));
+            }
             // Underline markers
             '\u{0002}' => {
                 chars.next();
                 // Admit a complete structural marker. A failed marker is not
                 // lexical text, even when this scanner is called directly.
                 let item = match chars.next() {
-                    Some((end, '\u{0001}')) => WordBodyItem::UnderlineBegin(&body[i..end + 1]),
-                    Some((end, '\u{0002}')) => WordBodyItem::UnderlineEnd(&body[i..end + 1]),
+                    Some((end, '\u{0001}')) => WordBodyItem::UnderlineBegin(&body[i..=end]),
+                    Some((end, '\u{0002}')) => WordBodyItem::UnderlineEnd(&body[i..=end]),
                     Some(_) | None => return Err(WordBodyError::MalformedUnderline),
                 };
                 items.push(item);
@@ -146,7 +186,7 @@ pub fn parse_word_body(body: &str) -> Result<Vec<WordBodyItem<'_>>, WordBodyErro
                     chars.next();
                 }
                 let end = chars.peek().map_or(body.len(), |&(j, _)| j);
-                items.push(WordBodyItem::Text(WordText::new(&body[i..end])?));
+                items.push(WordBodyItem::Text(WrittenWordText::new(&body[i..end])?));
             }
         }
     }
@@ -157,8 +197,16 @@ pub fn parse_word_body(body: &str) -> Result<Vec<WordBodyItem<'_>>, WordBodyErro
 mod tests {
     use super::*;
 
+    /// Guards: Shortenings require observed closing parentheses and a nonempty segment.
+    /// Kind: boundary
+    /// Not a type: Word-body admission returns complete lexical components and explicit refusal
+    ///   before incomplete shortening or underline markers can enter the parsed AST. Three compiled
+    ///   reference words mutated to missing closing trailing open and empty segments exercise
+    ///   native text admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn shortening_requires_observed_closing_delimiter() {
+    fn shortening_requires_observed_closing_delimiter() -> Result<(), Box<dyn std::error::Error>> {
         let reference =
             include_str!("../../../../corpus/reference/content/shortenings-in-words.cha");
         let mut checked = 0;
@@ -179,8 +227,12 @@ mod tests {
                 parse_word_body(&trailing_open),
                 Err(WordBodyError::UnclosedShortening)
             ));
-            let (prefix, shortening) = word.split_once('(').unwrap();
-            let (_, suffix) = shortening.split_once(')').unwrap();
+            let (prefix, shortening) = word
+                .split_once('(')
+                .ok_or("expected an opening parenthesis in the word")?;
+            let (_, suffix) = shortening
+                .split_once(')')
+                .ok_or("expected a closing parenthesis in the shortening")?;
             let empty = format!("{prefix}(){suffix}");
             assert!(matches!(
                 parse_word_body(&empty),
@@ -189,13 +241,23 @@ mod tests {
             checked += 1;
         }
         assert_eq!(checked, 3);
+        Ok(())
     }
 
     /// The public scanner refuses malformed structural controls rather than
     /// manufacturing lexical text. This is a scanner-boundary test, not a
     /// claim that the lexer emits malformed rich word tokens.
+    /// Guards: Underline controls require a complete supported two-byte discriminator.
+    /// Kind: boundary
+    /// Not a type: Word-body admission returns complete lexical components and explicit refusal
+    ///   before incomplete shortening or underline markers can enter the parsed AST. Both compiled
+    ///   begin and end markers mutated to wrong or truncated discriminators exercise raw control
+    ///   interpretation.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn underline_prefix_requires_its_structural_discriminator() {
+    fn underline_prefix_requires_its_structural_discriminator()
+    -> Result<(), Box<dyn std::error::Error>> {
         use crate::{lexer::Lexer, token::Token};
 
         let reference = include_str!("../../../../corpus/reference/content/words-prosody.cha");
@@ -207,7 +269,8 @@ mod tests {
             if !body.contains('\u{0002}') {
                 continue;
             }
-            let admitted = parse_word_body(body).expect("reference word body");
+            let admitted = parse_word_body(body)
+                .map_err(|error| format!("expected the reference word body to parse: {error:?}"))?;
             assert!(admitted.iter().any(|item| matches!(
                 item,
                 WordBodyItem::UnderlineBegin(_) | WordBodyItem::UnderlineEnd(_)
@@ -237,5 +300,6 @@ mod tests {
             std::collections::BTreeSet::from(["\u{0002}\u{0001}", "\u{0002}\u{0002}"]),
             "both marker kinds must come from the reference fixture"
         );
+        Ok(())
     }
 }

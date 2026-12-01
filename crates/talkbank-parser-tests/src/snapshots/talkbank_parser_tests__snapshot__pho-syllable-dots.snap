@@ -150,8 +150,7 @@ expression: snapshot
           "data": {
             "items": [
               "bu.nɛ.kɐ"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         }
@@ -185,8 +184,7 @@ expression: snapshot
           "data": {
             "items": [
               "a.ɡwɐ"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         }
@@ -220,8 +218,7 @@ expression: snapshot
           "data": {
             "items": [
               "mɐ.nɛ"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         }

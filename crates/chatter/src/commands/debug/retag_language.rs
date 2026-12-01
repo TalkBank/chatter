@@ -71,7 +71,11 @@ pub fn run_retag_language(
                 markers += stats.word_markers;
             }
             Ok(Committed::Unchanged) => {}
-            Err(error) => {
+            Err(TransformCommitError::Admission(error)) => {
+                eprintln!("ERROR: internal transform admission failed: {error}");
+                return Err(crate::exit_codes::ReportedFailure::Internal.into());
+            }
+            Err(TransformCommitError::Publication(error)) => {
                 eprintln!("ERROR: cannot publish {}: {error}", path.display());
                 refused.push(path);
             }

@@ -115,8 +115,7 @@ expression: snapshot
           "data": {
             "items": [
               "ˈmɑmiː"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         },
@@ -186,8 +185,7 @@ expression: snapshot
             "items": [
               "ˈbeɪbi",
               "ˈsliːpɪŋ"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         },
@@ -282,8 +280,7 @@ expression: snapshot
             "items": [
               "ˈbjuːtɪfəl",
               "ˈbʌtɚflaɪ"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         },

@@ -5,7 +5,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Media_Linking>
 
 use crate::model::Bullet;
-use crate::{ErrorCode, ErrorSink, ParseError, Severity};
+use crate::{ErrorCode, ErrorSink, ParseError};
 
 /// Validate one media bullet's internal timing invariants.
 ///
@@ -17,7 +17,6 @@ pub(crate) fn check_bullet(bullet: &Bullet, errors: &impl ErrorSink) {
         errors.report(
             ParseError::at_location(
                 ErrorCode::TimestampBackwards,
-                Severity::Error,
                 bullet.location,
                 format!(
                     "Media bullet start time ({}ms) must be less than end time ({}ms)",
@@ -38,7 +37,6 @@ pub(crate) fn check_word_interval(bullet: &Bullet, errors: &impl ErrorSink) {
         errors.report(
             ParseError::at_location(
                 ErrorCode::TimestampBackwards,
-                Severity::Error,
                 bullet.location,
                 format!(
                     "Word timing start ({}ms) must be less than end ({}ms)",
@@ -52,27 +50,20 @@ pub(crate) fn check_word_interval(bullet: &Bullet, errors: &impl ErrorSink) {
     }
 }
 
-/// Validate chronological ordering across a sequence of bullets.
-///
-/// Emits `E362` when a bullet starts before the previous bullet's start time
-/// (the tier-level ordering rule, E701, is a separate check).
-pub fn check_bullet_monotonicity(bullets: &[&Bullet], errors: &impl ErrorSink) {
-    for i in 1..bullets.len() {
-        // E362: Check monotonicity - each start time must be >= previous start time
-        if bullets[i].timing.start_ms < bullets[i - 1].timing.start_ms {
-            errors.report(
-                ParseError::at_location(
-                    ErrorCode::TimestampBackwards,
-                    Severity::Error,
-                    bullets[i].location,
-                    format!(
-                        "Media bullet timestamp {}ms comes before previous timestamp {}ms (timestamps must increase monotonically)",
-                        bullets[i].timing.start_ms, bullets[i-1].timing.start_ms
-                    ),
-                )
-                .with_suggestion("Ensure media bullets are in chronological order within the same media file"),
-            );
-        }
+/// Report a terminal start that precedes the preceding terminal start.
+pub(super) fn check_document_order(previous: &Bullet, current: &Bullet, errors: &impl ErrorSink) {
+    if current.timing.start_ms < previous.timing.start_ms {
+        errors.report(
+            ParseError::at_location(
+                ErrorCode::TimestampBackwards,
+                current.location,
+                format!(
+                    "Media bullet timestamp {}ms comes before previous timestamp {}ms (timestamps must increase monotonically)",
+                    current.timing.start_ms, previous.timing.start_ms
+                ),
+            )
+            .with_suggestion("Ensure media bullets are in chronological order within the same media file"),
+        );
     }
 }
 

@@ -9,24 +9,27 @@
 
 use talkbank_transform::speaker_id::{SpeakerRename, SpeakerRenameDecision, SpeakerRenameError};
 use tower_lsp::lsp_types::*;
-use tree_sitter::{Node, Tree};
+use tree_sitter::Node;
 
 use super::super::utils;
 use crate::backend::capabilities::VersionedEdits;
-use crate::backend::diagnostics::{CurrentRevisionDiagnostics, RevisionDiagnostics};
+use crate::backend::diagnostics::{RevisionDiagnostics, SyntaxAnalysis, SyntaxRevisionDiagnostics};
+use crate::backend::documents::content_modified;
 use crate::backend::requests::{find_ancestor_kind, walk_nodes};
+use crate::backend::state::Backend;
 
-use talkbank_parser::node_types::{
-    BIRTH_OF_HEADER, BIRTHPLACE_OF_HEADER, ID_SPEAKER, L1_OF_HEADER, SPEAKER,
-};
+use talkbank_parser::node_types::{ID_SPEAKER, SPEAKER};
 
 /// Validates that the cursor is on a renameable speaker code and returns
 /// its range and current text. Used for `textDocument/prepareRename`.
-pub fn prepare_rename(tree: &Tree, doc: &str, position: Position) -> Option<PrepareRenameResponse> {
-    if tree.root_node().has_error() {
+pub(crate) fn prepare_rename(
+    syntax: &SyntaxAnalysis<'_>,
+    position: Position,
+) -> Option<PrepareRenameResponse> {
+    if syntax.root_node().has_error() {
         return None;
     }
-    let (range, text) = find_speaker_at_position(tree, doc, position)?;
+    let (range, text) = find_speaker_at_position(syntax, position)?;
     Some(PrepareRenameResponse::RangeWithPlaceholder {
         range,
         placeholder: text,
@@ -38,28 +41,34 @@ pub fn prepare_rename(tree: &Tree, doc: &str, position: Position) -> Option<Prep
 /// these proposals into edits an editor may apply.
 pub(crate) struct PreparedRename<'a> {
     revision: &'a RevisionDiagnostics,
-    edits: Vec<TextEdit>,
+    outcome: Result<Option<Vec<TextEdit>>, RenameRefusal>,
 }
 
 impl PreparedRename<'_> {
+    /// Admit this owner's completed edit, no-op or refusal against its actual session.
     pub(crate) fn finish(
         self,
-        current: CurrentRevisionDiagnostics<'_>,
+        backend: &Backend,
         _support: &VersionedEdits,
-    ) -> Option<WorkspaceEdit> {
-        if !std::ptr::eq(self.revision, current.snapshot()) {
-            return None;
-        }
-        Some(WorkspaceEdit {
-            document_changes: Some(DocumentChanges::Edits(vec![TextDocumentEdit {
-                text_document: OptionalVersionedTextDocumentIdentifier {
-                    uri: self.revision.uri().clone(),
-                    version: Some(self.revision.version()),
-                },
-                edits: self.edits.into_iter().map(OneOf::Left).collect(),
-            }])),
-            ..Default::default()
-        })
+    ) -> tower_lsp::jsonrpc::Result<Option<WorkspaceEdit>> {
+        let revision = self.revision;
+        revision
+            .with_current(backend, |_| {
+                let edits = self.outcome.map_err(|error| {
+                    tower_lsp::jsonrpc::Error::invalid_params(error.to_string())
+                })?;
+                Ok(edits.map(|edits| WorkspaceEdit {
+                    document_changes: Some(DocumentChanges::Edits(vec![TextDocumentEdit {
+                        text_document: OptionalVersionedTextDocumentIdentifier {
+                            uri: revision.uri().clone(),
+                            version: Some(revision.version()),
+                        },
+                        edits: edits.into_iter().map(OneOf::Left).collect(),
+                    }])),
+                    ..Default::default()
+                }))
+            })
+            .ok_or_else(content_modified)?
     }
 }
 
@@ -76,32 +85,33 @@ pub(crate) enum RenameRefusal {
 
 /// Prepare edits from one revision; this does not authorize publication.
 pub(crate) fn prepare_rename_edit<'a>(
-    tree: &Tree,
-    revision: &'a RevisionDiagnostics,
+    syntax: SyntaxRevisionDiagnostics<'a>,
     position: Position,
     new_name: &str,
-) -> Result<Option<PreparedRename<'a>>, RenameRefusal> {
-    Ok(rename_edits(tree, revision.source(), position, new_name)?
-        .map(|edits| PreparedRename { revision, edits }))
+) -> PreparedRename<'a> {
+    let revision = syntax.snapshot();
+    let outcome = rename_edits(syntax.view(), position, new_name);
+    PreparedRename { revision, outcome }
 }
 
 fn rename_edits(
-    tree: &Tree,
-    doc: &str,
+    syntax: &SyntaxAnalysis<'_>,
     position: Position,
     new_name: &str,
 ) -> Result<Option<Vec<TextEdit>>, RenameRefusal> {
-    if tree.root_node().has_error() {
+    let index = syntax.line_index();
+    let doc = index.source();
+    if syntax.root_node().has_error() {
         return Err(RenameRefusal::IncompleteSyntax);
     }
-    let Some((_range, old_name)) = find_speaker_at_position(tree, doc, position) else {
+    let Some((_range, old_name)) = find_speaker_at_position(syntax, position) else {
         return Ok(None);
     };
     let mut occurrences = Vec::new();
-    if let Some(error) = walk_nodes(tree.root_node(), |node| {
+    if let Some(error) = walk_nodes(syntax.root_node(), |node| {
         if matches!(node.kind(), SPEAKER | ID_SPEAKER) {
             match node.utf8_text(doc.as_bytes()) {
-                Ok(text) => occurrences.push((text, node_to_range(node, doc))),
+                Ok(text) => occurrences.push((text, node_to_range(node, &index))),
                 Err(_) => return Some(RenameRefusal::UnreadableSource),
             }
         }
@@ -131,149 +141,54 @@ fn rename_edits(
 /// Finds the speaker code node at the given cursor position and returns its
 /// LSP range and text content. Returns `None` if the cursor is not on a
 /// speaker code.
-fn find_speaker_at_position(tree: &Tree, doc: &str, position: Position) -> Option<(Range, String)> {
-    let offset = utils::position_to_offset(doc, position);
-    if utils::offset_to_position(doc, offset) != position {
+fn find_speaker_at_position(
+    syntax: &SyntaxAnalysis<'_>,
+    position: Position,
+) -> Option<(Range, String)> {
+    let tree = syntax.root_node();
+    let index = syntax.line_index();
+    let offset = index.position_to_offset(position);
+    if index.offset_to_position(offset) != position {
         return None;
     }
-    let node = tree.root_node().descendant_for_byte_range(offset, offset)?;
-
-    // Check if we're on a SPEAKER node (main tier or @Participants)
-    if let Some(speaker_node) = find_ancestor_kind(node, SPEAKER) {
-        let text = speaker_node.utf8_text(doc.as_bytes()).ok()?;
-        let range = node_to_range(speaker_node, doc);
-        return Some((range, text.to_string()));
-    }
-
-    // Check if we're on an ID_SPEAKER node (@ID header)
-    if let Some(id_speaker_node) = find_ancestor_kind(node, ID_SPEAKER) {
-        let text = id_speaker_node.utf8_text(doc.as_bytes()).ok()?;
-        let range = node_to_range(id_speaker_node, doc);
-        return Some((range, text.to_string()));
-    }
-
-    // Check if we're on a speaker code in @Birth of / @L1 of headers
-    if let Some(speaker_text) = find_of_header_speaker(node, doc) {
-        let range = node_to_range(node, doc);
-        return Some((range, speaker_text));
-    }
-
-    None
-}
-
-/// Checks if a node is the speaker code portion of a `@Birth of SPEAKER` or
-/// `@L1 of SPEAKER` header. These headers have a prefix node followed by a
-/// speaker node.
-fn find_of_header_speaker(node: Node, doc: &str) -> Option<String> {
-    // The speaker code in "@Birth of CHI" is a SPEAKER child of the header node
-    if node.kind() == SPEAKER
-        && let Some(parent) = node.parent()
-        && (parent.kind() == BIRTH_OF_HEADER
-            || parent.kind() == L1_OF_HEADER
-            || parent.kind() == BIRTHPLACE_OF_HEADER)
-    {
-        return node.utf8_text(doc.as_bytes()).ok().map(String::from);
-    }
-    None
+    let node = tree.descendant_for_byte_range(offset, offset)?;
+    let speaker =
+        find_ancestor_kind(node, SPEAKER).or_else(|| find_ancestor_kind(node, ID_SPEAKER))?;
+    let text = speaker.utf8_text(index.source().as_bytes()).ok()?;
+    Some((node_to_range(speaker, &index), text.to_owned()))
 }
 
 /// Converts a tree-sitter node to an LSP `Range`.
-fn node_to_range(node: Node, doc: &str) -> Range {
+fn node_to_range(node: Node, index: &utils::LineIndex<'_>) -> Range {
     Range {
-        start: utils::offset_to_position(doc, node.start_byte()),
-        end: utils::offset_to_position(doc, node.end_byte()),
+        start: index.offset_to_position(node.start_byte()),
+        end: index.offset_to_position(node.end_byte()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_fixtures::parse_tree_incremental as parse_tree;
+    use crate::test_fixtures::has_syntax_error;
 
-    /// Valid CHAT header preamble for tests.
-    const PREAMBLE: &str =
-        "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child, MOT Mother\n";
-
+    /// Guards: Rename, linked editing and references cover source-owned speaker headers and
+    ///   interposed spoken-event identities.
+    /// Kind: boundary
+    /// Not a type: SpeakerRename admission checks actual observed identities and a valid target
+    ///   token before issuing edits. The CST supplies only speaker occurrences while protocol
+    ///   ranges bind each proposed replacement to source. The three reference populations must
+    ///   issue exact edit counts for six legal target spellings and remain native-syntax clean after
+    ///   application. The same source-owned view must prepare only actual speaker tokens, refuse
+    ///   header and ordinary-word cursors, and replace only the observed original identity.
+    ///   Linked editing and references share those exact populations and source slices. Excluding
+    ///   declarations removes exactly the Participants occurrence, while ID-header selection
+    ///   retains the complete linked population.
+    /// State: Each case owns a real native syntax tree and source; the edit-application matrix
+    ///   reparses each changed source to observe actual grammar acceptance.
+    /// Concurrency: All edits apply to owned strings in descending offset order. Parser and tree
+    ///   owners are isolated without filesystem or editor state.
     #[test]
-    fn test_prepare_rename_on_main_tier_speaker() {
-        let input = format!("{PREAMBLE}@ID:\teng|corpus|CHI|||||Child|||\n*CHI:\thello .\n@End\n");
-        let tree = parse_tree(&input);
-
-        // Position on CHI in *CHI:
-        let line = input.lines().position(|l| l.starts_with("*CHI:")).unwrap() as u32;
-        let result = prepare_rename(&tree, &input, Position { line, character: 1 });
-        assert!(result.is_some());
-
-        if let Some(PrepareRenameResponse::RangeWithPlaceholder { placeholder, .. }) = result {
-            assert_eq!(placeholder, "CHI");
-        }
-    }
-
-    #[test]
-    fn test_prepare_rename_not_on_speaker() {
-        let input = format!("{PREAMBLE}*CHI:\thello .\n@End\n");
-        let tree = parse_tree(&input);
-
-        // Position on "hello", not a speaker code
-        let line = input.lines().position(|l| l.starts_with("*CHI:")).unwrap() as u32;
-        let result = prepare_rename(&tree, &input, Position { line, character: 6 });
-        assert!(result.is_none());
-    }
-
-    #[test]
-    fn test_rename_speaker_all_locations() {
-        let input = format!(
-            "{PREAMBLE}@ID:\teng|corpus|CHI|||||Child|||\n*CHI:\thello .\n*MOT:\thi .\n*CHI:\tmore .\n@End\n"
-        );
-        let tree = parse_tree(&input);
-
-        // Rename CHI → KID from the main tier
-        let line = input.lines().position(|l| l.starts_with("*CHI:")).unwrap() as u32;
-        let result = rename_edits(&tree, &input, Position { line, character: 1 }, "KID").unwrap();
-        assert!(result.is_some());
-
-        let edits = result.unwrap();
-
-        // Should find: @Participants CHI, @ID CHI, *CHI: (twice) = 4 edits
-        assert_eq!(
-            edits.len(),
-            4,
-            "Expected 4 edits (participants + ID + 2 main tiers), got {}",
-            edits.len()
-        );
-
-        // All edits should replace with "KID"
-        for e in edits {
-            assert_eq!(e.new_text, "KID");
-        }
-    }
-
-    #[test]
-    fn test_rename_does_not_touch_other_speakers() {
-        let input = format!("{PREAMBLE}*CHI:\thello .\n*MOT:\thi .\n@End\n");
-        let tree = parse_tree(&input);
-
-        // Rename CHI → KID
-        let line = input.lines().position(|l| l.starts_with("*CHI:")).unwrap() as u32;
-        let result = rename_edits(&tree, &input, Position { line, character: 1 }, "KID").unwrap();
-
-        let edits = result.unwrap();
-
-        // Verify MOT is not in any edit range
-        for e in edits {
-            let start_offset = utils::position_to_offset(&input, e.range.start);
-            let end_offset = utils::position_to_offset(&input, e.range.end);
-            let replaced = &input[start_offset..end_offset];
-            assert_eq!(
-                replaced, "CHI",
-                "Edit should only replace CHI, not '{}'",
-                replaced
-            );
-        }
-    }
-
-    #[test]
-    fn rename_covers_speaker_headers_and_other_spoken_events() {
+    fn speaker_features_share_source_owned_header_and_event_contracts() {
         for (source, original, expected) in [
             (
                 include_str!("../../../../../corpus/reference/core/headers-speaker-info.cha"),
@@ -293,12 +208,95 @@ mod tests {
                 12,
             ),
         ] {
-            let tree = parse_tree(source);
-            let position = utils::offset_to_position(source, source.find(original).unwrap());
+            let analysis = crate::test_fixtures::document_analysis(
+                &Url::parse("file:///rename-source.cha").unwrap(),
+                source,
+            );
+            let syntax = analysis.syntax().expect("native syntax");
+            let index = syntax.line_index();
+            let position = index.offset_to_position(source.find(original).unwrap());
+            let selected = prepare_rename(&syntax, position).expect("selected native speaker");
+            assert!(
+                matches!(selected, PrepareRenameResponse::RangeWithPlaceholder { ref placeholder, .. } if placeholder == original)
+            );
+            let linked = super::super::linked_editing::linked_editing_ranges(&syntax, position)
+                .expect("selected speaker has linked ranges");
+            assert_eq!(linked.ranges.len(), expected);
+            let uri = Url::parse("file:///speaker-features.cha").unwrap();
+            let references = super::super::references::references(&syntax, &uri, position, true)
+                .expect("selected speaker has references");
+            assert_eq!(references.len(), expected);
+            let references_only =
+                super::super::references::references(&syntax, &uri, position, false)
+                    .expect("source has non-declaration references");
+            assert_eq!(references_only.len(), expected - 1);
+            for range in linked
+                .ranges
+                .iter()
+                .chain(references.iter().map(|location| &location.range))
+            {
+                assert_eq!(
+                    &source[index.position_to_offset(range.start)
+                        ..index.position_to_offset(range.end)],
+                    original
+                );
+            }
+            for negative in [Position::new(0, 0), Position::new(2, 1)] {
+                assert!(prepare_rename(&syntax, negative).is_none());
+                assert!(
+                    super::super::linked_editing::linked_editing_ranges(&syntax, negative)
+                        .is_none()
+                );
+                assert!(
+                    super::super::references::references(&syntax, &uri, negative, true).is_none()
+                );
+            }
+            // Every ID-header speaker also selects the same linked population.
+            for location in &references {
+                let offset = index.position_to_offset(location.range.start);
+                let line = source[..offset].rsplit(['\n', '\r']).next().unwrap();
+                if line.starts_with("@ID:") {
+                    assert_eq!(
+                        super::super::linked_editing::linked_editing_ranges(
+                            &syntax,
+                            location.range.start
+                        )
+                        .expect("ID speaker selects linked ranges")
+                        .ranges
+                        .len(),
+                        expected
+                    );
+                }
+            }
+            // Ordinary main-tier words remain outside the speaker-selection edge.
+            for utterance in analysis.document().utterances() {
+                talkbank_model::alignment::helpers::walk_words(
+                    &utterance.main.content.content,
+                    None,
+                    &mut |item| {
+                        use talkbank_model::alignment::helpers::WordItem;
+                        let word = match item {
+                            WordItem::Word(word) => word,
+                            WordItem::ReplacedWord(replaced) => &replaced.word,
+                            WordItem::Separator(_) => return,
+                        };
+                        let span = word.location.span().expect("native source word");
+                        let position = index.offset_to_position(span.start());
+                        assert!(prepare_rename(&syntax, position).is_none());
+                        assert!(
+                            super::super::linked_editing::linked_editing_ranges(&syntax, position)
+                                .is_none()
+                        );
+                        assert!(
+                            super::super::references::references(&syntax, &uri, position, true)
+                                .is_none()
+                        );
+                    },
+                );
+            }
+
             for target in ["A_B", "A+B", "A-B", "A'B", "kid", "123"] {
-                let mut edits = rename_edits(&tree, source, position, target)
-                    .unwrap()
-                    .unwrap();
+                let mut edits = rename_edits(&syntax, position, target).unwrap().unwrap();
                 assert_eq!(edits.len(), expected);
                 edits.sort_by_key(|edit| {
                     std::cmp::Reverse(utils::position_to_offset(source, edit.range.start))
@@ -310,11 +308,16 @@ mod tests {
                     assert_eq!(&source[range.clone()], original);
                     applied.replace_range(range, &edit.new_text);
                 }
-                assert!(!parse_tree(&applied).root_node().has_error(), "{target}");
+                assert!(!has_syntax_error(&applied), "{target}");
             }
         }
     }
 
+    /// Guards: a prepared rename cannot be applied after an equal-text close/reopen.
+    /// Kind: boundary
+    /// Not a type: immutable revisions retain valid source facts, but later editor notifications can select a different session before edit admission.
+    /// State: one local backend, embedded CHAT reference, negotiated edit capability and the real rename projector exercise its revision-bound output.
+    /// Concurrency: session replacement is synchronous and local, with no files or child processes.
     #[test]
     fn prepared_rename_cannot_cross_open_document_instances() {
         use crate::backend::diagnostics::document_diagnostics;
@@ -326,7 +329,6 @@ mod tests {
         let uri = Url::parse("file:///rename-revision.cha").unwrap();
         let source: Arc<str> =
             include_str!("../../../../../corpus/reference/core/basic-conversation.cha").into();
-        let tree = parse_tree(&source);
         let position = utils::offset_to_position(&source, source.find("*CHI:").unwrap() + 1);
         let capabilities = serde_json::from_value(serde_json::json!({
             "workspace":{"workspaceEdit":{"documentChanges":true}}
@@ -335,39 +337,30 @@ mod tests {
         let support = VersionedEdits::negotiate(&capabilities).unwrap();
         backend.documents.insert(
             uri.clone(),
-            crate::backend::documents::DocumentSession::Synchronized(Arc::new(OpenDocument {
-                source: Arc::clone(&source),
-                version: 1,
-            })),
+            crate::backend::documents::DocumentSession::Synchronized(Arc::new(OpenDocument::new(
+                uri.clone(),
+                Arc::clone(&source),
+                1,
+            ))),
         );
         let original = document_diagnostics(backend, &uri).unwrap().unwrap();
-        let prepared = prepare_rename_edit(&tree, &original, position, "KID")
-            .unwrap()
-            .unwrap();
-        assert!(
-            original
-                .with_current(backend, |current| prepared.finish(current, &support))
-                .unwrap()
-                .is_some()
-        );
-        let stale = prepare_rename_edit(&tree, &original, position, "KID")
-            .unwrap()
-            .unwrap();
+        let prepared = prepare_rename_edit(original.syntax().unwrap(), position, "KID");
+        assert!(prepared.finish(backend, &support).unwrap().is_some());
+        let stale = prepare_rename_edit(original.syntax().unwrap(), position, "KID");
         backend.documents.remove(&uri);
         backend.documents.insert(
             uri.clone(),
-            crate::backend::documents::DocumentSession::Synchronized(Arc::new(OpenDocument {
+            crate::backend::documents::DocumentSession::Synchronized(Arc::new(OpenDocument::new(
+                uri.clone(),
                 source,
-                version: 1,
-            })),
+                1,
+            ))),
         );
         assert!(original.with_current(backend, |_| ()).is_none());
-        let reopened = document_diagnostics(backend, &uri).unwrap().unwrap();
-        assert!(
-            reopened
-                .with_current(backend, |current| stale.finish(current, &support))
-                .unwrap()
-                .is_none()
+        let _reopened = document_diagnostics(backend, &uri).unwrap().unwrap();
+        assert_eq!(
+            stale.finish(backend, &support).unwrap_err().code,
+            tower_lsp::jsonrpc::ErrorCode::ContentModified
         );
     }
 }

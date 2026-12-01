@@ -3,27 +3,101 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use talkbank_model::SourceDiagnostic;
 
 /// A file the TUI lists: one with diagnostics, one that failed without
 /// any (it could not be read, its roundtrip failed), or both (a tool
 /// failure keeps the diagnostics of its attempt).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct FileErrors {
     /// Path to the validated CHAT file.
     pub path: PathBuf,
-    /// Validation and parse errors associated with this file.
-    pub errors: Vec<SourceDiagnostic>,
-    /// Producing source snapshot, also used for CLAN line adjustment.
-    pub source: Arc<str>,
-    /// How the file failed beyond its diagnostics, if it did.
-    pub failure: Option<FileFailure>,
+    evidence: ListedEvidence,
+}
+
+/// An entry has a displayed report, a failure without a report, or both.
+#[derive(Debug)]
+enum ListedEvidence {
+    Report {
+        transcript: RenderedTranscript,
+        failure: Option<FileFailure>,
+    },
+    Failure(FileFailure),
+}
+
+#[derive(Debug)]
+struct RenderedTranscript {
+    errors: Vec<SourceDiagnostic>,
+    source: String,
+}
+
+/// One selected diagnostic and the input that supplied its viewer context.
+pub(super) struct SelectedDiagnostic<'a> {
+    finding: &'a SourceDiagnostic,
+    source: &'a str,
+}
+
+impl<'a> SelectedDiagnostic<'a> {
+    pub(super) const fn finding(&self) -> &'a SourceDiagnostic {
+        self.finding
+    }
+
+    pub(super) const fn source(&self) -> &'a str {
+        self.source
+    }
+}
+
+impl FileErrors {
+    pub(super) fn admit(
+        path: PathBuf,
+        shown: Option<talkbank_transform::validation_runner::OwnedShownDiagnostics>,
+        failure: Option<FileFailure>,
+    ) -> Option<Self> {
+        let evidence = match shown {
+            Some(shown) => {
+                let mut display = shown.into_display();
+                let transcript = RenderedTranscript {
+                    errors: display.by_ref().collect(),
+                    source: display.into_source(),
+                };
+                ListedEvidence::Report {
+                    transcript,
+                    failure,
+                }
+            }
+            None => ListedEvidence::Failure(failure?),
+        };
+        Some(Self { path, evidence })
+    }
+
+    pub(super) fn failure(&self) -> Option<&FileFailure> {
+        match &self.evidence {
+            ListedEvidence::Report { failure, .. } => failure.as_ref(),
+            ListedEvidence::Failure(failure) => Some(failure),
+        }
+    }
+
+    pub(super) fn errors(&self) -> &[SourceDiagnostic] {
+        match &self.evidence {
+            ListedEvidence::Report { transcript, .. } => &transcript.errors,
+            ListedEvidence::Failure(_) => &[],
+        }
+    }
+
+    pub(super) fn finding_at(&self, index: usize) -> Option<SelectedDiagnostic<'_>> {
+        let ListedEvidence::Report { transcript, .. } = &self.evidence else {
+            return None;
+        };
+        Some(SelectedDiagnostic {
+            finding: transcript.errors.get(index)?,
+            source: &transcript.source,
+        })
+    }
 }
 
 /// How a file failed beyond its diagnostics: the statuses that fail a run

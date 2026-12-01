@@ -46,6 +46,15 @@ pub(super) fn parse_inserted_role(spec: &str) -> Result<(SpeakerCode, Participan
 pub(super) fn report_speaker_id_error(e: SpeakerIdError) -> crate::exit_codes::CommandStop {
     warn!("speaker-id failed: {}", e);
     eprintln!("Error: {}", e);
+    // A refused input or result says which rules it broke, not just how many.
+    if let SpeakerIdError::Parse(error) = &e
+        && let Some(diagnostics) = error.diagnostics()
+    {
+        eprintln!(
+            "{}",
+            talkbank_model::ParseErrors::from(diagnostics.to_vec())
+        );
+    }
     let code = match e {
         SpeakerIdError::SpeakerRewrite(_)
         | SpeakerIdError::InvalidAssignment(_)
@@ -54,7 +63,7 @@ pub(super) fn report_speaker_id_error(e: SpeakerIdError) -> crate::exit_codes::C
         | SpeakerIdError::DonorTooFewSpeakers { .. }
         | SpeakerIdError::SessionIdNotFound { .. }
         | SpeakerIdError::OverrideRenameMissingRole { .. } => ReportedFailure::Precondition,
-        SpeakerIdError::LowConfidence { .. } => ReportedFailure::NeedsReview,
+        SpeakerIdError::LowConfidence(_) => ReportedFailure::NeedsReview,
         SpeakerIdError::Parse(_) => ReportedFailure::Input,
     };
     crate::exit_codes::CommandStop::Reported(code)

@@ -7,38 +7,20 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use crate::api::fragment::{Synthetic, WrappedFragment};
+use super::tier_fragment::{TierFragment, TierProjectionError, TierSuffix};
+use crate::api::fragment::{Synthetic, WrappedFragment, reported};
+use crate::api::single_item::SingleItem;
 use talkbank_model::ParseOutcome;
 use talkbank_model::dependent_tier::DependentTier;
 use talkbank_model::model::Line;
 use talkbank_model::{
-    ErrorCode, ErrorCollector, ErrorSink, FragmentSource, ParseError, Severity, SpanShift,
-    TeeErrorSink,
+    ErrorCode, ErrorSink, FragmentSource, ParseError, SpanShift, TierFindings, TierParse,
 };
 
 use crate::parser::TreeSitterParser;
 use crate::parser::chat_file_parser::{MINIMAL_CHAT_PREFIX, MINIMAL_CHAT_SUFFIX};
-
-/// The one way a wrapper fails to assemble: the synthetic document would
-/// exceed the 32-bit byte space the tree-sitter grammar addresses. Reported
-/// through the caller's sink and refused; unreachable with any input a
-/// transcript could hold, kept so the bound is a diagnostic rather than a
-/// panic in the grammar. One owner for the three fragment paths that build
-/// a wrapper.
-pub(crate) fn admit_wrapper<'input>(
-    wrapper: Result<WrappedFragment<'input>, talkbank_model::ParseErrors>,
-    errors: &impl ErrorSink,
-) -> ParseOutcome<WrappedFragment<'input>> {
-    match wrapper {
-        Ok(fragment) => ParseOutcome::Parsed(fragment),
-        Err(errors_found) => {
-            errors.report_vec(errors_found.into_error_vec());
-            ParseOutcome::Rejected
-        }
-    }
-}
 
 // =========================================================================
 // Wrapper Parsing Infrastructure
@@ -47,100 +29,38 @@ pub(crate) fn admit_wrapper<'input>(
 /// Main tier line used in minimal wrappers.
 const MAIN_TIER_LINE: &str = "*CHI:\thello .\n";
 
-/// Parse a dependent tier using the minimal wrapper pattern.
-///
-/// # The Minimal Wrapper Pattern
-///
-/// These adapters reuse whole-file lowering to parse dependent-tier content.
-/// They wrap that content in a minimal valid CHAT structure:
-///
-/// ```text
-/// @UTF8
-/// @Begin
-/// @Languages:  eng
-/// *CHI:    hello .
-/// %xxx:    <INPUT>
-/// @End
-/// ```
-///
-/// # Dual Error Handling
-///
-/// We use TWO error sinks:
-/// 1. `WrappedFragment::error_sink`: Translates wrapper coordinates through the
-///    owned input boundary to document coordinates for the user's ErrorSink.
-/// 2. `ErrorCollector`: Collects errors to determine success/failure.
-///
-/// `TeeErrorSink` streams each error to both sinks simultaneously.
-///
-/// # Span Adjustment
-///
-/// Parsed objects have spans relative to the wrapper and are typed as such
-/// (`Synthetic<_>`). Project the tier's wrapper-owned extent, select the
-/// caller-owned payload, then consume it through `WrappedFragment::rebase`.
-/// Only a completely admitted payload reaches the caller's document space.
-///
-/// # Type Parameters
-///
-/// * `T` - The tier type to extract after the owned dependent tier is projected
-/// * `F` - Extractor function that pulls the tier from a `DependentTier`
-///
-/// # Arguments
-///
-/// * `parser` - The TreeSitterParser instance
-/// * `tier_header` - The tier marker including tab (e.g., `"%mor:\t"`)
-/// * `input` - The tier content to parse (without the header)
-/// * `offset` - Byte offset in the original document
-/// * `errors` - User's error sink for real-time reporting
-/// * `extractor` - Function to extract the specific tier type from `DependentTier`
-pub(crate) fn wrapper_parse_tier<T: SpanShift, F>(
+/// Parse a standard tier or one of its fragment shapes. The shape selects
+/// the registry label, any synthetic suffix and the payload it can project.
+pub(in crate::api) fn wrapper_parse_tier<Shape: TierFragment>(
     parser: &TreeSitterParser,
-    tier_header: &str,
     input: &str,
     offset: usize,
     errors: &impl ErrorSink,
-    extractor: F,
-) -> ParseOutcome<T>
-where
-    F: FnOnce(DependentTier) -> Option<T>,
-{
+) -> ParseOutcome<Shape::Output> {
     let ParseOutcome::Parsed(source) = FragmentSource::admit(input, offset, errors) else {
         return ParseOutcome::rejected();
     };
-    wrapper_parse_tier_with_suffix(parser, tier_header, source, "", errors, |tier| {
-        extractor(tier).ok_or(TierProjectionError::WrongKind)
-    })
-}
-
-/// [`wrapper_parse_tier`] over an already admitted source, with synthetic
-/// text the wrapper appends to the caller's input on the same tier line
-/// (`" ."` gives a lone `%mor` word its companion terminator). The appended
-/// text is wrapper-owned: it lies outside the caller's input like the tier
-/// label does, so the tier's clamped extent and every diagnostic exclude it.
-pub(crate) fn wrapper_parse_tier_with_suffix<T: SpanShift, F>(
-    parser: &TreeSitterParser,
-    tier_header: &str,
-    source: FragmentSource<'_>,
-    input_suffix: &str,
-    errors: &impl ErrorSink,
-    extractor: F,
-) -> ParseOutcome<T>
-where
-    F: FnOnce(DependentTier) -> Result<T, TierProjectionError>,
-{
     // Caller line endings are source evidence too. Supply a wrapper newline
     // only if the original input did not supply one; never shorten the owner's
     // admitted range merely to avoid an artificial blank line. Appended tier
     // text always needs the newline after it.
-    let suffix = if input_suffix.is_empty() {
-        tier_suffix(source.input())
-    } else {
-        std::borrow::Cow::Owned(format!("{input_suffix}\n{MINIMAL_CHAT_SUFFIX}"))
+    let suffix = match Shape::SUFFIX {
+        TierSuffix::CallerLineEnding => tier_suffix(source.input()),
+        TierSuffix::MorWordTerminator => {
+            std::borrow::Cow::Owned(format!(" .\n{MINIMAL_CHAT_SUFFIX}"))
+        }
     };
 
     // Build the minimal CHAT wrapper
-    let ParseOutcome::Parsed(fragment) = admit_wrapper(
+    let ParseOutcome::Parsed(fragment) = reported(
         WrappedFragment::new(
-            &[MINIMAL_CHAT_PREFIX, MAIN_TIER_LINE, tier_header],
+            &[
+                MINIMAL_CHAT_PREFIX,
+                MAIN_TIER_LINE,
+                "%",
+                Shape::KIND.key(),
+                ":\t",
+            ],
             source,
             &suffix,
         ),
@@ -150,7 +70,7 @@ where
     };
 
     match CompleteTierFragment::parse(parser, &fragment, errors) {
-        ParseOutcome::Parsed(tier) => tier.project(extractor, errors),
+        ParseOutcome::Parsed(tier) => tier.project(Shape::project, errors),
         ParseOutcome::Rejected => ParseOutcome::Rejected,
     }
 }
@@ -175,7 +95,7 @@ pub(crate) fn wrapper_parse_generic_tier(
     let suffix = tier_suffix(source.input());
 
     // Build wrapper (input already has tier header)
-    let ParseOutcome::Parsed(fragment) = admit_wrapper(
+    let ParseOutcome::Parsed(fragment) = reported(
         WrappedFragment::new(&[MINIMAL_CHAT_PREFIX, MAIN_TIER_LINE], source, &suffix),
         errors,
     ) else {
@@ -198,17 +118,15 @@ fn tier_suffix(input: &str) -> std::borrow::Cow<'static, str> {
     }
 }
 
-/// Distinguish an internal wrapper mismatch from a refused item projection.
-pub(crate) enum TierProjectionError {
-    WrongKind,
-    InvalidShape(&'static str),
-}
-
 /// The single tier lowered from this wrapper, covering all caller content.
 /// Parsing constructs the source/model association; projection cannot replace it.
 struct CompleteTierFragment<'fragment, 'input> {
     fragment: &'fragment WrappedFragment<'input>,
     tier: Synthetic<DependentTier>,
+    /// Whether the wrapper's parse reported an error. A tier of another kind
+    /// than the label selects is then the parser's recovered form of the
+    /// damaged tier, already reported, not a fault of the wrapper.
+    parse: TierParse,
 }
 
 impl<'fragment, 'input> CompleteTierFragment<'fragment, 'input> {
@@ -218,50 +136,68 @@ impl<'fragment, 'input> CompleteTierFragment<'fragment, 'input> {
         errors: &impl ErrorSink,
     ) -> ParseOutcome<Self> {
         // `parse_file` translates every diagnostic into the caller's
-        // coordinates before it reaches the tee, so both sinks see the same
-        // placed diagnostics; the collector only decides success.
-        let collected = ErrorCollector::new();
-        let tee = TeeErrorSink::new(errors, &collected);
-        let file = fragment.parse_file(parser, &tee);
-        if !collected.is_empty() {
-            return ParseOutcome::Rejected;
-        }
-        let entries = file.map(|file| {
-            file.lines
-                .into_iter()
-                .filter_map(|line| match line {
-                    Line::Utterance(utterance) => Some(utterance.dependent_tiers),
-                    Line::Header { .. } => None,
-                })
-                .flatten()
-                .collect::<Vec<_>>()
-        });
+        // coordinates. Whether a tier lowered past an error reaches the
+        // caller is the fragment admission's decision, not this one's, and
+        // a warning never refuses it; the recorder only tells a recovered
+        // tier of another kind from a wrapper fault (`project`).
+        let recorder = TierFindings::new(errors);
+        let file = fragment.parse_file(parser, &recorder);
+        let parse = recorder.finish();
         // Exactly one tier, located, covering the whole caller input.
-        let Ok(entry) = entries.try_map(|entries| <[_; 1]>::try_from(entries).map(|[entry]| entry))
-        else {
-            return Self::refuse(fragment, errors);
+        let entry = file.try_map(|file| {
+            // An unreadable line is not a tier, so the fragment is refused
+            // whether it stands alone or beside one.
+            if file.lines().iter().any(Line::is_unreadable) {
+                return Err(());
+            }
+            // Borrowing iteration: `ChatFile` hands out no owned lines, so
+            // the one admitted tier is cloned after cardinality is settled.
+            let entries = file
+                .lines()
+                .iter()
+                .filter_map(|line| match line {
+                    Line::Utterance(utterance) => Some(utterance.tiers().dependent_tiers.iter()),
+                    Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => None,
+                })
+                .flatten();
+            SingleItem::admit(entries)
+                .map(SingleItem::into_inner)
+                .cloned()
+                .map_err(drop)
+        });
+        let Ok(entry) = entry else {
+            return Self::refuse(fragment, parse, errors);
         };
         let Some(span) = entry.project(|entry| entry.location().span()).transpose() else {
-            return Self::refuse(fragment, errors);
+            return Self::refuse(fragment, parse, errors);
         };
         if fragment.require_complete_labelled_input(span).is_err() {
-            return Self::refuse(fragment, errors);
+            return Self::refuse(fragment, parse, errors);
         }
         ParseOutcome::Parsed(Self {
             fragment,
             tier: entry.map(|entry| entry.tier),
+            parse,
         })
     }
 
     /// The refusal points at the caller's whole input, in the caller's
-    /// coordinates, through the caller's own sink.
-    fn refuse(fragment: &WrappedFragment<'_>, errors: &impl ErrorSink) -> ParseOutcome<Self> {
-        errors.report(ParseError::at_span(
-            ErrorCode::ParseFailed,
-            Severity::Error,
-            fragment.input_document_span(),
-            "Expected exactly one dependent tier covering the complete fragment",
-        ));
+    /// coordinates, through the caller's own sink. A parse that already
+    /// reported an error is refused with nothing more: the shape it left is
+    /// the recovery's consequence, and a second diagnostic would be a
+    /// cascade.
+    fn refuse(
+        fragment: &WrappedFragment<'_>,
+        parse: TierParse,
+        errors: &impl ErrorSink,
+    ) -> ParseOutcome<Self> {
+        parse.report_consequence(|| {
+            errors.report(ParseError::at_span(
+                ErrorCode::ParseFailed,
+                fragment.input_document_span(),
+                "Expected exactly one dependent tier covering the complete fragment",
+            ));
+        });
         ParseOutcome::Rejected
     }
 
@@ -285,21 +221,24 @@ impl<'fragment, 'input> CompleteTierFragment<'fragment, 'input> {
                 }
             },
             Err(reason) => {
-                let (code, message) = match reason {
-                    TierProjectionError::WrongKind => (
-                        ErrorCode::InternalError,
-                        "The tier wrapper lowered a dependent tier of a different kind than its label selects",
-                    ),
-                    TierProjectionError::InvalidShape(message) => {
-                        (ErrorCode::InvalidWordFormat, message)
-                    }
-                };
-                errors.report(self.fragment.whole_input_error(
-                    code,
-                    Severity::Error,
-                    self.fragment.input(),
-                    message,
-                ));
+                // The recovered form of a tier whose error is reported, or a
+                // shape a reported recovery left, is that error's consequence.
+                self.parse.report_consequence(|| {
+                    let (code, message) = match reason {
+                        TierProjectionError::WrongKind => (
+                            ErrorCode::InternalError,
+                            "The tier wrapper lowered a dependent tier of a different kind than its label selects",
+                        ),
+                        TierProjectionError::InvalidShape(message) => {
+                            (ErrorCode::InvalidWordFormat, message)
+                        }
+                    };
+                    errors.report(self.fragment.whole_input_error(
+                        code,
+                        self.fragment.input(),
+                        message,
+                    ));
+                });
                 ParseOutcome::Rejected
             }
         }
@@ -309,99 +248,38 @@ impl<'fragment, 'input> CompleteTierFragment<'fragment, 'input> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use talkbank_model::ErrorCollector;
     use talkbank_model::model::MorTier;
 
-    /// Tests wrapper parse tier mor.
+    /// Guards: One authored trailing LF parses, and a second LF emits E747.
+    /// Kind: contract
+    /// Not a type: The typed MOR request fixes the label and output. Native
+    ///   Tree-sitter still must distinguish a caller's terminator from a real
+    ///   blank line when the complete fragment passes through the wrapper.
+    /// State: One native parser reads immutable test-owned morphology text.
+    /// Concurrency: The parser and diagnostic collectors are test-local.
     #[test]
-    fn test_wrapper_parse_tier_mor() -> Result<(), String> {
-        let parser =
-            TreeSitterParser::new().map_err(|err| format!("Failed to create parser: {err}"))?;
+    fn caller_line_ending_preserves_a_real_blank_line() -> Result<(), String> {
+        let parser = TreeSitterParser::new().map_err(|err| err.to_string())?;
         let errors = ErrorCollector::new();
+        let admitted =
+            wrapper_parse_tier::<MorTier>(&parser, "pro|I v|want n|cookie-PL .\n", 0, &errors)
+                .into_option()
+                .ok_or_else(|| {
+                    format!("expected a complete MOR fragment: {:?}", errors.to_vec())
+                })?;
+        assert!(errors.is_empty());
+        assert_eq!(admitted.items().len(), 3);
 
-        let result =
-            wrapper_parse_tier(
-                &parser,
-                "%mor:\t",
-                "pro|I v|want .",
-                0,
-                &errors,
-                |tier| match tier {
-                    DependentTier::Mor(tier) => Some(tier),
-                    _ => None,
-                },
-            );
-
-        assert!(result.is_parsed());
-        let mor: MorTier = result
-            .into_option()
-            .ok_or_else(|| "Expected MOR tier to parse".to_string())?;
-        assert!(!mor.items().is_empty());
-        Ok(())
-    }
-
-    /// Regression: a tier fragment whose `input` already ends in a line
-    /// terminator must still parse. The wrapper appends its own terminator, so
-    /// before `strip_one_trailing_newline` a trailing `\n` in `input` doubled
-    /// into a blank line and the fragment was spuriously rejected with E747
-    /// (BlankLineNotAllowed). This was the root cause of the re2c
-    /// `mor_tier_equivalence` / `gra_tier_equivalence` oracle divergence: the
-    /// re2c oracle parses the raw fragment and tolerates a trailing newline, so
-    /// the ts fragment API must too.
-    #[test]
-    fn wrapper_tolerates_trailing_newline_in_input() -> Result<(), String> {
-        let parser =
-            TreeSitterParser::new().map_err(|err| format!("Failed to create parser: {err}"))?;
         let errors = ErrorCollector::new();
-
-        let result = wrapper_parse_tier(
-            &parser,
-            "%mor:\t",
-            "pro|I v|want n|cookie-PL .\n",
-            0,
-            &errors,
-            |tier| match tier {
-                DependentTier::Mor(tier) => Some(tier),
-                _ => None,
-            },
-        );
-
-        if !errors.is_empty() {
-            return Err(format!(
-                "expected no fragment errors for trailing-newline input, got: {:?}",
-                errors.to_vec()
-            ));
-        }
-        let mor: MorTier = result
-            .into_option()
-            .ok_or_else(|| "Expected MOR tier to parse".to_string())?;
-        assert_eq!(mor.items().len(), 3);
-        Ok(())
-    }
-
-    /// A deliberate extra blank line (`input` ending in `"\n\n"`) must still be
-    /// reported: `strip_one_trailing_newline` removes only ONE terminator, so
-    /// the second newline still doubles against the wrapper's terminator.
-    #[test]
-    fn wrapper_still_rejects_genuine_blank_line() -> Result<(), String> {
-        let parser =
-            TreeSitterParser::new().map_err(|err| format!("Failed to create parser: {err}"))?;
-        let errors = ErrorCollector::new();
-
-        let _ = wrapper_parse_tier(
-            &parser,
-            "%mor:\t",
-            "pro|I v|want n|cookie-PL .\n\n",
-            0,
-            &errors,
-            |tier| match tier {
-                DependentTier::Mor(tier) => Some(tier),
-                _ => None,
-            },
-        );
-
+        let refused =
+            wrapper_parse_tier::<MorTier>(&parser, "pro|I v|want n|cookie-PL .\n\n", 0, &errors);
+        assert!(matches!(refused, ParseOutcome::Rejected));
         assert!(
-            !errors.is_empty(),
-            "a genuine extra blank line must still be reported"
+            errors
+                .to_vec()
+                .iter()
+                .any(|finding| finding.code.as_str() == "E747")
         );
         Ok(())
     }

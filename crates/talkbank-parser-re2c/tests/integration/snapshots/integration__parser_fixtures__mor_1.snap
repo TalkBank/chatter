@@ -5,7 +5,13 @@ expression: tier
 tier_type: Mor
 items:
   - main:
-      pos: intj
-      lemma: goedzo
+      pos: pro
+      lemma: I
+  - main:
+      pos: v
+      lemma: see
+  - main:
+      pos: pro
+      lemma: it
 terminator:
   type: period

@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	timed-geminate-and-utterance-pause, audio
+*CHI:	cat (..) dog . 0_650
+%pho:	kætt (.) dɔɡ
+%phoint:	k 0_80 æ 80_150 tt 150_220 / (.) 240_400 / d 400_450 ɔ 450_520 ɡ 520_650
+@End

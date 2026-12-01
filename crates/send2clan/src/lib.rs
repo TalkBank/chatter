@@ -1,16 +1,3 @@
-// Unit-test modules: panic-family clippy lints relaxed by policy
-// (see the workspace [lints] table for the production deny).
-#![cfg_attr(
-    test,
-    allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::todo,
-        clippy::unimplemented,
-    )
-)]
 #![warn(missing_docs)]
 //! # Send2Clan Rust Bindings
 //!
@@ -27,7 +14,7 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //!
 //! ## Features
 //!

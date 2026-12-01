@@ -61,12 +61,15 @@ chatter watch transcript.cha
 ```
 
 Validation walks directories recursively. Its default policy includes
-supported dependent-tier alignment and Phon `%x` checks. `--skip-alignment`
-selects structural checks without dependent-tier alignment. `--strict-linkers`
-enables the opt-in cross-utterance linker checks. `--suppress CODE[,CODE...]`
-or `--suppress xphon` explicitly suppresses diagnostics; suppressed diagnostics
-do not cause an invalid-input exit. A successful suppressed run certifies only
-the selected policy.
+supported dependent-tier alignment and the Phon tier checks; a file is valid
+only when that complete check finds no error. `--skip-alignment` runs a partial
+check without dependent-tier alignment: it can find a file invalid, but a file
+in which it finds no error is reported `unverified` ("Not verified" in the
+summary), never valid. `--strict-linkers` enables the opt-in cross-utterance
+linker checks. `--suppress CODE[,CODE...]` hides the named error codes from the
+output and changes nothing else: a file whose only error is suppressed is still
+invalid, still fails the run, and says how many errors it is not showing. It
+takes codes only.
 
 `--parser tree-sitter|re2c` selects the parser backend. Both use the shared
 validation policy. `--roundtrip` adds a serializer round-trip check.
@@ -142,15 +145,21 @@ directory crash durability.
 
 ```bash
 chatter format INPUT --output formatted.cha
-chatter format INPUT --validate
+chatter format INPUT
 chatter new --output new.cha
 chatter new --speaker CHI --language eng --role Target_Child --corpus example
 ```
 
-`format` emits canonical CHAT to stdout or `--output`. Its parsing/content
-preservation admission is not full validation. `--validate` adds validation;
-`--skip-alignment` only applies with that validation request. It refuses
-source loss rather than silently serializing a recovered partial transcript.
+`format` emits canonical CHAT to stdout or `--output`, and only for a valid
+transcript: it always parses, aligns and validates under every rule, and
+there are no flags that skip any of it (`--validate` and `--skip-alignment`
+were removed). Validation runs under the name of the file written: the
+`--output` path, or the input's when the output goes to stdout, so a
+`@Media` name (E531) is checked against the file that will hold it. A file
+that is not valid returns exit 1 with its diagnostics, without emitting CHAT
+or publishing an output file. A file whose parse reports an error is refused
+the same way. It also refuses source loss rather than silently serializing a
+partial transcript.
 
 `new` emits a minimal template to stdout or `--output`. Defaults are template
 parameters: speaker `CHI`, language `eng`, role `Target_Child`, corpus `corpus`.
@@ -175,15 +184,26 @@ skips up-to-date outputs. `--rebuild` requests regeneration; `--prune` separatel
 removes orphan JSON outputs. `--jobs N` belongs to directory mode. A file-mode
 request with directory-only options fails instead of ignoring them.
 
-`--compact` chooses compact JSON. CHAT validation and schema validation are
-on by default. `--skip-validation` skips CHAT checks; `--skip-alignment`
-selects structural CHAT checks and conflicts with `--skip-validation`.
-`--skip-schema-validation` is a separate policy. Conversion success with
-checks skipped does not establish full validity. Invalid input and partial
-batch failures produce nonzero exits.
+`--compact` chooses compact JSON. `to-json` converts valid files only: every
+transcript is parsed, aligned and validated under every rule, with no flag to
+skip any of it. A file that is not valid writes no JSON; its diagnostics
+record (the `type: file` record of `validate --format json`) goes to stdout
+and the run exits nonzero. Directory mode removes the JSON an earlier run
+wrote for a file that is now refused, and its summary counts files that were
+not valid apart from those that failed.
 
-`from-json` imports model JSON and emits CHAT. `schema` emits the current
-schema; `--url` emits only its canonical URL. Artifact stdout remains raw:
+`from-json` imports model JSON as a valid transcript and emits its CHAT. A
+document holding a line that did not parse (an unparsed header or structured
+tier, or an `UnreadableText` marker) describes a file with parse errors and is
+refused, naming the first such line, for example
+`lines[6].dependent_tiers[0] (%mor) did not parse`; nothing is written. Any
+other document is validated under every rule with tier alignment, named after
+the output file (or the input's stem for stdout); an invalid one writes nothing
+and its diagnostics record goes to stdout with exit status 1. Malformed
+JSON and retained transcript parse errors also exit 1, with their explanation
+on stderr. A retained internal parser failure exits 3 and identifies a tool
+failure. These refusal paths publish no CHAT.
+`schema` emits the current schema; `--url` emits only its canonical URL. Artifact stdout remains raw:
 logging and diagnostics must be captured separately on stderr. See
 [JSON output](../integrating/json-output.md) and
 [JSON schema](../integrating/json-schema.md).
@@ -203,9 +223,16 @@ cleaned word projections, with `--diff-only` and `--format text|json`.
 Neither command changes the transcript.
 
 `overlaps` and `linkers` are exploratory reports, not validity certification.
+Each input must parse without error: the audit stops at the first file with
+parse errors, naming it (exit 1), rather than undercount what it cannot
+read.
 Their optional `--database PATH` and `--anomalies PATH` destinations are new
 JSONL report files, respectively; existing destinations are refused. A failed
 report can retain partial output. Review any suggested changes independently.
+`overlaps` reports the file-level CA overlap relation: per file, how many
+openings are settled, proposed by preference only, or unresolved, and with
+`--database`, one record per opening and per stray end. See
+[Overlap Pairing](../../architecture/overlap-pairing.md).
 
 ## Cache
 
@@ -243,7 +270,19 @@ under an explicit namespace, with a separate input shape for each mode.
 | `chatter experimental transform redact` | Emits structurally preserved redacted CHAT; no anonymity guarantee |
 | `chatter experimental update` | Contacts GitHub Releases and replaces a supported installer-managed executable |
 
-In-place transforms require `--apply` to publish. Join previews also report
+In-place transforms require `--apply` to publish. Every transform here
+refuses a file whose parse reports an error (`it has parse errors and must
+be fixed first`, or for `redact` `the source has parse errors and must be
+fixed first`), leaving it untouched; the in-place transforms go on to the
+next file and exit 1. The in-place repairs (`language-runs`,
+`retag-language`, `join-retrace`) write the original bytes plus their edit:
+every untouched line is copied verbatim, and a repaired file is written even
+when it still has other errors, which are reported as a warning. The
+commands that produce a new transcript (`speakers map|match|replay`,
+`speakers rediarize`, `redact`) validate it under the name of the file
+written (`-o`, or the input's on stdout) and write only a valid one,
+printing the diagnostics otherwise. `chatter fix` is the command that repairs
+files with errors. Join previews also report
 loss of dependent tiers that need regeneration. Broad joining scopes are
 semantic decisions, not automatic general repair. Review commands require an
 explicit decision source and override destination; interactive review refuses
@@ -274,7 +313,6 @@ This command overhaul makes a clean break: old spellings are not aliases.
 | `debug sanitize` | `experimental transform redact` |
 | `update` | `experimental update` |
 | Cache/transform `--dry-run` | Omit `--apply` for preview; add it only to publish |
-| `--check-xphon` | Removed no-op; checks already run by default |
 
 ## Exit codes and output
 

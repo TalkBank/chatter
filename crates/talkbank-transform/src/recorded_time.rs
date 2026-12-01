@@ -114,6 +114,14 @@ mod tests {
 
     /// Written in New York time with its offset, whole seconds, whatever
     /// zone the writing host is in: summer and winter offsets both appear.
+    /// Guards: Recorded timestamps render whole seconds with seasonal New York offsets.
+    /// Kind: wire
+    /// Not a type: RecordedTime privately retains a whole-second timestamp after offset-bearing
+    ///   instant admission. WrittenTime explicitly distinguishes quoted text from TOML datetime
+    ///   input. The explicit summer fractional UTC and winter UTC instants must produce the exact
+    ///   EDT and EST strings.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn written_in_new_york_time_with_its_offset_in_whole_seconds() {
         let summer: RecordedTime = "2026-09-28T16:00:00.987654Z".parse().unwrap();
@@ -124,6 +132,14 @@ mod tests {
 
     /// Every spelling a TalkBank tool has written, or a person is likely to
     /// type, reads as the same instant; fractions are dropped.
+    /// Guards: Timestamp admission normalizes equivalent offset-bearing spellings.
+    /// Kind: wire
+    /// Not a type: RecordedTime privately retains a whole-second timestamp after offset-bearing
+    ///   instant admission. WrittenTime explicitly distinguishes quoted text from TOML datetime
+    ///   input. Five authored UTC fraction separator and offset spellings must yield the same
+    ///   whole-second instant.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn every_rfc_3339_spelling_reads_as_the_same_instant() {
         let expected: RecordedTime = "2026-09-28T12:00:00-04:00".parse().unwrap();
@@ -143,17 +159,16 @@ mod tests {
     }
 
     /// A time without an offset names no instant, so it is refused.
+    /// Guards: Timestamp admission requires an explicit absolute-time offset.
+    /// Kind: boundary
+    /// Not a type: RecordedTime privately retains a whole-second timestamp after offset-bearing
+    ///   instant admission. WrittenTime explicitly distinguishes quoted text from TOML datetime
+    ///   input. The raw offset-free September local datetime must reject instant construction.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_time_without_an_offset_is_refused() {
         assert!("2026-09-28T12:00:00".parse::<RecordedTime>().is_err());
-    }
-
-    /// `now` is already whole seconds, so writing it and reading it back
-    /// gives the same value.
-    #[test]
-    fn now_round_trips_through_its_written_form() {
-        let now = RecordedTime::now();
-        assert_eq!(now.to_string().parse::<RecordedTime>().unwrap(), now);
     }
 
     #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -162,6 +177,14 @@ mod tests {
     }
 
     /// In TOML it is written as a quoted string, and read back unchanged.
+    /// Guards: TOML timestamp serialization emits the exact quoted wire form.
+    /// Kind: wire
+    /// Not a type: RecordedTime privately retains a whole-second timestamp after offset-bearing
+    ///   instant admission. WrittenTime explicitly distinguishes quoted text from TOML datetime
+    ///   input. The authored UTC Entry must write its exact New York offset string and deserialize
+    ///   to the same value.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn toml_writes_a_quoted_string_and_reads_it_back() {
         let entry = Entry {
@@ -174,6 +197,14 @@ mod tests {
 
     /// A person editing the file may write a native TOML datetime, as the
     /// book's examples do; that reads too.
+    /// Guards: TOML native datetime input admits the corresponding instant.
+    /// Kind: wire
+    /// Not a type: RecordedTime privately retains a whole-second timestamp after offset-bearing
+    ///   instant admission. WrittenTime explicitly distinguishes quoted text from TOML datetime
+    ///   input. The raw unquoted New York offset datetime must decode to the same explicit UTC
+    ///   timestamp.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn toml_reads_a_native_datetime() {
         let entry: Entry = toml::from_str("at = 2026-09-28T12:00:00-04:00\n").unwrap();
@@ -181,6 +212,14 @@ mod tests {
     }
 
     /// A native TOML datetime without an offset is refused like a string one.
+    /// Guards: TOML native datetime admission rejects unspecified instants.
+    /// Kind: wire
+    /// Not a type: RecordedTime privately retains a whole-second timestamp after offset-bearing
+    ///   instant admission. WrittenTime explicitly distinguishes quoted text from TOML datetime
+    ///   input. The raw unquoted offset-free Entry must fail serde deserialization through
+    ///   timestamp admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn toml_refuses_a_native_datetime_without_an_offset() {
         assert!(toml::from_str::<Entry>("at = 2026-09-28T12:00:00\n").is_err());

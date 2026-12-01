@@ -1,12 +1,12 @@
 //! Authored language-list recovery retains source and withholds semantic authority.
 
-use talkbank_model::model::{
-    ChatFile, Header, LanguageDeclarationError, TranscriptName, WriteChat,
-};
+use talkbank_model::CompletedDiagnostics;
+use talkbank_model::model::ReadChatFile;
+use talkbank_model::model::{ChatFile, Header, LanguageDeclarationError, TranscriptName};
 use talkbank_model::{ChatParser, ErrorCode, ErrorCollector};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_re2c::Re2cParser;
-use talkbank_parser_tests::{error_specs, repo_paths::workspace_root};
+use talkbank_parser_tests::repo_paths::workspace_root;
 
 enum Expected {
     Codes(&'static [&'static str]),
@@ -21,6 +21,23 @@ enum ShortcutDeclaration {
     Repeated,
 }
 
+// Test concurrency talkbank-parser-tests-language-declaration-corpus-isolation: independent parser
+// models and immutable source inventory. No external mutations or background effects.
+
+// Test state talkbank-parser-tests-language-declaration-corpus-state: authored read-only
+// specification bytes supply language and shortcut evidence. Native and decoded models, collectors
+// and language contexts are per-call values.
+
+/// Guards: Bilingual shortcuts require the concrete governing tier language
+/// Kind: policy
+/// Not a type: DeclaredLanguages admits an ordered nonempty declaration, LanguageDeclarationError
+///   distinguishes absent, rejected and repeated states, and closed LanguageResolution preserves
+///   unresolved shortcuts. Actual parser and validator findings now pass CompletedDiagnostics
+///   admission before selective inspection. Two actual E249 shortcut words must toggle eng and spa
+///   in both known contexts and issue MissingLanguageContext when no governing tier exists. A valid
+///   declaration alone cannot choose that semantic policy.
+/// State: [talkbank-parser-tests-language-declaration-corpus-state]
+/// Concurrency: [talkbank-parser-tests-language-declaration-corpus-isolation]
 #[test]
 fn shortcut_resolution_requires_tier_context_even_with_a_valid_declaration() {
     use talkbank_model::alignment::helpers::{WordItem, walk_words};
@@ -31,20 +48,10 @@ fn shortcut_resolution_requires_tier_context_even_with_a_valid_declaration() {
         Absent,
     }
 
-    let specs = error_specs::load(workspace_root()).expect("authored specs");
-    let source = specs
-        .iter()
-        .find(|spec| spec.filename == "E249.md")
-        .expect("shortcut spec")
-        .examples()
-        .iter()
-        .find(|example| {
-            example.title.as_deref()
-                == Some("Bare shortcuts toggle in both declared language contexts")
-        })
-        .expect("bilingual control")
-        .chat
-        .as_str();
+    let source = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E249/bare-shortcuts-toggle-in-both-declared-language-contexts.cha",
+    );
+    let source = source.as_str();
     let tree = TreeSitterParser::new().expect("parser");
     let native = Re2cParser::new();
     fn check_context(parser: &impl ChatParser, source: &str) {
@@ -53,10 +60,20 @@ fn shortcut_resolution_requires_tier_context_even_with_a_valid_declaration() {
             .parse_chat_file(source, 0, &parsing)
             .into_option()
             .expect("authored bilingual file");
-        assert!(parsing.into_vec().is_empty());
-        let decoded: ChatFile = serde_json::from_str(&serde_json::to_string(&file).expect("wire"))
-            .expect("decoded model");
-        for document in [&file, &decoded] {
+        assert!(
+            CompletedDiagnostics::admit(parsing.into_vec())
+                .expect("native operation completed")
+                .diagnostics()
+                .is_empty()
+        );
+        let decoded: ChatFile = talkbank_parser_tests::test_error::json_import(
+            &serde_json::to_string(&file).expect("wire"),
+        )
+        .expect("decoded model");
+        for round_trip in
+            talkbank_parser_tests::test_error::RoundTripFile::both(&file, Some(&decoded))
+        {
+            let document = round_trip.view();
             let codes: Vec<_> = document
                 .language_declaration()
                 .expect("admitted declaration")
@@ -118,30 +135,30 @@ fn shortcut_resolution_requires_tier_context_even_with_a_valid_declaration() {
     check_context(&native, source);
 }
 
+/// Guards: Unavailable declarations retain shortcuts without extra resolution cascades
+/// Kind: policy
+/// Not a type: DeclaredLanguages admits an ordered nonempty declaration, LanguageDeclarationError
+///   distinguishes absent, rejected and repeated states, and closed LanguageResolution preserves
+///   unresolved shortcuts. Actual parser and validator findings now pass CompletedDiagnostics
+///   admission before selective inspection. Bilingual, absent, rejected and repeated source headers
+///   must survive parser and JSON lowering with exactly the two missing-context findings only for
+///   the absent declaration. These external bytes exercise the policy selecting resolution
+///   evidence.
+/// State: [talkbank-parser-tests-language-declaration-corpus-state]
+/// Concurrency: [talkbank-parser-tests-language-declaration-corpus-isolation]
 #[test]
 fn shortcuts_preserve_unavailable_declaration_without_diagnostic_cascades() {
-    let specs = error_specs::load(workspace_root()).expect("authored specs");
-    let example = |file: &str, title: &str| {
-        specs
-            .iter()
-            .find(|spec| spec.filename == file)
-            .expect("spec")
-            .examples()
-            .iter()
-            .find(|example| example.title.as_deref() == Some(title))
-            .expect("authored example")
-            .chat
-            .as_str()
-    };
-    let bilingual = example(
-        "E249.md",
-        "Bare shortcuts toggle in both declared language contexts",
+    let bilingual = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E249/bare-shortcuts-toggle-in-both-declared-language-contexts.cha",
     );
-    let absent = example(
-        "E249.md",
-        "Delete the language declaration from the bilingual control",
+    let bilingual = bilingual.as_str();
+    let absent = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E249/delete-the-language-declaration-from-the-bilingual-control.cha",
     );
-    let rejected = example("E507.md", "A tab and nothing")
+    let absent = absent.as_str();
+    let rejected_example =
+        talkbank_parser_tests::repo_paths::spec_example("rules/E507/tab-and-nothing.cha");
+    let rejected = rejected_example
         .lines()
         .find(|line| line.starts_with("@Languages:"))
         .expect("authored rejected header");
@@ -171,10 +188,19 @@ fn shortcuts_preserve_unavailable_declaration_without_diagnostic_cascades() {
                 .parse_chat_file(source, 0, &parsing)
                 .into_option()
                 .expect("file");
-            let decoded: ChatFile =
-                serde_json::from_str(&serde_json::to_string(&file).expect("wire"))
-                    .expect("decoded model");
-            for document in [&file, &decoded] {
+            drop(
+                CompletedDiagnostics::admit(parsing.into_vec())
+                    .expect("native operation completed"),
+            );
+            // A declaration that did not parse has no import.
+            let decoded = talkbank_parser_tests::test_error::json_import_unless_recovered(
+                &serde_json::to_string(&file).expect("wire"),
+            )
+            .expect("model JSON");
+            for round_trip in
+                talkbank_parser_tests::test_error::RoundTripFile::both(&file, decoded.as_ref())
+            {
+                let document = round_trip.view();
                 let declaration = document.language_declaration();
                 match scenario {
                     ShortcutDeclaration::Bilingual => {
@@ -191,7 +217,7 @@ fn shortcuts_preserve_unavailable_declaration_without_diagnostic_cascades() {
                     }
                 }
                 let mut shortcuts = 0;
-                for line in &document.lines {
+                for line in document.lines() {
                     if let talkbank_model::model::Line::Utterance(utterance) = line {
                         use talkbank_model::alignment::helpers::{WordItem, walk_words};
                         walk_words(&utterance.main.content.content, None, &mut |item| {
@@ -214,8 +240,17 @@ fn shortcuts_preserve_unavailable_declaration_without_diagnostic_cascades() {
                     "both authored shortcuts must survive recovery"
                 );
                 let findings = ErrorCollector::new();
-                document.validate(&findings, TranscriptName::Anonymous);
-                let findings = findings.into_vec();
+                round_trip.report_copy(
+                    talkbank_model::validation::ReportCoverage::new(
+                        talkbank_model::RuleSelection::new(),
+                        talkbank_model::validation::AlignmentValidation::Structure,
+                    ),
+                    &findings,
+                    TranscriptName::Anonymous,
+                );
+                let findings = CompletedDiagnostics::admit(findings.into_vec())
+                    .expect("native operation completed")
+                    .into_diagnostics();
                 let shortcut_errors = findings
                     .iter()
                     .filter(|error| error.code == ErrorCode::MissingLanguageContext)
@@ -261,8 +296,14 @@ fn check(parser: &impl ChatParser, source: &str, expected: &Expected) {
         wire.get("languages").is_none(),
         "no independently forgeable language cache"
     );
-    let decoded: ChatFile = serde_json::from_value(wire).expect("decoded model");
-    for document in [&file, &decoded] {
+    // A declaration that did not parse has no import.
+    let decoded =
+        talkbank_parser_tests::test_error::json_import_unless_recovered(&wire.to_string())
+            .expect("model JSON");
+    for round_trip in
+        talkbank_parser_tests::test_error::RoundTripFile::both(&file, decoded.as_ref())
+    {
+        let document = round_trip.view();
         match expected {
             Expected::Codes(expected) => {
                 let actual: Vec<_> = document
@@ -282,9 +323,11 @@ fn check(parser: &impl ChatParser, source: &str, expected: &Expected) {
                 );
                 let raw = document
                     .headers()
-                    .find_map(|header| match header {
-                        Header::UnparsedLanguages(raw) => Some(raw),
-                        _ => None,
+                    .find_map(|header| {
+                        let Header::UnparsedLanguages(raw) = header else {
+                            return None;
+                        };
+                        Some(raw)
                     })
                     .expect("typed rejected source");
                 let original = source
@@ -297,7 +340,8 @@ fn check(parser: &impl ChatParser, source: &str, expected: &Expected) {
                 );
                 assert!(
                     document
-                        .to_chat_string()
+                        .unvalidated_text()
+                        .into_unvalidated_string()
                         .contains(raw.source().trim_end_matches(['\r', '\n']))
                 );
                 assert!(
@@ -307,14 +351,26 @@ fn check(parser: &impl ChatParser, source: &str, expected: &Expected) {
                 let context_errors = ErrorCollector::new();
                 let context =
                     document.validate_headers_only(&context_errors, TranscriptName::Anonymous);
-                assert!(context.shared.default_language.is_none());
+                drop(
+                    CompletedDiagnostics::admit(context_errors.into_vec())
+                        .expect("native operation completed"),
+                );
                 assert_eq!(
-                    context.shared.declared_languages,
+                    context.shared().language_declaration(),
                     Err(LanguageDeclarationError::Rejected)
                 );
                 let findings = ErrorCollector::new();
-                document.validate(&findings, TranscriptName::Anonymous);
-                let findings = findings.into_vec();
+                round_trip.report_copy(
+                    talkbank_model::validation::ReportCoverage::new(
+                        talkbank_model::RuleSelection::new(),
+                        talkbank_model::validation::AlignmentValidation::Structure,
+                    ),
+                    &findings,
+                    TranscriptName::Anonymous,
+                );
+                let findings = CompletedDiagnostics::admit(findings.into_vec())
+                    .expect("native operation completed")
+                    .into_diagnostics();
                 assert!(findings.iter().any(|e| matches!(
                     e.code,
                     ErrorCode::EmptyLanguagesHeader | ErrorCode::UnparsableContent
@@ -332,62 +388,72 @@ fn check(parser: &impl ChatParser, source: &str, expected: &Expected) {
             }
         }
     }
+    let diagnostics =
+        CompletedDiagnostics::admit(diagnostics.into_vec()).expect("native operation completed");
     if matches!(expected, Expected::Rejected) {
-        assert!(diagnostics.has_errors(), "{}", parser.parser_name());
+        assert!(
+            diagnostics
+                .diagnostics()
+                .iter()
+                .any(|finding| finding.is_error()),
+            "{}",
+            parser.parser_name()
+        );
     }
 }
 
+/// Guards: Malformed language declarations retain source and withhold semantic authority
+/// Kind: wire
+/// Not a type: DeclaredLanguages admits an ordered nonempty declaration, LanguageDeclarationError
+///   distinguishes absent, rejected and repeated states, and closed LanguageResolution preserves
+///   unresolved shortcuts. Actual parser and validator findings now pass CompletedDiagnostics
+///   admission before selective inspection. Seven E507 and E316 specimens across LF CRLF and CR
+///   require exact raw header retention, derived unavailable context and absence of
+///   fabricated-language diagnostic cascades through each native parser and JSON.
+/// State: [talkbank-parser-tests-language-declaration-corpus-state]
+/// Concurrency: [talkbank-parser-tests-language-declaration-corpus-isolation]
 #[test]
 fn authored_language_declarations_preserve_rejection_through_both_parsers_and_json() {
-    let specs = error_specs::load(workspace_root()).expect("authored specs");
     let tree = TreeSitterParser::new().expect("parser");
     let native = Re2cParser::new();
-    for (file, title, expected) in [
-        ("E507.md", "One language", Expected::Codes(&["eng"])),
+    let example = talkbank_parser_tests::repo_paths::spec_example;
+    for (chat, expected) in [
         (
-            "E507.md",
-            "Comma-separated multilingual control",
+            example("rules/E507/one-language.cha"),
+            Expected::Codes(&["eng"]),
+        ),
+        (
+            example("rules/E507/two-languages.cha"),
             Expected::Codes(&["eng", "spa"]),
         ),
-        ("E507.md", "A tab and nothing", Expected::Rejected),
         (
-            "E507.md",
-            "Replace the sole language code with spaces",
+            example("rules/E507/tab-and-nothing.cha"),
+            Expected::Rejected,
+        ),
+        (example("rules/E507/spaces-only.cha"), Expected::Rejected),
+        (example("rules/E507/tab-only.cha"), Expected::Rejected),
+        (
+            example("rules/E316/replace-a-language-list-comma-with-a-semicolon.cha"),
             Expected::Rejected,
         ),
         (
-            "E507.md",
-            "Replace the sole language code with a tab",
-            Expected::Rejected,
-        ),
-        (
-            "E316.md",
-            "Replace a language-list comma with a semicolon",
-            Expected::Rejected,
-        ),
-        (
-            "E316.md",
-            "Duplicate a language-list comma",
+            example("rules/E316/duplicate-a-language-list-comma.cha"),
             Expected::Rejected,
         ),
     ] {
-        let spec = specs
-            .iter()
-            .find(|spec| spec.filename == file)
-            .expect("spec");
-        let example = spec
-            .examples()
-            .iter()
-            .find(|example| example.title.as_deref() == Some(title))
-            .expect("example");
         for ending in ["\n", "\r\n", "\r"] {
-            let source = example.chat.as_str().replace('\n', ending);
+            let source = chat.replace('\n', ending);
             check(&tree, &source, &expected);
             check(&native, &source, &expected);
         }
     }
 }
 
+/// Guards: repeated language declarations refuse regardless of their ordering.
+/// Kind: policy
+/// Not a type: Typed language entries can occur in competing headers, so declaration admission must reject either concrete ordering before a semantic reader selects a winner.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn duplicate_language_declarations_have_no_order_dependent_winner() {
     let source = std::fs::read_to_string(
@@ -400,19 +466,10 @@ fn duplicate_language_declarations_have_no_order_dependent_winner() {
         .lines()
         .find(|line| line.starts_with("@Languages:"))
         .expect("reference declaration");
-    let specs = error_specs::load(workspace_root()).expect("specs");
-    let spec = specs
-        .iter()
-        .find(|spec| spec.filename == "E316.md")
-        .expect("E316");
-    let example = spec
-        .examples()
-        .iter()
-        .find(|example| example.title.as_deref() == Some("Duplicate a language-list comma"))
-        .expect("authored rejection");
+    let example = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E316/duplicate-a-language-list-comma.cha",
+    );
     let rejected = example
-        .chat
-        .as_str()
         .lines()
         .find(|line| line.starts_with("@Languages:"))
         .expect("rejected declaration");
@@ -431,22 +488,42 @@ fn duplicate_language_declarations_have_no_order_dependent_winner() {
                 file.language_declaration(),
                 Err(LanguageDeclarationError::Repeated)
             );
-            let decoded: ChatFile =
-                serde_json::from_str(&serde_json::to_string(&file).expect("wire")).expect("model");
-            assert_eq!(
-                decoded.language_declaration(),
-                Err(LanguageDeclarationError::Repeated)
-            );
-            let mut attempted = decoded.clone();
-            assert_eq!(
-                talkbank_transform::fix_s::rewrite_whole_utterance_language_switches(
-                    &mut attempted
-                ),
-                Err(LanguageDeclarationError::Repeated)
-            );
-            assert_eq!(attempted, decoded, "refusal is atomic");
+            // The rejected declaration keeps the model from the rewrite, and
+            // its JSON from import, naming the header.
+            let refusal = talkbank_model::validation::ValidChatFile::from_json(
+                &serde_json::to_string(&file).expect("wire"),
+                talkbank_model::model::TranscriptName::Anonymous,
+            )
+            .expect_err("a rejected @Languages is not error-free");
+            assert!(refusal.to_string().contains("(@Languages) did not parse"));
         }
         check_duplicate(&tree, &source);
         check_duplicate(&native, &source);
     }
+    // The rewrite itself refuses a repeated declaration that did parse: the
+    // admitted reference, edited to hold its declaration twice, is left as
+    // it was.
+    let mut repeated =
+        talkbank_parser_tests::test_error::strict_parse(tree.parse_chat_file(&source))
+            .expect("reference parses")
+            .into_editable();
+    let position = repeated
+        .lines()
+        .iter()
+        .position(|line| {
+            matches!(line, talkbank_model::Line::Header(header)
+                if matches!(header.as_ref(), Header::Languages { .. }))
+        })
+        .expect("reference declaration");
+    let declaration = repeated.lines()[position].clone();
+    repeated
+        .document_mut()
+        .lines_mut()
+        .insert(position, declaration);
+    let before = repeated.clone();
+    assert_eq!(
+        talkbank_transform::fix_s::rewrite_whole_utterance_language_switches(&mut repeated),
+        Err(LanguageDeclarationError::Repeated)
+    );
+    assert_eq!(repeated.document(), before.document(), "refusal is atomic");
 }

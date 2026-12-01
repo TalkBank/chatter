@@ -26,6 +26,13 @@ use talkbank_parser_tests::from_source::SingleSpeaker;
 use talkbank_parser_tests::test_error::TestError;
 
 /// A separator right before the terminator is fine.
+/// Guards: comma immediately before terminator stays valid
+/// Kind: policy
+/// Not a type: SingleSpeaker carries exact parse and expected validation verdict; separator/overlap
+///   structures are typed before semantic policy. The source-level separator allowance is current
+///   CHAT semantic policy.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_trailing_separator_is_valid() -> Result<(), TestError> {
     SingleSpeaker::english("*CHI:\thi , .").parsed(&[])?;
@@ -33,8 +40,16 @@ fn a_trailing_separator_is_valid() -> Result<(), TestError> {
 }
 
 /// An overlap marker after a separator still counts as content.
+/// Guards: comma before an overlap-marked word raises no separator diagnostic; the lone top is
+///   the overlap relation's W347, stated as the fixture's verdict
+/// Kind: policy
+/// Not a type: SingleSpeaker carries exact parse and expected validation verdict; separator/overlap
+///   structures are typed before semantic policy. Runtime source structure must preserve the legal
+///   separator/overlap combination.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_separator_followed_by_an_overlap_is_valid() -> Result<(), TestError> {
-    SingleSpeaker::english("*CHI:\thello , \u{2308} world \u{2309} .").parsed(&[])?;
+    SingleSpeaker::english("*CHI:\thello , \u{2308} world \u{2309} .").parsed(&["W347"])?;
     Ok(())
 }

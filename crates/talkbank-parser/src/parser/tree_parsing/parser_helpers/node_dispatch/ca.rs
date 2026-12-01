@@ -3,22 +3,18 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#CA_Option>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#CA_Unicode_Option>
 
-use crate::error::{
-    DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity, Span,
-};
-use crate::generated_traversal::{
-    AsRawNode, CaDelimiterNode, CaElementNode, SourceBound, SourceBoundKind,
-};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Span};
+use crate::generated_views::{AsRawNode, CaDelimiterNode, CaElementNode, SourceBound};
 use crate::model::{CADelimiter, CADelimiterType, CAElement, CAElementType};
 use crate::parser::node_span::span_of;
+use crate::parser::typed_cst::BoundKind;
 use talkbank_model::ParseOutcome;
 
 /// Closed within this module: a generated CA kind determines both the symbol
 /// registry and the output model. A caller cannot mix element and delimiter
 /// labels, decoders or model constructors.
-trait CaToken<'tree>: SourceBoundKind<'tree> {
+trait CaToken<'tree>: BoundKind<'tree> {
     type Output;
     const LABEL: &'static str;
     fn from_char(ch: char, span: Span) -> Option<Self::Output>;
@@ -76,7 +72,6 @@ fn parse_ca_token<'tree, T: CaToken<'tree>>(
     let Some(ch) = text.chars().next() else {
         errors.report(ParseError::new(
             ErrorCode::InternalError,
-            Severity::Error,
             DiagnosticLocation::new(span_of(node)),
             ErrorContext::new(source, span_of(node), ""),
             format!("Empty CA {} token", T::LABEL),
@@ -88,7 +83,6 @@ fn parse_ca_token<'tree, T: CaToken<'tree>>(
         None => {
             errors.report(ParseError::new(
                 ErrorCode::InternalError,
-                Severity::Error,
                 DiagnosticLocation::new(span_of(node)),
                 ErrorContext::new(source, span_of(node), ""),
                 format!("Unknown CA {} character '{ch}'", T::LABEL),
@@ -103,10 +97,13 @@ mod tests {
     use super::*;
     use crate::TreeSitterParser;
     use crate::error::ErrorCollector;
-    use crate::generated_traversal::{FromNodeKind, ParsedSource, SourceBindingError};
 
-    /// Real tokens retain their registries and canonical tree identity.
-    /// A foreign parse with identical bytes is not the producing owner.
+    /// Guards: CA registry dispatch decodes actual native element and delimiter spellings.
+    /// Kind: boundary
+    /// Not a type: SourceBound carries exact tree and bytes. The CA reference spellings still
+    ///   need to be accepted by the corresponding model token registries.
+    /// State: [native-parser-embedded-bytes]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn reference_ca_tokens_keep_typed_registries_and_checked_source_reads() {
         let parser = TreeSitterParser::new().expect("grammar");
@@ -117,22 +114,15 @@ mod tests {
             include_str!("../../../../../../../corpus/reference/ca/nonvocal-and-long-features.cha"),
             include_str!("../../../../../../../corpus/reference/ca/stacked-markers.cha"),
         ] {
-            let parsed = parser
-                .parse_source_incremental(source, None)
-                .expect("parse");
-            let foreign = parser
-                .parse_source_incremental(source, None)
-                .expect("foreign parse");
-            let mut pending = vec![parsed.root_node()];
-            while let Some(node) = pending.pop() {
-                let mut cursor = node.walk();
-                pending.extend(node.children(&mut cursor));
-                if let Some(typed) = CaElementNode::from_node(node) {
-                    check_sources(typed, &parsed, &foreign);
+            let parsed = parser.parse_source(source).expect("parse");
+            for node in parsed.root().expect("root").descendants() {
+                let node = node.expect("readable descendant");
+                if let Some(typed) = node.typed::<CaElementNode>() {
+                    check_source(typed);
                     elements += 1;
                 }
-                if let Some(typed) = CaDelimiterNode::from_node(node) {
-                    check_sources(typed, &parsed, &foreign);
+                if let Some(typed) = node.typed::<CaDelimiterNode>() {
+                    check_source(typed);
                     delimiters += 1;
                 }
             }
@@ -141,16 +131,7 @@ mod tests {
         assert!(delimiters > 0);
     }
 
-    fn check_sources<'tree, T: CaToken<'tree>>(
-        typed: T,
-        parsed: &'tree ParsedSource<'_>,
-        foreign: &'tree ParsedSource<'_>,
-    ) {
-        assert!(matches!(
-            foreign.bind_typed(typed),
-            Err(SourceBindingError::ForeignTree)
-        ));
-        let bound = parsed.bind_typed(typed).expect("canonical CA token");
+    fn check_source<'tree, T: CaToken<'tree>>(bound: SourceBound<'tree, '_, T>) {
         let errors = ErrorCollector::new();
         assert!(parse_ca_token(bound, &errors).into_option().is_some());
         assert!(errors.into_vec().is_empty());

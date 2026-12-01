@@ -19,7 +19,7 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Participants_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#ID_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Languages_Header>
@@ -31,10 +31,9 @@ mod id;
 mod metadata;
 mod participants;
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
 use crate::node_types::{COMMA, PARTICIPANTS_HEADER, WHITESPACES};
 use crate::parser::node_span::span_of;
-use crate::parser::tree_parsing::parser_helpers::unknown_header_from_node;
 use tree_sitter::Node;
 
 // Re-export all header parsing functions
@@ -78,48 +77,6 @@ fn error_is_only_commas(error_node: Node) -> bool {
 /// tier-specific CLAN CHECK 100 diagnostic; a trailing comma in any other header
 /// is rejected generically; any other stray `ERROR`/`MISSING` is reported so
 /// nothing is dropped.
-/// `Header::Unknown` for a header whose value slot the parser could not use.
-///
-/// ONE function for what was FIVE near-identical copies, `unknown_pid_header`,
-/// `unknown_types_header`, `unknown_situation_header`,
-/// `unknown_languages_header` and `unknown_participants_header`, differing only
-/// in the label used when the node text is empty and in the suggested fix.
-/// Eighteen regions each, ninety in total, and a whole-suite branch run on
-/// 2026-09-08 found every one of them with ZERO covered regions.
-///
-/// # Why they are consolidated rather than deleted
-///
-/// Each is the `else` arm of a `let Some(contents) = present(slot)` on a child
-/// the grammar makes REQUIRED, and a triage measured that whenever the header
-/// node exists at all, that child is Present: tree-sitter inserts a MISSING
-/// terminal and reduces normally, and an input it cannot start at all abandons
-/// the line to a document-level ERROR, in which case the header node does not
-/// exist and this code never runs.
-///
-/// That is an empirical claim about the grammar, not a guarantee the types
-/// carry, and deleting a recovery arm on an empirical claim is how a parser
-/// starts panicking on input nobody tried. The honest fix is a typed accessor
-/// that cannot be absent for a required child, which is a change to the
-/// GENERATED traversal. Until then: one copy rather than five, so the arm is
-/// eighteen uncovered regions instead of ninety, and one place to delete when
-/// the type arrives.
-pub(super) fn unknown_header(
-    node: Node,
-    source: &str,
-    suggested_fix: &str,
-    parse_reason: impl Into<String>,
-) -> Result<talkbank_model::model::Header, crate::CstFailure> {
-    // The one builder, in `parser_helpers::header_slots`, since 2026-09-08;
-    // this wrapper keeps the structured headers' calling shape. It used to
-    // take a legacy label too, received and discarded.
-    Ok(unknown_header_from_node(
-        node,
-        source,
-        parse_reason,
-        Some(suggested_fix),
-    )?)
-}
-
 pub(crate) fn report_header_structural_errors(
     header: Node,
     header_kind: &str,
@@ -137,7 +94,6 @@ pub(crate) fn report_header_structural_errors(
         if child.is_missing() {
             errors.report(ParseError::new(
                 ErrorCode::MissingRequiredElement,
-                Severity::Error,
                 location,
                 context,
                 format!(
@@ -161,13 +117,12 @@ pub(crate) fn report_header_structural_errors(
                 )
             };
             errors.report(
-                ParseError::new(code, Severity::Error, location, context, message)
+                ParseError::new(code, location, context, message)
                     .with_suggestion("Remove the trailing comma after the last item"),
             );
         } else {
             errors.report(ParseError::new(
                 ErrorCode::UnparsableHeader,
-                Severity::Error,
                 location,
                 context,
                 "Malformed content in header",

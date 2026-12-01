@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+*CHI:	(4294967296.5) cat dog .
+%mod:	(4294967296.5) kæt dɔg
+%pho:	(4294967296.5) kæt dɔg
+%phoaln:	(4294967296.5)↔(4294967296.5) k↔k,æ↔æ,t↔t d↔d,ɔ↔ɔ,g↔g
+@End

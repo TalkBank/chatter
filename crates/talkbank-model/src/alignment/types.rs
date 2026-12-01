@@ -1,8 +1,8 @@
 //! Common index-pair primitives shared by tier-alignment passes.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Word_Tier>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier>
@@ -23,7 +23,8 @@ use talkbank_derive::SpanShift;
 /// its own pair struct:
 ///
 /// - `AlignmentPair<MainWordIndex, MorItemIndex>`, main↔`%mor`
-/// - `AlignmentPair<MainWordIndex, PhoItemIndex>`, main↔`%pho` / main↔`%mod`
+/// - `AlignmentPair<MainWordIndex, PhoItemIndex>`, main↔`%pho`
+/// - `AlignmentPair<MainWordIndex, ModItemIndex>`, main↔`%mod`
 /// - `AlignmentPair<MainWordIndex, SinItemIndex>`, main↔`%sin`
 ///
 /// `%gra` is a `%mor`↔`%gra` pairing and uses its own typed pair
@@ -31,11 +32,14 @@ use talkbank_derive::SpanShift;
 /// not a structural alignment, see
 /// [`WorTimingSidecar`](super::WorTimingSidecar).
 ///
-/// The type parameters default to `usize` so pre-existing code written
-/// against `AlignmentPair` (without generic arguments) continues to compile
-/// unchanged.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, JsonSchema, SpanShift)]
-pub struct AlignmentPair<S = usize, T = usize> {
+/// Every relationship states its source and target index domains explicitly.
+// The schema definition is named for the two index spaces, so each
+// instantiation says which relation its rows belong to.
+#[derive(
+    Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, JsonSchema, SpanShift,
+)]
+#[schemars(rename = "{S}To{T}AlignmentPair")]
+pub struct AlignmentPair<S, T> {
     /// Index in the source tier (for example the main tier), or `None` for placeholder rows.
     pub source_index: Option<S>,
     /// Index in the target tier (for example `%mor`/`%pho`/`%wor`), or `None` for placeholders.
@@ -47,7 +51,7 @@ impl<S, T> AlignmentPair<S, T> {
     ///
     /// Callers usually pass two `Some` values for normal matches, or one `None`
     /// when recording an insertion/deletion style mismatch.
-    pub fn new(source_index: Option<S>, target_index: Option<T>) -> Self {
+    pub const fn new(source_index: Option<S>, target_index: Option<T>) -> Self {
         Self {
             source_index,
             target_index,
@@ -57,23 +61,15 @@ impl<S, T> AlignmentPair<S, T> {
     /// Returns `true` when this row is a concrete one-to-one match.
     ///
     /// Complete rows are the ones eligible for downstream pairwise joins.
-    pub fn is_complete(&self) -> bool {
+    pub const fn is_complete(&self) -> bool {
         self.source_index.is_some() && self.target_index.is_some()
-    }
-
-    /// Returns `true` when this row represents an unmatched position.
-    ///
-    /// Placeholder rows are emitted only for mismatches and are expected when
-    /// tiers have different alignable counts.
-    pub fn is_placeholder(&self) -> bool {
-        !self.is_complete()
     }
 }
 
 /// The generic `IndexPair` trait uses raw `usize` source/target indices so
-/// code that predates KIB-001 (or consumers that deliberately want a
-/// tier-agnostic view, like the shared `find_source_index_for_target` helper)
-/// keeps working. The bound `Copy + From<usize> + Into<usize>` is satisfied
+/// tier-agnostic algorithms can inspect relationship coordinates. Editor views
+/// retain domain-specific payloads and typed indices through admission.
+/// The bound `Copy + From<usize> + Into<usize>` is satisfied
 /// by `usize` itself and by every domain index newtype in
 /// [`super::indices`].
 impl<S, T> super::traits::IndexPair for AlignmentPair<S, T>
@@ -87,9 +83,5 @@ where
 
     fn target(&self) -> Option<usize> {
         self.target_index.map(Into::into)
-    }
-
-    fn from_indices(source: Option<usize>, target: Option<usize>) -> Self {
-        Self::new(source.map(From::from), target.map(From::from))
     }
 }

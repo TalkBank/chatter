@@ -5,8 +5,8 @@
 //! are already importing from.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 pub use crate::RuleSelection;

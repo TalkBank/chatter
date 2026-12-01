@@ -10,3 +10,8 @@
 # Generated validation fixtures are exact spec inputs. CRLF and lone-CR
 # examples exercise parser behavior, so Git must preserve their actual bytes.
 crates/talkbank-parser-tests/tests/error_corpus/validation_errors/*.cha -text whitespace=cr-at-eol
+
+# The specification's example files are exact inputs in the same way: an
+# example about line endings (spec/rules/E747/) is authored with CRLF or
+# lone CR, and normalizing it would make it show nothing.
+spec/**/*.cha -text whitespace=cr-at-eol

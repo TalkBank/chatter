@@ -23,18 +23,19 @@ mod types;
 pub use apply::{apply_mapping, apply_mapping_chat};
 pub use error::SpeakerIdError;
 pub use identify::{
-    DEFAULT_CONFIDENCE_THRESHOLD, DonorMatchReport, LexicalMatchEvidence, RecordedConfidenceMargin,
-    RecordedDonorMatchReport, RecordedInputFailureKind, RecordedLexicalMatchEvidence,
-    RecordedSpeakerIdentificationAttempt, RecordedSpeakerIdentificationInput,
-    RecordedSpeakerIdentificationOutcome, identify_mapping,
+    AcceptedConfidence, ConfidenceMatch, DEFAULT_CONFIDENCE_THRESHOLD, DonorMatchReport,
+    LexicalMatchEvidence, RecordedConfidenceMargin, RecordedDonorMatchReport,
+    RecordedInputFailureKind, RecordedLexicalMatchEvidence, RecordedSpeakerIdentificationAttempt,
+    RecordedSpeakerIdentificationInput, RecordedSpeakerIdentificationOutcome, RefusedConfidence,
+    identify_mapping,
 };
 pub use judgment::{
     AdultRole, AgeMonths, BlankLabelError, CURRENT_PROMPT_VERSION, ChatMessage, ConsentTierLabel,
-    ConsumeError, DonorCode, HolisticJudgment, JudgmentContext, JudgmentError, JudgmentProvider,
-    JudgmentRequest, LabelKind, ProvenanceMeta, Role, RoleLabel, SampleBudget, SampleTypeLabel,
-    SampleTypeVerdict, SampledUtterance, SessionContextError, SessionContextFile,
-    SessionContextRecord, SessionId, SpeakerSamples, SpeakerVerdict, judgment_to_pending,
-    render_messages, sample_session, session_context,
+    DonorCode, HolisticJudgment, JudgmentContext, JudgmentError, JudgmentProvider, JudgmentRequest,
+    LabelKind, ProvenanceMeta, Role, RoleLabel, SampleBudget, SampleTypeLabel, SampleTypeVerdict,
+    SampledUtterance, SessionContextError, SessionContextFile, SessionContextRecord, SessionId,
+    SpeakerSamples, SpeakerVerdict, judgment_to_pending, render_messages, sample_session,
+    session_context,
 };
 pub use mapping::{MappingSpec, SpeakerAssignment, parse_mapping_spec};
 pub use mapping_admission::MappingAssignmentError;

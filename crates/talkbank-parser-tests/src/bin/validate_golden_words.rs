@@ -14,8 +14,8 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 // Dev tool: panic-on-bad-input via expect() is the convention.
 #![allow(clippy::expect_used)]
@@ -28,6 +28,7 @@ use std::{
     io::Write,
     path::PathBuf,
 };
+use talkbank_model::ChatParser;
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::test_error::TestError;
 
@@ -81,18 +82,20 @@ fn main() -> Result<(), TestError> {
         };
 
         // Try to parse as a word
-        let result = parser.parse_word(&word);
+        let found = talkbank_model::ErrorCollector::new();
+        let result = parser.parse_word(&word, 0, &found).into_option();
 
         match result {
-            Ok(_word) => {
+            Some(_word) => {
                 // Valid word
                 valid_words.push(line.to_string());
             }
-            Err(parse_errors) => {
+            None => {
                 // Invalid word - report it
-                invalid_words.push((word.clone(), parse_errors.errors.clone()));
+                let parse_errors = found.into_vec();
+                invalid_words.push((word.clone(), parse_errors.clone()));
                 eprintln!("INVALID: {:?}", word);
-                for err in &parse_errors.errors {
+                for err in &parse_errors {
                     eprintln!("  Error: {}", err.message);
                 }
             }

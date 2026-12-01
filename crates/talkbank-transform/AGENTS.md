@@ -47,8 +47,9 @@ enhancement and miette rendering; the CLI and the desktop bridge both call it
 and neither keeps a local render path. `validate_files_streaming` and
 `validate_directory_streaming` are the only validation loops; the desktop's
 single-file path once bypassed them and silently diverged on caching, E531
-and stats. Policies (`presentation.rs`) downgrade or hide by code; they never
-alter the retained producer diagnostic.
+and stats. Policies (`presentation.rs`) hide by code; they never alter the
+retained producer diagnostic, and severity, derived from each code's kind, is
+not theirs to change.
 
 ## Verification
 

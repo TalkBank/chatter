@@ -3,12 +3,11 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 use super::{FragmentRangeError, FragmentSource, Span};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use smallvec::SmallVec;
 use std::num::NonZeroUsize;
 
 /// Source excerpt admission failed before a diagnostic context was constructed.
@@ -34,22 +33,11 @@ pub enum SourceExcerptError {
 pub struct ErrorContext {
     /// The source text containing the error
     pub source_text: String,
-    /// Byte offset span highlighting the error (relative to source_text)
+    /// Byte offset span highlighting the error (relative to `source_text`)
     #[serde(flatten)]
     pub span: Span,
-    /// What was expected at this position (multiple possibilities).
-    /// SmallVec avoids heap allocation for the common case of 0-2 items.
-    /// An omitted wire field is the serializer's representation of no listed
-    /// expectations, not evidence for an invented expected token.
-    #[serde(default, skip_serializing_if = "SmallVec::is_empty")]
-    #[schemars(with = "Vec<String>")]
-    pub expected: SmallVec<[String; 2]>,
     /// What was actually found
     pub found: String,
-    /// Starting line number of source_text in the original file (1-indexed)
-    /// Used by miette to display correct line numbers in error output
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub line_offset: Option<NonZeroUsize>,
 }
 
 impl miette::SourceCode for ErrorContext {
@@ -62,7 +50,7 @@ impl miette::SourceCode for ErrorContext {
         read_source_span(
             "input",
             &self.source_text,
-            self.line_offset.unwrap_or(NonZeroUsize::MIN),
+            NonZeroUsize::MIN,
             span,
             context_lines_before,
             context_lines_after,
@@ -114,46 +102,8 @@ impl ErrorContext {
         Self {
             source_text: source_text.into(),
             span,
-            expected: SmallVec::new(),
             found: found.into(),
-            line_offset: None,
         }
-    }
-
-    /// Create error context from reconstructed text (when original source unavailable)
-    ///
-    /// This is useful when validating structures that were parsed but the original
-    /// source text is not available at validation time. The reconstructed text
-    /// (from WriteChat serialization) is used as both source and found text.
-    pub fn from_reconstructed(reconstructed_text: impl Into<String>, span: Span) -> Self {
-        let text = reconstructed_text.into();
-        Self {
-            source_text: text.clone(),
-            span,
-            expected: SmallVec::new(),
-            found: text,
-            line_offset: None,
-        }
-    }
-
-    /// Set the list of expected values for this error context.
-    pub fn with_expected(mut self, expected: impl Into<SmallVec<[String; 2]>>) -> Self {
-        self.expected = expected.into();
-        self
-    }
-
-    /// Set the one-based starting line for miette formatting.
-    ///
-    /// A raw integer cannot bypass nonzero admission:
-    ///
-    /// ```compile_fail
-    /// use talkbank_model::{ErrorContext, Span};
-    /// let context = ErrorContext::new("x", Span::new(0, 1), "x");
-    /// let invalid = context.with_line_offset(0);
-    /// ```
-    pub fn with_line_offset(mut self, line: NonZeroUsize) -> Self {
-        self.line_offset = Some(line);
-        self
     }
 
     /// Create error context from full source text and byte span, calculating line offset automatically
@@ -168,8 +118,6 @@ impl ErrorContext {
         span_end: usize,
         found: impl Into<String>,
     ) -> Result<Self, SourceExcerptError> {
-        use crate::LineColumn;
-
         let text =
             full_source
                 .get(span_start..span_end)
@@ -180,9 +128,6 @@ impl ErrorContext {
                 })?;
         let admitted = FragmentSource::new(text, 0)?;
 
-        // Calculate line number for the start of the span
-        let line = LineColumn::of_offset(span_start, full_source).line;
-
         let source_text = admitted.input().to_owned();
 
         // Create context with relative span (0..length within the snippet)
@@ -191,9 +136,7 @@ impl ErrorContext {
         Ok(Self {
             source_text,
             span: relative_span,
-            expected: SmallVec::new(),
             found: found.into(),
-            line_offset: Some(line),
         })
     }
 }

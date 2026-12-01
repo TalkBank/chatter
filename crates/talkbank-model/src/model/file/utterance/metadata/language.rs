@@ -1,106 +1,232 @@
-//! Utterance-level language metadata computation.
-//!
-//! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Language_Switching>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#SecondLanguage_Marker_Single>
+//! Completed language observations borrow the structure and declaration they read.
+
+use std::convert::Infallible;
+use std::ops::ControlFlow;
+
+use serde::{Serialize, Serializer, ser::SerializeSeq};
 
 use super::super::Utterance;
+use crate::model::language_metadata::{LanguageMetadataWire, WordLanguageInfo, WordLanguages};
+use crate::model::{ChatFile, DeclaredLanguagesRef, LanguageDeclarationError};
+use crate::validation::word::language::{
+    GoverningMarker, LanguageResolution, LanguageResolutionScope,
+};
+use crate::{LanguageMetadata, UtteranceLanguage};
 
-use crate::model::language_metadata::WordLanguages;
-use crate::validation::word::language::{GoverningMarker, LanguageResolution};
-use crate::{LanguageCode, LanguageMetadata, UtteranceLanguage, UtteranceLanguageMetadata};
+/// Completed baseline and per-word resolution for one immutable utterance.
+///
+/// The private producer computes both payloads together from the retained
+/// utterance and declaration. Holding this owner prevents editing either input.
+/// Resolution records unresolved outcomes without claiming model validity.
+#[derive(Debug)]
+#[talkbank_derive::chat_model(infrastructure)]
+pub struct ResolvedUtteranceLanguages<'input> {
+    input: UtteranceLanguageInput<'input>,
+    metadata: LanguageMetadata,
+}
 
-/// Convert validation-layer language resolution into persisted metadata representation.
-fn resolution_to_metadata_languages(resolution: &LanguageResolution) -> WordLanguages {
+impl<'input> ResolvedUtteranceLanguages<'input> {
+    /// The exact utterance whose words were resolved.
+    #[must_use]
+    pub const fn utterance(&self) -> &'input Utterance {
+        self.input.utterance
+    }
+
+    /// The admitted declaration or its actual refusal.
+    pub const fn declaration(
+        &self,
+    ) -> Result<DeclaredLanguagesRef<'input>, LanguageDeclarationError> {
+        self.input.declaration
+    }
+
+    /// Completed baseline resolution, including its provenance.
+    #[must_use]
+    pub const fn baseline(&self) -> &UtteranceLanguage {
+        &self.input.baseline
+    }
+
+    /// Completed per-word assignments in canonical traversal order.
+    #[must_use]
+    pub const fn metadata(&self) -> &LanguageMetadata {
+        &self.metadata
+    }
+
+    /// Detach owned result values, consuming their association with the inputs.
+    #[must_use]
+    pub fn into_parts(self) -> (UtteranceLanguage, LanguageMetadata) {
+        (self.input.baseline, self.metadata)
+    }
+}
+
+/// Completed language analysis tied to the document's actual current headers.
+///
+/// Declaration selection runs once. Each utterance is resolved once and its
+/// result is retained for repeated readers. The immutable borrow excludes
+/// header, order and tier edits while any observation is held. It lends no
+/// document back: an analysis of a parse's read-only view
+/// ([`crate::ReadOnlyChatFile::analyze_languages`]) must not become a
+/// `&ChatFile` of that parse, which would clone into an editable file
+/// without the parse's recovery records.
+#[derive(Debug)]
+#[talkbank_derive::chat_model(infrastructure)]
+pub struct DocumentLanguages<'file> {
+    declaration: Result<DeclaredLanguagesRef<'file>, LanguageDeclarationError>,
+    utterances: Vec<ResolvedUtteranceLanguages<'file>>,
+}
+
+impl<'file> DocumentLanguages<'file> {
+    /// The declaration selected once from this document's headers.
+    pub const fn declaration(
+        &self,
+    ) -> Result<DeclaredLanguagesRef<'file>, LanguageDeclarationError> {
+        self.declaration
+    }
+
+    /// Borrow retained results without walking the source words again.
+    pub fn utterances(&self) -> impl ExactSizeIterator<Item = &ResolvedUtteranceLanguages<'file>> {
+        self.utterances.iter()
+    }
+}
+
+impl ChatFile {
+    /// Resolve language assignments from this immutable document once.
+    ///
+    /// Default language comes from the same nonempty declaration used for
+    /// shortcut and membership resolution. Repeated, rejected, empty and absent
+    /// declarations retain their refusal and supply no invented default.
+    #[must_use]
+    pub fn analyze_languages(&self) -> DocumentLanguages<'_> {
+        let declaration = self.language_declaration();
+        let utterances = self
+            .utterances()
+            .map(|utterance| utterance.resolve_languages(declaration))
+            .collect();
+        DocumentLanguages {
+            declaration,
+            utterances,
+        }
+    }
+}
+
+/// Convert the language validator's resolution into its public analysis value.
+fn resolution_to_metadata_languages(resolution: LanguageResolution) -> WordLanguages {
     match resolution {
-        LanguageResolution::Single(code) => WordLanguages::Single(code.clone()),
-        LanguageResolution::Multiple(codes) => WordLanguages::Multiple(codes.clone()),
-        LanguageResolution::Ambiguous(codes) => WordLanguages::Ambiguous(codes.clone()),
+        LanguageResolution::Single(code) => WordLanguages::Single(code),
+        LanguageResolution::Multiple(codes) => WordLanguages::Multiple(codes),
+        LanguageResolution::Ambiguous(codes) => WordLanguages::Ambiguous(codes),
         LanguageResolution::Unresolved => WordLanguages::Unresolved,
     }
 }
 
 impl Utterance {
-    /// Compute and store language metadata for all alignable words in this utterance.
+    /// Resolve one immutable utterance under an explicit declaration observation.
     ///
-    /// Baseline language is resolved first (`UtteranceLanguage`), then each
-    /// alignable word resolves effective language using:
-    /// - file default from `@Languages`
-    /// - utterance-scoped override (`[- code]`)
-    /// - word-level markers (`@s`, `@s:code`, ambiguous/multiple forms)
-    ///
-    /// # Parameters
-    /// - `default_language`: primary language from `@Languages`
-    /// - `declared_languages`: full ordered `@Languages` list for disambiguation
-    pub fn compute_language_metadata(
-        &mut self,
-        default_language: Option<&LanguageCode>,
-        declared_languages: &[LanguageCode],
-    ) {
-        self.compute_language_metadata_with_declaration(
-            default_language,
-            crate::model::DeclaredLanguagesRef::new(declared_languages),
-        );
+    /// Fragment consumers supply their actual context. Whole-document consumers
+    /// use [`ChatFile::analyze_languages`] to bind the declaration automatically.
+    /// Both baseline and word assignments belong to the returned completed owner.
+    #[must_use]
+    pub fn resolve_languages<'input>(
+        &'input self,
+        declaration: Result<DeclaredLanguagesRef<'input>, LanguageDeclarationError>,
+    ) -> ResolvedUtteranceLanguages<'input> {
+        let input = self.language_input(declaration);
+        let mut metadata = LanguageMetadata::new(input.baseline.code().cloned());
+        match input.visit(|word| {
+            metadata.push(word);
+            ControlFlow::<Infallible>::Continue(())
+        }) {
+            ControlFlow::Continue(()) => ResolvedUtteranceLanguages { input, metadata },
+            ControlFlow::Break(never) => match never {},
+        }
     }
 
-    /// Resolve metadata without converting a rejected declaration to an empty list.
-    pub fn compute_language_metadata_with_declaration(
-        &mut self,
-        default_language: Option<&LanguageCode>,
-        declared_languages: Result<
-            crate::model::DeclaredLanguagesRef<'_>,
-            crate::model::LanguageDeclarationError,
-        >,
-    ) {
-        // Determine utterance baseline language state.
-        self.utterance_language = if let Some(code) = self.main.content.language_code.as_ref() {
+    /// Retain the actual utterance and its language site through a word traversal.
+    pub(crate) fn language_input<'input>(
+        &'input self,
+        declaration: Result<DeclaredLanguagesRef<'input>, LanguageDeclarationError>,
+    ) -> UtteranceLanguageInput<'input> {
+        UtteranceLanguageInput::new(self, declaration)
+    }
+}
+
+/// One source-bound language input serves owned analysis and streaming JSON.
+#[derive(Debug)]
+pub(crate) struct UtteranceLanguageInput<'input> {
+    utterance: &'input Utterance,
+    declaration: Result<DeclaredLanguagesRef<'input>, LanguageDeclarationError>,
+    baseline: UtteranceLanguage,
+}
+
+impl<'input> UtteranceLanguageInput<'input> {
+    fn new(
+        utterance: &'input Utterance,
+        declaration: Result<DeclaredLanguagesRef<'input>, LanguageDeclarationError>,
+    ) -> Self {
+        let baseline = if let Some(code) = utterance.main.content.language_code.as_ref() {
             UtteranceLanguage::ResolvedTierScoped {
                 code: code.code.clone(),
             }
-        } else if let Some(code) = default_language {
-            UtteranceLanguage::ResolvedDefault { code: code.clone() }
+        } else if let Ok(declared) = declaration {
+            UtteranceLanguage::ResolvedDefault {
+                code: declared.primary().clone(),
+            }
         } else {
             UtteranceLanguage::Unresolved
         };
+        Self {
+            utterance,
+            declaration,
+            baseline,
+        }
+    }
 
-        let tier_language = self.utterance_language.code();
-        let mut metadata = LanguageMetadata::new(tier_language.cloned());
+    fn visit<B>(
+        &self,
+        mut visit: impl FnMut(WordLanguageInfo) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        use crate::alignment::helpers::{WordItem, try_walk_words_scoped};
 
-        use crate::alignment::helpers::WordItem;
-
-        // `walk_words` with no domain IS this traversal, and chatter design
-        // rule 4 names it as the meaning of in-order main-tier order. With
-        // `domain: None` it recurses every container (verified against
-        // `descent::descend`, which enters every container when the domain is
-        // `None`) and yields word-like leaves.
-        //
-        // The previous version of this function hand-rolled the same descent,
-        // which made it the fifth main-tier traversal in the crate. The bug it
-        // was fixing was caused by exactly that: a private walk with its own
-        // leaf set, disagreeing with the shared one.
-        crate::alignment::helpers::walk_words_scoped(
-            &self.main.content.content,
+        let resolution = LanguageResolutionScope::new(self.baseline.code(), self.declaration);
+        try_walk_words_scoped(
+            &self.utterance.main.content.content,
             None,
             &mut |leaf, scope| {
-                // The PRODUCED form for a replacement: `dog [: cat]` records
-                // the language of what was said, not of the correction.
                 let word = match leaf {
                     WordItem::Word(word) => word,
                     WordItem::ReplacedWord(replaced) => &replaced.word,
-                    // A separator is not a word and gets no language record.
-                    WordItem::Separator(_) => return,
+                    WordItem::Separator(_) => return ControlFlow::Continue(()),
                 };
                 let governor = GoverningMarker::of(word, scope.span());
-                let outcome = governor.resolve_with_declaration(tier_language, declared_languages);
-                let source = governor.source(&outcome.resolution, &self.utterance_language);
-                metadata.add_word(
-                    resolution_to_metadata_languages(&outcome.resolution),
+                let outcome = governor.resolve_in_scope(&resolution);
+                let source = governor.source(&outcome.resolution, &self.baseline);
+                visit(WordLanguageInfo::new(
+                    resolution_to_metadata_languages(outcome.resolution),
                     source,
-                );
+                ))
             },
-        );
+        )
+    }
+}
 
-        self.language_metadata = UtteranceLanguageMetadata::computed(metadata);
+impl Serialize for UtteranceLanguageInput<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        LanguageMetadataWire::new(self.baseline.code(), WordAssignments(self)).serialize(serializer)
+    }
+}
+
+struct WordAssignments<'frame, 'input>(&'frame UtteranceLanguageInput<'input>);
+
+impl Serialize for WordAssignments<'_, '_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut sequence = serializer.serialize_seq(None)?;
+        match self
+            .0
+            .visit(|word| match sequence.serialize_element(&word) {
+                Ok(()) => ControlFlow::Continue(()),
+                Err(error) => ControlFlow::Break(error),
+            }) {
+            ControlFlow::Continue(()) => sequence.end(),
+            ControlFlow::Break(error) => Err(error),
+        }
     }
 }

@@ -18,13 +18,13 @@
 //! A [`Verdict::MustFail`] probe proves a rule fires. A [`Verdict::MustPass`]
 //! probe proves a rule is not merely a blanket refusal: a gate that rejects
 //! every tree passes every must-fail probe and is worthless. Every suite
-//! carries [`Probe::control`], the unmodified tree, for exactly that reason,
+//! carries `Probe::control`, the unmodified tree, for exactly that reason,
 //! and several carry a planted must-pass as well, which is the only way to
 //! reach a sub-rule whose job is NOT to fire (a nested match that does not
 //! implicate its parent, a helper call that clears a test).
 //!
 //! A [`Verdict::MustNotJudge`] probe proves the THIRD thing an
-//! [`Outcome`](crate::gate::Outcome) can say. Until it existed the verdict had
+//! [`Outcome`] can say. Until it existed the verdict had
 //! two cases against an outcome that has three, so `Unavailable` was a probe
 //! ERROR under both and no probe could assert that a gate correctly declines
 //! to judge a tree it cannot read. That left the exact defect the third case
@@ -41,7 +41,7 @@ use crate::gate::{Outcome, Tier};
 /// ONE VARIANT PER [`Outcome`] CASE, which is the property to preserve: a
 /// verdict with fewer cases than the outcome it judges cannot express a
 /// demand for the missing one, and the gap is silent because every probe still
-/// passes. [`judge`] matches the two against each other as a PAIR with no
+/// passes. `judge` matches the two against each other as a PAIR with no
 /// catch-all, so a new case on either side does not compile until every
 /// pairing with it has been given a meaning.
 ///
@@ -267,7 +267,7 @@ impl fmt::Display for UnprovenRule {
     /// A rule without its `why` is a bare confession. The binary printed the
     /// short form and the integration test printed the long one, so the
     /// renderer a human reaches for while writing a probe showed strictly less
-    /// than CI did; that is exactly the accidental variation [`listing`] was
+    /// than CI did; that is exactly the accidental variation [`crate::gate::listing`] was
     /// extracted to stop.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}\n      {}", self.rule, self.why)
@@ -301,11 +301,7 @@ pub fn unproven_listing() -> String {
 /// should re-derive the other's.
 pub struct ProbeReport {
     observations: Vec<String>,
-    problems: Vec<String>,
-    /// The evidence this run rests on: a witness issued by one of the planted
-    /// trees a gate actually read. `None` means no gate reported clean over any
-    /// tree, so there is nothing to say the run judged a real checkout.
-    examined: Option<crate::gate::Examined>,
+    result: Result<crate::gate::CleanVerdict, String>,
 }
 
 impl ProbeReport {
@@ -315,31 +311,11 @@ impl ProbeReport {
         &self.observations
     }
 
-    /// The operator-facing result.
-    ///
-    /// One call, not a predicate beside a formatter: the renderer prints it
-    /// and the gate IS it, so the two cannot disagree. That is the same shape
-    /// `content_catch_alls::Audit::outcome` already uses, for the same reason.
-    #[must_use]
-    pub fn outcome(&self) -> Outcome {
-        if !self.problems.is_empty() {
-            return Outcome::failed(crate::gate::report(self.problems.clone()));
-        }
-        // The harness's own evidence is second-hand and says so: it is the
-        // witness a gate handed back from a tree it read, carried here rather
-        // than minted, so this run cannot claim to have judged a checkout it
-        // never opened. Every suite carries a control probe, so a clean run
-        // always has one.
-        Outcome::clean_if_examined(
-            format!(
-                "{} probe(s) over {} gate(s): every planted violation was \
-                 rejected, every accepted tree was accepted, and every \
-                 unjudgeable tree was declined",
-                self.observations.len(),
-                crate::gate::ALL.len()
-            ),
-            self.examined,
-        )
+    /// Consume the already completed judgment and its retained read evidence.
+    /// A probe run reports a checked result even when a planted gate correctly
+    /// declines its own input. Its completed report has no unavailable state.
+    pub fn into_result(self) -> Result<crate::gate::CleanVerdict, String> {
+        self.result
     }
 }
 
@@ -442,10 +418,23 @@ pub fn run_all() -> ProbeReport {
         }
     }
 
+    let result = if problems.is_empty() {
+        crate::gate::CleanVerdict::admit(
+            format!(
+                "{} probe(s) over {} gate(s): every planted violation was \
+                 rejected, every accepted tree was accepted, and every \
+                 unjudgeable tree was declined",
+                observations.len(),
+                crate::gate::ALL.len(),
+            ),
+            examined,
+        )
+    } else {
+        Err(crate::gate::report(problems))
+    };
     ProbeReport {
         observations,
-        problems,
-        examined,
+        result,
     }
 }
 

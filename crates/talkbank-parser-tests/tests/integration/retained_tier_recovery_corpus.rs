@@ -2,7 +2,7 @@
 //!
 //! These contracts retain their authored/reference inputs and independent
 //! recovery expectations. A producer fault cannot count as successful detection
-//! of invalid CHAT, even when its presentation severity has been downgraded.
+//! of invalid CHAT.
 
 use talkbank_model::{CompletedDiagnostics, ErrorCollector};
 

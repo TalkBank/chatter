@@ -5,7 +5,7 @@ use std::ops::Range;
 use super::LexedSource;
 use crate::{
     lexer::LexerSpan,
-    source_text::{InvalidSourceRange, SourceSlice, SourceText},
+    source_text::{SourceSlice, SourceSpanSlice},
     token::Token,
 };
 use talkbank_model::{ErrorSink, Span};
@@ -13,8 +13,6 @@ use talkbank_model::{ErrorSink, Span};
 /// A selected region cannot be described by the current lexer run.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RegionFault {
-    #[error(transparent)]
-    Source(#[from] InvalidSourceRange),
     #[error("native lexer region at token {at} is empty")]
     Empty { at: usize },
     #[error("native lexer region {start}..{end} is outside its {tokens} tokens")]
@@ -34,7 +32,6 @@ impl RegionFault {
     pub(super) fn report(self, errors: &impl ErrorSink) -> ReportedRegionFailure {
         errors.report(talkbank_model::ParseError::new(
             talkbank_model::ErrorCode::InternalError,
-            talkbank_model::Severity::Error,
             talkbank_model::DiagnosticLocation::Unlocated,
             None,
             self.to_string(),
@@ -69,36 +66,35 @@ impl<'tokens, 'source> NonEmptyRegion<'tokens, 'source> {
     ) -> Result<Self, RegionFault> {
         let at = range.start;
         let selected = owner.select_range(range)?;
-        Self::from_slices(selected.source, selected.tokens, selected.spans, at)
+        Self::from_slices(selected.tokens, selected.ranges).ok_or(RegionFault::Empty { at })
     }
 
-    pub(super) fn whole(owner: &'tokens LexedSource<'source>) -> Result<Option<Self>, RegionFault> {
-        if owner.tokens.is_empty() {
-            return Ok(None);
-        }
-        Self::from_slices(owner.source, &owner.tokens, &owner.spans, 0).map(Some)
+    pub(super) fn whole(owner: &'tokens LexedSource<'source>) -> Option<Self> {
+        Self::from_slices(&owner.tokens, owner.ranges.whole())
     }
 
     fn from_slices(
-        source: &'source str,
         tokens: &'tokens [Token<'source>],
-        spans: &'tokens [LexerSpan],
-        at: usize,
-    ) -> Result<Self, RegionFault> {
-        // Both slices come from the same range of the owner's one unzip.
+        ranges: SourceSpanSlice<'tokens, 'source>,
+    ) -> Option<Self> {
+        // Both slices come from the same admitted lexer collection.
         // Their storage is private and cannot change during this borrow.
-        let first = spans.first().ok_or(RegionFault::Empty { at })?;
-        let last = spans.last().ok_or(RegionFault::Empty { at })?;
-        let last_token = tokens.last().ok_or(RegionFault::Empty { at })?;
+        let ranges = ranges.nonempty()?;
+        let source = ranges.source_slice();
+        let spans = ranges.spans();
+        let first = ranges.first();
+        let last = ranges.last();
+        // The lexer collection appends one token for each admitted range.
+        // A nonempty range selection therefore proves this token exists.
+        let last_token = &tokens[tokens.len() - 1];
         let ending = if matches!(last_token, Token::Newline(_)) {
             RegionEnding::LogicalNewline
-        } else if last.end == source.len() {
+        } else if last.end == source.source().whole().end() {
             RegionEnding::BufferEnd
         } else {
             RegionEnding::UnprovenStop
         };
-        let source = SourceText::new(source).slice(first.start..last.end)?;
-        Ok(Self {
+        Some(Self {
             source,
             tokens,
             spans,
@@ -109,22 +105,22 @@ impl<'tokens, 'source> NonEmptyRegion<'tokens, 'source> {
     }
 
     /// Borrow the admitted tokens without another index-range selection.
-    pub(crate) fn tokens(&self) -> &'tokens [Token<'source>] {
+    pub(crate) const fn tokens(&self) -> &'tokens [Token<'source>] {
         self.tokens
     }
 
     /// The original source borrowed by every token in this region.
-    pub(crate) fn source_text(&self) -> crate::source_text::SourceText<'source> {
+    pub(crate) const fn source_text(&self) -> crate::source_text::SourceText<'source> {
         self.source.source()
     }
 
     /// Its first token through its last token, including a selected ending.
-    pub(crate) fn extent(&self) -> Span {
+    pub(crate) const fn extent(&self) -> Span {
         self.source.span()
     }
 
     /// Retain the admitted bytes and their original source together.
-    pub(crate) fn source_slice(&self) -> SourceSlice<'source> {
+    pub(crate) const fn source_slice(&self) -> SourceSlice<'source> {
         self.source
     }
 
@@ -135,24 +131,6 @@ impl<'tokens, 'source> NonEmptyRegion<'tokens, 'source> {
         self.tokens.iter().zip(self.spans.iter().cloned())
     }
 
-    /// Inspect original whitespace items only after their region is admitted.
-    pub(super) fn whitespace_items(self) -> impl Iterator<Item = super::LocatedItem<'source>> {
-        let extent = self.extent();
-        self.source
-            .text()
-            .split_inclusive(char::is_whitespace)
-            .scan(extent.start(), |cursor, chunk| {
-                let start = *cursor;
-                *cursor += chunk.len();
-                let text = chunk.trim_end_matches(char::is_whitespace);
-                Some(super::LocatedItem {
-                    text,
-                    span: Span::new(start, start + text.len()),
-                })
-            })
-            .filter(|item| !item.text.is_empty())
-    }
-
     /// Diagnose this region using only its owning original source.
     pub(crate) fn report_error(
         &self,
@@ -160,10 +138,14 @@ impl<'tokens, 'source> NonEmptyRegion<'tokens, 'source> {
         message: &str,
         errors: &impl ErrorSink,
     ) {
+        errors.report(self.error(code, message));
+    }
+
+    /// The diagnostic of this region, located on it, in its source.
+    fn error(&self, code: talkbank_model::ErrorCode, message: &str) -> talkbank_model::ParseError {
         let extent = self.extent();
-        errors.report(talkbank_model::ParseError::new(
+        talkbank_model::ParseError::new(
             code,
-            talkbank_model::Severity::Error,
             talkbank_model::DiagnosticLocation::new(extent),
             talkbank_model::ErrorContext::new(
                 self.source.source().whole_slice().text(),
@@ -171,7 +153,22 @@ impl<'tokens, 'source> NonEmptyRegion<'tokens, 'source> {
                 "native_region",
             ),
             message,
-        ));
+        )
+    }
+
+    /// "This structured tier's body could not be read" (E316), located on
+    /// the body this region holds, in the model's wording (`message`): one
+    /// report for a tier of a whole file and a tier fragment alike, with
+    /// the finding a refusal carries.
+    pub(crate) fn report_unreadable_body(
+        &self,
+        message: &str,
+        errors: &impl ErrorSink,
+    ) -> talkbank_model::RecoveryFinding {
+        talkbank_model::RecoveryFinding::report_refusal(
+            errors,
+            self.error(talkbank_model::ErrorCode::UnparsableContent, message),
+        )
     }
 
     /// Admit the native main-tier head and place its whole original line.
@@ -220,11 +217,10 @@ impl<'tokens, 'source> NonEmptyRegion<'tokens, 'source> {
     }
 
     /// Header provenance from this admitted logical line, not caller indices.
-    pub(crate) fn locate_header(
+    pub(crate) const fn locate_header(
         &self,
         header: talkbank_model::model::Header,
-        separator: talkbank_model::model::TierSeparator,
     ) -> crate::ast::LocatedHeader<'source> {
-        crate::ast::LocatedHeader::from_lexed(header, self.source_slice(), separator)
+        crate::ast::LocatedHeader::from_lexed(header, self.source_slice())
     }
 }

@@ -8,7 +8,6 @@ Err(
         errors: [
             ParseError {
                 code: InvalidFormType,
-                severity: Error,
                 location: Known {
                     span: Span {
                         start: 0,
@@ -23,18 +22,13 @@ Err(
                             start: 0,
                             end: 7,
                         },
-                        expected: [],
                         found: "hello@z",
-                        line_offset: None,
                     },
                 ),
                 labels: [],
                 message: "Invalid or undeclared form marker '@z'",
                 suggestion: Some(
                     "Valid form markers: @b @c @d @f @fp @g @i @k @l @ls @n @o @p @q @sas @si @sl @t @u @wp @x @z:<label>",
-                ),
-                help_url: Some(
-                    "https://talkbank.org/errors/E203",
                 ),
             },
         ],

@@ -14,7 +14,7 @@
 //! Where:
 //! - **g**: Gesture marker
 //! - **referent**: What the gesture refers to (object, location, person)
-//! - **gesture_type**: Type of gesture (dpoint, hold, give, etc.)
+//! - **`gesture_type`**: Type of gesture (dpoint, hold, give, etc.)
 //!
 //! # Token Types
 //!

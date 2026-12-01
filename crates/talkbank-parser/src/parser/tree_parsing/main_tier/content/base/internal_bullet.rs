@@ -1,7 +1,7 @@
 //! Parsing for media bullets embedded in main-tier content.
 
 use crate::error::ErrorSink;
-use crate::generated_traversal::{AsRawNode, BulletNode, SourceBound};
+use crate::generated_views::{AsRawNode, BulletNode, SourceBound};
 use crate::model::UtteranceContent;
 use crate::parser::tree_parsing::media_bullet::parse_bullet_node;
 use talkbank_model::ParseOutcome;

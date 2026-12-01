@@ -102,7 +102,7 @@ impl Gate for GateDisciplineGate {
             if !path.extension_is("rs") {
                 continue;
             }
-            let text = match tree.read_to_string(&path) {
+            let text = match tree.read_text(&path) {
                 Ok(text) => text,
                 Err(err) => {
                     return Outcome::failed(format!(
@@ -389,6 +389,15 @@ mod tests {
     /// SURVIVES: behaviour a signature cannot state. Whether a file declares a
     /// gate is a question about its text, and the two answers this got wrong
     /// were a doc comment and a string literal.
+    /// Guards: Rust comments and string literals cannot invent gate declarations
+    /// Kind: boundary
+    /// Not a type: ReadTree is the admitted gate-input capability and gate probes operate through
+    ///   its overlay. The discipline scanner classifies raw Rust text before admitting a GateFile;
+    ///   its declaration/body and forbidden-spelling judgments remain lexical source decisions.
+    ///   Actual source containing quoted impl Gate for must remain out of scope while a real impl
+    ///   declaration contributes exactly one gate.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_mention_in_a_comment_or_a_string_does_not_declare_a_gate() {
         let path = RelPath::new("probe.rs");
@@ -418,6 +427,15 @@ mod tests {
     /// next `{` after one swallows whatever function follows it. `gate.rs`
     /// declares `fn check(..) -> Outcome;` and this used to hand back
     /// `listing`'s body as a gate's own.
+    /// Guards: Trait method declarations cannot capture a following function body
+    /// Kind: boundary
+    /// Not a type: ReadTree is the admitted gate-input capability and gate probes operate through
+    ///   its overlay. The discipline scanner classifies raw Rust text before admitting a GateFile;
+    ///   its declaration/body and forbidden-spelling judgments remain lexical source decisions. The
+    ///   concrete trait signature followed by a filesystem-reading listing function must contribute
+    ///   no check body after lexical blanking.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_bodyless_declaration_contributes_no_body() {
         let source = blank_literals(
@@ -433,6 +451,15 @@ mod tests {
 
     /// SURVIVES: behaviour. The two must both be found, and the second must not
     /// swallow the first.
+    /// Guards: Separate Rust gate implementations retain both method bodies
+    /// Kind: boundary
+    /// Not a type: ReadTree is the admitted gate-input capability and gate probes operate through
+    ///   its overlay. The discipline scanner classifies raw Rust text before admitting a GateFile;
+    ///   its declaration/body and forbidden-spelling judgments remain lexical source decisions. The
+    ///   actual pair of impl declarations must produce two distinct check-body ranges after string
+    ///   and comment blanking.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn two_implementations_in_one_file_yield_two_bodies() {
         let source = blank_literals(
@@ -447,6 +474,15 @@ mod tests {
     /// SURVIVES: policy. WHICH calls reach a checkout directly is a judgement
     /// about this codebase's own API, not a fact a type carries. Pinned so the
     /// list cannot quietly lose an entry.
+    /// Guards: Canonical direct-read spellings retain their declared policy vocabulary
+    /// Kind: policy
+    /// Not a type: ReadTree is the admitted gate-input capability and gate probes operate through
+    ///   its overlay. The discipline scanner classifies raw Rust text before admitting a GateFile;
+    ///   its declaration/body and forbidden-spelling judgments remain lexical source decisions. The
+    ///   five authored direct-read spellings encode the reviewed policy for checkout access through
+    ///   Tree constructors, filesystem calls and include_str.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn the_forbidden_list_names_every_route_to_a_checkout() {
         let named: Vec<&str> = FORBIDDEN.iter().map(|(call, _)| *call).collect();

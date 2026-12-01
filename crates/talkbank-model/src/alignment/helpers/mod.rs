@@ -5,8 +5,8 @@
 //! in one place prevents drift between per-tier aligners.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Word_Tier>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier>
@@ -16,16 +16,18 @@ mod descent;
 mod domain;
 mod measurement;
 pub mod overlap;
-pub mod overlap_groups;
+mod position_word;
 mod positions;
 mod rules;
 mod walk;
 
 pub use count::{
-    MorAlignableWordCount, MorItemCount, MorPosition, PhoWordPosition, TierPosition,
-    collect_tier_items, count_tier_positions, count_tier_positions_until, visit_mor_positions,
-    visit_pho_words,
+    MorAlignableWordCount, MorItemCount, MorPosition, PhoPosition, PhoWordPosition, SinPosition,
+    TierPosition, collect_tier_items, count_tier_positions, try_visit_mor_positions,
+    try_visit_pho_positions, try_visit_sin_positions, visit_mor_positions, visit_pho_positions,
+    visit_pho_words, visit_sin_positions,
 };
+pub(crate) use count::{MorphologyAndSignPositions, PhoSlot, visit_pho_slots};
 
 /// Render any [`WriteChat`](crate::model::WriteChat) value into owned text
 /// for alignment diagnostic messages.
@@ -36,14 +38,13 @@ pub fn to_chat_display_string<T: crate::model::WriteChat>(item: &T) -> String {
 }
 pub use domain::{NotPositional, PositionalDomain, TierDomain};
 pub use overlap::{OverlapMarkerInfo, OverlapRegion, OverlapRegionKind, extract_overlap_info};
-pub use overlap_groups::{
-    FileOverlapAnalysis, OverlapAnchor, OverlapGroup, PerUtteranceOverlap, analyze_file_overlaps,
+pub use rules::{
+    SpokenOriginal, TierWord, annotations_have_alignment_ignore, is_tag_marker_separator,
+    spoken_replacement,
 };
-pub(crate) use rules::admit_text_for_tier;
-pub use rules::should_align_replaced_word_in_pho_sin;
-pub use rules::{annotations_have_alignment_ignore, counts_for_tier, is_tag_marker_separator};
 pub use walk::{
     BoundedWordStep, ContentItem, ContentItemMut, LanguageScope, WordItem, WordItemMut,
+    try_walk_content, try_walk_words, try_walk_words_scoped, visit_counted_words,
     walk_code_switch_spans, walk_content, walk_content_mut, walk_words, walk_words_bounded,
     walk_words_mut, walk_words_scoped,
 };

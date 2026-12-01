@@ -3,242 +3,222 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use super::find_alignment_hover_info;
-use crate::test_fixtures::{parse_tree_incremental, valid_chat_with_alignments};
+use crate::test_fixtures::{AlignmentReference, anonymous_analysis, quiet_analysis};
 use tower_lsp::lsp_types::Position;
 
-/// Presentation must consume the model's independent source positions, not
-/// re-create a positional mapping from the hovered alignment-word index.
+/// Guards: Native Phon companion hover follows actual word coordinates and independently bound
+///   source tiers across continuations, pauses and genuine refused/source-unavailable inputs.
+/// Kind: contract
+/// Not a type: SelectedCompanion binds the native cursor to an actual model word before consuming
+///   source lookup. Real CHAT bytes still determine token geometry and the model's binding outcome.
+///   Dutch second-word controls and pause rows must retain exact model/actual labels under LF CRLF
+///   and CR, including continuation indentation and Unicode segment spellings.
+/// State: Each source/layout/line-ending variant owns one native analysis reused by all its
+///   queries and one associated line index. QuietAnalysis admits clean controls; rejected controls retain their actual findings.
+///   No mutable model copy or raw model/tree/text tuple constructs an editor selection.
+/// Concurrency: Immutable source analyses and response buffers are local. The actual parser is
+///   required for geometry; no filesystem network process or clock participates.
 #[test]
-fn phon_hover_uses_independent_source_positions() -> Result<(), String> {
-    let content = include_str!(
-        "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E740_4.cha"
-    );
-    let (chat_file, tree) = parse_and_validate_chat_file(content)?;
-    let (line, text) = content
-        .lines()
-        .enumerate()
-        .find(|(_, line)| line.starts_with("%xphoaln:"))
-        .ok_or("Missing fixture alignment tier")?;
-    for (token, model, actual) in [
-        ("(.)↔∅", Some("(.)"), None),
-        ("k↔k", Some("kæt"), Some("kæt")),
-        ("∅↔(..)", None, Some("(..)")),
-        ("d↔d", Some("dɔg"), Some("dɔg")),
-    ] {
-        let offset = text.find(token).ok_or("Missing fixture token")?;
-        let position = Position::new(line as u32, text[..offset].encode_utf16().count() as u32);
-        let info = find_alignment_hover_info(&chat_file, &tree, position, content)
-            .ok_or("Missing Phon hover")?;
-        assert_eq!(info.aligned_to_mod.as_deref(), model, "{token}");
-        assert_eq!(info.aligned_to_pho.as_deref(), actual, "{token}");
+fn native_phon_companions_retain_source_geometry_and_binding_outcomes() {
+    use crate::alignment::AlignmentHoverInfo;
+    use crate::backend::diagnostics::SyntaxAnalysis;
+    use crate::backend::utils::LineIndex;
+
+    struct NativeQueries<'syntax, 'source> {
+        syntax: &'syntax SyntaxAnalysis<'source>,
+        lines: LineIndex<'syntax>,
     }
-    let mut utterance = crate::test_fixtures::first_utterance(chat_file)?;
-    utterance.alignments = None;
-    let offset = text.find("k↔k").ok_or("Missing fixture token")?;
-    let position = Position::new(line as u32, text[..offset].encode_utf16().count() as u32);
-    let info = super::find_phoaln_tier_hover_info(&utterance, position, content)
-        .ok_or("Missing local Phon hover without alignment metadata")?;
-    assert_eq!(info.aligned_to_mod, None);
-    assert_eq!(info.aligned_to_pho, None);
-    assert!(
-        !info.details.is_empty(),
-        "Local segment detail remains available"
-    );
-    Ok(())
+    impl<'syntax, 'source> NativeQueries<'syntax, 'source> {
+        fn new(syntax: &'syntax SyntaxAnalysis<'source>) -> Self {
+            Self {
+                syntax,
+                lines: syntax.line_index(),
+            }
+        }
+        fn hover(&self, token: &str) -> AlignmentHoverInfo {
+            let offset = self.syntax.source().find(token).expect("fixture token");
+            let position = self.lines.offset_to_position(offset);
+            find_alignment_hover_info(self.syntax, position).expect("native companion hover")
+        }
+    }
+    let reference = include_str!("../../../../corpus/reference/tiers/phon-syllabification.cha");
+    let pauses = include_str!("../../../../spec/rules/E740/pause-on-both-tiers-control.cha");
+    let timed = include_str!("../../../../spec/rules/E740/large-timed-pause-control.cha");
+    for (source, expected) in [
+        (
+            reference,
+            vec![
+                ("ˈj:Oa:N", Some("ˈja"), None),
+                ("ˈj:Oɛ:N", None, Some("ˈjɛ")),
+                ("j↔j,a↔ɛ", Some("ˈja"), Some("ˈjɛ")),
+            ],
+        ),
+        (
+            pauses,
+            vec![
+                ("k↔k", Some("kæt"), Some("kæt")),
+                ("(.)↔(.)", Some("(.)"), Some("(.)")),
+                ("d↔d", Some("dɔg"), Some("dɔg")),
+            ],
+        ),
+        (
+            timed,
+            vec![
+                (
+                    "(4294967296.5)↔(4294967296.5)",
+                    Some("(4294967296.5)"),
+                    Some("(4294967296.5)"),
+                ),
+                ("k↔k,æ↔æ,t↔t", Some("kæt"), Some("kæt")),
+                ("d↔d,ɔ↔ɔ,g↔g", Some("dɔg"), Some("dɔg")),
+            ],
+        ),
+    ] {
+        let continued = source
+            .replace(" ˈj:Oa:N", " \n\t  ˈj:Oa:N")
+            .replace(" ˈj:Oɛ:N", " \n\t  ˈj:Oɛ:N")
+            .replace(" j↔j", " \n\t  j↔j")
+            .replace(" (.)↔(.)", " \n\t  (.)↔(.)")
+            .replace(" d↔d", " \n\t  d↔d");
+        for layout in [source, continued.as_str()] {
+            for ending in ["\n", "\r\n", "\r"] {
+                let source = layout.replace('\n', ending);
+                let analysis = quiet_analysis(&source).expect("quiet fixture");
+                let syntax = analysis.syntax().expect("native syntax");
+                let queries = NativeQueries::new(&syntax);
+                for (token, model, actual) in &expected {
+                    let info = queries.hover(token);
+                    assert_eq!(info.aligned_to_mod.as_deref(), *model, "{token}");
+                    assert_eq!(info.aligned_to_pho.as_deref(), *actual, "{token}");
+                    if *token == "j↔j,a↔ɛ" {
+                        assert_eq!(
+                            info.details,
+                            vec![
+                                ("Segment".into(), "j↔j".into()),
+                                ("Segment".into(), "a↔ɛ".into())
+                            ]
+                        );
+                    }
+                }
+            }
+        }
+    }
+    for (source, token, code, actual) in [
+        (
+            include_str!("../../../../spec/rules/E736/unknown-code.cha"),
+            "k:Oæ:Nt:Z",
+            "E736",
+            Some("kæt"),
+        ),
+        (
+            include_str!("../../../../spec/rules/E735/unit-with-no-phone.cha"),
+            ":Oæ:Nt:C",
+            "E735",
+            None,
+        ),
+    ] {
+        for ending in ["\n", "\r\n", "\r"] {
+            let source = source.replace('\n', ending);
+            let analysis = anonymous_analysis(&source);
+            assert!(
+                analysis
+                    .diagnostics()
+                    .iter()
+                    .any(|finding| finding.protocol().code
+                        == Some(tower_lsp::lsp_types::NumberOrString::String(code.into())))
+            );
+            let syntax = analysis.syntax().expect("native rejected-source syntax");
+            let queries = NativeQueries::new(&syntax);
+            let info = queries.hover(token);
+            assert_eq!(info.element_content, token);
+            assert_eq!(info.aligned_to_mod, None);
+            assert_eq!(info.aligned_to_pho.as_deref(), actual);
+        }
+    }
+    let missing_model = reference
+        .lines()
+        .filter(|line| !line.starts_with("%mod:"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    for ending in ["\n", "\r\n", "\r"] {
+        let source = missing_model.replace('\n', ending);
+        let analysis = anonymous_analysis(&source);
+        let syntax = analysis.syntax().expect("native source-unavailable syntax");
+        let queries = NativeQueries::new(&syntax);
+        for token in ["ˈj:Oa:N", "j↔j,a↔ɛ"] {
+            let info = queries.hover(token);
+            assert_eq!(info.aligned_to_mod, None);
+            assert_eq!(info.aligned_to_pho, None);
+        }
+        assert_eq!(
+            queries.hover("ˈj:Oɛ:N").aligned_to_pho.as_deref(),
+            Some("ˈjɛ")
+        );
+    }
 }
 
-/// The parsed, aligned file and the CST the hover resolvers read, for a
-/// fixture that must be valid CHAT.
-///
-/// Until 2026-09-09 this module kept its own copy of the check, and a weaker
-/// one: it refused only error-severity parse diagnostics and four validation
-/// codes, so a fixture tripping any other rule passed through. The crate's
-/// shared `valid_chat_with_alignments` refuses every diagnostic.
-fn parse_and_validate_chat_file(
-    content: &str,
-) -> Result<(talkbank_model::model::ChatFile, tree_sitter::Tree), String> {
-    let chat_file = valid_chat_with_alignments(content)?;
-    Ok((chat_file, parse_tree_incremental(content)))
-}
-
-/// Tests main tier hover shows mor alignment.
+/// Guards: Free-text comments and main-tier pauses do not acquire lexical cross-tier hover.
+/// Kind: boundary
+/// Not a type: Native cursors retain their producing source and CST. Actual comment and pause
+///   spellings still select distinct syntax which must withhold lexical relationship output.
+/// State: Canonical multi-tier and German pause references share completed quiet analyses.
+///   Positions derive from each retained producer's own source and prepared line index.
+/// Concurrency: OnceLock admits each immutable native reference once. Requests own their outputs.
 #[test]
-fn test_main_tier_hover_shows_mor_alignment() -> Result<(), String> {
-    // Use a simple example with %mor tier
-    let content = r#"@UTF8
-@Begin
-@Languages:	eng
-@Participants:	CHI Target_Child
-@ID:	eng|test|CHI|||||Target_Child|||
-*CHI:	more cookie .
-%mor:	qn|more n|cookie .
-@End
-"#;
-
-    let (chat_file, tree) = parse_and_validate_chat_file(content)?;
-
-    // Cursor on "more" (line 5, after "*CHI:\t")
-    // Line 5 is "*CHI:\tmore cookie ."
-    // Position after tab is character 6
-    let position = Position {
-        line: 5,
-        character: 7, // On "more"
-    };
-
-    let hover_info = find_alignment_hover_info(&chat_file, &tree, position, content);
-
-    assert!(
-        hover_info.is_some(),
-        "Should return hover info for main tier word"
-    );
-
-    let info = hover_info.ok_or_else(|| "Expected hover info, got None".to_string())?;
-    assert_eq!(info.element_type, "Main Tier Word");
-    assert!(info.aligned_to_mor.is_some(), "Should show %mor alignment");
-    Ok(())
+fn native_nonlexical_positions_withhold_alignment_hover() {
+    for (reference, token, word) in [
+        (AlignmentReference::Comments, "excited", "Mommy"),
+        (AlignmentReference::Pauses, "(.)", "was"),
+    ] {
+        let analysis = reference.analysis();
+        let syntax = analysis.syntax().expect("native syntax");
+        let utterance = syntax.file().utterances().next().expect("native utterance");
+        let main_span = utterance.main.location.span().expect("native main extent");
+        let main_source = &syntax.source()[main_span.to_range()];
+        let lexical_offset =
+            main_span.start() + main_source.find(word).expect("positive lexical control");
+        let lexical = find_alignment_hover_info(
+            &syntax,
+            syntax.line_index().offset_to_position(lexical_offset),
+        )
+        .expect("the same source supports lexical alignment");
+        assert!(lexical.aligned_to_mor.is_some(), "{word}");
+        let offset = syntax.source().find(token).expect("canonical token");
+        let position = syntax.line_index().offset_to_position(offset);
+        assert!(
+            find_alignment_hover_info(&syntax, position).is_none(),
+            "{token}"
+        );
+    }
 }
 
-/// Tests mor tier hover shows main alignment.
-#[test]
-fn test_mor_tier_hover_shows_main_alignment() -> Result<(), String> {
-    let content = r#"@UTF8
-@Begin
-@Languages:	eng
-@Participants:	CHI Target_Child
-@ID:	eng|test|CHI|||||Target_Child|||
-*CHI:	more cookie .
-%mor:	qn|more n|cookie .
-@End
-"#;
-
-    let (chat_file, tree) = parse_and_validate_chat_file(content)?;
-
-    // Cursor on "%mor:\tqn|more" (line 6)
-    let position = Position {
-        line: 6,
-        character: 7, // On "qn|more"
-    };
-
-    let hover_info = find_alignment_hover_info(&chat_file, &tree, position, content);
-
-    assert!(
-        hover_info.is_some(),
-        "Should return hover info for %mor element"
-    );
-
-    let info = hover_info.ok_or_else(|| "Expected hover info, got None".to_string())?;
-    assert_eq!(info.element_type, "Morphology Element");
-    assert!(
-        info.aligned_to_main.is_some(),
-        "Should show main tier alignment"
-    );
-    Ok(())
-}
-
-/// Tests gra tier hover shows mor and main alignment.
-#[test]
-fn test_gra_tier_hover_shows_mor_and_main_alignment() -> Result<(), String> {
-    let content = r#"@UTF8
-@Begin
-@Languages:	eng
-@Participants:	CHI Target_Child
-@ID:	eng|test|CHI|||||Target_Child|||
-*CHI:	more cookie .
-%mor:	qn|more n|cookie .
-%gra:	1|2|DET 2|0|ROOT 3|2|PUNCT
-@End
-"#;
-
-    let (chat_file, tree) = parse_and_validate_chat_file(content)?;
-
-    // Cursor on "%gra:\t1|2|DET" (line 7). The fixture carried a fourth
-    // relation (`3|2|OBJ`) over three chunks, E720, until the shared
-    // validity helper refused it on 2026-09-09.
-    let position = Position {
-        line: 7,
-        character: 8,
-    };
-
-    let hover_info = find_alignment_hover_info(&chat_file, &tree, position, content);
-
-    assert!(
-        hover_info.is_some(),
-        "Should return hover info for %gra element"
-    );
-
-    let info = hover_info.ok_or_else(|| "Expected hover info, got None".to_string())?;
-    assert_eq!(info.element_type, "Grammatical Relation");
-    assert!(info.aligned_to_mor.is_some());
-    assert!(info.aligned_to_main.is_some());
-    Ok(())
-}
-
-/// Tests non alignable tier returns none.
-#[test]
-fn test_non_alignable_tier_returns_none() -> Result<(), String> {
-    let content = r#"@UTF8
-@Begin
-@Languages:	eng
-@Participants:	CHI Target_Child
-@ID:	eng|test|CHI|||||Target_Child|||
-*CHI:	more cookie .
-%com:	this is a comment
-@End
-"#;
-
-    let (chat_file, tree) = parse_and_validate_chat_file(content)?;
-
-    let position = Position {
-        line: 6,
-        character: 10,
-    };
-    let hover_info = find_alignment_hover_info(&chat_file, &tree, position, content);
-
-    assert!(
-        hover_info.is_none(),
-        "Non-alignable tiers should return None"
-    );
-    Ok(())
-}
-
-/// Tests non alignable content returns none.
-#[test]
-fn test_non_alignable_content_returns_none() -> Result<(), String> {
-    let content = r#"@UTF8
-@Begin
-@Languages:	eng
-@Participants:	CHI Target_Child
-@ID:	eng|test|CHI|||||Target_Child|||
-*CHI:	more (.) cookie .
-%mor:	qn|more n|cookie .
-@End
-"#;
-
-    let (chat_file, tree) = parse_and_validate_chat_file(content)?;
-
-    // Cursor on pause marker in main tier
-    let position = Position {
-        line: 5,
-        character: 13,
-    };
-    let hover_info = find_alignment_hover_info(&chat_file, &tree, position, content);
-
-    assert!(
-        hover_info.is_none(),
-        "Non-alignable content like pauses should return None"
-    );
-    Ok(())
-}
-
+/// Guards: Main and MOR hover after a clitic retain the later word's actual GRA relation.
+/// Kind: contract
+/// Not a type: Native source ownership and domain links carry actual membership. The parsed
+///   cookie after a clitic must display ROOT, and the same source with GRA lines removed must
+///   retain local hover with explicit absent GRA information.
+/// State: Shared clitic admission supplies the reference. Its separately authored GRA-absent
+///   source owns an independent quiet analysis. Every cursor uses its producing syntax owner.
+/// Concurrency: OnceLock shares the immutable clitic reference. Edited-source admission and output buffers are local.
 #[test]
 fn main_and_mor_hover_after_clitics_use_chunk_alignment() -> Result<(), String> {
-    let source = include_str!("../../../../corpus/reference/edge-cases/clitics-and-compounds.cha");
-    let (file, tree) = parse_and_validate_chat_file(source)?;
+    let analysis = AlignmentReference::Clitics.analysis();
+    let source = analysis.source();
+    let syntax = analysis.syntax().ok_or("native syntax")?;
+    let local_source = source
+        .lines()
+        .filter(|line| !line.starts_with("%gra:"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let local_analysis = quiet_analysis(&local_source)?;
+    let local_syntax = local_analysis.syntax().ok_or("native syntax")?;
     for (prefix, token) in [
         ("*CHI:\tit's", "cookie"),
         ("%mor:\tpron|it~", "noun|cookie"),
@@ -253,19 +233,13 @@ fn main_and_mor_hover_after_clitics_use_chunk_alignment() -> Result<(), String> 
             line as u32,
             text[..offset].encode_utf16().count() as u32 + 1,
         );
-        let info = find_alignment_hover_info(&file, &tree, position, source).ok_or("hover")?;
+        let info = find_alignment_hover_info(&syntax, position).ok_or("hover")?;
         assert_eq!(
             info.aligned_to_gra.as_deref(),
             Some("ROOT → ROOT (root of sentence)")
         );
-        let mut utterance = file.utterances().next().ok_or("utterance")?.clone();
-        utterance.alignments = None;
-        let local = if prefix.starts_with('*') {
-            super::find_main_tier_hover_info(&utterance, &tree, position, source)
-        } else {
-            super::find_mor_tier_hover_info(&utterance, &tree, position, source, false)
-        }
-        .ok_or("local hover without alignment")?;
+        let local =
+            find_alignment_hover_info(&local_syntax, position).ok_or("local hover without GRA")?;
         assert!(local.aligned_to_gra.is_none());
     }
     Ok(())

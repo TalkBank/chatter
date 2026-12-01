@@ -41,6 +41,21 @@ mod tests {
     use super::*;
     use std::fs;
 
+    // Test concurrency talkbank-transform-atomic-file-isolation: each destination and obstruction
+    // is exclusively owned and mutated synchronously without process-global state.
+
+    // Test state talkbank-transform-atomic-file-state: each contract owns a unique temporary
+    // directory and real destination/stage files because destructor and filesystem refusal effects
+    // are the claim.
+
+    /// Guards: Abandoning prepared bytes leaves the real destination unchanged.
+    /// Kind: contract
+    /// Not a type: PreparedFile privately owns fully written/flushed temporary bytes and consumes
+    ///   its state before FileReplacement publication. Dropping the state discards only its owned
+    ///   sibling. The actual temporary sibling must hold replacement bytes then disappear on drop
+    ///   while the destination retains original record bytes.
+    /// State: [talkbank-transform-atomic-file-state]
+    /// Concurrency: [talkbank-transform-atomic-file-isolation]
     #[test]
     fn abandoning_prepared_bytes_preserves_destination_and_cleans_owned_sibling() -> io::Result<()>
     {
@@ -56,6 +71,14 @@ mod tests {
         Ok(())
     }
 
+    /// Guards: A publication refusal preserves unrelated data and removes its owned sibling.
+    /// Kind: contract
+    /// Not a type: PreparedFile privately owns fully written/flushed temporary bytes and consumes
+    ///   its state before FileReplacement publication. Dropping the state discards only its owned
+    ///   sibling. The actual destination-directory obstruction must retain its child evidence and
+    ///   remove the prepared temporary file on refusal.
+    /// State: [talkbank-transform-atomic-file-state]
+    /// Concurrency: [talkbank-transform-atomic-file-isolation]
     #[test]
     fn refused_publication_keeps_destination_and_cleans_owned_sibling() -> io::Result<()> {
         let directory = tempfile::tempdir()?;

@@ -66,9 +66,11 @@ suffixing every word:
 ```
 
 `[@s:code]` names the language; bare `[@s]` resolves the way a bare `word@s`
-does. Every word in the `<>` scope takes that language, exactly as if each
-carried the suffix. As with any scoped annotation, a single item needs no
-angle brackets: `hallo [@s]` is well-formed and means what `hallo@s` means.
+does. An explicit code must name a real language, but need not be declared in
+`@Languages`; an utterance-level `[- code]` must be declared. Every word in
+the `<>` scope takes that language, exactly as if each carried the suffix. As
+with any scoped annotation, a single item needs no angle brackets: `hallo [@s]`
+is well-formed and means what `hallo@s` means.
 
 A word inside the span may carry its OWN marker, and the word wins:
 

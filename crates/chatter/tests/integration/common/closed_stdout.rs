@@ -36,6 +36,8 @@ use std::process::Command;
 ///
 /// On Unix the descriptor is installed after std's own stdio setup, so a later
 /// `stdout(...)` on the same command cannot replace it.
+// Reason: POSIX terminal and process FFI (openpty, termios, pre_exec) has no safe std wrapper.
+#[allow(unsafe_code)]
 pub fn attach(command: &mut Command) -> &mut Command {
     #[cfg(unix)]
     {

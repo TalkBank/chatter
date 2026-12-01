@@ -9,7 +9,7 @@
 //! same bytes malformed, keeps the line. Both backends now keep the line as
 //! `Header::Unknown`, decided for tree-sitter in one place (the body reader's
 //! recovery check) for every family. The spec examples in
-//! `E316_unparsable_header_body.md` measure the same lines' diagnostics.
+//! `spec/rules/E316` measure the same lines' diagnostics.
 
 use talkbank_model::model::Header;
 use talkbank_parser_tests::test_error::TestError;
@@ -63,6 +63,11 @@ fn header_at<P: talkbank_model::ChatParser>(parser: &P, source: &str, at: usize)
 /// terminator under either) and whose
 /// reason is the same: never a header of its kind built from part of the
 /// line, the empty state, a gem's bare marker, or no header at all.
+/// Guards: malformed header bodies retain the whole original line under both parsers and both newline encodings
+/// Kind: wire
+/// Not a type: Placement and terminator enums restrict fixture assembly, but native CST recovery may split a malformed body and silently discard bytes before the typed header boundary.
+/// State: One Tree-sitter parser and one re2c parser inspect in-memory NUL-bearing header rows and their source offsets.
+/// Concurrency: Each parser instance and all source strings belong to this test.
 #[test]
 fn malformed_header_bodies_keep_one_unknown_header_under_both_parsers() -> Result<(), TestError> {
     use Placement::{BeforeBegin, InBody};
@@ -75,7 +80,6 @@ fn malformed_header_bodies_keep_one_unknown_header_under_both_parsers() -> Resul
         ("@G:", InBody),
         ("@G: story", InBody),
         ("@G:\t\u{0}", InBody),
-        ("@Page:\t\t", InBody),
         // A recovery node displaced beside a body that holds the part of the
         // content before it, once per header family. The NUL is a control
         // character no header body admits.

@@ -1,9 +1,9 @@
 //! Data structures for retrace validation.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_and_Repetition>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 /// Classification of leaf content in utterance structure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

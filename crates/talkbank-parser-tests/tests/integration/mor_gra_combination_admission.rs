@@ -6,17 +6,31 @@ use std::ops::Range;
 
 pub(super) struct Control {
     source: String,
-    file: ChatFile,
+    file: talkbank_model::LenientChatFile,
 }
 
 impl Control {
-    pub(super) fn new(layout: Layout) -> Self {
+    pub(super) fn shared(layout: Layout) -> &'static Self {
+        static LF: std::sync::OnceLock<Control> = std::sync::OnceLock::new();
+        static CRLF: std::sync::OnceLock<Control> = std::sync::OnceLock::new();
+        let slot = match layout {
+            Layout::Lf => &LF,
+            Layout::CrLf => &CRLF,
+        };
+        slot.get_or_init(|| Self::admit(layout))
+    }
+
+    fn admit(layout: Layout) -> Self {
         let source = layout.source(CONTROL);
         let parser = TreeSitterParser::new().expect("parser");
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
         assert!(errors.is_empty(), "control parse: {:?}", errors.to_vec());
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
         assert!(errors.is_empty(), "control validity: {:?}", errors.to_vec());
         assert_eq!(file.utterances().count(), 3);
         assert!(file.utterances().all(|turn| turn.parse_health().is_clean()));
@@ -26,7 +40,7 @@ impl Control {
     pub(super) fn source(&self) -> &str {
         &self.source
     }
-    pub(super) fn file(&self) -> &ChatFile {
+    pub(super) fn file(&self) -> &talkbank_model::LenientChatFile {
         &self.file
     }
     pub(super) fn middle(&self) -> &Utterance {

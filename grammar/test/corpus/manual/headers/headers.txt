@@ -1,0 +1,388 @@
+; Headers the generated construct corpus no longer reaches: the hidden headers
+; before @Begin, the free-text and structured optional headers, @Time Duration
+; and @Time Start, and trailing spaces on header lines. Meaning is specified by
+; the notation examples (headers) and the E543 page; this case pins tree shape.
+============================================================
+headers: hidden, optional and timed headers, trailing spaces
+============================================================
+@UTF8
+@PID:	11312/a-00013825-1
+@Color words:	*CHI 1 32768 0 656 *MOT 1 656 33423 1311
+@Window:	247_181_683_700_-1_-1_348_0_348_0
+@Font:	Win:Courier New:14:25
+@Begin
+@Languages:	eng 
+@Participants:	PAR Participant
+@Options:	CA 
+@ID:	eng|corpus|PAR|43;|male|Broca||Participant||73.9 |
+@Media:	g, audio, unlinked 
+@Date:	04-JAN-2020
+@Location:	lab room 1
+@Situation:	free play at table
+@Activities:	play
+@Types:	cross, narrative, TD
+@Transcriber:	J Doe
+@Comment:	note
+@Time Duration:	17:30-18:00
+@Time Start:	17:30
+*PAR:	that is mine .
+@End
+
+---
+
+(source_file
+  (full_document
+    (utf8_header
+      (newline))
+    (pid_header
+      (pid_prefix)
+      (header_sep
+        (colon)
+        (tab))
+      (free_text
+        (rest_of_line))
+      (newline))
+    (color_words_header
+      (color_words_prefix)
+      (header_sep
+        (colon)
+        (tab))
+      (free_text
+        (rest_of_line))
+      (newline))
+    (window_header
+      (window_prefix)
+      (header_sep
+        (colon)
+        (tab))
+      (free_text
+        (rest_of_line))
+      (newline))
+    (font_header
+      (font_prefix)
+      (header_sep
+        (colon)
+        (tab))
+      (free_text
+        (rest_of_line))
+      (newline))
+    (begin_header
+      (newline))
+    (line
+      (languages_header
+        (languages_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (languages_contents
+          (language_code)
+          (header_trailing_space))
+        (newline)))
+    (line
+      (participants_header
+        (participants_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (participants_contents
+          (participant
+            code: (speaker)
+            (participant_word_separator)
+            (participant_word)))
+        (newline)))
+    (line
+      (options_header
+        (options_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (options_contents
+          (option_name)
+          (header_trailing_space))
+        (newline)))
+    (line
+      (id_header
+        (id_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (id_contents
+          (id_languages
+            (id_language
+              (language_code)))
+          (pipe)
+          (id_corpus)
+          (pipe)
+          (id_speaker)
+          (pipe)
+          (id_age)
+          (pipe)
+          (id_sex
+            (male_value))
+          (pipe)
+          (id_group)
+          (pipe)
+          (pipe)
+          (id_role)
+          (pipe)
+          (pipe)
+          (id_custom_field)
+          (whitespaces)
+          (pipe))
+        (newline)))
+    (line
+      (media_header
+        (media_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (media_contents
+          (media_filename)
+          (comma)
+          (whitespaces)
+          (media_type
+            (audio_value))
+          (comma)
+          (whitespaces)
+          (media_status
+            (unlinked_value))
+          (header_trailing_space))
+        (newline)))
+    (line
+      (date_header
+        (date_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (date_contents
+          (strict_date))
+        (newline)))
+    (line
+      (location_header
+        (location_prefix)
+        (header_sep
+          (colon)
+          (tab))
+        (free_text
+          (rest_of_line))
+        (newline)))
+    (line
+      (situation_header
+        (situation_prefix)
+        (header_sep
+          (colon)
+          (tab))
+        (free_text
+          (rest_of_line))
+        (newline)))
+    (line
+      (activities_header
+        (activities_prefix)
+        (header_sep
+          (colon)
+          (tab))
+        (free_text
+          (rest_of_line))
+        (newline)))
+    (line
+      (types_header
+        (types_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (types_design)
+        (comma)
+        (whitespaces)
+        (types_activity)
+        (comma)
+        (whitespaces)
+        (types_group)
+        (newline)))
+    (line
+      (transcriber_header
+        (transcriber_prefix)
+        (header_sep
+          (colon)
+          (tab))
+        (free_text
+          (rest_of_line))
+        (newline)))
+    (line
+      (comment_header
+        (comment_prefix)
+        (header_sep
+          (colon)
+          (tab))
+        (text_with_bullets_and_pics
+          (text_segment))
+        (newline)))
+    (line
+      (time_duration_header
+        (time_duration_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (time_duration_contents
+          (strict_time))
+        (newline)))
+    (line
+      (time_start_header
+        (time_start_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (time_duration_contents
+          (strict_time))
+        (newline)))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))))
+    (end_header
+      (newline))))
+
+; A header value begun on a continuation line. On a value header the
+; continuation ends the separator (`value_header_sep`, as `value_lead`) and
+; the value starts on the next line; free text keeps it as its first item.
+============================================================
+headers: a value begun on a continuation line
+============================================================
+@UTF8
+@Begin
+@Languages:	
+	eng
+@Participants:	CHI Target_Child
+@ID:	
+	eng|sample|CHI|||||Target_Child|||
+@Date:	
+	01-JUL-2020
+@Location:	
+	here
+*CHI:	hello .
+@End
+
+---
+
+(source_file
+  (full_document
+    (utf8_header
+      (newline))
+    (begin_header
+      (newline))
+    (line
+      (languages_header
+        (languages_prefix)
+        (value_header_sep
+          (colon)
+          (tab)
+          (value_lead))
+        (languages_contents
+          (language_code))
+        (newline)))
+    (line
+      (participants_header
+        (participants_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (participants_contents
+          (participant
+            code: (speaker)
+            (participant_word_separator)
+            (participant_word)))
+        (newline)))
+    (line
+      (id_header
+        (id_prefix)
+        (value_header_sep
+          (colon)
+          (tab)
+          (value_lead))
+        (id_contents
+          (id_languages
+            (id_language
+              (language_code)))
+          (pipe)
+          (id_corpus)
+          (pipe)
+          (id_speaker)
+          (pipe)
+          (pipe)
+          (pipe)
+          (pipe)
+          (pipe)
+          (id_role)
+          (pipe)
+          (pipe)
+          (pipe))
+        (newline)))
+    (line
+      (date_header
+        (date_prefix)
+        (value_header_sep
+          (colon)
+          (tab)
+          (value_lead))
+        (date_contents
+          (strict_date))
+        (newline)))
+    (line
+      (location_header
+        (location_prefix)
+        (header_sep
+          (colon)
+          (tab))
+        (free_text
+          (continuation)
+          (rest_of_line))
+        (newline)))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))))
+    (end_header
+      (newline))))

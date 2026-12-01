@@ -28,33 +28,37 @@
 //! One rule, one owner, so the two backends cannot disagree about it again.
 
 use crate::alignment::helpers::{WordItemMut, walk_words_mut};
-use crate::model::{Word, WordCategory, WordContent, WordShortening, WordText};
+use crate::model::{Word, WordCategory, WordContent};
 
-/// One qualifying shortening in its original word. Only `inspect` constructs
-/// this association; a second shortening or other lexical content refuses it.
-struct CaOmission<'word> {
+/// One qualifying shortening in its original word, by its position. Only
+/// `inspect` constructs this; a second shortening or lexical content beside
+/// it refuses it.
+pub(in crate::model::content::word) struct CaOmission {
     index: usize,
-    shortening: &'word WordShortening,
 }
 
-impl<'word> CaOmission<'word> {
-    fn inspect(word: &'word Word) -> Option<Self> {
-        if matches!(word.category.as_ref(), Some(category) if *category != WordCategory::CAOmission)
-        {
+impl CaOmission {
+    pub(in crate::model::content::word) fn inspect(
+        content: &[WordContent],
+        category: Option<&WordCategory>,
+    ) -> Option<Self> {
+        if matches!(category, Some(category) if *category != WordCategory::CAOmission) {
             return None;
         }
         let mut found = None;
-        for (index, item) in word.content().iter().enumerate() {
+        for (index, item) in content.iter().enumerate() {
             match item {
-                WordContent::Shortening(shortening) => {
+                WordContent::Shortening(_) => {
                     if found.is_some() {
                         return None;
                     }
-                    found = Some(Self { index, shortening });
+                    found = Some(Self { index });
                 }
                 WordContent::Text(_)
                 | WordContent::Phonetic(_)
-                | WordContent::CompoundMarker(_) => return None,
+                | WordContent::CompoundMarker(_)
+                | WordContent::LinkageMarker(_) => return None,
+                // A non-lexical marker beside the shortening (`⌊(ja)`).
                 WordContent::OverlapPoint(_)
                 | WordContent::CAElement(_)
                 | WordContent::CADelimiter(_)
@@ -68,13 +72,21 @@ impl<'word> CaOmission<'word> {
         }
         found
     }
+
+    /// The position of the shortening whose body becomes plain text and
+    /// linkage items.
+    pub(in crate::model::content::word) const fn index(self) -> usize {
+        self.index
+    }
 }
 
 /// Whether fragment interpretation needs the CA option for this word.
+///
 /// This uses the normalization owner's shape admission, including non-lexical
 /// markers, rather than a second one-item approximation in the main tier.
 pub fn requires_ca_omission_context(word: &Word) -> bool {
-    matches!(word.category, Some(WordCategory::CAOmission)) || CaOmission::inspect(word).is_some()
+    matches!(word.category(), Some(WordCategory::CAOmission))
+        || CaOmission::inspect(word.content(), word.category()).is_some()
 }
 
 /// Rewrite a standalone CA-omission shortening into text, in place.
@@ -87,38 +99,7 @@ pub fn requires_ca_omission_context(word: &Word) -> bool {
 /// Callers apply this only in CA mode; the function itself expresses which
 /// SHAPES qualify, not the policy about when to ask.
 pub fn normalize_ca_omission_word(word: &mut Word) {
-    let Some(candidate) = CaOmission::inspect(word) else {
-        return;
-    };
-    let index = candidate.index;
-    let content = WordContent::Text(WordText::from(candidate.shortening.clone()));
-    word.replace_content_at(index, content);
-    word.category = Some(WordCategory::CAOmission);
-}
-
-/// Apply [`normalize_ca_omission_word`] to every word in a file's utterances.
-///
-/// # Why the WALK lives here too, and not in each parser
-///
-/// An earlier pass gave the word-level rule one owner and left the traversal
-/// that finds words hand-rolled in both parser backends. That was the half that
-/// was actually diverging: re2c's walk skipped `PhoGroup` and `SinGroup` at the
-/// content level and `AnnotatedGroup`, `PhoGroup`, `SinGroup` and `Quotation`
-/// inside brackets, both behind a `_ => {}`, and it normalized only the left
-/// side of a replacement while the tree-sitter copy did both. So `‹(ja)›` and
-/// `<(ja)> [//]` canonicalized under one backend and not the other, which is
-/// the same divergence class the word-level unification was meant to close,
-/// one container deeper.
-///
-/// [`walk_words_mut`] already owns "which content contains words", exhaustively
-/// and with no catch-all, so a container added to the model reaches this
-/// normalization for free.
-pub fn normalize_ca_omissions_in_lines(lines: &mut [crate::model::Line]) {
-    for line in lines {
-        if let crate::model::Line::Utterance(utterance) = line {
-            normalize_ca_omissions_in_main_tier(&mut utterance.main);
-        }
-    }
+    word.normalize_structured_ca_omission();
 }
 
 /// The same normalization for a single main tier, as the fragment APIs need.
@@ -136,4 +117,26 @@ pub fn normalize_ca_omissions_in_main_tier(main: &mut crate::model::MainTier) {
             WordItemMut::Separator(_) => {}
         }
     });
+}
+
+/// Canonical omission normalization preserves the typed content owner's recovery evidence.
+/// The operation exposes no arbitrary mutable tier access.
+pub trait NormalizeCaOmissions: normalization_owner::Sealed {
+    /// Borrow the main tier to inspect context-dependent omission spellings.
+    fn main_tier(&self) -> &crate::model::MainTier;
+    /// Apply the model's canonical omission transformation.
+    fn normalize_ca_omissions(&mut self);
+}
+mod normalization_owner {
+    pub trait Sealed {}
+    impl Sealed for crate::model::MainTier {}
+    impl Sealed for crate::model::Utterance {}
+}
+impl NormalizeCaOmissions for crate::model::MainTier {
+    fn main_tier(&self) -> &Self {
+        self
+    }
+    fn normalize_ca_omissions(&mut self) {
+        normalize_ca_omissions_in_main_tier(self);
+    }
 }

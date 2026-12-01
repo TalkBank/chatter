@@ -1,7 +1,8 @@
 //! [`Validate`] implementations for [`Word`] and [`WordContents`].
 
-use crate::validation::ValidationContext;
-use crate::{ErrorCode, ErrorSink, ParseError, Severity};
+use crate::model::CaOptionEffect;
+use crate::validation::{Validate, ValidationContext};
+use crate::{ErrorCode, ErrorSink, ParseError};
 
 use super::content::WordContent;
 use super::word_contents::WordContents;
@@ -14,24 +15,31 @@ impl crate::validation::Validate for WordContents {
         context: &crate::validation::ValidationContext,
         errors: &impl crate::ErrorSink,
     ) {
-        if self.0.is_empty() {
-            let location = context.field_diagnostic_location();
-            errors.report(
-                crate::ParseError::new(
-                    crate::ErrorCode::EmptyWordContent,
-                    crate::Severity::Error,
-                    location,
-                    None,
-                    "Word content cannot be empty",
-                )
-                .with_suggestion("Add at least one word content element"),
-            );
-            return;
-        }
+        validate_word_leaves(self.as_slice(), context, errors);
+    }
+}
 
-        for item in &self.0 {
-            item.validate(context, errors);
-        }
+fn validate_word_leaves(
+    content: &[WordContent],
+    context: &ValidationContext,
+    errors: &impl ErrorSink,
+) {
+    if content.is_empty() {
+        let location = context.field_diagnostic_location();
+        errors.report(
+            crate::ParseError::new(
+                crate::ErrorCode::EmptyWordContent,
+                location,
+                None,
+                "Word content cannot be empty",
+            )
+            .with_suggestion("Add at least one word content element"),
+        );
+        return;
+    }
+
+    for item in content {
+        item.validate(context, errors);
     }
 }
 
@@ -55,11 +63,21 @@ impl crate::validation::Validate for Word {
             errors.report(diagnostic);
         }
 
-        // E232-E233: Check compound marker validity
-        structure::check_compound_markers(self, errors);
+        if let Some(conflict) = self.spelling_conflict() {
+            errors.report(ParseError::at_location(
+                ErrorCode::InvalidWordFormat,
+                self.location,
+                conflict.message(),
+            ));
+        }
 
-        // E244-E247, E250: Check prosodic marker placement and semantics
-        structure::ProsodicWord::of(self).check(errors);
+        // E232-E233 use the same slot admission as `parts()`.
+        structure::check_word_joins(self, errors);
+
+        // E244-E247, E250: Check prosodic marker placement and semantics.
+        // Its measurement of spoken material is also the whole-word
+        // pronunciation the checks below read.
+        let pronunciation = structure::ProsodicWord::of(self).check(errors);
 
         // E762: the prefix marker `#` may not stand alone or open a word.
         // Language-independent, so it runs outside the language block below:
@@ -68,7 +86,8 @@ impl crate::validation::Validate for Word {
         prefix_marker::check_prefix_marker_position(self, errors);
 
         // Validate word content elements via WordContents (text/shortenings)
-        self.content().validate(
+        validate_word_leaves(
+            self.content(),
             &context
                 .clone()
                 .with_field_location(self.location)
@@ -81,11 +100,10 @@ impl crate::validation::Validate for Word {
         let cleaned = self.cleaned_text();
         // Cleaned text includes shortenings, so marker spelling alone cannot
         // establish spoken content. Bare untranscribed markers are Text leaves.
-        if !structure::has_spoken_material(self) {
+        if matches!(pronunciation, structure::SpokenExtent::Absent) {
             errors.report(
                 ParseError::at_location(
                     ErrorCode::EmptySpokenContent,
-                    Severity::Error,
                     self.location,
                     "Word has no spoken content",
                 )
@@ -101,7 +119,7 @@ impl crate::validation::Validate for Word {
         let tier_language = context
             .tier_language
             .as_ref()
-            .or(context.shared.default_language.as_ref());
+            .or(context.shared().default_language());
 
         // An enclosing `<...> [@s]` span governs a word that carries no marker of
         // its own. Resolving against the TIER language here while the
@@ -126,15 +144,7 @@ impl crate::validation::Validate for Word {
                 resolution,
                 diagnostics,
             } = GoverningMarker::of(self, context.enclosing_code_switch.as_ref())
-                .resolve_with_declaration(
-                    tier_language,
-                    context
-                        .shared
-                        .declared_languages
-                        .as_ref()
-                        .map(crate::model::DeclaredLanguages::as_ref)
-                        .map_err(|error| *error),
-                );
+                .resolve_for_validation(tier_language, context.shared().language_declaration());
             errors.report_all(diagnostics);
 
             language::check_word_digits_multi(self, &resolution, errors);
@@ -142,36 +152,35 @@ impl crate::validation::Validate for Word {
         }
 
         // CA omission handling
-        if matches!(self.category, Some(crate::model::WordCategory::CAOmission)) {
-            if !context.shared.ca_mode {
+        if matches!(
+            self.category(),
+            Some(crate::model::WordCategory::CAOmission)
+        ) {
+            if !context
+                .shared()
+                .conversation_mode()
+                .has_effect(CaOptionEffect::ParentheticalIsCaOmission)
+            {
                 errors.report(
                     ParseError::at_location(
                         ErrorCode::InvalidWordFormat,
-                        Severity::Error,
                         self.location,
                         "CA omission '(word)' used outside CA mode",
                     )
-                    .with_suggestion(
-                        "Use @Options: CA (or CA-Unicode) for CA omissions, or use 0word for omissions in standard CHAT",
-                    ),
+                    .with_suggestion("Write the omitted word as 0word, the standard CHAT omission"),
                 );
             }
 
-            let has_spoken_text = self
-                .content()
-                .iter()
-                .any(|item| matches!(item, WordContent::Text(text) if !text.as_ref().is_empty()));
             let has_invalid_lexical = self.content().iter().any(|item| {
                 matches!(
                     item,
                     WordContent::Shortening(_) | WordContent::CompoundMarker(_)
                 )
             });
-            if !has_spoken_text || has_invalid_lexical {
+            if matches!(pronunciation, structure::SpokenExtent::Absent) || has_invalid_lexical {
                 errors.report(
                     ParseError::at_location(
                         ErrorCode::InvalidWordFormat,
-                        Severity::Error,
                         self.location,
                         "CA omission must include spoken text and must not contain shortenings",
                     )
@@ -182,14 +191,20 @@ impl crate::validation::Validate for Word {
             }
         }
 
-        if context.shared.ca_mode {
-            let is_standalone_shortening = self.content().len() == 1
-                && matches!(self.content()[0], WordContent::Shortening(_));
+        if context
+            .shared()
+            .conversation_mode()
+            .has_effect(CaOptionEffect::ParentheticalIsCaOmission)
+        {
+            // The normalizer's own shape rule decides what a standalone
+            // shortening is (`(ja)`, and `⌊(ja)` with a marker beside it),
+            // whatever the category, so this check and the edit agree.
+            let is_standalone_shortening =
+                super::ca::omission::CaOmission::inspect(self.content(), None).is_some();
             if is_standalone_shortening {
                 errors.report(
                     ParseError::at_location(
                         ErrorCode::InvalidWordFormat,
-                        Severity::Error,
                         self.location,
                         "Standalone shortening should be represented as CA omission in CA mode",
                     )
@@ -209,16 +224,13 @@ impl crate::validation::Validate for Word {
             errors.report(
                 ParseError::at_location(
                     ErrorCode::IllegalUntranscribed,
-                    Severity::Error,
                     self.location,
                     format!(
-                        "\"{}\" is not legal; did you mean to use \"{}\"?",
-                        cleaned, suggested
+                        "\"{cleaned}\" is not legal; did you mean to use \"{suggested}\"?"
                     ),
                 )
                 .with_suggestion(format!(
-                    "Use \"{}\" instead. Modern CHAT format requires lowercase triple letters for untranscribed words.",
-                    suggested
+                    "Use \"{suggested}\" instead. Modern CHAT format requires lowercase triple letters for untranscribed words."
                 )),
             );
         }

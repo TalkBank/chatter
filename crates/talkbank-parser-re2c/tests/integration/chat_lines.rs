@@ -17,7 +17,7 @@
 //!
 /// A single CHAT logical line with its position in the source.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ChatLine<'a> {
+pub struct ChatLine<'a> {
     /// The full text of the logical line, including continuations
     /// and the trailing newline(s).
     text: &'a str,
@@ -27,16 +27,16 @@ pub(super) struct ChatLine<'a> {
 }
 
 impl<'a> ChatLine<'a> {
-    pub(super) fn text(&self) -> &'a str {
+    pub(super) const fn text(&self) -> &'a str {
         self.text
     }
 
-    pub(super) fn offset(&self) -> usize {
+    pub(super) const fn offset(&self) -> usize {
         self.offset
     }
 
     /// Presentation classification, derived from the retained original text.
-    pub(super) fn kind(&self) -> ChatLineKind {
+    pub(super) const fn kind(&self) -> ChatLineKind {
         match self.text.as_bytes().first() {
             Some(b'@') => ChatLineKind::Header,
             Some(b'*') => ChatLineKind::MainTier,
@@ -49,7 +49,7 @@ impl<'a> ChatLine<'a> {
 
 /// What kind of CHAT line this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ChatLineKind {
+pub enum ChatLineKind {
     /// Header line starting with `@`
     Header,
     /// Main tier line starting with `*`
@@ -66,14 +66,14 @@ pub(super) enum ChatLineKind {
 ///
 /// Each yielded [`ChatLine`] includes all continuation lines
 /// (physical lines starting with `\t`) that follow the initial line.
-pub(super) struct ChatLines<'a> {
+pub struct ChatLines<'a> {
     source: &'a str,
     pos: usize,
 }
 
 impl<'a> ChatLines<'a> {
     /// Create a new iterator over CHAT logical lines.
-    pub fn new(source: &'a str) -> Self {
+    pub const fn new(source: &'a str) -> Self {
         Self { source, pos: 0 }
     }
 }
@@ -107,7 +107,7 @@ impl<'a> Iterator for ChatLines<'a> {
 
 impl ChatLines<'_> {
     /// Advance past the current physical line (to after the newline).
-    fn advance_past_newline(&mut self) {
+    const fn advance_past_newline(&mut self) {
         let bytes = self.source.as_bytes();
         while self.pos < bytes.len() {
             if bytes[self.pos] == b'\n' {
@@ -131,6 +131,13 @@ impl ChatLines<'_> {
 mod tests {
     use super::*;
 
+    /// Guards: Logical lines exactly partition the reference source in every supported transport.
+    /// Kind: boundary
+    /// Not a type: `ChatLine` privately pairs a source borrow with its completed offset and the
+    ///   iterator alone issues complete logical-line slices. Actual tab continuations LF CRLF CR
+    ///   and UTF-8 source bytes determine iterator boundaries and full coverage.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn reference_lines_partition_original_source_in_each_transport() {
         let reference =
@@ -156,6 +163,13 @@ mod tests {
         }
     }
 
+    /// Guards: Basic logical lines retain their header and speech classifications.
+    /// Kind: boundary
+    /// Not a type: `ChatLine` privately pairs a source borrow with its completed offset and the
+    ///   iterator alone issues complete logical-line slices. The four exact UTF8 Begin CHI End
+    ///   lines exercise prefix-based presentation policy.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn simple_lines() {
         let input = "@UTF8\n@Begin\n*CHI:\thello .\n@End\n";
@@ -167,6 +181,13 @@ mod tests {
         assert_eq!(lines[2].text(), "*CHI:\thello .\n");
     }
 
+    /// Guards: Multiple tabbed physical lines remain attached to their initiating header.
+    /// Kind: boundary
+    /// Not a type: `ChatLine` privately pairs a source borrow with its completed offset and the
+    ///   iterator alone issues complete logical-line slices. Two explicit continuation lines must
+    ///   produce one retained comment slice and one speech slice.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn continuation_lines() {
         let input = "@Comment:\tlong\n\tcontinued\n\tmore\n*CHI:\thello .\n";
@@ -177,6 +198,13 @@ mod tests {
         assert_eq!(lines[1].text(), "*CHI:\thello .\n");
     }
 
+    /// Guards: MOR and GRA logical lines retain dependent-tier classification.
+    /// Kind: boundary
+    /// Not a type: `ChatLine` privately pairs a source borrow with its completed offset and the
+    ///   iterator alone issues complete logical-line slices. Percent-prefixed source bytes
+    ///   determine classification independently of model parsing.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn dependent_tiers() {
         let input = "*CHI:\thello .\n%mor:\tpro|I .\n%gra:\t1|0|ROOT .\n";
@@ -186,6 +214,13 @@ mod tests {
         assert_eq!(lines[2].kind(), ChatLineKind::DependentTier);
     }
 
+    /// Guards: An actual empty physical line retains blank classification.
+    /// Kind: boundary
+    /// Not a type: `ChatLine` privately pairs a source borrow with its completed offset and the
+    ///   iterator alone issues complete logical-line slices. The double-LF gap must yield a
+    ///   distinct blank slice.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn blank_lines() {
         let input = "@UTF8\n\n*CHI:\thello .\n";
@@ -194,22 +229,13 @@ mod tests {
         assert_eq!(lines[1].kind(), ChatLineKind::Blank);
     }
 
-    #[test]
-    fn offsets_are_correct() {
-        let input = "@UTF8\n*CHI:\thello .\n";
-        let lines: Vec<_> = ChatLines::new(input).collect();
-        assert_eq!(lines[0].offset(), 0);
-        assert_eq!(lines[1].offset(), 6); // "@UTF8\n" is 6 bytes
-    }
-
-    #[test]
-    fn crlf_handling() {
-        let input = "@UTF8\r\n*CHI:\thello .\r\n";
-        let lines: Vec<_> = ChatLines::new(input).collect();
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0].kind(), ChatLineKind::Header);
-    }
-
+    /// Guards: A final unterminated physical line is retained completely.
+    /// Kind: boundary
+    /// Not a type: `ChatLine` privately pairs a source borrow with its completed offset and the
+    ///   iterator alone issues complete logical-line slices. The End bytes without a newline
+    ///   exercise the native iterator tail boundary.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn no_trailing_newline() {
         let input = "@UTF8\n@End";
@@ -218,6 +244,13 @@ mod tests {
         assert_eq!(lines[1].text(), "@End");
     }
 
+    /// Guards: Unsupported leading source retains its own tabbed continuations.
+    /// Kind: boundary
+    /// Not a type: `ChatLine` privately pairs a source borrow with its completed offset and the
+    ///   iterator alone issues complete logical-line slices. GARBAGE and continued garbage bytes
+    ///   must remain one explicit Other slice.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn erroneous_line_absorbs_continuations() {
         let input = "GARBAGE\n\tcontinued garbage\n*CHI:\thello .\n";
@@ -228,6 +261,13 @@ mod tests {
         assert_eq!(lines[1].kind(), ChatLineKind::MainTier);
     }
 
+    /// Guards: Tabbed MOR content remains in its original dependent logical line.
+    /// Kind: boundary
+    /// Not a type: `ChatLine` privately pairs a source borrow with its completed offset and the
+    ///   iterator alone issues complete logical-line slices. The actual pronoun and verb
+    ///   continuation bytes must stop at the following MOT line.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn mor_with_continuation() {
         let input = "%mor:\tpro|I\n\tv|want .\n*MOT:\thi .\n";

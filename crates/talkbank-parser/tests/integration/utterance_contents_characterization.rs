@@ -53,7 +53,7 @@
 
 use talkbank_model::model::{Utterance, UtteranceContent};
 
-use crate::common::parse_utterances_and_diags;
+use crate::common::SourceObservation;
 
 /// A `*CHI:` utterance whose `[x` repetition-count annotation is malformed (a
 /// space sits between the word and the bracket, and the count is non-numeric).
@@ -67,6 +67,10 @@ const MALFORMED_BRACKET: &str = "@UTF8\n@Begin\n*CHI:\tone [x foo two .\n@End\n"
 /// assertions. `Word` carries its raw text so the ordering is meaningful; the
 /// labeled fallback surfaces (rather than silently drops) any variant the
 /// fixtures are not expected to produce.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "an unexpected item is surfaced by its Debug form, as the comment above says"
+)]
 fn content_tag(item: &UtteranceContent) -> String {
     match item {
         UtteranceContent::Word(word) => format!("Word({})", word.raw_text()),
@@ -81,16 +85,19 @@ fn content_tags(utt: &Utterance) -> Vec<String> {
     utt.main.content.content.iter().map(content_tag).collect()
 }
 
+/// Guards: Overlap source retains word and marker interleaving.
+/// Kind: boundary
+/// Not a type: Source-bound extraction retains tree identity and lexical ranges before closed model
+///   variants represent the decoded alternatives. The CA overlaps reference must decode the exact
+///   four overlap points around the original two words.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [parser-findings-owned]
 #[test]
 fn valid_overlap_contents_parse_to_interleaved_overlap_and_word_items() {
-    let input = std::fs::read_to_string(
-        talkbank_repo::root()
-            .expect("runtime chatter checkout")
-            .join("corpus/reference/ca/overlaps.cha"),
-    )
-    .expect("read corpus/reference/ca/overlaps.cha");
+    let input = include_str!("../../../../corpus/reference/ca/overlaps.cha");
 
-    let (utterances, diags) = parse_utterances_and_diags(&input);
+    let observed = SourceObservation::capture(input);
+    let diags = observed.parse_diagnostics();
 
     assert!(
         diags.is_empty(),
@@ -100,7 +107,11 @@ fn valid_overlap_contents_parse_to_interleaved_overlap_and_word_items() {
     // First utterance is `*SPK:\t⌈ one ⌉ ⌈2 two ⌉2 .`: the contents are the
     // interleaved overlap points and words (the trailing `.` is the terminator,
     // which lives in `utterance_end`, not in `contents`).
-    let first = &utterances[0];
+    let first = observed
+        .model()
+        .utterances()
+        .next()
+        .expect("first utterance");
     assert_eq!(first.main.speaker.as_str(), "SPK");
     assert_eq!(
         content_tags(first),
@@ -116,16 +127,19 @@ fn valid_overlap_contents_parse_to_interleaved_overlap_and_word_items() {
     );
 }
 
+/// Guards: Intonation source retains its standalone trailing separator.
+/// Kind: boundary
+/// Not a type: Source-bound extraction retains tree identity and lexical ranges before closed model
+///   variants represent the decoded alternatives. The first SPK utterance in the CA intonation
+///   reference must retain three original words followed by a separator.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [parser-findings-owned]
 #[test]
 fn valid_intonation_contents_carry_trailing_separator_item() {
-    let input = std::fs::read_to_string(
-        talkbank_repo::root()
-            .expect("runtime chatter checkout")
-            .join("corpus/reference/ca/intonation.cha"),
-    )
-    .expect("read corpus/reference/ca/intonation.cha");
+    let input = include_str!("../../../../corpus/reference/ca/intonation.cha");
 
-    let (utterances, diags) = parse_utterances_and_diags(&input);
+    let observed = SourceObservation::capture(input);
+    let diags = observed.parse_diagnostics();
 
     assert!(
         diags.is_empty(),
@@ -135,7 +149,11 @@ fn valid_intonation_contents_carry_trailing_separator_item() {
     // First utterance is `*SPK:\trising to high ⇗`: three words followed by a
     // standalone `rising_to_high` CA marker, which the grammar wraps in a
     // `separator` node -> a `Separator` content item.
-    let first = &utterances[0];
+    let first = observed
+        .model()
+        .utterances()
+        .next()
+        .expect("first utterance");
     assert_eq!(first.main.speaker.as_str(), "SPK");
     assert_eq!(
         content_tags(first),
@@ -144,9 +162,17 @@ fn valid_intonation_contents_carry_trailing_separator_item() {
     );
 }
 
+/// Guards: Bracket recovery retains surrounding words and the diagnostic extent.
+/// Kind: boundary
+/// Not a type: Source-bound extraction retains tree identity and lexical ranges before closed model
+///   variants represent the decoded alternatives. The raw stray opening bracket must report one
+///   E316 at bytes twenty-two through twenty-four while preserving all four surrounding words.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [parser-findings-owned]
 #[test]
 fn malformed_bracket_fragment_preserves_the_structural_recovery_span() {
-    let (utterances, diags) = parse_utterances_and_diags(MALFORMED_BRACKET);
+    let observed = SourceObservation::capture(MALFORMED_BRACKET);
+    let diags = observed.diagnostic_records();
 
     // Exactly one diagnostic at the actual ERROR span. A bracket-like prefix
     // cannot establish a typed annotation or require text-based classification.
@@ -156,19 +182,48 @@ fn malformed_bracket_fragment_preserves_the_structural_recovery_span() {
             "E316".to_string(),
             22,
             24,
-            "Unparsable content on main tier: ' ['".to_string(),
+            "Unparsable content: '['".to_string(),
         )],
         "malformed bracket fragment must emit exactly one E316 at span (22..24)"
     );
 
     // The surrounding words still parse into the model: the ERROR fragment does
-    // not abort the contents walk.
-    assert_eq!(utterances.len(), 1, "exactly one utterance");
-    let first = &utterances[0];
+    // not abort the contents walk, and is itself kept as written, as the
+    // model's unreadable item.
+    let first = observed.single_utterance();
     assert_eq!(first.main.speaker.as_str(), "CHI");
     assert_eq!(
         content_tags(first),
-        vec!["Word(one)", "Word(x)", "Word(foo)", "Word(two)"],
-        "the four words around the stray bracket fragment must all parse"
+        vec![
+            "Word(one)",
+            "other:Unreadable(UnreadableContent { text: \"[\", location: Located(Span { start: 23, end: 24 }) })",
+            "Word(x)",
+            "Word(foo)",
+            "Word(two)"
+        ],
+        "the four words around the stray bracket fragment must all parse, and the fragment is kept"
+    );
+}
+
+/// Guards: A stretch Tree-sitter's recovery leaves beside the tier body's contents, not in a
+///   content position (`@ three` after `two`), is kept as the model's unreadable item after the
+///   contents, so writing the model back keeps the author's bytes; it was reported as
+///   E316 and dropped from the model until 2026-11-26.
+/// Kind: boundary
+/// Not a type: where the native recovery places the ERROR (a displaced tier-body child) is the
+///   pinned grammar's behavior on these bytes; the content-carrier split already makes a dropped
+///   stretch unrepresentable once it arrives, and this pins that it arrives there.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [parser-findings-owned]
+#[test]
+fn a_stretch_beside_the_tier_contents_is_kept_after_them() {
+    let observed = SourceObservation::capture("@UTF8\n@Begin\n*CHI:\tone two@ three .\n@End\n");
+    assert_eq!(
+        content_tags(observed.single_utterance()),
+        vec![
+            "Word(one)",
+            "Word(two)",
+            "other:Unreadable(UnreadableContent { text: \"@ three\", location: Located(Span { start: 26, end: 33 }) })",
+        ],
     );
 }

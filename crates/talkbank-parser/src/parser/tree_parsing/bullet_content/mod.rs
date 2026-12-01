@@ -6,14 +6,13 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Working_with_Media>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 mod inline_bullet;
 mod inline_pic;
 mod node;
 mod parse;
-#[cfg(test)]
-mod tests;
 
 pub use node::BulletTextNode;
+pub(crate) use parse::inspect_bullet_text;
 pub use parse::parse_bullet_content;

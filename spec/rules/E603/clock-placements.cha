@@ -1,0 +1,14 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|examples|CHI|||||Target_Child|||
+@Time Start:	0:03
+@Time Duration:	0:00-0:03
+*CHI:	I can hear it .
+%tim:	0:03 00:00:06-00:00:08
+*CHI:	It is almost time .
+%tim:	59
+*CHI:	We are finished .
+%tim:	23:59:59
+@End

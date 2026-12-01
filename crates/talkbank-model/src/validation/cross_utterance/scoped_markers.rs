@@ -28,13 +28,13 @@
 //! currently sees.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
 
 #![deny(clippy::wildcard_enum_match_arm)]
 
 use super::FileUtterances;
 use crate::alignment::helpers::{ContentItem, walk_content};
-use crate::{ErrorCode, ErrorSink, ParseError, Severity};
+use crate::{ErrorCode, ErrorSink, ParseError};
 
 /// A family of labelled scoped markers whose begins and ends balance over a file.
 ///
@@ -59,61 +59,55 @@ enum ScopeFamily {
     Nonvocal,
 }
 
+struct ScopeDescription {
+    noun: &'static str,
+    sigil: char,
+    unmatched_begin: ErrorCode,
+    unmatched_end: ErrorCode,
+}
+
 impl ScopeFamily {
-    /// The noun used for this family in diagnostic text.
-    fn noun(self) -> &'static str {
+    const fn description(self) -> ScopeDescription {
         match self {
-            Self::LongFeature => "long feature",
-            Self::Nonvocal => "nonvocal",
-        }
-    }
-
-    /// The letter that distinguishes the family's markers: `&{l=` versus `&{n=`.
-    fn sigil(self) -> char {
-        match self {
-            Self::LongFeature => 'l',
-            Self::Nonvocal => 'n',
-        }
-    }
-
-    /// Code for a begin marker that is never closed.
-    fn unmatched_begin(self) -> ErrorCode {
-        match self {
-            Self::LongFeature => ErrorCode::UnmatchedLongFeatureBegin,
-            Self::Nonvocal => ErrorCode::UnmatchedNonvocalBegin,
-        }
-    }
-
-    /// Code for an end marker with no open begin.
-    fn unmatched_end(self) -> ErrorCode {
-        match self {
-            Self::LongFeature => ErrorCode::UnmatchedLongFeatureEnd,
-            Self::Nonvocal => ErrorCode::UnmatchedNonvocalEnd,
+            Self::LongFeature => ScopeDescription {
+                noun: "long feature",
+                sigil: 'l',
+                unmatched_begin: ErrorCode::UnmatchedLongFeatureBegin,
+                unmatched_end: ErrorCode::UnmatchedLongFeatureEnd,
+            },
+            Self::Nonvocal => ScopeDescription {
+                noun: "nonvocal",
+                sigil: 'n',
+                unmatched_begin: ErrorCode::UnmatchedNonvocalBegin,
+                unmatched_end: ErrorCode::UnmatchedNonvocalEnd,
+            },
         }
     }
 }
 
-/// Which side of a scope a marker opens or closes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ScopeSide {
-    Begin,
-    End,
+/// An occurrence in the source that opens or closes a scope.
+struct ScopePosition<'source> {
+    label: &'source str,
+    location: crate::Location,
+}
+
+enum ScopeEvent<'source> {
+    Begin(ScopePosition<'source>),
+    End(ScopePosition<'source>),
 }
 
 /// One scoped-marker occurrence, with its family already resolved.
-struct ScopeMarker<'a> {
+struct ScopeMarker<'source> {
     family: ScopeFamily,
-    side: ScopeSide,
-    label: &'a str,
-    location: crate::Location,
+    event: ScopeEvent<'source>,
 }
 
 /// Classify a walked content item as a scoped marker, or as not one.
 ///
 /// Exhaustive on purpose, and this module denies wildcard match arms: adding a
 /// scoped-marker variant to [`ContentItem`] without classifying it here is a
-/// hard error. That is what makes the family list airtight; the tests below
-/// only demonstrate it.
+/// hard error. Authored CHAT demonstrates which written spellings are
+/// paired within each family.
 ///
 /// Note where that guarantee lives. `wildcard_enum_match_arm` is a CLIPPY lint,
 /// so it fires in CI's clippy pass and NOT under `cargo test`; a local green
@@ -128,27 +122,31 @@ fn classify<'a>(item: &ContentItem<'a>) -> Option<ScopeMarker<'a>> {
     match item {
         ContentItem::LongFeatureBegin(begin) => Some(ScopeMarker {
             family: ScopeFamily::LongFeature,
-            side: ScopeSide::Begin,
-            label: begin.label.as_str(),
-            location: begin.location,
+            event: ScopeEvent::Begin(ScopePosition {
+                label: begin.label.as_str(),
+                location: begin.location,
+            }),
         }),
         ContentItem::LongFeatureEnd(end) => Some(ScopeMarker {
             family: ScopeFamily::LongFeature,
-            side: ScopeSide::End,
-            label: end.label.as_str(),
-            location: end.location,
+            event: ScopeEvent::End(ScopePosition {
+                label: end.label.as_str(),
+                location: end.location,
+            }),
         }),
         ContentItem::NonvocalBegin(begin) => Some(ScopeMarker {
             family: ScopeFamily::Nonvocal,
-            side: ScopeSide::Begin,
-            label: begin.label.as_str(),
-            location: begin.location,
+            event: ScopeEvent::Begin(ScopePosition {
+                label: begin.label.as_str(),
+                location: begin.location,
+            }),
         }),
         ContentItem::NonvocalEnd(end) => Some(ScopeMarker {
             family: ScopeFamily::Nonvocal,
-            side: ScopeSide::End,
-            label: end.label.as_str(),
-            location: end.location,
+            event: ScopeEvent::End(ScopePosition {
+                label: end.label.as_str(),
+                location: end.location,
+            }),
         }),
         ContentItem::Word(_)
         | ContentItem::ReplacedWord(_)
@@ -159,6 +157,7 @@ fn classify<'a>(item: &ContentItem<'a>) -> Option<ScopeMarker<'a>> {
         | ContentItem::OverlapPoint(_)
         | ContentItem::OtherSpokenEvent(_)
         | ContentItem::OrphanAnnotation(_)
+        | ContentItem::Unreadable(_)
         | ContentItem::Freecode(_)
         | ContentItem::InternalBullet(_)
         | ContentItem::UnderlineBegin(_)
@@ -167,111 +166,91 @@ fn classify<'a>(item: &ContentItem<'a>) -> Option<ScopeMarker<'a>> {
     }
 }
 
-/// Balance one family's begin/end markers across every utterance in the file.
-///
-/// Descent is [`walk_content`]'s responsibility, not this module's. That is the
-/// whole point of the rewrite: there is no container list here to get wrong, so
-/// a container added to the model reaches this check for free.
-fn check_scope_balance<'f>(
-    utterances: &FileUtterances<'f>,
-    errors: &impl ErrorSink,
+/// Balance state belongs to one kind of marker. A close consumes the most
+/// recent opening with its label or becomes a retained stray closing.
+struct ScopeBalance<'source> {
     family: ScopeFamily,
-) {
-    // Open scopes for this family, in encounter order, so the unclosed sweep
-    // below reports them at their own begin markers.
-    let mut open_scopes: Vec<(&str, crate::Location)> = Vec::new();
+    openings: Vec<ScopePosition<'source>>,
+    stray_closings: Vec<ScopePosition<'source>>,
+}
+
+impl<'source> ScopeBalance<'source> {
+    const fn new(family: ScopeFamily) -> Self {
+        Self {
+            family,
+            openings: Vec::new(),
+            stray_closings: Vec::new(),
+        }
+    }
+    fn observe(&mut self, event: ScopeEvent<'source>) {
+        match event {
+            ScopeEvent::Begin(position) => self.openings.push(position),
+            ScopeEvent::End(position) => {
+                if let Some(opening) = self
+                    .openings
+                    .iter()
+                    .rposition(|open| open.label == position.label)
+                {
+                    self.openings.remove(opening);
+                } else {
+                    self.stray_closings.push(position);
+                }
+            }
+        }
+    }
+
+    fn report(self, errors: &impl ErrorSink) {
+        let ScopeDescription {
+            noun,
+            sigil,
+            unmatched_begin,
+            unmatched_end,
+        } = self.family.description();
+        for ScopePosition { label, location } in self.stray_closings {
+            errors.report(
+                ParseError::at_location(
+                    unmatched_end,
+                    location,
+                    format!("Unmatched {noun} end marker for label '{label}'"),
+                )
+                .with_suggestion(format!(
+                    "Add a matching &{{{sigil}={label} marker before this &}}{sigil}={label} marker"
+                )),
+            );
+        }
+
+        for ScopePosition { label, location } in self.openings {
+            errors.report(
+                ParseError::at_location(
+                    unmatched_begin,
+                    location,
+                    format!(
+                        "Unmatched {noun} begin marker: &{{{sigil}={label} without matching &}}{sigil}={label}"
+                    ),
+                )
+                .with_suggestion(format!("Add a matching &}}{sigil}={label} marker")),
+            );
+        }
+    }
+}
+
+/// Observe both scope families in one recursive traversal. Only unresolved
+/// occurrences survive to the reporting phase, in each family's source order.
+pub(super) fn check_scope_balance(utterances: &FileUtterances<'_>, errors: &impl ErrorSink) {
+    let mut long_features = ScopeBalance::new(ScopeFamily::LongFeature);
+    let mut nonvocal = ScopeBalance::new(ScopeFamily::Nonvocal);
 
     for utterance in utterances.iter() {
         walk_content(&utterance.main.content.content, None, &mut |item| {
-            let Some(marker) = classify(&item).filter(|m| m.family == family) else {
-                return;
-            };
-            match marker.side {
-                ScopeSide::Begin => open_scopes.push((marker.label, marker.location)),
-                ScopeSide::End => {
-                    // Last-in-first-out for the same label, so nested scopes
-                    // with distinct labels are independent.
-                    match open_scopes.iter().rposition(|(l, _)| *l == marker.label) {
-                        Some(pos) => {
-                            open_scopes.remove(pos);
-                        }
-                        None => errors.report(
-                            ParseError::at_location(
-                                family.unmatched_end(),
-                                Severity::Error,
-                                marker.location,
-                                format!(
-                                    "Unmatched {} end marker for label '{}'",
-                                    family.noun(),
-                                    marker.label
-                                ),
-                            )
-                            .with_suggestion(format!(
-                                "Add a matching &{{{}={} marker before this &}}{}={} marker",
-                                family.sigil(),
-                                marker.label,
-                                family.sigil(),
-                                marker.label
-                            )),
-                        ),
-                    }
+            if let Some(ScopeMarker { family, event }) = classify(&item) {
+                match family {
+                    ScopeFamily::LongFeature => long_features.observe(event),
+                    ScopeFamily::Nonvocal => nonvocal.observe(event),
                 }
             }
         });
     }
 
-    for (label, span) in open_scopes {
-        errors.report(
-            ParseError::at_location(
-                family.unmatched_begin(),
-                Severity::Error,
-                span,
-                format!(
-                    "Unmatched {} begin marker: &{{{}={} without matching &}}{}={}",
-                    family.noun(),
-                    family.sigil(),
-                    label,
-                    family.sigil(),
-                    label
-                ),
-            )
-            .with_suggestion(format!(
-                "Add a matching &}}{}={} marker",
-                family.sigil(),
-                label
-            )),
-        );
-    }
-}
-
-/// Validate that long feature markers are properly matched across all utterances.
-///
-/// Checks:
-/// - E358: Every LongFeatureBegin has a matching LongFeatureEnd
-/// - E359: Every LongFeatureEnd has a matching LongFeatureBegin
-///
-/// Matching is label-specific and uses LIFO behavior per label, so nested scopes
-/// with distinct labels are handled independently. This does NOT check that a
-/// begin/end pair's labels agree beyond that label-specific matching itself
-/// (there is no separate label-MISMATCH diagnostic here): the code once
-/// reserved for that, E366 (`LongFeatureLabelMismatch`), was retired
-/// 2026-07-31 as dead code with no emit site.
-pub fn check_long_feature_balance(utterances: &FileUtterances<'_>, errors: &impl ErrorSink) {
-    check_scope_balance(utterances, errors, ScopeFamily::LongFeature);
-}
-
-/// Validate that nonvocal markers are properly matched across all utterances.
-///
-/// Checks:
-/// - E367: Every NonvocalBegin has a matching NonvocalEnd
-/// - E368: Every NonvocalEnd has a matching NonvocalBegin
-///
-/// The algorithm mirrors long-feature balancing so both scoped-marker families
-/// share consistent cross-utterance semantics and diagnostics. As with
-/// `check_long_feature_balance`, there is no separate label-MISMATCH
-/// diagnostic: the code once reserved for that, E369
-/// (`NonvocalLabelMismatch`), was retired 2026-07-31 as dead code with no
-/// emit site.
-pub fn check_nonvocal_balance(utterances: &FileUtterances<'_>, errors: &impl ErrorSink) {
-    check_scope_balance(utterances, errors, ScopeFamily::Nonvocal);
+    long_features.report(errors);
+    nonvocal.report(errors);
 }

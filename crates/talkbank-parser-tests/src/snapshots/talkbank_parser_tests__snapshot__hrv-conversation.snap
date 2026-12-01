@@ -435,7 +435,12 @@ expression: snapshot
                   "type": "text"
                 },
                 {
-                  "content": "i",
+                  "content": [
+                    {
+                      "content": "i",
+                      "type": "text"
+                    }
+                  ],
                   "type": "shortening"
                 }
               ],
@@ -622,7 +627,12 @@ expression: snapshot
                   "type": "text"
                 },
                 {
-                  "content": "a",
+                  "content": [
+                    {
+                      "content": "a",
+                      "type": "text"
+                    }
+                  ],
                   "type": "shortening"
                 },
                 {

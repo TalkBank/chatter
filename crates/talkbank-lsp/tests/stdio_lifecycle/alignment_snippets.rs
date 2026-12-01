@@ -4,12 +4,29 @@ use serde_json::json;
 
 const SOURCE: &str = include_str!("../../../../corpus/reference/annotation/groups-regular.cha");
 
+// Test state lsp-server-child: each trace owns a real language-server child, its stdin pipe, a
+// stdout reader thread and a framed-message queue, because process exit and real JSON-RPC
+// transport are what is observed.
+
+// Test concurrency lsp-trace-isolation: children and message queues are independent per trace;
+// deadline-bounded matching keeps interleaved messages, exit consumes the session, and cleanup
+// reaps the child before joining its reader; no global configuration changes.
+
+/// Guards: Alignment sidecars and hover retain current annotation spelling after an edit.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual
+///   foo-to-zoo revision must update both sidecar text and escaped hover Markdown for the same
+///   current word.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn alignment_snippets_preserve_chat_in_hover_and_sidecar_after_edit() {
     let mut editor = Editor::start();
     editor.initialize();
     editor.open(SOURCE);
-    editor.diagnostics();
+    editor.diagnostics(1);
     for (version, source, annotation) in [
         (1, SOURCE.to_owned(), "foo"),
         (2, SOURCE.replace("hey [= foo]", "hey [= zoo]"), "zoo"),
@@ -19,7 +36,7 @@ fn alignment_snippets_preserve_chat_in_hover_and_sidecar_after_edit() {
                 json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
                 "textDocument":{"uri":URI,"version":version},"contentChanges":[{"text":source}]}}),
             );
-            editor.diagnostics();
+            editor.diagnostics(version);
         }
         let id = 10 * version as u64;
         editor.send(
@@ -48,19 +65,25 @@ fn alignment_snippets_preserve_chat_in_hover_and_sidecar_after_edit() {
             "{markdown}"
         );
     }
-    editor.send(json!({"jsonrpc":"2.0","id":99,"method":"shutdown"}));
-    assert!(editor.response(99)["error"].is_null());
-    editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-    editor.expect_exit(0);
+    editor.shutdown(99).exit();
 }
 
+/// Guards: Post-clitic main and MOR hover publish the selected word's actual relation.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The real
+///   reference cookie requests in both source domains must show ROOT rather than reuse the
+///   preceding clitic relationship.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn main_and_mor_hover_after_clitic_report_the_words_own_gra_relation() {
     let source = include_str!("../../../../corpus/reference/edge-cases/clitics-and-compounds.cha");
     let mut editor = Editor::start();
     editor.initialize();
     editor.open(source);
-    editor.diagnostics();
+    editor.diagnostics(1);
     for (id, prefix, token) in [
         (10, "*CHI:\tit's", "cookie"),
         (11, "%mor:\tpron|it~", "noun|cookie"),
@@ -81,8 +104,5 @@ fn main_and_mor_hover_after_clitic_report_the_words_own_gra_relation() {
             "{markdown}"
         );
     }
-    editor.send(json!({"jsonrpc":"2.0","id":99,"method":"shutdown"}));
-    assert!(editor.response(99)["error"].is_null());
-    editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-    editor.expect_exit(0);
+    editor.shutdown(99).exit();
 }

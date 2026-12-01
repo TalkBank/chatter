@@ -51,7 +51,7 @@ use crate::model::{ContentStructure, Descend, MainTier, Retrace};
 /// Visit every retrace on the tier, outermost first, including retraces nested
 /// inside another retrace's content.
 pub(super) fn visit_every_retrace(main_tier: &MainTier, visit: &mut impl FnMut(&Retrace)) {
-    for item in main_tier.content.content.iter() {
+    for item in &main_tier.content.content {
         item.structure().walk(&mut |structure| {
             if let ContentStructure::Retrace(retrace) = structure {
                 visit(retrace.inner());

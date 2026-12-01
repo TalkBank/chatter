@@ -1,7 +1,7 @@
 //! Header-validation orchestration and rule entrypoints.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Languages_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Participants_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#ID_Header>
@@ -13,6 +13,7 @@
 
 pub mod metadata;
 pub mod participant;
+pub(crate) mod preamble;
 pub mod structure;
 
 mod checkers;
@@ -20,81 +21,42 @@ mod unknown;
 mod validate;
 
 pub(crate) use crate::validation::check_speaker_id;
-pub(crate) use validate::check_header;
+pub(crate) use validate::{HeaderCheckSite, check_header};
 
 #[cfg(test)]
 mod tests {
-    //! Two checks over a `SpeakerCode` no parse produces.
-    //!
-    //! Nine tests that used to sit here built a `Header` value by hand
-    //! (`Header::Options { .. }` for the text `@Options:\tCA, NewThing`) and
-    //! called `check_header` on it at `Span::DUMMY`. They are
-    //! `talkbank-parser-tests/tests/integration/header_values_from_source.rs`
-    //! now, over header lines the parser built. These two stay because the
-    //! value they test, a speaker code containing `:`, is one the parser never
-    //! builds: `@Participants:\tCH:I Child` is E320 and E316 at parse, so the
-    //! invalid-character check is reachable only from a value built by hand,
-    //! and building it is the only way to reach the check at all.
-    use super::check_header;
-    use crate::ErrorCollector;
     use crate::model::{Header, ParticipantEntry, ParticipantRole, SpeakerCode};
-    use crate::validation::ValidationContext;
+    use crate::validation::{Validate, ValidationContext};
+    use crate::{ErrorCode, ErrorCollector, Span};
 
-    /// Speaker IDs containing `:` are rejected as invalid.
-    ///
-    /// Colon is reserved by CHAT for tier-prefix syntax, so allowing it would make
-    /// speaker parsing ambiguous.
+    /// Guards: A malformed speaker code in a standalone participant header
+    ///   reports at the field location supplied by the caller.
+    /// Kind: boundary
+    /// Not a type: The detached header carries a typed anchor separately from
+    ///   its payload. Raw model construction still admits CH:I for diagnosis,
+    ///   and this public validation route must direct its finding to that anchor.
+    /// State: One raw header, context and diagnostic collector, all local.
+    /// Concurrency: None.
     #[test]
-    fn test_speaker_id_with_colon_invalid() {
+    fn standalone_participant_header_inherits_the_field_location() {
         let entry = ParticipantEntry::new(
             SpeakerCode::new("CH:I"),
             None,
             ParticipantRole::new("Child"),
         );
-
         let header = Header::Participants {
             entries: vec![entry].into(),
         };
-
+        let field = Span::new(17, 28);
+        let context = ValidationContext::default().with_field_location(field);
         let errors = ErrorCollector::new();
-        let ctx = ValidationContext::default();
-        check_header(&header, crate::Location::Unlocated, &ctx, &errors);
-        let error_vec = errors.into_vec();
-
-        // Should catch the ':' character (reserved as delimiter)
+        header.validate(&context, &errors);
         assert!(
-            !error_vec.is_empty(),
-            "Should have errors for speaker ID with ':'"
-        );
-        assert!(
-            error_vec
+            errors
+                .into_vec()
                 .iter()
-                .any(|e| e.message.contains("invalid character") && e.message.contains("colon"))
-        );
-    }
-
-    /// Standard uppercase speaker IDs pass character validation.
-    ///
-    /// The assertion specifically checks that no invalid-character diagnostics are emitted.
-    #[test]
-    fn test_speaker_id_valid() {
-        let entry =
-            ParticipantEntry::new(SpeakerCode::new("CHI"), None, ParticipantRole::new("Child"));
-
-        let header = Header::Participants {
-            entries: vec![entry].into(),
-        };
-
-        let errors = ErrorCollector::new();
-        let ctx = ValidationContext::default();
-        check_header(&header, crate::Location::Unlocated, &ctx, &errors);
-        let error_vec = errors.into_vec();
-
-        // Should not have speaker ID character errors (might have other errors though)
-        assert!(
-            !error_vec
-                .iter()
-                .any(|e| e.message.contains("invalid character"))
+                .any(|error| error.code == ErrorCode::InvalidSpeaker
+                    && error.location.span() == Some(field))
         );
     }
 }

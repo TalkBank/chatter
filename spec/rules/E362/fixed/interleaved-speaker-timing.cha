@@ -1,0 +1,14 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@ID:	eng|corpus|MOT|||||Mother|||
+@Media:	interleaved-speaker-timing, audio
+*CHI:	first . 5000_5500
+*MOT:	second . 6000_6500
+*CHI:	untimed .
+*MOT:	third . 7000_7500
+*CHI:	fourth . 8000_8500
+*MOT:	fifth . 9000_9500
+@End

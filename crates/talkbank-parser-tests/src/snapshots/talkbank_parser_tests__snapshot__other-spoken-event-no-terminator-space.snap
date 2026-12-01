@@ -1,6 +1,5 @@
 ---
 source: crates/talkbank-parser-tests/src/snapshot.rs
-assertion_line: 98
 expression: snapshot
 ---
 {
@@ -163,7 +162,7 @@ expression: snapshot
         "content": {
           "segments": [
             {
-              "text": "Both variants are real wild-corpus shapes flagged by the re2c parity",
+              "text": "Use the standalone word body so lengthening remains part of",
               "type": "text"
             }
           ]
@@ -177,49 +176,7 @@ expression: snapshot
         "content": {
           "segments": [
             {
-              "text": "oracle on 2026-04-30. The narrow w_text fix regressed (1) without",
-              "type": "text"
-            }
-          ]
-        },
-        "type": "comment"
-      },
-      "line_type": "header"
-    },
-    {
-      "header": {
-        "content": {
-          "segments": [
-            {
-              "text": "(2) so the right body production is `w_body` (the same one",
-              "type": "text"
-            }
-          ]
-        },
-        "type": "comment"
-      },
-      "line_type": "header"
-    },
-    {
-      "header": {
-        "content": {
-          "segments": [
-            {
-              "text": "standalone_word uses), which stops at terminators but admits",
-              "type": "text"
-            }
-          ]
-        },
-        "type": "comment"
-      },
-      "line_type": "header"
-    },
-    {
-      "header": {
-        "content": {
-          "segments": [
-            {
-              "text": "lengthening colons and CA word-internal markers.",
+              "text": "the word and the following terminator stays separate.",
               "type": "text"
             }
           ]
@@ -261,63 +218,7 @@ expression: snapshot
         "content": {
           "segments": [
             {
-              "text": "`w_body` alone is one production short. Flagged by the same parity",
-              "type": "text"
-            }
-          ]
-        },
-        "type": "comment"
-      },
-      "line_type": "header"
-    },
-    {
-      "header": {
-        "content": {
-          "segments": [
-            {
-              "text": "oracle on 2026-08-26, from rhd-data Spanish PerLA, where re2c failed",
-              "type": "text"
-            }
-          ]
-        },
-        "type": "comment"
-      },
-      "line_type": "header"
-    },
-    {
-      "header": {
-        "content": {
-          "segments": [
-            {
-              "text": "the whole utterance with E253 \"Word content cannot be empty\"",
-              "type": "text"
-            }
-          ]
-        },
-        "type": "comment"
-      },
-      "line_type": "header"
-    },
-    {
-      "header": {
-        "content": {
-          "segments": [
-            {
-              "text": "pointing at byte 0 of the file: a code and a position that both",
-              "type": "text"
-            }
-          ]
-        },
-        "type": "comment"
-      },
-      "line_type": "header"
-    },
-    {
-      "header": {
-        "content": {
-          "segments": [
-            {
-              "text": "described something other than the input.",
+              "text": "The form marker belongs to the complete payload.",
               "type": "text"
             }
           ]
@@ -347,7 +248,15 @@ expression: snapshot
               "cleaned_text": "you_know",
               "content": [
                 {
-                  "content": "you_know",
+                  "content": "you",
+                  "type": "text"
+                },
+                {
+                  "content": {},
+                  "type": "linkage_marker"
+                },
+                {
+                  "content": "know",
                   "type": "text"
                 }
               ],
@@ -361,7 +270,15 @@ expression: snapshot
                 "cleaned_text": "oh_hm",
                 "content": [
                   {
-                    "content": "oh_hm",
+                    "content": "oh",
+                    "type": "text"
+                  },
+                  {
+                    "content": {},
+                    "type": "linkage_marker"
+                  },
+                  {
+                    "content": "hm",
                     "type": "text"
                   }
                 ],
@@ -448,7 +365,15 @@ expression: snapshot
                 "cleaned_text": "yeah_mhm",
                 "content": [
                   {
-                    "content": "yeah_mhm",
+                    "content": "yeah",
+                    "type": "text"
+                  },
+                  {
+                    "content": {},
+                    "type": "linkage_marker"
+                  },
+                  {
+                    "content": "mhm",
                     "type": "text"
                   }
                 ],

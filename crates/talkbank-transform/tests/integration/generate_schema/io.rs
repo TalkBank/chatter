@@ -78,6 +78,16 @@ pub fn print_summary(path: &Path, length: usize) {
 }
 
 /// Identical regeneration must not invalidate include_str! consumers.
+/// Guards: An unchanged schema write preserves filesystem mtime while changed bytes publish.
+/// Kind: contract
+/// Not a type: The schema writer compares supplied canonical bytes with the existing artifact
+///   before taking the write effect. File modification time is independently mutable external
+///   metadata. The actual file with an explicitly assigned sentinel mtime must retain it for equal
+///   bytes and receive the supplied changed JSON bytes afterward.
+/// State: One unique TempDir owns the actual schema artifact and explicitly set filesystem
+///   modification time. No wall-clock read or delay is needed.
+/// Concurrency: The test owns the only writer to its artifact and performs observations
+///   sequentially.
 #[test]
 fn unchanged_schema_preserves_modification_time() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;

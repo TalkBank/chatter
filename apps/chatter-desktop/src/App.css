@@ -676,61 +676,6 @@ button:disabled {
   overflow-x: auto;
 }
 
-/* Legacy structured snippet (kept for the non-miette fallback path). */
-.error-snippet {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  background: var(--color-code-bg);
-  border-radius: var(--radius);
-  padding: 8px 10px;
-  overflow-x: auto;
-  white-space: pre;
-  line-height: 1.5;
-}
-
-.snippet-line { display: flex; }
-
-.snippet-lineno {
-  color: var(--color-text-secondary);
-  text-align: right;
-  user-select: none;
-  flex-shrink: 0;
-}
-
-.snippet-sep {
-  color: var(--color-text-secondary);
-  user-select: none;
-  flex-shrink: 0;
-}
-
-.snippet-caret {
-  color: var(--color-error);
-  font-weight: 700;
-}
-
-.snippet-label-caret {
-  color: var(--color-accent);
-  font-weight: 600;
-}
-
-.snippet-label-message {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--color-accent);
-  line-height: 1.3;
-}
-
-.snippet-underlined {
-  text-decoration: underline;
-  text-decoration-color: var(--color-text-secondary);
-}
-
-.error-suggestion {
-  font-size: 13px;
-  font-style: italic;
-  color: var(--color-accent);
-  margin-top: 6px;
-}
 
 /* ── Per-card actions ────────────────────────────────────────────────────── */
 .error-actions {

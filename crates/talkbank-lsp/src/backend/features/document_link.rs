@@ -3,6 +3,7 @@
 //! Presents model-owned `@Media` references as remote URLs or local media links.
 
 use std::path::Path;
+use talkbank_model::model::ReadChatFile;
 
 use tower_lsp::lsp_types::*;
 
@@ -12,16 +13,16 @@ pub(crate) fn document_links(
     uri: &Url,
     analysis: &crate::backend::diagnostics::DocumentAnalysis,
 ) -> Vec<DocumentLink> {
-    use crate::backend::utils::LineIndex;
     use talkbank_model::model::Header;
 
     let document = analysis.source();
-    let file = analysis.file();
+    let shared = analysis.file();
+    let file = shared.file();
     let base_dir = uri
         .to_file_path()
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf));
-    let index = LineIndex::new(document);
+    let index = analysis.line_index();
     file.headers_with_locations()
         .filter_map(|(header, location)| {
             let Header::Media(media) = header else {
@@ -94,6 +95,20 @@ mod tests {
             .expect("temp_dir() returns an absolute path")
     }
 
+    // Test concurrency features-document-link-isolation: the URI and source are local values. No
+    // shared filesystem mutation or editor session is involved.
+
+    // Test state features-document-link-state: each case owns a native analysis and a synthetic
+    // temporary-directory URI used only as path text; no media file is opened or written.
+
+    /// Guards: Media declaration yields a source-range link with its supplied filename tooltip.
+    /// Kind: boundary
+    /// Not a type: DocumentAnalysis retains typed Media header source spans before link
+    ///   presentation. URI resolution treats declared names as external references rather than
+    ///   proving their existence from parsing. The actual myfile header must produce one line-two
+    ///   link and the exact Open media file tooltip.
+    /// State: [features-document-link-state]
+    /// Concurrency: [features-document-link-isolation]
     #[test]
     fn test_document_links_finds_media_header() {
         let uri = temp_cha_uri("test.cha");
@@ -105,6 +120,14 @@ mod tests {
         assert_eq!(links[0].range.start.line, 2);
     }
 
+    /// Guards: A document without media declarations produces no media links.
+    /// Kind: boundary
+    /// Not a type: DocumentAnalysis retains typed Media header source spans before link
+    ///   presentation. URI resolution treats declared names as external references rather than
+    ///   proving their existence from parsing. The actual hello source lacking Media must yield an
+    ///   empty link list.
+    /// State: [features-document-link-state]
+    /// Concurrency: [features-document-link-isolation]
     #[test]
     fn test_no_links_without_media() {
         let uri = temp_cha_uri("test.cha");
@@ -113,6 +136,16 @@ mod tests {
         let links = document_links(&uri, &analysis);
         assert!(links.is_empty());
     }
+    /// Guards: An existing Unicode recording resolves to its actual local URL with UTF-16 link
+    ///   width.
+    /// Kind: boundary
+    /// Not a type: DocumentAnalysis retains typed Media spans while URL conversion preserves
+    ///   Unicode path spelling. The real Media-crab WAV child must become the link target and its
+    ///   filename range must count UTF-16 units.
+    /// State: The contract owns one temporary directory and empty WAV file because filesystem media
+    ///   discovery is the actual adapter effect.
+    /// Concurrency: Unique temporary storage isolates path resolution across parallel tests and is
+    ///   retained until link observation finishes.
     #[test]
     fn document_links_resolve_local_unicode_media() {
         let directory = tempfile::tempdir().unwrap();

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use talkbank_transform::{
-    ReadOnlyCache, RunCache, UnifiedCache, ValidationConfig, ValidationRun, VersionPruneOutcome,
+    CachePool, ReadOnlyCache, RunCache, ValidationConfig, ValidationRun, VersionPruneOutcome,
 };
 
 use crate::commands::CacheRefreshMode;
@@ -132,7 +132,7 @@ fn open_cache(
         }
         CachePolicy::ReadWrite { refresh } => refresh,
     };
-    let cache = match UnifiedCache::new(identity) {
+    let cache = match CachePool::new(identity) {
         Ok(cache) => Arc::new(cache),
         Err(error) => return unavailable(error),
     };

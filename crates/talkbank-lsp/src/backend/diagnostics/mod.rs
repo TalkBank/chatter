@@ -6,18 +6,20 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 mod analysis;
-mod conversion;
-mod related_info;
 mod validation_orchestrator;
 
 // Re-export public API
 pub(crate) use validation_orchestrator::{
-    CurrentRevisionDiagnostics, RevisionDiagnostics, document_diagnostics, validate_and_publish,
+    RevisionDiagnostics, SyntaxRevisionDiagnostics, analyze_revision, document_diagnostics,
+    validate_and_publish,
 };
 
-pub(crate) use analysis::DocumentAnalysis;
+pub(crate) use analysis::{
+    CatalogAction, CatalogFinding, DocumentAnalysis, LoweredRevision, Superseded, SyntaxAnalysis,
+    WriterSource,
+};

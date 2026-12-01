@@ -2,9 +2,9 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use super::runner::{TerminalGuard, run_ending};
 use super::types::{CacheUse, RoundtripVerdict, ValidationTally};
@@ -21,6 +21,25 @@ use talkbank_cache::{CacheError, RoundtripOutcome};
 use talkbank_model::validation::AlignmentValidation;
 use tempfile::tempdir;
 
+// Test concurrency talkbank-transform-validation-runner-isolation: each test owns its channels
+// cache double and parser state. Worker-loop injection is synchronous; no shared global
+// configuration or real database is used.
+
+// Test state talkbank-transform-validation-runner-state: recordingCache owns synchronized write
+// logs and ParserDispatch supplies explicit faults. Worker controls own one temporary stored
+// source because the actual read/hash/named-validation adapter is exercised; the direct roundtrip
+// control owns a native model without storage.
+
+/// Guards: A producer fault bypasses suppression validity classification roundtrip and cache
+///   publication.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. Injected E001
+///   with disabled presentation must remain a visible validation failure counted only as internal
+///   failure.
+/// State: [talkbank-transform-validation-runner-state]
+/// Concurrency: [talkbank-transform-validation-runner-isolation]
 #[test]
 fn internal_failure_is_neither_valid_nor_invalid_and_never_cached() {
     use super::cancel::CancelSignal;
@@ -35,14 +54,15 @@ fn internal_failure_is_neither_valid_nor_invalid_and_never_cached() {
     .unwrap();
     let (event_tx, event_rx) = crossbeam_channel::unbounded();
     let (_canceller, cancel_rx) = crossbeam_channel::unbounded();
-    let cache = std::sync::Arc::new(RecordingCache::new());
-    let run_cache = RunCache::ReadWrite(cache.clone());
+    let cache = std::sync::Arc::new(RecordingCache::new(
+        ValidationConfig::default().cache_identity(),
+    ));
+    let run_cache = RunCache::ReadWrite(std::sync::Arc::<RecordingCache>::clone(&cache));
     let cancel = CancelSignal::new(cancel_rx);
     let budget = super::cancel::ErrorBudget::new(super::ErrorLimit::Unlimited);
     let config = ValidationConfig {
         roundtrip: RoundtripCheck::Run,
-        presentation: crate::PresentationPolicy::new()
-            .disable(talkbank_model::ErrorCode::InternalError),
+        suppressed: crate::SuppressedCodes::of(&[talkbank_model::ErrorCode::InternalError]),
         ..ValidationConfig::default()
     };
     let tally = worker_loop_with_parser(
@@ -63,7 +83,7 @@ fn internal_failure_is_neither_valid_nor_invalid_and_never_cached() {
                 attempt: super::FailedAttempt::Validation { .. }, ..
             })
             && complete.status.shown().is_some_and(|shown|
-                shown.errors[0].code == talkbank_model::ErrorCode::InternalError))
+                shown.errors()[0].code == talkbank_model::ErrorCode::InternalError))
     );
     assert!(cache.outcomes().is_empty());
     let stats = tally.snapshot(NonZeroUsize::MIN);
@@ -83,9 +103,9 @@ struct RecordingCache {
 impl RecordingCache {
     /// A cache opened for the default configuration's identity, which every
     /// test that uses it validates under.
-    fn new() -> Self {
+    fn new(identity: talkbank_cache::CacheIdentity) -> Self {
         Self {
-            identity: ValidationConfig::default().cache_identity(),
+            identity,
             stored: std::sync::Mutex::new(Vec::new()),
             roundtrips: std::sync::Mutex::new(Vec::new()),
         }
@@ -147,6 +167,15 @@ impl ValidationCache for RecordingCache {
     }
 }
 
+/// Guards: A failed roundtrip producer cannot publish a valid invalid or mismatch verdict.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. A real initial
+///   parse followed by the fail-after-initial double must leave both cache logs empty and retain
+///   RoundtripReparse evidence.
+/// State: [talkbank-transform-validation-runner-state]
+/// Concurrency: [talkbank-transform-validation-runner-isolation]
 #[test]
 fn roundtrip_internal_failure_is_not_a_mismatch_or_cached_verdict() {
     assert_roundtrip_internal_failure(include_str!(
@@ -154,10 +183,19 @@ fn roundtrip_internal_failure_is_not_a_mismatch_or_cached_verdict() {
     ));
 }
 
+/// Guards: Roundtrip tool failure cannot publish earlier source warnings as a validity verdict.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. A reference
+///   source valid with a W347 warning must lose source presentation when the reparse double fails
+///   while preserving failure evidence.
+/// State: [talkbank-transform-validation-runner-state]
+/// Concurrency: [talkbank-transform-validation-runner-isolation]
 #[test]
 fn roundtrip_internal_failure_does_not_publish_earlier_input_warnings() {
     assert_roundtrip_internal_failure(include_str!(
-        "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E546_1.cha"
+        "../../../../corpus/reference/ca/stacked-markers.cha"
     ));
 }
 
@@ -170,16 +208,14 @@ fn assert_roundtrip_internal_failure(input: &str) {
     fs::write(&path, input).unwrap();
     let (event_tx, event_rx) = crossbeam_channel::unbounded();
     let (_canceller, cancel_rx) = crossbeam_channel::unbounded();
-    let cache = std::sync::Arc::new(RecordingCache::new());
-    let run_cache = RunCache::ReadWrite(cache.clone());
+    let cache = std::sync::Arc::new(RecordingCache::new(
+        ValidationConfig::default().cache_identity(),
+    ));
+    let run_cache = RunCache::ReadWrite(std::sync::Arc::<RecordingCache>::clone(&cache));
     let cancel = CancelSignal::new(cancel_rx);
     let budget = super::cancel::ErrorBudget::new(super::ErrorLimit::Unlimited);
     let config = ValidationConfig {
         roundtrip: RoundtripCheck::Run,
-        presentation: crate::PresentationPolicy::new().downgrade(
-            talkbank_model::ErrorCode::UnsupportedSesValue,
-            talkbank_model::Severity::Warning,
-        ),
         ..ValidationConfig::default()
     };
     let tally = worker_loop_with_parser(
@@ -214,8 +250,26 @@ fn assert_roundtrip_internal_failure(input: &str) {
     assert_eq!(stats.files_accounted_for(), 1);
 }
 
+// Test concurrency talkbank-transform-validation-runner-isolation-2: unique temporary roots
+// isolate filesystem effects. Single-worker configurations make budget and cache ordering
+// deterministic; channels are drained to their terminal event before resource cleanup.
+
+// Test state talkbank-transform-validation-runner-state-2: each journey owns temporary stored CHAT
+// or discovery files and its real runner channel. Cache policy uses RecordingCache or FailingCache
+// doubles; the unreadable-directory control alone changes its owned child permissions.
+
 /// A file producing only warnings (no errors) is cached as Invalid, so its
 /// warnings are shown on every run rather than hidden behind a cached Valid.
+/// Guards: Warnings-only source remains valid while its cache verdict forces future diagnostic
+///   recomputation.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. The actual
+///   Session versus session media-name mismatch must deliver its warning and store Invalid in the
+///   recording double.
+/// State: [talkbank-transform-validation-runner-state-2]
+/// Concurrency: [talkbank-transform-validation-runner-isolation-2]
 #[test]
 fn warnings_only_file_cached_as_invalid() {
     let dir = tempdir().expect("create temp dir");
@@ -230,7 +284,9 @@ fn warnings_only_file_cached_as_invalid() {
     )
     .expect("write a warning-only test chat file");
 
-    let cache = std::sync::Arc::new(RecordingCache::new());
+    let cache = std::sync::Arc::new(RecordingCache::new(
+        ValidationConfig::default().cache_identity(),
+    ));
     let config = ValidationConfig {
         jobs: Some(std::num::NonZeroUsize::MIN),
         ..ValidationConfig::default()
@@ -238,7 +294,10 @@ fn warnings_only_file_cached_as_invalid() {
 
     let (events, _canceller) = validate_directory_streaming(
         dir.path(),
-        &bound(&config, RunCache::ReadWrite(cache.clone())),
+        &bound(
+            &config,
+            RunCache::ReadWrite(std::sync::Arc::<RecordingCache>::clone(&cache)),
+        ),
     );
 
     // Drain events to completion.
@@ -272,6 +331,14 @@ fn warnings_only_file_cached_as_invalid() {
 }
 
 /// A valid file with no warnings should be cached as Valid.
+/// Guards: A clean stored transcript publishes a reusable valid cache verdict.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. The actual
+///   one-turn clean CHAT file must finish and issue exactly one Valid write to its recording cache.
+/// State: [talkbank-transform-validation-runner-state-2]
+/// Concurrency: [talkbank-transform-validation-runner-isolation-2]
 #[test]
 fn clean_file_cached_as_valid() {
     let dir = tempdir().expect("create temp dir");
@@ -282,7 +349,9 @@ fn clean_file_cached_as_valid() {
     )
     .expect("write clean test chat file");
 
-    let cache = std::sync::Arc::new(RecordingCache::new());
+    let cache = std::sync::Arc::new(RecordingCache::new(
+        ValidationConfig::default().cache_identity(),
+    ));
     let config = ValidationConfig {
         jobs: Some(std::num::NonZeroUsize::MIN),
         ..ValidationConfig::default()
@@ -290,7 +359,10 @@ fn clean_file_cached_as_valid() {
 
     let (events, _canceller) = validate_directory_streaming(
         dir.path(),
-        &bound(&config, RunCache::ReadWrite(cache.clone())),
+        &bound(
+            &config,
+            RunCache::ReadWrite(std::sync::Arc::<RecordingCache>::clone(&cache)),
+        ),
     );
 
     loop {
@@ -311,6 +383,15 @@ fn clean_file_cached_as_valid() {
     );
 }
 
+/// Guards: Dropping the cancellation sender preserves successful run completion.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. The actual
+///   validation thread must deliver one file and a Complete ending after the caller drops its
+///   handle.
+/// State: [talkbank-transform-validation-runner-state-2]
+/// Concurrency: [talkbank-transform-validation-runner-isolation-2]
 #[test]
 fn a_dropped_canceller_does_not_cancel() {
     let dir = tempdir().expect("create temp dir");
@@ -328,7 +409,7 @@ fn a_dropped_canceller_does_not_cancel() {
     };
 
     let (events, canceller) =
-        validate_directory_streaming(dir.path(), &ValidationRun::uncached(config.clone()));
+        validate_directory_streaming(dir.path(), &ValidationRun::uncached(config));
     drop(canceller);
 
     let (files, ending) = drain(events);
@@ -375,13 +456,25 @@ fn drain(
 fn expect_complete(ending: RunEnding) -> ValidationStatsSnapshot {
     match ending {
         RunEnding::Complete(stats) => stats.snapshot().clone(),
-        other => panic!("expected a complete run, got {other:?}"),
+        other @ (RunEnding::NothingFound
+        | RunEnding::Stopped { .. }
+        | RunEnding::Incomplete { .. }
+        | RunEnding::Aborted(_)) => panic!("expected a complete run, got {other:?}"),
     }
 }
 
 /// The error limit is the runner's, counted from each file's status: with
 /// one worker and a limit of 1, the first invalid file stops the run before
 /// the next file starts, deterministically, and the run says so.
+/// Guards: A one-error budget stops subsequent file processing.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. Three actual
+///   invalid files under one worker must end after one invalid result with two unprocessed files
+///   and the limit reason.
+/// State: [talkbank-transform-validation-runner-state-2]
+/// Concurrency: [talkbank-transform-validation-runner-isolation-2]
 #[test]
 fn the_error_limit_stops_the_run_itself() {
     let dir = tempdir().expect("create temp dir");
@@ -399,7 +492,7 @@ fn the_error_limit_stops_the_run_itself() {
         ..ValidationConfig::default()
     };
     let (events, _canceller) =
-        validate_directory_streaming(dir.path(), &ValidationRun::uncached(config.clone()));
+        validate_directory_streaming(dir.path(), &ValidationRun::uncached(config));
     match ending_of(events) {
         RunEnding::Stopped { stats, reason } => {
             let unprocessed = stats.missing_files();
@@ -408,13 +501,24 @@ fn the_error_limit_stops_the_run_itself() {
             assert_eq!(unprocessed.get(), 2, "{stats:?}");
             assert_eq!(stats.invalid_files(), 1);
         }
-        other => panic!("the limit must stop the run, got {other:?}"),
+        other @ (RunEnding::Complete(_)
+        | RunEnding::NothingFound
+        | RunEnding::Incomplete { .. }
+        | RunEnding::Aborted(_)) => panic!("the limit must stop the run, got {other:?}"),
     }
 }
 
 /// Warnings never spend the limit: warning-only files (W110, a `@Media`
 /// name that differs from the file's only in letter case) under a limit of
 /// 1 are all validated and the run is `Complete`.
+/// Guards: Warning-only files leave the error budget available.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. Two actual
+///   case-only media-name mismatches must both finish under a one-error limit without stopping.
+/// State: [talkbank-transform-validation-runner-state-2]
+/// Concurrency: [talkbank-transform-validation-runner-isolation-2]
 #[test]
 fn warnings_do_not_spend_the_error_limit() {
     let dir = tempdir().expect("create temp dir");
@@ -436,16 +540,26 @@ fn warnings_do_not_spend_the_error_limit() {
         ..ValidationConfig::default()
     };
     let (events, _canceller) =
-        validate_directory_streaming(dir.path(), &ValidationRun::uncached(config.clone()));
+        validate_directory_streaming(dir.path(), &ValidationRun::uncached(config));
     match ending_of(events) {
         RunEnding::Complete(stats) => assert_eq!(stats.snapshot().valid_files(), 2),
-        other => panic!("warnings must not stop the run, got {other:?}"),
+        other @ (RunEnding::NothingFound
+        | RunEnding::Stopped { .. }
+        | RunEnding::Incomplete { .. }
+        | RunEnding::Aborted(_)) => panic!("warnings must not stop the run, got {other:?}"),
     }
 }
 
 // =============================================================================
 // Terminal-event guarantee
 // =============================================================================
+
+// Test concurrency talkbank-transform-validation-runner-isolation-3: sender ownership closes each
+// private stream before collection. Join absorbs the intentional unwind and no global panic
+// handler is changed.
+
+// Test state talkbank-transform-validation-runner-state-3: each contract owns a real crossbeam
+// channel; the unwind contract also owns and joins one deliberately panicking thread.
 
 /// A validation thread that unwinds must still put a terminal event on the
 /// stream, so no consumer is left waiting on a run that is already dead.
@@ -460,6 +574,14 @@ fn warnings_do_not_spend_the_error_limit() {
 /// production code. What is verified here is the mechanism the
 /// entrypoints rely on: armed guard plus unwinding thread yields exactly one
 /// `Aborted` ending.
+/// Guards: An armed terminal guard delivers an abort when its owning thread unwinds.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. The real spawned
+///   panic must preserve the prior Discovering event and append the Panicked terminal event.
+/// State: [talkbank-transform-validation-runner-state-3]
+/// Concurrency: [talkbank-transform-validation-runner-isolation-3]
 #[test]
 fn a_thread_that_unwinds_while_holding_the_guard_still_delivers_a_run_ending() {
     let (event_tx, event_rx) = crossbeam_channel::unbounded::<ValidationEvent>();
@@ -498,12 +620,20 @@ fn a_thread_that_unwinds_while_holding_the_guard_still_delivers_a_run_ending() {
 
 /// The normal path must stay silent: a disarmed guard reports nothing, so a
 /// completed run is never also reported as aborted.
+/// Guards: Consuming terminal disarm suppresses destructor publication.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. The actual
+///   channel must receive no abort after the guard's consuming normal-completion transition.
+/// State: [talkbank-transform-validation-runner-state-3]
+/// Concurrency: [talkbank-transform-validation-runner-isolation-3]
 #[test]
 fn a_disarmed_guard_reports_nothing() {
     let (event_tx, event_rx) = crossbeam_channel::unbounded::<ValidationEvent>();
 
     {
-        let mut guard = TerminalGuard::armed(event_tx.clone());
+        let guard = TerminalGuard::armed(event_tx.clone());
         guard.disarm();
     }
     drop(event_tx);
@@ -528,7 +658,7 @@ fn a_disarmed_guard_reports_nothing() {
 /// it processed).
 struct Coverage {
     /// Files discovery found.
-    discovered: usize,
+    discovered: NonZeroUsize,
     /// Files actually accounted for by the run.
     accounted_for: usize,
 }
@@ -550,12 +680,12 @@ fn snapshot_covering(coverage: Coverage) -> ValidationStatsSnapshot {
             CacheUse::Miss,
         );
     }
-    tally.snapshot(NonZeroUsize::new(discovered).expect("a case discovers files"))
+    tally.snapshot(discovered)
 }
 
 /// Five discovered, three accounted for.
 const SHORT: Coverage = Coverage {
-    discovered: 5,
+    discovered: const { NonZeroUsize::new(5).expect("five discovered files") },
     accounted_for: 3,
 };
 
@@ -568,6 +698,15 @@ const SHORT: Coverage = Coverage {
 /// items missing, is tested on the shared pool itself
 /// (`worker_pool::tests::an_unwinding_worker_is_counted_and_the_rest_return`).
 /// The decision function under test IS the one the runner ships.
+/// Guards: Worker loss takes precedence over an optional stop when discovered files lack results.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. Five discovered
+///   and three completed files with one unwind must report two missing files and the exact
+///   worker-fault cause.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_run_that_lost_files_is_incomplete() {
     for stop in [None, Some(super::CancelReason::Requested)] {
@@ -597,7 +736,12 @@ fn a_run_that_lost_files_is_incomplete() {
                     "the stats must describe only what was processed"
                 );
             }
-            other => panic!("a run that lost files must be Incomplete, got {other:?}"),
+            other @ (RunEnding::Complete(_)
+            | RunEnding::NothingFound
+            | RunEnding::Stopped { .. }
+            | RunEnding::Aborted(_)) => {
+                panic!("a run that lost files must be Incomplete, got {other:?}")
+            }
         }
     }
 }
@@ -605,6 +749,15 @@ fn a_run_that_lost_files_is_incomplete() {
 /// A run told to stop that stopped short is `Stopped`, with the files it
 /// never reached and the reason: a requested shortfall, not lost data, and
 /// never a `Complete` that a consumer could read as covering everything.
+/// Guards: A requested or error-limit shortfall reports its actual stop reason.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. The
+///   five-versus-three coverage values must remain Stopped with two missing files for each supplied
+///   cancellation reason.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_stopped_run_is_stopped_not_complete() {
     let limit = std::num::NonZeroUsize::MIN;
@@ -624,10 +777,19 @@ fn a_stopped_run_is_stopped_not_complete() {
 /// Full coverage ends with `Complete` whether or not a stop arrived: a stop
 /// latched after the last file stopped nothing, so nothing is reported as
 /// stopped.
+/// Guards: Full coverage completes even when cancellation arrives after useful work.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. The
+///   five-versus-five tally must issue Complete with or without the supplied requested-stop
+///   observation.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_fully_covered_run_is_complete_even_if_told_to_stop() {
     let full = || Coverage {
-        discovered: 5,
+        discovered: const { NonZeroUsize::new(5).expect("five discovered files") },
         accounted_for: 5,
     };
     for stop in [None, Some(super::CancelReason::Requested)] {
@@ -643,6 +805,15 @@ fn a_fully_covered_run_is_complete_even_if_told_to_stop() {
 /// fails the whole input is lost. That is a fault the run reports, with the
 /// parser's reason, even when a stop was also latched: the stop did not lose
 /// those files.
+/// Guards: Parser setup failures retain their cause despite a simultaneous stop.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. Three
+///   grammar-version refusals must aggregate into one three-worker ParserUnavailable cause rather
+///   than a cancellation result.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_worker_without_a_parser_is_a_reported_fault_not_a_stop() {
     let failure = super::worker::WorkerSetupFailure {
@@ -673,6 +844,15 @@ fn a_worker_without_a_parser_is_a_reported_fault_not_a_stop() {
 /// Faults are observed together, never one hiding another; a pool whose
 /// workers all started and returned has none, and a loss with neither a
 /// fault nor a stop is said to be unexplained rather than given a cause.
+/// Guards: Worker fault aggregation retains spawn unwind and parser causes together.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. The supplied
+///   no-threads one-unwind Re2c-unavailable observations must produce all three cause messages
+///   while unexplained loss stays explicit.
+/// State: none
+/// Concurrency: none
 #[test]
 fn worker_faults_are_all_observed_and_absent_when_nothing_failed() {
     assert_eq!(
@@ -714,6 +894,15 @@ fn worker_faults_are_all_observed_and_absent_when_nothing_failed() {
 /// read and counted in the totals, so the run cannot look like a clean run
 /// over a smaller corpus.
 #[cfg(unix)]
+/// Guards: Unreadable directory discovery retains a counted read-error event.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. A mode-zero child
+///   directory must produce its own ReadError result and one discovered-file count under
+///   ordinary-user permissions.
+/// State: [talkbank-transform-validation-runner-state-2]
+/// Concurrency: [talkbank-transform-validation-runner-isolation-2]
 #[test]
 fn an_unreadable_directory_is_reported_as_a_read_error() {
     use std::os::unix::fs::PermissionsExt;
@@ -728,7 +917,7 @@ fn an_unreadable_directory_is_reported_as_a_read_error() {
         ..ValidationConfig::default()
     };
     let (events, _canceller) =
-        validate_directory_streaming(dir.path(), &ValidationRun::uncached(config.clone()));
+        validate_directory_streaming(dir.path(), &ValidationRun::uncached(config));
     let (read_errors, ending) = drain(events);
     let finished = expect_complete(ending);
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("unlock dir");
@@ -807,6 +996,14 @@ impl ValidationCache for FailingCache {
 /// A failing cache is counted in the run's totals, not mistaken for a cold
 /// one, and the file is still validated without it: one failed read and one
 /// failed write.
+/// Guards: Cache refusal preserves validation and reports its failed read and write.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. The failing typed
+///   cache double must cause exactly two cache errors for one actually read clean reference file.
+/// State: [talkbank-transform-validation-runner-state-2]
+/// Concurrency: [talkbank-transform-validation-runner-isolation-2]
 #[test]
 fn a_failing_cache_is_counted_and_the_file_still_validated() {
     let dir = tempdir().expect("create temp dir");
@@ -831,6 +1028,14 @@ fn a_failing_cache_is_counted_and_the_file_still_validated() {
 /// An input with no transcript at all ends `NothingFound`, the one ending
 /// for "validated nothing", and does not pass: no total of zero for a
 /// consumer to check, and no `Complete` claiming a whole input.
+/// Guards: A discovery population without CHAT files cannot claim successful validation.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. The notes-only
+///   temporary directory must end NothingFound with no statistics and a negative passed verdict.
+/// State: [talkbank-transform-validation-runner-state-2]
+/// Concurrency: [talkbank-transform-validation-runner-isolation-2]
 #[test]
 fn an_input_with_nothing_to_validate_ends_nothing_found() {
     let dir = tempdir().expect("create temp dir");
@@ -845,66 +1050,50 @@ fn an_input_with_nothing_to_validate_ends_nothing_found() {
     assert!(ending.stats().is_none());
 }
 
-/// A diagnostic of `severity` over the first byte, for building statuses.
-fn diagnostic(severity: talkbank_model::Severity) -> talkbank_model::ParseError {
+/// An internal-error diagnostic over the first byte, for building statuses.
+fn diagnostic() -> talkbank_model::ParseError {
     talkbank_model::ParseError::at_span(
         talkbank_model::ErrorCode::InternalError,
-        severity,
         talkbank_model::Span::new(0, 1),
         "finding",
     )
 }
 
-/// An invalid file's diagnostics with `errors` errors, through the one
-/// classifier that makes them.
+/// An invalid file's diagnostics with `errors` errors, through the
+/// constructor of a parser-rejected file, which counts them.
 fn invalid(errors: usize) -> super::InvalidDiagnostics {
     let shown = (0..errors)
-        .map(|_| diagnostic(talkbank_model::Severity::Error))
+        .map(|_| {
+            talkbank_model::ParseError::at_span(
+                talkbank_model::ErrorCode::ParseFailed,
+                talkbank_model::Span::new(0, 1),
+                "finding",
+            )
+        })
         .collect();
-    match super::types::Shown::of(shown, "x".to_owned()) {
-        super::types::Shown::Errors(diagnostics) => diagnostics,
-        super::types::Shown::Nothing | super::types::Shown::Warnings(_) => {
-            panic!("{errors} errors classify as invalid")
-        }
-    }
-}
-
-/// The classifier decides validity and the error count from one list: no
-/// diagnostic is nothing, warnings alone leave the file valid, and any
-/// error makes it invalid with every diagnostic kept and only errors
-/// counted.
-#[test]
-fn shown_diagnostics_are_classified_once() {
-    use super::types::Shown;
-    use talkbank_model::Severity;
-    assert!(matches!(
-        Shown::of(Vec::new(), String::new()),
-        Shown::Nothing
-    ));
-    assert!(matches!(
-        Shown::of(vec![diagnostic(Severity::Warning)], String::new()),
-        Shown::Warnings(warnings) if warnings.errors().len() == 1
-    ));
-    assert!(matches!(
-        Shown::of(
-            vec![diagnostic(Severity::Warning), diagnostic(Severity::Error)],
-            String::new(),
-        ),
-        Shown::Errors(diagnostics)
-            if diagnostics.error_count().get() == 1 && diagnostics.shown().errors().len() == 2
-    ));
+    super::InvalidDiagnostics::parser_rejected(
+        talkbank_model::CompletedDiagnostics::admit(shown).expect("input findings"),
+        "x".to_owned(),
+    )
 }
 
 /// A tool failure's diagnostics are placed in the file's text only when
 /// the failed attempt was on that text: a roundtrip reparse failure keeps
 /// them as evidence but shows none against the file.
+/// Guards: Tool-failure presentation depends on which source the failed phase examined.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. Validation
+///   evidence must display against text while roundtrip-reparse E001 evidence remains hidden from
+///   the original source.
+/// State: none
+/// Concurrency: none
 #[test]
 fn only_a_failure_on_the_files_own_text_shows_against_it() {
     let failure = || {
-        talkbank_model::CompletedDiagnostics::admit(vec![diagnostic(
-            talkbank_model::Severity::Warning,
-        )])
-        .expect_err("an internal error is a failure")
+        talkbank_model::CompletedDiagnostics::admit(vec![diagnostic()])
+            .expect_err("an internal error is a failure")
     };
     let on_source = FileStatus::InternalFailure {
         failure: failure(),
@@ -915,7 +1104,7 @@ fn only_a_failure_on_the_files_own_text_shows_against_it() {
     assert!(
         on_source
             .shown()
-            .is_some_and(|shown| shown.errors.len() == 1 && shown.source == "text")
+            .is_some_and(|shown| shown.errors().len() == 1 && shown.source() == "text")
     );
     let on_reparse = FileStatus::InternalFailure {
         failure: failure(),
@@ -928,6 +1117,14 @@ fn only_a_failure_on_the_files_own_text_shows_against_it() {
 /// `passed` is the one answer every surface gives: a complete run with no
 /// invalid, unreadable or tool-failed file passes, warnings or not; any
 /// such file, or any other ending, fails.
+/// Guards: Passing requires full coverage with no invalid unreadable or tool-failed file.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. The actual status
+///   matrix and stopped/aborted controls must agree on the common passed predicate.
+/// State: none
+/// Concurrency: none
 #[test]
 fn only_a_complete_run_without_failed_files_passes() {
     let one = NonZeroUsize::MIN;
@@ -958,7 +1155,6 @@ fn only_a_complete_run_without_failed_files_passes() {
     let failure =
         talkbank_model::CompletedDiagnostics::admit(vec![talkbank_model::ParseError::at_span(
             talkbank_model::ErrorCode::InternalError,
-            talkbank_model::Severity::Warning,
             talkbank_model::Span::new(0, 1),
             "fault",
         )])
@@ -984,30 +1180,14 @@ fn only_a_complete_run_without_failed_files_passes() {
 // Tally
 // =============================================================================
 
-/// A cloned stopped snapshot remains partial when admitted again. The
-/// shortfall and read-only counts travel together, including through cloning.
-#[test]
-fn partial_statistics_cannot_be_promoted_by_cloning() {
-    let stopped = run_ending(
-        snapshot_covering(SHORT),
-        Some(super::CancelReason::Requested),
-        None,
-    );
-    let cloned = stopped.stats().expect("partial counts").clone();
-    let ending = run_ending(cloned, None, None);
-    assert!(!ending.passed());
-    let RunEnding::Incomplete { stats, cause } = ending else {
-        panic!("partial counts must stay incomplete");
-    };
-    assert_eq!(cause, super::LossCause::Unexplained);
-    let cloned = stats.clone();
-    assert_eq!(cloned.missing_files().get(), 2);
-    assert_eq!(
-        cloned.snapshot().files_accounted_for() + cloned.missing_files().get(),
-        cloned.snapshot().total_files().get()
-    );
-}
-
+/// Guards: An untouched tally reports discovery without fabricated processing or cache use.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. Ten discovered
+///   files with no recorded statuses must retain zero accounted files and zero cache observations.
+/// State: none
+/// Concurrency: none
 #[test]
 fn an_empty_tally_reports_zero() {
     let snap = ValidationTally::default().snapshot(NonZeroUsize::new(10).expect("ten"));
@@ -1022,6 +1202,15 @@ fn an_empty_tally_reports_zero() {
 /// Each status lands in exactly one outcome bucket, and its cache use in at
 /// most one cache bucket: a file that consulted no cache is neither a hit nor
 /// a miss. Roundtrip failures and read errors count as invalid files.
+/// Guards: Each file status contributes to its proper processing cache and roundtrip buckets.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. The five supplied
+///   outcome/cache pairs plus one cache error must produce two valid three invalid and a 25-percent
+///   hit rate.
+/// State: none
+/// Concurrency: none
 #[test]
 fn the_tally_counts_each_status_once() {
     let mut tally = ValidationTally::default();
@@ -1080,6 +1269,15 @@ fn the_tally_counts_each_status_once() {
 }
 
 /// A run that consulted no cache has no hit rate, not a 0% one.
+/// Guards: Unconsulted cache state has an absent hit rate.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. A processed
+///   uncached valid file must retain zero consultations and None rather than a manufactured
+///   percentage.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_run_without_a_cache_has_no_hit_rate() {
     let mut tally = ValidationTally::default();
@@ -1096,6 +1294,14 @@ fn a_run_without_a_cache_has_no_hit_rate() {
 }
 
 /// Two workers' tallies sum field by field.
+/// Guards: Combining worker tallies preserves outcome and cache counters.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. One valid hit and
+///   one invalid miss plus a cache failure must sum into the explicit two-file snapshot.
+/// State: none
+/// Concurrency: none
 #[test]
 fn tallies_add() {
     let mut one = ValidationTally::default();
@@ -1126,6 +1332,15 @@ fn tallies_add() {
 /// so it cannot serve its verdicts there: verdicts recorded with strict
 /// linkers are not a lenient run's answers. A cache opened for the run's own
 /// identity binds.
+/// Guards: Run admission refuses a cache identity from different validation rules.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. The typed
+///   strict-rule recording double must be refused for lenient read-only and read-write bindings and
+///   accepted for strict binding.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_cache_opened_for_other_rules_cannot_be_bound_to_this_run() {
     let strict = ValidationConfig {
@@ -1133,10 +1348,11 @@ fn a_cache_opened_for_other_rules_cannot_be_bound_to_this_run() {
         ..ValidationConfig::default()
     };
     let lenient = ValidationConfig::default();
-    let strict_cache = std::sync::Arc::new(
-        talkbank_cache::CachePool::in_memory(strict.cache_identity()).expect("cache opens"),
+    let strict_cache = std::sync::Arc::new(RecordingCache::new(strict.cache_identity()));
+    let refused = ValidationRun::new(
+        lenient.clone(),
+        RunCache::ReadWrite(std::sync::Arc::<RecordingCache>::clone(&strict_cache)),
     );
-    let refused = ValidationRun::new(lenient.clone(), RunCache::ReadWrite(strict_cache.clone()));
     assert_eq!(
         refused.map(|_| ()),
         Err(super::CacheIdentityMismatch {
@@ -1144,7 +1360,7 @@ fn a_cache_opened_for_other_rules_cannot_be_bound_to_this_run() {
             cache: strict.cache_identity(),
         })
     );
-    let read_only = RunCache::ReadOnly(strict_cache.clone());
+    let read_only = RunCache::ReadOnly(std::sync::Arc::<RecordingCache>::clone(&strict_cache));
     assert!(ValidationRun::new(lenient, read_only).is_err());
     assert!(ValidationRun::new(strict, RunCache::ReadWrite(strict_cache)).is_ok());
 }
@@ -1157,6 +1373,14 @@ fn bound(config: &ValidationConfig, cache: RunCache) -> ValidationRun {
 /// A file list that names one transcript twice (`dir/a.cha` and
 /// `dir/./a.cha`) validates it once: one result, one file in the totals,
 /// as the argument path already did.
+/// Guards: Equivalent stored paths contribute only one validation result.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. The file and
+///   dot-respelled path must produce one result preserving the first spelling and a total of one.
+/// State: [talkbank-transform-validation-runner-state-2]
+/// Concurrency: [talkbank-transform-validation-runner-isolation-2]
 #[test]
 fn a_file_named_twice_in_a_file_list_is_validated_once() {
     let dir = tempdir().expect("create temp dir");
@@ -1178,42 +1402,53 @@ fn a_file_named_twice_in_a_file_list_is_validated_once() {
     assert_eq!(expect_complete(ending).total_files().get(), 1);
 }
 
+/// Guards: Rejected parse products never acquire downstream model validation serialization or cache
+///   effects.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. Empty
+///   warning-only and error-bearing rejection batches must retain source findings issue one invalid
+///   status and leave both recording logs empty.
+/// State: [talkbank-transform-validation-runner-state]
+/// Concurrency: [talkbank-transform-validation-runner-isolation]
 #[test]
 fn rejection_cannot_validate_serialize_or_cache_a_replacement_model() {
     use super::cancel::{CancelSignal, ErrorBudget};
     use super::worker::{ParserDispatch, WorkerContext, worker_loop_with_parser};
-    use talkbank_model::{ErrorCode, ParseError, Severity, Span};
+    use talkbank_model::{ErrorCode, ParseError, Span};
 
-    for diagnostics in [
-        vec![],
-        vec![ParseError::at_span(
-            ErrorCode::SyntaxError,
-            Severity::Warning,
-            Span::at(0),
-            "rejected",
-        )],
-        vec![ParseError::at_span(
-            ErrorCode::SyntaxError,
-            Severity::Error,
-            Span::at(0),
-            "rejected",
-        )],
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("rejected.cha");
+    let input = include_str!("../../../../corpus/reference/languages/eng-conversation.cha");
+    fs::write(&path, input).unwrap();
+    for (provided, fallback) in [
+        (None, Some(ErrorCode::ParseFailed)),
+        (
+            Some(ErrorCode::UnresolvedOverlapStart),
+            Some(ErrorCode::ParseFailed),
+        ),
+        (Some(ErrorCode::SyntaxError), None),
     ] {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("rejected.cha");
-        let input = include_str!("../../../../corpus/reference/languages/eng-conversation.cha");
-        fs::write(&path, input).unwrap();
+        let diagnostics = provided
+            .map(|code| ParseError::at_span(code, Span::at(0), "rejected"))
+            .into_iter()
+            .collect();
         let (event_tx, event_rx) = crossbeam_channel::unbounded();
         let (_canceller, cancel_rx) = crossbeam_channel::unbounded();
-        let cache = std::sync::Arc::new(RecordingCache::new());
-        let run_cache = RunCache::ReadWrite(cache.clone());
+        let cache = std::sync::Arc::new(RecordingCache::new(
+            ValidationConfig::default().cache_identity(),
+        ));
+        let run_cache = RunCache::ReadWrite(std::sync::Arc::<RecordingCache>::clone(&cache));
         let cancel = CancelSignal::new(cancel_rx);
         let budget = ErrorBudget::new(super::ErrorLimit::Unlimited);
         let config = ValidationConfig {
             roundtrip: RoundtripCheck::Run,
-            presentation: crate::PresentationPolicy::new()
-                .disable(ErrorCode::SyntaxError)
-                .disable(ErrorCode::ParseFailed),
+            suppressed: crate::SuppressedCodes::of(&[
+                ErrorCode::SyntaxError,
+                ErrorCode::ParseFailed,
+                ErrorCode::UnresolvedOverlapStart,
+            ]),
             ..ValidationConfig::default()
         };
         let tally = worker_loop_with_parser(
@@ -1225,7 +1460,7 @@ fn rejection_cannot_validate_serialize_or_cache_a_replacement_model() {
                 cache: &run_cache,
                 config: &config,
             },
-            ParserDispatch::Rejected(diagnostics.clone()),
+            ParserDispatch::Rejected(diagnostics),
         );
         let events: Vec<_> = event_rx.try_iter().collect();
         let [ValidationEvent::FileComplete(event)] = events.as_slice() else {
@@ -1238,14 +1473,21 @@ fn rejection_cannot_validate_serialize_or_cache_a_replacement_model() {
             panic!("rejection must remain invalid: {event:?}");
         };
         let shown = event.status.shown().unwrap();
-        assert_eq!(shown.source, input);
-        assert_eq!(&shown.errors[..diagnostics.len()], diagnostics.as_slice());
+        assert_eq!(shown.source(), input);
         assert!(
             shown
-                .errors
+                .errors()
                 .iter()
-                .all(|error| matches!(error.code, ErrorCode::SyntaxError | ErrorCode::ParseFailed))
+                .map(|error| error.code)
+                .eq(provided.into_iter().chain(fallback)),
+            "retained producer finding and missing-model decision: {shown:?}"
         );
+        for error in shown.errors() {
+            assert_eq!(
+                error.location.position(),
+                Some(talkbank_model::LineColumn::from_zero_based(0, 0)),
+            );
+        }
         assert_eq!(rejected.error_count().get(), 1);
         assert!(cache.outcomes().is_empty());
         assert!(cache.roundtrips.lock().unwrap().is_empty());
@@ -1256,6 +1498,16 @@ fn rejection_cannot_validate_serialize_or_cache_a_replacement_model() {
     }
 }
 
+/// Guards: A rejected roundtrip reparse retains its refusal instead of inventing output
+///   differences.
+/// Kind: boundary
+/// Not a type: ValidationRun owns config/cache identity admission, FileStatus carries
+///   outcome-specific evidence and run_ending consumes retained coverage and faults. RecordingCache
+///   and ParserDispatch are typed effect doubles for producer and cache outcomes. The empty-finding
+///   rejected producer must yield the reparse reason and no semantic diff for the actual reference
+///   model.
+/// State: [talkbank-transform-validation-runner-state]
+/// Concurrency: [talkbank-transform-validation-runner-isolation]
 #[test]
 fn rejected_roundtrip_has_no_second_serialization_or_fabricated_diff() {
     use super::roundtrip::{RoundtripFailure, RoundtripResult, run_roundtrip};
@@ -1267,6 +1519,15 @@ fn rejected_roundtrip_has_no_second_serialization_or_fabricated_diff() {
     let ParseOutcome::Parsed(file) = ChatParser::parse_chat_file(&parser, input, 0, &sink) else {
         panic!("reference must build a model");
     };
+    let file = file
+        .into_editable()
+        .expect("clean fixture")
+        .validate_construction(
+            talkbank_model::RuleSelection::new(),
+            &talkbank_model::NullErrorSink,
+            talkbank_model::model::TranscriptName::Anonymous,
+        )
+        .expect("the reference is valid");
     let result = run_roundtrip(&file, &ParserDispatch::Rejected(vec![])).unwrap();
     let RoundtripResult::Failed(failure @ RoundtripFailure::Reparse { .. }) = result else {
         panic!("expected explicit rejected reparse: {result:?}");

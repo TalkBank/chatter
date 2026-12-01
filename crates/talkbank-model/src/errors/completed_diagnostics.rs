@@ -16,24 +16,44 @@ pub struct InternalFailure(Vec<ParseError>);
 
 impl CompletedDiagnostics {
     /// Classify the complete, unsuppressed batch by intrinsic kind.
-    /// Severity downgrades cannot conceal a producer failure.
+    ///
+    /// # Errors
+    /// Returns the original diagnostics in an internal failure when any
+    /// finding identifies a producer fault.
     pub fn admit(diagnostics: Vec<ParseError>) -> Result<Self, InternalFailure> {
-        if diagnostics
-            .iter()
-            .any(|d| kind_of(d.code) == DiagnosticKind::InternalFailure)
-        {
-            Err(InternalFailure(diagnostics))
-        } else {
-            Ok(Self(diagnostics))
+        Self::admit_with(diagnostics, (), |(), _, _| {}).map(|(completed, ())| completed)
+    }
+
+    /// Inspect findings during intrinsic admission, without another traversal.
+    /// Observed facts can be used only if the entire batch completed.
+    pub(crate) fn admit_with<T>(
+        diagnostics: Vec<ParseError>,
+        mut facts: T,
+        inspect: impl Fn(&mut T, usize, &ParseError),
+    ) -> Result<(Self, T), InternalFailure> {
+        for (index, diagnostic) in diagnostics.iter().enumerate() {
+            if kind_of(diagnostic.code) == DiagnosticKind::InternalFailure {
+                return Err(InternalFailure(diagnostics));
+            }
+            inspect(&mut facts, index, diagnostic);
         }
+        Ok((Self(diagnostics), facts))
+    }
+
+    /// Append another admitted batch without repeating intrinsic classification.
+    /// Both private payloads already exclude internal failures.
+    pub fn append(&mut self, other: Self) {
+        self.0.extend(other.0);
     }
 
     /// Inspect all findings before applying presentation policy.
+    #[must_use]
     pub fn diagnostics(&self) -> &[ParseError] {
         &self.0
     }
 
     /// Discard completion evidence and recover the original diagnostics.
+    #[must_use]
     pub fn into_diagnostics(self) -> Vec<ParseError> {
         self.0
     }
@@ -49,12 +69,32 @@ impl InternalFailure {
         Self(vec![ParseError::internal(message, span)])
     }
 
+    /// A batch that intrinsic admission already refused: the caller held its
+    /// `Err` and kept the diagnostics.
+    pub(crate) const fn of_failed_batch(diagnostics: Vec<ParseError>) -> Self {
+        Self(diagnostics)
+    }
+
+    /// An attempt that ended without a verdict for a reason none of its
+    /// diagnostics states: every diagnostic, then one internal finding
+    /// naming the cause.
+    pub(crate) fn with_cause(mut diagnostics: Vec<ParseError>, cause: &str) -> Self {
+        diagnostics.push(ParseError::at_location(
+            super::ErrorCode::InternalError,
+            super::DiagnosticLocation::Unlocated,
+            cause,
+        ));
+        Self(diagnostics)
+    }
+
     /// All findings from the failed attempt, without filtering or relabeling.
+    #[must_use]
     pub fn diagnostics(&self) -> &[ParseError] {
         &self.0
     }
 
     /// Recover findings for presentation, without changing the failed verdict.
+    #[must_use]
     pub fn into_diagnostics(self) -> Vec<ParseError> {
         self.0
     }
@@ -75,43 +115,56 @@ impl std::error::Error for InternalFailure {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ErrorCode, Severity, Span};
+    use crate::{ErrorCode, Span};
 
-    /// Boundary policy: ignore presentation severity, retain mixed evidence,
-    /// and distinguish completed invalidity from tool failure.
+    /// Boundary policy: retain mixed evidence, and distinguish completed
+    /// invalidity from tool failure.
+    /// Guards: An internal fault refuses completion and retains neighboring invalidity findings.
+    /// Kind: boundary
+    /// Not a type: `CompletedDiagnostics` admits complete unsuppressed findings by intrinsic kind,
+    ///   with immutable completion and failure payloads, and severity is derived from that kind,
+    ///   so no finding can disguise a fault. Which findings a refused batch keeps, and in what
+    ///   order, remains an observable choice of the admission boundary.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn tool_failure_is_not_validity_even_when_downgraded() {
-        let invalid = ParseError::at_span(
-            ErrorCode::SyntaxError,
-            Severity::Error,
-            Span::new(0, 1),
-            "invalid syntax",
-        );
+    fn tool_failure_is_not_validity() -> Result<(), Box<dyn std::error::Error>> {
+        let invalid =
+            ParseError::at_span(ErrorCode::SyntaxError, Span::new(0, 1), "invalid syntax");
         assert!(CompletedDiagnostics::admit(vec![invalid.clone()]).is_ok());
         assert!(CompletedDiagnostics::admit(vec![]).is_ok());
-        let mut internal = ParseError::internal("producer fault", Span::new(0, 1));
-        assert_eq!(internal.code, ErrorCode::InternalError);
-        assert_eq!(internal.severity, Severity::Error);
-        internal.severity = Severity::Warning;
-        let failure = CompletedDiagnostics::admit(vec![invalid, internal]).unwrap_err();
+        let internal = ParseError::internal("producer fault", Span::new(0, 1));
+        let failure = CompletedDiagnostics::admit(vec![invalid, internal])
+            .err()
+            .ok_or("expected an error, found a success")?;
         assert_eq!(failure.diagnostics().len(), 2);
         assert_eq!(failure.diagnostics()[1].code, ErrorCode::InternalError);
         assert!(failure.to_string().contains("validity was not determined"));
+        Ok(())
     }
 
-    /// The direct constructor agrees with admission: a tool fault re-admitted
-    /// is refused as an internal failure, never completed diagnostics.
+    /// The direct constructor records exactly one internal-error diagnostic
+    /// at the given span. Admission refuses that code, as
+    /// `tool_failure_is_not_validity` shows.
+    /// Guards: The direct tool-fault adapter records exactly one internal code at the supplied
+    ///   source span.
+    /// Kind: contract
+    /// Not a type: `CompletedDiagnostics` admits complete unsuppressed findings by intrinsic kind,
+    ///   with immutable completion and failure payloads. The error adapter must preserve the actual
+    ///   code, count and source coordinates in its observable diagnostic.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn a_tool_fault_is_what_admission_would_refuse() {
+    fn a_tool_fault_is_one_internal_error_at_its_span() -> Result<(), Box<dyn std::error::Error>> {
         let fault = InternalFailure::tool_fault("plan and document disagree", Span::new(3, 9));
         let [diagnostic] = fault.diagnostics() else {
-            panic!("one diagnostic")
+            return Err("one diagnostic".into());
         };
         assert_eq!(diagnostic.code, ErrorCode::InternalError);
         assert_eq!(
-            diagnostic.location.span().expect("located diagnostic"),
+            diagnostic.location.span().ok_or("located diagnostic")?,
             Span::new(3, 9)
         );
-        assert!(CompletedDiagnostics::admit(fault.into_diagnostics()).is_err());
+        Ok(())
     }
 }

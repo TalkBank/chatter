@@ -134,8 +134,16 @@ fn resolve_variant_tag(variant: &Variant) -> syn::Result<DerivedTag> {
 mod tests {
     use super::*;
 
+    /// Guards: Tag admission refuses malformed repeated misplaced and unsupported declarations.
+    /// Kind: boundary
+    /// Not a type: `TaggedEnum` admits exclusive health metadata before variant-specific emission.
+    ///   Raw validation-tag tokens can violate grammar or occur on fields structs and unions before
+    ///   admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn tags_reject_malformed_duplicate_and_misplaced_owned_attributes() {
+    fn tags_reject_malformed_duplicate_and_misplaced_owned_attributes()
+    -> Result<(), Box<dyn std::error::Error>> {
         for flag in [
             "",
             "()",
@@ -145,8 +153,7 @@ mod tests {
             "(error, clean)",
             "(error = true)",
         ] {
-            let syntax =
-                syn::parse_str(&format!("enum Tags {{ #[validation_tag{flag}] Good }}")).unwrap();
+            let syntax = syn::parse_str(&format!("enum Tags {{ #[validation_tag{flag}] Good }}"))?;
             assert!(TaggedEnum::admit(syntax).is_err(), "{flag}");
         }
         for source in [
@@ -158,9 +165,10 @@ mod tests {
             "union Tags { value: u32 }",
         ] {
             assert!(
-                TaggedEnum::admit(syn::parse_str(source).unwrap()).is_err(),
+                TaggedEnum::admit(syn::parse_str(source)?).is_err(),
                 "{source}"
             );
         }
+        Ok(())
     }
 }

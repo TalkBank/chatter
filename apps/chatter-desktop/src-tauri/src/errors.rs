@@ -177,6 +177,13 @@ mod tests {
     /// The wire form is the property this refactor promises not to change, so
     /// it is pinned rather than assumed. This is a serialization contract, which
     /// is one of the things a type genuinely cannot express.
+    /// Guards: Desktop IPC error strings retain exact missing-path and empty-path wording
+    /// Kind: wire
+    /// Not a type: Domain errors are closed typed variants and serialize through the common
+    ///   display-text adapter. The precise JSON strings are externally consumed display text and
+    ///   must survive error display plus serde escaping.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn errors_cross_the_ipc_boundary_as_their_display_text() {
         let error = ValidationStartError::Target(TargetError::Missing {
@@ -186,12 +193,9 @@ mod tests {
         let json = serde_json::to_string(&error).expect("serialize");
 
         assert_eq!(json, "\"Path does not exist: /nope\"");
-    }
-
-    #[test]
-    fn an_empty_path_reads_the_way_it_always_did() {
-        let json = serde_json::to_string(&ValidationStartError::EmptyPath).expect("serialize");
-
-        assert_eq!(json, "\"No path provided\"");
+        assert_eq!(
+            serde_json::to_string(&ValidationStartError::EmptyPath).unwrap(),
+            "\"No path provided\""
+        );
     }
 }

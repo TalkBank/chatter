@@ -1,7 +1,7 @@
 //! Pronunciation evidence is never replaced with an orthographic placeholder.
 
 use talkbank_model::alignment::helpers::visit_pho_words;
-use talkbank_model::{DependentTier, PhoItem, PhoTierType, Word};
+use talkbank_model::{DependentTier, PhoItem, Word};
 
 use super::PseudonymizationInput;
 use super::plan::SelectedWords;
@@ -48,7 +48,10 @@ pub(super) fn plan<'input>(
     selected: &SelectedWords<'_, 'input>,
 ) -> Vec<PronunciationRefusal<'input>> {
     let mut refusals = Vec::new();
-    for utterance in input.document().document().utterances() {
+    for aligned in input.document().aligned_utterances() {
+        let utterance = aligned.utterance();
+        // The input is valid, so its alignments were computed and checked.
+        let alignments = aligned.alignments();
         visit_pho_words(&utterance.main.content.content, &mut |position| {
             let word = position.word();
             let Some(preview) = selected.get(&(word as *const Word)) else {
@@ -56,25 +59,19 @@ pub(super) fn plan<'input>(
             };
             for entry in &utterance.dependent_tiers {
                 let evidence = match &entry.tier {
-                    DependentTier::Pho(tier) | DependentTier::Mod(tier) => {
-                        let alignment =
-                            utterance
-                                .alignments
-                                .as_ref()
-                                .and_then(|set| match tier.tier_type {
-                                    PhoTierType::Pho => set.pho.as_ref(),
-                                    PhoTierType::Mod => set.mod_.as_ref(),
-                                });
-                        let item = alignment
-                            .filter(|a| a.is_error_free())
-                            .and_then(|a| a.pairs.get(position.index().as_usize()))
-                            .filter(|pair| pair.source_index == Some(position.index()))
-                            .and_then(|pair| pair.target_index)
-                            .and_then(|index| tier.items.get(index.as_usize()));
-                        match item {
-                            Some(item) => PronunciationEvidence::AlignedItem(item),
-                            None => PronunciationEvidence::MissingAlignment,
-                        }
+                    // Each alignment's targets are positions in its own
+                    // tier's index space, so the item is read through the
+                    // accessor of that space: a `%mod` position cannot be
+                    // looked up in `%pho`.
+                    DependentTier::Pho(_) => {
+                        aligned_evidence(alignments.pho.as_ref(), position.index(), |index| {
+                            utterance.pho_item(index)
+                        })
+                    }
+                    DependentTier::Mod(_) => {
+                        aligned_evidence(alignments.mod_.as_ref(), position.index(), |index| {
+                            utterance.mod_item(index)
+                        })
                     }
                     DependentTier::Modsyl(_)
                     | DependentTier::Phosyl(_)
@@ -82,10 +79,12 @@ pub(super) fn plan<'input>(
                     | DependentTier::UnparsedPho(_)
                     | DependentTier::UnparsedMod(_)
                     | DependentTier::UnparsedSin(_)
+                    | DependentTier::UnparsedModsyl(_)
+                    | DependentTier::UnparsedPhosyl(_)
                     | DependentTier::UnparsedPhoaln(_)
-                    | DependentTier::Xphoint(_)
-                    | DependentTier::UnparsedXphoint(_) => PronunciationEvidence::CompanionReview,
-                    DependentTier::UnparsedText(_)
+                    | DependentTier::Phoint(_)
+                    | DependentTier::UnparsedPhoint(_) => PronunciationEvidence::CompanionReview,
+                    DependentTier::UnreadableText(_)
                     | DependentTier::Mor(_)
                     | DependentTier::Gra(_)
                     | DependentTier::Sin(_)
@@ -126,4 +125,24 @@ pub(super) fn plan<'input>(
         });
     }
     refusals
+}
+
+/// The item an error-free alignment pairs with the word at `position`.
+///
+/// `I` is the index space of the aligned tier, and `item_at` is that tier's
+/// own typed accessor, so the alignment and the tier it is read against
+/// cannot be of different kinds.
+fn aligned_evidence<'a, I: talkbank_model::alignment::PhonItemIndex>(
+    alignment: Option<&talkbank_model::alignment::PhonologyAlignment<I>>,
+    position: talkbank_model::alignment::indices::MainWordIndex,
+    item_at: impl FnOnce(I) -> Option<&'a talkbank_model::model::PhoItem>,
+) -> PronunciationEvidence<'a> {
+    let item = alignment
+        .filter(|a| a.is_error_free())
+        .and_then(|a| a.target_of(position))
+        .and_then(item_at);
+    match item {
+        Some(item) => PronunciationEvidence::AlignedItem(item),
+        None => PronunciationEvidence::MissingAlignment,
+    }
 }

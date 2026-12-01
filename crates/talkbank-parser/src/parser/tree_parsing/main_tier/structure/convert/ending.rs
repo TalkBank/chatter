@@ -7,7 +7,7 @@
 //! `whitespace` slot, and the required `newline`, all as typed slots. This
 //! replaces the previous flat positional `node.kind()` loop (the removed
 //! `parse_utterance_end` in `utterance_end.rs`), so the 13 terminator subtypes
-//! are now a compiler-exhaustive typed match (the shared `terminator_from_new_choice`)
+//! are now a compiler-exhaustive typed match (the shared `terminator_from_choice`)
 //! instead of a `node.kind()` string dispatch. Slot recovery and displaced
 //! nodes retain their region-specific reporter; structured bullet rejection
 //! remains distinct from malformed syntax and source-admission failure.
@@ -18,118 +18,130 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Working_with_Media>
 
 use crate::error::ErrorSink;
-use crate::generated_traversal::{
-    AsRawNode, ReadableSlot, SlotView, SourceBound, UtteranceEndNode,
+use crate::generated_views::{
+    AsRawNode, BulletNode, FinalCodesNode, Placement, PostcodeNode, Recovery, SourceBound,
+    SourceMember, SourceWalk, TerminatorChoice, UtteranceEndNode,
 };
 use crate::model::{Postcode, Terminator};
 use crate::parser::tree_parsing::media_bullet::{
     BulletRejection, parse_bullet_node, report_bullet_rejection,
 };
+use crate::parser::tree_parsing::parser_helpers::surface_displaced_node;
 use crate::parser::tree_parsing::postcode::parse_postcode_node;
-use crate::parser::typed_cst::ExtractCanonical;
+
 use talkbank_model::ParseOutcome;
 
-use super::super::super::content::{
-    MainTierRegion, classify_main_tier_recovery, surface_main_tier_sink,
-};
-use super::super::terminator::terminator_from_new_choice;
+use super::super::super::content::classify_main_tier_recovery;
+use super::super::terminator::terminator_from_choice;
 
 /// The decoded ending; only ordinary syntax recovery may yield an empty tail.
 #[derive(Default)]
-pub(super) struct UtteranceEndTail {
+pub(in crate::parser) struct UtteranceEndTail {
     pub terminator: Option<Terminator>,
     pub postcodes: Vec<Postcode>,
     pub bullet: Option<talkbank_model::BulletState>,
 }
 
-/// Admit the selected ending fields once, retaining kind and source ownership.
-/// Nested payload admission and ordinary recovery remain separate.
+/// Read the ending once. Native ERROR children remain available to both
+/// local diagnostics and the tier's unreadable-tail policy.
 pub(super) fn parse_utterance_end<'tree>(
     typed: SourceBound<'tree, '_, UtteranceEndNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> Result<UtteranceEndTail, crate::CstFailure> {
-    let source = typed.source();
-    let associated = typed.extract_canonical()?.admit_ranges()?;
-    let end = associated.children();
-
-    let terminator = match end.child_0.slot.as_ref() {
-        Some(ReadableSlot::Present(choice)) => Some(terminator_from_new_choice(choice)),
-        Some(ReadableSlot::Error(error_node)) => {
-            errors.report(classify_main_tier_recovery(
-                error_node.raw_node(),
-                source,
-                MainTierRegion::Body,
-            ));
-            None
+    const RULE: &str = "utterance_end";
+    let view = crate::generated_views::utterance_end::SourceView::of(typed)
+        .map_err(crate::CstFailure::from)?;
+    let body = view.body();
+    let terminator = match body.part0() {
+        SourceMember::Present(node) => {
+            let choice = node
+                .typed::<TerminatorChoice>()
+                .ok_or(crate::CstFailure::DeterministicRuleMismatch { rule: RULE })?;
+            Some(terminator_from_choice(&choice))
         }
-        Some(ReadableSlot::Missing(_) | ReadableSlot::Unexpected(_)) | None => None,
-        Some(ReadableSlot::Absent(never)) => match *never {},
+        SourceMember::Missing(_) | SourceMember::Absent => None,
     };
-
-    let mut postcodes = Vec::new();
-    match end.child_1.slot.as_ref().map(ReadableSlot::view) {
-        Some(SlotView::Present(final_codes)) => {
-            let associated_codes = final_codes.extract_canonical()?.admit_ranges()?;
-            let codes = associated_codes.children();
-            // First/repeated groups have distinct generated types. One
-            // expansion preserves each group's reporting-before-decoding order.
-            macro_rules! append_code {
-                ($slot:expr) => {
-                    if let SlotView::Present(group) = $slot.view() {
-                        surface_main_tier_sink(group, source, errors);
-                        match group.child_1.slot.view() {
-                            SlotView::Present(node) => {
-                                if let ParseOutcome::Parsed(postcode) =
-                                    parse_postcode_node(*node, errors)
-                                {
-                                    postcodes.push(postcode);
-                                }
-                            }
-                            SlotView::Error(_) | SlotView::Absent(_) => {}
-                        }
-                    }
-                };
-            }
-            append_code!(&codes.child_0.slot);
-            for element in &codes.child_1.slot {
-                append_code!(&element.slot);
-            }
-            surface_main_tier_sink(codes, source, errors);
+    let postcodes = match body.part1() {
+        SourceMember::Present(node) => {
+            let codes = node
+                .typed::<FinalCodesNode>()
+                .ok_or(crate::CstFailure::DeterministicRuleMismatch { rule: RULE })?;
+            parse_final_codes(codes, errors)?
         }
-        Some(SlotView::Error(_)) | None => {}
-    }
-
-    let bullet = match end.child_2.slot.as_ref().map(ReadableSlot::view) {
-        Some(SlotView::Present(group)) => {
-            surface_main_tier_sink(group, source, errors);
-            match group.child_1.slot.view() {
-                SlotView::Present(bullet_node) => match parse_bullet_node(*bullet_node, errors) {
-                    Ok(bullet) => Some(bullet.into()),
-                    Err(BulletRejection::Producer(fault)) => return Err(fault),
-                    Err(why) => {
-                        report_bullet_rejection(bullet_node.raw_node(), source, &why, errors);
-                        Some(
-                            talkbank_model::UnparsedBullet::new(
-                                crate::parser::node_span::span_of(bullet_node.raw_node()),
-                                bullet_node.text(),
-                            )
-                            .into(),
-                        )
-                    }
-                },
-                SlotView::Missing(_) | SlotView::Error(_) | SlotView::Absent(_) => None,
-            }
-        }
-        Some(SlotView::Error(_)) | None => None,
+        SourceMember::Missing(_) | SourceMember::Absent => Vec::new(),
     };
-
-    // Trailing whitespace and newline are structural, with no model payload.
-    // Range admission retains their recovery; matching every state to a no-op
-    // would add no policy. The whole-tree recovery backstop remains in place.
-    surface_main_tier_sink(end, source, errors);
+    let bullet = match body.part2().map(|group| group.bullet()) {
+        Some(SourceMember::Present(node)) => {
+            let bullet = node
+                .typed::<BulletNode>()
+                .ok_or(crate::CstFailure::DeterministicRuleMismatch { rule: RULE })?;
+            Some(parse_tail_bullet(bullet, errors)?)
+        }
+        Some(SourceMember::Missing(_) | SourceMember::Absent) | None => None,
+    };
+    report_unplaced_ending(view.walk(), RULE, errors);
     Ok(UtteranceEndTail {
         terminator,
         postcodes,
         bullet,
     })
+}
+
+pub(in crate::parser) fn parse_final_codes<'tree>(
+    final_codes: SourceBound<'tree, '_, FinalCodesNode<'tree>>,
+    errors: &impl ErrorSink,
+) -> Result<Vec<Postcode>, crate::CstFailure> {
+    const RULE: &str = "final_codes";
+    let view = crate::generated_views::final_codes::SourceView::of(final_codes)
+        .map_err(crate::CstFailure::from)?;
+    let body = view.body();
+    let members = std::iter::once(body.part0().postcode())
+        .chain(body.part1().iter().map(|group| group.postcode()));
+    let mut postcodes = Vec::new();
+    for member in members {
+        if let SourceMember::Present(node) = member {
+            let postcode = node
+                .typed::<PostcodeNode>()
+                .ok_or(crate::CstFailure::DeterministicRuleMismatch { rule: RULE })?;
+            if let ParseOutcome::Parsed(postcode) = parse_postcode_node(postcode, errors) {
+                postcodes.push(postcode);
+            }
+        }
+    }
+    report_unplaced_ending(view.walk(), RULE, errors);
+    Ok(postcodes)
+}
+
+fn report_unplaced_ending<R>(walk: &SourceWalk<'_, '_, R>, rule: &str, errors: &impl ErrorSink) {
+    for &(node, placement) in walk.children() {
+        match placement {
+            Placement::Listed(Recovery::Error) => {
+                errors.report(classify_main_tier_recovery(node.raw_node(), node.source()));
+            }
+            Placement::Listed(Recovery::Unexpected) => {
+                surface_displaced_node(node.language_node(), node.source(), rule, errors);
+            }
+            Placement::Placed { .. } | Placement::Extra => {}
+        }
+    }
+}
+
+/// Retain either a parsed terminal bullet or its exact unreadable bytes.
+/// A producer failure is reported at the caller's source boundary.
+pub(in crate::parser) fn parse_tail_bullet<'tree>(
+    node: SourceBound<'tree, '_, BulletNode<'tree>>,
+    errors: &impl ErrorSink,
+) -> Result<talkbank_model::BulletState, crate::CstFailure> {
+    match parse_bullet_node(node, errors) {
+        Ok(bullet) => Ok(bullet.into()),
+        Err(BulletRejection::Producer(fault)) => Err(fault),
+        Err(why) => {
+            report_bullet_rejection(node.raw_node(), node.source(), &why, errors);
+            Ok(talkbank_model::UnparsedBullet::new(
+                crate::parser::node_span::span_of(node.raw_node()),
+                node.text(),
+            )
+            .into())
+        }
+    }
 }

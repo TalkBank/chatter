@@ -46,11 +46,12 @@ impl WordLanguages {
     ///
     /// `Single` returns one entry; `Multiple` and `Ambiguous` return each
     /// member in source order; `Unresolved` returns an empty list.
-    pub fn languages(&self) -> Vec<&LanguageCode> {
+    #[must_use]
+    pub fn languages(&self) -> &[LanguageCode] {
         match self {
-            Self::Single(code) => vec![code],
-            Self::Multiple(codes) | Self::Ambiguous(codes) => codes.as_slice().iter().collect(),
-            Self::Unresolved => Vec::new(),
+            Self::Single(code) => std::slice::from_ref(code),
+            Self::Multiple(codes) | Self::Ambiguous(codes) => codes.as_slice(),
+            Self::Unresolved => &[],
         }
     }
 }
@@ -143,7 +144,7 @@ impl WordLanguageInfo {
     /// `LanguageMetadata::add_word`, so the vector's order stays the order the
     /// walk produced. Eight public constructors used to exist, seven of them
     /// dead and all eight taking a caller-supplied position.
-    pub(crate) fn new(languages: WordLanguages, source: LanguageSource) -> Self {
+    pub(crate) const fn new(languages: WordLanguages, source: LanguageSource) -> Self {
         Self { languages, source }
     }
 }

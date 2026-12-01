@@ -16,7 +16,6 @@
 allow = [
     "MIT",
     "MIT-0",
-    "MITNFA",
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
@@ -28,7 +27,6 @@ allow = [
     "Unlicense",
     "CC0-1.0",
     "Unicode-3.0",
-    "Unicode-DFS-2016",
     "CDLA-Permissive-2.0",
     "MPL-2.0",
 ]
@@ -42,32 +40,10 @@ confidence-threshold = 0.93
 # (atk/gdk/gtk-sys, RUSTSEC-2024-04xx) and bincode (via comrak -> syntect,
 # RUSTSEC-2025-0141).
 unmaintained = "workspace"
-# RUSTSEC advisories with no fixed upstream release, ignored with a documented
-# reason and revisited periodically. Each entry must carry the advisory id, the
-# crate, why no fix is available, and why it is safe for us.
-#
-# EMPTY as of 2026-07-26. The sole prior entry, RUSTSEC-2023-0071 (rsa, "Marvin
-# Attack" timing sidechannel), was removed because `cargo deny check` reports
-# `advisory-not-detected` for it: rsa is no longer anywhere in the dependency
-# tree, so the exception was granting a standing waiver for a risk we do not
-# carry. A stale ignore is worse than no ignore, because it silently pre-approves
-# the advisory should a future dependency reintroduce the crate.
-#
-# ONE ENTRY as of 2026-11-10 (ruled by the maintainer that day):
-#
-# RUSTSEC-2026-0459, libsqlite3-sys 0.37.0 (bundled SQLite before 3.54.0),
-# reached through sqlx-sqlite 0.9.0 -> sqlx 0.9.0 -> talkbank-cache.
-#   No fix available: the fix is libsqlite3-sys >= 0.39.0, and sqlx 0.9.0, the
-#   newest sqlx release, still requires 0.37; `cargo update -p libsqlite3-sys`
-#   moves nothing.
-#   Safe for us: the advisory needs a database file, with its `-wal`, written
-#   by a less trusted party. talkbank-cache opens only the validation cache it
-#   created itself in the user's own cache directory.
-#   Remove when: a sqlx release takes libsqlite3-sys >= 0.39. cargo-deny then
-#   reports `advisory-not-detected` for this entry; treat that as the signal.
-ignore = [
-    { id = "RUSTSEC-2026-0459", reason = "bundled SQLite via sqlx 0.9.0, no sqlx release on libsqlite3-sys >= 0.39 yet; talkbank-cache opens only its own cache database" },
-]
+# No advisory exceptions. The previous SQLite waiver was removed when the
+# locked dependency graph stopped matching it. An obsolete exception must not
+# silently waive an advisory if a later dependency update reintroduces it.
+ignore = []
 
 [bans]
 # The dependency tree legitimately carries multiple major versions of some

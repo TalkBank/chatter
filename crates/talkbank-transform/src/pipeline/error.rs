@@ -3,8 +3,8 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 /// Errors that can occur in pipeline functions
 #[derive(Debug)]
@@ -33,6 +33,9 @@ pub enum PipelineError {
     /// refuses on invalidity will write the loss. See
     /// [`crate::Rewrite`].
     DroppedContent(super::rewrite::DroppedContent),
+    /// The parser kept a line it could not read without reporting an error:
+    /// a defect of the parser, not a fact about the CHAT.
+    UnreportedRecovery(talkbank_model::RecoveredContent),
 }
 
 impl std::fmt::Display for PipelineError {
@@ -52,6 +55,12 @@ impl std::fmt::Display for PipelineError {
                 write!(f, "JSON serialization failed: {}", msg)
             }
             PipelineError::DroppedContent(dropped) => write!(f, "{dropped}"),
+            PipelineError::UnreportedRecovery(recovered) => {
+                write!(
+                    f,
+                    "the parser kept a line it could not read without an error: {recovered}"
+                )
+            }
         }
     }
 }
@@ -75,7 +84,35 @@ impl PipelineError {
             | PipelineError::Io(_)
             | PipelineError::ParserCreation(_)
             | PipelineError::JsonSerialization(_)
-            | PipelineError::DroppedContent(_) => None,
+            | PipelineError::DroppedContent(_)
+            | PipelineError::UnreportedRecovery(_) => None,
+        }
+    }
+}
+
+impl From<talkbank_model::ParseRefusal> for PipelineError {
+    /// A refused error-free admission: an internal failure, the parse errors
+    /// (an unbuildable parse included), or a parser defect.
+    ///
+    /// No diagnostic is re-examined here. Only `ErrorFreeChatFile::admit`
+    /// makes a refusal, and it classifies an internal failure before it
+    /// looks at severity, so a `ParseErrors` refusal holds none.
+    fn from(refusal: talkbank_model::ParseRefusal) -> Self {
+        use talkbank_model::ParseRefusal;
+
+        match refusal {
+            ParseRefusal::Internal(refusal) => Self::InternalFailure(refusal.into_parts().1),
+            // The summary keeps the diagnostics and drops the model, so move
+            // them out of the product rather than copy them.
+            ParseRefusal::ParseErrors(refused) => match *refused.into_product() {
+                talkbank_model::ParseProduct::Built { diagnostics, .. }
+                | talkbank_model::ParseProduct::Unbuildable { diagnostics } => {
+                    Self::Parse(talkbank_model::ParseErrors::from(diagnostics))
+                }
+            },
+            ParseRefusal::UnreportedRecovery(refused) => {
+                Self::UnreportedRecovery(refused.into_recovery())
+            }
         }
     }
 }
@@ -87,35 +124,33 @@ impl From<std::io::Error> for PipelineError {
     }
 }
 
-impl From<super::validated::ValidatedParseError> for PipelineError {
+impl From<super::admission::ValidatedParseError> for PipelineError {
     /// Consume source-admission failure without conflating invalidity,
-    /// incomplete provenance or a failed tool attempt. This compatibility
-    /// boundary discards the parse product; incomplete model admission retains
+    /// incomplete provenance or a failed tool attempt. This error-summary
+    /// conversion discards the parse product; incomplete model admission retains
     /// its rejected document, policy and transcript name.
-    fn from(error: super::validated::ValidatedParseError) -> Self {
-        use super::validated::ValidatedParseError;
-        use talkbank_model::{CompletedDiagnostics, ParseErrors};
+    fn from(error: super::admission::ValidatedParseError) -> Self {
+        use super::admission::ValidatedParseError;
 
         match error {
-            ValidatedParseError::InternalFailure { failure, .. } => Self::InternalFailure(failure),
-            ValidatedParseError::Parse(product) => {
-                match CompletedDiagnostics::admit(product.diagnostics().to_vec()) {
-                    Err(internal) => Self::InternalFailure(internal),
-                    Ok(completed) => Self::Parse(ParseErrors::from(completed.into_diagnostics())),
-                }
+            ValidatedParseError::Refused(refusal) => Self::from(refusal),
+            ValidatedParseError::Validation(failure) => Self::from(failure),
+        }
+    }
+}
+
+impl From<talkbank_model::validation::ValidationFailure> for PipelineError {
+    /// A model that failed validation: a transform's result
+    /// (`ErrorFreeDocument::validate_successor`) or a parsed source. An
+    /// internal failure and incomplete provenance stay distinct from
+    /// invalidity.
+    fn from(failure: talkbank_model::validation::ValidationFailure) -> Self {
+        match failure.into_internal_failure() {
+            Ok(internal) => Self::InternalFailure(internal),
+            Err(failure) if failure.has_incomplete_parse() => {
+                Self::IncompleteValidation(Box::new(failure))
             }
-            ValidatedParseError::Validation(failure) => {
-                match CompletedDiagnostics::admit(failure.diagnostics().to_vec()) {
-                    Err(internal) => Self::InternalFailure(internal),
-                    Ok(completed) => {
-                        if failure.has_incomplete_parse() {
-                            Self::IncompleteValidation(Box::new(failure))
-                        } else {
-                            Self::Validation(completed.into_diagnostics())
-                        }
-                    }
-                }
-            }
+            Err(failure) => Self::Validation(failure.into_diagnostics()),
         }
     }
 }

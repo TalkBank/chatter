@@ -1,8 +1,9 @@
 //! Word suffix admission and recovery over authored CHAT sources.
 
+use talkbank_model::ReadChatFile as _;
 use talkbank_model::alignment::helpers::{WordItem, walk_words};
 use talkbank_model::{
-    ChatParser, ErrorCode, ErrorCollector, FormType, TranscriptName, Word, WriteChat,
+    ChatParser, CompletedDiagnostics, ErrorCode, ErrorCollector, FormType, TranscriptName, Word,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,18 +25,26 @@ impl WirePresence {
     }
 }
 
+/// Guards: Conflicting suffix fields are refused by schema and decoder
+/// Kind: wire
+/// Not a type: WordSuffix is a closed alternative between form and language markers. Native
+///   completion is admitted before inspecting parsed words; serde and schema admission exercise raw
+///   external combinations. Missing, null and present JSON fields must agree across both actual
+///   decoders after native reference parsing.
+/// State: none
+/// Concurrency: none
 #[test]
 fn reference_word_suffixes_keep_wire_spelling_and_refuse_conflicting_fields() {
-    fn check(parser: &impl ChatParser) {
+    fn check(parser: &impl ChatParser, validator: &jsonschema::Validator) {
         let source = include_str!("../../../../corpus/reference/content/words-special-forms.cha");
         let errors = ErrorCollector::new();
         let file = parser
             .parse_chat_file(source, 0, &errors)
             .into_option()
             .expect("reference");
-        assert!(errors.is_empty(), "{:?}", errors.to_vec());
-        let schema = serde_json::to_value(schemars::schema_for!(Word)).expect("word schema");
-        let validator = jsonschema::validator_for(&schema).expect("word schema validator");
+        let parsed =
+            CompletedDiagnostics::admit(errors.into_vec()).expect("suffix parse completed");
+        assert!(parsed.diagnostics().is_empty(), "{parsed:?}");
         let mut originals = Vec::new();
         let mut form = None;
         let mut language = None;
@@ -77,7 +86,7 @@ fn reference_word_suffixes_keep_wire_spelling_and_refuse_conflicting_fields() {
             )
             .is_err()
         );
-        assert!(serde_json::from_value::<talkbank_model::ChatFile>(full_wire).is_err());
+        assert!(talkbank_parser_tests::test_error::json_import(&(full_wire).to_string()).is_err());
         assert!(!originals.is_empty());
         for original in originals {
             for form_presence in [
@@ -112,27 +121,46 @@ fn reference_word_suffixes_keep_wire_spelling_and_refuse_conflicting_fields() {
             }
         }
     }
-    check(&talkbank_parser::TreeSitterParser::new().expect("parser"));
-    check(&talkbank_parser_re2c::Re2cParser::new());
+    let schema = serde_json::to_value(schemars::schema_for!(Word)).expect("word schema");
+    let validator = jsonschema::validator_for(&schema).expect("word schema validator");
+    check(
+        &talkbank_parser::TreeSitterParser::new().expect("parser"),
+        &validator,
+    );
+    check(&talkbank_parser_re2c::Re2cParser::new(), &validator);
 }
 
+/// Guards: Repeated suffix source retains its validation refusal through JSON
+/// Kind: wire
+/// Not a type: WordSuffix is a closed alternative between form and language markers. Native
+///   completion is admitted before inspecting parsed words; serde and schema admission exercise raw
+///   external combinations. The two E203 spec transcripts must retain exactly one InvalidFormType
+///   finding before and after coordinate-free import.
+/// State: none
+/// Concurrency: none
 #[test]
 fn authored_repeated_suffix_recovery_stays_invalid_after_json() {
     let parser = talkbank_parser::TreeSitterParser::new().expect("parser");
     for source in [
-        include_str!("../error_corpus/validation_errors/E203_1.cha"),
-        include_str!("../error_corpus/validation_errors/E203_2.cha"),
+        include_str!("../../../../spec/rules/E203/two-form-markers-on-one-word.cha"),
+        include_str!("../../../../spec/rules/E203/a-form-marker-before-a-language-suffix.cha"),
     ] {
         let parse_errors = ErrorCollector::new();
         let file = ChatParser::parse_chat_file(&parser, source, 0, &parse_errors)
             .into_option()
             .expect("recovery model");
-        assert!(parse_errors.is_empty(), "{:?}", parse_errors.to_vec());
-        assert_eq!(file.to_chat_string(), source);
+        let parsed = CompletedDiagnostics::admit(parse_errors.into_vec())
+            .expect("repeated suffix producer completed");
+        assert!(parsed.diagnostics().is_empty(), "{parsed:?}");
+        assert_eq!(file.unvalidated_text().into_unvalidated_string(), source);
         let wire = serde_json::to_value(&file).expect("recovery JSON");
         let readback: talkbank_model::ChatFile =
-            serde_json::from_value(wire).expect("recovery readback");
-        assert_eq!(readback.to_chat_string(), source);
+            talkbank_parser_tests::test_error::json_import(&(wire).to_string())
+                .expect("recovery readback");
+        assert_eq!(
+            readback.unvalidated_text().into_unvalidated_string(),
+            source
+        );
         let mut unlocated_recoveries = 0;
         for utterance in readback.utterances() {
             walk_words(&utterance.main.content.content, None, &mut |item| {
@@ -145,16 +173,22 @@ fn authored_repeated_suffix_recovery_stays_invalid_after_json() {
             });
         }
         assert_eq!(unlocated_recoveries, 1);
-        for document in [file, readback] {
+        for document in [file.into_editable().expect("clean fixture"), readback] {
             let errors = ErrorCollector::new();
             assert!(
                 document
-                    .validate_into(&errors, TranscriptName::Anonymous)
+                    .validate_construction(
+                        talkbank_model::RuleSelection::new(),
+                        &errors,
+                        TranscriptName::Anonymous
+                    )
                     .is_err()
             );
+            let completed = CompletedDiagnostics::admit(errors.into_vec())
+                .expect("suffix validation completed");
             assert_eq!(
-                errors
-                    .to_vec()
+                completed
+                    .diagnostics()
                     .iter()
                     .filter(|error| error.code == ErrorCode::InvalidFormType)
                     .count(),

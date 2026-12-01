@@ -5,16 +5,19 @@
 //! produce semantically equivalent output.
 
 use talkbank_model::model::{
-    ActTier, AddTier, ChatFile as ModelChatFile, CodTier, ComTier,
-    DependentTier as ModelDependentTier, ExpTier, GpxTier, GraTier as ModelGraTier,
-    GrammaticalRelation, Header, IDHeader, IntTier, MainTier as ModelMainTier,
-    MorTier as ModelMorTier, MorWord, ParticipantEntry, PhoTier as ModelPhoTier, PhoWord, SitTier,
-    SpaTier, Utterance as ModelUtterance, WorTier, Word,
+    ActTier, AddTier, CodTier, ComTier, DependentTier as ModelDependentTier, ExpTier, GpxTier,
+    GraTier as ModelGraTier, GrammaticalRelation, Header, IDHeader, IntTier,
+    MainTier as ModelMainTier, MorTier as ModelMorTier, MorWord, ParticipantEntry,
+    PhoTier as ModelPhoTier, PhoWord, SitTier, SpaTier, Utterance as ModelUtterance, WorTier, Word,
 };
 use talkbank_model::{
-    ChatParser, ErrorSink, FragmentSemanticContext, FragmentSource, ParseOutcome, SingleUtterance,
-    UtteranceCardinalityError,
+    ErrorSink, FragmentFindings, FragmentSemanticContext, FragmentSource, ParseOutcome,
+    ParserBackend, SpanShift, UtteranceCardinalityError,
 };
+
+use crate::parser::entry_points::ControlCheckedFragment;
+
+mod text_tier;
 
 /// Re2c-based CHAT parser implementing the shared `ChatParser` trait.
 ///
@@ -23,17 +26,35 @@ use talkbank_model::{
 /// tree-sitter to be installed or configured.
 pub struct Re2cParser;
 
+/// What opens a whole-file parse of this backend
+/// (`talkbank_model::ParseFindings::parse`). No public constructor, so only
+/// this crate opens one:
+///
+/// ```compile_fail,E0423
+/// let _key = talkbank_parser_re2c::chat_parser_impl::Re2cFunnelKey(());
+/// ```
+#[derive(Debug)]
+pub struct Re2cFunnelKey(());
+
+impl Re2cFunnelKey {
+    /// The key, for this crate's whole-file parse.
+    pub(crate) const fn new() -> Self {
+        Self(())
+    }
+}
+
 impl Re2cParser {
     /// Create a new re2c parser instance.
     ///
     /// Unlike `TreeSitterParser`, this is zero-cost, no grammar loading,
     /// no internal buffers. The parser is stateless and `Send + Sync`.
-    pub fn new() -> Self {
+    #[must_use]
+    pub const fn new() -> Self {
         Self
     }
 
     /// Token entry points have no file dispatcher to inspect caller controls.
-    /// Do that inspection before a legacy lexer sentinel can hide suffix bytes.
+    /// Do that inspection before the lexer can reach its end-of-input sentinel.
     fn token_fragment_source<'source>(
         input: &'source str,
         offset: usize,
@@ -46,58 +67,76 @@ impl Re2cParser {
         ParseOutcome::parsed(source)
     }
 
-    /// Interpret a native, input-relative main tier under caller-supplied
-    /// semantics before rebasing. Shape and traversal have one model owner.
-    fn contextual_main(
+    /// Keep the admitted caller origin through one control check and lowering.
+    /// The control finding and the fragment's established rejection report
+    /// both use the caller's coordinates.
+    fn control_checked_fragment<'source, T: SpanShift, S: ErrorSink>(
+        input: &'source str,
+        offset: usize,
+        errors: &FragmentFindings<'_, S>,
+        context: &str,
+        lower: impl FnOnce(ControlCheckedFragment<'source>, &dyn ErrorSink) -> ParseOutcome<T>,
+    ) -> ParseOutcome<T> {
+        let ParseOutcome::Parsed(source) = FragmentSource::admit(input, offset, errors) else {
+            return ParseOutcome::Rejected;
+        };
+        let diagnostics = source.error_sink(errors);
+        match ControlCheckedFragment::admit_reporting(source.input(), &diagnostics)
+            .and_then(|checked| lower(checked, &diagnostics))
+        {
+            ParseOutcome::Parsed(value) => source.rebase_reporting(value, errors),
+            ParseOutcome::Rejected => Self::rejected_fragment(source, errors, context),
+        }
+    }
+
+    /// Report the location in caller coordinates, quoting only a located word.
+    fn report_missing_omission_context(
         source: FragmentSource<'_>,
-        mut main: ModelMainTier,
-        context: &FragmentSemanticContext,
         errors: &impl ErrorSink,
-    ) -> ParseOutcome<ModelMainTier> {
-        if context.ca_mode() {
-            talkbank_model::model::content::word::ca::normalize_ca_omissions_in_main_tier(
-                &mut main,
-            );
-        } else if let Some(location) = main.find_context_dependent_ca_omission() {
-            // The shorthand's presence rejects the fragment; a snippet is
-            // quoted only when the lexer recorded where the word is.
-            let context = location.span().map(|span| {
-                talkbank_model::ErrorContext::new(source.input(), span, "CA omission shorthand")
-            });
-            source.error_sink(errors).report(talkbank_model::ParseError::new(
+        location: talkbank_model::Location,
+    ) {
+        let context = location.span().map(|span| {
+            talkbank_model::ErrorContext::new(source.input(), span, "CA omission shorthand")
+        });
+        source
+            .error_sink(errors)
+            .report(talkbank_model::ParseError::new(
                 talkbank_model::ErrorCode::InvalidWordFormat,
-                talkbank_model::Severity::Error,
                 talkbank_model::DiagnosticLocation::from(location),
                 context,
                 "Main-tier fragment requires an explicit CA option to interpret omission shorthand",
             ));
-            return ParseOutcome::rejected();
-        }
-        ParseOutcome::parsed(main)
     }
 
     /// Native rejection must reach the caller's sink, not only the return enum.
     /// The admitted source owns both the original bytes and coordinate origin.
-    fn rejected_fragment<T>(
+    /// Refuse the fragment for its shape. The reason is reported only when
+    /// the lowering reported no error of its own, so a recovered parse is
+    /// refused on its own errors with no cascade.
+    fn rejected_fragment<T, S: ErrorSink>(
         source: talkbank_model::FragmentSource<'_>,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
         context: &str,
     ) -> ParseOutcome<T> {
+        errors.refuse(source, Self::fragment_refusal(source, context))
+    }
+
+    /// The refusal of a whole fragment for `context`, in its own coordinates.
+    fn fragment_refusal(
+        source: talkbank_model::FragmentSource<'_>,
+        context: &str,
+    ) -> talkbank_model::ParseError {
         let input = source.input();
-        source
-            .error_sink(errors)
-            .report(talkbank_model::ParseError::new(
-                talkbank_model::ErrorCode::UnparsableContent,
-                talkbank_model::Severity::Error,
-                talkbank_model::DiagnosticLocation::from_offsets(0, input.len()),
-                talkbank_model::ErrorContext::new(
-                    input,
-                    talkbank_model::Span::new(0, input.len()),
-                    context,
-                ),
-                format!("Native re2c grammar rejected the {context} fragment"),
-            ));
-        ParseOutcome::rejected()
+        talkbank_model::ParseError::new(
+            talkbank_model::ErrorCode::UnparsableContent,
+            talkbank_model::DiagnosticLocation::from_offsets(0, input.len()),
+            talkbank_model::ErrorContext::new(
+                input,
+                talkbank_model::Span::new(0, input.len()),
+                context,
+            ),
+            format!("Native re2c grammar rejected the {context} fragment"),
+        )
     }
 }
 
@@ -107,17 +146,19 @@ impl Default for Re2cParser {
     }
 }
 
-impl ChatParser for Re2cParser {
-    fn parser_name(&self) -> &'static str {
+impl ParserBackend for Re2cParser {
+    type FunnelKey = Re2cFunnelKey;
+
+    fn backend_name(&self) -> &'static str {
         "Re2cParser"
     }
 
-    fn parse_chat_file(
+    fn lower_chat_file(
         &self,
         input: &str,
         offset: usize,
         errors: &impl ErrorSink,
-    ) -> ParseOutcome<ModelChatFile> {
+    ) -> ParseOutcome<talkbank_model::LenientChatFile> {
         let ParseOutcome::Parsed(fragment_source) =
             talkbank_model::FragmentSource::admit(input, offset, errors)
         else {
@@ -125,20 +166,24 @@ impl ChatParser for Re2cParser {
         };
         let diagnostics = fragment_source.error_sink(errors);
         let file = crate::parser::parse_chat_file_to_model(input, &diagnostics);
-        fragment_source.rebase_reporting(file, errors)
+        file.and_then(|file| fragment_source.rebase_reporting(file, errors))
     }
 
-    fn parse_header(
+    fn lower_header<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<Header> {
         let ParseOutcome::Parsed(fragment_source) =
             talkbank_model::FragmentSource::admit(input, offset, errors)
         else {
             return ParseOutcome::rejected();
         };
+        // The header and at most one line ending, read by the whole-file
+        // lexer and parser: whitespace before the `@`, a blank line after
+        // the header, or trailing whitespace the grammar does not admit is
+        // reported as the whole-file parse reports it.
         let diagnostics = fragment_source.error_sink(errors);
         match crate::parser::HeaderFragment::parse(input, &diagnostics) {
             Some(fragment) => fragment_source.rebase_reporting(fragment.lower(), errors),
@@ -146,11 +191,11 @@ impl ChatParser for Re2cParser {
         }
     }
 
-    fn parse_id_header(
+    fn lower_id_header<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<IDHeader> {
         let ParseOutcome::Parsed(fragment_source) =
             talkbank_model::FragmentSource::admit(input, offset, errors)
@@ -168,45 +213,45 @@ impl ChatParser for Re2cParser {
         }
     }
 
-    fn parse_participant_entry(
+    fn lower_participant_entry<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ParticipantEntry> {
         let ParseOutcome::Parsed(fragment_source) =
             talkbank_model::FragmentSource::admit(input, offset, errors)
         else {
             return ParseOutcome::rejected();
         };
+        // An entry lowered past a reported error is refused by the
+        // fragment admission, so only the entry's shape is decided here.
         let diagnostics = fragment_source.error_sink(errors);
-        let findings = talkbank_model::ErrorCollector::new();
-        let parsed = crate::parser::parse_participants_header(input, &findings);
-        let outcome = match parsed.as_slice() {
-            [entry] if !findings.has_errors() && entry.role().is_some() => {
-                fragment_source.rebase_reporting(entry.clone(), errors)
-            }
-            _ => Self::rejected_fragment(fragment_source, errors, "single participant entry"),
-        };
-        diagnostics.report_all(findings.into_vec());
-        outcome
+        crate::parser::parse_participants_header(input, &diagnostics).and_then(
+            |parsed| match parsed.as_slice() {
+                [entry] if entry.role().is_some() => {
+                    fragment_source.rebase_reporting(entry.clone(), errors)
+                }
+                _ => Self::rejected_fragment(fragment_source, errors, "single participant entry"),
+            },
+        )
     }
 
-    fn parse_utterance(
+    fn lower_utterance<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ModelUtterance> {
-        self.parse_utterance_with_context(input, offset, &FragmentSemanticContext::new(), errors)
+        self.lower_utterance_with_context(input, offset, &FragmentSemanticContext::new(), errors)
     }
 
-    fn parse_utterance_with_context(
+    fn lower_utterance_with_context<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
         context: &FragmentSemanticContext,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ModelUtterance> {
         let ParseOutcome::Parsed(fragment_source) =
             talkbank_model::FragmentSource::admit(input, offset, errors)
@@ -214,47 +259,54 @@ impl ChatParser for Re2cParser {
             return ParseOutcome::rejected();
         };
         let diagnostics = fragment_source.error_sink(errors);
-        let parsed = crate::parser::parse_chat_file_streaming(input, &diagnostics);
-        let file = crate::convert::chat_file_to_model(&parsed, &diagnostics);
-        let (mut model, mut document_context) = match SingleUtterance::admit(file) {
-            Ok(single) => single.into_parts(),
+        let ParseOutcome::Parsed(file) =
+            crate::parser::parse_chat_file_to_model(input, &diagnostics)
+        else {
+            return ParseOutcome::Rejected;
+        };
+        // A recovered parse reported its errors into `errors`, so the
+        // fragment admission refuses whatever is returned here.
+        let single = match errors.single_utterance(file) {
+            Ok(single) => single,
             Err(UtteranceCardinalityError::Missing) => {
                 return Self::rejected_fragment(fragment_source, errors, "utterance");
             }
+            // A second utterance is the caller's own defect, reported
+            // whatever the first one's parse reported: not a consequence.
             Err(UtteranceCardinalityError::Multiple) => {
-                return Self::rejected_fragment(
-                    fragment_source,
-                    errors,
-                    "single utterance (multiple utterances supplied)",
-                );
+                fragment_source
+                    .error_sink(errors)
+                    .report(Self::fragment_refusal(
+                        fragment_source,
+                        "single utterance (multiple utterances supplied)",
+                    ));
+                return ParseOutcome::rejected();
             }
         };
-        document_context
-            .option_flags
-            .extend(context.option_flags.iter().cloned());
-        model.main =
-            match Self::contextual_main(fragment_source, model.main, &document_context, errors) {
-                ParseOutcome::Parsed(main) => main,
-                ParseOutcome::Rejected => return ParseOutcome::rejected(),
-            };
-        fragment_source.rebase_reporting(model, errors)
+        match single.interpret_omissions(context) {
+            Ok(utterance) => fragment_source.rebase_reporting(utterance, errors),
+            Err(location) => {
+                Self::report_missing_omission_context(fragment_source, errors, location);
+                ParseOutcome::rejected()
+            }
+        }
     }
 
-    fn parse_main_tier(
+    fn lower_main_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ModelMainTier> {
-        self.parse_main_tier_with_context(input, offset, &FragmentSemanticContext::new(), errors)
+        self.lower_main_tier_with_context(input, offset, &FragmentSemanticContext::new(), errors)
     }
 
-    fn parse_main_tier_with_context(
+    fn lower_main_tier_with_context<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
         context: &FragmentSemanticContext,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ModelMainTier> {
         let ParseOutcome::Parsed(fragment_source) =
             talkbank_model::FragmentSource::admit(input, offset, errors)
@@ -264,59 +316,65 @@ impl ChatParser for Re2cParser {
         let diagnostics = fragment_source.error_sink(errors);
         // Reuse the native file dispatcher on the original fragment, so
         // recovered orphan annotations and missing separators remain errors.
-        let parsed = crate::parser::parse_chat_file_streaming(input, &diagnostics);
+        let ParseOutcome::Parsed(parsed) =
+            crate::parser::parse_chat_file_streaming(input, &diagnostics)
+        else {
+            return ParseOutcome::Rejected;
+        };
         let mut lines = parsed.into_lines().into_iter();
         match (lines.next(), lines.next()) {
             (Some(crate::ast::Line::Utterance(utterance)), None)
                 if utterance.dependent_tiers().is_empty() =>
             {
-                let model = crate::convert::main_tier_to_model(utterance.main_tier(), &diagnostics);
-                match Self::contextual_main(fragment_source, model, context, errors) {
-                    ParseOutcome::Parsed(main) => fragment_source.rebase_reporting(main, errors),
-                    ParseOutcome::Rejected => ParseOutcome::rejected(),
+                let (main, _, _) = utterance.into_parts();
+                let model = crate::convert::main_tier_to_model(main, &diagnostics);
+                match context.interpret_main_tier(model) {
+                    Ok(main) => fragment_source.rebase_reporting(main, errors),
+                    Err(location) => {
+                        Self::report_missing_omission_context(fragment_source, errors, location);
+                        ParseOutcome::rejected()
+                    }
                 }
             }
             _ => Self::rejected_fragment(fragment_source, errors, "main tier"),
         }
     }
 
-    fn parse_word(
+    fn lower_word<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<Word> {
-        self.parse_word_with_context(input, offset, &FragmentSemanticContext::new(), errors)
+        self.lower_word_with_context(input, offset, &FragmentSemanticContext::new(), errors)
     }
 
-    fn parse_word_with_context(
+    fn lower_word_with_context<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
         context: &FragmentSemanticContext,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<Word> {
-        let ParseOutcome::Parsed(fragment_source) =
-            Self::token_fragment_source(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        match crate::parser::entry_points::parse_standalone_word(input) {
-            Some(mut word) => {
-                if context.ca_mode() {
-                    talkbank_model::model::content::word::ca::normalize_ca_omission_word(&mut word);
-                }
-                fragment_source.rebase_reporting(word, errors)
+        Self::control_checked_fragment(input, offset, errors, "word", |checked, diagnostics| {
+            let Some(mut word) = checked.parse_standalone_word(&diagnostics) else {
+                return ParseOutcome::Rejected;
+            };
+            if context
+                .conversation_mode()
+                .has_effect(talkbank_model::model::CaOptionEffect::ParentheticalIsCaOmission)
+            {
+                talkbank_model::model::content::word::ca::normalize_ca_omission_word(&mut word);
             }
-            None => Self::rejected_fragment(fragment_source, errors, "word"),
-        }
+            ParseOutcome::Parsed(word)
+        })
     }
 
-    fn parse_mor_tier(
+    fn lower_mor_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ModelMorTier> {
         let ParseOutcome::Parsed(fragment_source) = FragmentSource::admit(input, offset, errors)
         else {
@@ -326,11 +384,11 @@ impl ChatParser for Re2cParser {
             .and_then(|tier| fragment_source.rebase_reporting(tier, errors))
     }
 
-    fn parse_mor_word(
+    fn lower_mor_word<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<MorWord> {
         let ParseOutcome::Parsed(fragment_source) = FragmentSource::admit(input, offset, errors)
         else {
@@ -340,11 +398,11 @@ impl ChatParser for Re2cParser {
             .and_then(|word| fragment_source.rebase_reporting(word, errors))
     }
 
-    fn parse_gra_tier(
+    fn lower_gra_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ModelGraTier> {
         let ParseOutcome::Parsed(fragment_source) = FragmentSource::admit(input, offset, errors)
         else {
@@ -355,11 +413,11 @@ impl ChatParser for Re2cParser {
             .and_then(|tier| fragment_source.rebase_reporting(tier, errors))
     }
 
-    fn parse_gra_relation(
+    fn lower_gra_relation<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<GrammaticalRelation> {
         let ParseOutcome::Parsed(fragment_source) = FragmentSource::admit(input, offset, errors)
         else {
@@ -370,302 +428,149 @@ impl ChatParser for Re2cParser {
             .and_then(|relation| fragment_source.rebase_reporting(relation, errors))
     }
 
-    fn parse_pho_tier(
+    fn lower_pho_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ModelPhoTier> {
-        let ParseOutcome::Parsed(fragment_source) =
-            Self::token_fragment_source(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        match crate::parser::parse_pho_tier(input) {
-            ParseOutcome::Parsed(parsed) if !parsed.items.is_empty() => {
-                fragment_source.rebase_reporting(parsed, errors)
-            }
-            ParseOutcome::Parsed(_) | ParseOutcome::Rejected => {
-                Self::rejected_fragment(fragment_source, errors, "phonology tier")
-            }
-        }
-    }
-
-    fn parse_pho_word(
-        &self,
-        input: &str,
-        offset: usize,
-        errors: &impl ErrorSink,
-    ) -> ParseOutcome<PhoWord> {
-        let ParseOutcome::Parsed(fragment_source) =
-            Self::token_fragment_source(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        match crate::parser::parse_pho_tier(input) {
-            ParseOutcome::Parsed(parsed) => match parsed.items.as_slice() {
-                [talkbank_model::PhoItem::Word(word)] => {
-                    fragment_source.rebase_reporting(word.clone(), errors)
-                }
-                _ => Self::rejected_fragment(fragment_source, errors, "phonology word"),
+        Self::control_checked_fragment(
+            input,
+            offset,
+            errors,
+            "phonology tier",
+            |checked, diagnostics| match checked.parse_pho_body(&diagnostics) {
+                ParseOutcome::Parsed(tier) if !tier.items.is_empty() => ParseOutcome::Parsed(tier),
+                ParseOutcome::Parsed(_) | ParseOutcome::Rejected => ParseOutcome::Rejected,
             },
-            ParseOutcome::Rejected => {
-                Self::rejected_fragment(fragment_source, errors, "phonology word")
-            }
-        }
+        )
     }
 
-    fn parse_sin_tier(
+    fn lower_pho_word<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
+    ) -> ParseOutcome<PhoWord> {
+        Self::control_checked_fragment(
+            input,
+            offset,
+            errors,
+            "phonology word",
+            |checked, diagnostics| {
+                checked.parse_pho_body(&diagnostics).and_then(|tier| {
+                    let items: Result<[talkbank_model::PhoItem; 1], _> =
+                        tier.items.into_vec().try_into();
+                    match items {
+                        Ok([talkbank_model::PhoItem::Word(word)]) => ParseOutcome::Parsed(word),
+                        Ok([talkbank_model::PhoItem::Group(_)]) | Err(_) => ParseOutcome::Rejected,
+                    }
+                })
+            },
+        )
+    }
+
+    fn lower_sin_tier<S: ErrorSink>(
+        &self,
+        input: &str,
+        offset: usize,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<talkbank_model::model::SinTier> {
-        let ParseOutcome::Parsed(fragment_source) =
-            Self::token_fragment_source(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        match crate::parser::parse_sin_tier(input) {
-            ParseOutcome::Parsed(tier) if !tier.is_empty() => {
-                fragment_source.rebase_reporting(tier, errors)
-            }
-            ParseOutcome::Parsed(_) | ParseOutcome::Rejected => {
-                Self::rejected_fragment(fragment_source, errors, "nonempty SIN tier")
-            }
-        }
+        Self::control_checked_fragment(
+            input,
+            offset,
+            errors,
+            "nonempty SIN tier",
+            |checked, diagnostics| checked.parse_sin_body(&diagnostics),
+        )
     }
 
-    fn parse_act_tier(
+    fn lower_act_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ActTier> {
-        let ParseOutcome::Parsed(fragment_source) =
-            talkbank_model::FragmentSource::admit(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        let diagnostics = fragment_source.error_sink(errors);
-        crate::parser::parse_text_tier_with_errors(input, &diagnostics).and_then(|content| {
-            fragment_source.rebase_reporting(
-                ActTier::new(
-                    talkbank_model::Location::Located(
-                        crate::source_text::SourceText::new(input).whole(),
-                    ),
-                    content,
-                ),
-                errors,
-            )
-        })
+        text_tier::parse(input, offset, errors)
     }
 
-    fn parse_cod_tier(
+    fn lower_cod_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<CodTier> {
-        let ParseOutcome::Parsed(fragment_source) =
-            talkbank_model::FragmentSource::admit(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        let diagnostics = fragment_source.error_sink(errors);
-        crate::parser::parse_text_tier_with_errors(input, &diagnostics).and_then(|content| {
-            fragment_source.rebase_reporting(
-                CodTier::new(
-                    talkbank_model::Location::Located(
-                        crate::source_text::SourceText::new(input).whole(),
-                    ),
-                    content,
-                ),
-                errors,
-            )
-        })
+        text_tier::parse(input, offset, errors)
     }
 
-    fn parse_com_tier(
+    fn lower_com_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ComTier> {
-        let ParseOutcome::Parsed(fragment_source) =
-            talkbank_model::FragmentSource::admit(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        let diagnostics = fragment_source.error_sink(errors);
-        crate::parser::parse_com_tier_with_errors(input, &diagnostics).and_then(|content| {
-            fragment_source.rebase_reporting(
-                ComTier::new(
-                    talkbank_model::Location::Located(
-                        crate::source_text::SourceText::new(input).whole(),
-                    ),
-                    content,
-                ),
-                errors,
-            )
-        })
+        text_tier::parse(input, offset, errors)
     }
 
-    fn parse_exp_tier(
+    fn lower_exp_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ExpTier> {
-        let ParseOutcome::Parsed(fragment_source) =
-            talkbank_model::FragmentSource::admit(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        let diagnostics = fragment_source.error_sink(errors);
-        crate::parser::parse_text_tier_with_errors(input, &diagnostics).and_then(|content| {
-            fragment_source.rebase_reporting(
-                ExpTier::new(
-                    talkbank_model::Location::Located(
-                        crate::source_text::SourceText::new(input).whole(),
-                    ),
-                    content,
-                ),
-                errors,
-            )
-        })
+        text_tier::parse(input, offset, errors)
     }
 
-    fn parse_add_tier(
+    fn lower_add_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<AddTier> {
-        let ParseOutcome::Parsed(fragment_source) =
-            talkbank_model::FragmentSource::admit(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        let diagnostics = fragment_source.error_sink(errors);
-        crate::parser::parse_text_tier_with_errors(input, &diagnostics).and_then(|content| {
-            fragment_source.rebase_reporting(
-                AddTier::new(
-                    talkbank_model::Location::Located(
-                        crate::source_text::SourceText::new(input).whole(),
-                    ),
-                    content,
-                ),
-                errors,
-            )
-        })
+        text_tier::parse(input, offset, errors)
     }
 
-    fn parse_gpx_tier(
+    fn lower_gpx_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<GpxTier> {
-        let ParseOutcome::Parsed(fragment_source) =
-            talkbank_model::FragmentSource::admit(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        let diagnostics = fragment_source.error_sink(errors);
-        crate::parser::parse_text_tier_with_errors(input, &diagnostics).and_then(|content| {
-            fragment_source.rebase_reporting(
-                GpxTier::new(
-                    talkbank_model::Location::Located(
-                        crate::source_text::SourceText::new(input).whole(),
-                    ),
-                    content,
-                ),
-                errors,
-            )
-        })
+        text_tier::parse(input, offset, errors)
     }
 
-    fn parse_int_tier(
+    fn lower_int_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<IntTier> {
-        let ParseOutcome::Parsed(fragment_source) =
-            talkbank_model::FragmentSource::admit(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        let diagnostics = fragment_source.error_sink(errors);
-        crate::parser::parse_text_tier_with_errors(input, &diagnostics).and_then(|content| {
-            fragment_source.rebase_reporting(
-                IntTier::new(
-                    talkbank_model::Location::Located(
-                        crate::source_text::SourceText::new(input).whole(),
-                    ),
-                    content,
-                ),
-                errors,
-            )
-        })
+        text_tier::parse(input, offset, errors)
     }
 
-    fn parse_spa_tier(
+    fn lower_spa_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<SpaTier> {
-        let ParseOutcome::Parsed(fragment_source) =
-            talkbank_model::FragmentSource::admit(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        let diagnostics = fragment_source.error_sink(errors);
-        crate::parser::parse_text_tier_with_errors(input, &diagnostics).and_then(|content| {
-            fragment_source.rebase_reporting(
-                SpaTier::new(
-                    talkbank_model::Location::Located(
-                        crate::source_text::SourceText::new(input).whole(),
-                    ),
-                    content,
-                ),
-                errors,
-            )
-        })
+        text_tier::parse(input, offset, errors)
     }
 
-    fn parse_sit_tier(
+    fn lower_sit_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<SitTier> {
-        let ParseOutcome::Parsed(fragment_source) =
-            talkbank_model::FragmentSource::admit(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        let diagnostics = fragment_source.error_sink(errors);
-        crate::parser::parse_text_tier_with_errors(input, &diagnostics).and_then(|content| {
-            fragment_source.rebase_reporting(
-                SitTier::new(
-                    talkbank_model::Location::Located(
-                        crate::source_text::SourceText::new(input).whole(),
-                    ),
-                    content,
-                ),
-                errors,
-            )
-        })
+        text_tier::parse(input, offset, errors)
     }
 
-    fn parse_wor_tier(
+    fn lower_wor_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<WorTier> {
         let ParseOutcome::Parsed(fragment_source) =
             Self::token_fragment_source(input, offset, errors)
@@ -674,18 +579,19 @@ impl ChatParser for Re2cParser {
         };
         let diagnostics = fragment_source.error_sink(errors);
         match crate::convert::wor_tier_from_input(input, &diagnostics) {
-            Some(wor) => fragment_source.rebase_reporting(wor, errors),
+            Ok(wor) => fragment_source.rebase_reporting(wor, errors),
             // An unparsable %wor tier used to arrive here as an empty one, so a
             // malformed tier and a tier with no words were indistinguishable.
-            None => Self::rejected_fragment(fragment_source, errors, "WOR tier"),
+            // Its reason is reported; the finding proves it.
+            Err(_reported) => ParseOutcome::rejected(),
         }
     }
 
-    fn parse_dependent_tier(
+    fn lower_dependent_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ModelDependentTier> {
         let ParseOutcome::Parsed(fragment_source) =
             talkbank_model::FragmentSource::admit(input, offset, errors)
@@ -697,19 +603,12 @@ impl ChatParser for Re2cParser {
         // lowering became fallible, so passing the raw sink introduced the
         // fragment-local span rather than inheriting it.
         let diagnostics = fragment_source.error_sink(errors);
-        // Named rather than passed inline as a fresh parse-health accumulator,
-        // because a fragment
-        // has no utterance, so recovery has nowhere to be recorded and nothing
-        // downstream that could read it. The rejection itself still reaches
-        // `diagnostics`. A binding a reader can see beats a temporary.
-        let mut no_utterance_health = talkbank_model::model::ParseHealth::untainted();
-        if let Some(tier) = crate::parser::parse_dependent_fragment(input, &diagnostics) {
-            let model_tier = crate::convert::dependent_tier_to_model(
-                &tier,
-                &diagnostics,
-                &mut no_utterance_health,
-            );
-            return fragment_source.rebase_reporting(model_tier, errors);
+        // A fragment has no utterance, so there is no parse health to record
+        // recovery in; the rejection itself still reaches `diagnostics`.
+        if let Some(tier) = crate::parser::parse_dependent_fragment(input, &diagnostics)
+            && let Ok(entry) = crate::convert::lower_dependent_entry(tier, &diagnostics)
+        {
+            return fragment_source.rebase_reporting(entry.tier, errors);
         }
         Self::rejected_fragment(fragment_source, errors, "dependent tier")
     }

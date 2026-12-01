@@ -1,61 +1,23 @@
-//! `%mor` hover resolver, shows morphology with aligned main-tier word and `%gra`.
-//!
-//! Resolves the `%mor` item under the cursor, looks up the aligned main-tier
-//! word (via `AlignmentSet.mor`), and optionally includes the `%gra` relation
-//! to give a complete word-level picture.
+//! Dependent hover retains selected membership and its canonical source payload.
 
-use super::helpers::{
-    find_mor_item_index_at_offset, find_source_index_for_target, format_gra_alignment_text,
-    gra_relation_for_mor_item, position_to_offset,
-};
-use crate::alignment::finders::get_alignable_content_by_index;
-use crate::alignment::formatters::{format_content_item, format_mor_item};
+use super::helpers::{format_gra_alignment_text, gra_relation_for_mor_item};
+use crate::alignment::formatters::format_mor_item;
 use crate::alignment::types::AlignmentHoverInfo;
-use talkbank_model::alignment::MorItemIndex;
-use talkbank_model::model::Utterance;
-use tower_lsp::lsp_types::Position;
+use crate::alignment::view::{Morphology, NativeUtteranceView, TierView};
+use talkbank_model::model::WriteChat;
 
-/// Build hover info for a `%mor` item under the cursor.
 pub fn find_mor_tier_hover_info(
-    utterance: &Utterance,
-    tree: &tree_sitter::Tree,
-    position: Position,
-    document: &str,
-    _is_translation: bool,
+    source_view: &NativeUtteranceView<'_>,
 ) -> Option<AlignmentHoverInfo> {
-    let mor_tier = utterance.mor_tier()?;
-    let mor_alignment = utterance
-        .alignments
-        .as_ref()
-        .and_then(|alignments| alignments.mor.as_ref());
-
-    let offset = position_to_offset(document, position);
-    let mor_idx = MorItemIndex::new(find_mor_item_index_at_offset(
-        tree,
-        mor_tier.location.span()?,
-        offset,
-    )?);
-
-    // Get the mor item
-    let mor_item = mor_tier.items().get(mor_idx.as_usize())?;
-
-    // Build hover info
-    let mut info = AlignmentHoverInfo::new("Morphology Element", format_mor_item(mor_item));
-
-    // Backward lookup to main tier via AlignmentSet.
-    if let Some(mor_alignment) = mor_alignment
-        && let Some(main_idx) =
-            find_source_index_for_target(&mor_alignment.pairs, mor_idx.as_usize())
-        && let Some(main_content) =
-            get_alignable_content_by_index(&utterance.main.content.content, main_idx)
+    let utterance = source_view.utterance();
+    let view = TierView::<Morphology, _>::new(source_view)?;
+    let selected = view.at_target()?;
+    let mut info = AlignmentHoverInfo::new("Morphology Element", format_mor_item(selected.item()));
+    info.aligned_to_main = selected.source().map(|source| source.to_chat_string());
+    if let Some(relation) = gra_relation_for_mor_item(utterance, selected.index())
+        && let Some(mor) = utterance.mor_tier()
     {
-        info.aligned_to_main = Some(format_content_item(main_content));
+        info.aligned_to_gra = Some(format_gra_alignment_text(mor, relation));
     }
-
-    // Forward lookup to %gra via AlignmentSet.
-    if let Some(gra_relation) = gra_relation_for_mor_item(utterance, mor_idx) {
-        info.aligned_to_gra = Some(format_gra_alignment_text(mor_tier, gra_relation));
-    }
-
     Some(info)
 }

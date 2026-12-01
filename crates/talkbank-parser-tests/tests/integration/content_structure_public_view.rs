@@ -21,37 +21,54 @@
 //! carrying annotations is a modelling decision, so it is pinned rather than
 //! left to a reader.
 
-use talkbank_model::ErrorCollector;
 use talkbank_model::model::{
     AngleAnnotations, ContentStructure, GroupRef, LeafContent, RetraceRef, WordRef,
 };
-use talkbank_parser::TreeSitterParser;
+use talkbank_parser_tests::from_source::SingleSpeaker;
 
 use talkbank_parser_tests::test_error::TestError;
 
-/// Classify every content item of one main tier, from outside the model crate.
-fn classify(fragment: &str) -> Result<Vec<(&'static str, usize)>, TestError> {
-    let parser = TreeSitterParser::new()?;
-    let errors = ErrorCollector::new();
-    let main = parser
-        .parse_main_tier_fragment(fragment, 0, &errors)
-        .into_option()
-        .ok_or_else(|| TestError::Failure(format!("fragment did not parse: {fragment}")))?;
+#[derive(Debug, PartialEq, Eq)]
+enum Shape {
+    Word,
+    AnnotatedWord,
+    ReplacedWord,
+    Retrace,
+    AnnotatedRetrace,
+    Group,
+    AnnotatedGroup,
+    Quotation,
+    AnnotatedQuotation,
+    Pho,
+    Sin,
+    SpokenLeaf,
+    NotationLeaf,
+}
+
+/// Classify a native fixture only after its complete diagnostic admission.
+fn classify(fragment: &str) -> Result<Vec<(Shape, usize)>, TestError> {
+    let main = SingleSpeaker::english(fragment).main_tier(&[])?;
     Ok(main
         .content
         .content
         .iter()
         .map(|item| {
             let structure = item.structure();
+            if let ContentStructure::Retrace(retrace) = structure {
+                assert!(
+                    !retrace.inner().content.content.is_empty(),
+                    "retraced source remains reachable"
+                );
+            }
             let label = match structure {
-                ContentStructure::Word(WordRef::Bare(_)) => "word",
-                ContentStructure::Word(WordRef::Annotated(_)) => "annotated-word",
-                ContentStructure::Word(WordRef::Replaced(_)) => "replaced-word",
-                ContentStructure::Retrace(RetraceRef::Bare(_)) => "retrace",
-                ContentStructure::Retrace(RetraceRef::Annotated(_)) => "annotated-retrace",
+                ContentStructure::Word(WordRef::Bare(_)) => Shape::Word,
+                ContentStructure::Word(WordRef::Annotated(_)) => Shape::AnnotatedWord,
+                ContentStructure::Word(WordRef::Replaced(_)) => Shape::ReplacedWord,
+                ContentStructure::Retrace(RetraceRef::Bare(_)) => Shape::Retrace,
+                ContentStructure::Retrace(RetraceRef::Annotated(_)) => Shape::AnnotatedRetrace,
                 ContentStructure::Group(GroupRef::Angle(group)) => match group.annotations {
-                    AngleAnnotations::Missing => "group",
-                    AngleAnnotations::Present(_) => "annotated-group",
+                    AngleAnnotations::Missing => Shape::Group,
+                    AngleAnnotations::Present(_) => Shape::AnnotatedGroup,
                 },
                 // The two spellings stay DISTINGUISHABLE, as a FIELD rather
                 // than a variant. That is the point of the struct shape: a
@@ -60,21 +77,22 @@ fn classify(fragment: &str) -> Result<Vec<(&'static str, usize)>, TestError> {
                 // answer, because there is no second arm to omit.
                 ContentStructure::Group(GroupRef::Quotation(quotation)) => {
                     if quotation.annotations.is_empty() {
-                        "quotation"
+                        Shape::Quotation
                     } else {
-                        "annotated-quotation"
+                        Shape::AnnotatedQuotation
                     }
                 }
-                ContentStructure::Group(GroupRef::Pho(_)) => "pho",
-                ContentStructure::Group(GroupRef::Sin(_)) => "sin",
+                ContentStructure::Group(GroupRef::Pho(_)) => Shape::Pho,
+                ContentStructure::Group(GroupRef::Sin(_)) => Shape::Sin,
                 ContentStructure::Leaf(leaf) => match leaf.content {
                     LeafContent::Pause | LeafContent::Spoken | LeafContent::Interposed(_) => {
-                        "spoken-leaf"
+                        Shape::SpokenLeaf
                     }
                     LeafContent::Notation
+                    | LeafContent::Unreadable(_)
                     | LeafContent::OverlapPoint(_)
                     | LeafContent::UnderlineBegin(_)
-                    | LeafContent::UnderlineEnd(_) => "notation-leaf",
+                    | LeafContent::UnderlineEnd(_) => Shape::NotationLeaf,
                 },
             };
             (label, structure.scoped_annotations().len())
@@ -83,25 +101,36 @@ fn classify(fragment: &str) -> Result<Vec<(&'static str, usize)>, TestError> {
 }
 
 /// Every annotated spelling reports its own annotations, none reports another's.
+/// Guards: Content views preserve annotation ownership across each spelling
+/// Kind: policy
+/// Not a type: SingleSpeaker admits exact native findings before yielding its method fixture.
+///   ContentStructure and the local closed Shape projection retain distinct word, group, retrace
+///   and leaf categories. Both RetraceRef spellings expose their inner node within that same
+///   completed observation. Seven exact word, event, replacement, group and retrace byte strings
+///   must produce their specified shape and scoped-annotation count, while both retrace forms
+///   expose retained inner content.
+/// State: Native fixtures are built from explicit in-memory main-tier bytes with exact admitted
+///   diagnostics. No filesystem or external process is required.
+/// Concurrency: Every parsed fixture and closed shape result is invocation-owned.
 #[test]
 fn the_annotation_axis_is_answerable_for_every_spelling() -> Result<(), TestError> {
     // An annotated WORD.
     assert_eq!(
         classify("*CHI:\tdog [* p:w] .")?,
-        vec![("annotated-word", 1)]
+        vec![(Shape::AnnotatedWord, 1)]
     );
     // An annotated RETRACE. This is the one the classifier used to drop: it
     // reached the node through `&annotated.inner` and the annotations went
     // nowhere, so the count here was 0 and no caller could recover it.
     assert_eq!(
         classify("*CHI:\tdog [/] [* p:w] dog .")?,
-        vec![("annotated-retrace", 1), ("word", 0),]
+        vec![(Shape::AnnotatedRetrace, 1), (Shape::Word, 0),]
     );
     // An annotated EVENT. It is SPOKEN and it carries annotations; the
     // predecessor made those one axis and reported only the second.
     assert_eq!(
         classify("*CHI:\t&=laughs [* p:w] .")?,
-        vec![("spoken-leaf", 1)]
+        vec![(Shape::SpokenLeaf, 1)]
     );
     // A REPLACED word. `dog [: cat] [* p:w]` carries scoped annotations of its
     // own, which two rendering paths and the alignment units already read; the
@@ -109,58 +138,19 @@ fn the_annotation_axis_is_answerable_for_every_spelling() -> Result<(), TestErro
     // Shape C shipped with Shape C in it, and no test covered the spelling.
     assert_eq!(
         classify("*CHI:\tdog [: cat] [* p:w] .")?,
-        vec![("replaced-word", 1)]
+        vec![(Shape::ReplacedWord, 1)]
     );
     // An annotated GROUP, which always kept them; pinned so the four stay
     // consistent rather than only the one that happened to work.
     assert_eq!(
         classify("*CHI:\t<the dog> [* p:w] .")?,
-        vec![("annotated-group", 1)]
+        vec![(Shape::AnnotatedGroup, 1)]
     );
-    Ok(())
-}
-
-/// Unannotated items report no annotations, rather than reporting nothing.
-#[test]
-fn an_unannotated_item_reports_an_empty_slice_not_an_absence() -> Result<(), TestError> {
-    assert_eq!(classify("*CHI:\tdog .")?, vec![("word", 0)]);
+    assert_eq!(classify("*CHI:\tdog .")?, vec![(Shape::Word, 0)]);
     assert_eq!(
         classify("*CHI:\tdog [/] dog .")?,
-        vec![("retrace", 0), ("word", 0)]
+        vec![(Shape::Retrace, 0), (Shape::Word, 0)]
     );
-    Ok(())
-}
 
-/// A retrace hands back its node in either spelling, so a caller that wants
-/// the retraced material does not have to re-match the enum.
-#[test]
-fn a_retrace_ref_yields_its_node_in_either_spelling() -> Result<(), TestError> {
-    let parser = TreeSitterParser::new()?;
-    let errors = ErrorCollector::new();
-    for fragment in ["*CHI:\tdog [/] dog .", "*CHI:\tdog [/] [* p:w] dog ."] {
-        let main = parser
-            .parse_main_tier_fragment(fragment, 0, &errors)
-            .into_option()
-            .ok_or_else(|| TestError::Failure(format!("fragment did not parse: {fragment}")))?;
-        let first = main
-            .content
-            .content
-            .iter()
-            .next()
-            .ok_or_else(|| TestError::Failure("no content".to_owned()))?;
-        match first.structure() {
-            ContentStructure::Retrace(retrace) => {
-                assert!(
-                    !retrace.inner().content.content.is_empty(),
-                    "the retraced material should be reachable for {fragment}"
-                );
-            }
-            other => {
-                return Err(TestError::Failure(format!(
-                    "expected a retrace for {fragment}, got {other:?}"
-                )));
-            }
-        }
-    }
     Ok(())
 }

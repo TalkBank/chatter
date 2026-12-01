@@ -1,37 +1,59 @@
-//! A leading timing bullet has no preceding utterance material to scope.
+//! A timing bullet scopes the utterance material since the previous bullet
+//! (or since the utterance began), so it must have some.
 #![deny(clippy::wildcard_enum_match_arm)]
 
 use crate::alignment::helpers::{ContentItem, walk_content};
 use crate::model::{BulletState, MainTier};
 use crate::validation::ValidationContext;
-use crate::{ErrorCode, ErrorSink, ParseError, Severity};
+use crate::{ErrorCode, ErrorSink, ParseError};
 
-/// Whether traversal has established any material in this utterance.
-/// Later bullets never erase that knowledge: inter-bullet policy is separate.
+/// What the next bullet has to time.
+///
+/// Each bullet times the material since the previous bullet, so a bullet
+/// returns the walk to [`ScopeState::AwaitingMaterialSinceBullet`]: in
+/// `hello •100_200• . •200_300•` the final bullet times nothing (a ruling
+/// of 2026-11-25, for review; CLAN CHECK error 73).
 #[derive(Clone, Copy)]
 enum ScopeState {
+    /// Recovery left the tier's content uncertain: nothing is claimed.
     RecoveryUncertain,
+    /// No material yet in the utterance.
     AwaitingMaterial,
+    /// A bullet has timed everything so far; nothing has come since.
+    AwaitingMaterialSinceBullet,
+    /// Material since the start or the last bullet.
     Established,
 }
 
 impl ScopeState {
-    fn check_bullet(self, bullet: &BulletState, errors: &impl ErrorSink) {
+    /// Check `bullet` against what it must time, and give the state after it.
+    fn check_bullet(self, bullet: &BulletState, errors: &impl ErrorSink) -> Self {
         let Some(bullet) = bullet.as_parsed() else {
-            return;
+            return self;
         };
-        match self {
-            Self::AwaitingMaterial => errors.report(
+        let missing = match self {
+            Self::RecoveryUncertain => return self,
+            Self::Established => None,
+            Self::AwaitingMaterial => Some((
+                "Timing bullet has no preceding utterance material",
+                "Place the bullet after the material it times; use explicit 0 for a nonverbal utterance",
+            )),
+            Self::AwaitingMaterialSinceBullet => Some((
+                "Timing bullet has no utterance material since the previous bullet",
+                "Remove one of the two bullets, or place each after the material it times",
+            )),
+        };
+        if let Some((message, suggestion)) = missing {
+            errors.report(
                 ParseError::at_location(
                     ErrorCode::TimingBulletBeforeContent,
-                    Severity::Error,
                     bullet.location,
-                    "Timing bullet has no preceding utterance material",
+                    message,
                 )
-                .with_suggestion("Place the bullet after the material it times; use explicit 0 for a nonverbal utterance"),
-            ),
-            Self::RecoveryUncertain | Self::Established => {}
+                .with_suggestion(suggestion),
+            );
         }
+        Self::AwaitingMaterialSinceBullet
     }
 }
 
@@ -41,10 +63,9 @@ pub(crate) fn check_leading_bullets(
     context: &ValidationContext,
     errors: &impl ErrorSink,
 ) {
-    let mut state = if context.main_parse_tainted {
-        ScopeState::RecoveryUncertain
-    } else {
-        ScopeState::AwaitingMaterial
+    let mut state = match context.main_tier_parse {
+        crate::validation::MainTierParse::Recovered => ScopeState::RecoveryUncertain,
+        crate::validation::MainTierParse::Read => ScopeState::AwaitingMaterial,
     };
     walk_content(&main.content.content, None, &mut |item| match item {
         ContentItem::Word(_)
@@ -54,8 +75,9 @@ pub(crate) fn check_leading_bullets(
         | ContentItem::Pause(_)
         | ContentItem::OtherSpokenEvent(_)
         | ContentItem::NonvocalSimple(_) => state = ScopeState::Established,
-        ContentItem::InternalBullet(bullet) => state.check_bullet(bullet, errors),
+        ContentItem::InternalBullet(bullet) => state = state.check_bullet(bullet, errors),
         ContentItem::OrphanAnnotation(_)
+        | ContentItem::Unreadable(_)
         | ContentItem::Freecode(_)
         | ContentItem::Separator(_)
         | ContentItem::OverlapPoint(_)

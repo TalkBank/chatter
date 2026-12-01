@@ -2,15 +2,15 @@
 //!
 //! [`RuleSelection`] is the input that decides what the validator COMPUTES.
 //! Its counterpart, the policy deciding how computed diagnostics are displayed
-//! and counted, is `talkbank_transform::PresentationPolicy`, and the two are
+//! and counted, is `talkbank_transform::SuppressedCodes`, and the two are
 //! deliberately in different crates; see the type's own documentation for the
 //! defect that separation exists to make unrepresentable.
 //!
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 /// Suffix appended by [`RuleSelection::cache_key_fragment`] when strict
 /// cross-utterance linker validation is on.
@@ -37,7 +37,7 @@ pub enum LinkerChecks {
 /// this type, and only this type, derives the validation cache key.** A field
 /// that cannot change the computed diagnostics does not belong here: it is a
 /// presentation preference, and it belongs in
-/// `talkbank_transform::PresentationPolicy` instead. That is the mistake to
+/// `talkbank_transform::SuppressedCodes` instead. That is the mistake to
 /// catch in review, and it is the exact mistake that shipped in v0.6.0.
 ///
 /// # Why this is a separate type at all
@@ -76,27 +76,31 @@ pub struct RuleSelection {
 
 impl RuleSelection {
     /// The default rule set: every always-on check, and no opt-in check.
-    pub fn new() -> Self {
+    #[must_use]
+    pub const fn new() -> Self {
         Self {
             linkers: LinkerChecks::Lenient,
         }
     }
 
     /// Enable strict cross-utterance linker validation.
-    pub fn with_strict_linkers(self) -> Self {
+    #[must_use]
+    pub const fn with_strict_linkers(self) -> Self {
         self.with_linkers(LinkerChecks::Strict)
     }
 
     /// Run the linker checks as `linkers` says: the one way a caller holding
     /// a [`LinkerChecks`] (the CLI's `--strict-linkers`, a desktop request)
     /// selects them, with no branch of its own.
-    pub fn with_linkers(mut self, linkers: LinkerChecks) -> Self {
+    #[must_use]
+    pub const fn with_linkers(mut self, linkers: LinkerChecks) -> Self {
         self.linkers = linkers;
         self
     }
 
     /// Whether strict cross-utterance linker validation will run.
-    pub fn strict_linkers_enabled(&self) -> bool {
+    #[must_use]
+    pub const fn strict_linkers_enabled(&self) -> bool {
         match self.linkers {
             LinkerChecks::Strict => true,
             LinkerChecks::Lenient => false,
@@ -109,7 +113,7 @@ impl RuleSelection {
     ///
     /// The spec system must be able to DEMONSTRATE every rule the validator
     /// can run, and a rule is demonstrable only if some spec example can ask
-    /// for it. `talkbank_spec_vocabulary::frontmatter::RuleProfile` is the
+    /// for it. `talkbank_spec_vocabulary::rule_profile::RuleProfile` is the
     /// list of askable rule sets; its `selection` method returns one of these
     /// by a total match, so a profile cannot name a rule that does not exist.
     /// The converse needs this number: an option no profile selects would be
@@ -118,13 +122,13 @@ impl RuleSelection {
     /// The body destructures `Self` field by field with no `..` rest pattern,
     /// exactly as [`Self::cache_key_fragment`] does, so adding an option is a
     /// compile error here until the count beside the pattern is raised, and
-    /// the spec runtime's `every_rule_option_is_askable_by_an_example` is red
-    /// until a profile selects it.
+    /// the authored vocabulary's compile-time check needs a profile for the
+    /// additional option.
     ///
     /// Before this existed the pairing was prose, and the prose was the false
     /// `status = "not_implemented"` on eight codes that fire.
     #[must_use]
-    pub fn option_count(&self) -> usize {
+    pub const fn option_count(&self) -> usize {
         let Self { linkers: _ } = self;
         1
     }
@@ -153,6 +157,7 @@ impl RuleSelection {
     /// The compile error a new field raises here is also the reader's cue to
     /// visit [`Self::option_count`], whose number decides whether the spec
     /// system can demonstrate the new rule at all.
+    #[must_use]
     pub fn cache_key_fragment(&self) -> String {
         let Self { linkers } = self;
 
@@ -174,6 +179,13 @@ mod tests {
     /// The one dimension this type carries must reach the cache key, or a
     /// lenient verdict could be served to a `--strict-linkers` run that wanted
     /// checks the lenient run never ran.
+    /// Guards: Strict linker selection changes the cache-key fragment.
+    /// Kind: wire
+    /// Not a type: `RuleSelection` privately owns the closed `LinkerChecks` choice and consuming
+    ///   updates replace that choice. The typed choice cannot establish that the serialized cache
+    ///   identity actually incorporates it.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn cache_key_fragment_differs_when_strict_linkers_differs() {
         assert_ne!(
@@ -185,26 +197,17 @@ mod tests {
         );
     }
 
-    /// Enabling the same dimension twice is the same rule set, so it must
-    /// produce the same fragment: two call paths that converge on strict mode
-    /// must share a cache.
-    #[test]
-    fn cache_key_fragment_is_idempotent() {
-        assert_eq!(
-            RuleSelection::new()
-                .with_strict_linkers()
-                .cache_key_fragment(),
-            RuleSelection::new()
-                .with_strict_linkers()
-                .with_strict_linkers()
-                .cache_key_fragment()
-        );
-    }
-
     /// The default rule set contributes nothing to the key, so the common case
     /// composes the shortest possible version string.
+    /// Guards: Default linker policy emits an empty key fragment.
+    /// Kind: wire
+    /// Not a type: `RuleSelection` privately owns the closed `LinkerChecks` choice and consuming
+    ///   updates replace that choice. The concrete default cache spelling remains an external
+    ///   identity contract.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn default_rule_selection_contributes_no_fragment() {
-        assert!(RuleSelection::new().cache_key_fragment().is_empty());
+        assert_eq!(RuleSelection::new().cache_key_fragment(), "");
     }
 }

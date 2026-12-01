@@ -6,33 +6,12 @@ tier_type: Mor
 items:
   - main:
       pos: det
-      lemma: een
-      features:
-        - Ind
-  - main:
-      pos: noun
-      lemma: ballerina
-  - main:
-      pos: verb
-      lemma: hebben
-      features:
-        - Fin
-        - Pres
-        - S
-  - main:
-      pos: det
-      lemma: een
-      features:
-        - Ind
-  - main:
-      pos: noun
-      lemma: gieter
-      features:
-        - Acc
+      lemma: a
   - main:
       pos: adj
-      lemma: vast
-      features:
-        - S1
+      lemma: blue
+  - main:
+      pos: n
+      lemma: block
 terminator:
   type: period

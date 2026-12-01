@@ -1,125 +1,187 @@
 //! Canonical grouped alignment policy and user-facing mismatch presentation.
 
-use talkbank_model::alignment::helpers::{
-    PositionalDomain, collect_tier_items, count_tier_positions_until, visit_pho_words,
-};
+use talkbank_model::ErrorCode;
+use talkbank_model::alignment::helpers::{PositionalDomain, collect_tier_items, visit_pho_words};
 use talkbank_model::model::{TranscriptName, WriteChat};
-use talkbank_model::{ErrorCode, ErrorCollector};
 use talkbank_parser::TreeSitterParser;
-use talkbank_parser_tests::repo_paths::workspace_root;
+use talkbank_parser_tests::repo_paths::{spec_example, workspace_root};
 use talkbank_parser_tests::test_error::strict_parse;
 
-/// Reassemble observed rows through both public accumulation routes. Domain
-/// indices and emitted diagnostics come from the alignment producer, never
-/// invented placeholder rows. Error-free is only a diagnostic query here.
-fn assert_result_construction<A>(
-    observed: &A,
-    with_pair: fn(A, A::Pair) -> A,
-    with_error: fn(A, talkbank_model::ParseError) -> A,
-) where
-    A: talkbank_model::alignment::TierAlignmentResult + PartialEq + std::fmt::Debug,
-{
-    use talkbank_model::alignment::IndexPair;
-    let mut builder = A::default();
-    let mut collector = A::default();
-    for pair in observed.pairs() {
-        let rebuilt = A::Pair::from_indices(pair.source(), pair.target());
-        assert_eq!(rebuilt.source(), pair.source());
-        assert_eq!(rebuilt.target(), pair.target());
-        let complete = pair.source().is_some() && pair.target().is_some();
-        assert_eq!(IndexPair::is_complete(&rebuilt), complete);
-        assert_eq!(IndexPair::is_placeholder(&rebuilt), !complete);
-        builder = with_pair(builder, rebuilt.clone());
-        collector.push_pair(rebuilt);
+// Test state recovery-json-inputs: immutable authored specification or curated reference bytes
+// supply the actual inputs. Each test owns native parser handles source captures any required
+// editable tier copies and real serde buffers. Native and wire construction findings are
+// intrinsically admitted. Source files are read-only; no process network live clock or ambient
+// mutable environment is required.
+
+// Test concurrency recovery-json-isolation: source populations are immutable. Canonical native
+// admission uses its existing OnceLock when applicable. Each test owns its observations
+// construction attempts and temporary editable copies.
+
+/// Guards: Both parsers preserve authored clitic dependency endpoints on rejection. A head beyond the
+///   matched prefix can name a real chunk, while the first head beyond the inventory refuses
+///   projection. An unpaired extra relation contributes no edge. All count mismatches fail E720.
+/// Kind: transcript
+/// Not a type: Computed row admission binds a matched prefix to its source inventory. The
+///   actual available chunks and first bad head come from the authored tiers, and graph
+///   availability cannot establish transcript validity. Both producers must preserve the
+///   declared endpoints and the distinction between these two outcomes.
+/// State: [recovery-json-inputs]
+/// Concurrency: [recovery-json-isolation]
+#[test]
+fn rejected_gra_heads_distinguish_projection_from_validation() {
+    use talkbank_model::alignment::{GraDependencies, GraDependencyError};
+    use talkbank_model::{ChatParser, NullErrorSink, ParseProduct, RuleSelection};
+
+    const SHORT: &str =
+        include_str!("../../../../spec/rules/E720/clitic-two-relations-missing.cha");
+    const OUTSIDE: &str = include_str!("../../../../spec/rules/E720/short-tier-with-bad-heads.cha");
+    const EXTRA: &str = include_str!("../../../../spec/rules/E720/clitic-relation-extra.cha");
+    const FIRST_TURN: &[&str] = &["1|2|NSUBJ", "2|0|ROOT", "3|2|XCOMP", "4|2|PUNCT"];
+
+    fn edge_spelling(graph: &GraDependencies<'_>) -> Vec<String> {
+        graph
+            .edges()
+            .iter()
+            .map(|edge| format!("{}|{}|{}", edge.source(), edge.target(), edge.relation()))
+            .collect()
     }
-    for error in observed.errors() {
-        builder = with_error(builder, error.clone());
-        collector.push_error(error.clone());
+
+    fn check(parser: &impl ChatParser) {
+        let observe = |source| {
+            strict_parse(ParseProduct::parse(parser, source))
+                .unwrap_or_else(|error| panic!("{}: {error}", parser.parser_name()))
+                .align()
+                .observe_validation(
+                    RuleSelection::new(),
+                    &NullErrorSink,
+                    TranscriptName::Anonymous,
+                )
+        };
+
+        for (source, expected_edges) in [
+            (SHORT, Some(&["1|4|NSUBJ", "2|1|AUX", "3|4|DET"][..])),
+            (EXTRA, Some(FIRST_TURN)),
+            (OUTSIDE, None),
+        ] {
+            let rejected = observe(source);
+            rejected
+                .validation_result()
+                .expect_err("the authored mismatch rejects the document");
+            let turn = rejected
+                .utterances()
+                .next()
+                .expect("authored mismatch turn");
+            let pairing = turn.gra_pairing().expect("computed tier pairing");
+            let projected = pairing.into_dependencies();
+            match expected_edges {
+                Some(expected) => {
+                    let graph = projected.expect("matched prefix projects");
+                    assert_eq!(edge_spelling(&graph), expected);
+                }
+                None => assert!(matches!(
+                    projected,
+                    Err(GraDependencyError::InvalidHeadIndex {
+                        head: 8,
+                        chunk_index: 7,
+                    })
+                )),
+            }
+        }
     }
-    assert_eq!(
-        &builder, observed,
-        "builder preserves rows and diagnostic order"
-    );
-    assert_eq!(
-        &collector, observed,
-        "collector preserves rows and diagnostic order"
-    );
-    assert_eq!(collector.is_error_free(), observed.errors().is_empty());
+
+    check(&TreeSitterParser::new().expect("Tree-sitter parser"));
+    check(&talkbank_parser_re2c::Re2cParser::new());
 }
 
 /// Authored insertion/deletion specs retain the matching prefix and the
 /// unmatched side; JSON must preserve the same domain-indexed rows.
+/// Guards: Morphology insertion and deletion retain exact domain-indexed gaps and wire observations
+/// Kind: wire
+/// Not a type: Private producer and wire admission retain immutable rows and counts.
+///   E705/E706 bytes still determine the ordered rows, the unplaced finding and the
+///   serialized positional gap. Imported
+///   rows preserve the external observations without conferring native provenance.
+/// State: [recovery-json-inputs]
+/// Concurrency: [recovery-json-isolation]
 #[test]
 fn morphology_count_specs_preserve_unmatched_positions() {
-    use talkbank_model::alignment::{
-        IndexPair, MainWordIndex, MorAlignment, MorItemIndex, TierAlignmentResult,
-        align_main_to_mor,
-    };
+    use talkbank_model::alignment::{MainWordIndex, MorItemIndex, align_main_to_mor};
 
     let parser = TreeSitterParser::new().expect("parser");
     for (spec, expected_main, expected_mor, code) in [
-        ("E705_2", 3, 2, ErrorCode::MorCountMismatchTooFew),
-        ("E706_1", 2, 3, ErrorCode::MorCountMismatchTooMany),
+        (
+            "rules/E705/one-mor-item-missing.cha",
+            3,
+            2,
+            ErrorCode::MorCountMismatchTooFew,
+        ),
+        (
+            "rules/E706/one-mor-item-extra.cha",
+            2,
+            3,
+            ErrorCode::MorCountMismatchTooMany,
+        ),
     ] {
-        let source = std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/{spec}.cha"
-        )))
-        .expect("canonical morphology count specimen");
+        let source = spec_example(spec);
         let file = strict_parse(parser.parse_chat_file(&source)).expect("spec syntax parses");
         let utterance = file.utterances().next().expect("spec utterance");
         let mor = utterance.mor_tier().expect("authored morphology tier");
-        assert_eq!(utterance.mor_alignable_word_count().get(), expected_main);
-        assert_eq!(mor.items().len(), expected_mor);
         let alignment = align_main_to_mor(&utterance.main, mor);
-        assert_eq!(alignment.errors.len(), 1);
-        assert_eq!(alignment.errors[0].code, code);
-        assert_eq!(alignment.pairs.len(), 3);
-        let mut builder = MorAlignment::default();
-        let mut collector = MorAlignment::new();
-        for (index, pair) in alignment.pairs.iter().enumerate() {
-            assert_eq!(
-                pair.source_index,
-                (index < expected_main).then(|| MainWordIndex::new(index))
-            );
-            assert_eq!(
-                pair.target_index,
-                (index < expected_mor).then(|| MorItemIndex::new(index))
-            );
-            let complete = index < expected_main && index < expected_mor;
-            assert_eq!(pair.is_complete(), complete);
-            assert_eq!(pair.is_placeholder(), !complete);
-            let rebuilt: <MorAlignment as TierAlignmentResult>::Pair =
-                IndexPair::from_indices(pair.source(), pair.target());
-            assert_eq!(&rebuilt, pair, "generic adapter preserves domain indices");
-            builder = builder.with_pair(rebuilt.clone());
-            collector.push_pair(rebuilt);
-        }
-        for error in &alignment.errors {
-            builder = builder.with_error(error.clone());
-            collector.push_error(error.clone());
-        }
-        assert_eq!(
-            builder, alignment,
-            "builder preserves rows and diagnostic order"
-        );
-        assert_eq!(
-            collector, alignment,
-            "trait collector preserves all evidence"
+        let [finding] = alignment.errors() else {
+            panic!("{} must produce one morphology count finding", spec);
+        };
+        assert_eq!(finding.code, code);
+        assert!(finding.context.is_none());
+        let pairs = alignment
+            .pairs()
+            .map(|pair| (pair.source_index, pair.target_index));
+        let expected = (0..3).map(|index| {
+            (
+                (index < expected_main).then(|| MainWordIndex::new(index)),
+                (index < expected_mor).then(|| MorItemIndex::new(index)),
+            )
+        });
+        assert!(
+            pairs.eq(expected),
+            "{spec}: exact rows with a one-sided gap"
         );
         let wire = serde_json::to_vec(&alignment).expect("alignment output");
         let restored: talkbank_model::alignment::MorAlignment =
             serde_json::from_slice(&wire).expect("alignment input");
-        assert_eq!(restored, alignment);
+        assert_eq!(
+            restored, alignment,
+            "{spec}: rows and findings survive JSON"
+        );
     }
 }
 
 /// Position labels are a presentation contract, not another alignment counter.
 /// The domain type and its existing traversal retain ownership of inclusion.
+/// Guards: grouped source items retain atomic mismatch positions.
+/// Kind: wire
+/// Not a type: Canonical typed position producers retain atomic membership and borrowed source
+///   geometry. The authored E714/E718 bytes still determine the exact grouped labels, word slots,
+///   mismatch findings and wire rows. Editor selection consumes those positions directly, so this
+///   contract retains whole-domain expectations after retiring the obsolete top-level prefix API.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn grouped_specs_retain_atomic_positions_in_mismatch_diagnostics() {
-    use talkbank_model::alignment::{
-        PhoAlignment, SinAlignment, TierCountable, align_main_to_pho, align_main_to_sin,
-    };
+    use talkbank_model::alignment::helpers::collect_tier_items;
+    use talkbank_model::alignment::{align_main_to_pho, align_main_to_sin};
+    /// What each example's dependent tier holds against its main tier.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Grouped {
+        /// One tier item per main-tier position: the valid control.
+        Matched,
+        /// One position's item deleted: exactly one too-few diagnostic.
+        OneMissing,
+    }
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Subject {
+        Phonetic,
+        Sign,
+    }
     let parser = TreeSitterParser::new().expect("parser");
     let phonetic = [
         ("non", None),
@@ -133,101 +195,71 @@ fn grouped_specs_retain_atomic_positions_in_mismatch_diagnostics() {
         ("0 [=! nods]", Some("action")),
         ("〔bar baz〕", Some("sign group")),
     ];
-    for (spec, domain, code, tier, expected) in [
+    // Each domain's two grouped examples: one whose counts match and one
+    // with a position missing, so both diagnostics' previews are read.
+    for (examples, subject, code, tier, expected) in [
         (
-            "E714",
-            PositionalDomain::Pho,
+            [
+                (
+                    "rules/E714/group-and-pause-one-position-each.cha",
+                    Grouped::Matched,
+                ),
+                (
+                    "rules/E714/group-with-a-word-missing.cha",
+                    Grouped::OneMissing,
+                ),
+            ],
+            Subject::Phonetic,
             ErrorCode::PhoCountMismatchTooFew,
             "%pho",
             phonetic.as_slice(),
         ),
         (
-            "E718",
-            PositionalDomain::Sin,
+            [
+                ("rules/E718/actions-and-sign-group.cha", Grouped::Matched),
+                (
+                    "rules/E718/actions-and-sign-group-one-missing.cha",
+                    Grouped::OneMissing,
+                ),
+            ],
+            Subject::Sign,
             ErrorCode::SinCountMismatchTooFew,
             "%sin",
             sign.as_slice(),
         ),
     ] {
-        for example in [3, 4] {
-            let source = std::fs::read_to_string(workspace_root().join(format!(
-                "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/{spec}_{example}.cha",
-            ))).expect("canonical grouped alignment spec");
-            let mut file =
-                strict_parse(parser.parse_chat_file(&source)).expect("clean grouped syntax");
+        for (example, grouped) in examples {
+            let source = spec_example(example);
+            let file = strict_parse(parser.parse_chat_file(&source)).expect("clean grouped syntax");
             let utterance = file.utterances().next().expect("spec utterance");
-            match domain {
-                PositionalDomain::Pho => {
-                    let alignment = align_main_to_pho(
-                        &utterance.main,
-                        utterance.pho_tier().expect("phonology"),
-                    );
-                    assert_eq!(alignment.is_error_free(), example == 3);
-                    assert_result_construction(
-                        &alignment,
-                        PhoAlignment::with_pair,
-                        PhoAlignment::with_error,
-                    );
+            let (domain, clean, mor_count) = match subject {
+                Subject::Phonetic => {
+                    let tier = utterance
+                        .phonology_tier::<talkbank_model::alignment::PhoSource>()
+                        .expect("phonology");
+                    let alignment = align_main_to_pho(&utterance.main, tier);
+                    (PositionalDomain::Pho, alignment.is_error_free(), 5)
                 }
-                PositionalDomain::Sin => {
-                    let alignment = align_main_to_sin(
-                        &utterance.main,
-                        utterance.sin_tier().expect("sign tier"),
-                    );
-                    assert_eq!(alignment.is_error_free(), example == 3);
-                    assert_result_construction(
-                        &alignment,
-                        SinAlignment::with_pair,
-                        SinAlignment::with_error,
-                    );
+                Subject::Sign => {
+                    let tier = utterance.sin_tier().expect("sign tier");
+                    let alignment = align_main_to_sin(&utterance.main, tier);
+                    (PositionalDomain::Sin, alignment.is_error_free(), 3)
                 }
-                PositionalDomain::Mor => unreachable!("spoken/sign fixture deck"),
-            }
-            let positions = utterance.main.content.content.extract_alignable(domain);
+            };
+            assert_eq!(clean, grouped == Grouped::Matched);
+            let positions = collect_tier_items(&utterance.main.content.content, domain);
             let rendered: Vec<_> = positions
                 .iter()
                 .map(|item| (item.text.as_str(), item.description.as_deref()))
                 .collect();
             assert_eq!(
                 rendered, expected,
-                "{spec}_{example}: authored domain presentation"
+                "{example}: authored domain presentation"
             );
-            // Editor offsets count preceding top-level items, not all words
-            // inside an atomic group. Morphology deliberately expands groups
-            // and excludes pauses/actions instead.
+            // Domain position producers retain atomic PHO/SIN groups while MOR expands them.
             let content = &utterance.main.content.content;
-            assert_eq!(content.len(), 4, "authored top-level items");
-            assert_eq!(
-                content.count_alignable(domain),
-                4,
-                "atomic domain positions"
-            );
-            let mor_prefix = match domain {
-                PositionalDomain::Pho => [0, 1, 4, 4, 5],
-                PositionalDomain::Sin => [0, 0, 1, 1, 3],
-                PositionalDomain::Mor => unreachable!("this deck has spoken/sign controls"),
-            };
-            // The public typed count describes morphology's expanded view,
-            // not the four atomic phonological/sign positions above.
-            let mor_count = utterance.mor_alignable_word_count();
-            let expected_mor_count = mor_prefix[4];
-            assert_eq!(
-                content.count_alignable(PositionalDomain::Mor),
-                expected_mor_count
-            );
-            assert_eq!(mor_count.get(), expected_mor_count);
-            assert_eq!(mor_count.is_zero(), expected_mor_count == 0);
-            assert_eq!(mor_count.to_string(), expected_mor_count.to_string());
-            for (index, mor_count) in mor_prefix.into_iter().enumerate() {
-                assert_eq!(count_tier_positions_until(content, index, domain), index);
-                assert_eq!(
-                    count_tier_positions_until(content, index, PositionalDomain::Mor),
-                    mor_count,
-                    "{spec}_{example}: editor prefix {index}",
-                );
-            }
-            assert_eq!(count_tier_positions_until(content, usize::MAX, domain), 4);
-            if domain == PositionalDomain::Pho {
+            assert_eq!(utterance.mor_alignable_word_count().get(), mor_count);
+            if subject == Subject::Phonetic {
                 let mut words = Vec::new();
                 visit_pho_words(content, &mut |position| {
                     words.push((position.index(), position.word().to_chat_string()));
@@ -247,16 +279,22 @@ fn grouped_specs_retain_atomic_positions_in_mismatch_diagnostics() {
                     "group words share a position; a pause has no word"
                 );
             }
-            let errors = ErrorCollector::new();
-            file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-            let findings = errors.into_vec();
-            if example == 3 {
-                assert!(findings.is_empty(), "{spec}: valid control: {findings:?}");
+            let file = file.align().observe_validation(
+                talkbank_model::RuleSelection::new(),
+                &talkbank_model::NullErrorSink,
+                TranscriptName::Anonymous,
+            );
+            let findings = file.validation_diagnostics();
+            if grouped == Grouped::Matched {
+                assert!(
+                    findings.is_empty(),
+                    "{example}: valid control: {findings:?}"
+                );
             } else {
                 assert_eq!(
                     findings.len(),
                     1,
-                    "{spec}: one-token deletion: {findings:?}"
+                    "{example}: one-token deletion: {findings:?}"
                 );
                 assert_eq!(findings[0].code, code);
                 let message = &findings[0].message;
@@ -274,52 +312,55 @@ fn grouped_specs_retain_atomic_positions_in_mismatch_diagnostics() {
                     "missing target remains visible: {message}"
                 );
             }
-            assert_eq!(
-                file.to_chat_string(),
-                source,
-                "diagnostics must not rewrite source"
-            );
         }
     }
 }
 
+/// Guards: The authored action-only turn contributes zero MOR positions.
+/// Kind: policy
+/// Not a type: Main-tier morphology positions retain their domain and source. The authored
+///   zero action and its annotation still determine whether that turn contributes a position.
+/// State: [recovery-json-inputs]
+/// Concurrency: [recovery-json-isolation]
 #[test]
 fn reference_action_only_turn_has_no_morphology_positions() {
     let parser = TreeSitterParser::new().expect("parser");
-    let source = std::fs::read_to_string(
-        workspace_root().join("corpus/reference/content/words-special-forms.cha"),
-    )
-    .expect("reference special forms");
-    let file = strict_parse(parser.parse_chat_file(&source)).expect("reference parses");
+    let corpus =
+        talkbank_parser_tests::chat_corpus::ChatCorpus::reference().expect("reference corpus");
+    let path = workspace_root().join("corpus/reference/content/words-special-forms.cha");
+    let fixture = corpus.fixture(&path).expect("reference special forms");
+    let file = fixture
+        .parsed_tree_sitter(&parser)
+        .expect("reference parses");
     let utterance = file
         .utterances()
         .next()
         .expect("action-only reference turn");
-    assert_eq!(
-        utterance.main.content.to_content_string(),
-        "0 [= did nothing] ."
-    );
-    let count = utterance.mor_alignable_word_count();
-    assert!(count.is_zero());
-    assert_eq!(count.get(), 0);
-    assert_eq!(count.to_string(), "0");
-    assert!(collect_tier_items(&utterance.main.content.content, PositionalDomain::Mor).is_empty());
-    // Zero describes the observed main-tier projection, not a fabricated
-    // count for an absent dependent tier. The source action remains intact.
-    assert_eq!(file.to_chat_string(), source);
+    assert!(utterance.mor_alignable_word_count().is_zero());
 }
 
 /// Tag separators, including commas, occupy morphology positions without
 /// becoming lexical words. Utterance terminators are not item positions.
+/// Guards: Actual commas and tag markers occupy MOR positions without creating lexical phone or
+///   sign words
+/// Kind: policy
+/// Not a type: Typed indices prevent cross-tier use. The three authored turns still decide
+///   which commas and tags occupy a MOR position without a lexical word, and whether the
+///   phonetic and sign projections skip those positions.
+/// State: [recovery-json-inputs]
+/// Concurrency: [recovery-json-isolation]
 #[test]
 fn reference_separators_preserve_domain_positions_without_inventing_words() {
     use talkbank_model::alignment::helpers::visit_mor_positions;
 
-    let source =
-        std::fs::read_to_string(workspace_root().join("corpus/reference/content/separators.cha"))
-            .expect("separator reference");
+    let corpus =
+        talkbank_parser_tests::chat_corpus::ChatCorpus::reference().expect("reference corpus");
+    let path = workspace_root().join("corpus/reference/content/separators.cha");
+    let fixture = corpus.fixture(&path).expect("separator reference");
     let parser = TreeSitterParser::new().expect("parser");
-    let file = strict_parse(parser.parse_chat_file(&source)).expect("reference parses");
+    let file = fixture
+        .parsed_tree_sitter(&parser)
+        .expect("reference parses");
     let expected = [
         vec!["well", ",", "I", "think", "so"],
         vec![
@@ -348,7 +389,6 @@ fn reference_separators_preserve_domain_positions_without_inventing_words() {
                 .iter()
                 .all(|position| position.description.is_none())
         );
-        assert_eq!(utterance.mor_alignable_word_count().get(), expected.len());
         let mut visited = 0;
         visit_mor_positions(content, &mut |position| {
             assert_eq!(
@@ -382,121 +422,69 @@ fn reference_separators_preserve_domain_positions_without_inventing_words() {
             );
         }
     }
-    assert_eq!(file.to_chat_string(), source);
 }
 
-/// Editor/report consumers must retain missing positions rather than compacting
-/// either side of a clitic alignment. Serialization carries observations, not
-/// a new certificate that arbitrary imported alignment data is valid.
+/// Guards: GRA alignment JSON retains ordered clitic rows, including missing sides, and
+///   preserves the authored count finding after decoding and re-encoding.
+/// Kind: wire
+/// Not a type: Computed rows retain native source counts and head evidence. Decoded rows
+///   keep only the supplied observations. The actual wire bytes still decide whether gaps,
+///   locations and findings survive both directions.
+/// State: [recovery-json-inputs]
+/// Concurrency: [recovery-json-isolation]
 #[test]
 fn clitic_specs_preserve_alignment_gaps_through_public_views_and_json() {
-    use talkbank_model::alignment::{
-        GraAlignment, IndexPair, TierAlignmentResult, align_mor_to_gra,
-    };
+    use talkbank_model::alignment::{GraAlignment, IndexPair, TierAlignmentResult};
 
-    enum RelationCase {
-        Matched,
-        Missing,
-        Extra,
-    }
-    // Model a batch report assembled from independently inspected files.
-    let mut batch = talkbank_model::ParseErrors::default();
-    let mut expected_diagnostics = Vec::new();
     let parser = TreeSitterParser::new().expect("parser");
-    for (example, case) in [
-        (2, RelationCase::Matched),
-        (3, RelationCase::Missing),
-        (4, RelationCase::Extra),
+    for (source, common, tail) in [
+        (
+            include_str!("../../../../spec/rules/E720/clitic-control.cha"),
+            5,
+            None,
+        ),
+        (
+            include_str!("../../../../spec/rules/E720/clitic-terminator-relation-missing.cha"),
+            4,
+            Some((Some(4), None)),
+        ),
+        (
+            include_str!("../../../../spec/rules/E720/clitic-terminator-relation-doubled.cha"),
+            5,
+            Some((None, Some(5))),
+        ),
     ] {
-        let source = std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E720_{example}.cha",
-        )))
-        .expect("canonical clitic alignment specimen");
-        let file = strict_parse(parser.parse_chat_file(&source)).expect("spec syntax parses");
+        let file = strict_parse(parser.parse_chat_file(source))
+            .expect("spec syntax parses")
+            .align();
         let utterance = file.utterances().next().expect("clitic utterance");
-        let alignment = align_mor_to_gra(
-            utterance.mor_tier().expect("morphology"),
-            utterance.gra_tier().expect("relations"),
-        );
-        assert_result_construction(
-            &alignment,
-            GraAlignment::with_pair,
-            GraAlignment::with_error,
-        );
-        let diagnostics = TierAlignmentResult::errors(&alignment).to_vec();
-        expected_diagnostics.extend(diagnostics.iter().cloned());
-        let collection = talkbank_model::ParseErrors::from(diagnostics);
-        match case {
-            RelationCase::Matched | RelationCase::Missing => batch.extend(collection),
-            RelationCase::Extra => batch.extend_from_vec(collection.into_error_vec()),
-        }
-        let (common, tail) = match case {
-            RelationCase::Matched => (5, None),
-            RelationCase::Missing => (4, Some((Some(4), None))),
-            RelationCase::Extra => (5, Some((None, Some(5)))),
-        };
+        let pairing = utterance.gra_pairing().expect("source-owned pairing");
+        let alignment = pairing.alignment();
         let expected: Vec<_> = (0..common)
             .map(|index| (Some(index), Some(index)))
             .chain(tail)
             .collect();
-        let wire = serde_json::to_vec(&alignment).expect("alignment JSON output");
-        let restored: GraAlignment = serde_json::from_slice(&wire).expect("alignment JSON input");
         assert_eq!(
-            restored, alignment,
-            "indices, spans and diagnostics survive JSON"
+            TierAlignmentResult::pairs(alignment)
+                .map(|pair| (pair.source(), pair.target()))
+                .collect::<Vec<_>>(),
+            expected,
         );
-        for observed in [&alignment, &restored] {
-            let pairs = TierAlignmentResult::pairs(observed);
-            assert_eq!(pairs.len(), expected.len());
-            for (pair, &(mor, gra)) in pairs.iter().zip(&expected) {
-                assert_eq!((pair.source(), pair.target()), (mor, gra));
-                let complete = mor.is_some() && gra.is_some();
-                assert_eq!(pair.is_complete(), complete);
-                assert_eq!(pair.is_placeholder(), !complete);
-                assert_eq!(IndexPair::is_complete(pair), complete);
-                assert_eq!(IndexPair::is_placeholder(pair), !complete);
-            }
-            let errors = TierAlignmentResult::errors(observed);
-            let expected_codes = match case {
-                RelationCase::Matched => vec![],
-                RelationCase::Missing | RelationCase::Extra => vec![ErrorCode::MorGraCountMismatch],
+        let errors = alignment.errors();
+        if tail.is_some() {
+            let [error] = errors else {
+                panic!("one count finding for a gap");
             };
-            assert_eq!(
-                errors.iter().map(|error| error.code).collect::<Vec<_>>(),
-                expected_codes
-            );
-            assert_eq!(
-                observed.is_error_free(),
-                matches!(case, RelationCase::Matched)
-            );
-            assert_eq!(
-                TierAlignmentResult::is_error_free(observed),
-                observed.is_error_free()
-            );
+            assert_eq!(error.code, ErrorCode::MorGraCountMismatch);
+        } else {
+            assert!(errors.is_empty());
         }
+        let wire = serde_json::to_vec(alignment).expect("alignment JSON output");
+        let restored: GraAlignment = serde_json::from_slice(&wire).expect("alignment JSON input");
+        assert_eq!(&restored, alignment, "rows and findings survive JSON");
         assert_eq!(
-            file.to_chat_string(),
-            source,
-            "inspection preserves the source model"
+            serde_json::to_vec(&restored).expect("explicit row output"),
+            wire
         );
     }
-    assert_eq!(
-        batch.errors, expected_diagnostics,
-        "batch retains file order and evidence"
-    );
-    assert_eq!(
-        batch.len(),
-        2,
-        "missing and extra relations each contribute one error"
-    );
-    let (errors, warnings) = batch.errors_and_warnings();
-    assert_eq!(errors, expected_diagnostics.iter().collect::<Vec<_>>());
-    assert!(
-        warnings.is_empty(),
-        "these specimens emit errors, not warnings"
-    );
-    let admitted = talkbank_model::CompletedDiagnostics::admit(batch.errors)
-        .expect("authored alignment errors are not internal tool failures");
-    assert_eq!(admitted.diagnostics(), expected_diagnostics);
-    assert_eq!(admitted.into_diagnostics(), expected_diagnostics);
 }

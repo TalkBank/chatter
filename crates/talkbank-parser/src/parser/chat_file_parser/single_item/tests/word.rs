@@ -4,8 +4,6 @@
 
 #[path = "word/basic.rs"]
 mod basic;
-#[path = "word/categories.rs"]
-mod categories;
 #[path = "word/cleaned_text_markers.rs"]
 mod cleaned_text_markers;
 #[path = "word/cleaned_text_overlap.rs"]

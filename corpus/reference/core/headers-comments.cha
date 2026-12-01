@@ -4,6 +4,7 @@
 @Participants:	CHI Child, MOT Mother
 @ID:	eng|corpus|CHI|3;00.||||Child|||
 @ID:	eng|corpus|MOT|||||Mother|||
+@Birthplace of MOT:	Sample City
 @Media:	headers-comments, video, unlinked
 @Comment:	Comment and warning headers with multi-line continuation
 @Comment:	Constructs: comment_header, warning_header, anything,

@@ -11,9 +11,10 @@ successor does not mistake an old proposal for an implemented invariant.
 
 ## Current evidence contract
 
-- The target remains 100% handwritten primary parser, model, validation and
-  transform line, region and branch coverage through canonical spec/reference
-  workflows. Generated behavior and boundary/fault-injection evidence remain
+- The target remains 100% handwritten primary parser, model, alignment,
+  validation and transform line, region and branch coverage through canonical
+  spec and reference workflows. Report alignment and validation as model
+  subsets. Generated behavior and boundary/fault-injection evidence remain
   separate. Source, feature and semantic completeness need their own evidence;
   a percentage alone proves none of them. See
   [Coverage scope and completeness](testing.md#coverage-scope-and-completeness).
@@ -24,14 +25,16 @@ successor does not mistake an old proposal for an implemented invariant.
   See [Adding tests](testing.md#adding-tests-and-when-not-to).
 - Use the [Spec Workflow](spec-workflow.md) and
   [Spec System](../architecture/spec-system.md) for current claims, authored CST
-  review, generated observations and artifact ownership. Historical proposals
+  review, example claims and artifact ownership. Historical proposals
   below to delete authored CSTs, derive implementation status from observed
   diagnostics or introduce exact-code/model claims are not current schema
-  instructions. Do not change claims merely to match observed output.
-- Use the finite, reviewed public corpus for ordinary correctness work.
-  Retained production evidence can inform a sanitized, independently justified
-  control; the historical production-attribution step below is not permission
-  or a requirement to run a corpus differential. CHECK's
+  instructions. Corpus generation now checks each authored CST at its exact
+  source range. Complete CHAT sources and fragment wrappers also keep their
+  authored scope in the generated Rust fixtures. Review a disagreement against
+  the intended CHAT construct before editing its expectation.
+- Use the finite, Chatter-authored corpus for correctness work and release
+  qualification. Adjudicated production observations inform synthetic
+  controls. Keep the original observations outside Chatter. CHECK's
   [single assessment authority](../architecture/errors-and-validation/check-parity-audit.md)
   owns its scope and reopening rules.
 - Use [Developer Verification Checks](dev-checks.md) for current commands,
@@ -41,6 +44,169 @@ successor does not mistake an old proposal for an implemented invariant.
 - Use [Toward Chatter 1.0](one-zero-readiness.md) for release conditions.
   Coverage, successful tests and generated-file currency do not independently
   establish distribution, platform, compatibility or handover readiness.
+- Carry completed computations through source-bound phase capabilities.
+  Downstream consumers use the established result instead of revalidating,
+  reparsing or traversing again to recover it. Mutation consumes or invalidates
+  affected evidence. Each review identifies repeated work removed and the
+  distinct result that justifies any additional pass. Keep admission, policy
+  and wire tests while deleting tests for states the types make unreachable.
+
+## Static-verification targets
+
+Compiler-enforced ownership already binds source text to `MappedPlan`,
+assembly to its producer-owned mapping and pending timing to its immutable
+snapshot. A consuming regeneration draft retains the original transcript name
+and completes construction admission before returning current evidence.
+Negative compiler controls pin these public capabilities.
+
+The following algorithmic obligations guide mechanized verification. The byte
+model and the production splice coordinate arithmetic have checked proofs.
+Source admission, string operation models and assembler refinement retain
+open obligations. Each proof record pins the production source, input/output
+model, assumptions, integer width or bounds, exact theorem and replay command.
+
+| Priority | Production target | Residual property |
+| --- | --- | --- |
+| First | `MappedPlan::assemble` in `splice/mapping.rs` | Output equals the ordered concatenation of original untouched segments and declared replacement bytes, with exact recorded length |
+| Partially checked | `mapped_edit_sites` and `mapping/offsets.rs` | The offset kernel proves placement, overflow refusal and final extent for ordered ranges. Source bounds, UTF-8 admission, sorting and wrapper correspondence have native qualification. |
+| Follow-up | `WordTimingCandidate::reduce` and private tier attribution | Every successful reduction strictly decreases the finite retained-tier population, preserves source-bound removal identity and carries the monotone required validation phase |
+
+For the first target, let admitted source bytes be `s` of length `n`, with
+ordered targets `[a_i, b_i)` and replacement byte sequences `r_i`. Insertions
+have `a_i = b_i`. The admission policy rejects equal-start targets and
+intersecting extents. The intended output is
+`s[0..a_0] ++ r_0 ++ s[b_0..a_1] ++ r_1 ++ ... ++ s[b_last..n]`.
+The empty plan returns all of `s`. Each `MappedEdit::spliced` interval must name
+exactly its `r_i` bytes in this output, including zero-width deletions.
+
+```mermaid
+flowchart TD
+    raw[Input text and edit proposals] -->|Check source bounds and UTF-8| bounded[BoundedEdits]
+    bounded -->|Sort and refuse overlaps| offsets[Consume mapped prefix and compute coordinates]
+    offsets --> plan[Source-bound MappedPlan]
+    offsets -. same Rust bodies .-> verus[Verus checks the arithmetic transitions]
+    plan --> assembly[Production assembly]
+    assembly --> verifier[Runtime byte comparison]
+    verifier --> receipt[ByteVerifiedSplice]
+    plan -. admission correspondence pending .-> model[Lean byte concatenation and extent theorems]
+    assembly -. string operations and refinement pending .-> model
+```
+
+The proposed proof model treats Rust strings as valid UTF-8 byte sequences,
+source borrows as immutable, allocation as available for the admitted output
+extent, and offsets as machine-width integers with explicit overflow refusal.
+The actual proof tool must qualify its models for slicing, sorting, vectors,
+strings and checked arithmetic. A bounded result records its exact bounds.
+An all-length result requires a model covering the complete reachable operation.
+
+The owned `MappedPlan::apply_verified` path currently assembles the output and
+then walks those same bytes for verification. A completed theorem for that
+exact production assembler could justify removing this second linear
+byte-comparison traversal. The independently supplied candidate accepted by
+`verify_splice` has its own runtime byte-comparison obligation. Edit meaning belongs to the catalog and
+policy owners, while real parser and editor controls establish source/model
+identity, recovery behavior and diagnostics. The production assembler's theorem
+would qualify that concrete transformation. Proof extraction and generated
+files acquire evidence only through successful checking of the stated theorem.
+
+### Checked foundations and the Rust bridge
+
+`proofs/splice-assembly` contains a Lean 4.35.0 standard-library package with
+five checked theorems. `Edit source` retains bounds for its exact source value.
+`OrderedFrom` retains cursor ordering, and `Plan source` also requires strictly
+ordered target starts. The accumulator theorem equates the iterative model
+with a declarative concatenation of untouched gaps, replacements and the final
+tail. Its length theorem states
+`output.length + removed = source.length + inserted` for every admitted plan.
+These results quantify over arbitrary finite byte lists and natural-number
+offsets. The five axiom guards pin their dependencies to `propext` and
+`Quot.sound`.
+
+The proof package's README owns replay commands and the pinned Rust source
+population. Its source-hash check identifies the implementation under review.
+Rust-to-model correspondence, checked machine-word arithmetic and UTF-8 string
+boundaries remain explicit production proof obligations.
+
+A Hax 0.5.0, Charon nightly-2026.10.31 and Aeneas build-2b9e3ea trial emitted
+the actual production assembler and loop. CoreModels v0.3.41 reaches four
+observed string-operation model gaps at Lean elaboration, covering string
+access, indexing, append and initial capacity. The extracted loop therefore
+awaits library-model qualification and its refinement proof. The byte-model
+package currently owns the five foundation theorems. The independent Unicode
+reverse-edit oracle continues to compare production arithmetic and output with
+a separately constructed expected result.
+
+The assembly proof has four unweighted obligations. The byte-model recurrence
+and extent foundation is checked. Rust admission and extent correspondence is
+partially checked, covering the numeric transition. String/allocation models
+and extracted-loop refinement remain pending.
+
+### Checked production coordinate arithmetic
+
+`BoundedEdits` keeps the exact source and immutable edit inputs after the
+bounds and UTF-8 checks. Its consuming mapper sorts by original start and
+refuses overlaps and repeated starts. It passes ordered numbers to the private
+`MappedPrefix`. That prefix consumes its previous state on each edit and
+returns the replacement interval and the state needed by the next edit.
+
+The Verus replay reads `mapping/offsets.rs`, the same stable Rust module the
+transform crate compiles, and adds contracts without rewriting its executable
+bodies. The empty prefix starts at zero. Each successful transition advances
+by the untouched gap and then the replacement length, and the final transition
+includes the source tail. Overflow returns the original operands at the first
+unrepresentable coordinate. Once a replacement end fits in `usize`, all
+inserted bytes through that replacement fit as well. The transition uses that
+fact to remove one checked addition per accepted edit.
+
+The arithmetic theorem assumes ordered numeric ranges and a final source
+length at least as large as the last edit end. `BoundedEdits` establishes
+those premises in production. The proof covers the offset kernel, including
+the empty state, extension and finish. Native tests exercise the wrapper,
+public error conversion, Unicode coordinates, actual assembly and the byte
+gate. See the [repository proof package](https://github.com/TalkBank/chatter/tree/main/proofs/splice-assembly)
+for the isolated replay command.
+
+### Practical value and scheduling
+
+The five checked theorems support the byte model. The owned assembler and
+independent candidate entry point both continue to verify the resulting bytes.
+In a release-optimized microbenchmark of the splice layer, bulk segment
+comparison reduced the successful scan for a 1 MiB source with one edit from
+393 µs to 20 µs. Assembly plus verification fell from 405 µs to 33 µs. The run
+repeated committed seed bytes and timed already mapped edits with warm buffers.
+It measures the splice operation in isolation from parsing, file I/O and the
+CLI. Refusal retains the first differing byte offset.
+
+Verus `0.2026.11.02.8bf68ee` was tried on a projection containing the production
+assembler's exact body. It stopped at `String::with_capacity`. Providing the
+empty destination separately exposed a second gap: the available range
+indexing specification did not establish the returned substring's bytes.
+An experimental loop using `str::split_at` proved byte concatenation and output
+length from an empty buffer and already-admitted, source-bound UTF-8 edit
+ranges with a recorded extent. Omitting the final tail append caused the proof
+to fail. The evidence covers the projected loop under those preconditions.
+Production mapping admission, allocation, and correspondence to the current
+indexing-based assembler remain open. The trial leaves the Lean package and
+independent Unicode reverse-edit oracle in use.
+
+The pinned CoreModels package maps Rust `String` to Lean `String`, while Aeneas
+maps Rust `str` to `Slice U8`. A dereference model must connect the UTF-8 byte
+view of those representations. Indexing needs its source-bound character and
+extent admissions, append needs byte-concatenation correspondence, and capacity
+needs an explicit allocation model. Filling the four missing operation names
+alone would leave that correspondence unresolved.
+
+Library-model development is deferred while the audit follows source ownership,
+carried computations and Phon release qualification. The runtime verifier and
+independent Unicode oracle retain their current roles.
+
+Further proof work starts with a concrete failure in a production path and a
+property that remains after designing the types. The splice example addresses
+an error the assembler and the byte gate could share through their coordinate
+map. For the editor, a comparable candidate is byte to UTF-16 round-trip
+correctness at representable boundaries of an immutable source. Actual client
+positions, document revisions and protocol effects continue to have their
+own boundary contracts.
 
 ## Historical design narrative
 
@@ -90,6 +256,11 @@ values from a parser, while constructor, wire-format and validation-policy tests
 remain at the model boundary. JSON recovery still admits malformed payloads and
 requires validation. The fabrication ratchet excludes comments and string
 literals, so historical explanations of removed APIs do not count as live calls.
+
+*Since retired: the construct specifications and the generated grammar corpus
+described in the next two paragraphs no longer exist. Valid constructs are
+standalone example files under `spec/notation/`, and grammar shape is pinned only
+by the hand-maintained cases under `grammar/test/corpus/manual/`.*
 
 **The grammar corpus is self-certifying where it is generated.** No construct
 spec declares an expected tree, and the branch that could set one is
@@ -204,11 +375,14 @@ prove nothing and are the mechanism). Section
 table.
 
 **Where to add evidence when you fix a bug.** A wrong verdict on CHAT input is
-a `[[example]]` in `spec/errors/`. A wrong parse shape is a construct spec with
-a model claim. An invariant over all inputs is a property test with a real case
+an example file with a claim row in `spec/rules/<CODE>/`. A wrong parse shape is a valid
+example file under `spec/notation/`, whose model both parsers must produce identically, plus a
+hand-maintained Tree-sitter corpus case under `grammar/test/corpus/manual/` when the grammar's
+node shape itself is the point. An invariant over all inputs is a property test with a real case
 budget. A bug that only appears through the CLI, the LSP or the desktop app is
-a boundary test in that crate. A missed re2c error needs an authored example and
-one-way detection evidence; different diagnostic codes alone are not a defect. See
+a boundary test in that crate. A backend missing an error the other reports needs
+an authored example and same-verdict evidence; different diagnostic codes alone
+are not a defect. See
 [Where evidence goes](#where-evidence-goes-when-you-fix-a-bug).
 
 **What you may delete.** 335 orphaned snapshot files, a duplicated roundtrip
@@ -254,8 +428,8 @@ shape of everything else:
   best evidence in the tree. But a rule that only fires on a shape the parser
   never produces cannot be demonstrated by any file, so those rules were
   demonstrated by hand-built models instead, in the crate that cannot parse.
-  `spec/errors/E232.md` says this in its own words: the parser never constructs
-  such a word from real input.
+  The E232 spec page of the time said this in its own words: the parser never
+  constructs such a word from real input.
 - **The test states the input twice.** A hand-built test writes the raw text in
   a comment or a string, and the parsed structure separately, and nothing forces
   the two to agree. A test that fabricates its own input cannot be wrong about
@@ -277,18 +451,18 @@ move onto spec-derived input, which is the permanent deliverable anyway.
 
 | Class | What only this class can prove | Where | Size today | Who may add |
 |---|---|---|---|---|
-| **SPEC (normative)** | That a stated input violates, or does not violate, a stated rule. The only artifact a successor with no corpus can read and act on. | `spec/errors/` (223 specs, 436 examples), `spec/constructs/` (138 specs) | 436 lowered fixtures, one data-driven runner | Anyone. This is the default destination for new evidence. |
+| **SPEC (normative)** | That a stated input violates, or does not violate, a stated rule. The only artifact a successor with no corpus can read and act on. | `spec/rules/`, `spec/notation/`, `spec/gallery/` (standalone example files with claim tables) | one example harness, run on both parsers | Anyone. This is the default destination for new evidence. |
 | **COMPARISON** | A disagreement requiring independent policy adjudication; neither implementation is an oracle. | [Authoritative CHECK assessment](../architecture/errors-and-validation/check-parity-audit.md); experimental re2c comparisons | Derived by the owning reports | Add independently justified regression evidence, not diagnostic mimicry. |
 | **PROPERTY** | A statement quantified over all inputs: never panics, roundtrip, span arithmetic, cleaned-text invariants. The spec format has no quantifier and never will. | `talkbank-parser-tests/tests/integration/property_tests/` | 27 files, 18 `proptest!` blocks | Anyone, at a real case budget (see below). |
 | **BOUNDARY** | Behaviour of the actual seam: argv, exit codes, stdout contracts, LSP stdio lifecycle, Tauri async runtime, cross-process cache. No type of ours reaches the outside world. | `crates/chatter/tests/integration` (269 attrs, 136 spawns), `talkbank-lsp` stdio tests, `apps/chatter-desktop/src-tauri/tests` | 147 of 2,868 attrs (5.1%) reach a subprocess or runtime | Anyone. This class should GROW. |
 | **ALGORITHM UNIT** | Behaviour no signature describes and no type can hold: number-to-words, POS mapping. | `talkbank-transform/src/num_words/`, `clan_ud_mapping.rs` | 65 attrs | Anyone, labelled in source with the category. |
-| **DERIVED ARTIFACT** | Nothing. These are the mechanism, not the evidence: lowered fixtures, generated tests, the observation snapshot, the corpus sexp pins. | the seven registry artifacts | about 880 files written by one command | Nobody by hand. A generator owns every byte. |
+| **DERIVED ARTIFACT** | Nothing. These are the mechanism, not the evidence: generated tests, the corpus sexp pins, the published error pages. | the seven registry artifacts | about 880 files written by one command | Nobody by hand. A generator owns every byte. |
 
 There is a seventh class, and it is transitional by design:
 
 | Class | Rule |
 |---|---|
-| **PRODUCTION ATTESTATION** | Retained production evidence supplies candidates for independently specified rules and minimal sanitized fixtures. Ordinary correctness tests consume the committed finite corpus without `$TALKBANK_DATA`. Production differential runs are not a release or CI requirement; completing the spec/reference coverage removes the need for that heavyweight process. An occurrence in production does not establish validity. |
+| **PRODUCTION ATTESTATION** | Retained production evidence supplies candidates for independently specified rules and minimal sanitized fixtures. Ordinary correctness tests consume the committed finite corpus. Production differential runs are not a release or CI requirement; completing the spec/reference coverage removes the need for that heavyweight process. An occurrence in production does not establish validity. |
 
 **The rule that makes this a design and not a taxonomy: a test that is not in
 one of these classes is deleted.** Not deprecated, not annotated, deleted. If
@@ -301,16 +475,15 @@ so, in one line, in the source.
 
 | Property | How |
 |---|---|
-| "this input violates rule X" | `claim = 'violates'` |
-| "this input does NOT violate rule X" | `claim = 'legal'` (96 examples) |
-| "this violates X but chatter reports Y today" | `claim = { subsumed_by = [...] }` (42 examples), positive and negative halves both checked |
+| "this input reports X at line N" | a claim row: `X line N` (or `X end of file`) |
+| "this input reports nothing at all" | a claim row: `nothing` |
+| "this input reports X and Y" | a claim row listing both, separated by `;` |
 | "the grammar produces exactly this tree" | a tree-sitter corpus case |
-| "this parses with zero diagnostics" | a construct spec |
-| "which stage catches this" | observed per example in `spec/observations/example-diagnostics.json` |
-| "this input roundtrips byte-exact" | the snapshot's `roundtrip` field, byte-gated, so a flip fails the currency gate |
+| "this parses with zero diagnostics" | a notation or gallery example claimed `nothing` |
+| "this valid input roundtrips" | every `nothing` example, through CHAT and JSON, checked by the harness |
 
-The meaning of a claim has exactly one owner, `Claim::satisfied_by`, and both
-runners call it. Keep that. It is the single best structural property of the
+The meaning of a claim has exactly one owner, `example_claims::judge`, and the
+example harness calls it for both parsers. Keep that. It is the single best structural property of the
 system, alongside the artifact registry.
 
 ### What it cannot say, and what the redesign adds
@@ -332,7 +505,10 @@ a human has adjudicated them, and leave the rest observed. This is the smallest
 change that makes a spec example a statement about chatter's behaviour rather
 than about one bit of it.
 
-**2. A construct spec claims a MODEL, not a CST.** The authored
+**2. A construct spec claims a MODEL, not a CST.** (Superseded: the construct
+specifications were retired instead. Each valid construct is now a standalone
+example file whose model the harness requires both parsers to produce
+identically.) The authored
 `## Expected CST` block is dead data and has rotted: 137 of the 138 construct
 examples carry one, and 41 of them name at least one node type the grammar does
 not have (25 distinct dead names, led by `initial_word_segment` in 18 files).
@@ -399,19 +575,17 @@ returning. Missing directories, walk errors and unreadable sources fail the
 measurement; the type does not certify CHAT validity. Directory enumeration
 must never silently shrink the measured population.
 
-Generated validation fixtures also preserve the example's authored transcript
-name in a required `transcript_name` manifest field. Their storage names (such
-as `W109_1.cha`) must not become validation context. Anonymous examples remain
-anonymous; named examples retain their exact Unicode spelling. Both the spec
-runner and the generated-corpus runner therefore exercise filename-sensitive
-rules with the same input identity. Older manifests require regeneration.
+An example is validated under its own file stem, or under the name its
+directory's `transcript-names.toml` gives it, spelled exactly (a decomposed
+Unicode name, or two names differing only in case, cannot be tracked file
+names). The harness and the CHECK comparison write a copy under that name, so
+filename-sensitive rules see the same input identity everywhere.
 
-For a manifest-only generator change, regenerate its owning artifact without
-rebuilding unrelated generated outputs:
+To regenerate one artifact without rebuilding unrelated generated outputs:
 
 ```bash
 cargo run --manifest-path spec/Cargo.toml --bin spec_gen -- \
-  --artifact-root crates/talkbank-parser-tests/tests/error_corpus/validation_errors
+  --artifact-root docs/errors
 ```
 
 `--artifact-root` selects an existing artifact owner and rejects unknown roots
@@ -437,7 +611,7 @@ statement a human made, with a reason, that a later measurement can contradict.
 # the fixture crate. Branch coverage requires nightly.
 cargo +nightly llvm-cov --branch --workspace --exclude chatter-desktop --tests \
   --json --output-path <out>.json -- --skip gates:: \
-  --skip conformance_inventory_current:: --skip generated_traversal_current::
+  --skip generated_views_current::
 ```
 
 This measures the functional suite, excluding gate modules and generated-source
@@ -488,7 +662,7 @@ exclude. Derive both the coverage `--ignore-filename-regex` and
 `mutants.toml`'s `exclude_globs` from the artifact registry, so a new generated
 artifact cannot be excluded from one instrument and measured by the other.
 
-The exclusion is not cosmetic. `crates/talkbank-parser/src/generated_traversal.rs`
+The exclusion is not cosmetic. `crates/talkbank-parser/src/generated_views.rs`
 alone is 45,284 lines, 24,549 instrumented lines and 3,924 branches, more than
 double the entire hand-written parser, at 18.1% line and 19.4% branch coverage.
 Including it would drag the parser's reported figure down by about ten points
@@ -515,7 +689,7 @@ One JSON file, one row per branch, plus a rendered page:
 
 `function` comes from the export's function-to-region nesting, so it is an exact
 lookup rather than a line-range guess, and it resolves correctly through the
-`include!`d generated test bodies. `function_regions_uncovered` over
+`include!`d generated sources. `function_regions_uncovered` over
 `function_region_total` helps prioritize investigation; it cannot decide
 deletion versus a missing fixture. A ratio of 1.0 says only that this measured
 population did not execute the function. Review its public boundary, supported
@@ -645,7 +819,7 @@ validator and 1,078 for the parser. Their split is the useful part:
 The 100 partial rows in the validator are the decidable ones, where the guard
 fired but never declined or the reverse, and they are the immediate
 `NEEDS_SPEC_EXAMPLE` worklist. The worst files by uncovered regions were
-`validation/utterance/phon_xtier.rs` (333), `validation/retrace/rendering/bracketed.rs`
+`validation/utterance/phon_tier.rs` (333), `validation/retrace/rendering/bracketed.rs`
 (199, 0% branch), `validation/header/structure.rs` (185),
 `validation/retrace/rendering/utterance.rs` (172, 0%) and
 `validation/header/checkers.rs` (161, 0%). Five functions had a ratio of 1.00
@@ -660,7 +834,7 @@ the parser records the marker's own span (`Retrace::marker_span`) instead.
 a class it attributes fine; per fixture it cannot, and "which spec example
 reaches this branch" is the question the criterion asks. Converting it to one
 `rstest` case per manifest fixture is about twenty lines, and the pattern
-already exists in the same crate (`reference_corpus_parses.rs` uses
+already exists in the same crate (`roundtrip_reference_corpus.rs` uses
 `#[rstest] #[files(...)]`).
 
 That change unlocks the most valuable output of the whole exercise, which is not
@@ -745,9 +919,9 @@ possible wrong value AND deletes tests, with the count.
 | 2 | Fragment coordinates are typed: `FragmentSource` witnesses the caller's document space and `Synthetic<T>` the wrapper's, mintable only by the wrapper's lowering and leavable only through its `rebase*`; coverage checks take `Synthetic<Span>`. Done 2026-10-18 in this form rather than as three offset newtypes: the spaces that needed separating were the wrapper's and the caller's, and a phase type on the lowered VALUE closes the omitted-rebase route where offset newtypes would only have renamed the arithmetic. Found one real omission (`parse_header` never rebased) and removed the nested wrappers of the participant and MOR-word fragments | rebasing a span into the wrong space, omitting the rebase, a silent clamp | the offset-arithmetic tests of `context_public_api.rs` that pinned subtraction by hand | `WrappedFragment`, `ParsedFragment`, `HeaderFragment`, the single-item lowerers |
 | 3 | The header preamble becomes typed slots plus nested `GemScope`s built once at the boundary | duplicate single-only headers, missing required headers, wrong header order, unmatched and mismatched gems | **35** (24 + 11 in `validation/header/`) | `ChatFile::validate*` takes a preamble instead of scraping lines, which forces row 4 |
 | 4 | `ChatFile` drops its four cached header-derived fields and `pub lines` | a cached `languages`/`options` drifting from the lines they came from; a JSON roundtrip that omits them silently yielding `ca_mode = false` on a CA file | few directly | 23 `ChatFile::new` sites and every consumer reading the cached fields; deliberate wire-format change |
-| 5 | `GrammaticalRelation` stores `SemanticWordIndex1` and `GraHeadRef`, and `Vec<_>` becomes a validated `DependencyForest` | index 0, dangling head, cycles, multiple roots, non-sequential indices | **8-12** | 98 `GrammaticalRelation::new` sites. Receipt for the shape: the typed `index_as_semantic()` accessor is called ZERO times today while `rel.head` is read raw 29 times, which is a proof type built by its consumers and never by its producer |
+| 5 | `GrammaticalRelation` stores `SemanticWordIndex1` and `GraHeadRef` in private fields (done 2026-11-17: 32-bit on every target, admitted once by `GraNumberFields::admit` for both parsers; `head_ref()`, `index_as_semantic()` and every raw `head == 0` and `index == 0` check are gone), and `Vec<_>` becomes a validated `DependencyForest` (open) | index 0 and a platform-dependent numeric range (done); dangling head, cycles, multiple roots, non-sequential indices (open) | **2** so far (the zero-dependent graph test and the raw constructor contract), plus the alignment range test's zero case and the serialization sink's positivity assertion | the forest half: tier construction and the splice's host admission. Also open: one sequential-tier proof that structure validation produces and the splice consumes (the 1..N index check is still written in the validator, the splice's host admission and its block admission), and a MOR chunk inventory type with `contains(SemanticWordIndex1)` for the alignment bound checks |
 | 6 | `ParseHealth` gains one `Alignment` enum with `fn tiers()` and an `AlignPermit`, replacing twenty hand-written mirrored predicates | forgetting an alignment gate; `ParseHealthState::default()` meaning "unknown" invisibly | **6** | 18 call sites |
-| 7 | `ValidationContext` gets one `FieldContext` and one `DeclaredLanguages`, and the byte-duplicate `get_other_language` / `is_tertiary_language` pair is deleted | three of four field Options set and the fourth not; primary/secondary/tertiary decoded by list position; a dropped `@Options: CA` validating as non-CA | **~8** | the six helpers that rebuild the pair by hand |
+| 7 | File configuration consumes `ValidationContextBuilder` into frozen private facts. One admitted declaration derives its default. The alternate/tertiary forwarding queries are retired. | a separately writable default disagreeing with its declaration; reconfiguring shared facts through the context; validating an unfinished builder | **2** obsolete functions removed; one wire contract rewritten | shared-field consumers and configuration setup migrate to the frozen owner. Field-diagnostic relationships require a separate source-coordinate audit |
 | 8 | `Span` is geometry only (`start <= end` asserted in every profile, no `Default`, no sentinel); every model value carries `location: Location` (`Located(Span)` or `Unlocated`) from its constructor's first argument; diagnostics carry `DiagnosticLocation` (`Known` with a paired `LineColumn`, or `Unlocated`). Done 2026-10-18: `Span::DUMMY`, `is_dummy()` and `with_span` are deleted, AST JSON carries no locations, and the fabricated-AST gate holds the parser crates on production `Location::Unlocated` (tree-sitter 0; re2c 2 on 2026-10-19, down from 110, the two being the fallback arms reached only for a slice not from the source being converted: the re2c lexer keeps every token's whole lexeme, the line machine owns tier extents, and containers are placed as hulls) | a fabricated span indistinguishable from offset 0; a validator branching on `is_dummy()` and getting a wrong answer | few directly | 403 construction sites, overwhelmingly test scaffolding that row 1 removes anyway; 37 `is_dummy()` branches become decidable |
 | 9 | Finish the typed traversal migration: no `node.kind()` string comparison outside the generated carriers | a forgotten node kind compiling cleanly and dropping a subtree | **87** (30 characterization and visitor files) | 262 `.kind()` sites; `tokens.rs` and its 17 tests go too if the grammar's coarsened `token(...)` rules are un-coarsened |
 
@@ -769,7 +943,7 @@ not a design.
 | Orphaned insta snapshots from deleted test targets | 54 files, 53 KiB, in `crates/talkbank-parser/tests/snapshots` | Four prefixes, none of which exists as a test target in that crate. No test reads or writes them. |
 | Reference-corpus whole-file JSON snapshots, live half | 104 files | Replaced, not merely deleted: see the decision below. |
 | Duplicate roundtrip harness | `direct_parser_roundtrip_corpus.rs`, 107 cases plus a loop test | A verbatim duplicate of `roundtrip_reference_corpus.rs` over the same 107 files with the same parser; its `DIRECT_PARSER_SKIP` list is empty and its name refers to an integration that has happened. Two harnesses proving one property. |
-| The repository-root error corpus | 26 tracked files under `tests/error_corpus/`, plus `generate_error_corpus.rs` | A second error corpus at a second root. Its generator refuses a root that does not contain the manifest directory. Four spec files still declare a `source` pointing at it. The 436-fixture spec corpus supersedes it; migrate the 19 parse-error cases into `spec/errors/` and fix the four `source` lines. |
+| The repository-root error corpus | 26 tracked files under `tests/error_corpus/` | The obsolete hand-written generator and its sole-consumer string builder are retired. Five historical spec `source` labels name the old parse-error namespace. Complete migration of the 19 retained parse-error cases into `spec/rules/` with explicit current claims before retiring these evidence files. |
 | CLI command-surface manifest | `command_surface_manifest.rs` + `SURFACE_GROUPS`, 5 tests | A hand-written second copy of a list clap already derives, compared by parsing help text. Its own comment records the failure: a wrapped description line produced a phantom command. Derive from clap's command tree; keep the per-family coverage EXPECTATION as an attribute beside the command definition. |
 | Duplicate word-validation snapshots | `validation/word/snapshot_tests.rs`, 7 tests | Same helper, same fixtures, same codes as `tests.rs`, asserted through `insta` instead. A second assertion of one behaviour. |
 | Orphaned golden lists at the repository root | `golden_words_featured.txt`, `golden_words_minimal.txt` | Written to the CWD by an audit binary, tracked, read by nothing, disagreeing with both the crate copies and the book page that documents their counts. Three-way drift with no owner. |
@@ -786,8 +960,8 @@ the validator is already weakly pinned. Both are right, so the answer is to keep
 the DETECTOR and drop the FORM: one derived artifact under the registry, one row
 per reference file, carrying a hash of the canonical model JSON plus a
 structural summary (counts by model node kind, diagnostic codes, roundtrip
-byte-exactness), reviewed as a diff the way `example-diagnostics.json` already
-is. Detection is unchanged, because any model change flips the hash. The honest
+byte-exactness), reviewed as a diff the way the (since retired) example observation snapshot
+was. Detection is unchanged, because any model change flips the hash. The honest
 cost: when only the hash moves and the summary does not, seeing WHAT changed
 means regenerating the full JSON against the parent commit. That is a two-command
 operation, and it is the price of a review artifact a human will actually read.
@@ -841,7 +1015,7 @@ Run the attribution pass with the `#[ignore]`d production-corpus class included.
 Record the branches reachable ONLY by it. Synthesize a fixture for each, seeded
 from `corpus/reference/` with the existing perturbation generator, which needs a
 valid seed rather than a large corpus.
-*Removes:* the 22 ignored corpus tests, the `$TALKBANK_DATA` dependency, and the
+*Removes:* the 22 ignored corpus tests, the external corpus dependency, and the
 last route by which evidence is produced and discarded. After this step a
 successor who cannot read the corpus inherits everything it taught us.
 
@@ -861,7 +1035,8 @@ from, four `Option` fields on the validation context, one byte-duplicate functio
 pair, and the class of defect in which a fabricated span is indistinguishable
 from a measured one.
 
-**Step 6. Construct claims.**
+**Step 6. Construct claims.** (Superseded: construct specifications were
+retired; see item 2 above.)
 Give a construct spec a model projection; make the generated test assert it;
 delete the authored CST blocks, `## Metadata`, `update_cst` and the second
 format reference; relabel the sexp corpus as a derived pin in the registry's own
@@ -894,12 +1069,12 @@ ergonomics, not correctness, which is why it is last and optional.
 
 | The bug is | The evidence is | Where |
 |---|---|---|
-| a wrong verdict on some CHAT input | a spec example with a claim | `spec/errors/E###_*.md`, then `just spec-gen`, then adjudicate the observation diff as INTENDED |
-| a false positive (we reject valid CHAT) | a `legal` example, which is the negative half nothing else can state | same |
-| a wrong parse SHAPE | a construct spec with a model claim | `spec/constructs/<area>/` |
+| a wrong verdict on some CHAT input | a spec example with a claim | an example file and its claim row in `spec/rules/<CODE>/`, then `just examples` |
+| a false positive (we reject valid CHAT) | an example claimed `nothing`, which is the negative half nothing else can state | same |
+| a wrong parse SHAPE | a notation example whose `%mor` or other aligned tier shows the meaning, and a grammar shape case | `spec/notation/<construct>/`, `grammar/test/corpus/manual/` |
 | an invariant that holds for all inputs | a property, at a real case budget, seeded | `property_tests/` |
 | only reachable through the CLI, LSP or desktop | a boundary test in that crate | `crates/chatter/tests/integration`, `talkbank-lsp`, `src-tauri/tests` |
-| re2c missing an error reported by tree-sitter | an authored example through the one-way comparison, with isolated-fault and valid controls | `talkbank-parser-re2c` |
+| one backend missing an error the other reports | an authored example through the same-verdict comparison, with isolated-fault and valid controls | `talkbank-parser-re2c` |
 | a CLAN CHECK adjudication | a manifest row plus a fixture, and the CLAN identity it was verified against | `check_parity/manifest.json` |
 | an algorithm producing the wrong output | a unit test, labelled with its class | beside the algorithm |
 
@@ -1040,8 +1215,6 @@ cargo +nightly llvm-cov --branch --workspace --tests \
     --exclude-from-test talkbank-model --json --output-path /tmp/cov-nofab.json
 just coverage-attribution /tmp/cov-all.json crates/talkbank-model/src/validation
 
-git ls-files 'spec/constructs/**/*.md' | wc -l
-rg -N -c '^={80}$' grammar/test/corpus/generated/ -g '*.txt' | awk -F: '{s+=$2} END{print s/2}'
 rg -N -c '^={3,}$'  grammar/test/corpus/manual/    -g '*.txt' | awk -F: '{s+=$2} END{print s/2}'
 
 # Committed snapshots
@@ -1050,10 +1223,8 @@ git ls-files '*.snap' | xargs wc -c | tail -1
 git ls-files '*.snap' | sed 's|/[^/]*$||' | sort | uniq -c | sort -rn
 
 # Spec system
-git ls-files 'spec/errors/*.md' | wc -l
-rg -c '^\[\[example\]\]' $(git ls-files 'spec/errors/*.md') | awk -F: '{s+=$2} END{print s}'
-git ls-files 'spec/constructs/**/*.md' | wc -l
-git ls-files 'crates/talkbank-parser-tests/tests/error_corpus/validation_errors/*.cha' | wc -l
+git ls-files 'spec/rules/*/README.md' | wc -l
+git ls-files 'spec/rules/**/*.cha' 'spec/notation/**/*.cha' 'spec/gallery/**/*.cha' | wc -l
 git ls-files 'corpus/reference/**/*.cha' | wc -l
 
 # Error-code multiplicity (why per-code examples cannot prove per-branch coverage)
@@ -1064,7 +1235,7 @@ rg -o 'ErrorCode::[A-Z][A-Za-z0-9]*' crates/talkbank-model/src crates/talkbank-p
 
 # Generated code, for the exclusion list
 rg -l --glob '*.rs' -e '@generated' -e 'DO NOT EDIT' -e 'do not edit' crates/ spec/ apps/
-wc -l crates/talkbank-parser/src/generated_traversal.rs
+wc -l crates/talkbank-parser/src/generated_views.rs
 
 # Branch coverage (nightly; stable gives regions only)
 cargo +nightly llvm-cov --branch -p talkbank-model  --lib --json --output-path model.json
@@ -1081,3 +1252,135 @@ the snapshot-orphan count by matching
 `talkbank_parser_tests__snapshot__<name>.snap` against the tracked reference
 corpus stems. Both are one-off scans; re-derive them rather than trusting these
 numbers after any spec or corpus change.
+
+## Source-bound rewrite and editor-coordinate tightening
+
+The completed dependency graph now carries exclusive whole-tier rewrite
+admission into consuming application and immutable editor geometry into native
+analysis, rejection readers and response admission. The
+[ownership diagrams](../architecture/memory-and-ownership.md#exclusive-whole-tier-language-rewrites)
+show the actual mutation and lifetime boundaries.
+
+This batch removes 12 test functions through consolidation into canonical
+source-owned contracts, including four rename cases, five linked-editing cases,
+two references cases and one duplicate line-index forwarding case. Those
+consolidations are separate from the static restrictions. Compiler controls
+reject plan reuse, mutation during the retained source/declaration loan, private
+plan construction, detached word authority and substitution of coordinate
+source bytes. Legal consuming construction and retained coordinate access
+compile under the same native dependencies.
+
+The retained speaker contract exercises three canonical source/identity
+populations and six legal rename spellings. It reuses one completed analysis
+per population for linked editing, references, cursor selection and rename
+preparation. Exact byte-edit grammar acceptance and externally changing editor
+sessions retain runtime contracts. At that checkpoint the rubric inventory contained 3,575
+compliant functions, with zero grandfathered functions or stale baseline entries.
+
+## Completed diagnostic producers and source-line capabilities
+
+Diagnostic projection now borrows one completed `ParsedAnalysis` owner carrying
+its original URI loan, native source, admitted model outcome and findings.
+Pending input cannot validate, project or release an analysis. Admitted parsing
+must still complete model validation, and parse refusal has its own consuming
+completion edge. Header-location observations remain tied to this producer and
+are retained once per requested kind.
+
+`ResolvedColumn`, `LineCursor` and `CompleteLine` retain successively narrower
+row, byte-boundary and whole-line facts. Draft consumers reuse their exact text
+and range. The [ownership diagrams](../architecture/memory-and-ownership.md#admitting-source-line-completion)
+show the external wire admission and source borrow.
+
+Three hint tests and one diagnostic-range test are consolidated into existing
+source-owned contracts. The rubric inventory is 3,571 compliant functions with
+zero grandfathered functions or stale entries. That count is separate from
+retired optional-context guards, finding-reference vectors and repeated line or
+header traversals.
+
+
+## Writer geometry and immutable MOR observations
+
+Writer admission retains the parsed file and the producing analysis's prepared
+source geometry through `WriterSource`. The enclosing consuming revision keeps
+current editor identity. The native snapshot contract uses separately allocated
+equal bytes to distinguish shared source facts from editor-session selection.
+
+MOR computation retains role-specific cardinality and streams its positional
+rows. The private computed, explicit and blocked states close empty construction,
+row mutation and accumulator reconstruction. JSON admission retains exact sparse
+rows and observes populated sides once. Native diagnostic source-context absence
+is checked in the existing E705/E706 contract, retiring the separate fabricated
+model fixture. Two accumulator reconstruction paths and their adapter assertions
+are removed from that contract. Rubric annotation changes are counted separately
+from these reductions.
+
+The [alignment graph](../architecture/alignment.md#retained-main-to-mor-cardinality)
+shows both native and wire admission. The immutable result exposes observed
+counts to hints and ordinal rows to transformations, while imported row identity
+still needs explicit membership admission in its consumer.
+
+At this checkpoint the rubric inventory contains 3,570 compliant functions,
+with zero grandfathered functions, failures or stale entries. Two legal compiler
+controls and ten negative controls qualify source/model field privacy, consuming
+writer completion, retained count privacy and retired MOR construction routes.
+The negative cases match their intended Rust error codes.
+
+
+## Shared positional ownership and retained fixtures
+
+Closed computed, explicit and blocked correspondence states carry completed
+populations across MOR, PHO, MOD and SIN. Phonology's count-matched state retains
+the actual source, target and rows before pause admission. CLI selection carries
+the chosen actual domain into rendering. These boundaries retire mutable SIN
+setup, the final generic accumulator helper and two boolean-selection policy tests.
+
+Five SIN semantic populations now borrow their actual completed fixture reviews
+in one contract, retiring four test functions. Two nonlexical hover functions
+become one source-owned contract,
+with active lexical positive controls. One pure imported-row matrix is added
+because first matching absent endpoints and ordinal-versus-identity semantics
+remain choices determined by external JSON. The inventory is 3,564 compliant
+functions with zero grandfathered functions, failures or stale entries.
+
+Shared native references reuse parse, validation, geometry and model work. Real
+protocol and filesystem contracts retain the resources that their claims observe.
+The [positional architecture](../architecture/alignment.md#shared-positional-admission)
+and [fixture guidance](lsp-testing.md#shared-positional-fixture-admission) describe
+these admitted observations and their effect boundaries.
+
+The five SIN populations now execute five alignment computations, reducing the
+previous ten by retaining their completed fixture reviews. A native producer
+counter observes the actual aligner calls. The shared clitic fixture comparison
+reduces two independent native fixture producers to one first admission and zero
+warm admissions. The [ownership measurements](../architecture/memory-and-ownership.md#positional-ownership-measurements)
+record native allocation, inline-layout and relationship-lookup observations.
+
+## Markdown and GRA phase ownership
+
+Error prose admission binds its actual Comrak root, source lines, section meaning
+and bounded windows through consuming transitions. GRA count admission binds its
+actual tier sources and populations before authoring-index policy is available.
+The explicit-row owner retains populated-side counts at decoding while native
+projection retains its completed head evidence.
+
+Two identical successful spec-load fixtures become one admitted-source contract,
+preserving registry facts and exact example bytes through one loader invocation.
+The prose source contract covers twenty LF/CRLF inputs. The existing imported-row
+contract now also covers repeated and absent GRA sides and repeated retained-count
+queries. Its supplied bytes remain the residual semantic observation after the
+private native constructors are designed. The inventory is 3,563 compliant test
+functions with zero grandfathered functions, failures or stale entries.
+
+The ownership graph removes one fixture admission, the independent body/root
+helper and the per-relation count-equality branch. Whole authored-spec and native
+GRA comparisons retain complete output identity while measuring inventories,
+node/row visits, allocation requests and inline layout. See the
+[Markdown and GRA measurements](../architecture/memory-and-ownership.md#markdown-and-gra-observations).
+
+Final iterator review found that the two custom row cursors inherited walking
+implementations of direct `count`, `last` and `nth`. One private source-bound
+cursor now derives its range from the actual immutable row owner and carries
+standard bounded iteration forward. Compiler controls refuse independently
+supplied ranges/lengths and cross-domain pair returns. This consolidates both
+cursor implementations and their manual cursor arithmetic. The wire comparison
+retains actual absent-endpoint rows when selecting the final ordinal.

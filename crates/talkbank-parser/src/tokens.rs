@@ -6,9 +6,9 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Words>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#CA_Overlaps>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#SecondLanguage_Marker_Single>
 //!
@@ -34,7 +34,7 @@
 
 use talkbank_model::model::{
     AgeValue, ContentAnnotation, LanguageCode, OverlapMarkerIndex, ScopedAlternative, ScopedError,
-    ScopedExplanation, ScopedOverlapBegin, ScopedOverlapEnd, ScopedParalinguistic,
+    ScopedExplanation, ScopedOverlapFollows, ScopedOverlapPrecedes, ScopedParalinguistic,
     ScopedPercentComment,
 };
 
@@ -47,8 +47,14 @@ use talkbank_model::model::{
 /// Input: the full token text, e.g. `"[- eng]"`.
 /// Returns `None` if the format doesn't match `[- <code>]` (including an
 /// empty code, `"[- ]"`, which `LanguageCode::new` rejects fallibly).
+///
+/// Spaces before `]` are the grammar's `padded_right_bracket`, extra
+/// whitespace trimmed here (ruling of 2026-11-18), never part of the code.
 pub fn parse_langcode_token(token_text: &str) -> Option<LanguageCode> {
-    let code = token_text.strip_prefix("[- ")?.strip_suffix(']')?;
+    let code = token_text
+        .strip_prefix("[- ")?
+        .strip_suffix(']')?
+        .trim_end_matches(' ');
     LanguageCode::new(code).ok()
 }
 
@@ -164,24 +170,26 @@ fn extract_overlap_index(inner: &str) -> Result<Option<OverlapMarkerIndex>, ()> 
 
 /// Parse an atomic `indexed_overlap_precedes` token `[<]` or `[<N]`.
 ///
-/// Returns `ContentAnnotation::OverlapBegin` with optional index.
+/// Returns `ContentAnnotation::OverlapPrecedes` with optional index.
 /// Returns `None` if the format doesn't match.
 pub fn parse_overlap_precedes_token(token_text: &str) -> Option<ContentAnnotation> {
     let inner = token_text.strip_prefix("[<")?.strip_suffix(']')?;
     let index = extract_overlap_index(inner).ok()?;
-    Some(ContentAnnotation::OverlapBegin(ScopedOverlapBegin {
+    Some(ContentAnnotation::OverlapPrecedes(ScopedOverlapPrecedes {
         index,
     }))
 }
 
 /// Parse an atomic `indexed_overlap_follows` token `[>]` or `[>N]`.
 ///
-/// Returns `ContentAnnotation::OverlapEnd` with optional index.
+/// Returns `ContentAnnotation::OverlapFollows` with optional index.
 /// Returns `None` if the format doesn't match.
 pub fn parse_overlap_follows_token(token_text: &str) -> Option<ContentAnnotation> {
     let inner = token_text.strip_prefix("[>")?.strip_suffix(']')?;
     let index = extract_overlap_index(inner).ok()?;
-    Some(ContentAnnotation::OverlapEnd(ScopedOverlapEnd { index }))
+    Some(ContentAnnotation::OverlapFollows(ScopedOverlapFollows {
+        index,
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -212,7 +220,7 @@ pub fn parse_age_format_token(token_text: &str) -> Option<AgeValue> {
     } else if !months_days.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    Some(AgeValue::new(token_text))
+    Some(AgeValue::from_text(token_text))
 }
 
 #[cfg(test)]
@@ -220,6 +228,13 @@ mod tests {
     use super::*;
 
     /// Tests langcode basic.
+    /// Guards: A scoped language token preserves its eng code.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The raw bracket-minus-space-eng-close token must strip only
+    ///   its structural wrapper.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn langcode_basic() {
         let lc = parse_langcode_token("[- eng]").unwrap();
@@ -227,12 +242,26 @@ mod tests {
     }
 
     /// Tests langcode missing code.
+    /// Guards: A scoped language token without code is refused.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The raw bracket-minus-space-close token must fail
+    ///   nonempty-code admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn langcode_missing_code() {
         assert!(parse_langcode_token("[- ]").is_none());
     }
 
     /// Tests explanation.
+    /// Guards: Explanation token syntax selects its typed annotation payload.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The bracket-equals laughing specimen must produce
+    ///   Explanation with the exact lexical text.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn explanation() {
         let ann = parse_explanation_token("[= laughing]").unwrap();
@@ -240,6 +269,13 @@ mod tests {
     }
 
     /// Tests para.
+    /// Guards: Paralinguistic token syntax selects its typed annotation payload.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The bracket-equals-bang whispers specimen must produce
+    ///   Paralinguistic with exact text.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn para() {
         let ann = parse_para_token("[=! whispers]").unwrap();
@@ -247,6 +283,13 @@ mod tests {
     }
 
     /// Tests alt.
+    /// Guards: Alternative token syntax selects its typed annotation payload.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The bracket-equals-question word specimen must produce
+    ///   Alternative with exact text.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn alt() {
         let ann = parse_alt_token("[=? word]").unwrap();
@@ -254,6 +297,13 @@ mod tests {
     }
 
     /// Tests percent.
+    /// Guards: Percent-comment syntax selects its typed annotation payload.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The bracket-percent some-comment specimen must preserve its
+    ///   two lexical words.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn percent() {
         let ann = parse_percent_token("[% some comment]").unwrap();
@@ -261,6 +311,13 @@ mod tests {
     }
 
     /// Tests error marker no code.
+    /// Guards: A bare error marker retains genuine code absence.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The bracket-star-close bytes must become Error with no
+    ///   invented code.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn error_marker_no_code() {
         let ann = parse_error_marker_token("[*]").unwrap();
@@ -268,6 +325,13 @@ mod tests {
     }
 
     /// Tests error marker with code.
+    /// Guards: An error marker preserves an authored code payload.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The bracket-star s-colon-r specimen must retain that exact
+    ///   error-code spelling.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn error_marker_with_code() {
         let ann = parse_error_marker_token("[* s:r]").unwrap();
@@ -275,46 +339,88 @@ mod tests {
     }
 
     /// Tests overlap precedes no index.
+    /// Guards: A bare precedes marker retains genuine index absence.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The bracket-less-than-close bytes must select OverlapPrecedes
+    ///   without a numeric index.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn overlap_precedes_no_index() {
         let ann = parse_overlap_precedes_token("[<]").unwrap();
-        assert!(matches!(ann, ContentAnnotation::OverlapBegin(o) if o.index.is_none()));
+        assert!(matches!(ann, ContentAnnotation::OverlapPrecedes(o) if o.index.is_none()));
     }
 
     /// Tests overlap precedes with index.
+    /// Guards: An indexed precedes marker carries its checked numeric index.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The bracket-less-than-two-close bytes must admit
+    ///   OverlapPrecedes index two.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn overlap_precedes_with_index() {
         let ann = parse_overlap_precedes_token("[<2]").unwrap();
         assert!(
-            matches!(ann, ContentAnnotation::OverlapBegin(o) if o.index.map(|i| i.get()) == Some(2))
+            matches!(ann, ContentAnnotation::OverlapPrecedes(o) if o.index.map(|i| i.get()) == Some(2))
         );
     }
 
     /// Tests overlap follows no index.
+    /// Guards: A bare follows marker retains genuine index absence.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The bracket-greater-than-close bytes must select OverlapFollows
+    ///   without a numeric index.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn overlap_follows_no_index() {
         let ann = parse_overlap_follows_token("[>]").unwrap();
-        assert!(matches!(ann, ContentAnnotation::OverlapEnd(o) if o.index.is_none()));
+        assert!(matches!(ann, ContentAnnotation::OverlapFollows(o) if o.index.is_none()));
     }
 
     /// Tests overlap follows with index.
+    /// Guards: An indexed follows marker carries its checked numeric index.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The bracket-greater-than-three-close bytes must admit
+    ///   OverlapFollows index three.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn overlap_follows_with_index() {
         let ann = parse_overlap_follows_token("[>3]").unwrap();
         assert!(
-            matches!(ann, ContentAnnotation::OverlapEnd(o) if o.index.map(|i| i.get()) == Some(3))
+            matches!(ann, ContentAnnotation::OverlapFollows(o) if o.index.map(|i| i.get()) == Some(3))
         );
     }
 
     /// Tests overlap with spaces.
+    /// Guards: A spaced unindexed overlap remains a valid absent-index annotation.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The bracket-less-than-space-close spelling must preserve
+    ///   grammar-sanctioned optional whitespace.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn overlap_with_spaces() {
         // [< ], space but no index
         let ann = parse_overlap_precedes_token("[< ]").unwrap();
-        assert!(matches!(ann, ContentAnnotation::OverlapBegin(o) if o.index.is_none()));
+        assert!(matches!(ann, ContentAnnotation::OverlapPrecedes(o) if o.index.is_none()));
     }
 
     /// Malformed external tokens must not turn into valid unindexed overlaps.
+    /// Guards: Malformed overlap indices are rejected instead of becoming valid unindexed markers.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. Raw zero multidigit tab repeated-space and alphabetic
+    ///   specimens must be distinguished from admitted one-digit forms.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn overlap_invalid_indices_are_not_absence() {
         for inner in ["0", "10", "255", "x", "01", "\t1", "  1", "1  ", "   "] {
@@ -328,6 +434,13 @@ mod tests {
     }
 
     /// Tests age format full.
+    /// Guards: A full age token preserves years months and days spelling.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The two-semicolon-zero-five-dot-two-four bytes must produce
+    ///   the unchanged age value.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn age_format_full() {
         let age = parse_age_format_token("2;05.24").unwrap();
@@ -335,6 +448,13 @@ mod tests {
     }
 
     /// Tests age format no days.
+    /// Guards: An age without day syntax preserves its original shape.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The three-semicolon-zero-six bytes must admit absence of a
+    ///   day component.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn age_format_no_days() {
         let age = parse_age_format_token("3;06").unwrap();
@@ -342,6 +462,13 @@ mod tests {
     }
 
     /// Tests age format trailing dot.
+    /// Guards: An age with an empty day suffix preserves its trailing dot.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. The one-semicolon-zero-eight-dot bytes must retain
+    ///   explicitly written day omission.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn age_format_trailing_dot() {
         let age = parse_age_format_token("1;08.").unwrap();
@@ -349,6 +476,13 @@ mod tests {
     }
 
     /// Tests age format invalid.
+    /// Guards: Malformed age syntax is refused before model construction.
+    /// Kind: boundary
+    /// Not a type: Raw coarsened token strings cross lexical admission before typed annotations and
+    ///   bounded overlap indices exist. Alphabetic missing-year and missing-month specimens must
+    ///   fail the token format edge.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn age_format_invalid() {
         assert!(parse_age_format_token("abc").is_none());

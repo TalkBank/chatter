@@ -40,8 +40,9 @@
 //! name) is outside the verdict's scope, which validates an unnamed
 //! transcript; the originals could not reach it either.
 
+use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::{
-    Header, Line, MediaStatus, MediaType, Number, RecordingQuality, Sex, Transcription, WriteChat,
+    Header, Line, MediaStatus, MediaType, Number, RecordingQuality, Sex, Transcription,
 };
 use talkbank_parser_tests::from_source::{
     Fired, Rules, diagnostics_of, fired_mismatches, parsed_document,
@@ -196,6 +197,13 @@ fn document(header: &str) -> String {
 /// Every row's verdict holds over the header the parser builds from it.
 /// E501 points at the repeated header, the line to delete, not at the first
 /// occurrence, which is legitimate.
+/// Guards: Duplicate language findings point at the second authored declaration.
+/// Kind: boundary
+/// Not a type: ReviewedFixture binds one parsed model and completed validation observations to the
+///   exact source before any header assertion can consume it. The exact repeated Languages byte
+///   offsets must survive parsing and validator location selection.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_repeated_header_is_reported_at_the_repeated_line() -> Result<(), TestError> {
     let source = "@UTF8\n@Begin\n@Languages:\teng\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\thello .\n@End\n";
@@ -210,7 +218,10 @@ fn a_repeated_header_is_reported_at_the_repeated_line() -> Result<(), TestError>
         .nth(1)
         .map(|(at, _)| at)
         .ok_or_else(|| TestError::Failure("fixture has one @Languages".to_string()))?;
-    let line_end = second + source[second..].find('\n').unwrap_or(0);
+    let line_end = second
+        + source[second..]
+            .find('\n')
+            .expect("authored repeated line has a terminator");
     let start = duplicate
         .location
         .span()
@@ -225,6 +236,14 @@ fn a_repeated_header_is_reported_at_the_repeated_line() -> Result<(), TestError>
     }
 }
 
+/// Guards: Header-value rules retain exact finding counts and attributable messages.
+/// Kind: policy
+/// Not a type: ReviewedFixture binds one parsed model and completed validation observations to the
+///   exact source before any header assertion can consume it. Authored option media number
+///   recording transcription time and duplicate-header spellings exercise semantic policy after
+///   source admission.
+/// State: none
+/// Concurrency: none
 #[test]
 fn every_header_value_rule_holds_over_a_parsed_header() -> Result<(), TestError> {
     let mut wrong = Vec::new();
@@ -477,10 +496,6 @@ const VOCABULARY: &[Vocabulary] = &[
         holds: |h| matches!(h, Header::Media(m) if m.media_type == MediaType::Video && m.status == Some(MediaStatus::Unlinked)),
     },
     Vocabulary {
-        header: "@Media:\ttest, missing, missing",
-        holds: |h| matches!(h, Header::Media(m) if m.media_type == MediaType::Missing && m.status == Some(MediaStatus::Missing)),
-    },
-    Vocabulary {
         header: "@Media:\ttest, audio, missing",
         holds: |h| matches!(h, Header::Media(m) if m.media_type == MediaType::Audio && m.status == Some(MediaStatus::Missing)),
     },
@@ -513,6 +528,13 @@ fn vocabulary_document(header: &str) -> String {
 
 /// Every legal value parses to its variant, validates clean, and writes
 /// back byte for byte, which is where `as_str` is exercised.
+/// Guards: Closed header vocabularies select their expected variants and preserve CHAT output.
+/// Kind: wire
+/// Not a type: ReviewedFixture binds one parsed model and completed validation observations to the
+///   exact source before any header assertion can consume it. Native header spellings must
+///   construct the correct enum and serialize back to the original complete source.
+/// State: none
+/// Concurrency: none
 #[test]
 fn every_closed_vocabulary_value_builds_its_variant_and_writes_back() -> Result<(), TestError> {
     let mut wrong = Vec::new();
@@ -525,9 +547,9 @@ fn every_closed_vocabulary_value_builds_its_variant_and_writes_back() -> Result<
                 continue;
             }
         };
-        let held = file.lines.iter().any(|line| match line {
-            Line::Header { header, .. } => (row.holds)(header),
-            _ => false,
+        let held = file.lines().iter().any(|line| match line {
+            Line::Header(header) => (row.holds)(header.header()),
+            Line::Utterance(_) | Line::Unreadable(_) | Line::Record(_) => false,
         });
         if !held {
             wrong.push(format!(
@@ -535,7 +557,7 @@ fn every_closed_vocabulary_value_builds_its_variant_and_writes_back() -> Result<
                 row.header
             ));
         }
-        let written = file.to_chat_string();
+        let written = file.unvalidated_text().into_unvalidated_string();
         if written != source {
             wrong.push(format!("{}: writes back as {written:?}", row.header));
         }

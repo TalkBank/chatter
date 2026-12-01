@@ -21,18 +21,20 @@ pub struct Extracted<'a> {
 impl<'a> Extracted<'a> {
     /// Called only at lexical admission, with the trimmed tag capture and the
     /// rule's full match.
-    pub(crate) fn from_lexed(payload: &'a str, lexeme: &'a str) -> Self {
+    pub(crate) const fn from_lexed(payload: &'a str, lexeme: &'a str) -> Self {
         Self { payload, lexeme }
     }
 
     /// The tag-extracted content, as every consumer read the token before it
     /// carried its lexeme.
-    pub fn text(self) -> &'a str {
+    #[must_use]
+    pub const fn text(self) -> &'a str {
         self.payload
     }
 
     /// The item as written, for placement.
-    pub fn lexeme(self) -> &'a str {
+    #[must_use]
+    pub const fn lexeme(self) -> &'a str {
         self.lexeme
     }
 }

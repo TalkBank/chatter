@@ -33,16 +33,16 @@ fn tier() -> Result<MorTier, TestError> {
         SingleSpeaker::english("*CHI:\tit's cookie .\n%mor:\tpron|it~aux|be noun|cookie .")
             .utterance(&[])?;
     utterance
-        .mor_tier()
-        .cloned()
+        .into_tiers()
+        .dependent_tiers
+        .into_iter()
+        .find_map(|entry| {
+            let talkbank_model::DependentTier::Mor(mor) = entry.tier else {
+                return None;
+            };
+            Some(mor)
+        })
         .ok_or_else(|| TestError::Failure("the fixture built no %mor tier".into()))
-}
-
-/// Chunks across items, clitics and the trailing terminator: four.
-#[test]
-fn count_chunks_counts_items_clitics_and_the_terminator() -> Result<(), TestError> {
-    assert_eq!(tier()?.count_chunks(), 4);
-    Ok(())
 }
 
 /// The chunk sequence is main, post-clitic, main, terminator, in that order,
@@ -50,6 +50,15 @@ fn count_chunks_counts_items_clitics_and_the_terminator() -> Result<(), TestErro
 ///
 /// This is the primitive every downstream consumer routes through; a break
 /// here mis-renders every `%gra` hover, edge and diagnostic.
+/// Guards: MOR chunk iteration expands clitics and preserves its terminator slot.
+/// Kind: policy
+/// Not a type: MorChunkRef distinguishes Main PostClitic and Terminator, retaining a borrowed host
+///   for lexical chunks and genuine absence for punctuation. The fixture moves its parsed MOR tier
+///   instead of cloning it; typed indices alone cannot select which source slot maps to which
+///   chunk. The supplied it-clitic-be plus cookie tier must yield exactly Main(it) PostClitic(be)
+///   Main(cookie) Terminator(period), agreeing with count_chunks.
+/// State: none
+/// Concurrency: none
 #[test]
 fn chunks_expand_items_with_post_clitics_then_terminator() -> Result<(), TestError> {
     let tier = tier()?;
@@ -73,6 +82,15 @@ fn chunks_expand_items_with_post_clitics_then_terminator() -> Result<(), TestErr
 
 /// `chunk_at` indexes the same sequence, so a main and its post-clitic share
 /// one host item, which is what one-pair-per-item alignment relies on.
+/// Guards: A clitic chunk borrows its actual main item's host.
+/// Kind: contract
+/// Not a type: MorChunkRef distinguishes Main PostClitic and Terminator, retaining a borrowed host
+///   for lexical chunks and genuine absence for punctuation. The fixture moves its parsed MOR tier
+///   instead of cloning it; typed indices alone cannot select which source slot maps to which
+///   chunk. The supplied chunk zero/one references must share their actual host pointer while
+///   cookie has a different host and terminator/out-of-range have no host/chunk.
+/// State: none
+/// Concurrency: none
 #[test]
 fn chunk_at_resolves_the_host_item_of_a_clitic() -> Result<(), TestError> {
     let tier = tier()?;
@@ -95,6 +113,15 @@ fn chunk_at_resolves_the_host_item_of_a_clitic() -> Result<(), TestError> {
 /// `item_index_of_chunk` collapses a clitic onto its host, skips the
 /// terminator, and refuses an out-of-range index: the mapping the LSP's
 /// `%gra` highlight uses to land on the right word.
+/// Guards: Chunk-to-item projection maps lexical clitic expansion to one host item.
+/// Kind: policy
+/// Not a type: MorChunkRef distinguishes Main PostClitic and Terminator, retaining a borrowed host
+///   for lexical chunks and genuine absence for punctuation. The fixture moves its parsed MOR tier
+///   instead of cloning it; typed indices alone cannot select which source slot maps to which
+///   chunk. The supplied five requested indices must yield item zero zero one then genuine absence
+///   for terminator and out-of-range.
+/// State: none
+/// Concurrency: none
 #[test]
 fn item_index_of_chunk_collapses_a_clitic_onto_its_host() -> Result<(), TestError> {
     let tier = tier()?;

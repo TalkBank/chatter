@@ -29,8 +29,8 @@
 //! do not match natural conversational flow:
 //!
 //! - Quotation follows (`+"/. `) requires the next same-speaker utterance to
-//!   carry a `+"` linker, and fails when a speaker does not continue with
-//!   quoted content or another speaker interjects.
+//!   carry a `+"` linker. Intervening turns by other speakers leave that
+//!   relationship intact.
 //! - Quotation precedes (`+".`) requires preceding same-speaker utterances
 //!   with `+"` linkers, and fails when quoted content appears without them.
 //! - The quoted-utterance linker (`+"`) requires a surrounding same-speaker
@@ -52,7 +52,7 @@
 //! codes at all, and named E352 for a function that emits E351 and E352; the
 //! `RuleSelection` field doc and the CLI's own `--strict-linkers` help both
 //! said "E351-E355", omitting E341, E344 and E346. What cannot drift is
-//! DERIVED from each code's registry entry: `chatter validate --list-checks`
+//! DERIVED from each code's registry entry: `chatter checks list`
 //! prints such a code as `[Opt-in]` rather than `[Active]`, the generated
 //! error index marks its row, and its own generated page names the flag.
 //!
@@ -62,217 +62,35 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#QuotedNewLine_Terminator>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#OtherCompletion_Linker>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#SelfCompletion_Linker>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
 
-mod completion;
 mod file_utterances;
-use file_utterances::{FileUtterances, UtterancePosition};
-mod helpers;
-mod quotation_follows;
-mod quotation_precedes;
-mod quoted_linker;
+use file_utterances::FileUtterances;
+mod overlaps;
 mod scoped_markers;
+mod strict_linkers;
 
-use crate::alignment::helpers::overlap::{OverlapRegionKind, extract_overlap_info};
-use crate::model::{Terminator, UtteranceContent};
-use crate::{ErrorCollector, ErrorSink, ParseError};
-use helpers::has_quoted_linker;
-
-/// Validates cross-utterance constraints and returns collected diagnostics.
-///
-/// This is the allocation-friendly convenience entrypoint used by callers that
-/// do not need to reuse a custom error sink. It always runs scoped-marker and
-/// overlap checks, while quotation-specific checks depend on runtime context flags.
-pub fn check_cross_utterance_patterns(
-    file: &crate::model::ChatFile,
-    context: &crate::validation::ValidationContext,
-) -> Vec<ParseError> {
-    let errors = ErrorCollector::new();
-    check_cross_utterance_patterns_with_sink(file, context, &errors);
-    errors.into_vec()
-}
+use crate::ErrorSink;
 
 /// Validates cross-utterance constraints using a caller-provided error sink.
 ///
 /// This function centralizes the full rule dispatch order, including feature-
 /// gated quotation checks and always-on scoped-marker balancing. The ordering
 /// is intentionally deterministic so diagnostics remain stable across runs.
-pub(crate) fn check_cross_utterance_patterns_with_sink(
+pub fn check_cross_utterance_patterns(
     file: &crate::model::ChatFile,
     context: &crate::validation::ValidationContext,
     errors: &impl ErrorSink,
 ) {
     let utterances = &FileUtterances::of(file);
-    for position in utterances.positions() {
-        let utterance = position.current();
-        // Quotation follows pattern (Pattern A - E341)
-        // Opt-in: runs under `RuleSelection::with_strict_linkers`.
-        // See module-level documentation for rationale
-        if context.shared.enable_quotation_validation
-            && let Some(ref term) = utterance.main.content.terminator
-            && matches!(term, Terminator::QuotedNewLine { .. })
-        {
-            errors.report_all(quotation_follows::check_quotation_follows(&position));
-        }
-
-        // Quotation precedes pattern (Pattern B - E344)
-        // Opt-in: runs under `RuleSelection::with_strict_linkers`.
-        // See module-level documentation for rationale
-        if context.shared.enable_quotation_validation
-            && let Some(ref term) = utterance.main.content.terminator
-            && matches!(term, Terminator::QuotedPeriodSimple { .. })
-        {
-            errors.report_all(quotation_precedes::check_quotation_precedes(&position));
-        }
-
-        // Quoted utterance linker (E346)
-        // Opt-in: runs under `RuleSelection::with_strict_linkers`.
-        // See module-level documentation for rationale
-        if context.shared.enable_quotation_validation && has_quoted_linker(utterance) {
-            errors.report_all(quoted_linker::check_quoted_linker(&position));
-        }
-
-        // Other-completion linker (++), gated behind runtime flag.
-        // See the module docs for why this one is off by default.
-        if context.shared.enable_quotation_validation
-            && helpers::has_other_completion_linker(utterance)
-        {
-            errors.report_all(completion::check_other_completion(&position));
-        }
-    }
-
-    // Self-completion linker (E352) - O(n) batch validation
-    // Opt-in: runs under `RuleSelection::with_strict_linkers`.
-    // See module-level documentation for rationale
-    if context.shared.enable_quotation_validation {
-        completion::check_self_completion_all(utterances, errors);
+    if context.shared().rules().strict_linkers_enabled() {
+        strict_linkers::check(utterances, errors);
     }
 
     // Validate scoped markers that can span across utterances
-    scoped_markers::check_long_feature_balance(utterances, errors);
-    scoped_markers::check_nonvocal_balance(utterances, errors);
+    scoped_markers::check_scope_balance(utterances, errors);
 
-    // E704: Same speaker must not encode top+bottom overlap pair with self.
-    check_self_overlap_markers(utterances, errors);
-
-    // E347: Cross-utterance overlap balance, top regions should have
-    // matching bottom regions on a different speaker.
-    check_cross_utterance_overlap_balance(file, errors);
-}
-
-/// Rejects overlap pairs that imply a speaker overlapping with themself.
-///
-/// Adjacent utterances by the same speaker must not encode a top-overlap pair
-/// followed by a bottom-overlap pair, which semantically implies self-overlap.
-/// This catches annotation slips that are easy to miss when overlap brackets
-/// are edited manually across turn boundaries.
-fn check_self_overlap_markers(utterances: &FileUtterances<'_>, errors: &impl ErrorSink) {
-    use crate::{ErrorCode, Severity};
-
-    for (first, second) in utterances.consecutive_pairs() {
-        if first.main.speaker != second.main.speaker {
-            continue;
-        }
-
-        let first_has_top = has_overlap_kind(&first.main.content.content, OverlapRegionKind::Top);
-        let second_has_bottom =
-            has_overlap_kind(&second.main.content.content, OverlapRegionKind::Bottom);
-
-        if first_has_top && second_has_bottom {
-            let span = second.main.location;
-            let speaker = second.main.speaker.as_str();
-            errors.report(
-                crate::ParseError::at_location(
-                    ErrorCode::SpeakerSelfOverlap,
-                    Severity::Error,
-                    span,
-                    format!(
-                        "Speaker '{}' has overlapping top/bottom overlap markers across adjacent utterances",
-                        speaker
-                    ),
-                )
-                .with_suggestion(
-                    "Overlap markers should represent overlap between different speakers",
-                ),
-            );
-        }
-    }
-}
-
-/// Returns whether the utterance has a well-paired overlap region of the given kind.
-///
-/// Uses `extract_overlap_info` to check all content levels (including intra-word
-/// markers). The region kind cannot express mismatched opening/closing kinds;
-/// the extracted region still has to prove that both endpoints are present.
-fn has_overlap_kind(content: &[UtteranceContent], target_kind: OverlapRegionKind) -> bool {
-    let info = extract_overlap_info(content);
-    info.regions
-        .iter()
-        .any(|r| r.kind == target_kind && r.is_well_paired())
-}
-
-/// Validate cross-utterance overlap balance (E347).
-///
-/// Uses `analyze_file_overlaps` for proper 1:N matching, one top region
-/// from speaker A can be matched by bottom regions from speakers B, C, etc.
-/// Only orphaned tops (no matching bottom from any speaker) and orphaned
-/// bottoms (no matching top from any speaker) are reported.
-fn check_cross_utterance_overlap_balance(file: &crate::model::ChatFile, errors: &impl ErrorSink) {
-    use crate::{ErrorCode, Severity};
-
-    // Matching and vacant-sibling distribution have one owner shared with
-    // alignment analysis; validation only selects reportable indexed orphans.
-    let analysis = crate::alignment::helpers::overlap_groups::analyze_file_overlaps(&file.lines);
-
-    // Report orphaned tops, only for indexed markers.
-    // Unindexed multi-party overlaps are inherently ambiguous; see
-    // docs/overlap-validation-audit.md (2026-03-19).
-    for orphan in &analysis.orphaned_tops {
-        let Some(index) = orphan.region.index else {
-            continue;
-        };
-        let utterance_span = orphan.utterance_location();
-        let index_label = format!(" (index {})", index.get());
-        errors.report(
-            ParseError::at_location(
-                ErrorCode::UnbalancedOverlap,
-                Severity::Error,
-                utterance_span,
-                format!(
-                    "Top overlap ⌈{index_label} on speaker '{}' has no matching \
-                     bottom overlap ⌊ from a different speaker",
-                    orphan.speaker
-                ),
-            )
-            .with_suggestion(
-                "Check that the overlapping speaker's utterance has a matching ⌊ marker \
-                 with the same index",
-            ),
-        );
-    }
-
-    // Report orphaned bottoms, only for indexed markers.
-    for orphan in &analysis.orphaned_bottoms {
-        let Some(index) = orphan.region.index else {
-            continue;
-        };
-        let utterance_span = orphan.utterance_location();
-        let index_label = format!(" (index {})", index.get());
-        errors.report(
-            ParseError::at_location(
-                ErrorCode::UnbalancedOverlap,
-                Severity::Error,
-                utterance_span,
-                format!(
-                    "Bottom overlap ⌊{index_label} on speaker '{}' has no matching \
-                     top overlap ⌈ from a different speaker",
-                    orphan.speaker
-                ),
-            )
-            .with_suggestion(
-                "Check that the other speaker's utterance has a matching ⌈ marker \
-                 with the same index",
-            ),
-        );
-    }
+    // E347, W347 and E348: one diagnostic per unresolved overlap opening
+    // and per stray overlap end, all read from the file's overlap relation.
+    overlaps::check_overlaps(file, errors);
 }

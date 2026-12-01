@@ -62,7 +62,7 @@ type Diag = (String, usize, usize, String);
 /// Render one bullet segment as a stable structural tag for assertions.
 fn seg_tag(seg: &BulletContentSegment) -> String {
     match seg {
-        BulletContentSegment::Text(t) => format!("Text({})", t.text),
+        BulletContentSegment::Text(t) => format!("Text({})", t.as_str()),
         BulletContentSegment::Bullet(_) => "Bullet".to_string(),
         BulletContentSegment::Picture(_) => "Picture".to_string(),
         BulletContentSegment::Continuation => "Continuation".to_string(),
@@ -79,11 +79,15 @@ fn content_tags(content: &BulletContent) -> Vec<String> {
 /// nine text tiers in scope for Task 4b are returned; structured tiers (`%mor`,
 /// `%gra`, `%pho`, ...) are ignored so the assertion stays focused on the text
 /// tier bodies this migration touches.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "non-text tiers are ignored by design, as the comment above says"
+)]
 fn text_tier(dt: &DependentTier) -> Option<(&'static str, Vec<String>)> {
     match dt {
         DependentTier::Com(t) => Some(("Com", content_tags(&t.content))),
         DependentTier::Act(t) => Some(("Act", content_tags(&t.content))),
-        DependentTier::Cod(t) => Some(("Cod", content_tags(&t.content))),
+        DependentTier::Cod(t) => Some(("Cod", content_tags(t.content()))),
         DependentTier::Exp(t) => Some(("Exp", content_tags(&t.content))),
         DependentTier::Add(t) => Some(("Add", content_tags(&t.content))),
         DependentTier::Spa(t) => Some(("Spa", content_tags(&t.content))),
@@ -103,7 +107,7 @@ fn parse_text_tiers_and_diags(input: &str) -> (Vec<(&'static str, Vec<String>)>,
     let chat = parser.parse_chat_file_streaming(input, &errors);
 
     let mut tiers = Vec::new();
-    for line in chat.lines.as_slice() {
+    for line in chat.lines().as_slice() {
         if let Line::Utterance(u) = line {
             for dt in &u.dependent_tiers {
                 if let Some(entry) = text_tier(&dt.tier) {
@@ -133,14 +137,17 @@ fn parse_text_tiers_and_diags(input: &str) -> (Vec<(&'static str, Vec<String>)>,
 /// parse to the exact `BulletContent` for each tier and produce ZERO
 /// diagnostics. Pins the `NodeSlot::Present(text_node)` -> `parse_bullet_content`
 /// path that valid CHAT always takes.
+/// Guards: Reference free-text tiers preserve payloads and document ordering.
+/// Kind: boundary
+/// Not a type: Typed dependent-tier variants retain decoded bullet content after native source
+///   admission. The immutable multi-tier-alignment reference must retain six distinct typed content
+///   payloads without native parse findings.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn valid_reference_text_tiers_parse_byte_identical_with_zero_diagnostics() {
-    let path = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("corpus/reference/edge-cases/multi-tier-alignment.cha");
-    let input = std::fs::read_to_string(path).expect("read multi-tier-alignment.cha fixture");
-
-    let (tiers, diags) = parse_text_tiers_and_diags(&input);
+    let input = include_str!("../../../../corpus/reference/edge-cases/multi-tier-alignment.cha");
+    let (tiers, diags) = parse_text_tiers_and_diags(input);
 
     assert_eq!(
         tiers,
@@ -171,7 +178,6 @@ fn valid_reference_text_tiers_parse_byte_identical_with_zero_diagnostics() {
 // now the correct answer.
 //
 // Not rewritten in place, because the same input is already gated permanently
-// and generatively: spec `E756.md` Example 3 produces
-// `error_corpus/validation_errors/E756_empty_dependent_tier_3.cha`. Keeping a
-// hand-written twin here would relocate a check the spec owns rather than
-// remove one. Deletion approved by the maintainer, per danger rule 7.
+// by an example of `spec/rules/E756/`, which the example harness judges.
+// Keeping a hand-written twin here would relocate a check the spec owns
+// rather than remove one, so the twin was deleted.

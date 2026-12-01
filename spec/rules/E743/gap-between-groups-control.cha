@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@Media:	gap-between-groups-control, audio
+*CHI:	a a . 0_300
+%pho:	a a
+%phoint:	a 0_100 / a 200_300
+@End

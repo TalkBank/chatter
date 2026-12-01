@@ -43,7 +43,7 @@ grammar is not a validity claim, and CLAN CHECK's silence is not one either.
 Ask when these sources leave the semantic decision unresolved.
 
 **A word may carry at most one `@` suffix** (maintainer ruling; a documented
-divergence from CLAN CHECK, recorded in `spec/errors/E203.md`).
+divergence from CLAN CHECK, recorded in `spec/rules/E203/`).
 
 ## Architecture (index)
 
@@ -57,7 +57,7 @@ boundary and downstream validation have distinct contracts.
 |-------|---------|
 | `talkbank-model` | Typed CHAT AST, WriteChat, validation, alignment, `walk_words`, `ChatParser` trait |
 | `talkbank-derive` | SemanticEq / SpanShift / error-code proc macros |
-| `talkbank-build` | Build-time fingerprints of selected packaged source trees |
+| `talkbank-build` | Build-time fingerprints of selected packaged source trees, and the CLI's build-input identity |
 | `talkbank-cache` | SQLite validation/roundtrip cache |
 | `talkbank-parser` | Tree-sitter parser backend |
 | `talkbank-parser-re2c` | Independent re2c backend; shared compatibility contract and wasm compilation checks |
@@ -82,8 +82,8 @@ fails to make sense, and records a divergence or closes the gap; it is about
 CHAT validity and every entry in `crates/talkbank-parser-tests/tests/check_parity/manifest.json` carries a
 terminal verdict. **Backend comparison** measures our implementations under the
 [compatibility contract](../../book/src/architecture/parser-backends.md#backend-compatibility-mandate):
-supported valid input needs semantic agreement, and every tree-sitter error
-requires some re2c error for 1.0. Diagnostic/recovery identity is not required;
+supported valid input needs identical models, and both backends reach the
+same verdict on every input for 1.0. Diagnostic/recovery identity is not required;
 code-set measurements do not define CHAT policy or waive missed errors.
 
 **The reference corpus** (`corpus/reference/`) is a regression signal, not a

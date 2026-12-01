@@ -46,9 +46,9 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 pub mod alignment;
 pub mod backend;
@@ -56,6 +56,7 @@ mod editor_target;
 pub mod graph;
 pub mod highlight;
 pub mod semantic_tokens;
+pub mod snapshot;
 mod stdio;
 
 #[cfg(test)]
@@ -75,8 +76,20 @@ pub async fn serve_stdio() {
 ///
 /// This is the reusable entrypoint for the standalone `talkbank-lsp` binary.
 pub fn run_stdio_server() -> std::io::Result<()> {
+    run_stdio_server_with(|builder| builder)
+}
+
+/// Run a composed server with downstream typed JSON-RPC methods.
+///
+/// The builder is consumed once. Transport shutdown and runtime teardown use
+/// the same lifecycle as the standalone server.
+pub fn run_stdio_server_with(
+    configure: impl FnOnce(
+        tower_lsp::LspServiceBuilder<backend::Backend>,
+    ) -> tower_lsp::LspServiceBuilder<backend::Backend>,
+) -> std::io::Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
-    let result = runtime.block_on(stdio::serve());
+    let result = runtime.block_on(stdio::serve_with(configure));
     // Tokio stdin uses an uncancellable blocking read. At this process entry
     // point, the LSP lifecycle has ended; waiting for that read would deadlock
     // editors that retain their pipe until the child exits. Async tasks are

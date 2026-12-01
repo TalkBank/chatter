@@ -3,11 +3,11 @@
 //!
 //! # The distinction this file exists to draw
 //!
-//! `spec/errors/E202_missing_form_type.md` is a DOCUMENT. Its name, its
-//! description, its examples and its notes belong to it, and a code may have
-//! several such documents: eleven codes do. But a code has facts of its own
-//! that no document can own, because two documents about one code would each
-//! have to state them and could then disagree:
+//! `spec/rules/E202/README.md` is a DOCUMENT. Its title, its prose and its
+//! examples belong to it. But a code has facts of its own that no document
+//! should own, because a document would have to restate them and could then
+//! disagree with the code (the old page format let several pages document
+//! one code, and eleven codes had more than one):
 //!
 //! | fact | before this registry |
 //! |---|---|
@@ -25,8 +25,8 @@
 //!
 //! # What this deletes
 //!
-//! The `spec_status` gate, both directions of the `spec/errors <-> ErrorCode`
-//! divergence check, the per-code `kind` agreement loop, and the enum's
+//! The `spec_status` gate, both directions of the old spec-page `<->`
+//! `ErrorCode` divergence check, the per-code `kind` agreement loop, and the enum's
 //! retired-number comment. Each becomes a state that cannot be written rather
 //! than a check that must be run.
 //!
@@ -43,7 +43,10 @@ use std::str::FromStr;
 
 use serde::Deserialize;
 
-use crate::{SpecErrorCode, Status, UnknownMetadataValue};
+use crate::{CodePrefix, SpecErrorCode, Status, UnknownMetadataValue};
+
+mod runtime;
+pub use runtime::{RuntimeCode, RuntimeStatus};
 
 /// The registry file's location under the repository root.
 ///
@@ -128,6 +131,22 @@ impl ErrorKind {
     }
 }
 
+impl ErrorKind {
+    /// The prefix a code of this kind must carry: `E` for a kind whose
+    /// findings are errors, `W` for a kind whose findings are warnings.
+    ///
+    /// A diagnostic's severity is its kind's, so this makes the letter a
+    /// reader sees a statement of the severity. Exhaustive, so a new kind has
+    /// to choose its letter here.
+    #[must_use]
+    pub const fn prefix(self) -> CodePrefix {
+        match self {
+            Self::InternalFailure | Self::Invalidity => CodePrefix::Error,
+            Self::Unmodeled | Self::Deprecation | Self::Style => CodePrefix::Warning,
+        }
+    }
+}
+
 impl FromStr for ErrorKind {
     type Err = UnknownMetadataValue;
 
@@ -175,9 +194,10 @@ impl fmt::Display for ErrorKind {
 /// from the raw parts would be a label rather than a proof.
 ///
 /// The rule is deliberately narrower than Rust's: an ASCII uppercase letter
-/// followed by ASCII alphanumerics. That admits no underscore, no keyword and
-/// no raw identifier, so there is no case in which the emitted token needs
-/// escaping. All 224 seeded variants satisfy it.
+/// followed by ASCII alphanumerics, other than `Self`. That admits no
+/// underscore, no keyword and no raw identifier, so there is no case in which
+/// the emitted token needs escaping. (`Self` is the one Rust keyword of that
+/// shape, since every other keyword is lowercase, so it alone is named.) All 224 seeded variants satisfy it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(try_from = "String")]
 pub struct VariantName(String);
@@ -196,8 +216,10 @@ impl FromStr for VariantName {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let name = value.trim();
         let mut chars = name.chars();
+        // The one Rust keyword the upper-camel shape admits.
+        const SELF_KEYWORD: &str = "Self";
         let leads = chars.next().is_some_and(|c| c.is_ascii_uppercase());
-        if leads && chars.all(|c| c.is_ascii_alphanumeric()) {
+        if leads && chars.all(|c| c.is_ascii_alphanumeric()) && name != SELF_KEYWORD {
             return Ok(Self(name.to_owned()));
         }
         Err(UnknownMetadataValue::new("variant", name))
@@ -232,9 +254,8 @@ impl fmt::Display for VariantName {
 /// That is the lossy-round-trip shape. The cure is not to widen the rule and
 /// hope, it is to make the type hold what the source holds: arbitrary rustdoc,
 /// normalized to `\n`, emitted one `///` line at a time by
-/// [`crate::registry`]'s consumer. Emptiness stays refused, for the reason
-/// [`crate::SpecDescription`] refuses it: an empty doc comment reads as a
-/// documented variant.
+/// [`crate::registry`]'s consumer. Emptiness stays refused, because an empty
+/// doc comment reads as a documented variant.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Rustdoc(String);
@@ -289,64 +310,69 @@ impl fmt::Display for Rustdoc {
 ///
 /// # Every route in, enumerated
 ///
-/// `Deserialize`, reached only from [`CodeRegistry`]'s own private
-/// `RegistryFile`, so [`CodeRegistry::parse`] is the only way one comes into
-/// existence and [`CodeRegistry::resolve`] and [`CodeRegistry::entries`] are
-/// the only ways to reach one.
+/// [`CodeRegistry::parse`] deserializes private definitions and consumes them
+/// through registry admission. Only a successful registry exposes entries,
+/// through [`CodeRegistry::resolve`] and [`CodeRegistry::entries`]. Cloning an
+/// entry retains that admission. The public type has no raw-field constructor
+/// or deserialization implementation.
 ///
-/// The fields were `pub` for an afternoon, which made a struct literal a
-/// sixth route and `toml::from_str::<CodeEntry>` a seventh. Neither could
-/// reach a consumer, because the three holders are private fields; but two
-/// docstrings already described possession of one as PROOF that a code is
-/// registered, and that proof rested on module privacy elsewhere rather than
-/// on this type. A constructor taking the type's own fields as arguments is
-/// the repo's named tell for a forgeable proof, so the doors are closed and
-/// the claim is true where it is made.
+/// Guards: raw TOML cannot create a registered entry outside registry admission.
+/// Kind: contract
+/// Not a type: this compiler contract prevents reintroducing a deserialization route around the admitted type.
+/// State: rustdoc compiles a downstream caller, without reading a registry or running a parser.
+/// Concurrency: none, the compiler checks one isolated caller.
 ///
-/// Contrast `form_markers::registry::MarkerRow`, which keeps nine `pub`
-/// fields and is right to: nothing treats a `MarkerRow` as proof of anything,
-/// it is data a renderer walks. That is the line.
+/// ```compile_fail,E0277
+/// use talkbank_spec_vocabulary::registry::CodeEntry;
+/// let _ = toml::from_str::<CodeEntry>("");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeEntry {
+    definition: CodeDefinition,
+}
+
+/// Per-code wire data, before uniqueness and retirement admission.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CodeEntry {
+struct CodeDefinition {
     code: SpecErrorCode,
     variant: VariantName,
     summary: Rustdoc,
     kind: ErrorKind,
     status: Status,
     #[serde(default)]
-    rules: crate::frontmatter::RuleProfile,
+    rules: crate::rule_profile::RuleProfile,
 }
 
 impl CodeEntry {
     /// The code as written everywhere else: `E202`, `W108`.
     #[must_use]
     pub fn code(&self) -> &SpecErrorCode {
-        &self.code
+        &self.definition.code
     }
 
     /// The `ErrorCode` variant it compiles to.
     #[must_use]
     pub fn variant(&self) -> &VariantName {
-        &self.variant
+        &self.definition.variant
     }
 
     /// The variant's rustdoc, verbatim.
     #[must_use]
     pub fn rustdoc(&self) -> &Rustdoc {
-        &self.summary
+        &self.definition.summary
     }
 
     /// Which `DiagnosticKind` axis the code reports on.
     #[must_use]
     pub fn kind(&self) -> ErrorKind {
-        self.kind
+        self.definition.kind
     }
 
     /// Whether the validator actually enforces the rule.
     #[must_use]
     pub fn status(&self) -> Status {
-        self.status
+        self.definition.status
     }
 
     /// The rules under which this code's rule RUNS.
@@ -366,8 +392,8 @@ impl CodeEntry {
     /// The default is the default rule set, so a code says nothing unless it
     /// is opt-in, which is 430 of the 441 spec examples.
     #[must_use]
-    pub fn rules(&self) -> crate::frontmatter::RuleProfile {
-        self.rules
+    pub fn rules(&self) -> crate::rule_profile::RuleProfile {
+        self.definition.rules
     }
 }
 
@@ -425,6 +451,21 @@ pub enum RegistryError {
         /// The retirement's own recorded reason.
         reason: String,
     },
+    /// A code's prefix does not state its kind's severity: an error kind
+    /// under a `W` number, or a warning kind under an `E` number.
+    ///
+    /// W601 once fired as an error under a warning number and had to be
+    /// renumbered; this refuses the file instead.
+    #[error(
+        "{REGISTRY_PATH}: {code} has kind {kind}, whose codes start with {}",
+        kind.prefix().letter()
+    )]
+    PrefixDisagreesWithKind {
+        /// The code whose letter is wrong.
+        code: SpecErrorCode,
+        /// Its registered kind.
+        kind: ErrorKind,
+    },
     /// The same number is retired twice.
     #[error("{REGISTRY_PATH}: {code} is retired twice")]
     DuplicateRetirement {
@@ -456,7 +497,7 @@ pub struct UnregisteredCode {
 #[serde(deny_unknown_fields)]
 struct RegistryFile {
     #[serde(default, rename = "code")]
-    codes: Vec<CodeEntry>,
+    codes: Vec<CodeDefinition>,
     #[serde(default, rename = "retired")]
     retired: Vec<RetiredCode>,
 }
@@ -468,7 +509,8 @@ struct RegistryFile {
 /// [`CodeRegistry::parse`], which goes through `RegistryFile` and its
 /// `TryFrom`. There is no constructor taking entries, so possession of a
 /// `CodeRegistry` proves the cross-entry rules hold: no code twice, no
-/// identifier twice, no retired number brought back. A constructor taking the
+/// identifier twice, no retired number brought back, and every code's prefix
+/// stating its kind's severity. A constructor taking the
 /// parts would let a caller assert exactly the invariants this type exists to
 /// carry.
 #[derive(Debug)]
@@ -492,12 +534,9 @@ impl TryFrom<RegistryFile> for CodeRegistry {
     type Error = RegistryError;
 
     fn try_from(file: RegistryFile) -> Result<Self, Self::Error> {
-        let mut retired_reasons: BTreeMap<SpecErrorCode, String> = BTreeMap::new();
+        let mut retired_reasons: BTreeMap<&SpecErrorCode, &str> = BTreeMap::new();
         for entry in &file.retired {
-            if retired_reasons
-                .insert(entry.code.clone(), entry.reason.clone())
-                .is_some()
-            {
+            if retired_reasons.insert(&entry.code, &entry.reason).is_some() {
                 return Err(RegistryError::DuplicateRetirement {
                     code: entry.code.clone(),
                 });
@@ -506,29 +545,42 @@ impl TryFrom<RegistryFile> for CodeRegistry {
 
         let mut seen: BTreeMap<SpecErrorCode, ()> = BTreeMap::new();
         let mut by_variant: BTreeMap<VariantName, SpecErrorCode> = BTreeMap::new();
-        for entry in &file.codes {
-            if let Some(reason) = retired_reasons.get(&entry.code) {
-                return Err(RegistryError::ReusedRetiredCode {
-                    code: entry.code.clone(),
-                    reason: reason.clone(),
-                });
-            }
-            if seen.insert(entry.code.clone(), ()).is_some() {
-                return Err(RegistryError::DuplicateCode {
-                    code: entry.code.clone(),
-                });
-            }
-            if let Some(first) = by_variant.insert(entry.variant.clone(), entry.code.clone()) {
-                return Err(RegistryError::DuplicateVariant {
-                    variant: entry.variant.clone(),
-                    first,
-                    second: entry.code.clone(),
-                });
-            }
-        }
+        let entries = file
+            .codes
+            .into_iter()
+            .map(|definition| {
+                if let Some(reason) = retired_reasons.get(&definition.code) {
+                    return Err(RegistryError::ReusedRetiredCode {
+                        code: definition.code,
+                        reason: (*reason).to_owned(),
+                    });
+                }
+                if definition.code.prefix() != definition.kind.prefix() {
+                    return Err(RegistryError::PrefixDisagreesWithKind {
+                        code: definition.code,
+                        kind: definition.kind,
+                    });
+                }
+                if seen.insert(definition.code.clone(), ()).is_some() {
+                    return Err(RegistryError::DuplicateCode {
+                        code: definition.code,
+                    });
+                }
+                if let Some(first) =
+                    by_variant.insert(definition.variant.clone(), definition.code.clone())
+                {
+                    return Err(RegistryError::DuplicateVariant {
+                        variant: definition.variant,
+                        first,
+                        second: definition.code,
+                    });
+                }
+                Ok(CodeEntry { definition })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
 
         Ok(Self {
-            entries: file.codes,
+            entries,
             retired: file.retired,
         })
     }
@@ -591,7 +643,7 @@ impl CodeRegistry {
     pub fn resolve(&self, code: &SpecErrorCode) -> Result<&CodeEntry, UnregisteredCode> {
         self.entries
             .iter()
-            .find(|entry| entry.code == *code)
+            .find(|entry| entry.code() == code)
             .ok_or_else(|| UnregisteredCode { code: code.clone() })
     }
 
@@ -602,6 +654,11 @@ impl CodeRegistry {
     /// on) and the generated enum should read the way the registry does.
     pub fn entries(&self) -> &[CodeEntry] {
         &self.entries
+    }
+
+    /// Codes admitted to the current runtime, excluding historical metadata.
+    pub fn runtime_entries(&self) -> impl Iterator<Item = RuntimeCode<'_>> {
+        self.entries.iter().filter_map(RuntimeCode::admit)
     }
 
     /// Every retired number, in file order.
@@ -616,140 +673,4 @@ impl CodeRegistry {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{CodeRegistry, ErrorKind, RegistryError, Rustdoc, VariantName};
-    use crate::{SpecErrorCode, Status};
-
-    /// A minimal well-formed registry, for the rules that need a baseline.
-    fn two_codes() -> &'static str {
-        "[[code]]\ncode = 'E001'\nvariant = 'InternalError'\n\
-         summary = 'Internal error.'\nkind = 'Invalidity'\nstatus = 'implemented'\n\
-         [[code]]\ncode = 'E003'\nvariant = 'EmptyString'\n\
-         summary = 'Input string is empty.'\nkind = 'Invalidity'\n\
-         status = 'not_implemented'\n"
-    }
-
-    #[test]
-    fn entries_keep_file_order_and_resolve_by_code() {
-        let registry = CodeRegistry::parse(two_codes()).expect("well-formed");
-        let codes: Vec<&str> = registry
-            .entries()
-            .iter()
-            .map(|e| e.code().as_str())
-            .collect();
-        assert_eq!(codes, ["E001", "E003"]);
-
-        let empty = SpecErrorCode::parse("E003").expect("well-formed code");
-        let entry = registry.resolve(&empty).expect("registered");
-        assert_eq!(entry.variant().as_str(), "EmptyString");
-        assert_eq!(entry.status(), Status::NotImplemented);
-        assert_eq!(entry.kind(), ErrorKind::Invalidity);
-    }
-
-    /// A code nothing declares is an ERROR naming the code, not a `None` for
-    /// every caller to re-decide.
-    #[test]
-    fn an_unregistered_code_names_itself() {
-        let registry = CodeRegistry::parse(two_codes()).expect("well-formed");
-        let missing = SpecErrorCode::parse("E999").expect("well-formed code");
-        let why = registry.resolve(&missing).expect_err("not registered");
-        assert!(why.to_string().contains("E999"), "{why}");
-    }
-
-    /// The rule the enum's prose comment could only ask a reader to keep.
-    /// W601 was renumbered to E756 on 2026-07-16; bringing it back would
-    /// silently change what the number means in every archived report.
-    #[test]
-    fn a_retired_number_cannot_be_reused() {
-        let text = "[[retired]]\ncode = 'W601'\nreason = 'renumbered to E756'\n\
-                    [[code]]\ncode = 'W601'\nvariant = 'EmptyDependentTier'\n\
-                    summary = 'Empty dependent tier.'\nkind = 'Invalidity'\n\
-                    status = 'implemented'\n";
-        let why = CodeRegistry::parse(text).expect_err("W601 is retired");
-        assert!(
-            matches!(why, RegistryError::ReusedRetiredCode { .. }),
-            "{why:?}"
-        );
-        assert!(why.to_string().contains("renumbered to E756"), "{why}");
-    }
-
-    /// Two variants with one identifier do not compile, so the registry
-    /// refuses them where the message can name both codes rather than letting
-    /// rustc report a duplicate in generated source.
-    #[test]
-    fn two_codes_cannot_share_one_identifier() {
-        let text = "[[code]]\ncode = 'E001'\nvariant = 'Same'\nsummary = 'a.'\n\
-                    kind = 'Invalidity'\nstatus = 'implemented'\n\
-                    [[code]]\ncode = 'E002'\nvariant = 'Same'\nsummary = 'b.'\n\
-                    kind = 'Invalidity'\nstatus = 'implemented'\n";
-        let why = CodeRegistry::parse(text).expect_err("duplicate identifier");
-        assert!(
-            matches!(why, RegistryError::DuplicateVariant { .. }),
-            "{why:?}"
-        );
-    }
-
-    #[test]
-    fn one_code_cannot_be_registered_twice() {
-        let text = "[[code]]\ncode = 'E001'\nvariant = 'One'\nsummary = 'a.'\n\
-                    kind = 'Invalidity'\nstatus = 'implemented'\n\
-                    [[code]]\ncode = 'E001'\nvariant = 'Two'\nsummary = 'b.'\n\
-                    kind = 'Invalidity'\nstatus = 'implemented'\n";
-        assert!(matches!(
-            CodeRegistry::parse(text),
-            Err(RegistryError::DuplicateCode { .. })
-        ));
-    }
-
-    /// An unknown key is a load error, the property the whole format moved to
-    /// TOML for. A WIRE-FORMAT property serde owns, so no type of ours deletes
-    /// this test.
-    #[test]
-    fn an_unknown_key_is_a_load_error() {
-        let text = "[[code]]\ncode = 'E001'\nvariant = 'One'\nsummary = 'a.'\n\
-                    kind = 'Invalidity'\nstatus = 'implemented'\nseverity = 'high'\n";
-        let why = CodeRegistry::parse(text).expect_err("unknown key");
-        assert!(why.to_string().contains("severity"), "{why}");
-    }
-
-    /// Rustdoc keeps its paragraph structure, which a one-line rule destroyed.
-    ///
-    /// The regression this pins is real and was caught by the JSON schema:
-    /// E311's and E377's multi-paragraph docs were flattened into run-on
-    /// sentences by a `Summary` type that refused newlines.
-    #[test]
-    fn rustdoc_keeps_its_paragraphs_and_refuses_emptiness() {
-        let doc: Rustdoc = "First line.\n\nSecond paragraph.".parse().expect("valid");
-        assert_eq!(
-            doc.lines().collect::<Vec<_>>(),
-            ["First line.", "", "Second paragraph."],
-            "a blank line is a paragraph break, not something to collapse"
-        );
-        assert_eq!(
-            "a\r\nb".parse::<Rustdoc>().expect("valid").as_str(),
-            "a\nb",
-            "CRLF is normalized, not refused"
-        );
-        assert!("   ".parse::<Rustdoc>().is_err());
-        assert!("\n\n".parse::<Rustdoc>().is_err());
-    }
-
-    /// The identifier rule is narrower than Rust's on purpose: what it admits
-    /// never needs escaping.
-    ///
-    /// It deliberately does NOT try to tell an identifier from a code: `E202`
-    /// satisfies both rules and is a legal variant name. Stopping two codes
-    /// from compiling to one identifier is
-    /// [`RegistryError::DuplicateVariant`]'s job, and asking this type to
-    /// guess intent from spelling would be a second, weaker answer to it.
-    #[test]
-    fn a_variant_name_is_an_upper_camel_ascii_identifier() {
-        assert!("MissingFormType".parse::<VariantName>().is_ok());
-        assert!("E202".parse::<VariantName>().is_ok(), "a legal identifier");
-        assert!("2Missing".parse::<VariantName>().is_err(), "leading digit");
-        assert!("missingFormType".parse::<VariantName>().is_err());
-        assert!("Missing_Form".parse::<VariantName>().is_err());
-        assert!("Missing Form".parse::<VariantName>().is_err());
-        assert!("".parse::<VariantName>().is_err());
-    }
-}
+mod tests;

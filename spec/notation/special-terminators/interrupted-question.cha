@@ -1,0 +1,12 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*MOT:	are you +/?
+%mor:	aux|be-Fin-Ind-Pres-S2 pron|you-Prs-Nom-S2 +/?
+%wor:	are you +/?
+*CHI:	no .
+%mor:	intj|no .
+@End

@@ -1,0 +1,34 @@
+---
+source: crates/talkbank-parser-re2c/src/ast/native_tests/fixtures.rs
+expression: model
+---
+speaker:
+  Speaker: CHI
+tier_body:
+  linkers: []
+  langcode: spa
+  contents:
+    - Word:
+        category: ~
+        body:
+          - Text: un
+        form_marker: ~
+        lang: ~
+        pos_tag: ~
+        annotations: []
+        raw_text: un
+    - Word:
+        category: ~
+        body:
+          - Text: perro
+        form_marker: ~
+        lang:
+          type: explicit
+          code: spa
+        pos_tag: ~
+        annotations: []
+        raw_text: "perro@s:spa"
+  terminator:
+    type: period
+  postcodes: []
+  media_bullet: ~

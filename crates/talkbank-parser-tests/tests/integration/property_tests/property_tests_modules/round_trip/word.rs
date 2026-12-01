@@ -3,12 +3,21 @@
 //! These tests document expected behavior and regressions.
 
 use rstest::rstest;
+use talkbank_model::ChatParser;
 use talkbank_model::ErrorCollector;
 use talkbank_parser_tests::test_error::TestError;
 
-use super::helpers::parser_suite;
+use super::helpers::parser;
 
 /// Verifies representative word forms round-trip across the TreeSitterParser backend.
+/// Guards: Word fragment roundtrips preserve ten declared lexical encodings.
+/// Kind: contract
+/// Not a type: The native parser admits raw fragment extents and retains lexical alternatives
+///   before typed models are serialized. Word construction alone cannot certify actual grammar or
+///   exact writer output. Raw form markers shortening filler nonword omission fragment pitch and CA
+///   delimiter tokens must reserialize byte-identically without findings.
+/// State: [rstest-case-owns-native-state]
+/// Concurrency: [cases-own-independent-parser-isolation]
 #[rstest]
 #[case::simple("hello")]
 #[case::with_form_type_b("hello@b")]
@@ -21,30 +30,22 @@ use super::helpers::parser_suite;
 #[case::ca_pitch_up("pitch↑")]
 #[case::ca_delimiter("∆faster∆")]
 fn word_round_trip(#[case] input: &str) -> Result<(), TestError> {
-    for parser in parser_suite()? {
-        let errors = ErrorCollector::new();
-        let word = parser.0.parse_word_fragment(input, 0, &errors);
-
-        let word = word.ok_or_else(|| {
-            TestError::Failure(format!("[{}] Failed to parse '{}'", parser.name(), input))
-        })?;
-        if !errors.is_empty() {
-            return Err(TestError::Failure(format!(
-                "[{}] Parse errors for '{}': {:?}",
-                parser.name(),
-                input,
-                errors.to_vec()
-            )));
-        }
-        let output = word.to_chat();
-        if output != input {
-            return Err(TestError::Failure(format!(
-                "[{}] Round-trip failed: '{}' -> '{}'",
-                parser.name(),
-                input,
-                output
-            )));
-        }
+    let parser = parser()?;
+    let errors = ErrorCollector::new();
+    let word = parser
+        .parse_word(input, 0, &errors)
+        .ok_or_else(|| TestError::Failure(format!("Failed to parse {input:?}")))?;
+    if !errors.is_empty() {
+        return Err(TestError::Failure(format!(
+            "Parse findings for {input:?}: {:?}",
+            errors.into_vec()
+        )));
+    }
+    let output = word.to_chat();
+    if output != input {
+        return Err(TestError::Failure(format!(
+            "Round-trip failed: {input:?} -> {output:?}"
+        )));
     }
     Ok(())
 }

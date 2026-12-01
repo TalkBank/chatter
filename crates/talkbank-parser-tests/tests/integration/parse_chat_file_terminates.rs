@@ -14,7 +14,7 @@
 //! reference file, and on a long single-utterance synthetic input.
 //!
 //! History: the tree-sitter-grammar-utils reconstruction engine
-//! (`generated_traversal.rs`) matched a rule of shape
+//! (the former generated traversal) matched a rule of shape
 //! `seq(item, repeat(choice(item, ...)))` (the CHAT `contents` rule) by an
 //! UNMEMOIZED tail-fit that re-solved the whole suffix at every repeat
 //! boundary, costing O(2^n) in the number of main-tier content items. Long
@@ -56,9 +56,24 @@ fn parses_within_budget(content: String) -> bool {
     rx.recv_timeout(PARSE_BUDGET).is_ok()
 }
 
+// Test concurrency talkbank-parser-tests-parse-chat-file-terminates-isolation: one owned
+// worker/channel per input; on regression a timed-out worker is detached until test process exit,
+// not a proof of cancellation.
+
+// Test state talkbank-parser-tests-parse-chat-file-terminates-state: real native worker threads
+// and monotonic receive timeouts establish completion; reference cases read canonical immutable
+// sources.
+
 /// Every reference conversation file that historically exercised the blowup,
-/// plus the whole reference set is covered by `reference_corpus_parses`; here we
+/// plus the whole reference set is covered by `roundtrip_reference_corpus`; here we
 /// pin the three known-pathological files by name.
+/// Guards: three historically pathological reference files complete within the parse budget
+/// Kind: measurement
+/// Not a type: The real worker owns parser/source and sends completion through a channel; a
+///   measured wall-clock observation cannot be replaced by admitted model types. The native
+///   reconstruction engine must avoid the observed exponential runtime on real sources.
+/// State: [talkbank-parser-tests-parse-chat-file-terminates-state]
+/// Concurrency: [talkbank-parser-tests-parse-chat-file-terminates-isolation]
 #[test]
 fn reference_files_parse_in_bounded_time() {
     let files = [
@@ -80,6 +95,13 @@ fn reference_files_parse_in_bounded_time() {
 /// the `contents` repeat over content items is where the blowup lived, and it
 /// needs no groups, retraces, or dependent tiers. Thirty words would take
 /// astronomically long under the pre-fix O(2^n) engine.
+/// Guards: thirty content items complete within the parse budget
+/// Kind: measurement
+/// Not a type: The real worker owns parser/source and sends completion through a channel; a
+///   measured wall-clock observation cannot be replaced by admitted model types. Algorithmic
+///   runtime over repeated raw content remains a measured behavior.
+/// State: [talkbank-parser-tests-parse-chat-file-terminates-state]
+/// Concurrency: [talkbank-parser-tests-parse-chat-file-terminates-isolation]
 #[test]
 fn long_single_utterance_parses_in_bounded_time() {
     let words = (0..30)

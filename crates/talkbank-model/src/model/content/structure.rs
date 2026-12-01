@@ -138,6 +138,7 @@ impl<'a> RetraceRef<'a> {
     /// route back through [`ContentStructure`] or re-match the enum, which is
     /// the hand-rolled walk this module exists to remove.
     #[inline]
+    #[must_use]
     pub fn scoped_annotations(self) -> &'a [ContentAnnotation] {
         match self {
             Self::Annotated(annotated) => annotated.scoped_annotations(),
@@ -151,7 +152,8 @@ impl<'a> RetraceRef<'a> {
     /// construct. When located, the annotated spelling's span includes its
     /// annotations; the inner retrace's span does not.
     #[inline]
-    pub fn inner(self) -> &'a Retrace {
+    #[must_use]
+    pub const fn inner(self) -> &'a Retrace {
         match self {
             Self::Bare(retrace) => retrace,
             Self::Annotated(annotated) => &annotated.inner,
@@ -161,7 +163,7 @@ impl<'a> RetraceRef<'a> {
     /// Where this retrace is, INCLUDING its annotations when it has them.
     #[inline]
     #[must_use]
-    pub fn location(self) -> crate::Location {
+    pub const fn location(self) -> crate::Location {
         match self {
             Self::Bare(retrace) => retrace.location,
             Self::Annotated(annotated) => annotated.location,
@@ -215,7 +217,7 @@ pub struct QuotationRef<'a> {
 impl<'a> QuotationRef<'a> {
     /// A quotation carrying no annotations.
     #[inline]
-    fn bare(quotation: &'a Quotation) -> Self {
+    const fn bare(quotation: &'a Quotation) -> Self {
         Self {
             quotation,
             annotations: &[],
@@ -248,6 +250,7 @@ pub enum AngleAnnotations<'a> {
 
 impl<'a> AngleAnnotations<'a> {
     /// Annotation contents for language and alignment traversal.
+    #[must_use]
     pub fn as_slice(self) -> &'a [ContentAnnotation] {
         match self {
             Self::Missing => &[],
@@ -274,7 +277,7 @@ pub struct AngleRef<'a> {
 impl<'a> AngleRef<'a> {
     /// A group whose required annotations are missing.
     #[inline]
-    fn bare(group: &'a Group) -> Self {
+    const fn bare(group: &'a Group) -> Self {
         Self {
             group,
             annotations: AngleAnnotations::Missing,
@@ -284,7 +287,7 @@ impl<'a> AngleRef<'a> {
 
     /// A group carrying its own admitted scoped annotations.
     #[inline]
-    fn annotated(annotated: &'a Annotated<Group>) -> Self {
+    const fn annotated(annotated: &'a Annotated<Group>) -> Self {
         Self {
             group: &annotated.inner,
             annotations: AngleAnnotations::Present(&annotated.scoped_annotations),
@@ -297,7 +300,6 @@ impl<'a> AngleRef<'a> {
         match self.annotations {
             AngleAnnotations::Missing => errors.report(crate::ParseError::at_location(
                 crate::ErrorCode::MissingRequiredElement,
-                crate::Severity::Error,
                 self.location,
                 "Angle-bracket group requires a following annotation",
             )),
@@ -325,6 +327,10 @@ pub enum LeafContent<'a> {
     /// long-feature and nonvocal delimiters: notation ABOUT the
     /// utterance rather than speech in it.
     Notation,
+    /// A stretch neither parser could read, kept as written: what it holds
+    /// (words or not) is unknown, so a rule about what an item holds cannot
+    /// decide over it.
+    Unreadable(&'a super::UnreadableContent),
     /// Underline opening marker, with a location when source-derived.
     UnderlineBegin(crate::Location),
     /// Underline closing marker, with a location when source-derived.
@@ -345,14 +351,29 @@ pub struct LeafRef<'a> {
     pub content: LeafContent<'a>,
     /// The annotations scoped to it, empty when it carries none.
     pub annotations: &'a [ContentAnnotation],
+    /// Where the leaf is, INCLUDING its annotations when it has them
+    /// (`Unlocated` for a constructed or imported value). Every leaf type
+    /// records its own location, so this is never a fallback.
+    pub location: crate::Location,
 }
 
 impl<'a> LeafRef<'a> {
-    /// A leaf carrying no annotations.
-    const fn bare(content: LeafContent<'a>) -> Self {
+    /// A leaf carrying no annotations, at `location`.
+    const fn bare(content: LeafContent<'a>, location: crate::Location) -> Self {
         Self {
             content,
             annotations: &[],
+            location,
+        }
+    }
+
+    /// A leaf carrying `annotated`'s annotations, located by its span, which
+    /// covers them.
+    fn annotated<T>(content: LeafContent<'a>, annotated: &'a crate::model::Annotated<T>) -> Self {
+        Self {
+            content,
+            annotations: annotated.scoped_annotations(),
+            location: annotated.location,
         }
     }
 }
@@ -393,7 +414,7 @@ impl WordRef<'_> {
     /// disagree where nothing would notice.
     #[inline]
     #[must_use]
-    pub fn location(self) -> crate::Location {
+    pub const fn location(self) -> crate::Location {
         match self {
             Self::Bare(word) => word.location,
             Self::Annotated(annotated) => annotated.location,
@@ -460,6 +481,7 @@ pub enum GroupRef<'a> {
 impl<'a> GroupRef<'a> {
     /// The annotations scoped to this group.
     #[inline]
+    #[must_use]
     pub fn scoped_annotations(self) -> &'a [ContentAnnotation] {
         match self {
             Self::Angle(group) => group.annotations.as_slice(),
@@ -470,7 +492,8 @@ impl<'a> GroupRef<'a> {
 
     /// The content this group encloses.
     #[inline]
-    pub fn content(self) -> &'a BracketedContent {
+    #[must_use]
+    pub const fn content(self) -> &'a BracketedContent {
         match self {
             Self::Angle(group) => &group.group.content,
             Self::Quotation(quotation) => &quotation.quotation.content,
@@ -486,7 +509,8 @@ impl<'a> ContentStructure<'a> {
     /// Folds the two container-bearing variants together for walkers that only
     /// need to recurse and do not care which kind of container they are in.
     #[inline]
-    pub fn enclosed(self) -> Option<&'a BracketedContent> {
+    #[must_use]
+    pub const fn enclosed(self) -> Option<&'a BracketedContent> {
         match self {
             Self::Retrace(retrace) => Some(&retrace.inner().content),
             Self::Group(group) => Some(group.content()),
@@ -514,7 +538,7 @@ pub enum Descend {
     Stop,
 }
 
-impl<'a> ContentStructure<'a> {
+impl ContentStructure<'_> {
     /// Visit this item, then whatever it encloses, outermost first.
     ///
     /// # Why descent has ONE owner
@@ -552,27 +576,27 @@ impl<'a> ContentStructure<'a> {
             Descend::Into => {}
         }
         if let Some(content) = self.enclosed() {
-            for item in content.content.iter() {
+            for item in &content.content {
                 item.structure().walk_inner(visit)?;
             }
         }
         core::ops::ControlFlow::Continue(())
     }
 
-    /// Where this item is, when it carries a span of its own.
+    /// Where this item is, including its annotations when it has them.
     ///
-    /// `None` only for a leaf: events, pauses, actions, CA markers, bullets and
-    /// the delimiters record no location of their own, so a caller wanting to
-    /// report about one falls back to the tier's location and should say so.
-    /// Every other ref type answers infallibly.
+    /// Infallible: every item, leaves included, records its own location
+    /// (`Unlocated` only for a constructed or imported value). Until
+    /// 2026-11-26 a leaf answered `None` here, on the belief that events,
+    /// pauses and the delimiters record none; each of them does.
     #[inline]
     #[must_use]
-    pub fn location(self) -> Option<crate::Location> {
+    pub const fn location(self) -> crate::Location {
         match self {
-            Self::Word(word) => Some(word.location()),
-            Self::Retrace(retrace) => Some(retrace.location()),
-            Self::Group(group) => Some(group.location()),
-            Self::Leaf(_) => None,
+            Self::Word(word) => word.location(),
+            Self::Retrace(retrace) => retrace.location(),
+            Self::Group(group) => group.location(),
+            Self::Leaf(leaf) => leaf.location,
         }
     }
 
@@ -608,6 +632,20 @@ impl<'a> ContentStructure<'a> {
         });
         found
     }
+
+    /// Whether this item is, or encloses, an unreadable stretch, over which
+    /// a rule about what the item holds cannot decide.
+    pub fn holds_unreadable(self) -> bool {
+        let mut found = false;
+        self.walk(&mut |structure| match structure {
+            Self::Leaf(leaf) if matches!(leaf.content, LeafContent::Unreadable(_)) => {
+                found = true;
+                Descend::Stop
+            }
+            Self::Word(_) | Self::Retrace(_) | Self::Group(_) | Self::Leaf(_) => Descend::Into,
+        });
+        found
+    }
 }
 
 impl<'a> ContentStructure<'a> {
@@ -622,6 +660,7 @@ impl<'a> ContentStructure<'a> {
     ///
     /// Scoped to the item itself, NOT to anything beneath it: a caller asking
     /// about a container's contents walks [`ContentStructure::enclosed`].
+    #[must_use]
     pub fn scoped_annotations(self) -> &'a [ContentAnnotation] {
         match self {
             Self::Word(word) => word.scoped_annotations(),
@@ -641,6 +680,7 @@ impl<'a> WordRef<'a> {
     /// made here. The predecessor decided all three by hand and answered wrong
     /// for `Replaced`.
     #[inline]
+    #[must_use]
     pub fn scoped_annotations(self) -> &'a [ContentAnnotation] {
         match self {
             Self::Annotated(annotated) => annotated.scoped_annotations(),
@@ -650,6 +690,12 @@ impl<'a> WordRef<'a> {
     }
 }
 
+/// A notation leaf (separators, bullets, freecodes, actions, the long-feature
+/// and nonvocal delimiters) carrying no annotations, at `location`.
+const fn notation<'a>(location: crate::Location) -> ContentStructure<'a> {
+    ContentStructure::Leaf(LeafRef::bare(LeafContent::Notation, location))
+}
+
 impl UtteranceContent {
     /// Classify this item for traversal. See [`ContentStructure`].
     ///
@@ -657,6 +703,7 @@ impl UtteranceContent {
     /// walk in the crate, and `[profile.release]` here deliberately carries no
     /// LTO, so a cross-codegen-unit call would not be inlined on its own.
     #[inline]
+    #[must_use]
     pub fn structure(&self) -> ContentStructure<'_> {
         match self {
             Self::Word(word) => ContentStructure::Word(WordRef::Bare(word)),
@@ -666,15 +713,15 @@ impl UtteranceContent {
             Self::AnnotatedRetrace(annotated) => {
                 ContentStructure::Retrace(RetraceRef::Annotated(annotated))
             }
-            Self::AnnotatedEvent(annotated) => ContentStructure::Leaf(LeafRef {
-                content: LeafContent::Spoken,
-                annotations: annotated.scoped_annotations(),
-            }),
-            Self::Action(_) => ContentStructure::Leaf(LeafRef::bare(LeafContent::Notation)),
-            Self::AnnotatedAction(annotated) => ContentStructure::Leaf(LeafRef {
-                content: LeafContent::Notation,
-                annotations: annotated.scoped_annotations(),
-            }),
+            Self::AnnotatedEvent(annotated) => {
+                ContentStructure::Leaf(LeafRef::annotated(LeafContent::Spoken, annotated))
+            }
+            Self::Action(action) => {
+                ContentStructure::Leaf(LeafRef::bare(LeafContent::Notation, action.location))
+            }
+            Self::AnnotatedAction(annotated) => {
+                ContentStructure::Leaf(LeafRef::annotated(LeafContent::Notation, annotated))
+            }
             Self::Group(group) => ContentStructure::Group(GroupRef::Angle(AngleRef::bare(group))),
             Self::AnnotatedGroup(annotated) => {
                 ContentStructure::Group(GroupRef::Angle(AngleRef::annotated(annotated)))
@@ -687,34 +734,44 @@ impl UtteranceContent {
             }
             Self::UnderlineBegin(marker) => ContentStructure::Leaf(LeafRef::bare(
                 LeafContent::UnderlineBegin(marker.location()),
+                marker.location(),
             )),
-            Self::UnderlineEnd(marker) => {
-                ContentStructure::Leaf(LeafRef::bare(LeafContent::UnderlineEnd(marker.location())))
-            }
+            Self::UnderlineEnd(marker) => ContentStructure::Leaf(LeafRef::bare(
+                LeafContent::UnderlineEnd(marker.location()),
+                marker.location(),
+            )),
             Self::PhoGroup(group) => ContentStructure::Group(GroupRef::Pho(group)),
             Self::SinGroup(group) => ContentStructure::Group(GroupRef::Sin(group)),
             // Listed rather than caught by `_`: a catch-all here would route a
             // future container variant to "leaf", which is the exact drift this
             // module exists to end.
-            Self::OverlapPoint(point) => {
-                ContentStructure::Leaf(LeafRef::bare(LeafContent::OverlapPoint(point)))
+            Self::OverlapPoint(point) => ContentStructure::Leaf(LeafRef::bare(
+                LeafContent::OverlapPoint(point),
+                point.location,
+            )),
+            Self::OtherSpokenEvent(event) => ContentStructure::Leaf(LeafRef::bare(
+                LeafContent::Interposed(event.word()),
+                event.location,
+            )),
+            Self::Pause(pause) => {
+                ContentStructure::Leaf(LeafRef::bare(LeafContent::Pause, pause.location))
             }
-            Self::OtherSpokenEvent(event) => {
-                ContentStructure::Leaf(LeafRef::bare(LeafContent::Interposed(event.word())))
+            Self::Event(event) => {
+                ContentStructure::Leaf(LeafRef::bare(LeafContent::Spoken, event.location))
             }
-            Self::Pause(_) => ContentStructure::Leaf(LeafRef::bare(LeafContent::Pause)),
-            Self::Event(_) => ContentStructure::Leaf(LeafRef::bare(LeafContent::Spoken)),
-            Self::OrphanAnnotation(_)
-            | Self::Freecode(_)
-            | Self::Separator(_)
-            | Self::InternalBullet(_)
-            | Self::LongFeatureBegin(_)
-            | Self::LongFeatureEnd(_)
-            | Self::NonvocalBegin(_)
-            | Self::NonvocalEnd(_)
-            | Self::NonvocalSimple(_) => {
-                ContentStructure::Leaf(LeafRef::bare(LeafContent::Notation))
-            }
+            Self::Unreadable(stretch) => ContentStructure::Leaf(LeafRef::bare(
+                LeafContent::Unreadable(stretch),
+                stretch.location,
+            )),
+            Self::OrphanAnnotation(orphan) => notation(orphan.location()),
+            Self::Freecode(freecode) => notation(freecode.location),
+            Self::Separator(separator) => notation(separator.location()),
+            Self::InternalBullet(bullet) => notation(bullet.location()),
+            Self::LongFeatureBegin(begin) => notation(begin.location),
+            Self::LongFeatureEnd(end) => notation(end.location),
+            Self::NonvocalBegin(begin) => notation(begin.location),
+            Self::NonvocalEnd(end) => notation(end.location),
+            Self::NonvocalSimple(simple) => notation(simple.location),
         }
     }
 }
@@ -722,6 +779,7 @@ impl UtteranceContent {
 impl BracketedItem {
     /// Classify this item for traversal. See [`ContentStructure`].
     #[inline]
+    #[must_use]
     pub fn structure(&self) -> ContentStructure<'_> {
         match self {
             Self::Word(word) => ContentStructure::Word(WordRef::Bare(word)),
@@ -743,41 +801,49 @@ impl BracketedItem {
             }
             Self::UnderlineBegin(marker) => ContentStructure::Leaf(LeafRef::bare(
                 LeafContent::UnderlineBegin(marker.location()),
+                marker.location(),
             )),
-            Self::UnderlineEnd(marker) => {
-                ContentStructure::Leaf(LeafRef::bare(LeafContent::UnderlineEnd(marker.location())))
-            }
+            Self::UnderlineEnd(marker) => ContentStructure::Leaf(LeafRef::bare(
+                LeafContent::UnderlineEnd(marker.location()),
+                marker.location(),
+            )),
             Self::PhoGroup(group) => ContentStructure::Group(GroupRef::Pho(group)),
             Self::SinGroup(group) => ContentStructure::Group(GroupRef::Sin(group)),
-            Self::AnnotatedEvent(annotated) => ContentStructure::Leaf(LeafRef {
-                content: LeafContent::Spoken,
-                annotations: annotated.scoped_annotations(),
-            }),
-            Self::AnnotatedAction(annotated) => ContentStructure::Leaf(LeafRef {
-                content: LeafContent::Notation,
-                annotations: annotated.scoped_annotations(),
-            }),
+            Self::AnnotatedEvent(annotated) => {
+                ContentStructure::Leaf(LeafRef::annotated(LeafContent::Spoken, annotated))
+            }
+            Self::AnnotatedAction(annotated) => {
+                ContentStructure::Leaf(LeafRef::annotated(LeafContent::Notation, annotated))
+            }
             // Exhaustive for the same reason as above.
-            Self::OverlapPoint(point) => {
-                ContentStructure::Leaf(LeafRef::bare(LeafContent::OverlapPoint(point)))
+            Self::OverlapPoint(point) => ContentStructure::Leaf(LeafRef::bare(
+                LeafContent::OverlapPoint(point),
+                point.location,
+            )),
+            Self::OtherSpokenEvent(event) => ContentStructure::Leaf(LeafRef::bare(
+                LeafContent::Interposed(event.word()),
+                event.location,
+            )),
+            Self::Pause(pause) => {
+                ContentStructure::Leaf(LeafRef::bare(LeafContent::Pause, pause.location))
             }
-            Self::OtherSpokenEvent(event) => {
-                ContentStructure::Leaf(LeafRef::bare(LeafContent::Interposed(event.word())))
+            Self::Event(event) => {
+                ContentStructure::Leaf(LeafRef::bare(LeafContent::Spoken, event.location))
             }
-            Self::Pause(_) => ContentStructure::Leaf(LeafRef::bare(LeafContent::Pause)),
-            Self::Event(_) => ContentStructure::Leaf(LeafRef::bare(LeafContent::Spoken)),
-            Self::Action(_)
-            | Self::Separator(_)
-            | Self::InternalBullet(_)
-            | Self::OrphanAnnotation(_)
-            | Self::Freecode(_)
-            | Self::LongFeatureBegin(_)
-            | Self::LongFeatureEnd(_)
-            | Self::NonvocalBegin(_)
-            | Self::NonvocalEnd(_)
-            | Self::NonvocalSimple(_) => {
-                ContentStructure::Leaf(LeafRef::bare(LeafContent::Notation))
-            }
+            Self::Unreadable(stretch) => ContentStructure::Leaf(LeafRef::bare(
+                LeafContent::Unreadable(stretch),
+                stretch.location,
+            )),
+            Self::Action(action) => notation(action.location),
+            Self::OrphanAnnotation(orphan) => notation(orphan.location()),
+            Self::Freecode(freecode) => notation(freecode.location),
+            Self::Separator(separator) => notation(separator.location()),
+            Self::InternalBullet(bullet) => notation(bullet.location()),
+            Self::LongFeatureBegin(begin) => notation(begin.location),
+            Self::LongFeatureEnd(end) => notation(end.location),
+            Self::NonvocalBegin(begin) => notation(begin.location),
+            Self::NonvocalEnd(end) => notation(end.location),
+            Self::NonvocalSimple(simple) => notation(simple.location),
         }
     }
 }
@@ -805,7 +871,7 @@ impl GroupRef<'_> {
     /// Source location of the group, or `Unlocated` for a constructed/imported value.
     #[inline]
     #[must_use]
-    pub fn location(self) -> crate::Location {
+    pub const fn location(self) -> crate::Location {
         match self {
             Self::Angle(group) => group.location,
             Self::Quotation(quotation) => quotation.location,
@@ -819,7 +885,7 @@ impl GroupRef<'_> {
     /// Which kind of container this is.
     #[inline]
     #[must_use]
-    pub fn kind(self) -> GroupKind {
+    pub const fn kind(self) -> GroupKind {
         match self {
             Self::Angle(_) => GroupKind::Angle,
             Self::Quotation(_) => GroupKind::Quotation,
@@ -870,7 +936,9 @@ impl<'a> GroupMut<'a> {
     /// together sound.
     #[inline]
     #[must_use]
-    pub fn into_parts(self) -> (GroupKind, &'a [ContentAnnotation], &'a mut BracketedContent) {
+    pub const fn into_parts(
+        self,
+    ) -> (GroupKind, &'a [ContentAnnotation], &'a mut BracketedContent) {
         (self.kind, self.scoped_annotations, self.content)
     }
 }
@@ -944,6 +1012,7 @@ impl UtteranceContent {
             | Self::AnnotatedAction(_)
             | Self::Pause(_)
             | Self::OrphanAnnotation(_)
+            | Self::Unreadable(_)
             | Self::Freecode(_)
             | Self::Separator(_)
             | Self::InternalBullet(_)
@@ -1015,6 +1084,7 @@ impl BracketedItem {
             | Self::Separator(_)
             | Self::InternalBullet(_)
             | Self::OrphanAnnotation(_)
+            | Self::Unreadable(_)
             | Self::Freecode(_)
             | Self::LongFeatureBegin(_)
             | Self::LongFeatureEnd(_)
@@ -1044,14 +1114,21 @@ mod container_mut_tests {
     /// unconditional descent, and
     /// this pins the empty-slice half of that argument at the source. A type
     /// cannot state it: `&'a [ContentAnnotation]` admits both empty and not.
+    /// Guards: Bare angle and quotation containers expose empty annotation slices.
+    /// Kind: contract
+    /// Not a type: `ContainerMut` borrows owned nested content and exposes group-kind-specific
+    ///   annotation slices. Runtime variant dispatch must preserve unconditional descent and
+    ///   distinguish angle from quotation kinds.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn unannotated_containers_carry_no_annotations() {
+    fn unannotated_containers_carry_no_annotations() -> Result<(), Box<dyn std::error::Error>> {
         let mut bare_group = UtteranceContent::Group(Group::new(
             crate::Location::Unlocated,
             BracketedContent::new(Vec::new()),
         ));
         let Some(ContainerMut::Group(group)) = bare_group.container_mut() else {
-            panic!("a bare group is a container");
+            return Err("a bare group is a container".into());
         };
         let (kind, annotations, _) = group.into_parts();
         assert_eq!(kind, GroupKind::Angle);
@@ -1062,7 +1139,7 @@ mod container_mut_tests {
             BracketedContent::new(Vec::new()),
         ));
         let Some(ContainerMut::Group(group)) = bare_quotation.container_mut() else {
-            panic!("a bare quotation is a container");
+            return Err("a bare quotation is a container".into());
         };
         let (kind, annotations, _) = group.into_parts();
         assert_eq!(
@@ -1071,9 +1148,17 @@ mod container_mut_tests {
             "a quotation is not an angle group"
         );
         assert!(annotations.is_empty(), "a bare quotation gates on nothing");
+        Ok(())
     }
 
     /// A leaf is not a container, so a walker cannot descend into one.
+    /// Guards: A pause leaf exposes no mutable nested container.
+    /// Kind: contract
+    /// Not a type: `ContainerMut` borrows owned nested content and exposes group-kind-specific
+    ///   annotation slices. The dynamic `UtteranceContent` projection must withhold container access
+    ///   for a pause variant.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_leaf_has_no_container() {
         let mut pause = UtteranceContent::Pause(crate::model::Pause::new(

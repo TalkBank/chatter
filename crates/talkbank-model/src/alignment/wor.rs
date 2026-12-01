@@ -10,8 +10,8 @@
 //! mismatches are tolerated (stale `%wor` after main-tier edits is
 //! legitimate), and error codes were never surfaced. This module replaces
 //! that machinery with a sidecar summary plus [`WorTimingBinding`]. Binding
-//! proves only whether counts match under a named membership policy. A
-//! count-matched pair must then pass [`corroborate_wor_timing`], which compares
+//! proves positional placement under a named membership policy. A
+//! placed pair must then pass [`corroborate_wor_timing`], which compares
 //! the canonical display-token sequences and refuses detectable same-count
 //! edits without treating `%wor` text as lexical authority.
 //! [`assess_wor_timing_sequence`] provides a third transition for
@@ -29,20 +29,19 @@ use talkbank_derive::SpanShift;
 /// Describes the correspondence between the main tier's Wor-filtered words
 /// and the entries in a `%wor` tier, at the moment of read.
 ///
-/// Variants express the observed count relationship, not *whether validation
-/// passes* or whether common origin is proved. `%wor` has no validation
-/// contract against the main tier; the presence of drift is a fact to report
-/// to callers, not an error.
+/// Variants describe placement. `%wor` placement is independent of
+/// transcript validity and does not prove common origin.
 ///
-/// - [`Positional`](Self::Positional), filtered counts matched, so legacy
-///   metadata records that the positional convention is available. Equal
-///   counts do not prove that the two sequences share origin after a
-///   same-count edit. Timing consumers should use [`bind_wor_timing`] so the
-///   evidence limitation remains explicit in the returned state.
+/// - [`Positional`](Self::Positional), all recorded slots have a provisional
+///   placement. The count is of words; a placed `xxx` stretch is not a
+///   word. Timing consumers still call [`bind_wor_timing`] and
+///   [`corroborate_wor_timing`].
 /// - [`Drifted`](Self::Drifted), filtered counts differ (typically a main
 ///   tier edit after `align` without a re-run). No positional correspondence
 ///   is available; timing recovery must be skipped or the file must be
 ///   re-aligned. Carries the two counts so callers can log or display them.
+/// - [`UnplacedUntranscribed`](Self::UnplacedUntranscribed), one or more
+///   supplied `xxx` entries have no unique source position.
 ///
 /// `None` at the containing [`Option<WorTimingSidecar>`] level on
 /// [`AlignmentSet`](crate::model::AlignmentSet) means the utterance has no
@@ -52,23 +51,48 @@ use talkbank_derive::SpanShift;
 )]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WorTimingSidecar {
-    /// Filtered main-tier and `%wor` word counts match. Position is the legacy
-    /// correspondence convention; `count` is the common length.
+    /// All recorded slots have a unique position under the membership policy.
     Positional {
-        /// Shared length of the Wor-filtered main sequence and `%wor.words()`.
+        /// Number of paired word slots. A uniquely placed `xxx` is the slot
+        /// of an untranscribed stretch and is not counted, so a tier that
+        /// writes the slot and one that omits it report the same count.
         count: usize,
     },
     /// Filtered counts differ. No positional correspondence is defined.
     Drifted {
         /// Number of Wor-filtered main-tier words.
         main_count: usize,
-        /// Number of `%wor.words()` entries.
+        /// Number of `%wor.words()` entries; a written `xxx` is not one.
         wor_count: usize,
+    },
+    /// An explicitly supplied `xxx` has no unique placement.
+    UnplacedUntranscribed {
+        /// Number of required main-tier slots, excluding optional `xxx`.
+        main_count: usize,
+        /// Number of recorded words plus the supplied `xxx` markers.
+        wor_count: usize,
+        /// Why placement was refused.
+        reason: WorUntranscribedPlacement,
     },
 }
 
+/// Why a supplied `xxx` could not be placed on the main tier.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, JsonSchema, SpanShift,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum WorUntranscribedPlacement {
+    /// Some but not all markers in a consecutive source run were supplied.
+    Ambiguous,
+    /// There is no remaining main-tier `xxx` at this recorded position.
+    Unmatched,
+}
+
+mod placement;
 mod projection;
+mod stretch;
 pub use projection::{WorMainTierProjection, WorSlotMembershipPolicy, WorSourceContent};
+pub use stretch::WorUntranscribedStretch;
 
 mod correspondence;
 pub use correspondence::{
@@ -79,13 +103,21 @@ pub use correspondence::{
 mod complete_slots;
 pub use complete_slots::CompleteWorTimingSlots;
 
+mod timing_sequence;
+pub use timing_sequence::{
+    CompleteWorTimingSlot, CompleteWorTimings, EmptyWorTimingSequence, RejectedWorTimingSequence,
+    WorAdjacentTimingRelation, WorTimingHull, WorTimingSequence, WorTimingSequenceIssue,
+    assess_wor_timing_sequence,
+};
+
 /// Number of main-tier slots admitted by the selected `%wor` policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MainWorSlotCount(usize);
 
 impl MainWorSlotCount {
     /// Return the primitive count at reporting or comparison boundaries.
-    pub fn get(self) -> usize {
+    #[must_use]
+    pub const fn get(self) -> usize {
         self.0
     }
 }
@@ -96,13 +128,15 @@ impl std::fmt::Display for MainWorSlotCount {
     }
 }
 
-/// Number of word entries physically present on a `%wor` tier.
+/// Number of word entries physically present on a `%wor` tier. A refusal
+/// about a written `xxx` also counts the tier's `xxx` markers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WorTierSlotCount(usize);
 
 impl WorTierSlotCount {
     /// Return the primitive count at reporting or comparison boundaries.
-    pub fn get(self) -> usize {
+    #[must_use]
+    pub const fn get(self) -> usize {
         self.0
     }
 }
@@ -119,10 +153,9 @@ impl WorTierSlotCount {
 pub enum WorTimingBinding<'main> {
     /// No `%wor` tier was present.
     Missing(MissingWorTimings),
-    /// Main-policy and `%wor` slot counts differed.
+    /// The sidecar could not be placed under the main-tier policy.
     Drifted(WorTimingDrift),
-    /// Slot counts matched under the named policy. Position supplies the
-    /// correspondence convention, but equal counts do not prove common origin.
+    /// Every sidecar slot was placed. The pairing still needs lexical corroboration.
     CountMatched(CountMatchedWorTimings<'main>),
 }
 
@@ -135,12 +168,14 @@ pub struct MissingWorTimings {
 
 impl MissingWorTimings {
     /// Membership policy used to count eligible main-tier slots.
-    pub fn membership_policy(&self) -> WorSlotMembershipPolicy {
+    #[must_use]
+    pub const fn membership_policy(&self) -> WorSlotMembershipPolicy {
         self.policy
     }
 
     /// Eligible main-tier slot count despite the missing sidecar.
-    pub fn main_count(&self) -> MainWorSlotCount {
+    #[must_use]
+    pub const fn main_count(&self) -> MainWorSlotCount {
         self.main_count
     }
 }
@@ -151,57 +186,100 @@ pub struct WorTimingDrift {
     policy: WorSlotMembershipPolicy,
     main_count: MainWorSlotCount,
     wor_count: WorTierSlotCount,
+    unintelligible: Option<WorUntranscribedPlacement>,
 }
 
 impl WorTimingDrift {
     /// Membership policy used to count eligible main-tier slots.
-    pub fn membership_policy(&self) -> WorSlotMembershipPolicy {
+    #[must_use]
+    pub const fn membership_policy(&self) -> WorSlotMembershipPolicy {
         self.policy
     }
 
     /// Eligible main-tier slot count.
-    pub fn main_count(&self) -> MainWorSlotCount {
+    #[must_use]
+    pub const fn main_count(&self) -> MainWorSlotCount {
         self.main_count
     }
 
     /// Physical `%wor` word-entry count.
-    pub fn wor_count(&self) -> WorTierSlotCount {
+    #[must_use]
+    pub const fn wor_count(&self) -> WorTierSlotCount {
         self.wor_count
+    }
+
+    /// Placement failure for a supplied marker, if the binding had one.
+    #[must_use]
+    pub const fn untranscribed_placement(&self) -> Option<WorUntranscribedPlacement> {
+        self.unintelligible
+    }
+
+    fn into_sidecar(self) -> WorTimingSidecar {
+        let main_count = self.main_count.get();
+        let wor_count = self.wor_count.get();
+        match self.unintelligible {
+            Some(reason) => WorTimingSidecar::UnplacedUntranscribed {
+                main_count,
+                wor_count,
+                reason,
+            },
+            None => WorTimingSidecar::Drifted {
+                main_count,
+                wor_count,
+            },
+        }
     }
 }
 
-/// Main-tier and `%wor` lexical slots after equal counts were proved.
+/// Main-tier and recorded slots after positional placement was proved.
 ///
 /// Construction is private to the projection's checked binding transitions,
-/// also reached through [`bind_wor_timing`]. They prove only equal slot counts
-/// under the named policy. This state exposes the count and borrowed word pairs,
-/// not corroborated timing slots. Its private sequences are
+/// also reached through [`bind_wor_timing`]. This state exposes the admitted
+/// count and borrowed word pairs,
+/// not corroborated timing slots. Its private pairs are
 /// consumed by [`corroborate_wor_timing`] before a caller can obtain corroborated
 /// timing slots. The borrowed words themselves retain their original fields;
 /// reading a bullet through a word is not timing admission.
 #[derive(Debug, PartialEq)]
 pub struct CountMatchedWorTimings<'main> {
     policy: WorSlotMembershipPolicy,
-    main_slots: Vec<projection::ProjectedWorWord<'main>>,
-    wor_slots: Vec<&'main Word>,
+    tier: &'main WorTier,
+    slots: Vec<CountMatchedWorSlot<'main>>,
+    stretches: Vec<CountMatchedWorStretch<'main>>,
+}
+
+#[derive(Debug, PartialEq)]
+struct CountMatchedWorSlot<'main> {
+    main: projection::ProjectedWorWord<'main>,
+    recorded: &'main Word,
+}
+
+/// A main-tier `xxx` beside the written `xxx` slot placed on it. Both sides
+/// are the same marker by type, so there is no spelling to corroborate.
+#[derive(Debug, PartialEq)]
+struct CountMatchedWorStretch<'main> {
+    main: projection::ProjectedWorStretch<'main>,
+    bullet: Option<&'main Bullet>,
 }
 
 impl<'main> CountMatchedWorTimings<'main> {
-    /// Membership policy whose equal-count result admitted this pairing.
-    pub fn membership_policy(&self) -> WorSlotMembershipPolicy {
+    /// Membership policy that admitted this pairing.
+    #[must_use]
+    pub const fn membership_policy(&self) -> WorSlotMembershipPolicy {
         self.policy
     }
 
-    /// The positional pairing, main-tier slot beside the `%wor` word at the
-    /// same position. This is the convention `corroborate_wor_timing`
+    /// The positional pairing, main-tier word slot beside the `%wor` word at
+    /// the same position. A placed `xxx` stretch is not a pair of words and
+    /// is not here, exactly as it is not in [`WorTier::words`]. This is the
+    /// convention `corroborate_wor_timing`
     /// compares under; a consumer that rewrites `%wor` in the main tier's
     /// terms (the sanitizer) pairs through it rather than zipping by hand,
     /// so it cannot pair a drifted tier.
-    pub fn pairs(&self) -> impl Iterator<Item = (&'main Word, &'main Word)> + '_ {
-        self.main_slots
+    pub fn pairs(&self) -> impl ExactSizeIterator<Item = (&'main Word, &'main Word)> + '_ {
+        self.slots
             .iter()
-            .map(|slot| slot.word())
-            .zip(self.wor_slots.iter().copied())
+            .map(|slot| (slot.main.word(), slot.recorded))
     }
 
     /// Admitted main-tier display text in this count-matched pairing's order.
@@ -211,18 +289,29 @@ impl<'main> CountMatchedWorTimings<'main> {
     /// neither lexical corroboration nor the validity of the original word.
     pub fn main_display_texts(
         &self,
-    ) -> impl Iterator<Item = crate::model::NonEmptyStr<'main>> + '_ {
-        self.main_slots.iter().map(|slot| slot.display_text())
+    ) -> impl ExactSizeIterator<Item = crate::model::NonEmptyStr<'main>> + '_ {
+        self.slots.iter().map(|slot| slot.main.display_text())
     }
 
-    /// Shared slot count proved by the count-matching transition.
-    pub fn slot_count(&self) -> MainWorSlotCount {
-        MainWorSlotCount(self.main_slots.len())
+    /// Each main-tier slot's display word, in this pairing's order: the
+    /// word a generated `%wor` carries for that slot, unlocated and with no
+    /// bullet, so a linkage's `_` is its join item. A consumer that rewrites
+    /// `%wor` words in the main tier's terms (the sanitizer) takes these, so
+    /// it writes the structure a parser reads back, never a spelling holding
+    /// a join as text.
+    pub fn main_display_words(&self) -> impl ExactSizeIterator<Item = Word> + '_ {
+        self.slots.iter().map(|slot| slot.main.display_word())
+    }
+
+    /// Shared word-slot count proved by the count-matching transition.
+    #[must_use]
+    pub const fn slot_count(&self) -> MainWorSlotCount {
+        MainWorSlotCount(self.slots.len())
     }
 }
 
 /// Timing state of one count-matched and corroborated main-tier slot.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorSlotTiming {
     /// The `%wor` slot carried an inline media bullet.
     Timed(WorRecordedInterval),
@@ -239,7 +328,8 @@ pub struct WorSlotIndex(usize);
 
 impl WorSlotIndex {
     /// Return the primitive index at reporting boundaries.
-    pub fn get(self) -> usize {
+    #[must_use]
+    pub const fn get(self) -> usize {
         self.0
     }
 }
@@ -260,7 +350,8 @@ pub struct WorMediaOffsetMs(u64);
 
 impl WorMediaOffsetMs {
     /// Return the primitive offset at reporting boundaries.
-    pub fn get(self) -> u64 {
+    #[must_use]
+    pub const fn get(self) -> u64 {
         self.0
     }
 }
@@ -280,7 +371,8 @@ pub struct WorDurationMs(u64);
 
 impl WorDurationMs {
     /// Return the primitive duration at reporting boundaries.
-    pub fn get(self) -> u64 {
+    #[must_use]
+    pub const fn get(self) -> u64 {
         self.0
     }
 }
@@ -304,16 +396,24 @@ pub struct WorRecordedInterval {
 
 impl WorRecordedInterval {
     /// Recorded start offset.
-    pub fn start(self) -> WorMediaOffsetMs {
+    #[must_use]
+    pub const fn start(self) -> WorMediaOffsetMs {
         self.start
     }
 
     /// Recorded end offset.
-    pub fn end(self) -> WorMediaOffsetMs {
+    #[must_use]
+    pub const fn end(self) -> WorMediaOffsetMs {
         self.end
     }
 
-    fn from_bullet(bullet: &Bullet) -> Self {
+    /// Whether the recorded end follows the recorded start.
+    #[must_use]
+    pub fn is_positive(self) -> bool {
+        self.start < self.end
+    }
+
+    const fn from_bullet(bullet: &Bullet) -> Self {
         Self {
             start: WorMediaOffsetMs(bullet.timing.start_ms),
             end: WorMediaOffsetMs(bullet.timing.end_ms),
@@ -321,365 +421,12 @@ impl WorRecordedInterval {
     }
 }
 
-/// Result of checking whether a count-matched `%wor` sequence can supply complete
-/// positive word timing and a location hull.
-///
-/// This transition checks only facts represented in CHAT. It does not claim
-/// that the boundaries are acoustically accurate.
-#[derive(Debug, PartialEq)]
-#[must_use = "timing sequence state must be handled before a `%wor` hull is used"]
-pub enum WorTimingSequence<'main> {
-    /// The binding was valid but contained no policy-selected word slots.
-    Empty(EmptyWorTimingSequence),
-    /// At least one slot was untimed or non-positive, so no complete timing
-    /// sequence is exposed.
-    Rejected(RejectedWorTimingSequence),
-    /// Every slot was timed with a positive interval. Adjacency geometry is
-    /// retained separately rather than treated as acoustic correctness.
-    Complete(CompleteWorTimings<'main>),
-}
-
-/// Evidence that a corroborated `%wor` sequence contains no slots and has no hull.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EmptyWorTimingSequence {
-    policy: WorSlotMembershipPolicy,
-    slot_count: MainWorSlotCount,
-}
-
-impl EmptyWorTimingSequence {
-    /// Membership policy used by the empty binding.
-    pub fn membership_policy(&self) -> WorSlotMembershipPolicy {
-        self.policy
-    }
-
-    /// Number of slots in the empty binding.
-    pub fn slot_count(&self) -> MainWorSlotCount {
-        self.slot_count
-    }
-}
-
-/// Evidence that a corroborated `%wor` sequence cannot supply a complete timing hull.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RejectedWorTimingSequence {
-    policy: WorSlotMembershipPolicy,
-    slot_count: MainWorSlotCount,
-    issues: Vec<WorTimingSequenceIssue>,
-}
-
-impl RejectedWorTimingSequence {
-    /// Membership policy used by the rejected binding.
-    pub fn membership_policy(&self) -> WorSlotMembershipPolicy {
-        self.policy
-    }
-
-    /// Number of main-tier slots examined.
-    pub fn slot_count(&self) -> MainWorSlotCount {
-        self.slot_count
-    }
-
-    /// Exhaustive issues found while assessing the sequence.
-    pub fn issues(&self) -> &[WorTimingSequenceIssue] {
-        &self.issues
-    }
-}
-
-/// CHAT-representable reason a corroborated `%wor` sequence has no complete hull.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WorTimingSequenceIssue {
-    /// The positional slot existed but carried no bullet.
-    Unaligned {
-        /// Main-tier slot without timing.
-        slot: WorSlotIndex,
-    },
-    /// A bullet did not have positive duration.
-    NonPositiveInterval {
-        /// Main-tier slot carrying the interval.
-        slot: WorSlotIndex,
-        /// Recorded start offset.
-        start: WorMediaOffsetMs,
-        /// Recorded end offset.
-        end: WorMediaOffsetMs,
-    },
-}
-
-/// Relationship between two adjacent complete positive word intervals.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WorAdjacentTimingRelation {
-    /// The current interval begins after the preceding interval ends.
-    Gap {
-        /// Preceding main-tier slot.
-        previous_slot: WorSlotIndex,
-        /// Current main-tier slot.
-        current_slot: WorSlotIndex,
-        /// Distance between the preceding end and current start.
-        duration: WorDurationMs,
-    },
-    /// The current interval begins exactly when the preceding interval ends.
-    Touching {
-        /// Preceding main-tier slot.
-        previous_slot: WorSlotIndex,
-        /// Current main-tier slot.
-        current_slot: WorSlotIndex,
-    },
-    /// Starts are nondecreasing, but the intervals overlap.
-    Overlap {
-        /// Preceding main-tier slot.
-        previous_slot: WorSlotIndex,
-        /// Current main-tier slot.
-        current_slot: WorSlotIndex,
-        /// Amount by which the current start precedes the previous end.
-        duration: WorDurationMs,
-    },
-    /// The current start itself moves backwards in media time.
-    BackwardStart {
-        /// Preceding main-tier slot.
-        previous_slot: WorSlotIndex,
-        /// Current main-tier slot.
-        current_slot: WorSlotIndex,
-        /// Amount by which the current start precedes the previous start.
-        regression: WorDurationMs,
-    },
-}
-
-/// Complete positive word timings in main-tier order.
-///
-/// Only this state exposes a timing hull. Gap, touch, overlap, and backwards
-/// start geometry remain explicit. This proves coverage and positive duration,
-/// not acoustic boundary quality or model confidence.
-#[derive(Debug, PartialEq)]
-pub struct CompleteWorTimings<'main> {
-    policy: WorSlotMembershipPolicy,
-    slots: CompleteWorTimingSlots<'main>,
-    adjacencies: Vec<WorAdjacentTimingRelation>,
-    hull: WorTimingHull,
-}
-
-impl<'main> CompleteWorTimings<'main> {
-    /// Membership policy used by the complete binding.
-    pub fn membership_policy(&self) -> WorSlotMembershipPolicy {
-        self.policy
-    }
-
-    /// Nonempty complete timed slots in main-tier order.
-    pub fn slots(&self) -> &CompleteWorTimingSlots<'main> {
-        &self.slots
-    }
-
-    /// Geometry between every pair of adjacent slots.
-    pub fn adjacencies(&self) -> &[WorAdjacentTimingRelation] {
-        &self.adjacencies
-    }
-
-    /// Minimum recorded onset through maximum recorded offset.
-    pub fn hull(&self) -> WorTimingHull {
-        self.hull
-    }
-}
-
-/// One main-tier word whose `%wor` timing passed completeness assessment.
-#[derive(Debug, PartialEq)]
-pub struct CompleteWorTimingSlot<'main> {
-    main_slot: projection::ProjectedWorWord<'main>,
-    timing: WorRecordedInterval,
-}
-
-impl<'main> CompleteWorTimingSlot<'main> {
-    /// Typed main-tier word that owns lexical identity.
-    pub fn main_word(&self) -> &'main Word {
-        self.main_slot.word()
-    }
-
-    /// Producing root content retained through every timing-admission phase.
-    pub fn source_content(&self) -> WorSourceContent<'main> {
-        self.main_slot.source_content()
-    }
-
-    /// Cleaned lexical text from the main-tier word.
-    pub fn main_text(&self) -> &str {
-        self.main_word().cleaned_text()
-    }
-
-    /// Positive `%wor` timing observation.
-    pub fn timing(&self) -> WorRecordedInterval {
-        self.timing
-    }
-
-    /// Positive duration derived from this complete interval.
-    pub fn duration(&self) -> WorDurationMs {
-        WorDurationMs(self.timing.end.0 - self.timing.start.0)
-    }
-}
-
-/// Derived min/max temporal hull of complete positive `%wor` timing.
-///
-/// Construction is private so callers cannot label arbitrary offsets as a
-/// hull that passed sequence assessment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WorTimingHull {
-    start: WorMediaOffsetMs,
-    end: WorMediaOffsetMs,
-}
-
-impl WorTimingHull {
-    /// Minimum recorded start among all complete word intervals.
-    pub fn start(self) -> WorMediaOffsetMs {
-        self.start
-    }
-
-    /// Maximum recorded end among all complete word intervals.
-    pub fn end(self) -> WorMediaOffsetMs {
-        self.end
-    }
-
-    /// Positive duration covered by the hull.
-    pub fn duration(self) -> WorDurationMs {
-        WorDurationMs(self.end.0 - self.start.0)
-    }
-}
-
-/// Assess a lexically corroborated `%wor` sidecar for complete positive timing.
-///
-/// A complete result requires every slot to carry a positive interval.
-/// Adjacency geometry is retained as gap, touch, overlap, or backwards-start
-/// evidence. Rejected states expose issues but no partial slot pairing or hull.
-pub fn assess_wor_timing_sequence(
-    corroborated: CorroboratedWorTimings<'_>,
-) -> WorTimingSequence<'_> {
-    let CorroboratedWorTimings { policy, slots } = corroborated;
-    let slot_count = MainWorSlotCount(slots.len());
-    let mut indexed_slots = slots.into_iter().enumerate();
-    let Some((first_raw_index, first_slot)) = indexed_slots.next() else {
-        return WorTimingSequence::Empty(EmptyWorTimingSequence { policy, slot_count });
-    };
-
-    let first_index = WorSlotIndex(first_raw_index);
-    let first_complete = match assess_wor_timing_slot(first_index, first_slot) {
-        Ok(complete) => complete,
-        Err(first_issue) => {
-            let mut issues = vec![first_issue];
-            for (raw_index, slot) in indexed_slots {
-                if let Err(issue) = assess_wor_timing_slot(WorSlotIndex(raw_index), slot) {
-                    issues.push(issue);
-                }
-            }
-            return WorTimingSequence::Rejected(RejectedWorTimingSequence {
-                policy,
-                slot_count,
-                issues,
-            });
-        }
-    };
-
-    let mut hull = WorTimingHull {
-        start: first_complete.timing.start,
-        end: first_complete.timing.end,
-    };
-    let mut previous = (first_index, first_complete.timing);
-    let following_count = indexed_slots.len();
-    let mut complete_slots = CompleteWorTimingSlots {
-        first: first_complete,
-        following: Vec::with_capacity(following_count),
-    };
-    let mut adjacencies = Vec::with_capacity(following_count);
-    let mut issues = Vec::new();
-
-    for (raw_index, slot) in indexed_slots {
-        let index = WorSlotIndex(raw_index);
-        match assess_wor_timing_slot(index, slot) {
-            Ok(complete) => {
-                if issues.is_empty() {
-                    adjacencies.push(wor_adjacency(
-                        previous.0,
-                        previous.1,
-                        index,
-                        complete.timing,
-                    ));
-                    hull.start = hull.start.min(complete.timing.start);
-                    hull.end = hull.end.max(complete.timing.end);
-                    previous = (index, complete.timing);
-                    complete_slots.following.push(complete);
-                }
-            }
-            Err(issue) => issues.push(issue),
-        }
-    }
-
-    if !issues.is_empty() {
-        return WorTimingSequence::Rejected(RejectedWorTimingSequence {
-            policy,
-            slot_count,
-            issues,
-        });
-    }
-
-    WorTimingSequence::Complete(CompleteWorTimings {
-        policy,
-        slots: complete_slots,
-        adjacencies,
-        hull,
-    })
-}
-
-fn assess_wor_timing_slot(
-    index: WorSlotIndex,
-    slot: CorroboratedWorTimingSlot<'_>,
-) -> Result<CompleteWorTimingSlot<'_>, WorTimingSequenceIssue> {
-    let WorSlotTiming::Timed(interval) = slot.timing else {
-        return Err(WorTimingSequenceIssue::Unaligned { slot: index });
-    };
-
-    if interval.start >= interval.end {
-        return Err(WorTimingSequenceIssue::NonPositiveInterval {
-            slot: index,
-            start: interval.start,
-            end: interval.end,
-        });
-    }
-
-    Ok(CompleteWorTimingSlot {
-        main_slot: slot.main_slot,
-        timing: interval,
-    })
-}
-
-fn wor_adjacency(
-    previous_slot: WorSlotIndex,
-    previous: WorRecordedInterval,
-    current_slot: WorSlotIndex,
-    current: WorRecordedInterval,
-) -> WorAdjacentTimingRelation {
-    if current.start < previous.start {
-        WorAdjacentTimingRelation::BackwardStart {
-            previous_slot,
-            current_slot,
-            regression: WorDurationMs(previous.start.0 - current.start.0),
-        }
-    } else if current.start < previous.end {
-        WorAdjacentTimingRelation::Overlap {
-            previous_slot,
-            current_slot,
-            duration: WorDurationMs(previous.end.0 - current.start.0),
-        }
-    } else if current.start == previous.end {
-        WorAdjacentTimingRelation::Touching {
-            previous_slot,
-            current_slot,
-        }
-    } else {
-        WorAdjacentTimingRelation::Gap {
-            previous_slot,
-            current_slot,
-            duration: WorDurationMs(current.start.0 - previous.end.0),
-        }
-    }
-}
-
 /// Bind a possibly absent `%wor` timing sidecar to its main tier.
 ///
 /// Main-tier lexical slots are extracted with the canonical Wor-domain policy.
-/// Equal slot counts produce [`WorTimingBinding::CountMatched`]; unequal counts
-/// fail closed as [`WorTimingBinding::Drifted`]. Count matching does not expose
-/// timing and does not prove common origin after a same-count main-tier edit.
+/// A supplied `xxx`, `yyy` or `www` is bound, as an untranscribed stretch and never as a
+/// word, only if it identifies one position. Placement does
+/// not expose timing or prove common origin after a same-count main-tier edit.
 /// The count-matched state retains both typed sequences privately for the
 /// required [`corroborate_wor_timing`] transition. Generation and binding share
 /// the same [`WorMainTierProjection`], so there is no second membership
@@ -691,48 +438,71 @@ pub fn bind_wor_timing<'main>(
     main.wor_projection().bind_timing(wor)
 }
 
-impl WorTimingSidecar {
-    /// Returns `true` when the legacy metadata records equal counts.
-    #[deprecated(
-        note = "timing consumers should use bind_wor_timing followed by corroborate_wor_timing"
-    )]
-    pub fn is_positional(&self) -> bool {
-        matches!(self, Self::Positional { .. })
+/// Placement metadata without allocating the actual word pairs.
+pub(crate) enum ObservedWorCounts {
+    Missing(MainWorSlotCount),
+    Placed(MainWorSlotCount),
+    Drifted(WorTimingDrift),
+}
+
+impl ObservedWorCounts {
+    pub(crate) fn observe(main: &MainTier, wor: Option<&WorTier>) -> Self {
+        let Some(wor) = wor else {
+            return Self::Missing(projection::count_main_slots(main));
+        };
+        match Self::observe_present(main, wor) {
+            Ok(placed) => Self::Placed(placed),
+            Err(drift) => Self::Drifted(drift),
+        }
     }
 
-    /// Returns the shared legacy count when positional, otherwise `None`.
-    #[deprecated(
-        note = "timing consumers should use bind_wor_timing followed by corroborate_wor_timing"
-    )]
-    pub fn positional_count(&self) -> Option<usize> {
+    fn observe_present(main: &MainTier, wor: &WorTier) -> Result<MainWorSlotCount, WorTimingDrift> {
+        let policy = WorSlotMembershipPolicy::FilteredLexicalV1;
+        let mut placement = placement::WorPlacement::new(wor.recorded_slots());
+        let lexical = projection::visit_main_slots(main, policy, |item| match item {
+            projection::WorMainTierProjectionItem::Slot(word) => {
+                placement.observe_word(word, |_| ());
+            }
+            projection::WorMainTierProjectionItem::Stretch(stretch) => {
+                placement.observe_stretch(stretch, |_| ());
+            }
+            projection::WorMainTierProjectionItem::Separator(..) => {}
+        });
+        placement.finish(policy, lexical)
+    }
+
+    pub(crate) const fn main(&self) -> MainWorSlotCount {
         match self {
-            Self::Positional { count } => Some(*count),
-            Self::Drifted { .. } => None,
+            Self::Missing(main) | Self::Placed(main) => *main,
+            Self::Drifted(drift) => drift.main_count(),
+        }
+    }
+
+    pub(crate) const fn tier(&self) -> Option<WorTierSlotCount> {
+        match self {
+            Self::Missing(_) => None,
+            Self::Placed(main) => Some(WorTierSlotCount(main.get())),
+            Self::Drifted(drift) => Some(drift.wor_count()),
+        }
+    }
+
+    pub(crate) fn sidecar(&self) -> Option<WorTimingSidecar> {
+        match self {
+            Self::Missing(_) => None,
+            Self::Placed(main) => Some(WorTimingSidecar::Positional { count: main.get() }),
+            Self::Drifted(drift) => Some(drift.into_sidecar()),
         }
     }
 }
 
-/// Resolve legacy count metadata between a main tier and its `%wor` tier.
-///
-/// Counts Wor-filtered alignable words on the main tier (via
-/// [`crate::alignment::TierDomain::Wor`]) and words on the `%wor` tier, then
-/// returns either
-/// [`WorTimingSidecar::Positional`] (counts match under the legacy positional
-/// convention) or [`WorTimingSidecar::Drifted`] (counts differ). Equal counts
-/// do not prove common origin. Timing-consuming code should use
-/// [`bind_wor_timing`] followed by [`corroborate_wor_timing`].
-///
-/// This function never produces a [`ParseError`](crate::ParseError),
-/// mismatch is a fact about the pair, not a validation failure.
+/// Summarize positional placement of a present `%wor` tier.
+/// Timing consumers use [`bind_wor_timing`] followed by [`corroborate_wor_timing`].
+#[must_use]
 pub fn resolve_wor_timing_sidecar(main: &MainTier, wor: &WorTier) -> WorTimingSidecar {
-    let main_count = main.wor_projection().slot_count().get();
-    let wor_count = wor.word_count();
-    if main_count == wor_count {
-        WorTimingSidecar::Positional { count: main_count }
-    } else {
-        WorTimingSidecar::Drifted {
-            main_count,
-            wor_count,
-        }
+    match ObservedWorCounts::observe_present(main, wor) {
+        Ok(placed) => WorTimingSidecar::Positional {
+            count: placed.get(),
+        },
+        Err(drift) => drift.into_sidecar(),
     }
 }

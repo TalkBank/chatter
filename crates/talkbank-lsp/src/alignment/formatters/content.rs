@@ -13,6 +13,17 @@ pub fn format_content_item(item: &UtteranceContent) -> String {
 mod tests {
     use super::format_content_item;
 
+    /// Guards: Content previews preserve reference pause event annotation and nested-group
+    ///   spellings.
+    /// Kind: boundary
+    /// Not a type: ContentStructure owns structural classification and the formatter consumes typed
+    ///   parser payloads without reconstructing lexical categories from strings. The two actual
+    ///   reference documents must emit every independently listed pause marker event explanation
+    ///   retrace and nested annotation fragment.
+    /// State: The contract owns actual native models for two embedded references because
+    ///   lowering-to-preview preservation is observed.
+    /// Concurrency: Each parse and snippet vector is local with no mutable global state or runtime
+    ///   fixture reads.
     #[test]
     fn reference_content_keeps_delimiters_annotations_and_events() {
         for (source, expected) in [

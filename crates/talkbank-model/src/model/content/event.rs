@@ -55,6 +55,7 @@ impl EventType {
     }
 
     /// Borrow the admitted description.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
@@ -112,7 +113,9 @@ impl std::fmt::Display for EventType {
 /// # References
 ///
 /// - [Simple Events](https://talkbank.org/0info/manuals/CHAT.html#SimpleEvents)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct Event {
     /// Event descriptor token (for example `laughs`, `coughs`, `clears:throat`).
     pub event_type: EventType,
@@ -157,6 +160,12 @@ impl std::fmt::Display for Event {
 mod tests {
     use super::*;
 
+    /// Guards: Event JSON rejects emptiness, separators, controls and CHAT structure injection.
+    /// Kind: wire
+    /// Not a type: `EventType` privately admits nonempty event-segment text through the shared symbol
+    ///   predicates. Outside JSON strings reach lexical admission before an `EventType` proof exists.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn event_wire_refuses_empty_and_delimited_descriptions() {
         for text in [
@@ -175,8 +184,17 @@ mod tests {
         }
     }
 
+    /// Guards: Open event labels retain exact spelling and forbidden characters report UTF-8 byte
+    ///   offsets.
+    /// Kind: boundary
+    /// Not a type: `EventType` privately admits nonempty event-segment text through the shared symbol
+    ///   predicates. The raw character predicate and first-refusal position require actual Unicode
+    ///   observations.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn event_admission_keeps_open_labels_and_reports_utf8_boundaries() {
+    fn event_admission_keeps_open_labels_and_reports_utf8_boundaries()
+    -> Result<(), Box<dyn std::error::Error>> {
         for text in [
             "laughs",
             "clears:throat",
@@ -187,11 +205,11 @@ mod tests {
             "ca=fé",
             "custom_label",
         ] {
-            let admitted = EventType::new(text).unwrap();
+            let admitted = EventType::new(text)?;
             assert_eq!(admitted.as_str(), text);
-            assert_eq!(serde_json::to_value(&admitted).unwrap(), text);
+            assert_eq!(serde_json::to_value(&admitted)?, text);
             assert_eq!(
-                serde_json::from_value::<EventType>(serde_json::json!(text)).unwrap(),
+                serde_json::from_value::<EventType>(serde_json::json!(text))?,
                 admitted
             );
         }
@@ -221,5 +239,6 @@ mod tests {
                 assert!(serde_json::from_value::<EventType>(serde_json::json!(text)).is_err());
             }
         }
+        Ok(())
     }
 }

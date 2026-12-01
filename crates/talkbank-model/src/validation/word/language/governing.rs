@@ -6,10 +6,8 @@
 
 use std::borrow::Borrow;
 
+use super::{LanguageResolutionOutcome, LanguageResolutionScope, ShortcutObservation};
 use crate::model::{CodeSwitchSpan, Separator, Word};
-use crate::validation::word::language::{
-    LanguageResolutionOutcome, resolve_marker_at, resolve_without_marker,
-};
 use crate::{LanguageCode, LanguageSource, UtteranceLanguage, WordLanguageMarker};
 
 /// Which mark governs a word's language, decided ONCE.
@@ -34,6 +32,7 @@ use crate::{LanguageCode, LanguageSource, UtteranceLanguage, WordLanguageMarker}
 /// route that computes either half independently.
 pub(crate) struct GoverningMarker<'a> {
     mark: Mark<&'a WordLanguageMarker, &'a CodeSwitchSpan>,
+    enclosing: Option<&'a CodeSwitchSpan>,
 }
 
 impl<'a> GoverningMarker<'a> {
@@ -49,7 +48,7 @@ impl<'a> GoverningMarker<'a> {
             (None, Some(span)) => Mark::Span(span, word.location),
             (None, None) => Mark::Utterance,
         };
-        Self { mark }
+        Self { mark, enclosing }
     }
 
     /// Resolve the admitted word position under this governing mark.
@@ -71,7 +70,16 @@ impl<'a> GoverningMarker<'a> {
     /// Resolve while preserving unavailable declaration evidence. Explicit
     /// markers remain independently checkable; rejected declarations cannot
     /// justify shortcut-language diagnostics.
-    pub(crate) fn resolve_with_declaration(
+    pub(crate) fn resolve_in_scope(
+        &self,
+        scope: &LanguageResolutionScope<'_>,
+    ) -> LanguageResolutionOutcome {
+        self.mark.resolve_in_scope(scope)
+    }
+
+    /// Resolve for validation and report an explicit repetition when the
+    /// same scope would supply that language without the word marker.
+    pub(crate) fn resolve_for_validation(
         &self,
         tier_language: Option<&LanguageCode>,
         declaration: Result<
@@ -79,8 +87,40 @@ impl<'a> GoverningMarker<'a> {
             crate::model::LanguageDeclarationError,
         >,
     ) -> LanguageResolutionOutcome {
-        self.mark
-            .resolve_with_declaration(tier_language, declaration)
+        let scope = LanguageResolutionScope::new(tier_language, declaration);
+        let mut outcome = self.resolve_in_scope(&scope);
+        if !outcome.diagnostics.is_empty() {
+            return outcome;
+        }
+        let Mark::Own(WordLanguageMarker::Explicit(code), location) = self.mark else {
+            return outcome;
+        };
+        let inherited = match self.enclosing {
+            Some(CodeSwitchSpan::Explicit(code)) => Some(code),
+            Some(CodeSwitchSpan::Shortcut) => match scope.shortcut() {
+                ShortcutObservation::Alternate(code) => Some(code),
+                ShortcutObservation::NoDeclaration
+                | ShortcutObservation::UnusableDeclaration
+                | ShortcutObservation::NoTierLanguage
+                | ShortcutObservation::Tertiary(_)
+                | ShortcutObservation::NoAlternate => None,
+            },
+            None => tier_language,
+        };
+        if inherited == Some(code) {
+            outcome.diagnostics.push(
+                crate::ParseError::at_location(
+                    crate::ErrorCode::RedundantExplicitWordLanguage,
+                    location,
+                    format!(
+                        "Explicit word marker @s:{} repeats the active language",
+                        code.as_str()
+                    ),
+                )
+                .with_suggestion("Remove the redundant word-level language marker"),
+            );
+        }
+        outcome
     }
 
     /// Where the resolved language came from.
@@ -89,7 +129,7 @@ impl<'a> GoverningMarker<'a> {
     /// resolved CODE is identical either way and the provenance is not, so a
     /// consumer asking "did the transcriber mark this word, or the span around
     /// it?" can tell.
-    pub(crate) fn source(
+    pub(crate) const fn source(
         &self,
         resolution: &crate::validation::LanguageResolution,
         utterance_language: &UtteranceLanguage,
@@ -179,25 +219,12 @@ impl<OwnMarker: Borrow<WordLanguageMarker>, SpanMarker: Borrow<CodeSwitchSpan>>
     Mark<OwnMarker, SpanMarker>
 {
     /// Resolve the admitted marked position directly, without reclassifying it.
-    /// A word marker stays borrowed; a span alone needs conversion to a marker.
-    fn resolve_with_declaration(
-        &self,
-        tier_language: Option<&LanguageCode>,
-        declaration: Result<
-            crate::model::DeclaredLanguagesRef<'_>,
-            crate::model::LanguageDeclarationError,
-        >,
-    ) -> LanguageResolutionOutcome {
+    /// The producing marker stays borrowed in either scope.
+    fn resolve_in_scope(&self, scope: &LanguageResolutionScope<'_>) -> LanguageResolutionOutcome {
         match self {
-            Self::Own(own, location) => {
-                resolve_marker_at(Some(own.borrow()), *location, tier_language, declaration)
-            }
-            Self::Span(span, location) => {
-                let span: &CodeSwitchSpan = span.borrow();
-                let marker = WordLanguageMarker::from(span);
-                resolve_marker_at(Some(&marker), *location, tier_language, declaration)
-            }
-            Self::Utterance => resolve_without_marker(tier_language),
+            Self::Own(own, location) => scope.word_marker(own.borrow(), *location),
+            Self::Span(span, location) => scope.span_marker(span.borrow(), *location),
+            Self::Utterance => scope.unmarked(),
         }
     }
 }
@@ -254,7 +281,7 @@ impl GoverningMark {
 
     /// Which kind of mark this is.
     #[must_use]
-    pub fn kind(&self) -> GoverningMarkKind {
+    pub const fn kind(&self) -> GoverningMarkKind {
         match &self.mark {
             Mark::Own(..) => GoverningMarkKind::Own,
             Mark::Span(..) => GoverningMarkKind::Span,
@@ -276,6 +303,7 @@ impl GoverningMark {
     }
 
     /// Resolve using the admitted declaration or its explicit unavailability.
+    #[must_use]
     pub fn resolve_with_declaration(
         &self,
         tier_language: Option<&LanguageCode>,
@@ -284,7 +312,9 @@ impl GoverningMark {
             crate::model::LanguageDeclarationError,
         >,
     ) -> LanguageResolutionOutcome {
-        self.mark
-            .resolve_with_declaration(tier_language, declared_languages)
+        self.mark.resolve_in_scope(&LanguageResolutionScope::new(
+            tier_language,
+            declared_languages,
+        ))
     }
 }

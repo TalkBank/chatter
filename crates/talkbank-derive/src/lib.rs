@@ -1,16 +1,3 @@
-// Unit-test modules: panic-family clippy lints relaxed by policy
-// (see the workspace [lints] table for the production deny).
-#![cfg_attr(
-    test,
-    allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::todo,
-        clippy::unimplemented,
-    )
-)]
 #![cfg_attr(docsrs, feature(doc_cfg, doc_auto_cfg))]
 #![deny(missing_docs)]
 //! Procedural derive macros for the TalkBank CHAT data model.
@@ -25,7 +12,7 @@
 //! | Macro | Trait generated | Purpose |
 //! |-------|----------------|---------|
 //! | `#[derive(SemanticEq)]` | `SemanticEq` + `SemanticDiff` | Compare AST nodes ignoring spans and metadata |
-//! | `#[derive(SpanShift)]` | `SpanShift` | Shift byte-offset spans after edits |
+//! | `#[derive(SpanShift)]` | `SpanShift` | Translate document spans through a checked map |
 //! | `#[derive(ValidationTagged)]` | `ValidationTagged` | Map enum variants to `ValidationTag::{Clean,Warning,Error}` |
 //! | `#[error_code_enum]` | (attribute) | Generate exact code parsing, ordered enumeration, status lists and serde glue |
 //!
@@ -127,14 +114,16 @@
 //! // ErrorCode::InternalError.as_str()           -> "E001"
 //! // ErrorCode::parse_exact("E101")              -> Some(ErrorCode::InvalidLineFormat)
 //! // format!("{}", ErrorCode::MissingBeginHeader) -> "E201"
-//! assert_eq!(ErrorCode::InternalError.documentation_url(), "https://talkbank.org/errors/E001");
+//! // The page in the repository at this release's tag:
+//! // <repository>/blob/v<version>/docs/errors/E001.md
+//! assert!(ErrorCode::InternalError.documentation_url().ends_with("/docs/errors/E001.md"));
 //! ```
 //!
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use proc_macro::TokenStream;
 use quote::quote;
@@ -145,6 +134,7 @@ mod error_code_enum;
 mod field_plan;
 mod helpers;
 mod metadata;
+mod model_docs;
 mod registry;
 mod semantic_diff;
 mod semantic_eq;
@@ -210,16 +200,11 @@ pub fn derive_semantic_eq(input: TokenStream) -> TokenStream {
 
 /// Derive macro for the `SpanShift` trait (defined in `talkbank_model`).
 ///
-/// Generates `shift_spans_after(&mut self, offset: usize, delta: isize)` which
-/// recursively walks all fields and shifts any `Span` values whose start is at
-/// or after `offset` by `delta` bytes. This is essential for incremental editing
-/// in the LSP: when the user types into a CHAT file, all spans after the edit
-/// point must be adjusted.
-///
-/// Also generates consuming `try_map_spans`, which recursively applies a
-/// fallible span translation and returns no partial model on failure. It moves
-/// skipped fields unchanged and does not require `Clone`. Fragment rebasing
-/// uses this operation so out-of-source spans cannot be clamped into success.
+/// Generates the consuming `try_map_spans`, which recursively applies a
+/// fallible span translation to every field and returns no partial model on
+/// failure. It moves skipped fields unchanged and does not require `Clone`.
+/// Fragment rebasing uses it, so out-of-source spans cannot be clamped into
+/// success; any other span movement is a closure over the same map.
 ///
 /// Use `#[span_shift(skip)]` to exclude fields that should not be shifted
 /// (e.g., cached hashes, indices into external data).
@@ -250,8 +235,10 @@ pub fn derive_semantic_eq(input: TokenStream) -> TokenStream {
 ///     pub cached_hash: u64,          // not shifted
 /// }
 ///
-/// // After inserting 10 bytes at position 50:
-/// utterance.shift_spans_after(50, 10);
+/// // Every span 10 bytes later:
+/// let moved = utterance.try_map_spans(&mut |span| {
+///     Ok::<_, std::convert::Infallible>(Span::new(span.start() + 10, span.end() + 10))
+/// });
 /// ```
 #[proc_macro_derive(SpanShift, attributes(span_shift))]
 pub fn derive_span_shift(input: TokenStream) -> TokenStream {
@@ -328,7 +315,8 @@ pub fn derive_validation_tagged(input: TokenStream) -> TokenStream {
 /// - **`fn parse_exact(code: &str) -> Option<Self>`** -- parses a code string,
 ///   refusing one that names no variant. There is deliberately no coercing form.
 /// - **`impl Display`** -- formats as the code string.
-/// - **`fn documentation_url(&self) -> String`** -- returns the canonical docs URL.
+/// - **`const DOCUMENTATION_BASE: &str`** and **`fn documentation_url(&self) -> String`**
+///   -- the code's page, `<DOCUMENTATION_BASE><code>.md`, in the public repository.
 ///
 /// This eliminates the fragile double-maintenance pattern where code strings,
 /// serde renames, and display impls must be kept in sync manually.
@@ -396,6 +384,47 @@ pub fn error_code_enum(attr: TokenStream, item: TokenStream) -> TokenStream {
     };
     let expanded = error_code_enum::emit_registry(&registry);
     TokenStream::from(expanded)
+}
+
+/// Mark a model definition as a CHAT construct or infrastructure.
+///
+/// Construct documentation names both an anchor from the pinned CHAT manual
+/// and an admitted named node in the generated grammar. Successful admission
+/// adds both references to the item's rustdoc.
+///
+/// ```
+/// use talkbank_derive::chat_model;
+///
+/// #[chat_model(construct("Coding_Tier", "cod_dependent_tier"))]
+/// struct CodingTier;
+///
+/// #[chat_model(infrastructure)]
+/// struct ByteOffset(u32);
+/// ```
+///
+/// A removed or misspelled anchor cannot compile:
+///
+/// ```compile_fail
+/// use talkbank_derive::chat_model;
+///
+/// #[chat_model(construct("Coding_Tier_No_Longer_Present", "cod_dependent_tier"))]
+/// struct CodingTier;
+/// ```
+///
+/// A missing grammar node also refuses compilation:
+///
+/// ```compile_fail
+/// use talkbank_derive::chat_model;
+///
+/// #[chat_model(construct("Coding_Tier", "no_such_coding_node"))]
+/// struct CodingTier;
+/// ```
+#[proc_macro_attribute]
+pub fn chat_model(attr: TokenStream, item: TokenStream) -> TokenStream {
+    match model_docs::expand(attr.into(), item.into()) {
+        Ok(definition) => definition.into(),
+        Err(error) => error.to_compile_error().into(),
+    }
 }
 
 /// Compiles this crate's README so its examples cannot rot.

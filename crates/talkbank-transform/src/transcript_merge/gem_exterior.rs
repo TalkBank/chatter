@@ -39,16 +39,22 @@ impl TimedGem {
         // flattened, and an untimed row cannot disappear from the extent proof.
         let mut opening = None;
         let mut closing = None;
-        for (index, line) in reference.lines.iter().enumerate() {
-            let Line::Header { header, .. } = line else {
+        for (index, line) in reference.lines().iter().enumerate() {
+            let Line::Header(header) = line else {
                 continue;
             };
             // Select the one marker slot this header fills; a second marker
             // with the same label is refused whichever side it is on.
-            let slot = match header.as_ref() {
-                Header::BeginGem { label: Some(value) } if value.as_str() == label => &mut opening,
-                Header::EndGem { label: Some(value) } if value.as_str() == label => &mut closing,
-                _ => continue,
+            let slot = if let Header::BeginGem { label: Some(value) } = header.as_ref()
+                && value.as_str() == label
+            {
+                &mut opening
+            } else if let Header::EndGem { label: Some(value) } = header.as_ref()
+                && value.as_str() == label
+            {
+                &mut closing
+            } else {
+                continue;
             };
             if slot.replace(index).is_some() {
                 return Err(MergeError::InvalidGemExterior);
@@ -61,8 +67,9 @@ impl TimedGem {
             return Err(MergeError::InvalidGemExterior);
         }
         let mut extent: Option<(u64, u64)> = None;
-        for line in &reference.lines[opening + 1..closing] {
+        for line in &reference.lines()[opening + 1..closing] {
             match line {
+                Line::Unreadable(_) | Line::Record(_) => return Err(MergeError::UnreadableLine),
                 Line::Utterance(row) => {
                     let Some(bullet) = row
                         .main
@@ -82,7 +89,7 @@ impl TimedGem {
                         Some((before, after)) => (before.min(start), after.max(end)),
                     });
                 }
-                Line::Header { header, .. }
+                Line::Header(header)
                     if matches!(
                         header.as_ref(),
                         Header::BeginGem { .. } | Header::EndGem { .. } | Header::LazyGem { .. }
@@ -90,7 +97,7 @@ impl TimedGem {
                 {
                     return Err(MergeError::InvalidGemExterior);
                 }
-                Line::Header { .. } => {}
+                Line::Header(_) => {}
             }
         }
         let Some((start, end)) = extent else {

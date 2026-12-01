@@ -8,7 +8,9 @@ use talkbank_derive::{SemanticEq, SpanShift};
 ///
 /// This is always invalid recovery, even after JSON import. Its original
 /// delimiters are retained; it is never rewritten as an authored freecode.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct OrphanAnnotation {
     source: smol_str::SmolStr,
     #[serde(skip, default = "crate::Location::unlocated")]
@@ -26,12 +28,14 @@ impl OrphanAnnotation {
     }
 
     /// Complete annotation spelling, including its delimiters.
+    #[must_use]
     pub fn source(&self) -> &str {
         &self.source
     }
 
     /// Original source location, when available.
-    pub fn location(&self) -> crate::Location {
+    #[must_use]
+    pub const fn location(&self) -> crate::Location {
         self.location
     }
 
@@ -39,7 +43,6 @@ impl OrphanAnnotation {
     pub(crate) fn validate_recovery(&self, errors: &impl crate::ErrorSink) {
         errors.report(crate::ParseError::at_location(
             crate::ErrorCode::AnnotationAtUtteranceStart,
-            crate::Severity::Error,
             self.location,
             "Annotation has no preceding content to scope over",
         ));

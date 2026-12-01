@@ -1,0 +1,21 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@Bg:	play
+*CHI:	hello .
+@Bg:	work
+*CHI:	hi .
+@Bg:	visit
+*CHI:	yes .
+@Eg:	work
+@Bg:	read
+*CHI:	book .
+@Eg:	play
+@Eg:	visit
+@Bg:	talk
+*CHI:	there .
+@Eg:	read
+@Eg:	talk
+@End

@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng, spa
+@Participants:	CHI Target_Child
+@Options:	CA
+@ID:	eng,spa|sample|CHI|||||Target_Child|||
+@Media:	complete-utterance-with-ca-timing, audio
+*CHI:	[- spa] (pues) café allí . 100_400
+%wor:	[- spa] café 100_250 allí 260_400 .
+@End

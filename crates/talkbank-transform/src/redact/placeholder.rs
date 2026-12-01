@@ -1,82 +1,48 @@
 //! Deterministic alphabetic placeholders, without numeric CHAT word content
 //! or a fixed-width counter that can wrap during document traversal.
 
-use talkbank_model::model::NonEmptyString;
-use talkbank_model::non_empty_literal;
+use talkbank_model::model::{AsciiLowercase, AsciiLowercaseText, NonEmptyString};
 
-/// One digit of the alphabetic ordinal. Only these letters can enter a suffix.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-#[repr(u8)]
-enum Letter {
-    A = b'a',
-    B,
-    C,
-    D,
-    E,
-    F,
-    G,
-    H,
-    I,
-    J,
-    K,
-    L,
-    M,
-    N,
-    O,
-    P,
-    Q,
-    R,
-    S,
-    T,
-    U,
-    V,
-    W,
-    X,
-    Y,
-    Z,
-}
+/// One digit of the alphabetic ordinal: the model's ASCII lowercase letter, so
+/// only these letters can enter a suffix and the spelled token needs no check.
+type Letter = AsciiLowercase;
 
 enum LetterStep {
     Next(Letter),
     Carry,
 }
 
-impl Letter {
-    fn successor(self) -> LetterStep {
-        use Letter::*;
-        LetterStep::Next(match self {
-            A => B,
-            B => C,
-            C => D,
-            D => E,
-            E => F,
-            F => G,
-            G => H,
-            H => I,
-            I => J,
-            J => K,
-            K => L,
-            L => M,
-            M => N,
-            N => O,
-            O => P,
-            P => Q,
-            Q => R,
-            R => S,
-            S => T,
-            T => U,
-            U => V,
-            V => W,
-            W => X,
-            X => Y,
-            Y => Z,
-            Z => return LetterStep::Carry,
-        })
-    }
-
-    fn character(self) -> char {
-        char::from(self as u8)
-    }
+/// The letter after `letter`, or a carry past `z`.
+fn successor(letter: Letter) -> LetterStep {
+    use AsciiLowercase::*;
+    LetterStep::Next(match letter {
+        A => B,
+        B => C,
+        C => D,
+        D => E,
+        E => F,
+        F => G,
+        G => H,
+        H => I,
+        I => J,
+        J => K,
+        K => L,
+        L => M,
+        M => N,
+        N => O,
+        O => P,
+        P => Q,
+        Q => R,
+        R => S,
+        S => T,
+        T => U,
+        U => V,
+        V => W,
+        W => X,
+        X => Y,
+        Y => Z,
+        Z => return LetterStep::Carry,
+    })
 }
 
 /// A nonempty alphabetic ordinal: `a` through `z`, then `aa`, `ab`, ….
@@ -108,7 +74,7 @@ impl PlaceholderIndex {
 
     fn advance(&mut self) {
         for letter in std::iter::once(&mut self.first).chain(&mut self.rest) {
-            match letter.successor() {
+            match successor(*letter) {
                 LetterStep::Next(next) => {
                     *letter = next;
                     return;
@@ -119,26 +85,49 @@ impl PlaceholderIndex {
         self.rest.push(Letter::A);
     }
 
-    fn suffix(&self) -> String {
+    /// The ordinal's letters, most significant first.
+    fn letters(&self) -> impl Iterator<Item = Letter> + '_ {
         self.rest
             .iter()
             .rev()
             .chain(std::iter::once(&self.first))
-            .map(|letter| letter.character())
-            .collect()
+            .copied()
+    }
+
+    #[cfg(test)]
+    fn suffix(&self) -> String {
+        self.letters().map(AsciiLowercase::as_char).collect()
     }
 }
 
-/// Alphabetic text used in serialized CHAT output. Construction combines a
-/// fixed prefix with an alphabetic ordinal; numeric digits and empty text
-/// cannot be emitted. The word prefix cannot produce `xxx`, `yyy` or `www`.
+/// A placeholder prefix spelled in letters: its first letter, then the rest,
+/// so the spelling is nonempty without a check.
+type Prefix<const REST: usize> = (Letter, [Letter; REST]);
+/// `word`.
+const WORD_PREFIX: Prefix<3> = (Letter::W, [Letter::O, Letter::R, Letter::D]);
+/// `lemma`.
+const LEMMA_PREFIX: Prefix<4> = (Letter::L, [Letter::E, Letter::M, Letter::M, Letter::A]);
+
+/// Alphabetic text used in serialized CHAT output: a fixed prefix and an
+/// alphabetic ordinal, spelled only in ASCII lowercase letters, so digits and
+/// empty text cannot be emitted and every CHAT field the model converts it
+/// into admits it with no refusal. The word prefix cannot produce `xxx`,
+/// `yyy` or `www`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PlaceholderToken(NonEmptyString);
+pub struct PlaceholderToken(AsciiLowercaseText);
 
 impl PlaceholderToken {
+    /// Spell `prefix` then the ordinal of `index`.
+    fn spell<const REST: usize>((first, rest): Prefix<REST>, index: &PlaceholderIndex) -> Self {
+        Self(AsciiLowercaseText::from_letters(
+            first,
+            rest.into_iter().chain(index.letters()),
+        ))
+    }
+
     /// Builds a word placeholder (`worda`, `wordb`, …).
     pub fn word(index: PlaceholderIndex) -> Self {
-        Self(non_empty_literal!("word").with_suffix(&index.suffix()))
+        Self::spell(WORD_PREFIX, &index)
     }
 
     /// Builds a MOR lemma placeholder (`lemmaa`, `lemmab`, …).
@@ -146,7 +135,7 @@ impl PlaceholderToken {
     /// Word and lemma replacements share one sequence in document order;
     /// lemma suffixes need not match corresponding main-tier word suffixes.
     pub fn lemma(index: PlaceholderIndex) -> Self {
-        Self(non_empty_literal!("lemma").with_suffix(&index.suffix()))
+        Self::spell(LEMMA_PREFIX, &index)
     }
 
     /// Borrows the placeholder text.
@@ -156,7 +145,17 @@ impl PlaceholderToken {
 
     /// The placeholder as proven nonempty text.
     pub fn text(&self) -> &NonEmptyString {
+        self.0.as_non_empty()
+    }
+
+    /// The placeholder as letters, which every lexical CHAT field admits.
+    pub fn letters(&self) -> &AsciiLowercaseText {
         &self.0
+    }
+
+    /// The placeholder as letters, consumed.
+    pub fn into_letters(self) -> AsciiLowercaseText {
+        self.0
     }
 }
 
@@ -192,6 +191,14 @@ impl PlaceholderState {
 mod tests {
     use super::*;
 
+    /// Guards: Alphabetic placeholder carries stay distinct through the first three-digit suffix.
+    /// Kind: boundary
+    /// Not a type: PlaceholderIndex owns a nonempty ordinal digit representation and
+    ///   PlaceholderToken constructs only nonempty word or lemma spellings. Successor and
+    ///   formatting are the remaining algorithmic policy. The first 703 emitted suffixes must be
+    ///   unique and match explicit a z aa az ba zz and aaa carry landmarks.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn alphabetic_carries_keep_distinct_ordinals() {
         let mut state = PlaceholderState::new();
@@ -215,6 +222,14 @@ mod tests {
         }
     }
 
+    /// Guards: Word and lemma placeholders never spell an untranscribed marker and stay distinct.
+    /// Kind: boundary
+    /// Not a type: PlaceholderToken is spelled only from ASCII lowercase letters, so the
+    ///   character class is the type's. Which spellings the prefix and ordinal produce is the
+    ///   remaining policy: the first 703 must avoid xxx yyy www and keep different word and
+    ///   lemma prefixes.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn word_and_lemma_prefixes_do_not_emit_untranscribed_markers() {
         let mut index = PlaceholderIndex::first();
@@ -224,7 +239,6 @@ mod tests {
             let word = PlaceholderToken::word(index.clone());
             let lemma = PlaceholderToken::lemma(index.clone());
             for token in [&word, &lemma] {
-                assert!(token.as_str().bytes().all(|byte| byte.is_ascii_lowercase()));
                 assert!(!["xxx", "yyy", "www"].contains(&token.as_str()));
             }
             assert_ne!(word, lemma);

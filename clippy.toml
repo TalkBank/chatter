@@ -1,0 +1,29 @@
+# Clippy configuration for both workspaces (the root and `spec/`; Clippy
+# searches upward from each crate's manifest, so this file covers both).
+#
+# The strict lint baseline lives in the `[workspace.lints]` tables of the two
+# root manifests. This file only configures lints; it never relaxes one.
+# In particular there is no `allow-unwrap-in-tests`, `allow-expect-in-tests`
+# or `allow-panic-in-tests`: tests are held to the same panic-free standard
+# as production code and return `Result` instead.
+
+# Proper nouns that `doc_markdown` would otherwise ask to put in backticks.
+# Each is a product, project, corpus, file format or person named in prose,
+# not a code identifier. ".." keeps Clippy's default list (GitHub, JavaScript
+# and so on).
+doc-valid-idents = [
+    "TalkBank",
+    "PhonBank",
+    "MacWhinney",
+    "BermanLong",
+    "SwedFinn",
+    "OpenAI",
+    "HuggingFace",
+    "UDPipe",
+    "TextGrid",
+    "AppleDouble",
+    "PyO3",
+    "Send2Clan",
+    "CAfont",
+    "..",
+]

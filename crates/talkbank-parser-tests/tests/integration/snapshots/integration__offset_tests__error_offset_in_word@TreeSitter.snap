@@ -8,7 +8,6 @@ expression: "(word, error_vec)"
     [
         ParseError {
             code: InvalidFormType,
-            severity: Error,
             location: Known {
                 span: Span {
                     start: 100,
@@ -23,18 +22,13 @@ expression: "(word, error_vec)"
                         start: 0,
                         end: 7,
                     },
-                    expected: [],
                     found: "hello@@",
-                    line_offset: None,
                 },
             ),
             labels: [],
             message: "A word may carry only one '@' suffix, found '@@'",
             suggestion: Some(
                 "Keep one marker on the word and remove the rest",
-            ),
-            help_url: Some(
-                "https://talkbank.org/errors/E203",
             ),
         },
     ],

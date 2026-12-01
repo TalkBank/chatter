@@ -1,10 +1,8 @@
 //! Name decisions over generated, source-bound header fields.
 
 use talkbank_model::Header;
-use talkbank_parser::ParticipantWordRoles;
-use talkbank_parser::generated_traversal::{
-    AsRawNode, FromNodeKind, IdHeaderNode, ParticipantNode, ParticipantsHeaderNode, SourceBound,
-    SourceSlotView,
+use talkbank_parser::generated_views::{
+    IdHeaderNode, ParticipantsHeaderNode, SourceSlice, Verdict,
 };
 
 use super::{FreeTextDecision, PseudonymizationInput};
@@ -91,115 +89,96 @@ pub(super) fn plan<'input>(
         }
         // A header that cannot be placed in the source cannot be edited in it.
         let span = span.span().ok_or(HeaderFieldRefusal)?;
-        let raw = parsed
-            .root_node()
-            .named_descendant_for_byte_range(span.start(), span.end())
-            .ok_or(HeaderFieldRefusal)?;
+        let raw = crate::cst_source::enclosing(parsed, span, |child| {
+            (child.typed::<IdHeaderNode>().is_some()
+                || child.typed::<ParticipantsHeaderNode>().is_some())
+            .then_some(child)
+        })
+        .map_err(|_| HeaderFieldRefusal)?
+        .ok_or(HeaderFieldRefusal)?;
         if matches!(header, Header::Participants { .. }) {
-            let node = ParticipantsHeaderNode::from_node(raw).ok_or(HeaderFieldRefusal)?;
-            let header = parsed
-                .bind_typed(node)
-                .map_err(|_| HeaderFieldRefusal)?
-                .extract();
-            let contents = match header.field_child_2().slot().view() {
-                SourceSlotView::Present(field) => field.read().map_err(|_| HeaderFieldRefusal)?,
-                SourceSlotView::Missing(_)
-                | SourceSlotView::Error(_)
-                | SourceSlotView::Absent(_) => return Err(HeaderFieldRefusal),
-            };
-            let contents = contents.extract();
-            match contents.field_child_0().slot().view() {
-                SourceSlotView::Present(field) => participant(
+            let header = raw
+                .typed::<talkbank_parser::generated_views::ParticipantsHeaderNode>()
+                .ok_or(HeaderFieldRefusal)
+                .and_then(|typed| {
+                    talkbank_parser::generated_views::participants_header::SourceView::of(typed)
+                        .map_err(|_| HeaderFieldRefusal)
+                })?;
+            if header.walk().verdict() != Verdict::Clean {
+                return Err(HeaderFieldRefusal);
+            }
+            let contents = crate::cst_source::typed::<
+                talkbank_parser::generated_views::ParticipantsContentsNode,
+            >(header.body().participants_contents())
+            .ok_or(HeaderFieldRefusal)?;
+            let contents =
+                talkbank_parser::generated_views::participants_contents::SourceView::of(contents)
+                    .map_err(|_| HeaderFieldRefusal)?;
+            if contents.walk().verdict() != Verdict::Clean {
+                return Err(HeaderFieldRefusal);
+            }
+            let body = contents.body();
+            for member in std::iter::once(body.participant())
+                .chain(body.part1().iter().map(|group| group.participant()))
+            {
+                participant(
                     input,
                     header_index,
-                    field.read().map_err(|_| HeaderFieldRefusal)?,
+                    crate::cst_source::present(member).ok_or(HeaderFieldRefusal)?,
                     &mut findings,
-                )?,
-                SourceSlotView::Missing(_)
-                | SourceSlotView::Error(_)
-                | SourceSlotView::Absent(_) => return Err(HeaderFieldRefusal),
-            }
-            for repeated in contents.field_child_1().slot().iter() {
-                let group = match repeated.slot().view() {
-                    SourceSlotView::Present(group) => group,
-                    SourceSlotView::Error(_) | SourceSlotView::Absent(_) => {
-                        return Err(HeaderFieldRefusal);
-                    }
-                };
-                match group.field_child_2().slot().view() {
-                    SourceSlotView::Present(field) => participant(
-                        input,
-                        header_index,
-                        field.read().map_err(|_| HeaderFieldRefusal)?,
-                        &mut findings,
-                    )?,
-                    SourceSlotView::Missing(_)
-                    | SourceSlotView::Error(_)
-                    | SourceSlotView::Absent(_) => return Err(HeaderFieldRefusal),
-                }
+                )?;
             }
             continue;
         }
-        let node = IdHeaderNode::from_node(raw).ok_or(HeaderFieldRefusal)?;
-        let header = parsed
-            .bind_typed(node)
-            .map_err(|_| HeaderFieldRefusal)?
-            .extract();
-        let contents = match header.field_child_2().slot().view() {
-            SourceSlotView::Present(field) => field.read().map_err(|_| HeaderFieldRefusal)?,
-            SourceSlotView::Missing(_) | SourceSlotView::Error(_) | SourceSlotView::Absent(_) => {
-                return Err(HeaderFieldRefusal);
-            }
-        };
-        let fields = contents.extract();
-        // The generated repeats distinguish structural whitespace from each
-        // concrete field. Erase only after canonical source-range admission.
-        macro_rules! inspect {
-            ($accessor:ident, $choice:ident, $field:ident, $kind:expr) => {
-                for element in fields.$accessor().slot().iter() {
-                    use talkbank_parser::generated_traversal::$choice;
-                    let field = match element.slot().view() {
-                        SourceSlotView::Present(choice) => match choice.view() {
-                            $choice::Whitespaces(_) => continue,
-                            $choice::$field(field) => field,
-                        },
-                        SourceSlotView::Missing(_)
-                        | SourceSlotView::Error(_)
-                        | SourceSlotView::Absent(_) => return Err(HeaderFieldRefusal),
-                    };
-                    let source = field.read().map_err(|_| HeaderFieldRefusal)?.source_slice();
-                    for matched in super::free_text::matches(source, input.names())
-                        .map_err(|_| HeaderFieldRefusal)?
-                    {
-                        findings.push(HeaderFieldReview {
-                            location: HeaderFieldLocation {
-                                header: header_index,
-                                field: $kind,
-                            },
-                            matched,
-                        });
-                    }
-                }
-            };
+        let header = raw
+            .typed::<talkbank_parser::generated_views::IdHeaderNode>()
+            .ok_or(HeaderFieldRefusal)
+            .and_then(|typed| {
+                talkbank_parser::generated_views::id_header::SourceView::of(typed)
+                    .map_err(|_| HeaderFieldRefusal)
+            })?;
+        if header.walk().verdict() != Verdict::Clean {
+            return Err(HeaderFieldRefusal);
         }
-        inspect!(
-            field_child_10,
-            IdContentsChild10ChoiceSourceView,
-            IdGroup,
-            HeaderNameField::Group
-        );
-        inspect!(
-            field_child_16,
-            IdContentsChild16ChoiceSourceView,
-            IdEducation,
-            HeaderNameField::Education
-        );
-        inspect!(
-            field_child_18,
-            IdContentsChild18ChoiceSourceView,
-            IdCustomField,
-            HeaderNameField::Custom
-        );
+        let contents =
+            crate::cst_source::typed::<talkbank_parser::generated_views::IdContentsNode>(
+                header.body().id_contents(),
+            )
+            .ok_or(HeaderFieldRefusal)?;
+        let fields = talkbank_parser::generated_views::id_contents::SourceView::of(contents)
+            .map_err(|_| HeaderFieldRefusal)?;
+        if fields.walk().verdict() != Verdict::Clean {
+            return Err(HeaderFieldRefusal);
+        }
+        let body = fields.body();
+        for (field, member) in [
+            (
+                HeaderNameField::Group,
+                body.part16().map(|group| group.id_group()),
+            ),
+            (
+                HeaderNameField::Education,
+                body.part26().map(|group| group.id_education()),
+            ),
+            (
+                HeaderNameField::Custom,
+                body.part29().map(|group| group.id_custom_field()),
+            ),
+        ] {
+            let Some(member) = member else { continue };
+            let source = crate::cst_source::present(member).ok_or(HeaderFieldRefusal)?;
+            for matched in
+                super::free_text::matches(source, input.names()).map_err(|_| HeaderFieldRefusal)?
+            {
+                findings.push(HeaderFieldReview {
+                    location: HeaderFieldLocation {
+                        header: header_index,
+                        field,
+                    },
+                    matched,
+                });
+            }
+        }
     }
     Ok(findings)
 }
@@ -207,33 +186,37 @@ pub(super) fn plan<'input>(
 fn participant<'input>(
     input: &'input PseudonymizationInput<'_, '_>,
     header_index: usize,
-    node: SourceBound<'input, '_, ParticipantNode<'input>>,
+    node: SourceSlice<'input, 'input>,
     findings: &mut Vec<HeaderFieldReview<'input>>,
 ) -> Result<(), HeaderFieldRefusal> {
-    let fields = node.extract();
-    let mut words = Vec::new();
-    for repeated in fields.field_child_1().slot().iter() {
-        let group = match repeated.slot().view() {
-            SourceSlotView::Present(group) => group,
-            SourceSlotView::Error(_) | SourceSlotView::Absent(_) => return Err(HeaderFieldRefusal),
-        };
-        let word = match group.field_child_1().slot().view() {
-            SourceSlotView::Present(field) => field.read().map_err(|_| HeaderFieldRefusal)?,
-            SourceSlotView::Missing(_) | SourceSlotView::Error(_) | SourceSlotView::Absent(_) => {
-                return Err(HeaderFieldRefusal);
-            }
-        };
-        words.push(
-            input
-                .parsed_source()
-                .bind(word.raw_node())
-                .map_err(|_| HeaderFieldRefusal)?,
-        );
+    let fields = node
+        .typed::<talkbank_parser::generated_views::ParticipantNode>()
+        .ok_or(HeaderFieldRefusal)
+        .and_then(|typed| {
+            talkbank_parser::generated_views::participant::SourceView::of(typed)
+                .map_err(|_| HeaderFieldRefusal)
+        })?;
+    if fields.walk().verdict() != Verdict::Clean {
+        return Err(HeaderFieldRefusal);
     }
-    let roles = ParticipantWordRoles::from_words(words).map_err(|_| HeaderFieldRefusal)?;
-    for source in roles.names() {
+    let words = fields
+        .body()
+        .part1()
+        .iter()
+        .map(|group| crate::cst_source::present(group.participant_word()).ok_or(HeaderFieldRefusal))
+        .collect::<Result<Vec<_>, _>>()?;
+    // Only a positionally readable entry has a name word to review; an
+    // entry with no role or with extra words (E554) is refused.
+    use talkbank_model::model::ParticipantWords;
+    let name = match ParticipantWords::assign(words) {
+        ParticipantWords::Complete { name, .. } => name,
+        ParticipantWords::MissingRole | ParticipantWords::ExtraWords(_) => {
+            return Err(HeaderFieldRefusal);
+        }
+    };
+    if let Some(source) = name {
         for matched in
-            super::free_text::matches(*source, input.names()).map_err(|_| HeaderFieldRefusal)?
+            super::free_text::matches(source, input.names()).map_err(|_| HeaderFieldRefusal)?
         {
             findings.push(HeaderFieldReview {
                 location: HeaderFieldLocation {

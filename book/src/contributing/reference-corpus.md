@@ -18,12 +18,11 @@ policy-aware review. Supertypes are accounted for separately. Unsupported and
 recovery syntax must not be added to the valid corpus merely to fill a node
 count; `unsupported_*` and `thumbnail_header` currently have explicit exclusions.
 An excluded node appearing in the corpus requires adjudication, not automatic
-promotion. In particular, separator padding reports E758 in ordinary CHAT but
-is permitted by CA policy; its grammar node alone cannot establish invalidity.
-The authored `ca/separator-padding.cha` reference promotes the legal CA example
-from E758, with header order normalized so the complete document is valid. It
-includes padded headers, main and dependent tiers. Removing its CA option must
-restore E758; serialization removes padding without changing content.
+promotion. Separator padding (spaces or tabs after a line's separator tab) is
+extra whitespace, trimmed in every file since 2026-11-18, when E758 was retired.
+The authored `ca/separator-padding.cha` reference is the corpus witness of the
+`sep_trailing_space` node, with padded headers, main and dependent tiers;
+serialization removes the padding without changing content.
 A passing incidence check does not prove all grammar interactions,
 semantic rules or executable branches are covered.
 
@@ -95,16 +94,16 @@ into complete documents with neighboring turns. They preserve eight MOR ending
 forms and seven WOR endings plus its tag marker. Both parsers validate and
 roundtrip these references. The shared independent spec expectations also check
 every full-document utterance and tier across LF, CRLF and CR, preserving the
-intended terminator and separator shapes. These are authored controls,
-not externally attested transcripts. The inventory therefore distinguishes
-nineteen named authored witnesses, while retaining all nineteen historical
-attested-reference obligations. Each authored pair must
-remain in its named fixture; another reference cannot silently replace it.
+intended terminator and separator shapes. All nineteen pairs were
+found in valid production CHAT by the one-time corpus bootstrap of 2026-11-24,
+which read the production corpora once and found no grammar pair or diagnostic
+code there that Chatter's examples do not exercise; nothing in development
+reads those corpora again. Each authored pair must remain in its named
+fixture; another reference cannot silently replace it.
 The authored `content/colon-separator.cha` reference follows the standalone-colon
-construct spec. Both parsers retain its separator and distinguish it from
+separator example in `spec/notation/separators/`. Both parsers retain its separator and distinguish it from
 word-internal lengthening when the colon is attached to the preceding word.
-Neither structural incidence nor these controls proves attestation, grammar
-completeness or implementation coverage.
+These controls do not prove grammar completeness or implementation coverage.
 
 ## Tools
 
@@ -126,11 +125,28 @@ This is a selected interaction matrix, not exhaustive morphology or coverage.
 ### Selecting language files
 
 `extract_corpus_candidates` ranks files by node/tier variety, length and
-speaker count, with a morphology bonus. It rejects Tree-sitter ERROR and
-MISSING nodes; by default it also requires zero Rust parse diagnostics and
-zero validation diagnostics, including alignment. These checks use anonymous
-transcript context, not filename-aware admission. The corresponding CLI
-options can relax the Rust filters, so retain the actual options with results.
+speaker count, with a morphology bonus. A single parse supplies both the
+Tree-sitter CST and the typed model. Candidates with ERROR or MISSING nodes
+are excluded. The defaults require zero parse and validation diagnostics,
+including alignment. Validation uses anonymous transcript context, so
+filename-sensitive rules are outside this report.
+
+`--require-rust-validation false` skips model validation. The JSON field
+`rust_validation_errors` is then `null` and the text report says “not run.”
+A reported zero comes from a completed validation run. Retain the command
+options with the report to record whether alignment was included.
+
+```mermaid
+flowchart TD
+    bytes["Selected CHAT source"] --> native["One native parse"]
+    native --> pair["Producing CST, typed model, and parse findings"]
+    pair --> syntax{"CST and parse filter"}
+    syntax -->|Accepted| policy{"Validation requested"}
+    policy -->|Yes| validate["Run the selected model checks"]
+    policy -->|No| skip["Record validation as skipped"]
+    validate -->|Zero findings| ranked["Rank using kinds from the same CST"]
+    skip --> ranked
+```
 
 The current scanner selects the first three-character language entry rather
 than establishing every word's language. Files shorter than ten lines or above
@@ -152,6 +168,26 @@ Selection does not authorize changing original transcripts, regenerating tiers
 in place, or publishing derived material. Preserve originals and retain the
 source relationship, permissions and any separately approved transformation
 before proposing a reference fixture.
+
+### Checking CA notation
+
+`just spec-ca-census` counts CA marks in an explicit list of CHAT sources.
+It uses the typed model for mark identity and the original bytes for
+whitespace beside a mark. It records whether each listed transcript declares
+`@Options: CA`. Word-internal elements and delimiters contribute to the same
+file totals as separators and overlap marks. Multiple occurrences in one
+transcript count once toward a mark's file total.
+
+```mermaid
+flowchart LR
+    parsed["Parsed model and its source"] --> file["Open one file's mark census"]
+    file --> words["Read word-interior marks from typed word content"]
+    file --> lines["Walk the utterance with one pending item"]
+    lines --> neighbors["Resolve the pending mark's right neighbour"]
+    words --> record["Record a mark and flag this file as marked"]
+    neighbors --> record
+    record --> done["Close the file and tally its CA declaration"]
+```
 
 ### Producing error files
 
@@ -182,13 +218,24 @@ Legacy text mutation does not validate its seed and can introduce multiple
 defects. Candidate output planning refuses duplicate/existing destinations and
 uses exclusive creation, but a later I/O failure can leave earlier new files.
 
-`--mine DIR` looks for Tree-sitter ERROR or MISSING nodes and writes
-`mining_summary.json`, not extracted CHAT fixtures. It filters paths with
-case-insensitive `Password` components or `-xml` suffixes, but does not prune
-those directory walks. Traversal and read failures may be skipped. Use only an
-authorized input scope; filtering is not permission or anonymization. The
-summary includes source paths and overwrites an existing summary; it is not
-covered by candidate-output no-overwrite admission.
+`--mine DIR` surveys Tree-sitter ERROR and MISSING nodes in the directory the
+operator selects. It prunes `Password` directories case-insensitively and
+directories ending in `-xml`. The census uses the native recovery summary
+and visits recovery-bearing subtrees. Each finding retains its occurrence
+count and up to three sample paths. The report includes short source
+excerpts. Keep reports on other inputs outside the repository. A traversal,
+read or parser failure refuses the census and preserves any previous report.
+A completed census replaces `mining_summary.json` atomically in the chosen
+output directory.
+
+```mermaid
+flowchart LR
+    selected[Explicit source directory] --> parsed[Read and parse each selected CHAT file]
+    parsed --> recovery[Observe native recovery and sample evidence]
+    recovery --> report[Complete and render the census]
+    report --> published[Install the report atomically]
+    parsed -->|Read or parse failure| refused[Preserve the previous report]
+```
 
 ## Design notes
 

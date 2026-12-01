@@ -1,29 +1,31 @@
 //! JSON conversion commands (to-json, from-json).
 //!
-//! `chat_to_json` optionally runs validation/alignment and schema checking before
-//! serializing to JSON. `json_to_chat` parses the JSON back into a `ChatFile`
-//! and writes canonical CHAT text. Keeping both conversions in one module keeps
-//! command-level concerns centralized.
+//! `chat_to_json` converts valid transcripts only: each is parsed, aligned and
+//! validated under every rule before it is serialized, and one that is not
+//! valid writes no JSON. Its diagnostics record (the same `type: file`
+//! record `chatter validate --format json` writes) goes to standard output
+//! instead. `json_to_chat` reads model JSON back and writes canonical CHAT
+//! text. Keeping both conversions in one module keeps command-level concerns
+//! centralized.
 //!
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use talkbank_model::model::{ChatFile, WriteChat};
+use talkbank_model::model::{RecoveryFault, WriteChat};
 use talkbank_transform::paths::{FoundTranscript, Links, walk_files};
 use talkbank_transform::report_destination::{
     ReportDestinationError, ReportInputs, StagedReportDestination,
 };
 use tracing::{Level, debug, info, span, warn};
 
-use talkbank_model::{CheckLevel, ParseValidateOptions};
-use talkbank_transform::{JsonLayout, JsonSchemaPolicy};
+use talkbank_transform::{JsonLayout, JsonRefusal};
 
 /// Whether a directory conversion rewrites JSON that is already newer than
 /// its transcript (`--rebuild`).
@@ -147,34 +149,18 @@ impl ToJsonTarget {
     }
 }
 
-/// Everything `to-json` checks before it writes a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ToJsonChecks {
-    /// The CHAT checks.
-    pub chat: CheckLevel,
-    /// Whether the serialized JSON is checked against the schema.
-    pub schema: JsonSchemaPolicy,
-}
-
-impl ToJsonChecks {
-    /// The pipeline options for the CHAT checks.
-    fn options(self) -> ParseValidateOptions {
-        ParseValidateOptions::default().with_level(self.chat)
-    }
-}
-
-/// Convert the CHAT file into a JSON representation, optionally running validation/alignment.
+/// Convert one CHAT file to model JSON, if it is valid.
 ///
-/// This function reads the file, configures the pipeline options (validation + `%wor` alignment),
-/// and routes through `talkbank_transform::chat_to_json` so that the resulting JSON matches the
-/// structure described in the CHAT manual's File Format and Main Tier sections. Schema checks
-/// mirror the CHAT manual’s requirements when not explicitly skipped, and any validation failures
-/// emit the same diagnostic codes the manual discusses before exiting with a failure status.
+/// The file is parsed, aligned and validated under every rule by
+/// [`talkbank_transform::chat_to_json`], under the transcript name its path
+/// gives (so E531 runs). A valid file's JSON goes to `output`, or to stdout.
+/// A file that is not valid writes no JSON: its diagnostics record goes to
+/// stdout as one line, one sentence names the refusal on stderr, and the
+/// command fails (exit 1 for an invalid file, 3 when the tool failed on it).
 pub fn chat_to_json(
     input: &PathBuf,
     output: Option<&PathBuf>,
     layout: JsonLayout,
-    checks: ToJsonChecks,
 ) -> crate::exit_codes::CommandResult {
     let _span = span!(Level::INFO, "chat_to_json", input = %input.display()).entered();
     info!("Converting CHAT to JSON");
@@ -205,36 +191,25 @@ pub fn chat_to_json(
         }
     };
 
-    // Parse, run the requested checks, serialize, and check the schema
-    // unless skipped.
+    // Parse, align, validate and serialize; a refusal is reported as its
+    // diagnostics record.
     let json = {
         let _span = span!(Level::DEBUG, "pipeline").entered();
-        let result = talkbank_transform::chat_to_json_with_schema_policy(
-            &content,
-            checks.options(),
-            layout,
-            stored.name(),
-            checks.schema,
-        );
-        match result {
+        match talkbank_transform::chat_to_json(&content, stored.name(), layout) {
             Ok(json_str) => {
                 debug!("Pipeline successful, {} bytes", json_str.len());
-                match checks.chat {
-                    CheckLevel::ParseOnly => {}
-                    CheckLevel::Validate(_) => {
-                        info!("✓ Validation passed");
-                        eprintln!("✓ Validation passed");
-                    }
-                }
-                match checks.schema {
-                    JsonSchemaPolicy::Validate => info!("✓ JSON schema validation passed"),
-                    JsonSchemaPolicy::Skip => {}
-                }
                 json_str
             }
-            Err(e) => {
-                crate::output::report_pipeline_failure(input, &content, &e);
-                return Err(crate::exit_codes::ReportedFailure::Input.into());
+            Err(refusal) => {
+                report_refusal(input, &refusal, Withheld::Json)
+                    .map_err(crate::exit_codes::CommandStop::MachineOutput)?;
+                return Err(match refusal {
+                    JsonRefusal::Invalid(_) => crate::exit_codes::ReportedFailure::Input,
+                    JsonRefusal::InternalFailure { .. } => {
+                        crate::exit_codes::ReportedFailure::Internal
+                    }
+                }
+                .into());
             }
         }
     };
@@ -259,6 +234,66 @@ pub fn chat_to_json(
     Ok(())
 }
 
+/// The artifact a refused conversion did not write, for the sentence that
+/// says so.
+#[derive(Debug, Clone, Copy)]
+enum Withheld {
+    /// `to-json`: the model JSON.
+    Json,
+    /// `from-json`: the CHAT.
+    Chat,
+}
+
+impl Withheld {
+    /// Where a person reads the errors: `validate` takes the CHAT a `to-json`
+    /// input is, but a `from-json` input is JSON, so its record is the list.
+    fn explanation(self) -> &'static str {
+        match self {
+            Self::Json => "`chatter validate` explains them",
+            Self::Chat => "the record on standard output lists them",
+        }
+    }
+}
+
+impl std::fmt::Display for Withheld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Json => "JSON",
+            Self::Chat => "CHAT",
+        })
+    }
+}
+
+/// Report a transcript that was refused: one sentence on stderr for a
+/// person, and its diagnostics record as one line on stdout for a program.
+/// Workers of a directory conversion call this concurrently; each record is
+/// written whole under the stdout lock.
+fn report_refusal(path: &Path, refusal: &JsonRefusal, withheld: Withheld) -> std::io::Result<()> {
+    match refusal {
+        JsonRefusal::Invalid(diagnostics) => {
+            let errors = diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.is_error())
+                .count();
+            eprintln!(
+                "ERROR: {}: not valid CHAT, so no {withheld} was written ({errors} error(s); {})",
+                path.display(),
+                withheld.explanation()
+            );
+        }
+        JsonRefusal::InternalFailure { cause, .. } => {
+            eprintln!(
+                "ERROR: {}: no {withheld} was written; the tool failed: {cause}",
+                path.display()
+            );
+        }
+    }
+    let record = super::validate_parallel::json_records::refusal_record(path, refusal);
+    let mut stdout = std::io::stdout().lock();
+    record.write_line(&mut stdout)?;
+    stdout.flush()
+}
+
 /// Admit the destination identity, then stage complete bytes before replacement.
 /// Identity admission protects aliases as well as equal paths.
 fn write_conversion(
@@ -273,12 +308,22 @@ fn write_conversion(
     Ok(())
 }
 
-/// Convert a JSON representation back into canonical CHAT text.
+/// Convert model JSON back into canonical CHAT text, if it describes a valid
+/// transcript.
 ///
-/// The deserialization/serialization cycle mirrors the chat format described in the manual's
-/// File Format and Dependent Tier sections, and errors bubble up so callers receive clear
-/// CHAT-aligned diagnostics when the JSON is malformed or cannot be emitted.
+/// The JSON is read by [`ValidChatFile::from_json`]: a document holding a line
+/// that did not parse (an unparsed header or structured tier, or an
+/// `UnreadableText` marker) is refused, naming the first such line, and any
+/// other document is validated under every rule with tier alignment, its
+/// alignments recomputed from the tiers. The transcript name for the rules
+/// about a file's own name (E531) is the output's, or the input's stem when
+/// the CHAT goes to stdout. Only a valid transcript is written; an invalid
+/// one's diagnostics record goes to stdout instead, as for `to-json`.
+///
+/// [`ValidChatFile::from_json`]: talkbank_model::validation::ValidChatFile::from_json
 pub fn json_to_chat(input: &PathBuf, output: Option<&PathBuf>) -> crate::exit_codes::CommandResult {
+    use talkbank_model::model::TranscriptName;
+    use talkbank_model::validation::{JsonImportRefusal, ValidChatFile};
     let _span = span!(Level::INFO, "json_to_chat", input = %input.display()).entered();
     info!("Converting JSON to CHAT");
 
@@ -298,18 +343,31 @@ pub fn json_to_chat(input: &PathBuf, output: Option<&PathBuf>) -> crate::exit_co
         }
     };
 
-    // Deserialize JSON to ChatFile
-    let chat_file: ChatFile = {
-        let _span = span!(Level::DEBUG, "deserialize_json").entered();
-        match serde_json::from_str(&content) {
-            Ok(cf) => {
-                info!("Deserialized ChatFile successfully");
-                cf
+    // Admit the JSON as a valid transcript, named by the file it becomes.
+    let name = TranscriptName::for_path(output.map_or(input.as_path(), PathBuf::as_path));
+    let valid = {
+        let _span = span!(Level::DEBUG, "admit_json").entered();
+        match ValidChatFile::from_json(&content, name) {
+            Ok(valid) => valid,
+            Err(JsonImportRefusal::Rejected(failure)) => {
+                let refusal = talkbank_transform::JsonRefusal::of_validation_failure(*failure);
+                report_refusal(input, &refusal, Withheld::Chat)
+                    .map_err(crate::exit_codes::CommandStop::MachineOutput)?;
+                return Err(match refusal {
+                    JsonRefusal::Invalid(_) => crate::exit_codes::ReportedFailure::Input,
+                    JsonRefusal::InternalFailure { .. } => {
+                        crate::exit_codes::ReportedFailure::Internal
+                    }
+                }
+                .into());
             }
-            Err(e) => {
-                warn!("JSON parse error: {}", e);
-                eprintln!("Error parsing JSON: {}", e);
-                return Err(crate::exit_codes::ReportedFailure::Input.into());
+            // Whose fault the document's shape is: unreadable JSON is the
+            // input's; a recorded tool failure is ours, never the transcript's.
+            Err(ref refusal @ JsonImportRefusal::Malformed(_)) => {
+                return Err(import_refused(input, refusal, RecoveryFault::Transcript));
+            }
+            Err(ref refusal @ JsonImportRefusal::Recovered(ref recovered)) => {
+                return Err(import_refused(input, refusal, recovered.fault()));
             }
         }
     };
@@ -317,7 +375,7 @@ pub fn json_to_chat(input: &PathBuf, output: Option<&PathBuf>) -> crate::exit_co
     // Serialize to CHAT format
     let chat_text = {
         let _span = span!(Level::DEBUG, "serialize_to_chat").entered();
-        let result = chat_file.to_chat_string();
+        let result = valid.to_chat_string();
         debug!("Serialized to {} bytes", result.len());
         result
     };
@@ -342,10 +400,29 @@ pub fn json_to_chat(input: &PathBuf, output: Option<&PathBuf>) -> crate::exit_co
     Ok(())
 }
 
-/// Convert all CHAT files in a directory to JSON, preserving directory structure.
+/// Report a refusal of the JSON document's shape and classify it by whose
+/// fault it is: the input's, or the tool's (an internal failure).
+fn import_refused(
+    input: &Path,
+    refusal: &talkbank_model::validation::JsonImportRefusal,
+    fault: RecoveryFault,
+) -> crate::exit_codes::CommandStop {
+    warn!("JSON import refused: {refusal}");
+    eprintln!("Error reading JSON {}: {refusal}", input.display());
+    match fault {
+        RecoveryFault::Transcript => crate::exit_codes::ReportedFailure::Input,
+        RecoveryFault::Tool => crate::exit_codes::ReportedFailure::Internal,
+    }
+    .into()
+}
+
+/// Convert all valid CHAT files in a directory to JSON, preserving directory
+/// structure.
 ///
-/// Walks `input_dir` recursively, converting each `.cha` file to a `.json`
-/// file under `output_dir` with the same relative path. With
+/// Walks `input_dir` recursively, converting each valid `.cha` file to a
+/// `.json` file under `output_dir` with the same relative path. A file that
+/// is not valid gets no JSON (an earlier conversion of it is removed) and
+/// its diagnostics record goes to stdout. With
 /// [`JsonRefresh::Incremental`] a transcript whose JSON is already newer is
 /// skipped, and [`JsonRefresh::Rebuild`] converts every one;
 /// [`OrphanJson::Prune`] removes JSON whose transcript is gone.
@@ -353,7 +430,6 @@ pub fn chat_to_json_directory(
     input_dir: &Path,
     output_dir: &Path,
     layout: JsonLayout,
-    checks: ToJsonChecks,
     refresh: JsonRefresh,
     orphans: OrphanJson,
     jobs: Option<std::num::NonZeroUsize>,
@@ -391,7 +467,6 @@ pub fn chat_to_json_directory(
         inputs: &inputs,
         output_dir,
         layout,
-        checks,
         refresh,
     };
     // The shared pool (serial is a pool of width one). Each worker returns
@@ -420,6 +495,7 @@ pub fn chat_to_json_directory(
     let ConversionCounts {
         converted: conv,
         up_to_date: skip,
+        invalid,
         failed: fail,
     } = counts;
     let mut pool_failed = false;
@@ -455,12 +531,12 @@ pub fn chat_to_json_directory(
 
     eprintln!();
     eprintln!(
-        "Done: {conv} converted, {skip} up-to-date, {fail} failed, {pruned} pruned (of {total} total)"
+        "Done: {conv} converted, {skip} up-to-date, {fail} failed, {invalid} not valid, {pruned} pruned (of {total} total)"
     );
     if prune_report.failures > 0 {
         eprintln!("ERROR: {} pruning step(s) failed", prune_report.failures);
     }
-    if fail > 0 || pool_failed || !covered || prune_report.failures > 0 {
+    if invalid > 0 || fail > 0 || pool_failed || !covered || prune_report.failures > 0 {
         return Err(crate::exit_codes::ReportedFailure::Input.into());
     }
     Ok(())
@@ -478,7 +554,6 @@ struct ConvertSettings<'a> {
     inputs: &'a ReportInputs,
     output_dir: &'a Path,
     layout: JsonLayout,
-    checks: ToJsonChecks,
     refresh: JsonRefresh,
 }
 
@@ -490,6 +565,9 @@ enum FileConversion {
     Converted,
     /// The JSON was already newer than the transcript, and `--rebuild` was off.
     UpToDate,
+    /// The transcript is not valid CHAT, so it has no JSON; its diagnostics
+    /// record has been written.
+    Invalid,
     /// The transcript could not be converted or its JSON not written; the
     /// reason has been printed.
     Failed,
@@ -500,6 +578,7 @@ enum FileConversion {
 struct ConversionCounts {
     converted: usize,
     up_to_date: usize,
+    invalid: usize,
     failed: usize,
 }
 
@@ -509,6 +588,7 @@ impl ConversionCounts {
         let counter = match outcome {
             FileConversion::Converted => &mut self.converted,
             FileConversion::UpToDate => &mut self.up_to_date,
+            FileConversion::Invalid => &mut self.invalid,
             FileConversion::Failed => &mut self.failed,
         };
         *counter += 1;
@@ -519,13 +599,14 @@ impl ConversionCounts {
         Self {
             converted: self.converted + other.converted,
             up_to_date: self.up_to_date + other.up_to_date,
+            invalid: self.invalid + other.invalid,
             failed: self.failed + other.failed,
         }
     }
 
     /// How many files these counts account for.
     fn total(self) -> usize {
-        self.converted + self.up_to_date + self.failed
+        self.converted + self.up_to_date + self.invalid + self.failed
     }
 }
 
@@ -538,7 +619,6 @@ fn convert_one_file(
         inputs,
         output_dir,
         layout,
-        checks,
         refresh,
     } = *settings;
     let cha_path = transcript.path();
@@ -578,14 +658,8 @@ fn convert_one_file(
         }
     };
 
-    // Convert
-    let json = talkbank_transform::chat_to_json_with_schema_policy(
-        &content,
-        checks.options(),
-        layout,
-        stored.name(),
-        checks.schema,
-    );
+    // Convert, if the transcript is valid.
+    let json = talkbank_transform::chat_to_json(&content, stored.name(), layout);
 
     match json {
         Ok(json_str) => {
@@ -612,8 +686,8 @@ fn convert_one_file(
             }
             FileConversion::Converted
         }
-        Err(e) => {
-            crate::output::report_pipeline_failure(cha_path, &content, &e);
+        Err(refusal) => {
+            let reported = report_refusal(cha_path, &refusal, Withheld::Json);
             // Remove the stale JSON of an earlier successful run, so the
             // output never holds a conversion of different content. None to
             // remove is the ordinary case; failing to remove one is said.
@@ -623,7 +697,17 @@ fn convert_one_file(
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => eprintln!("WARN: cannot remove stale {}: {e}", json_path.display()),
             }
-            FileConversion::Failed
+            match (reported, refusal) {
+                (Ok(()), JsonRefusal::Invalid(_)) => FileConversion::Invalid,
+                (Ok(()), JsonRefusal::InternalFailure { .. }) => FileConversion::Failed,
+                (Err(e), _) => {
+                    eprintln!(
+                        "ERROR: cannot write the diagnostics record of {}: {e}",
+                        cha_path.display()
+                    );
+                    FileConversion::Failed
+                }
+            }
         }
     }
 }
@@ -749,6 +833,13 @@ mod target_tests {
 
     /// Each mode keeps only its own options, and an option for the other
     /// mode is refused rather than ignored.
+    /// Guards: raw input kind/options admit one target or precise incompatible-option refusal
+    /// Kind: boundary
+    /// Not a type: ToJsonTarget carries only per-file or directory-specific admitted options;
+    ///   ToJsonUsage names pre-admission conflicts. External argument combinations precede the
+    ///   closed capability and can conflict.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_target_takes_only_its_own_mode_options() {
         let jobs = std::num::NonZeroUsize::new(4);

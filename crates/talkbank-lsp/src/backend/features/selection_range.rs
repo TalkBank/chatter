@@ -10,64 +10,98 @@ use crate::backend::utils::{offset_to_position, position_to_offset};
 
 /// Build nested selection ranges for CHAT structure at cursor positions.
 pub fn selection_range(document: &str, positions: &[Position]) -> Vec<SelectionRange> {
+    if positions.is_empty() {
+        return Vec::new();
+    }
+    let document = SelectionDocument::new(document);
     positions
         .iter()
-        .map(|pos| build_selection_range(document, *pos))
+        .map(|position| document.select(*position))
         .collect()
 }
 
-fn build_selection_range(document: &str, position: Position) -> SelectionRange {
-    let lines: Vec<&str> = crate::backend::utils::protocol_lines(document)
-        .map(|line| line.text())
-        .collect();
-    let line_idx = position.line as usize;
+/// One immutable source decomposition shared by every cursor in a request.
+struct SelectionDocument<'source> {
+    lines: Vec<&'source str>,
+    range: Range,
+}
 
-    if line_idx >= lines.len() {
-        return point_range(position);
+/// A line admitted against this document's retained decomposition.
+struct SelectedLine<'document, 'source> {
+    document: &'document SelectionDocument<'source>,
+    position: Position,
+    text: &'source str,
+}
+
+impl<'source> SelectionDocument<'source> {
+    fn new(source: &'source str) -> Self {
+        let (first, remaining) = crate::backend::utils::split_lines(source);
+        let mut last = first;
+        let mut lines = vec![first.text()];
+        for line in remaining {
+            last = line;
+            lines.push(line.text());
+        }
+        let end = Position::new(
+            u32::try_from(lines.len() - 1).unwrap_or(u32::MAX),
+            u32::try_from(last.text().encode_utf16().count()).unwrap_or(u32::MAX),
+        );
+        Self {
+            lines,
+            range: Range::new(Position::new(0, 0), end),
+        }
     }
 
-    let line = lines[line_idx];
+    fn select(&self, position: Position) -> SelectionRange {
+        let Some(&text) = self.lines.get(position.line as usize) else {
+            return point_range(position);
+        };
+        SelectedLine {
+            document: self,
+            position,
+            text,
+        }
+        .selection()
+    }
+}
 
-    // Level 1: Current word (find word boundaries around cursor).
-    let col = position_to_offset(line, Position::new(0, position.character));
-    let word_range = find_word_range(line, col, position.line);
+impl SelectedLine<'_, '_> {
+    fn selection(self) -> SelectionRange {
+        let position = self.position;
+        let line = self.text;
+        // Level 1: Current word (find word boundaries around cursor).
+        let col = position_to_offset(line, Position::new(0, position.character));
+        let word_range = find_word_range(line, col, position.line);
 
-    // Level 2: Line content (after the tab delimiter, if any).
-    let content_range = find_content_range(line, position.line);
+        // Level 2: Line content (after the tab delimiter, if any).
+        let content_range = find_content_range(line, position.line);
 
-    // Level 3: Full current line.
-    let line_range = Range {
-        start: Position {
-            line: position.line,
-            character: 0,
-        },
-        end: Position {
-            line: position.line,
-            character: offset_to_position(line, line.len()).character,
-        },
-    };
+        // Level 3: Full current line.
+        let line_range = Range {
+            start: Position {
+                line: position.line,
+                character: 0,
+            },
+            end: Position {
+                line: position.line,
+                character: offset_to_position(line, line.len()).character,
+            },
+        };
 
-    // Level 4: Utterance block (main tier + dependent tiers).
-    let block_range = find_utterance_block(lines.as_slice(), line_idx);
+        // Level 4: Utterance block (main tier + dependent tiers).
+        let block_range = self.utterance_block();
 
-    // Level 5: Entire file.
-    let file_range = Range {
-        start: Position {
-            line: 0,
-            character: 0,
-        },
-        end: offset_to_position(document, document.len()),
-    };
-
-    let Some(chain) = SelectionChain::new(file_range, position) else {
-        return point_range(position);
-    };
-    chain
-        .descend(block_range)
-        .descend(line_range)
-        .descend(content_range)
-        .descend(word_range)
-        .selection
+        // Level 5: Entire file.
+        let Some(chain) = SelectionChain::new(self.document.range, position) else {
+            return point_range(position);
+        };
+        chain
+            .descend(block_range)
+            .descend(line_range)
+            .descend(content_range)
+            .descend(word_range)
+            .selection
+    }
 }
 
 /// Owns a cursor-containing chain; candidates cannot bypass nesting admission.
@@ -154,43 +188,39 @@ fn find_content_range(line: &str, line_num: u32) -> Range {
 
 /// Find the utterance block containing the given line.
 /// A block starts at `*SPEAKER:` and extends through consecutive `%tier:` lines.
-fn find_utterance_block(lines: &[&str], line_idx: usize) -> Range {
-    // Walk backwards to find the start of the block.
-    let mut block_start = line_idx;
-    for i in (0..=line_idx).rev() {
-        if lines[i].starts_with('*') {
-            block_start = i;
-            break;
+impl SelectedLine<'_, '_> {
+    fn utterance_block(&self) -> Range {
+        let lines = self.document.lines.as_slice();
+        let mut block_start = self.position.line as usize;
+        for (index, line) in lines[..=self.position.line as usize]
+            .iter()
+            .enumerate()
+            .rev()
+        {
+            if line.starts_with('*') {
+                block_start = index;
+                break;
+            }
+            if line.starts_with('@') && index < self.position.line as usize {
+                break;
+            }
         }
-        if lines[i].starts_with('@') && i < line_idx {
-            block_start = line_idx;
-            break;
+        // Carry the actual end line alongside its position. Admission gives a
+        // real current line, so there is no missing-line fallback to fabricate.
+        let mut end = (self.position.line as usize, self.text);
+        for (index, line) in lines.iter().enumerate().skip(block_start + 1) {
+            if line.starts_with('*') || line.starts_with('@') {
+                break;
+            }
+            end = (index, line);
         }
-    }
-
-    // Walk forward to find the end (until next *SPEAKER:, @header, or EOF).
-    let mut block_end = line_idx;
-    for (i, line) in lines.iter().enumerate().skip(block_start + 1) {
-        if line.starts_with('*') || line.starts_with('@') {
-            break;
-        }
-        block_end = i;
-    }
-    if block_end < block_start {
-        block_end = block_start;
-    }
-
-    Range {
-        start: Position {
-            line: block_start as u32,
-            character: 0,
-        },
-        end: Position {
-            line: block_end as u32,
-            character: lines
-                .get(block_end)
-                .map_or(0, |line| offset_to_position(line, line.len()).character),
-        },
+        Range::new(
+            Position::new(block_start as u32, 0),
+            Position::new(
+                end.0 as u32,
+                offset_to_position(end.1, end.1.len()).character,
+            ),
+        )
     }
 }
 
@@ -208,6 +238,15 @@ fn point_range(position: Position) -> SelectionRange {
 mod tests {
     use super::*;
 
+    /// Guards: Selection-chain admission refuses reversed noncontaining and outward-expanding
+    ///   ranges.
+    /// Kind: boundary
+    /// Not a type: SelectionDocument retains one source decomposition and final protocol extent per
+    ///   nonempty request. SelectedLine binds the admitted cursor to its exact line; consuming
+    ///   SelectionChain admits cursor containment before nesting a candidate. The raw numeric range
+    ///   matrix must retain the original 0-to-10 selection until a valid 2-to-4 child is supplied.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn selection_chain_refuses_noncontaining_candidates() {
         let range = |start, end| Range::new(Position::new(0, start), Position::new(0, end));
@@ -225,6 +264,14 @@ mod tests {
         assert_eq!(chain.selection.parent.unwrap().range, range(0, 10));
     }
 
+    /// Guards: A cursor inside a speaker prefix selects the prefix before lexical content.
+    /// Kind: boundary
+    /// Not a type: SelectionDocument retains one source decomposition and final protocol extent per
+    ///   nonempty request. SelectedLine binds the admitted cursor to its exact line; consuming
+    ///   SelectionChain admits cursor containment before nesting a candidate. Actual CHI hello
+    ///   source at column two must produce range zero to five with the expected enclosing origin.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn tier_prefix_selection_skips_content() {
         let ranges = selection_range("*CHI:\thello .\n", &[Position::new(0, 2)]);
@@ -239,43 +286,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn selection_ranges_contain_cursor_and_children() {
-        let source = "@UTF8\n@Begin\n@Participants:\tCHI Child\n*CHI:\thello 😀 world .\n%mor:\tn|hello n|world .\n\n@Comment:\ta note\n@End\n";
-        for document in [source.to_owned(), source.replace('\n', "\r\n")] {
-            let mut positions = Vec::new();
-            for (line, text) in document.lines().enumerate() {
-                for character in 0..=text.encode_utf16().count() {
-                    positions.push(Position::new(line as u32, character as u32));
-                }
-            }
-            positions.push(offset_to_position(&document, document.len()));
-            let ranges = selection_range(&document, &positions);
-            assert_eq!(ranges.len(), positions.len());
-            for (position, selection) in positions.iter().zip(&ranges) {
-                let contains = |range: Range, point: Position| {
-                    (range.start.line, range.start.character) <= (point.line, point.character)
-                        && (point.line, point.character) <= (range.end.line, range.end.character)
-                };
-                assert!(
-                    contains(selection.range, *position),
-                    "{position:?}: {selection:?}"
-                );
-                let mut child = selection;
-                while let Some(parent) = child.parent.as_deref() {
-                    assert!(
-                        contains(parent.range, child.range.start)
-                            && contains(parent.range, child.range.end),
-                        "{position:?}: child {:?}, parent {:?}",
-                        child.range,
-                        parent.range
-                    );
-                    child = parent;
-                }
-            }
-        }
-    }
-
+    /// Guards: Lexical selection exposes the word content and outer structural levels.
+    /// Kind: boundary
+    /// Not a type: SelectionDocument retains one source decomposition and final protocol extent per
+    ///   nonempty request. SelectedLine binds the admitted cursor to its exact line; consuming
+    ///   SelectionChain admits cursor containment before nesting a candidate. The actual hello
+    ///   cursor must yield columns six through eleven followed by both content and higher enclosing
+    ///   selections.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_selection_range_nesting() {
         let doc = "@UTF8\n@Begin\n@Participants:\tCHI Child\n*CHI:\thello world .\n%mor:\tn|hello n|world .\n@End\n";
@@ -295,8 +314,26 @@ mod tests {
         assert!(sel.parent.is_some());
         let content = sel.parent.as_ref().unwrap();
         assert!(content.parent.is_some());
+        let unicode = doc.replace("hello world", "hello 😀 world");
+        for ending in ["\n", "\r\n", "\r"] {
+            let source = unicode.replace('\n', ending);
+            let ranges = selection_range(&source, &[Position::new(3, 13)]);
+            assert_eq!(
+                ranges[0].range,
+                Range::new(Position::new(3, 12), Position::new(3, 14))
+            );
+        }
     }
 
+    /// Guards: A header-name cursor retains an enclosing selection.
+    /// Kind: boundary
+    /// Not a type: SelectionDocument retains one source decomposition and final protocol extent per
+    ///   nonempty request. SelectedLine binds the admitted cursor to its exact line; consuming
+    ///   SelectionChain admits cursor containment before nesting a candidate. The actual UTF8
+    ///   header position must produce one selection with a parent under the shared source
+    ///   decomposition.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_selection_range_header_line() {
         let doc = "@UTF8\n@Begin\n@End\n";

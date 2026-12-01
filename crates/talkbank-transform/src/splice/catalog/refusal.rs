@@ -27,9 +27,6 @@ pub enum CatalogIneligibility {
     /// A media token is invalid, remote or already canonical.
     #[error("the media token does not license normalization")]
     MediaToken,
-    /// Whitespace is not exactly the catalog's group-edge separator.
-    #[error("the diagnosis is not the owned group-edge whitespace")]
-    GroupEdge,
     /// The diagnosis has no source location, so there is no source to repair.
     #[error("the diagnosis has no source location")]
     Unlocated,
@@ -53,8 +50,13 @@ impl From<CatalogIneligibility> for CatalogRefusal {
         Self::Ineligible(reason)
     }
 }
-impl From<talkbank_parser::generated_traversal::SourceBindingError> for CatalogRefusal {
-    fn from(fault: talkbank_parser::generated_traversal::SourceBindingError) -> Self {
+impl From<CatalogFault> for CatalogRefusal {
+    fn from(fault: CatalogFault) -> Self {
+        Self::Fault(fault)
+    }
+}
+impl From<talkbank_parser::generated_views::SourceBindingError> for CatalogRefusal {
+    fn from(fault: talkbank_parser::generated_views::SourceBindingError) -> Self {
         Self::Fault(CatalogFault::SourceCapability(fault.into()))
     }
 }

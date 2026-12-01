@@ -5,7 +5,7 @@
 //!
 //! Reference: <https://talkbank.org/0info/manuals/CHAT.html#Speaker_ID>
 
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity, Span};
+use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Span};
 
 /// Maximum number of Unicode scalar values in a CHAT speaker ID.
 const MAX_SPEAKER_ID_LENGTH: usize = 7;
@@ -73,12 +73,10 @@ pub fn check_speaker_id(speaker: &str, location: crate::Location, errors: &impl 
     let report_too_long = |character_count| {
         errors.report(ParseError::new(
             ErrorCode::InvalidSpeaker,
-            Severity::Error,
             DiagnosticLocation::from(location),
             ErrorContext::new(speaker, local_span, speaker),
             format!(
-                "Speaker ID '{}' exceeds maximum length of {} characters (has {})",
-                speaker, MAX_SPEAKER_ID_LENGTH, character_count
+                "Speaker ID '{speaker}' exceeds maximum length of {MAX_SPEAKER_ID_LENGTH} characters (has {character_count})"
             ),
         ));
     };
@@ -86,12 +84,10 @@ pub fn check_speaker_id(speaker: &str, location: crate::Location, errors: &impl 
     let report_reserved_character = |invalid_char| {
         errors.report(ParseError::new(
             ErrorCode::InvalidSpeaker,
-            Severity::Error,
             DiagnosticLocation::from(location),
             ErrorContext::new(speaker, local_span, speaker),
             format!(
-                "Speaker ID '{}' contains invalid character '{}'. Speaker IDs must be ASCII and cannot contain colon (:) or whitespace",
-                speaker, invalid_char
+                "Speaker ID '{speaker}' contains invalid character '{invalid_char}'. Speaker IDs must be ASCII and cannot contain colon (:) or whitespace"
             ),
         ));
     };

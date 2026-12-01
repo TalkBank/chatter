@@ -53,7 +53,8 @@ impl<'a> FormMarkerPayload<'a> {
     /// ambiguous, and a constructor tolerating a stray `@` would additionally
     /// have had to claim, falsely, that a bare code cannot parse. It can:
     /// `after_at("b")` is `@b`.
-    pub fn after_at(text: &'a str) -> Self {
+    #[must_use]
+    pub const fn after_at(text: &'a str) -> Self {
         Self { text }
     }
 
@@ -62,6 +63,7 @@ impl<'a> FormMarkerPayload<'a> {
     /// `split_once` rather than `split(':').next()`: a marker carries at most
     /// one colon and everything after the first one is the label, so `@z:a:b`
     /// has the label `a:b` rather than being silently truncated.
+    #[must_use]
     pub fn code(&self) -> &'a str {
         self.text
             .split_once(':')
@@ -71,12 +73,14 @@ impl<'a> FormMarkerPayload<'a> {
     /// The part after the first `:`, absent when there is no colon. An empty
     /// label (`@z:`) is `Some("")`, which is distinct from `None` and is
     /// refused by [`FormType::from_payload`].
+    #[must_use]
     pub fn label(&self) -> Option<&'a str> {
         self.text.split_once(':').map(|(_, label)| label)
     }
 
     /// The whole payload as written, without the `@`.
-    pub fn text(&self) -> &'a str {
+    #[must_use]
+    pub const fn text(&self) -> &'a str {
         self.text
     }
 }
@@ -104,6 +108,7 @@ impl UndeclaredFormMarker {
     }
 
     /// The offending text, without the `@`.
+    #[must_use]
     pub fn payload(&self) -> &str {
         &self.payload
     }
@@ -113,6 +118,7 @@ impl UndeclaredFormMarker {
     /// Exists so the tree-sitter parser's recovery path does not copy the payload
     /// a second time to build its recovered word: the error already owns the
     /// only copy that needs to survive.
+    #[must_use]
     pub fn into_payload(self) -> String {
         self.payload
     }
@@ -120,7 +126,8 @@ impl UndeclaredFormMarker {
     /// What to tell the user instead. Generated from the registry, so a
     /// retired marker cannot stay advertised in a diagnostic; carried on the
     /// error so a reporting site cannot supply a different list of its own.
-    pub fn suggestion(&self) -> &'static str {
+    #[must_use]
+    pub const fn suggestion(&self) -> &'static str {
         FormType::DECLARED_MARKERS_SUGGESTION
     }
 }
@@ -144,13 +151,8 @@ impl RejectedFormMarker<'_> {
                 "Keep one marker on the word and remove the rest",
             ),
         };
-        crate::ParseError::at_location(
-            crate::ErrorCode::InvalidFormType,
-            crate::Severity::Error,
-            location,
-            message,
-        )
-        .with_suggestion(suggestion)
+        crate::ParseError::at_location(crate::ErrorCode::InvalidFormType, location, message)
+            .with_suggestion(suggestion)
     }
 }
 
@@ -159,6 +161,7 @@ impl FormType {
     ///
     /// Model validation and standalone-word admission share this rule owner.
     /// Absence of this finding does not certify whole-word or CHAT validity.
+    #[must_use]
     pub fn recovery_diagnostic(&self, location: crate::Location) -> Option<crate::ParseError> {
         let Self::Undeclared(payload) = self else {
             return None;
@@ -183,6 +186,13 @@ impl WriteChat for FormType {
 mod tests {
     use super::*;
 
+    /// Guards: Constructor and JSON refuse custom form labels that contain suffix syntax or
+    ///   separators.
+    /// Kind: wire
+    /// Not a type: `FormType` retains a declared `FormLabel` proof or explicit undeclared recovery. Raw
+    ///   text reaches the same label admission before acquiring a declared-form state.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn declared_custom_forms_refuse_labels_outside_the_word_suffix_grammar() {
         for label in [
@@ -207,27 +217,38 @@ mod tests {
         }
     }
 
+    /// Guards: Declared custom labels and undeclared recovery preserve their distinct JSON shapes
+    ///   and marker text.
+    /// Kind: wire
+    /// Not a type: `FormType` retains a declared `FormLabel` proof or explicit undeclared recovery.
+    ///   External payload classification and exact output bytes remain observable.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn custom_labels_keep_their_wire_shape_and_undeclared_forms_keep_recovery() {
+    fn custom_labels_keep_their_wire_shape_and_undeclared_forms_keep_recovery()
+    -> Result<(), Box<dyn std::error::Error>> {
         for label in ["m", "Code_9", "9", "_"] {
             let payload = format!("z:{label}");
-            let form = FormType::from_payload(FormMarkerPayload::after_at(&payload)).unwrap();
+            let form = FormType::from_payload(FormMarkerPayload::after_at(&payload))?;
             let FormType::UserDefined(admitted) = &form else {
-                panic!("declared custom form");
+                return Err("declared custom form".into());
             };
             assert_eq!(admitted.as_str(), label);
             assert_eq!(form.to_chat_marker(), payload);
             let json = serde_json::json!({"z": label});
-            assert_eq!(serde_json::to_value(&form).unwrap(), json);
-            assert_eq!(serde_json::from_value::<FormType>(json).unwrap(), form);
+            assert_eq!(serde_json::to_value(&form)?, json);
+            assert_eq!(serde_json::from_value::<FormType>(json)?, form);
         }
         for payload in ["zz", "x:foo", "z:", "z:a:b", "c@d"] {
-            let refusal = FormType::from_payload(FormMarkerPayload::after_at(payload)).unwrap_err();
+            let refusal = FormType::from_payload(FormMarkerPayload::after_at(payload))
+                .err()
+                .ok_or("expected an error, found a success")?;
             assert_eq!(refusal.payload(), payload);
             let json = serde_json::json!({"undeclared": payload});
-            let recovered: FormType = serde_json::from_value(json.clone()).unwrap();
+            let recovered: FormType = serde_json::from_value(json.clone())?;
             assert_eq!(recovered.to_chat_marker(), payload);
-            assert_eq!(serde_json::to_value(recovered).unwrap(), json);
+            assert_eq!(serde_json::to_value(recovered)?, json);
         }
+        Ok(())
     }
 }

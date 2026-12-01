@@ -5,8 +5,8 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Pauses>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Pause_Marker>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#OverlapMarkers>
 
 // `ca` dispatches CA element and delimiter tokens through the GENERATED

@@ -34,9 +34,9 @@
 //! ```
 //!
 //! This payload is represented internally as ordered segments:
-//! - TextSegment(\"this is junk \")
+//! - `TextSegment`(\"this is junk \")
 //! - Bullet(2051689, 2052652)
-//! - TextSegment(\" and more \")
+//! - `TextSegment`(\" and more \")
 //! - Bullet(2062689, 2063652)
 //!
 //! Comment with picture reference:
@@ -51,17 +51,24 @@
 //!
 //! # References
 //!
-//! - [CHAT Manual: Dependent Tiers](https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers)
+//! - [CHAT Manual: Dependent Tiers](https://talkbank.org/0info/manuals/CHAT.html#DependentTiers)
 //! - [CHAT Manual: Media Bullets](https://talkbank.org/0info/manuals/CHAT.html#Bullets)
 
 mod content;
+mod picture_filename;
 mod segment;
 mod write;
 
 #[cfg(test)]
+mod admission_tests;
+#[cfg(test)]
+mod picture_admission_tests;
+#[cfg(test)]
 mod tests;
 
 pub use content::BulletContent;
+pub use picture_filename::{InvalidPictureFilename, PictureFilename};
 pub use segment::{
     BulletContentBullet, BulletContentPicture, BulletContentSegment, BulletContentText,
+    BulletTextLiteral, BulletTextSlice, InvalidBulletText,
 };

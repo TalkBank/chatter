@@ -471,6 +471,85 @@ expression: snapshot
         "content": {
           "content": [
             {
+              "cleaned_text": "bok",
+              "content": [
+                {
+                  "content": "bo",
+                  "type": "text"
+                },
+                {
+                  "content": {
+                    "delimiter_type": "segment_repetition"
+                  },
+                  "type": "ca_delimiter"
+                },
+                {
+                  "content": "oo-oo",
+                  "type": "text"
+                },
+                {
+                  "content": {
+                    "delimiter_type": "segment_repetition"
+                  },
+                  "type": "ca_delimiter"
+                },
+                {
+                  "content": "k",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "bo↫oo-oo↫k",
+              "type": "word"
+            },
+            {
+              "cleaned_text": "and",
+              "content": [
+                {
+                  "content": "and",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "and",
+              "type": "word"
+            },
+            {
+              "category": "filler",
+              "cleaned_text": "",
+              "content": [
+                {
+                  "content": {
+                    "delimiter_type": "segment_repetition"
+                  },
+                  "type": "ca_delimiter"
+                },
+                {
+                  "content": "w-w-w",
+                  "type": "text"
+                },
+                {
+                  "content": {
+                    "delimiter_type": "segment_repetition"
+                  },
+                  "type": "ca_delimiter"
+                }
+              ],
+              "raw_text": "&-↫w-w-w↫",
+              "type": "word"
+            }
+          ],
+          "terminator": {
+            "type": "period"
+          }
+        },
+        "speaker": "SPK"
+      }
+    },
+    {
+      "line_type": "utterance",
+      "main": {
+        "content": {
+          "content": [
+            {
               "cleaned_text": "faster",
               "content": [
                 {

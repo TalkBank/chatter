@@ -118,6 +118,14 @@ mod tests {
 
     /// Each flag set names one scope and mode; a relative prefix is
     /// resolved where it is parsed; none or both scopes is a usage error.
+    /// Guards: all or prefix selects one dry-run scope while absent/conflicting scopes refuse
+    /// Kind: boundary
+    /// Not a type: ClearScope and ClearMode are closed values; argument admission requires exactly
+    ///   one scope and ResolvedPrefix carries the resolved path. External argv can omit or combine
+    ///   mutually exclusive selectors before clap admission.
+    /// State: In-memory argv plus real current-directory prefix resolution; no file creation or
+    ///   environment mutation.
+    /// Concurrency: Read-only cwd observation, local clap parser.
     #[test]
     fn the_flags_select_one_scope_and_mode() {
         assert_eq!(

@@ -33,13 +33,60 @@ impl RunningWatch {
             seen.push(line);
         }
     }
+    fn stop(mut self) {
+        assert!(
+            Command::new("kill")
+                .args(["-INT", &self.child.id().to_string()])
+                .status()
+                .unwrap()
+                .success()
+        );
+        self.wait_for("Stopping watch mode");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            assert!(Instant::now() < deadline, "watch did not exit");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 
+// Test concurrency chatter-watch-tests-isolation: each native world and mutable resource is
+// invocation-owned. Watcher pipes are drained on private reader threads and every wait is bounded.
+// Child environment changes remain local to that child.
+
+// Test state chatter-watch-tests-state: each invocation owns a CliHarness and private filesystem
+// population for actual input and cache effects. Child-only environment and cwd prevent process-
+// global mutation. Native stdout stderr exit and file bytes are the measured effects. A guarded
+// live child native watcher pipes channel-reader threads replacement files and bounded monotonic
+// deadlines are required for real notification and signal behavior.
+
+/// Guards: The primary watch survives inode-replacing saves and exits on SIGINT
+/// Kind: journey
+/// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
+///   and source admission establish typed command and transcript capabilities. Native outcomes must
+///   still be observed at the actual filesystem process descriptor or OS boundary. Actual backend
+///   cache partition native file notifications three atomic replacement saves and real SIGINT
+///   determine observed live output and shutdown behavior.
+/// State: [chatter-watch-tests-state]
+/// Concurrency: [chatter-watch-tests-isolation]
 #[test]
 fn watch_survives_repeated_replacement_saves_and_ctrl_c() {
     replacement_save_journey(WatchChoice::Default);
 }
 
+/// Guards: The re2c watch survives inode-replacing saves and exits on SIGINT
+/// Kind: journey
+/// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
+///   and source admission establish typed command and transcript capabilities. Native outcomes must
+///   still be observed at the actual filesystem process descriptor or OS boundary. The same native
+///   notification and shutdown contract runs with the independent parser namespace while a warmed
+///   primary-parser verdict must not satisfy it.
+/// State: [chatter-watch-tests-state]
+/// Concurrency: [chatter-watch-tests-isolation]
 #[test]
 fn re2c_watch_survives_repeated_replacement_saves_and_ctrl_c() {
     replacement_save_journey(WatchChoice::Re2c);
@@ -97,7 +144,7 @@ fn replacement_save_journey(parser: WatchChoice) {
         });
     }
     drop(tx);
-    let mut watch = RunningWatch { child, lines };
+    let watch = RunningWatch { child, lines };
     let initial = watch.wait_for("is valid");
     assert!(
         !initial.contains("(cached)"),
@@ -117,21 +164,5 @@ fn replacement_save_journey(parser: WatchChoice) {
     std::fs::write(&replacement, &valid).unwrap();
     std::fs::rename(&replacement, &path).unwrap();
     watch.wait_for("is valid");
-    assert!(
-        Command::new("kill")
-            .args(["-INT", &watch.child.id().to_string()])
-            .status()
-            .unwrap()
-            .success()
-    );
-    watch.wait_for("Stopping watch mode");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Some(status) = watch.child.try_wait().unwrap() {
-            assert!(status.success());
-            break;
-        }
-        assert!(Instant::now() < deadline, "watch did not exit");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    watch.stop();
 }

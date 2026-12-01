@@ -1,7 +1,7 @@
 ---
-source: crates/talkbank-parser-re2c/tests/parser_fixtures.rs
+source: crates/talkbank-parser-re2c/tests/integration/parser_fixtures.rs
 expression: tier
 ---
-tier_type: Pho
 items:
-  - ˈɑpow
+  - tə
+  - (.)

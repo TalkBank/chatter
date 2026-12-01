@@ -76,6 +76,14 @@ expression: snapshot
     },
     {
       "header": {
+        "participant": "MOT",
+        "place": "Sample City",
+        "type": "birthplace"
+      },
+      "line_type": "header"
+    },
+    {
+      "header": {
         "filename": "headers-comments",
         "media_type": "video",
         "status": "unlinked",

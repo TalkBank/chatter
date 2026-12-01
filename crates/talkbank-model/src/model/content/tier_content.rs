@@ -13,12 +13,12 @@
 //!
 //! CHAT reference anchors:
 //! - [Words](https://talkbank.org/0info/manuals/CHAT.html#Words)
-//! - [Dependent tiers](https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers)
+//! - [Dependent tiers](https://talkbank.org/0info/manuals/CHAT.html#DependentTiers)
 //! - [Word tier](https://talkbank.org/0info/manuals/CHAT.html#Word_Tier)
 
 use super::{BulletState, LanguageCode, Linker, Postcode, Terminator, UtteranceContent, WriteChat};
 use crate::validation::{Validate, ValidationContext};
-use crate::{ErrorCode, ErrorSink, ParseError, Severity};
+use crate::{ErrorCode, ErrorSink, ParseError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::ops::Deref;
@@ -27,8 +27,8 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// Shared utterance-like content structure.
 ///
 /// Used by:
-/// - MainTier (with speaker field)
-/// - WorTier (without speaker field)
+/// - `MainTier` (with speaker field)
+/// - `WorTier` (without speaker field)
 ///
 /// This structure contains all the components of an utterance except the speaker code.
 ///
@@ -73,11 +73,13 @@ pub struct TierContent {
 /// The `[- code]` utterance-language precode: a real leading source token
 /// whose classification is a shared [`LanguageCode`] (also used by the
 /// `@Languages` and `@ID` headers, where a position is meaningless), so the
-/// POSITION lives here, beside it. `location` covers the token from its
+/// POSITION lives here, beside it.
+///
+/// `location` covers the token from its
 /// opening `[`. Serializes as the bare code, so the wire format is unchanged.
-/// Used by source-spacing validation (E758) to treat the precode as a first
-/// real element.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(transparent)]
 #[schemars(transparent)]
 pub struct LanguagePrecode {
@@ -135,36 +137,42 @@ impl TierContent {
     }
 
     /// Replaces linker list.
+    #[must_use]
     pub fn with_linkers(mut self, linkers: Vec<Linker>) -> Self {
         self.linkers = linkers.into();
         self
     }
 
     /// Sets the utterance-scoped language precode (`[- code]`).
+    #[must_use]
     pub fn with_language_code(mut self, precode: LanguagePrecode) -> Self {
         self.language_code = Some(precode);
         self
     }
 
     /// Sets terminator token.
-    pub fn with_terminator(mut self, terminator: Terminator) -> Self {
+    #[must_use]
+    pub const fn with_terminator(mut self, terminator: Terminator) -> Self {
         self.terminator = Some(terminator);
         self
     }
 
     /// Replaces postcode list.
+    #[must_use]
     pub fn with_postcodes(mut self, postcodes: Vec<Postcode>) -> Self {
         self.postcodes = postcodes.into();
         self
     }
 
     /// Sets terminal bullet marker.
+    #[must_use]
     pub fn with_bullet(mut self, bullet: impl Into<BulletState>) -> Self {
         self.bullet = Some(bullet.into());
         self
     }
 
     /// Whether any occupied main-tier bullet position contains rejected source.
+    #[must_use]
     pub fn has_unparsed_bullets(&self) -> bool {
         let mut rejected = matches!(self.bullet, Some(BulletState::Unparsed { .. }));
         crate::alignment::helpers::walk_content(&self.content, None, &mut |item| {
@@ -194,7 +202,7 @@ impl TierContent {
 
     /// Writes only the payload region (everything after tier prefix).
     ///
-    /// This writes: linkers, language_code, content, terminator, postcodes, bullet
+    /// This writes: linkers, `language_code`, content, terminator, postcodes, bullet
     /// The caller is responsible for writing the prefix (*SPEAKER:\t or %wor:\t)
     pub(crate) fn write_tier_content<W: crate::model::ChatWriter>(
         &self,
@@ -274,13 +282,14 @@ impl TierContent {
     /// Complexity:
     /// - Time: O(n) in the number of content items and annotations.
     /// - Space: O(n) for the output string.
+    #[must_use]
     pub fn to_content_string(&self) -> String {
         crate::model::ChatString::render(|w| self.write_tier_content(w))
     }
 }
 
 #[derive(
-    Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift, Default,
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift, Default,
 )]
 #[serde(transparent)]
 #[schemars(transparent)]
@@ -300,12 +309,14 @@ impl TierLinkers {
     }
 
     /// Wraps linker values while preserving caller-provided order.
-    pub fn new(linkers: Vec<Linker>) -> Self {
+    #[must_use]
+    pub const fn new(linkers: Vec<Linker>) -> Self {
         Self(linkers)
     }
 
     /// Returns `true` if this contains no items.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
@@ -415,12 +426,14 @@ impl TierContentItems {
     }
 
     /// Wraps utterance content items in their on-tier order.
-    pub fn new(content: Vec<UtteranceContent>) -> Self {
+    #[must_use]
+    pub const fn new(content: Vec<UtteranceContent>) -> Self {
         Self(content)
     }
 
     /// Returns `true` if this contains no items.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
@@ -483,13 +496,12 @@ impl Validate for TierContentItems {
             // line plainly has content, and "utterance is empty" on such a
             // line sends the reader hunting for a defect that does not exist
             // (in real transcripts, most spurious E306s had this shape).
-            if context.main_parse_tainted {
+            if let crate::validation::MainTierParse::Recovered = context.main_tier_parse {
                 return;
             }
             errors.report(
                 ParseError::at_location(
                     ErrorCode::EmptyUtterance,
-                    Severity::Error,
                     location,
                     "Utterance is empty (no content after speaker)",
                 )
@@ -509,13 +521,12 @@ impl Validate for TierContentItems {
             // content was rejected. Their presence does not prove the source
             // contained no meaningful content. MISSING separator tokens are
             // not model values and must not be used to reach this branch.
-            if context.main_parse_tainted {
+            if let crate::validation::MainTierParse::Recovered = context.main_tier_parse {
                 return;
             }
             errors.report(
                 ParseError::at_location(
                     ErrorCode::EmptyUtterance,
-                    Severity::Error,
                     location,
                     "Utterance has no meaningful content (only separators)",
                 )
@@ -525,7 +536,6 @@ impl Validate for TierContentItems {
             errors.report(
                 ParseError::at_location(
                     ErrorCode::EmptyWordContent,
-                    Severity::Error,
                     location,
                     "Utterance contains no word content",
                 )
@@ -568,12 +578,14 @@ impl TierPostcodes {
     }
 
     /// Wraps postcode annotations while preserving transcript order.
-    pub fn new(postcodes: Vec<Postcode>) -> Self {
+    #[must_use]
+    pub const fn new(postcodes: Vec<Postcode>) -> Self {
         Self(postcodes)
     }
 
     /// Returns `true` if this contains no items.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }

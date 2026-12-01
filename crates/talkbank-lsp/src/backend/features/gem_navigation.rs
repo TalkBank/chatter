@@ -1,10 +1,10 @@
 //! Source-bound editor projection of model-owned gem pairs.
 
+use talkbank_model::model::ReadChatFile;
 use talkbank_model::model::{GemEvent, GemState};
 use tower_lsp::lsp_types::{DocumentSymbol, FoldingRange, FoldingRangeKind, Range, SymbolKind};
 
 use crate::backend::diagnostics::DocumentAnalysis;
-use crate::backend::utils::LineIndex;
 
 /// A paired, located gem with coordinates derived from its analysis source.
 pub(super) struct GemNavigation {
@@ -15,9 +15,10 @@ pub(super) struct GemNavigation {
 
 impl GemNavigation {
     pub(super) fn from_analysis(analysis: &DocumentAnalysis) -> Vec<Self> {
-        let file = analysis.file();
+        let shared = analysis.file();
+        let file = shared.file();
         let document = analysis.source();
-        let index = LineIndex::new(document);
+        let index = analysis.line_index();
         let mut state = GemState::new();
         file.headers_with_locations()
             .filter_map(|(header, location)| {

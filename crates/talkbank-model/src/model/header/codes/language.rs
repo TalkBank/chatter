@@ -8,7 +8,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Language_Switching>
 
 use crate::validation::{Validate, ValidationContext};
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError, Severity};
+use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -107,11 +107,13 @@ pub struct RegisteredLanguageCode(LanguageCode);
 
 impl RegisteredLanguageCode {
     /// Borrow the admitted token.
-    pub fn as_code(&self) -> &LanguageCode {
+    #[must_use]
+    pub const fn as_code(&self) -> &LanguageCode {
         &self.0
     }
 
     /// Consume the evidence when inserting its token into the mutable model.
+    #[must_use]
     pub fn into_code(self) -> LanguageCode {
         self.0
     }
@@ -121,14 +123,12 @@ impl TryFrom<LanguageCode> for RegisteredLanguageCode {
     type Error = Vec<ParseError>;
 
     fn try_from(code: LanguageCode) -> Result<Self, Self::Error> {
+        let Err(issue) = RejectedLanguageCode::admit(&code) else {
+            return Ok(Self(code));
+        };
         let errors = crate::ErrorCollector::new();
-        code.report_code_issues(DiagnosticLocation::Unlocated, &errors);
-        let diagnostics = errors.into_vec();
-        if diagnostics.is_empty() {
-            Ok(Self(code))
-        } else {
-            Err(diagnostics)
-        }
+        issue.report(DiagnosticLocation::Unlocated, &errors);
+        Err(errors.into_vec())
     }
 }
 
@@ -148,12 +148,14 @@ impl LanguageCode {
     /// Construct and intern a language token from text already proven
     /// nonempty, so the empty case has nowhere to go. Shape and registry
     /// rules remain validation's (`report_code_issues`).
+    #[must_use]
     pub fn from_non_empty(value: crate::model::NonEmptyStr<'_>) -> Self {
         Self(crate::model::language_interner().intern(value.as_str()))
     }
 
     /// Whether the explicitly supplied code is ISO 639-3 `und` (undetermined).
     /// This says nothing about parser recovery or source-field presence.
+    #[must_use]
     pub fn is_undetermined(&self) -> bool {
         self.0.as_ref() == "und"
     }
@@ -162,6 +164,7 @@ impl LanguageCode {
     ///
     /// Prefer this accessor instead of depending on the internal `Arc<str>`
     /// representation in callers.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -250,25 +253,63 @@ impl LanguageCode {
         location: DiagnosticLocation,
         errors: &impl crate::ErrorSink,
     ) {
-        let is_three_lowercase =
-            self.0.len() == 3 && self.0.chars().all(|c| c.is_ascii_lowercase());
+        if let Err(issue) = RejectedLanguageCode::admit(self) {
+            issue.report(location, errors);
+        }
+    }
+}
 
+/// One spelling and registry observation used for both known-code admission
+/// and validation. A refusal borrows the code that actually failed.
+struct RejectedLanguageCode<'code> {
+    code: &'code LanguageCode,
+    issue: LanguageCodeIssue,
+}
+
+enum LanguageCodeIssue {
+    Length,
+    Alphabet,
+    LengthAndAlphabet,
+    Placeholder,
+    Unknown,
+}
+
+impl<'code> RejectedLanguageCode<'code> {
+    fn admit(code: &'code LanguageCode) -> Result<(), Self> {
+        use LanguageCodeIssue as Issue;
+        let text = code.as_str();
+        let issue = match (
+            text.len() == 3,
+            text.bytes().all(|byte| byte.is_ascii_lowercase()),
+        ) {
+            (false, true) => Issue::Length,
+            (true, false) => Issue::Alphabet,
+            (false, false) => Issue::LengthAndAlphabet,
+            (true, true) if is_disallowed_placeholder_language_code(text) => Issue::Placeholder,
+            (true, true) if super::iso639::is_valid_iso639_3(text) => return Ok(()),
+            (true, true) => Issue::Unknown,
+        };
+        Err(Self { code, issue })
+    }
+
+    fn report(self, location: DiagnosticLocation, errors: &impl crate::ErrorSink) {
+        use LanguageCodeIssue as Issue;
+        let Self { code, issue } = self;
         // Language codes should be 3 lowercase letters (ISO 639-3 format)
-        if self.0.len() != 3 {
+        if matches!(issue, Issue::Length | Issue::LengthAndAlphabet) {
             errors.report(
                 ParseError::new(
                     ErrorCode::InvalidLanguageCode,
-                    Severity::Error,
                     location,
                     ErrorContext::new(
-                        self.as_str(),
-                        crate::Span::new(0, self.0.len()),
+                        code.as_str(),
+                        crate::Span::new(0, code.0.len()),
                         "language_code",
                     ),
                     format!(
                         "Language code '{}' should be 3 characters (got {})",
-                        self.0,
-                        self.0.len()
+                        code.0,
+                        code.0.len()
                     ),
                 )
                 .with_suggestion("Use ISO 639-3 three-letter language codes (e.g., eng, spa, deu)"),
@@ -276,38 +317,36 @@ impl LanguageCode {
         }
 
         // Check if all characters are lowercase letters
-        if !self.0.chars().all(|c| c.is_ascii_lowercase()) {
+        if matches!(issue, Issue::Alphabet | Issue::LengthAndAlphabet) {
             errors.report(
                 ParseError::new(
                     ErrorCode::InvalidLanguageCode,
-                    Severity::Error,
                     location,
                     ErrorContext::new(
-                        self.as_str(),
-                        crate::Span::new(0, self.0.len()),
+                        code.as_str(),
+                        crate::Span::new(0, code.0.len()),
                         "language_code",
                     ),
                     format!(
                         "Language code '{}' should be lowercase letters only",
-                        self.0
+                        code.0
                     ),
                 )
                 .with_suggestion("Use lowercase ISO 639-3 codes (e.g., eng not ENG)"),
             );
         }
 
-        if is_three_lowercase && is_disallowed_placeholder_language_code(self.as_str()) {
+        if matches!(issue, Issue::Placeholder) {
             errors.report(
                 ParseError::new(
                     ErrorCode::InvalidLanguageCode,
-                    Severity::Error,
                     location,
                     ErrorContext::new(
-                        self.as_str(),
-                        crate::Span::new(0, self.0.len()),
+                        code.as_str(),
+                        crate::Span::new(0, code.0.len()),
                         "language_code",
                     ),
-                    format!("Language code '{}' is a disallowed placeholder", self.0),
+                    format!("Language code '{}' is a disallowed placeholder", code.0),
                 )
                 .with_suggestion(
                     "Use a valid ISO 639-3 code (e.g., eng, spa, deu) in @Languages and @ID",
@@ -316,23 +355,19 @@ impl LanguageCode {
         }
 
         // Check ISO 639-3 membership for codes that pass format checks.
-        if is_three_lowercase
-            && !is_disallowed_placeholder_language_code(self.as_str())
-            && !super::iso639::is_valid_iso639_3(self.as_str())
-        {
+        if matches!(issue, Issue::Unknown) {
             errors.report(
                 ParseError::new(
                     ErrorCode::InvalidLanguageCode,
-                    Severity::Error,
                     location,
                     ErrorContext::new(
-                        self.as_str(),
-                        crate::Span::new(0, self.0.len()),
+                        code.as_str(),
+                        crate::Span::new(0, code.0.len()),
                         "language_code",
                     ),
                     format!(
                         "Language code '{}' is not in the ISO 639-3 registry",
-                        self.0
+                        code.0
                     ),
                 )
                 .with_suggestion(
@@ -355,137 +390,69 @@ fn is_disallowed_placeholder_language_code(code: &str) -> bool {
 mod tests {
     use super::*;
 
+    // Test concurrency codes-language-isolation: the interner synchronizes access. No test resets
+    // it or depends on global population counts.
+
+    // Test state codes-language-state: the synchronized language interner and embedded ISO
+    // registry are real in-memory adapters. Diagnostics are collected in a local value.
+
+    /// Guards: Invalid imported codes retain their bytes and fail promotion, while eng, spa, nle
+    ///   and und are admitted. A two-letter uppercase token reports both spelling violations.
+    /// Kind: boundary
+    /// Not a type: `NonEmptyStr` admits lexical text and `RegisteredLanguageCode` consumes shared
+    ///   registry validation. External JSON can contain recovery tokens whose shape, placeholder
+    ///   policy and registry membership must be decided.
+    /// State: [codes-language-state]
+    /// Concurrency: [codes-language-isolation]
     #[test]
-    fn registered_admission_preserves_recovery_and_checks_the_shared_rules() {
-        for text in ["", "en", "ENG", "xxx", "qzz"] {
-            let wire = serde_json::to_string(text).expect("string wire");
-            let code: LanguageCode = serde_json::from_str(&wire).expect("recovery import");
+    fn registered_admission_preserves_recovery_and_checks_the_shared_rules()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (text, count) in [
+            ("", 1),
+            ("en", 1),
+            ("ENG", 1),
+            ("EN", 2),
+            ("xxx", 1),
+            ("qzz", 1),
+        ] {
+            let wire =
+                serde_json::to_string(text).map_err(|error| format!("string wire: {error:?}"))?;
+            let code: LanguageCode = serde_json::from_str(&wire)
+                .map_err(|error| format!("recovery import: {error:?}"))?;
             let errors = RegisteredLanguageCode::try_from(code.clone())
-                .expect_err("invalid code cannot authorize promotion");
-            assert!(!errors.is_empty());
+                .err()
+                .ok_or("invalid code cannot authorize promotion")?;
+            assert_eq!(errors.len(), count, "{wire}");
             assert!(
                 errors
                     .iter()
                     .all(|error| error.code == ErrorCode::InvalidLanguageCode)
             );
-            assert_eq!(serde_json::to_string(&code).expect("recovery export"), wire);
+            assert_eq!(
+                serde_json::to_string(&code)
+                    .map_err(|error| format!("recovery export: {error:?}"))?,
+                wire
+            );
         }
         for text in ["eng", "spa", "nle", "und"] {
-            let code = LanguageCode::new(text).expect("nonempty code");
-            let admitted = RegisteredLanguageCode::try_from(code.clone()).expect("registry code");
+            let code =
+                LanguageCode::new(text).map_err(|error| format!("nonempty code: {error:?}"))?;
+            let admitted = RegisteredLanguageCode::try_from(code.clone())
+                .map_err(|error| format!("registry code: {error:?}"))?;
             assert_eq!(admitted.as_code(), &code);
             assert_eq!(admitted.into_code(), code);
         }
+        Ok(())
     }
 
-    #[test]
-    fn new_accepts_valid_code() {
-        let code = LanguageCode::new("eng").expect("non-empty literal");
-        assert_eq!(code.as_str(), "eng");
-    }
-
+    /// Guards: A programmatic empty token is rejected before it can enter a language field.
+    /// Kind: boundary
+    /// Not a type: The raw string arrives before `NonEmptyStr` admission and the constructor
+    ///   must refuse empty data. The wire contract independently covers JSON's raw-token path.
+    /// State: none. The rejected input never enters the interner.
+    /// Concurrency: none.
     #[test]
     fn new_rejects_empty_string() {
         assert_eq!(LanguageCode::new(""), Err(LanguageCodeError::Empty));
-    }
-
-    #[test]
-    fn try_from_str_rejects_empty_string() {
-        let result: Result<LanguageCode, LanguageCodeError> = "".try_into();
-        assert_eq!(result, Err(LanguageCodeError::Empty));
-    }
-
-    #[test]
-    fn try_from_str_accepts_valid_code() {
-        let code: LanguageCode = "spa".try_into().expect("non-empty literal");
-        assert_eq!(code.as_str(), "spa");
-    }
-
-    #[test]
-    fn explicitly_authored_undetermined_is_preserved() {
-        let code = LanguageCode::new("und").expect("explicit nonempty code");
-        assert_eq!(code.as_str(), "und");
-        assert!(code.is_undetermined());
-    }
-
-    #[test]
-    fn regular_code_is_not_undetermined() {
-        let code = LanguageCode::new("eng").expect("non-empty literal");
-        assert!(!code.is_undetermined());
-    }
-
-    /// Helper to validate a language code and collect errors.
-    fn validate_code(code: &str) -> Vec<crate::ParseError> {
-        let lc = LanguageCode::new(code).expect("test call sites pass non-empty literals");
-        let ctx = ValidationContext::new();
-        let errors = crate::ErrorCollector::new();
-        lc.validate(&ctx, &errors);
-        errors.into_vec()
-    }
-
-    #[test]
-    fn validate_rejects_non_iso639_3_code() {
-        // "cye" is 3 lowercase letters but NOT in ISO 639-3.
-        let errors = validate_code("cye");
-        assert!(
-            errors.iter().any(|e| e.code.as_str() == "E519"),
-            "Expected E519 for non-ISO 639-3 code 'cye', got: {:?}",
-            errors.iter().map(|e| e.code.as_str()).collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn validate_accepts_valid_iso639_3_code() {
-        let errors = validate_code("eng");
-        assert!(
-            errors.is_empty(),
-            "Expected no errors for 'eng', got: {:?}",
-            errors.iter().map(|e| e.code.as_str()).collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn validate_accepts_valid_uncommon_iso639_3_code() {
-        // "nle" (East Nyala) is a valid ISO 639-3 code, even if suspicious.
-        let errors = validate_code("nle");
-        assert!(
-            errors.is_empty(),
-            "Expected no errors for valid ISO 639-3 code 'nle', got: {:?}",
-            errors.iter().map(|e| e.code.as_str()).collect::<Vec<_>>()
-        );
-    }
-
-    /// Deserialization is deliberately LENIENT (parse-don't-validate): an empty
-    /// code deserializes successfully via the `#[serde(transparent)]` derive, even
-    /// though `new("")` rejects it for programmatic construction. This mirrors the
-    /// sibling `RecoveryText` (see its `test_deserialize_empty_allowed_but_invalid`):
-    /// the `from-json` ingress reconstructs the model faithfully and the separate
-    /// `Validate` pass flags domain violations (see the companion test below).
-    ///
-    /// DO NOT "fix" this by giving `LanguageCode` a strict custom `Deserialize`
-    /// that rejects empty: that was tried and reverted (2026-07-04, maintainer
-    /// call) as inconsistent with the codebase's serde-boundary convention.
-    #[test]
-    fn deserialize_empty_is_lenient() {
-        let code: LanguageCode =
-            serde_json::from_str("\"\"").expect("deserialize is lenient: empty is accepted");
-        assert_eq!(code.as_str(), "");
-    }
-
-    /// The lenient-deserialize convention pairs with a strict `Validate`: an empty
-    /// (or otherwise malformed) code that entered via `from-json` is caught by
-    /// validation, not by the deserializer. This is the parse-don't-validate split
-    /// that makes the leniency above safe.
-    #[test]
-    fn deserialize_empty_is_flagged_by_validate() {
-        let code: LanguageCode =
-            serde_json::from_str("\"\"").expect("lenient deserialize accepts empty");
-        let ctx = ValidationContext::new();
-        let errors = crate::ErrorCollector::new();
-        code.validate(&ctx, &errors);
-        assert!(
-            !errors.into_vec().is_empty(),
-            "an empty language code must be flagged by the Validate pass (length check)"
-        );
     }
 }

@@ -11,18 +11,44 @@ not merely a release-number change. No date is promised here.
 
 ## Where the numbers live
 
-`just spec-status` reports the current spec counts (error specs by status,
-examples verified, deferred or failing) and the CHECK assessment summary. These
-are spec and example counts, not a count of independent validation rules. To
-inspect the deferred specs, run
-`cargo run --manifest-path spec/Cargo.toml --bin spec_status -- --deferred`:
-prioritize rules reachable through supported CHAT input, preserve legal and
-invalid examples together, and use the observation snapshot to adjudicate
-backend differences.
+`just spec-status` reports the current spec counts (rule pages by their code's
+status, example files) and the CHECK assessment summary. These are page and
+example counts, not a count of independent validation rules. For codes the
+registry calls not implemented, prioritize rules reachable through supported
+CHAT input, preserve valid and invalid examples together, and use the example
+harness's per-parser results (`just examples`) and `spec/known-failures.toml`
+to adjudicate backend differences.
 
 The [generated CHECK assessment](../architecture/errors-and-validation/check-parity-audit.md)
 owns the current scope, adjudication counts, completion status and reopening
 criteria. This readiness record does not maintain a second CHECK status.
+
+The [authored coverage command](testing.md#coverage-scope-and-completeness)
+produces a clean-commit receipt with separate whole-file and public-fragment
+exports, plus uncovered language-path spans. Reference journeys and
+fault-injection runs have their own evidence profiles.
+
+## What matters
+
+Chatter 1.0 is judged by four properties, in this order:
+
+1. Every valid CHAT file passes `chatter validate` and becomes a proper data
+   model, and both parsers produce identical data models for it.
+2. Every invalid CHAT file is flagged as invalid by both parsers.
+3. Every relevant parser, validator and model path is covered by the
+   authored specification and reference corpus.
+4. Every behaviour users can observe is documented.
+
+## Non-goals
+
+These are not 1.0 work and are not reasons to change code or add tests:
+
+- the two parsers reporting identical errors (codes, messages, counts,
+  order, places);
+- refining which error code or message a defect gets, beyond being accurate
+  enough to act on;
+- whitespace nuance beyond documenting what is accepted;
+- recovery fidelity: what a recovered (lenient) parse keeps of invalid input.
 
 ## Release conditions
 
@@ -37,13 +63,22 @@ criteria. This readiness record does not maintain a second CHECK status.
 - Review typestate transitions at parsing, validation, repair and writing.
   Output-producing APIs must consume the evidence their operation requires;
   a curated label, parsed AST or recovered node is not proof of validity.
-- Require one-way backend error detection: every tree-sitter error must also
-  yield some error through the corresponding supported re2c API and validation
-  policy. Warnings and internal tool failures cannot satisfy detection. Keep
-  valid controls and isolated faults; identical diagnostics or recovered models
-  are not required. See the [backend contract](../architecture/parser-backends.md#backend-compatibility-mandate).
+- Require backend agreement where it matters: for every valid input both
+  parsers produce identical data models, and every input one parser flags as
+  invalid is flagged as invalid by the other. Warnings and internal tool
+  failures cannot satisfy detection. Identical diagnostics and recovered
+  models are non-goals. See the [backend contract](../architecture/parser-backends.md#backend-compatibility-mandate).
+  The reference and legal-example equivalence tests parse each source once
+  per backend and compare the complete structures. They then consume those
+  models through complete validation and compare their computed alignments
+  and exported JSON, including derived language assignments. Each comparison
+  retains the validated owners until its output checks finish.
 - Keep generated artifacts current and reader-facing documentation consistent
   with actual commands, validation behavior and release mechanics.
+- Complete the [CLIARE compliance review](cliare-compliance.md) against the
+  exact packaged CLI and supported contexts. Resolve actionable findings and
+  explicitly adjudicate extraction errors, blocked probes and coverage gaps;
+  a historical or high scalar score cannot establish current compliance.
 - Reach 100% handwritten primary parser/model/validation/transform line, region
   and branch coverage through canonical public workflows. Report generated
   code separately and prove source/feature completeness independently. Approved
@@ -66,6 +101,33 @@ criteria. This readiness record does not maintain a second CHECK status.
   documentation acceptance; real-data operation has separate authorization.
 - Pass the established release gate and platform jobs on the exact release
   commit. Verify packaged artifacts and deployment using the release runbook.
+
+## Owed type changes
+
+Found by reviews and not yet made. Each is a type that would make a defect
+unrepresentable; until it lands, the defect is possible.
+
+- **A position belongs only to positioned diagnostics.** `DiagnosticLocation::Known`
+  still carries `position: Option<LineColumn>`, where `None` means both "not
+  computed yet" and "the span lies outside this text". `PositionedDiagnostics`
+  is now the only route to a wire, but the field lets other code read an
+  absent position as "compute it" (`resolve_clan_location` does) and so
+  produce one the projection refused. Keep `ParseError` span-only and give
+  the projected type a closed place: at a line and column, outside the text,
+  or unlocated.
+- **One projection for every surface.** The text renderer and the TUI build
+  their display windows from the span again (`enhance_errors_with_source`)
+  instead of reading the placed position, so there are still two
+  projections of one diagnostic.
+- **Internal-failure evidence keeps the positions it has.** Records for an
+  internal failure list position-free findings for every attempt, but only
+  a failed roundtrip reparse points into the tool's own text; a failed
+  validation attempt points into the file. `FailedAttempt` should choose,
+  and `FileStatus::shown()` and `into_shown()` should then agree.
+- **Repairs are values, not prose.** `ParseError::suggestion` is free text,
+  so `chatter fix` and editor code actions cannot apply what E531 or W110
+  suggest. A suggested repair should be a span with a replacement model
+  value written by the canonical writer, with the prose rendered from it.
 
 ## Evidence boundaries already in place
 
@@ -94,9 +156,10 @@ its admission logic or test instrument is complete.
   owns the stress counts and the first and last spoken positions; only its
   constructor can assemble them, so they cannot describe a different word or
   outlive a mutation.
-- **JSON conversion.** `JsonSchemaPolicy` selects serialization after the shared
-  named CHAT parse, so skipping schema validation cannot discard transcript
-  identity or bypass E531.
+- **JSON conversion.** `chat_to_json` is the one CHAT-to-JSON route; it
+  requires a `TranscriptName` and always validates in full with alignment, so
+  no option can discard transcript identity, bypass E531 or emit an invalid
+  file's model.
 - **Deserialized model values need validation.** CHAT text cannot construct an
   empty text, phonetic or shortening segment, so E251 is implemented at the
   model validation boundary (serde-constructed values), covered by

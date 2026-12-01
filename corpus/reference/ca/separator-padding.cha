@@ -7,8 +7,8 @@
 @Birth of CHI:	  01-JAN-2020
 @Birthplace of CHI:	  Pittsburgh
 @L1 of CHI:	  eng
-@Comment:	  Authored from the E758 CA separator example; header order normalized.
-@Comment:	  Padding belongs to separators; CA permits it and serialization removes it.
+@Comment:	  Authored witness of padding after the separator tab on every line kind.
+@Comment:	  Padding is extra whitespace: trimmed in any file, and serialization removes it.
 *CHI:	  dog .
 %mor:	  n|dog .
 %com:	  tier text

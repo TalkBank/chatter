@@ -53,7 +53,7 @@ inventory from a crate summary.
 
 | Package | Location | Role |
 | --- | --- | --- |
-| `talkbank-build` | `crates/talkbank-build/` | Build-time deterministic source fingerprints; not cryptographic or whole-environment attestation |
+| `talkbank-build` | `crates/talkbank-build/` | Build-time deterministic source fingerprints and the CLI's build-input identity (`BinaryIdentity`); not cryptographic or whole-environment attestation |
 | `talkbank-parser-tests` | `crates/talkbank-parser-tests/` | Shared test support, spec/reference contracts and maintenance tools |
 | `xtask` | `xtask/` | Repository maintenance commands |
 | `generators` | `spec/tools/` | Core spec generators |

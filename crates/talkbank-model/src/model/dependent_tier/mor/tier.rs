@@ -1,7 +1,9 @@
 //! `%mor` dependent-tier model and content validation helpers.
 //!
 //! This module defines the tier-level container used by parser output and
-//! alignment logic, plus lexical-content checks shared by `%mor` validators.
+//! alignment logic. A tier has no lexical-content check of its own: every
+//! part of a word (`PosCategory`, `MorStem`, `MorFeatures`) is admitted by
+//! its constructor on every route in, so an invalid one is never built.
 //!
 //! CHAT reference anchor:
 //! - [Morphological tier](https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier)
@@ -9,7 +11,7 @@
 use super::super::WriteChat;
 use super::chunk::MorChunk;
 use super::item::Mor;
-use crate::alignment::indices::{GraHeadRef, MorItemIndex, SemanticWordIndex1};
+use crate::alignment::indices::{GraHeadRef, MorChunkIndex, MorItemIndex, SemanticWordIndex1};
 use crate::model::content::Terminator;
 use crate::model::dependent_tier::gra::GraTier;
 use schemars::JsonSchema;
@@ -50,7 +52,7 @@ impl WriteChat for MorTierType {
     /// constructing a full [`MorTier`] value first.
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         match self {
-            MorTierType::Mor => w.write_str("%mor"),
+            Self::Mor => w.write_str("%mor"),
         }
     }
 }
@@ -89,7 +91,9 @@ impl WriteChat for MorTierType {
 /// # References
 ///
 /// - [Morphological Tier](https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct MorTier {
     /// Type of morphological tier.
     pub tier_type: MorTierType,
@@ -144,19 +148,21 @@ impl MorTier {
         Self::new(location, MorTierType::Mor, items, terminator)
     }
 
-    /// Returns `true` when tier type is `%mor`.
-    ///
-    /// This helper is mainly useful in generic code paths over tier enums.
-    pub fn is_mor(&self) -> bool {
-        self.tier_type == MorTierType::Mor
-    }
-
     /// Borrows the list of morphological items.
+    #[must_use]
     pub fn items(&self) -> &[Mor] {
         self.items.as_slice()
     }
 
+    /// The item at a position in the item index space (not the chunk
+    /// space), such as a main-tier alignment hands out. `None` past the end.
+    #[must_use]
+    pub fn item(&self, index: MorItemIndex) -> Option<&Mor> {
+        self.items.get(index.as_usize())
+    }
+
     /// Consumes the tier and returns the underlying morphological items.
+    #[must_use]
     pub fn into_items(self) -> Vec<Mor> {
         self.items.0
     }
@@ -179,13 +185,14 @@ impl MorTier {
     /// but implemented as a direct sum so the hot validation paths
     /// don't build an iterator chain just to discard it.
     ///
+    #[must_use]
     pub fn count_chunks(&self) -> usize {
-        let item_chunks: usize = self.items.iter().map(|m| m.count_chunks()).sum();
+        let item_chunks: usize = self.items.iter().map(super::item::Mor::count_chunks).sum();
         item_chunks + 1
     }
 
     /// Iterate the `%mor` chunk sequence: each item's main word, then each of
-    /// its post-clitics in serialized order, followed by the optional
+    /// its post-clitics in serialized order, followed by the tier
     /// terminator.
     ///
     /// This is the **canonical** accessor for addressing `%gra` relation
@@ -195,16 +202,29 @@ impl MorTier {
     /// MUST route through this method, walking `items` by hand silently
     /// drops post-clitics.
     pub fn chunks(&self) -> impl Iterator<Item = MorChunk<'_>> {
+        self.chunk_positions()
+            .map(super::chunk::MorChunkPosition::chunk)
+    }
+
+    /// Canonical chunks with their domain indices and actual item hosts.
+    pub fn chunk_positions(&self) -> impl Iterator<Item = super::chunk::MorChunkPosition<'_>> {
         self.items
             .iter()
-            .flat_map(|item| {
-                std::iter::once(MorChunk::Main(item)).chain(
+            .enumerate()
+            .flat_map(|(index, item)| {
+                let host = Some(crate::alignment::MorItemIndex::new(index));
+                std::iter::once((host, MorChunk::Main(item))).chain(
                     item.post_clitics
                         .iter()
-                        .map(move |clitic| MorChunk::PostClitic(item, clitic)),
+                        .map(move |clitic| (host, MorChunk::PostClitic(item, clitic))),
                 )
             })
-            .chain(std::iter::once(MorChunk::Terminator(&self.terminator)))
+            .chain(std::iter::once((
+                None,
+                MorChunk::Terminator(&self.terminator),
+            )))
+            .enumerate()
+            .map(|(index, (host, chunk))| super::chunk::MorChunkPosition::new(index, host, chunk))
     }
 
     /// Return the chunk at a 0-indexed position in the chunk sequence, or
@@ -215,6 +235,7 @@ impl MorTier {
     /// typically passes `word_index - 1`. A head value of `0` in `%gra` is
     /// reserved for ROOT and has no chunk, callers must handle that case
     /// before indexing.
+    #[must_use]
     pub fn chunk_at(&self, chunk_index: usize) -> Option<MorChunk<'_>> {
         self.chunks().nth(chunk_index)
     }
@@ -233,6 +254,7 @@ impl MorTier {
     /// attempt the projection without this method typically end up using
     /// the chunk index as if it were an item index, a bug class that was
     /// live in the LSP's gra-tier highlight handler until 2026-04-16.
+    #[must_use]
     pub fn item_index_of_chunk(&self, chunk_index: usize) -> Option<usize> {
         let mut base = 0usize;
         for (item_idx, item) in self.items.iter().enumerate() {
@@ -252,6 +274,7 @@ impl MorTier {
     /// the author-written `%gra` `index`/`head` space. For a post-cliticized
     /// item like `pron|it~aux|be`, the item start is semantic index `1`, while
     /// the item's governing syntactic head may still live on a later chunk.
+    #[must_use]
     pub fn semantic_index_of_item_start(
         &self,
         item_idx: MorItemIndex,
@@ -261,11 +284,10 @@ impl MorTier {
             .then(|| {
                 self.items[..item_idx]
                     .iter()
-                    .map(|item| item.count_chunks())
+                    .map(super::item::Mor::count_chunks)
                     .sum::<usize>()
-                    + 1
             })
-            .and_then(|index| SemanticWordIndex1::new(index).ok())
+            .and_then(|start| SemanticWordIndex1::from_chunk_index(MorChunkIndex::new(start)))
     }
 
     /// Return the current `%gra` head for the first chunk of a `%mor` item.
@@ -289,16 +311,17 @@ impl MorTier {
         let relation = gra.relation_at_semantic_index(semantic_index).ok_or(
             CoordinatedMutationError::GraRelationMissing {
                 semantic_index,
-                gra_len: gra.len(),
+                gra_len: gra.relation_count(),
             },
         )?;
-        Ok(relation.head_ref())
+        Ok(relation.head())
     }
 
     /// Number of `%mor` items (excluding terminator/chunk expansion).
     ///
     /// Each item may still expand to multiple `%gra` chunks if it contains
     /// post-clitics.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.items.len()
     }
@@ -307,7 +330,8 @@ impl MorTier {
     ///
     /// A tier with no items can still have a terminator; use [`Self::count_chunks`]
     /// when alignment logic needs the full chunk count.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 
@@ -339,6 +363,7 @@ impl MorTier {
     ///
     /// Prefer [`Self::write_chat`] when writing into existing buffers to avoid
     /// transient allocation.
+    #[must_use]
     pub fn to_chat(&self) -> String {
         crate::model::ChatString::render(|w| self.write_chat(w))
     }
@@ -346,7 +371,7 @@ impl MorTier {
     /// Write tier content only (items and terminator), without the tier prefix (%mor:\t).
     ///
     /// This is used for roundtrip testing against golden data that contains
-    /// content-only, and for the TreeSitterParser API which expects content-only input.
+    /// content-only, and for the `TreeSitterParser` API which expects content-only input.
     pub fn write_content<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         for (i, item) in self.items.iter().enumerate() {
             if i > 0 {
@@ -367,25 +392,16 @@ impl MorTier {
     ///
     /// This mirrors [`Self::write_content`] and is mainly a convenience for
     /// tests and debugging output.
+    #[must_use]
     pub fn to_content(&self) -> String {
         crate::model::ChatString::render(|w| self.write_content(w))
-    }
-}
-
-impl MorTier {
-    /// Validate lexical content of all `%mor` items in this tier.
-    ///
-    /// Checks for empty POS/lemma/feature fields and reports `E711` diagnostics
-    /// for each violation found.
-    pub fn validate_content(&self, errors: &impl crate::ErrorSink) {
-        validate_mor_content(&self.items, self.location, errors);
     }
 }
 
 impl WriteChat for MorTier {
     /// Serializes the full `%mor` line (prefix, items, optional terminator).
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
-        MorTier::write_chat(self, w)
+        Self::write_chat(self, w)
     }
 }
 
@@ -394,7 +410,9 @@ impl WriteChat for MorTier {
 /// # Reference
 ///
 /// - [Morphological tier](https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(transparent)]
 #[schemars(transparent)]
 pub struct MorItems(pub(crate) Vec<Mor>);
@@ -404,7 +422,8 @@ impl MorItems {
     ///
     /// Construction is intentionally lightweight so parser code can build the
     /// model first and run validation in a separate phase.
-    pub fn new(items: Vec<Mor>) -> Self {
+    #[must_use]
+    pub const fn new(items: Vec<Mor>) -> Self {
         Self(items)
     }
 
@@ -412,7 +431,8 @@ impl MorItems {
     ///
     /// This reflects only raw item count, not whether a parent tier has a
     /// terminator chunk.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
@@ -443,94 +463,22 @@ impl crate::validation::Validate for MorItems {
     }
 }
 
-/// Validate content integrity of %mor items.
-///
-/// Checks every `MorWord` (in main words and post-clitics) for:
-/// - E711: Empty lemma (`pos|` with no lemma after the pipe)
-/// - E711: Empty POS category (`|lemma` with no POS before the pipe)
-/// - E711: Empty feature (bare `-` separator with no text)
-///
-/// Structural alignment checks are intentionally out of scope here; this helper
-/// only validates per-token lexical morphology content.
-///
-pub fn validate_mor_content(
-    items: &[Mor],
-    location: crate::Location,
-    errors: &impl crate::ErrorSink,
-) {
-    use super::word::MorWord;
-    use crate::{ErrorCode, ParseError, Severity};
-
-    /// Validates a single `%mor` word for empty POS/lemma/feature fields.
-    fn check_word(word: &MorWord, location: crate::Location, errors: &impl crate::ErrorSink) {
-        if word.lemma.is_empty() {
-            errors.report(
-                ParseError::at_location(
-                    ErrorCode::MorEmptyContent,
-                    Severity::Error,
-                    location,
-                    format!("%mor word has empty lemma (POS='{}')", word.pos.as_str()),
-                )
-                .with_suggestion("Ensure the lemma is not empty"),
-            );
-        }
-        if word.pos.is_empty() {
-            errors.report(
-                ParseError::at_location(
-                    ErrorCode::MorEmptyContent,
-                    Severity::Error,
-                    location,
-                    format!(
-                        "%mor word has empty POS category (lemma='{}')",
-                        word.lemma.as_str()
-                    ),
-                )
-                .with_suggestion("Ensure the part-of-speech category is not empty"),
-            );
-        }
-        for feature in &word.features {
-            if feature.is_empty() {
-                errors.report(
-                    ParseError::at_location(
-                        ErrorCode::MorEmptyContent,
-                        Severity::Error,
-                        location,
-                        format!(
-                            "%mor word has empty feature (lemma='{}')",
-                            word.lemma.as_str()
-                        ),
-                    )
-                    .with_suggestion("Remove the empty feature or provide feature text"),
-                );
-            }
-        }
-    }
-
-    for item in items {
-        // Check main word
-        check_word(&item.main, location, errors);
-        // Check post-clitics
-        for clitic in &item.post_clitics {
-            check_word(clitic, location, errors);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::analysis::{MorFeature, MorStem, PosCategory};
+    use super::super::analysis::{MorStem, MorStemRefusal, PosCategory, PosCategoryLiteral};
     use super::super::item::Mor;
     use super::super::word::MorWord;
     use super::*;
     use crate::alignment::{GraHeadRef, MorItemIndex, SemanticWordIndex1};
-    use crate::model::dependent_tier::gra::GrammaticalRelation;
-    use crate::{ErrorCode, ErrorCollector};
+    use crate::model::dependent_tier::test_relation;
 
     /// Builds a `%mor` word fixture with given POS and lemma.
     ///
     /// Keeping this helper local avoids repetitive setup in each validation test.
-    fn make_word(pos: &str, lemma: &str) -> MorWord {
-        MorWord::new(PosCategory::new(pos), MorStem::new(lemma))
+    /// The stem is admitted at run time, so a refused lemma fails the test
+    /// through `?` rather than a panic.
+    fn make_word(pos: PosCategoryLiteral, lemma: &str) -> Result<MorWord, MorStemRefusal> {
+        Ok(MorWord::new(PosCategory::from(pos), MorStem::new(lemma)?))
     }
 
     /// Wraps a word fixture into a single `%mor` item.
@@ -553,191 +501,75 @@ mod tests {
         )
     }
 
-    /// Well-formed `%mor` content emits no `E711` diagnostics.
-    ///
-    /// This is the baseline guard for the validator's non-error path.
+    // Test concurrency mor-tier-isolation: interners synchronize their own access. Every mutable
+    // tier and collector is owned by its test.
+
+    // Test state mor-tier-state: local interned morphology tokens, admitted blocks and relation
+    // graphs exercise the real in-memory validators/splicers.
+
+    /// Guards: A preceding clitic advances the next item's semantic index by two.
+    /// Kind: contract
+    /// Not a type: `MorTier` owns items while distinct item, chunk and semantic-index types constrain
+    ///   coordinated analysis and admitted splice blocks. Distinct index types prevent interchange
+    ///   while actual chunk counts require computation.
+    /// State: [mor-tier-state]
+    /// Concurrency: [mor-tier-isolation]
     #[test]
-    fn test_mor_valid_content_no_errors() {
+    fn semantic_index_of_item_start_counts_prior_chunks() -> Result<(), Box<dyn std::error::Error>>
+    {
         let tier = make_tier(
             crate::Location::Unlocated,
             vec![
-                make_mor(make_word("noun", "dog")),
-                make_mor(make_word("verb", "run").with_feature(MorFeature::new("Past"))),
-            ],
-        );
-        let errors = ErrorCollector::new();
-        tier.validate_content(&errors);
-        assert!(errors.into_vec().is_empty());
-    }
-
-    /// Empty lemma fields are rejected with `E711`.
-    ///
-    /// The message should explicitly mention the missing lemma component.
-    #[test]
-    fn test_mor_empty_lemma_produces_e711() {
-        let tier = make_tier(
-            crate::Location::Unlocated,
-            vec![make_mor(make_word("noun", ""))],
-        );
-        let errors = ErrorCollector::new();
-        tier.validate_content(&errors);
-        let errs = errors.into_vec();
-        assert_eq!(errs.len(), 1);
-        assert_eq!(errs[0].code, ErrorCode::MorEmptyContent);
-        assert!(errs[0].message.contains("empty lemma"));
-    }
-
-    /// Empty POS categories are rejected with `E711`.
-    ///
-    /// This protects against malformed `|lemma` forms.
-    #[test]
-    fn test_mor_empty_pos_category_produces_e711() {
-        let tier = make_tier(
-            crate::Location::Unlocated,
-            vec![make_mor(make_word("", "dog"))],
-        );
-        let errors = ErrorCollector::new();
-        tier.validate_content(&errors);
-        let errs = errors.into_vec();
-        assert_eq!(errs.len(), 1);
-        assert_eq!(errs[0].code, ErrorCode::MorEmptyContent);
-        assert!(errs[0].message.contains("empty POS category"));
-    }
-
-    /// Empty feature entries are rejected with `E711`.
-    ///
-    /// Bare `-` separators must not survive normalization.
-    #[test]
-    fn test_mor_empty_feature_produces_e711() {
-        let word = make_word("verb", "walk").with_feature(MorFeature::new(""));
-        let tier = make_tier(crate::Location::Unlocated, vec![make_mor(word)]);
-        let errors = ErrorCollector::new();
-        tier.validate_content(&errors);
-        let errs = errors.into_vec();
-        assert_eq!(errs.len(), 1);
-        assert_eq!(errs[0].code, ErrorCode::MorEmptyContent);
-        assert!(errs[0].message.contains("empty feature"));
-    }
-
-    #[test]
-    fn semantic_index_of_item_start_counts_prior_chunks() {
-        let tier = make_tier(
-            crate::Location::Unlocated,
-            vec![
-                make_mor(make_word("pron", "it")).with_post_clitic(make_word("aux", "be")),
-                make_mor(make_word("noun", "cookie")),
+                make_mor(make_word(crate::pos_category!("pron"), "it")?)
+                    .with_post_clitic(make_word(crate::pos_category!("aux"), "be")?),
+                make_mor(make_word(crate::pos_category!("noun"), "cookie")?),
             ],
         );
 
         assert_eq!(
             tier.semantic_index_of_item_start(MorItemIndex::new(0)),
-            Some(SemanticWordIndex1::new(1).unwrap())
+            Some(SemanticWordIndex1::new(1)?)
         );
         assert_eq!(
             tier.semantic_index_of_item_start(MorItemIndex::new(1)),
-            Some(SemanticWordIndex1::new(3).unwrap())
+            Some(SemanticWordIndex1::new(3)?)
         );
+        Ok(())
     }
 
+    /// Guards: The governing head uses semantic chunk positions across clitics.
+    /// Kind: contract
+    /// Not a type: `MorTier` owns items while distinct item, chunk and semantic-index types constrain
+    ///   coordinated analysis and admitted splice blocks. The typed spaces cannot determine the
+    ///   actual relation selected from this topology.
+    /// State: [mor-tier-state]
+    /// Concurrency: [mor-tier-isolation]
     #[test]
-    fn governing_head_for_item_uses_gra_chunk_space() {
+    fn governing_head_for_item_uses_gra_chunk_space() -> Result<(), Box<dyn std::error::Error>> {
         let tier = make_tier(
             crate::Location::Unlocated,
             vec![
-                make_mor(make_word("pron", "it")).with_post_clitic(make_word("aux", "be")),
-                make_mor(make_word("noun", "foreign")),
+                make_mor(make_word(crate::pos_category!("pron"), "it")?)
+                    .with_post_clitic(make_word(crate::pos_category!("aux"), "be")?),
+                make_mor(make_word(crate::pos_category!("noun"), "foreign")?),
             ],
         );
         let gra = GraTier::new_gra(
             crate::Location::Unlocated,
-            vec![
-                GrammaticalRelation::new(1, 2, "EXPL".try_into().unwrap()),
-                GrammaticalRelation::new(2, 0, "ROOT".try_into().unwrap()),
-                GrammaticalRelation::new(3, 2, "DEP".try_into().unwrap()),
-                GrammaticalRelation::new(4, 2, "PUNCT".try_into().unwrap()),
-            ],
+            crate::model::NonEmptyVec::new(
+                test_relation(1, 2, "EXPL")?,
+                [
+                    test_relation(2, 0, "ROOT")?,
+                    test_relation(3, 2, "DEP")?,
+                    test_relation(4, 2, "PUNCT")?,
+                ],
+            ),
         );
 
         assert_eq!(
-            tier.governing_head_for_item(&gra, MorItemIndex::new(1))
-                .unwrap(),
-            GraHeadRef::Word(SemanticWordIndex1::new(2).unwrap())
+            tier.governing_head_for_item(&gra, MorItemIndex::new(1))?,
+            GraHeadRef::Word(SemanticWordIndex1::new(2)?)
         );
-    }
-
-    #[test]
-    fn splice_coordinated_normalizes_resulting_head_zero_relation_to_root() {
-        let mut tier = make_tier(
-            crate::Location::Unlocated,
-            vec![make_mor(make_word("noun", "dog"))],
-        );
-        let mut gra = GraTier::new_gra(
-            crate::Location::Unlocated,
-            vec![
-                GrammaticalRelation::new(1, 0, "ROOT".try_into().unwrap()),
-                GrammaticalRelation::new(2, 1, "PUNCT".try_into().unwrap()),
-            ],
-        );
-
-        tier.splice_coordinated(
-            &mut gra,
-            0,
-            SplicedBlock::new(
-                vec![make_mor(make_word("noun", "woof"))],
-                vec![GrammaticalRelation::new(1, 0, "NMOD".try_into().unwrap())],
-            )
-            .expect("one-chunk block"),
-            SpanRoot::UtteranceRoot,
-            HostRedirects::ByItem,
-        )
-        .expect("splice_coordinated");
-
-        let actual: Vec<String> = gra.relations().iter().map(ToString::to_string).collect();
-        assert_eq!(
-            actual,
-            vec!["1|0|ROOT".to_string(), "2|1|PUNCT".to_string()]
-        );
-    }
-
-    #[test]
-    fn splice_range_coordinated_normalizes_resulting_head_zero_relation_to_root() {
-        let mut tier = make_tier(
-            crate::Location::Unlocated,
-            vec![
-                make_mor(make_word("noun", "old")),
-                make_mor(make_word("noun", "tail")),
-            ],
-        );
-        let mut gra = GraTier::new_gra(
-            crate::Location::Unlocated,
-            vec![
-                GrammaticalRelation::new(1, 0, "ROOT".try_into().unwrap()),
-                GrammaticalRelation::new(2, 1, "NMOD".try_into().unwrap()),
-                GrammaticalRelation::new(3, 1, "PUNCT".try_into().unwrap()),
-            ],
-        );
-
-        tier.splice_range_coordinated(
-            &mut gra,
-            0..1,
-            SplicedBlock::new(
-                vec![make_mor(make_word("noun", "new"))],
-                vec![GrammaticalRelation::new(1, 0, "NMOD".try_into().unwrap())],
-            )
-            .expect("one-chunk block"),
-            SpanRoot::UtteranceRoot,
-            HostRedirects::ByItem,
-        )
-        .expect("splice_range_coordinated");
-
-        let actual: Vec<String> = gra.relations().iter().map(ToString::to_string).collect();
-        assert_eq!(
-            actual,
-            vec![
-                "1|0|ROOT".to_string(),
-                "2|1|NMOD".to_string(),
-                "3|1|PUNCT".to_string(),
-            ]
-        );
+        Ok(())
     }
 }

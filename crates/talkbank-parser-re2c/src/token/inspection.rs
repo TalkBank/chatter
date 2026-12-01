@@ -4,42 +4,48 @@ use super::Token;
 
 impl<'a> Token<'a> {
     /// Check if this is an error token.
-    pub fn is_err(&self) -> bool {
+    #[must_use]
+    pub const fn is_err(&self) -> bool {
         self.error_context().is_some()
     }
 
     /// Human-readable context description for error tokens.
-    pub fn error_context(&self) -> Option<&'static str> {
-        match self {
-            Token::ErrorUnrecognized(_) => Some("unrecognized character"),
-            Token::ErrorLine(_) => Some("invalid line (expected @, *, or %)"),
-            Token::ErrorHeaderAfterName(_) => {
-                Some("expected colon+tab or newline after header name")
-            }
-            Token::ErrorSpeaker(_) => Some("invalid speaker code"),
-            Token::ErrorTierAfterLabel(_) => Some("expected colon+tab after tier label"),
-            Token::ErrorTierSep(_) => Some("expected colon+tab after speaker"),
-            Token::ErrorUnclosedParen(_) => Some("unclosed parenthesis"),
-            Token::ErrorInMainContent(_) => Some("unexpected character in main tier"),
-            Token::ErrorInMorContent(_) => Some("unexpected character in %mor tier"),
-            Token::ErrorInGraContent(_) => Some("unexpected character in %gra tier"),
-            Token::ErrorInPhoContent(_) => Some("unexpected character in %pho tier"),
-            Token::ErrorInSinContent(_) => Some("unexpected character in %sin tier"),
-            Token::ErrorInTierContent(_) => Some("unexpected character in dependent tier"),
-            Token::ErrorInHeaderContent(_) => Some("unexpected character in header"),
-            Token::ErrorInIdContent(_) => {
-                Some("malformed @ID content (expected 10 pipe-delimited fields)")
-            }
-            Token::ErrorInTypesContent(_) => {
-                Some("malformed @Types content (expected 3 comma-separated fields)")
-            }
-            Token::ErrorInLanguagesContent(_) => Some("unexpected character in @Languages content"),
-            Token::ErrorInParticipantsContent(_) => {
-                Some("unexpected character in @Participants content")
-            }
-            Token::ErrorInMediaContent(_) => Some("unexpected character in @Media content"),
-            _ => None,
+    #[must_use]
+    pub const fn error_context(&self) -> Option<&'static str> {
+        // This is the positive lexical-error family. Ordinary tokens carry
+        // no diagnostic context, including kinds added by other productions.
+        macro_rules! lexical_errors {
+            ($($variant:ident => $description:literal),+ $(,)?) => {
+                $(
+                    if let Self::$variant(_) = self {
+                        return Some($description);
+                    }
+                )+
+            };
         }
+        lexical_errors! {
+            ErrorUnrecognized => "unrecognized character",
+            ErrorLine => "invalid line (expected @, *, or %)",
+            ErrorHeaderAfterName => "expected colon+tab or newline after header name",
+            ErrorHeaderTrailingSpace => "trailing whitespace after the header",
+            ErrorSpeaker => "invalid speaker code",
+            ErrorTierAfterLabel => "expected colon+tab after tier label",
+            ErrorTierSep => "expected colon+tab after speaker",
+            ErrorUnclosedParen => "unclosed parenthesis",
+            ErrorInMainContent => "unexpected character in main tier",
+            ErrorInMorContent => "unexpected character in %mor tier",
+            ErrorInGraContent => "unexpected character in %gra tier",
+            ErrorInPhoContent => "unexpected character in %pho tier",
+            ErrorInSinContent => "unexpected character in %sin tier",
+            ErrorInTierContent => "unexpected character in dependent tier",
+            ErrorInHeaderContent => "unexpected character in header",
+            ErrorInIdContent => "malformed @ID content (expected 10 pipe-delimited fields)",
+            ErrorInTypesContent => "malformed @Types content (expected 3 comma-separated fields)",
+            ErrorInLanguagesContent => "unexpected character in @Languages content",
+            ErrorInParticipantsContent => "unexpected character in @Participants content",
+            ErrorInMediaContent => "unexpected character in @Media content",
+        }
+        None
     }
 
     /// The token's content: the whole lexeme for a plain token, the payload
@@ -48,9 +54,26 @@ impl<'a> Token<'a> {
     /// media bullet, the SPEAKER for an interposed-speaker prefix, and the leading
     /// field for the rich header and `%mor`/`%gra` tokens. Placement never
     /// goes through this; it reads the lexeme the token carries.
+    #[must_use]
     pub fn text(&self) -> &'a str {
+        self.text_view().text()
+    }
+
+    /// The token's whole lexeme as written, for placing a stretch of
+    /// main-tier tokens in the source: `None` only for the rich tokens of
+    /// other line kinds (`%mor`, `%gra`, `@ID`, `@Types`), which carry fields
+    /// rather than one lexeme.
+    #[must_use]
+    pub fn lexeme(&self) -> Option<&'a str> {
+        self.text_view().lexeme()
+    }
+
+    fn text_view(&self) -> TokenText<'a> {
         match self {
-            Token::Postcode(postcode) => postcode.text(),
+            Token::Postcode(postcode) => TokenText::Payload {
+                text: postcode.text(),
+                lexeme: postcode.lexeme(),
+            },
             Token::CodeSwitchExplicit(x)
             | Token::Freecode(x)
             | Token::ErrorMarkerAnnotation(x)
@@ -70,11 +93,14 @@ impl<'a> Token<'a> {
             | Token::NonvocalEnd(x)
             | Token::NonvocalSimple(x)
             | Token::UnknownAnnotation(x)
-            | Token::InlinePic(x) => x.text(),
+            | Token::InlinePic(x) => TokenText::Payload {
+                text: x.text(),
+                lexeme: x.lexeme(),
+            },
             Token::PauseLong(pause)
             | Token::PauseMedium(pause)
             | Token::PauseShort(pause)
-            | Token::PauseTimed(pause) => pause.text(),
+            | Token::PauseTimed(pause) => TokenText::Plain(pause.text()),
             // Use a macro-like approach: every variant carries &str
             Token::BOM(s)
             | Token::Newline(s)
@@ -187,7 +213,6 @@ impl<'a> Token<'a> {
             | Token::CaYawn(s)
             | Token::MorTilde(s)
             | Token::PhoWord(s)
-            | Token::PhoPlus(s)
             | Token::SinWord(s)
             | Token::LanguageCode(s)
             | Token::ParticipantWord(s)
@@ -197,6 +222,7 @@ impl<'a> Token<'a> {
             | Token::ErrorUnrecognized(s)
             | Token::ErrorLine(s)
             | Token::ErrorHeaderAfterName(s)
+            | Token::ErrorHeaderTrailingSpace(s)
             | Token::ErrorSpeaker(s)
             | Token::ErrorTierAfterLabel(s)
             | Token::ErrorTierSep(s)
@@ -212,21 +238,47 @@ impl<'a> Token<'a> {
             | Token::ErrorInTypesContent(s)
             | Token::ErrorInLanguagesContent(s)
             | Token::ErrorInParticipantsContent(s)
-            | Token::ErrorInMediaContent(s) => s,
-            Token::Word { raw_text, .. } => raw_text,
-            Token::WordLangSuffix(suffix) => suffix.lexeme(),
-            Token::OtherSpokenPrefix(prefix) => prefix.text(),
-            Token::MediaBullet { bullet } => bullet.text(),
-            Token::HeaderPrefix(s) => s.text(),
-            Token::HeaderSep(s) | Token::TierSep(s) => s.text(),
+            | Token::ErrorInMediaContent(s) => TokenText::Plain(s),
+            Token::Word { raw_text, .. } => TokenText::Plain(raw_text),
+            Token::WordLangSuffix(suffix) => TokenText::Plain(suffix.lexeme()),
+            Token::OtherSpokenPrefix(prefix) => TokenText::Payload {
+                text: prefix.text(),
+                lexeme: prefix.lexeme(),
+            },
+            Token::MediaBullet { bullet } => TokenText::Plain(bullet.text()),
+            Token::HeaderPrefix(s) => TokenText::Plain(s.text()),
+            Token::HeaderSep(s) | Token::TierSep(s) => TokenText::Plain(s.text()),
             Token::HeaderBirthOf(s) | Token::HeaderBirthplaceOf(s) | Token::HeaderL1Of(s) => {
-                s.text()
+                TokenText::Plain(s.text())
             }
-            Token::TierPrefix(s) => s.text(),
-            Token::MorWord { pos, .. } => pos,
-            Token::GraRelation { index, .. } => index,
-            Token::IdFields { language, .. } => language,
-            Token::TypesFields { design, .. } => design,
+            Token::TierPrefix(s) => TokenText::Plain(s.text()),
+            Token::MorWord { pos, .. } => TokenText::Fields(pos),
+            Token::GraRelation { index, .. } => TokenText::Fields(index),
+            Token::IdFields { language, .. } => TokenText::Fields(language),
+            Token::TypesFields { design, .. } => TokenText::Fields(design),
+        }
+    }
+}
+
+/// A token's content and lexeme arise from one exhaustive observation.
+/// Rich field tokens supply only a field projection through this API.
+enum TokenText<'a> {
+    Plain(&'a str),
+    Payload { text: &'a str, lexeme: &'a str },
+    Fields(&'a str),
+}
+
+impl<'a> TokenText<'a> {
+    const fn text(self) -> &'a str {
+        match self {
+            Self::Plain(text) | Self::Payload { text, .. } | Self::Fields(text) => text,
+        }
+    }
+
+    const fn lexeme(self) -> Option<&'a str> {
+        match self {
+            Self::Plain(lexeme) | Self::Payload { lexeme, .. } => Some(lexeme),
+            Self::Fields(_) => None,
         }
     }
 }
@@ -259,43 +311,49 @@ impl<'a> LexResult<'a> {
     }
 
     /// Borrow tokens and their byte ranges in the original source.
+    #[must_use]
     pub fn tokens(&self) -> &[(Token<'a>, std::ops::Range<usize>)] {
         &self.tokens
     }
 
-    /// Returns all error tokens with their positions and context.
-    pub fn errors(&self) -> Vec<LexError<'a>> {
+    fn error_tokens(
+        &self,
+    ) -> impl Iterator<Item = (&Token<'a>, &std::ops::Range<usize>, &'static str)> {
         self.tokens
             .iter()
-            .filter_map(|(token, span)| {
-                Some(LexError {
-                    context: token.error_context()?,
-                    token: token.clone(),
-                    span: span.clone(),
-                })
+            .filter_map(|(token, span)| Some((token, span, token.error_context()?)))
+    }
+
+    /// Returns all error tokens with their positions and context.
+    #[must_use]
+    pub fn errors(&self) -> Vec<LexError<'a>> {
+        self.error_tokens()
+            .map(|(token, span, context)| LexError {
+                context,
+                token: token.clone(),
+                span: span.clone(),
             })
             .collect()
     }
 
     /// True if the token stream contains no error tokens.
+    #[must_use]
     pub fn is_clean(&self) -> bool {
-        !self.tokens.iter().any(|(t, _)| t.is_err())
+        self.error_tokens().next().is_none()
     }
 
     /// Human-readable error report.
+    #[must_use]
     pub fn error_report(&self) -> String {
-        let errors = self.errors();
-        if errors.is_empty() {
-            return String::new();
-        }
         let mut report = String::new();
-        for e in &errors {
-            let snippet = &self.source[e.span.clone()];
-            let escaped = snippet.escape_debug().to_string();
-            report.push_str(&format!(
-                "  [{}-{}] {}: {:?} (text: \"{}\")\n",
-                e.span.start, e.span.end, e.context, e.token, escaped
-            ));
+        for (token, span, context) in self.error_tokens() {
+            use std::fmt::Write as _;
+            let escaped = self.source[span.clone()].escape_debug();
+            let _ = writeln!(
+                report,
+                "  [{}-{}] {context}: {token:?} (text: \"{escaped}\")",
+                span.start, span.end,
+            );
         }
         report
     }
@@ -318,33 +376,42 @@ pub struct LexError<'a> {
 
 impl<'a> LexError<'a> {
     /// The error token emitted by the lexer.
-    pub fn token(&self) -> &Token<'a> {
+    #[must_use]
+    pub const fn token(&self) -> &Token<'a> {
         &self.token
     }
 
     /// Byte range in the lexed source.
+    #[must_use]
     pub fn span(&self) -> std::ops::Range<usize> {
         self.span.clone()
     }
 
     /// Context admitted by the token's error classification.
-    pub fn context(&self) -> &'static str {
+    #[must_use]
+    pub const fn context(&self) -> &'static str {
         self.context
     }
 }
 
 #[cfg(test)]
 mod source_binding_tests {
+    /// Guards: Lexical error rendering retains Unicode text byte extent and context.
+    /// Kind: wire
+    /// Not a type: `LexResult` retains its original source and admitted token geometry before
+    ///   deriving error views and rendering context. The emoji-prefixed unsupported line must
+    ///   render original text and its zero-to-eight byte error range.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn report_uses_original_unicode_source() {
         let source = "😀oops\n";
         let result = crate::lex(source);
         assert!(!result.is_clean());
-        let report = result.error_report();
-        assert!(report.contains("[0-8]"), "{report}");
-        assert!(report.contains("😀oops"), "{report}");
-        assert!(report.contains("invalid line"), "{report}");
-        assert_eq!(result.tokens()[0].1, 0..8);
+        assert_eq!(
+            result.error_report(),
+            "  [0-8] invalid line (expected @, *, or %): ErrorLine(\"😀oops\") (text: \"😀oops\")\n"
+        );
         let errors = result.errors();
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].span(), 0..8);
@@ -353,12 +420,5 @@ mod source_binding_tests {
             errors[0].token(),
             super::Token::ErrorLine("😀oops")
         ));
-    }
-
-    #[test]
-    fn empty_source_has_no_error_report() {
-        let result = crate::lex("");
-        assert!(result.is_clean());
-        assert!(result.error_report().is_empty());
     }
 }

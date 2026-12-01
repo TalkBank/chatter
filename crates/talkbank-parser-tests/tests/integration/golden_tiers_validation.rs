@@ -29,7 +29,7 @@ use talkbank_parser_tests::test_error::TestError;
 /// Validates tiers.
 fn validate_tiers<T>(
     parser: &TreeSitterParser,
-    tiers: &[String],
+    tiers: &[&str],
     tier_name: &str,
     parse: fn(&TreeSitterParser, &str, usize, &ErrorCollector) -> ParseOutcome<T>,
     regen_hint: &str,
@@ -74,47 +74,71 @@ fn validate_tiers<T>(
     Ok(())
 }
 
+// Test concurrency talkbank-parser-tests-golden-tiers-validation-isolation: shared immutable
+// fixture slices only; each parse owns its diagnostics.
+
+// Test state talkbank-parser-tests-golden-tiers-validation-state: immutable compiled-in golden
+// text; parsers and sinks are local.
+
 /// Test that ensures golden_mor_tiers.txt stays valid according to TreeSitterParser.
+/// Guards: all committed MOR golden bytes parse without diagnostics
+/// Kind: contract
+/// Not a type: Golden fixture entries are statically retained immutable slices, and each parse has
+///   an independent sink; no owned String copy is needed for the fixture population. The native
+///   grammar must accept the exact checked-in fixture population.
+/// State: [talkbank-parser-tests-golden-tiers-validation-state]
+/// Concurrency: [talkbank-parser-tests-golden-tiers-validation-isolation]
 #[test]
 fn golden_mor_tiers_are_valid_for_tree_sitter() -> Result<(), TestError> {
     let parser = TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
     let golden_tiers = talkbank_parser_tests::golden::golden_mor_tiers();
-    let tiers: Vec<String> = golden_tiers.iter().map(|s| s.to_string()).collect();
     validate_tiers(
         &parser,
-        &tiers,
+        &golden_tiers,
         "%mor",
-        TreeSitterParser::parse_mor_tier_fragment,
+        <TreeSitterParser as talkbank_model::ChatParser>::parse_mor_tier,
         "cargo run --release -p talkbank-parser-tests --bin generate_golden_mor_tiers",
     )
 }
 
 /// Test that ensures golden_gra_tiers.txt stays valid according to TreeSitterParser.
+/// Guards: all committed GRA golden bytes parse without diagnostics
+/// Kind: contract
+/// Not a type: Golden fixture entries are statically retained immutable slices, and each parse has
+///   an independent sink; no owned String copy is needed for the fixture population. Actual
+///   dependency syntax and diagnostic emission remain grammar behavior.
+/// State: [talkbank-parser-tests-golden-tiers-validation-state]
+/// Concurrency: [talkbank-parser-tests-golden-tiers-validation-isolation]
 #[test]
 fn golden_gra_tiers_are_valid_for_tree_sitter() -> Result<(), TestError> {
     let parser = TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
     let golden_tiers = talkbank_parser_tests::golden::golden_gra_tiers();
-    let tiers: Vec<String> = golden_tiers.iter().map(|s| s.to_string()).collect();
     validate_tiers(
         &parser,
-        &tiers,
+        &golden_tiers,
         "%gra",
-        TreeSitterParser::parse_gra_tier_fragment,
+        <TreeSitterParser as talkbank_model::ChatParser>::parse_gra_tier,
         "cargo run --release -p talkbank-parser-tests --bin generate_golden_gra_tiers",
     )
 }
 
 /// Test that ensures golden_pho_tiers.txt stays valid according to TreeSitterParser.
+/// Guards: all committed PHO golden bytes parse without diagnostics
+/// Kind: contract
+/// Not a type: Golden fixture entries are statically retained immutable slices, and each parse has
+///   an independent sink; no owned String copy is needed for the fixture population. Native IPA
+///   grammar behavior must be checked against authored fixture bytes.
+/// State: [talkbank-parser-tests-golden-tiers-validation-state]
+/// Concurrency: [talkbank-parser-tests-golden-tiers-validation-isolation]
 #[test]
 fn golden_pho_tiers_are_valid_for_tree_sitter() -> Result<(), TestError> {
     let parser = TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
     let golden_tiers = talkbank_parser_tests::golden::golden_pho_tiers();
-    let tiers: Vec<String> = golden_tiers.iter().map(|s| s.to_string()).collect();
     validate_tiers(
         &parser,
-        &tiers,
+        &golden_tiers,
         "%pho",
-        TreeSitterParser::parse_pho_tier_fragment,
+        <TreeSitterParser as talkbank_model::ChatParser>::parse_pho_tier,
         "cargo run --release -p talkbank-parser-tests --bin generate_golden_pho_tiers",
     )
 }

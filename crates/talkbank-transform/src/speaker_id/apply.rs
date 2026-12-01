@@ -1,12 +1,11 @@
 //! Apply a [`MappingSpec`] to a CHAT file: rewrite speaker codes,
 //! drop/rename `@Participants` entries and `@ID` rows accordingly.
 
-use talkbank_model::ParseValidateOptions;
 use talkbank_model::model::header::{EmptyHeader, Header, ParticipantEntries, ParticipantEntry};
-use talkbank_model::model::{ChatFile, Line};
+use talkbank_model::model::{ChatFile, Line, TranscriptName};
+use talkbank_model::{ErrorFreeDocument, NullErrorSink, WriteChat};
 
-use crate::pipeline::parse_and_validate;
-use crate::serialize::to_chat_string;
+use crate::PipelineError;
 
 use super::error::SpeakerIdError;
 use super::mapping::{MappingSpec, SpeakerAssignment};
@@ -18,69 +17,74 @@ use super::mapping_admission::AdmittedMapping;
 /// (everything else byte-stable). `@Participants` and `@ID` headers
 /// reconcile per the contract in `speaker-id.md`.
 ///
+/// The input must be a valid transcript, validated under `name`, and the
+/// relabeled result is validated under the same name before it is written:
+/// an invalid input or result returns its diagnostics and no text.
+///
 /// Speakers present in the input but absent from the mapping are
 /// currently passed through unchanged. Enforcing "every input speaker
 /// must be in the mapping" as an explicit-mode precondition is a
 /// follow-up.
 pub fn apply_mapping(
     content: &str,
+    name: TranscriptName<'_>,
     mapping: &MappingSpec,
-    options: ParseValidateOptions,
 ) -> Result<String, SpeakerIdError> {
-    let chat = parse_and_validate(content, options)?;
+    let chat = crate::pipeline::parse_valid(content, name)?;
     apply_mapping_chat(&chat, mapping)
 }
 
-/// Apply a [`MappingSpec`] to an already-parsed [`ChatFile`]. Used
+/// Apply a [`MappingSpec`] to an already-parsed, valid document. Used
 /// when the caller has the parsed AST in hand (e.g. reference mode,
 /// which parses the donor once to feed `identify_mapping`), avoids
 /// the redundant second parse that the `&str` entry point would
 /// otherwise do. Absent, rejected or repeated participant declarations reject
-/// before any output is built. Recognized unparsed IDs also reject: their
-/// speaker references cannot be safely renamed or dropped.
+/// before any output is built. The document is valid, so it holds no
+/// unparsed `@ID` whose speaker references could not be renamed or dropped.
 /// Replacement codes, roles and supplied names are admitted before rendering.
 /// Retained participants must have distinct final codes, including unmapped
 /// participants. Swaps and reuse of a dropped participant's code are allowed.
+/// The relabeled model is validated under the input's rules and name
+/// ([`ErrorFreeDocument::validate_successor`]) before it is rendered.
 pub fn apply_mapping_chat(
-    chat: &ChatFile,
+    chat: &impl ErrorFreeDocument,
     mapping: &MappingSpec,
 ) -> Result<String, SpeakerIdError> {
     let input = crate::speaker_headers::SpeakerRewriteInput::admit(chat)?;
     let mapping = AdmittedMapping::admit(input, mapping)?;
-    Ok(apply_admitted_mapping(mapping))
+    let relabeled = chat
+        .validate_successor(relabel(mapping), &NullErrorSink)
+        .map_err(PipelineError::from)?;
+    Ok(relabeled.to_chat_string())
 }
 
-fn apply_admitted_mapping(mapping: AdmittedMapping<'_>) -> String {
+/// Build the relabeled model from an admitted mapping.
+fn relabel(mapping: AdmittedMapping<'_>) -> ChatFile {
     let chat = mapping.file();
     let mut new_lines: Vec<Line> = Vec::new();
 
-    for line in chat.lines.as_slice().iter() {
+    for line in chat.lines().as_slice().iter() {
         match line {
+            // A refused line has no speaker to relabel; it is kept as written.
+            Line::Unreadable(_) | Line::Record(_) => new_lines.push(line.clone()),
             Line::Utterance(u) => match mapping.get(&u.main.speaker) {
                 Some(SpeakerAssignment::Drop) => { /* skip */ }
                 Some(SpeakerAssignment::Rename { code, .. }) => {
                     let mut cloned = u.as_ref().clone();
-                    cloned.main.speaker = code.clone();
+                    cloned.edit_tiers().main.speaker = code.clone();
                     new_lines.push(Line::Utterance(Box::new(cloned)));
                 }
                 None => new_lines.push(line.clone()),
             },
-            Line::Header {
-                header,
-                location: span,
-                separator,
-            } => match rewrite_header(header.as_ref(), &mapping) {
-                HeaderRewrite::Keep(h) => new_lines.push(Line::Header {
-                    header: Box::new(h),
-                    location: *span,
-                    separator: *separator,
-                }),
+            Line::Header(header) => match rewrite_header(header.header(), &mapping) {
+                // A rewritten header keeps its location and recovery record.
+                HeaderRewrite::Keep(h) => new_lines.push(Line::Header(header.clone().rewritten(h))),
                 HeaderRewrite::Drop => { /* skip */ }
             },
         }
     }
 
-    to_chat_string(&ChatFile::new(new_lines))
+    ChatFile::new(new_lines)
 }
 
 /// Outcome of applying the mapping to a single header line.
@@ -128,33 +132,45 @@ fn rewrite_header(header: &Header, mapping: &AdmittedMapping<'_>) -> HeaderRewri
                 entries: ParticipantEntries::new(new_entries),
             })
         }
-        Header::ID(id) => match mapping.get(&id.speaker) {
+        // A blank speaker names no one to reassign, so it is kept.
+        Header::ID(id) => match id
+            .speaker
+            .written()
+            .and_then(|speaker| mapping.get(speaker))
+        {
             Some(SpeakerAssignment::Drop) => HeaderRewrite::Drop,
-            Some(SpeakerAssignment::Rename { code, role, .. }) => {
-                let mut new_id = id.clone();
-                new_id.speaker = code.clone();
-                new_id.role = role.clone();
-                HeaderRewrite::Keep(Header::ID(new_id))
-            }
+            Some(SpeakerAssignment::Rename { code, role, .. }) => HeaderRewrite::Keep(Header::ID(
+                id.clone()
+                    .with_speaker(code.clone())
+                    .with_role(role.clone()),
+            )),
             None => HeaderRewrite::Keep(Header::ID(id.clone())),
         },
-        Header::Birth { participant, date } => {
-            rewrite_reference(participant, mapping, |participant| Header::Birth {
-                participant,
-                date: date.clone(),
-            })
-        }
-        Header::Birthplace { participant, place } => {
-            rewrite_reference(participant, mapping, |participant| Header::Birthplace {
-                participant,
-                place: place.clone(),
-            })
-        }
+        Header::Birth {
+            participant,
+            spacing,
+            date,
+        } => rewrite_reference(participant, mapping, |participant| Header::Birth {
+            participant,
+            spacing: *spacing,
+            date: date.clone(),
+        }),
+        Header::Birthplace {
+            participant,
+            spacing,
+            place,
+        } => rewrite_reference(participant, mapping, |participant| Header::Birthplace {
+            participant,
+            spacing: *spacing,
+            place: place.clone(),
+        }),
         Header::L1Of {
             participant,
+            spacing,
             language,
         } => rewrite_reference(participant, mapping, |participant| Header::L1Of {
             participant,
+            spacing: *spacing,
             language: language.clone(),
         }),
         // An empty participant-qualified header still names its participant,
@@ -214,9 +230,15 @@ fn rewrite_empty_header(
         EmptyHeader::Qualified {
             kind,
             participant,
+            spacing,
             separator,
         } => rewrite_reference(participant, mapping, |participant| {
-            kind.empty(participant, *separator)
+            Header::EmptyContent(EmptyHeader::Qualified {
+                kind: *kind,
+                participant,
+                spacing: *spacing,
+                separator: *separator,
+            })
         }),
         EmptyHeader::Plain { .. } => HeaderRewrite::Keep(header.clone()),
     }
@@ -257,6 +279,15 @@ mod tests {
     /// `Rename` with `specific_role: Some(...)` must use it as the
     /// `@Participants` name/specific-role field, overriding whatever the
     /// donor's original entry carried (nothing, here).
+    /// Guards: Distinct role labels become the corresponding participant names after rename.
+    /// Kind: policy
+    /// Not a type: MappingSpec uses the closed SpeakerAssignment domain and rename admission
+    ///   rejects invalid codes. The transform parses/adjudicates the input before mutating the
+    ///   model; role/name preservation remains a semantic policy. The supplied two-speaker
+    ///   transcript must emit the First_Investigator and Second_Investigator names beside their own
+    ///   INV1/INV2 codes.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn rename_with_specific_role_sets_participant_name() {
         let mut mapping = MappingSpec::new();
@@ -265,7 +296,7 @@ mod tests {
             SpeakerAssignment::Rename {
                 code: SpeakerCode::new("INV1"),
                 role: ParticipantRole::new("Investigator"),
-                specific_role: Some(ParticipantName::new("First_Investigator")),
+                specific_role: Some(ParticipantName::new("First_Investigator").expect("one word")),
             },
         );
         mapping.insert(
@@ -273,13 +304,13 @@ mod tests {
             SpeakerAssignment::Rename {
                 code: SpeakerCode::new("INV2"),
                 role: ParticipantRole::new("Investigator"),
-                specific_role: Some(ParticipantName::new("Second_Investigator")),
+                specific_role: Some(ParticipantName::new("Second_Investigator").expect("one word")),
             },
         );
         let result = apply_mapping(
             FIX_TWO_DONOR_SPEAKERS,
+            talkbank_model::model::TranscriptName::Anonymous,
             &mapping,
-            talkbank_model::ParseValidateOptions::default(),
         )
         .expect("apply_mapping should succeed");
 
@@ -296,6 +327,14 @@ mod tests {
     /// `Rename` with `specific_role: None` must fall back to the donor's
     /// original `@Participants` name field (today, `None`), matching the
     /// pre-existing single-role behavior exactly.
+    /// Guards: A rename without a specific-role label follows the plain-role preservation rule.
+    /// Kind: policy
+    /// Not a type: MappingSpec uses the closed SpeakerAssignment domain and rename admission
+    ///   rejects invalid codes. The transform parses/adjudicates the input before mutating the
+    ///   model; role/name preservation remains a semantic policy. The supplied PAR0 rename and PAR1
+    ///   drop must emit INV Investigator without fabricating an INV_ name.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn rename_without_specific_role_preserves_donor_name() {
         let mut mapping = MappingSpec::new();
@@ -310,8 +349,8 @@ mod tests {
         mapping.insert(SpeakerCode::new("PAR1"), SpeakerAssignment::Drop);
         let result = apply_mapping(
             FIX_TWO_DONOR_SPEAKERS,
+            talkbank_model::model::TranscriptName::Anonymous,
             &mapping,
-            talkbank_model::ParseValidateOptions::default(),
         )
         .expect("apply_mapping should succeed");
 

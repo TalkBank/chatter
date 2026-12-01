@@ -1,0 +1,16 @@
+# Vendored by `tree-sitter-grammar-utils vendor-runtime`.
+# Every other file here is the committed blob of the producer's crate at the
+# revision below; `files` lists each one's git blob id, which
+# `git hash-object <file>` prints and `vendor-runtime --verify` checks.
+# Edit nothing; vendor again instead.
+producer = "tree-sitter-grammar-utils"
+crate = "tsgu-kernel"
+revision = "ff7c72597c035b8b2f06be4c4577bb67a64481b4"
+
+[files]
+"Cargo.toml" = "1e049d3349fce16ed4760e65aabdfc76814b47d0"
+LICENSE-APACHE = "eae2cf6e0b411cc8c19bb5d6fc25537f70ed11aa"
+LICENSE-MIT = "e9d00295f8cedb7ef0c4a58315c263e86509507c"
+"src/lib.rs" = "dda83a00e9011fe45e477f3f07fa385c3d21123c"
+"src/prepare.rs" = "97b7c65c0530d9f41060645cd3ce6652bd3e43cf"
+"src/tests.rs" = "4f2316cacbf78e3697013275faea8f4c48c27f77"

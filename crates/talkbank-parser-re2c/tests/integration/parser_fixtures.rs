@@ -10,221 +10,52 @@
     clippy::unimplemented
 )]
 
-//! Parser tests using extracted corpus fixtures.
+//! Parser tests using checked-in authored fixtures.
 //!
-//! Each test loads real CHAT lines from tests/fixtures/,
-//! verifies they lex cleanly, then parses them and checks
-//! the resulting AST structure.
+//! Each test loads synthetic CHAT lines from `tests/fixtures/` and checks
+//! the model `Re2cParser` produces from them. The native AST of the same
+//! fixtures is pinned by the crate's own tests (`src/ast/native_tests`),
+//! since the AST is crate-private.
 
-use crate::fixture_utils::{load_and_verify_lex, load_fixture};
+use crate::fixture_utils::load_fixture;
 use insta::assert_yaml_snapshot;
-use talkbank_model::{Separator, UtteranceContent};
-use talkbank_parser_re2c::ast::*;
-use talkbank_parser_re2c::convert::main_tier_to_model;
-use talkbank_parser_re2c::parser;
-use talkbank_parser_re2c::token::Token;
+use talkbank_model::{ChatParser, Separator, UtteranceContent};
+use talkbank_parser_re2c::Re2cParser;
 
 // ═══════════════════════════════════════════════════════════════
 // Main tier parsing from fixtures
 // ═══════════════════════════════════════════════════════════════
 
-#[test]
-fn parse_main_tier_fixtures() {
-    let entries = load_and_verify_lex("main_tier");
-
-    let mut parsed = 0;
-    let mut failed = 0;
-    for entry in &entries {
-        let input = if entry.ends_with('\n') {
-            entry.clone()
-        } else {
-            format!("{entry}\n")
-        };
-        match parser::parse_main_tier(&input) {
-            Some(mt) => {
-                parsed += 1;
-                // Basic structural checks
-                assert!(
-                    !matches!(mt.speaker, Token::ErrorSpeaker(_)),
-                    "error speaker in: {}",
-                    entry.chars().take(60).collect::<String>()
-                );
-            }
-            None => {
-                failed += 1;
-                if failed <= 3 {
-                    eprintln!(
-                        "  PARSE FAILED: {}",
-                        entry.chars().take(60).collect::<String>()
-                    );
-                }
-            }
-        }
-    }
-    eprintln!(
-        "  main_tier: {parsed}/{} parsed, {failed} failed",
-        entries.entry_count()
-    );
-    assert_eq!(
-        failed,
-        0,
-        "{failed}/{} main tier lines failed to parse",
-        entries.entry_count()
-    );
-}
+// Test state re2c-fixture-files: reads the checked-in synthetic fixture text under
+// crates/talkbank-parser-re2c/tests/fixtures, read-only, and where a test snapshots, its
+// reviewed insta snapshot files; lexer and parser values are local to the test, and no
+// corpus outside the repository is read.
 
 // ═══════════════════════════════════════════════════════════════
 // Main tier parser, snapshot specific fixture entries
 // ═══════════════════════════════════════════════════════════════
 
-/// Parse a single main tier fixture entry and snapshot it.
-/// We snapshot individual entries to keep snapshots readable.
-fn parse_and_snapshot_main_tier(name: &str, input: &str) {
-    let result = parser::parse_main_tier(input);
-    assert!(
-        result.is_some(),
-        "failed to parse: {}",
-        input.chars().take(60).collect::<String>()
-    );
-    assert_yaml_snapshot!(name, result.unwrap());
-}
-
-#[test]
-fn snapshot_parsed_main_tier_samples() {
-    let entries = load_fixture("main_tier");
-
-    for (i, entry) in entries.iter().enumerate().take(10) {
-        let input = if entry.ends_with('\n') {
-            entry.clone()
-        } else {
-            format!("{entry}\n")
-        };
-        parse_and_snapshot_main_tier(&format!("main_tier_{i}"), &input);
-    }
-}
-
-#[test]
-fn snapshot_parsed_main_tier_rich_samples() {
-    let entries = load_fixture("main_tier_rich");
-
-    // Snapshot the first 15 rich entries (these have brackets, annotations, etc.)
-    for (i, entry) in entries.iter().enumerate().take(15) {
-        let input = if entry.ends_with('\n') {
-            entry.clone()
-        } else {
-            format!("{entry}\n")
-        };
-        parse_and_snapshot_main_tier(&format!("main_tier_rich_{i}"), &input);
-    }
-}
-
-#[test]
-fn parse_all_main_tier_rich() {
-    let entries = load_fixture("main_tier_rich");
-
-    let mut parsed = 0;
-    let mut failed = 0;
-    for entry in &entries {
-        let input = if entry.ends_with('\n') {
-            entry.clone()
-        } else {
-            format!("{entry}\n")
-        };
-        match parser::parse_main_tier(&input) {
-            Some(_) => parsed += 1,
-            None => {
-                failed += 1;
-                if failed <= 5 {
-                    eprintln!(
-                        "  PARSE FAILED: {}",
-                        entry.chars().take(60).collect::<String>()
-                    );
-                }
-            }
-        }
-    }
-    eprintln!(
-        "  main_tier_rich: {parsed}/{} parsed, {failed} failed",
-        entries.entry_count()
-    );
-    assert_eq!(
-        failed,
-        0,
-        "{failed}/{} rich main tier lines failed to parse",
-        entries.entry_count()
-    );
-}
-
 // ═══════════════════════════════════════════════════════════════
-// Lexer-only fixture verification (all line types)
+// Lexer-only verification of every fixture lives in
+// fixture_utils::every_fixture_lexes_clean, driven by the directory.
 // ═══════════════════════════════════════════════════════════════
 
-#[test]
-fn lex_fixture_header_id() {
-    load_and_verify_lex("header_id");
-}
+// Test state talkbank-parser-re2c-parser-fixtures-state: none, literal source and locally owned
+// parser/model observations only.
 
-#[test]
-fn lex_fixture_header_types() {
-    load_and_verify_lex("header_types");
-}
-
-#[test]
-fn lex_fixture_header_languages() {
-    load_and_verify_lex("header_languages");
-}
-
-#[test]
-fn lex_fixture_header_participants() {
-    load_and_verify_lex("header_participants");
-}
-
-#[test]
-fn lex_fixture_header_media() {
-    load_and_verify_lex("header_media");
-}
-
-#[test]
-fn lex_fixture_header_date() {
-    load_and_verify_lex("header_date");
-}
-
-#[test]
-fn lex_fixture_header_comment() {
-    load_and_verify_lex("header_comment");
-}
-
-#[test]
-fn lex_fixture_header_bg() {
-    load_and_verify_lex("header_bg");
-}
-
-#[test]
-fn lex_fixture_header_eg() {
-    load_and_verify_lex("header_eg");
-}
-
-#[test]
-fn lex_fixture_header_pid() {
-    load_and_verify_lex("header_pid");
-}
-
-#[test]
-fn lex_fixture_header_situation() {
-    load_and_verify_lex("header_situation");
-}
-
-#[test]
-fn lex_fixture_header_activities() {
-    load_and_verify_lex("header_activities");
-}
-
+/// Guards: A trailing CA no-break marker remains a separator with absent terminator.
+/// Kind: policy
+/// Not a type: `FixtureEntries` privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The written no-break Unicode marker must select `CaNoBreak` through native-to-shared
+///   conversion.
+/// State: [talkbank-parser-re2c-parser-fixtures-state]
+/// Concurrency: none
 #[test]
 fn trailing_ca_no_break_stays_separator_in_model_conversion() {
     let input = "*CHI:\tno break ≈\n";
-    let line = parser::parse_main_tier_with_source(input).expect("expected main tier AST");
     let conversion_errors = talkbank_model::ErrorCollector::new();
-    let main_tier = main_tier_to_model(&line.main_tier, &conversion_errors);
+    let main_tier = crate::re2c_main_tier(input, &conversion_errors);
     assert!(conversion_errors.into_vec().is_empty());
 
     assert!(
@@ -237,12 +68,19 @@ fn trailing_ca_no_break_stays_separator_in_model_conversion() {
     ));
 }
 
+/// Guards: A trailing CA technical-break marker remains a separator with absent terminator.
+/// Kind: policy
+/// Not a type: `FixtureEntries` privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The written technical-break Unicode marker must select `CaTechnicalBreak` through
+///   conversion.
+/// State: [talkbank-parser-re2c-parser-fixtures-state]
+/// Concurrency: none
 #[test]
 fn trailing_ca_technical_break_stays_separator_in_model_conversion() {
     let input = "*CHI:\ttechnical break ≋\n";
-    let line = parser::parse_main_tier_with_source(input).expect("expected main tier AST");
     let conversion_errors = talkbank_model::ErrorCollector::new();
-    let main_tier = main_tier_to_model(&line.main_tier, &conversion_errors);
+    let main_tier = crate::re2c_main_tier(input, &conversion_errors);
     assert!(conversion_errors.into_vec().is_empty());
 
     assert!(
@@ -257,156 +95,31 @@ fn trailing_ca_technical_break_stays_separator_in_model_conversion() {
     ));
 }
 
-#[test]
-fn lex_fixture_header_birth_of() {
-    load_and_verify_lex("header_birth_of");
-}
-
-#[test]
-fn lex_fixture_tier_mor() {
-    load_and_verify_lex("tier_mor");
-}
-
-#[test]
-fn lex_fixture_tier_gra() {
-    load_and_verify_lex("tier_gra");
-}
-
-#[test]
-fn lex_fixture_tier_com() {
-    load_and_verify_lex("tier_com");
-}
-
-#[test]
-fn lex_fixture_tier_act() {
-    load_and_verify_lex("tier_act");
-}
-
-#[test]
-fn lex_fixture_tier_spa() {
-    load_and_verify_lex("tier_spa");
-}
-
-#[test]
-fn lex_fixture_tier_eng() {
-    load_and_verify_lex("tier_eng");
-}
-
-#[test]
-fn lex_fixture_tier_ort() {
-    load_and_verify_lex("tier_ort");
-}
-
-#[test]
-fn lex_fixture_tier_wor() {
-    load_and_verify_lex("tier_wor");
-}
-
-#[test]
-fn lex_fixture_tier_err() {
-    load_and_verify_lex("tier_err");
-}
-
-#[test]
-fn lex_fixture_tier_add() {
-    load_and_verify_lex("tier_add");
-}
-
-#[test]
-fn lex_fixture_tier_gpx() {
-    load_and_verify_lex("tier_gpx");
-}
-
-#[test]
-fn lex_fixture_tier_sit() {
-    load_and_verify_lex("tier_sit");
-}
-
-#[test]
-fn lex_fixture_tier_int() {
-    load_and_verify_lex("tier_int");
-}
-
-#[test]
-fn lex_fixture_tier_pho() {
-    load_and_verify_lex("tier_pho");
-}
-
-#[test]
-fn lex_fixture_tier_xdb() {
-    load_and_verify_lex("tier_xdb");
-}
-
-#[test]
-fn lex_fixture_tier_xpho() {
-    load_and_verify_lex("tier_xpho");
-}
-
-#[test]
-fn lex_fixture_main_tier() {
-    load_and_verify_lex("main_tier");
-}
-
 // ═══════════════════════════════════════════════════════════════
 // %mor tier parsing from fixtures
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: Every MOR fixture retains items and the first five preserve snapshots.
+/// Kind: transcript
+/// Not a type: `FixtureEntries` privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The authored POS/lemma/feature and clitic populations require actual morphological
+///   parsing.
+/// State: [re2c-fixture-files]
+/// Concurrency: none
 #[test]
 fn parse_all_mor_fixtures() {
     let entries = load_fixture("tier_mor");
-
-    let mut parsed = 0;
-    let mut failed = 0;
-    for entry in &entries {
-        // Strip the %mor:\t prefix to get just the body
-        let body = entry.strip_prefix("%mor:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let tier = parser::parse_mor_tier(&input);
-        match tier {
-            talkbank_model::ParseOutcome::Parsed(tier) => {
-                assert!(
-                    !tier.items().is_empty(),
-                    "authored MOR fixture retains its items"
-                );
-                parsed += 1;
-            }
-            talkbank_model::ParseOutcome::Rejected => {
-                failed += 1;
-                if failed <= 3 {
-                    eprintln!(
-                        "  MOR REJECTED: {}",
-                        body.chars().take(60).collect::<String>()
-                    );
-                }
-            }
-        }
-    }
-    eprintln!(
-        "  %mor: {parsed}/{} parsed, {failed} rejected",
-        entries.entry_count()
-    );
-    assert_eq!(failed, 0);
-}
-
-#[test]
-fn snapshot_parsed_mor_samples() {
-    let entries = load_fixture("tier_mor");
-
-    for (i, entry) in entries.iter().enumerate().take(5) {
-        let body = entry.strip_prefix("%mor:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let tier = parser::parse_mor_tier(&input)
+    for (i, entry) in entries.iter().enumerate() {
+        let input = entry.strip_prefix("%mor:\t").expect("MOR fixture prefix");
+        let tier = Re2cParser
+            .parse_mor_tier(input, 0, &talkbank_model::NullErrorSink)
             .into_option()
             .expect("MOR fixture parses");
-        assert_yaml_snapshot!(format!("mor_{i}"), tier);
+        assert!(!tier.items().is_empty());
+        if i < 5 {
+            assert_yaml_snapshot!(format!("mor_{i}"), tier);
+        }
     }
 }
 
@@ -414,49 +127,29 @@ fn snapshot_parsed_mor_samples() {
 // %gra tier parsing from fixtures
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: Every GRA fixture retains relations and the first five preserve snapshots.
+/// Kind: transcript
+/// Not a type: `FixtureEntries` privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The authored dependency triples must produce the same relation payloads, including the
+///   existing Option wire shape.
+/// State: [re2c-fixture-files]
+/// Concurrency: none
 #[test]
 fn parse_all_gra_fixtures() {
     let entries = load_fixture("tier_gra");
-
-    let mut parsed = 0;
-    for entry in &entries {
-        let body = entry.strip_prefix("%gra:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        // Native rejection and an empty recovered tier both fail this retained
-        // fixture contract. A printed success count alone is not acceptance.
-        if parser::parse_gra_tier(&input)
+    for (i, entry) in entries.iter().enumerate() {
+        let input = entry
+            .strip_prefix("%gra:\t")
+            .expect("fixture retains its declared prefix");
+        let tier = Re2cParser
+            .parse_gra_tier(input, 0, &talkbank_model::NullErrorSink)
             .into_option()
-            .is_some_and(|tier| !tier.relations().is_empty())
-        {
-            parsed += 1;
+            .expect("fixture body parses");
+        assert!(!tier.relations().is_empty());
+        if i < 5 {
+            assert_yaml_snapshot!(format!("gra_{i}"), Some(&tier));
         }
-    }
-    eprintln!("  %gra: {parsed}/{} parsed", entries.entry_count());
-    assert_eq!(
-        parsed,
-        entries.entry_count(),
-        "every GRA fixture must retain relations"
-    );
-}
-
-#[test]
-fn snapshot_parsed_gra_samples() {
-    let entries = load_fixture("tier_gra");
-
-    for (i, entry) in entries.iter().enumerate().take(5) {
-        let body = entry.strip_prefix("%gra:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let tier = parser::parse_gra_tier(&input).into_option();
-        assert!(tier.is_some(), "fixture %gra body {i} must parse: {input}");
-        assert_yaml_snapshot!(format!("gra_{i}"), tier);
     }
 }
 
@@ -464,37 +157,29 @@ fn snapshot_parsed_gra_samples() {
 // @ID header parsing from fixtures
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: Every ID fixture parses and the first five preserve field snapshots.
+/// Kind: transcript
+/// Not a type: `FixtureEntries` privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The authored pipe positions must retain their existing identity field values.
+/// State: [re2c-fixture-files]
+/// Concurrency: none
 #[test]
 fn parse_all_id_fixtures() {
     let entries = load_fixture("header_id");
-    let mut parsed = 0;
-    for entry in &entries {
-        let body = entry.strip_prefix("@ID:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        if parser::parse_id_header(&input).is_some() {
-            parsed += 1;
-        }
-    }
-    eprintln!("  @ID: {parsed}/{} parsed", entries.entry_count());
-    assert_eq!(parsed, entries.entry_count());
-}
+    for (i, entry) in entries.iter().enumerate() {
+        assert!(
+            entry.starts_with("@ID:\t"),
+            "fixture retains its declared prefix"
+        );
+        let tier = Re2cParser
+            .parse_id_header(entry, 0, &talkbank_model::NullErrorSink)
+            .into_option()
+            .expect("fixture header parses");
 
-#[test]
-fn snapshot_parsed_id_samples() {
-    let entries = load_fixture("header_id");
-    for (i, entry) in entries.iter().enumerate().take(5) {
-        let body = entry.strip_prefix("@ID:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let parsed = parser::parse_id_header(&input).unwrap();
-        assert_yaml_snapshot!(format!("id_{i}"), parsed);
+        if i < 5 {
+            assert_yaml_snapshot!(format!("id_{i}"), tier);
+        }
     }
 }
 
@@ -502,86 +187,103 @@ fn snapshot_parsed_id_samples() {
 // @Languages header parsing from fixtures
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: Every language fixture parses nonempty codes and sampled snapshots.
+/// Kind: transcript
+/// Not a type: `FixtureEntries` privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The source's comma-separated codes must match the existing ordered language payloads.
+/// State: [re2c-fixture-files]
+/// Concurrency: none
 #[test]
 fn parse_all_languages_fixtures() {
     let entries = load_fixture("header_languages");
-    for entry in &entries {
-        let body = entry.strip_prefix("@Languages:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let talkbank_model::ParseOutcome::Parsed(result) = parser::parse_languages_header(&input)
+    for (i, entry) in entries.iter().enumerate() {
+        assert!(
+            entry.starts_with("@Languages:\t"),
+            "fixture retains its declared prefix"
+        );
+        let Some(talkbank_model::Header::Languages { codes: tier }) = Re2cParser
+            .parse_header(entry, 0, &talkbank_model::NullErrorSink)
+            .into_option()
         else {
-            panic!("language fixture rejected: {body}");
+            panic!("fixture header parses as @Languages: {entry}");
         };
-        assert!(!result.as_slice().is_empty(), "empty codes for: {body}");
+        assert!(!tier.as_slice().is_empty());
+        if i < 5 {
+            assert_yaml_snapshot!(format!("languages_{i}"), tier);
+        }
     }
-    eprintln!(
-        "  @Languages: {}/{} parsed",
-        entries.entry_count(),
-        entries.entry_count()
-    );
 }
 
+/// Guards: Language fragments reject empty and malformed separators with located errors.
+/// Kind: boundary
+/// Not a type: `FixtureEntries` privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. Seven E507/E316 examples and three newline encodings independently specify acceptance
+///   and exact retained codes.
+/// State: reads the `spec/rules/E507/` and `spec/rules/E316/` examples through
+///   `repo_paths::spec_example`, read-only; parsers and collectors are local.
+/// Concurrency: none
 #[test]
 fn language_fragment_rejects_authored_failures_without_empty_success() {
     use talkbank_model::{ErrorCollector, ParseOutcome};
-    let root = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .as_path()
-        .to_owned();
-    let specs = talkbank_parser_tests::error_specs::load(&root).expect("authored specs");
     enum Expected {
         Parsed(&'static [&'static str]),
         Rejected,
     }
-    for (file, title, expected) in [
-        ("E507.md", "One language", Expected::Parsed(&["eng"])),
+    let example = talkbank_parser_tests::repo_paths::spec_example;
+    for (title, chat, expected) in [
         (
-            "E507.md",
-            "Comma-separated multilingual control",
+            "one language",
+            example("rules/E507/one-language.cha"),
+            Expected::Parsed(&["eng"]),
+        ),
+        (
+            "two languages",
+            example("rules/E507/two-languages.cha"),
             Expected::Parsed(&["eng", "spa"]),
         ),
-        ("E507.md", "A tab and nothing", Expected::Rejected),
         (
-            "E507.md",
-            "Replace the sole language code with spaces",
+            "tab and nothing",
+            example("rules/E507/tab-and-nothing.cha"),
             Expected::Rejected,
         ),
         (
-            "E507.md",
-            "Replace the sole language code with a tab",
+            "spaces only",
+            example("rules/E507/spaces-only.cha"),
             Expected::Rejected,
         ),
         (
-            "E316.md",
-            "Replace a language-list comma with a semicolon",
+            "tab only",
+            example("rules/E507/tab-only.cha"),
             Expected::Rejected,
         ),
         (
-            "E316.md",
-            "Duplicate a language-list comma",
+            "semicolon for a comma",
+            example("rules/E316/replace-a-language-list-comma-with-a-semicolon.cha"),
+            Expected::Rejected,
+        ),
+        (
+            "doubled comma",
+            example("rules/E316/duplicate-a-language-list-comma.cha"),
             Expected::Rejected,
         ),
     ] {
-        let spec = specs.iter().find(|s| s.filename == file).expect("spec");
-        let example = spec
-            .examples()
-            .iter()
-            .find(|e| e.title.as_deref() == Some(title))
-            .expect("example");
-        let body = example
-            .chat
-            .as_str()
+        let body = chat
             .lines()
             .find_map(|line| line.strip_prefix("@Languages:\t"))
             .expect("header body");
         for ending in ["\n", "\r\n", "\r"] {
-            let source = format!("{body}{ending}");
+            let source = format!("@Languages:\t{body}{ending}");
             let errors = ErrorCollector::new();
-            let outcome = parser::parse_languages_header_with_errors(&source, &errors);
+            let outcome = Re2cParser
+                .parse_header(&source, 0, &errors)
+                .and_then(|header| {
+                    let talkbank_model::Header::Languages { codes } = header else {
+                        return ParseOutcome::Rejected;
+                    };
+                    ParseOutcome::Parsed(codes)
+                });
             match &expected {
                 Expected::Parsed(expected) => {
                     let ParseOutcome::Parsed(codes) = outcome else {
@@ -598,12 +300,7 @@ fn language_fragment_rejects_authored_failures_without_empty_success() {
                         "{title}: fabricated success"
                     );
                     let errors = errors.into_vec();
-                    assert!(
-                        errors
-                            .iter()
-                            .any(|e| e.severity == talkbank_model::Severity::Error),
-                        "{title}"
-                    );
+                    assert!(errors.iter().any(|e| e.is_error()), "{title}");
                     assert!(
                         errors.iter().all(|e| e.location.span().is_some()),
                         "{title}: unlocated diagnostic"
@@ -614,44 +311,44 @@ fn language_fragment_rejects_authored_failures_without_empty_success() {
     }
 }
 
-#[test]
-fn snapshot_parsed_languages_samples() {
-    let entries = load_fixture("header_languages");
-    for (i, entry) in entries.iter().enumerate().take(5) {
-        let body = entry.strip_prefix("@Languages:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let talkbank_model::ParseOutcome::Parsed(result) = parser::parse_languages_header(&input)
-        else {
-            panic!("language fixture rejected: {body}");
-        };
-        assert_yaml_snapshot!(format!("languages_{i}"), result);
-    }
-}
-
 // ═══════════════════════════════════════════════════════════════
 // @Participants header parsing from fixtures
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: every admitted fixture produces participant entries and the first five retain their committed snapshots.
+/// Kind: transcript
+/// Not a type: fixture admission proves nonempty input while the native grammar must still preserve the actual authored entries and roles.
+/// State: one runtime fixture-file read and five committed snapshot expectations, with local parsed outcomes.
+/// Concurrency: none, the fixture population is read only and each parser result is locally owned.
+/// Guards: Every participant fixture retains entries and sampled snapshots.
+/// Kind: transcript
+/// Not a type: `FixtureEntries` privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The role-bearing source words must survive participant admission and the first five
+///   reviewed models.
+/// State: [re2c-fixture-files]
+/// Concurrency: none
 #[test]
 fn parse_all_participants_fixtures() {
     let entries = load_fixture("header_participants");
-    for entry in &entries {
-        let body = entry.strip_prefix("@Participants:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
+    for (i, entry) in entries.iter().enumerate() {
+        let body = entry
+            .strip_prefix("@Participants:\t")
+            .expect("fixture retains its declared prefix");
+        let Some(talkbank_model::Header::Participants { entries: result }) = Re2cParser
+            .parse_header(entry, 0, &talkbank_model::NullErrorSink)
+            .into_option()
+        else {
+            panic!("fixture header parses as @Participants: {body}");
         };
-        let result = parser::parse_participants_header(&input, &talkbank_model::NullErrorSink);
         assert!(
             !result.is_empty(),
             "empty participants for: {}",
             body.chars().take(40).collect::<String>()
         );
+        if i < 5 {
+            assert_yaml_snapshot!(format!("participants_{i}"), result);
+        }
     }
     eprintln!(
         "  @Participants: {}/{} parsed",
@@ -660,64 +357,28 @@ fn parse_all_participants_fixtures() {
     );
 }
 
-#[test]
-fn snapshot_parsed_participants_samples() {
-    let entries = load_fixture("header_participants");
-    for (i, entry) in entries.iter().enumerate().take(5) {
-        let body = entry.strip_prefix("@Participants:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let result = parser::parse_participants_header(&input, &talkbank_model::NullErrorSink);
-        assert_yaml_snapshot!(format!("participants_{i}"), result);
-    }
-}
-
 // ═══════════════════════════════════════════════════════════════
 // Full file parsing from fixtures
 // ═══════════════════════════════════════════════════════════════
-
-#[test]
-fn snapshot_parsed_file() {
-    let input = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child, MOT Mother\n@ID:\teng|corpus|CHI|3;00.||||Child|||\n*CHI:\thello .\n%mor:\tn|hello .\n@End\n";
-    let file = parser::parse_chat_file(input);
-    assert_yaml_snapshot!(file);
-}
-
-#[test]
-fn parse_reference_corpus_file() {
-    let path = format!(
-        "{}/corpus/reference/core/basic-conversation.cha",
-        crate::fixture_utils::workspace_root().display()
-    );
-    if let Ok(content) = std::fs::read_to_string(&path) {
-        let file = parser::parse_chat_file(&content);
-        assert!(!file.lines().is_empty(), "empty file parse");
-        let utterances = file
-            .lines()
-            .iter()
-            .filter(|l| matches!(l, talkbank_parser_re2c::ast::Line::Utterance(_)))
-            .count();
-        assert!(utterances > 0, "no utterances parsed");
-        eprintln!(
-            "  basic-conversation.cha: {} lines, {} utterances",
-            file.lines().len(),
-            utterances
-        );
-    }
-}
 
 // ═══════════════════════════════════════════════════════════════
 // Conversion to talkbank-model types
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: MOR parsing produces shared POS, lemma and features directly.
+/// Kind: contract
+/// Not a type: FixtureEntries privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The pro/I, v/want and n/cookie-PL source independently specifies three items and the
+///   noun feature count.
+/// State: [talkbank-parser-re2c-parser-fixtures-state]
+/// Concurrency: none
 #[test]
 #[cfg(feature = "trait_tests")]
 fn parse_mor_directly_to_model() {
     let input = "pro|I v|want n|cookie-PL .\n";
-    let model_tier = parser::parse_mor_tier(input)
+    let model_tier = Re2cParser
+        .parse_mor_tier(input, 0, &talkbank_model::NullErrorSink)
         .into_option()
         .expect("admitted morphology");
     assert_eq!(model_tier.items().len(), 3);
@@ -735,11 +396,20 @@ fn parse_mor_directly_to_model() {
     assert_eq!(third.main.features.len(), 1);
 }
 
+/// Guards: MOR clitic parsing preserves its shared host and attached analysis.
+/// Kind: contract
+/// Not a type: FixtureEntries privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The pron/it and aux/be source specifies one host, one postclitic and four clitic
+///   features.
+/// State: [talkbank-parser-re2c-parser-fixtures-state]
+/// Concurrency: none
 #[test]
 #[cfg(feature = "trait_tests")]
 fn parse_mor_with_clitic_directly_to_model() {
     let input = "pron|it~aux|be-Fin-Ind-Pres-S3 .\n";
-    let model_tier = parser::parse_mor_tier(input)
+    let model_tier = Re2cParser
+        .parse_mor_tier(input, 0, &talkbank_model::NullErrorSink)
         .into_option()
         .expect("admitted clitic morphology");
 
@@ -757,99 +427,73 @@ fn parse_mor_with_clitic_directly_to_model() {
 // Single-item parsers
 // ═══════════════════════════════════════════════════════════════
 
-#[test]
-fn parse_single_word() {
-    let w = parser::parse_word("hello").unwrap();
-    assert_eq!(w.body().len(), 1);
-    assert!(matches!(&w.body()[0], WordBodyItem::Text(text) if text.as_ref() == "hello"));
-}
-
-#[test]
-fn parse_single_compound_word() {
-    let w = parser::parse_word("ice+cream").unwrap();
-    assert!(w.body().len() >= 3);
-    assert!(
-        w.body()
-            .iter()
-            .any(|t| matches!(t, WordBodyItem::CompoundMarker(_)))
-    );
-}
-
+/// Guards: Single MOR admission retains POS, lemma and ordered features.
+/// Kind: boundary
+/// Not a type: `FixtureEntries` privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The verb/want-Fin-Ind-Pres source fixes all three independent feature strings.
+/// State: [talkbank-parser-re2c-parser-fixtures-state]
+/// Concurrency: none
 #[test]
 fn parse_single_mor_word() {
-    let w = parser::parse_mor_word("verb|want-Fin-Ind-Pres")
+    let w = Re2cParser
+        .parse_mor_word("verb|want-Fin-Ind-Pres", 0, &talkbank_model::NullErrorSink)
         .into_option()
         .unwrap();
     assert_eq!(w.pos.as_str(), "verb");
     assert_eq!(w.lemma.as_str(), "want");
     assert_eq!(
-        w.features.as_slice(),
-        ["Fin", "Ind", "Pres"]
-            .map(talkbank_model::MorFeature::new)
-            .as_slice()
+        w.features,
+        talkbank_model::MorFeatures::from_written(["Fin", "Ind", "Pres"]).unwrap()
     );
 }
 
+/// Guards: Single GRA admission retains exact numeric references and label.
+/// Kind: boundary
+/// Not a type: `FixtureEntries` privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The 1/2/SUBJ source fixes index one, head two and SUBJ.
+/// State: [talkbank-parser-re2c-parser-fixtures-state]
+/// Concurrency: none
 #[test]
 fn parse_single_gra_relation() {
-    let r = parser::parse_gra_relation("1|2|SUBJ")
+    let r = Re2cParser
+        .parse_gra_relation("1|2|SUBJ", 0, &talkbank_model::NullErrorSink)
         .into_option()
         .unwrap();
-    assert_eq!(r.index, 1);
-    assert_eq!(r.head, 2);
-    assert_eq!(r.relation.as_str(), "SUBJ");
+    assert_eq!(r.index().get(), 1);
+    assert_eq!(r.head().as_raw(), 2);
+    assert_eq!(r.relation().as_str(), "SUBJ");
 }
 
 // ═══════════════════════════════════════════════════════════════
 // %pho tier parsing from fixtures
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: Every PHO fixture retains items and sampled snapshots.
+/// Kind: transcript
+/// Not a type: `FixtureEntries` privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The authored mod/pho source spellings must preserve their existing phonological model
+///   payloads.
+/// State: [re2c-fixture-files]
+/// Concurrency: none
 #[test]
 fn parse_all_pho_fixtures() {
     let entries = load_fixture("tier_pho");
-    let mut parsed = 0;
-    for entry in &entries {
-        let body = entry
+    for (i, entry) in entries.iter().enumerate() {
+        let input = entry
             .strip_prefix("%pho:\t")
             .or_else(|| entry.strip_prefix("%mod:\t"))
-            .unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let talkbank_model::ParseOutcome::Parsed(tier) = parser::parse_pho_tier(&input) else {
-            panic!("authored phonology fixture rejected: {entry}");
-        };
-        if !tier.items.is_empty() {
-            parsed += 1;
+            .expect("phonology fixture prefix");
+        let tier = Re2cParser
+            .parse_pho_tier(input, 0, &talkbank_model::NullErrorSink)
+            .into_option()
+            .expect("phonology fixture parses");
+        assert!(!tier.items.is_empty());
+        if i < 5 {
+            assert_yaml_snapshot!(format!("pho_parsed_{i}"), tier);
         }
-    }
-    eprintln!("  %pho: {parsed}/{} with words", entries.entry_count());
-    assert_eq!(
-        parsed,
-        entries.entry_count(),
-        "every phonology fixture must retain items"
-    );
-}
-
-#[test]
-fn snapshot_parsed_pho_samples() {
-    let entries = load_fixture("tier_pho");
-    for (i, entry) in entries.iter().enumerate().take(5) {
-        let body = entry
-            .strip_prefix("%pho:\t")
-            .or_else(|| entry.strip_prefix("%mod:\t"))
-            .unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let talkbank_model::ParseOutcome::Parsed(tier) = parser::parse_pho_tier(&input) else {
-            panic!("authored phonology fixture rejected: {entry}");
-        };
-        assert_yaml_snapshot!(format!("pho_parsed_{i}"), tier);
     }
 }
 
@@ -857,60 +501,51 @@ fn snapshot_parsed_pho_samples() {
 // Text tier parsing from fixtures (%com, %act, %eng, etc.)
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: Every comment fixture retains segments and sampled snapshots.
+/// Kind: transcript
+/// Not a type: `FixtureEntries` privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The authored comment/media populations must match the five existing reviewed segment
+///   snapshots.
+/// State: [re2c-fixture-files]
+/// Concurrency: none
 #[test]
 fn parse_all_com_fixtures() {
     let entries = load_fixture("tier_com");
-    let mut parsed = 0;
-    for entry in &entries {
-        let body = entry.strip_prefix("%com:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let tier = parser::parse_text_tier(&input)
+    for (i, entry) in entries.iter().enumerate() {
+        let input = entry
+            .strip_prefix("%com:\t")
+            .expect("fixture retains its declared prefix");
+        let tier = Re2cParser
+            .parse_act_tier(input, 0, &talkbank_model::NullErrorSink)
+            .map(|tier| tier.content)
             .into_option()
-            .expect("text fixture must parse without a fabricated fallback");
-        if !tier.segments.is_empty() {
-            parsed += 1;
+            .expect("fixture body parses");
+        assert!(!tier.segments.is_empty());
+        if i < 5 {
+            assert_yaml_snapshot!(format!("com_parsed_{i}"), tier);
         }
     }
-    eprintln!("  %com: {parsed}/{} with segments", entries.entry_count());
-    assert_eq!(
-        parsed,
-        entries.entry_count(),
-        "every comment fixture must retain segments"
-    );
 }
 
-#[test]
-fn snapshot_parsed_com_samples() {
-    let entries = load_fixture("tier_com");
-    for (i, entry) in entries.iter().enumerate().take(5) {
-        let body = entry.strip_prefix("%com:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let tier = parser::parse_text_tier(&input)
-            .into_option()
-            .expect("text fixture must parse without a fabricated fallback");
-        assert_yaml_snapshot!(format!("com_parsed_{i}"), tier);
-    }
-}
-
+/// Guards: Every action fixture retains text segments.
+/// Kind: boundary
+/// Not a type: `FixtureEntries` privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The %act body bytes require real text-tier admission with no empty success.
+/// State: [re2c-fixture-files]
+/// Concurrency: none
 #[test]
 fn parse_all_act_fixtures() {
     let entries = load_fixture("tier_act");
     for entry in &entries {
-        let body = entry.strip_prefix("%act:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let tier = parser::parse_text_tier(&input)
+        let body = entry
+            .strip_prefix("%act:\t")
+            .expect("fixture retains its declared prefix");
+        let input = body;
+        let tier = Re2cParser
+            .parse_act_tier(input, 0, &talkbank_model::NullErrorSink)
+            .map(|tier| tier.content)
             .into_option()
             .expect("text fixture must parse without a fabricated fallback");
         assert!(
@@ -921,11 +556,20 @@ fn parse_all_act_fixtures() {
     }
 }
 
+/// Guards: Text-tier parsing retains both textual and timing segments.
+/// Kind: boundary
+/// Not a type: `FixtureEntries` privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The control-delimited `100_200` bullet between text pieces must remain a Bullet segment.
+/// State: [talkbank-parser-re2c-parser-fixtures-state]
+/// Concurrency: none
 #[test]
 fn parse_text_tier_with_bullet() {
     // Text with inline bullet
     let input = "some text \u{0015}100_200\u{0015} more text\n";
-    let tier = parser::parse_text_tier(input)
+    let tier = Re2cParser
+        .parse_act_tier(input, 0, &talkbank_model::NullErrorSink)
+        .map(|tier| tier.content)
         .into_option()
         .expect("inline-bullet control must parse");
     assert!(
@@ -948,17 +592,24 @@ fn parse_text_tier_with_bullet() {
 // Remaining tier parsing from fixtures
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: Every English translation fixture retains segments.
+/// Kind: boundary
+/// Not a type: `FixtureEntries` privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The %eng body bytes must survive the generic text-tier boundary.
+/// State: [re2c-fixture-files]
+/// Concurrency: none
 #[test]
 fn parse_all_eng_fixtures() {
     let entries = load_fixture("tier_eng");
     for entry in &entries {
-        let body = entry.strip_prefix("%eng:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let tier = parser::parse_text_tier(&input)
+        let body = entry
+            .strip_prefix("%eng:\t")
+            .expect("fixture retains its declared prefix");
+        let input = body;
+        let tier = Re2cParser
+            .parse_act_tier(input, 0, &talkbank_model::NullErrorSink)
+            .map(|tier| tier.content)
             .into_option()
             .expect("text fixture must parse without a fabricated fallback");
         assert!(
@@ -969,105 +620,29 @@ fn parse_all_eng_fixtures() {
     }
 }
 
+/// Guards: Every entry of each of the seven listed plain text-tier fixtures parses as nonempty
+///   text-tier content without a fabricated fallback.
+/// Kind: transcript
+/// Not a type: `FixtureEntries` admits each nonempty population, but whether the native text-tier
+///   grammar accepts the authored bytes is decided by the parser at run time. One row per text
+///   tier label with a fixture; the label also names the fixture and its prefix.
+/// State: [re2c-fixture-files]
+/// Concurrency: none
 #[test]
-fn parse_all_ort_fixtures() {
-    let entries = load_fixture("tier_ort");
-    for entry in &entries {
-        let body = entry.strip_prefix("%ort:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let tier = parser::parse_text_tier(&input)
-            .into_option()
-            .expect("text fixture must parse without a fabricated fallback");
-        assert!(!tier.segments.is_empty());
-    }
-}
-
-#[test]
-fn parse_all_spa_fixtures() {
-    let entries = load_fixture("tier_spa");
-    for entry in &entries {
-        let body = entry.strip_prefix("%spa:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let tier = parser::parse_text_tier(&input)
-            .into_option()
-            .expect("text fixture must parse without a fabricated fallback");
-        assert!(!tier.segments.is_empty());
-    }
-}
-
-#[test]
-fn parse_all_gpx_fixtures() {
-    let entries = load_fixture("tier_gpx");
-    for entry in &entries {
-        let body = entry.strip_prefix("%gpx:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let tier = parser::parse_text_tier(&input)
-            .into_option()
-            .expect("text fixture must parse without a fabricated fallback");
-        assert!(!tier.segments.is_empty());
-    }
-}
-
-#[test]
-fn parse_all_sit_fixtures() {
-    let entries = load_fixture("tier_sit");
-    for entry in &entries {
-        let body = entry.strip_prefix("%sit:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let tier = parser::parse_text_tier(&input)
-            .into_option()
-            .expect("text fixture must parse without a fabricated fallback");
-        assert!(!tier.segments.is_empty());
-    }
-}
-
-#[test]
-fn parse_all_add_fixtures() {
-    let entries = load_fixture("tier_add");
-    for entry in &entries {
-        let body = entry.strip_prefix("%add:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let tier = parser::parse_text_tier(&input)
-            .into_option()
-            .expect("text fixture must parse without a fabricated fallback");
-        assert!(!tier.segments.is_empty());
-    }
-}
-
-#[test]
-fn parse_all_err_fixtures() {
-    let entries = load_fixture("tier_err");
-    for entry in &entries {
-        let body = entry.strip_prefix("%err:\t").unwrap_or(entry);
-        let input = if body.ends_with('\n') {
-            body.to_string()
-        } else {
-            format!("{body}\n")
-        };
-        let tier = parser::parse_text_tier(&input)
-            .into_option()
-            .expect("text fixture must parse without a fabricated fallback");
-        assert!(!tier.segments.is_empty());
+fn every_text_tier_fixture_parses() {
+    for label in ["add", "err", "gpx", "int", "ort", "sit", "spa"] {
+        let prefix = format!("%{label}:\t");
+        for entry in &load_fixture(&format!("tier_{label}")) {
+            let input = entry
+                .strip_prefix(prefix.as_str())
+                .unwrap_or_else(|| panic!("tier_{label} entry keeps its {prefix:?} prefix"));
+            let tier = Re2cParser
+                .parse_act_tier(input, 0, &talkbank_model::NullErrorSink)
+                .map(|tier| tier.content)
+                .into_option()
+                .unwrap_or_else(|| panic!("tier_{label} entry must parse: {input:?}"));
+            assert!(!tier.segments.is_empty(), "tier_{label}: {input:?}");
+        }
     }
 }
 
@@ -1075,61 +650,25 @@ fn parse_all_err_fixtures() {
 // Conversion to talkbank-model types
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: GRA parsing retains shared dependency fields without conversion errors.
+/// Kind: contract
+/// Not a type: FixtureEntries privately admits a nonempty population and terminates every logical
+///   entry once. Parsing and snapshots consume the same borrowed entry and retain the admitted
+///   model. The three authored SUBJ/ROOT/OBJ relations specify cardinality and numeric heads.
+/// State: [talkbank-parser-re2c-parser-fixtures-state]
+/// Concurrency: none
 #[test]
 #[cfg(feature = "trait_tests")]
 fn convert_gra_to_model() {
     let input = "1|2|SUBJ 2|0|ROOT 3|2|OBJ\n";
     let errors = talkbank_model::ErrorCollector::new();
-    let model_tier = parser::parse_gra_tier_with_errors(input, &errors)
+    let model_tier = Re2cParser
+        .parse_gra_tier(input, 0, &errors)
         .into_option()
         .expect("a well formed GRA body parses");
     assert!(errors.into_vec().is_empty());
     assert_eq!(model_tier.relations().len(), 3);
-    assert_eq!(model_tier.relations()[0].index, 1);
-    assert_eq!(model_tier.relations()[0].head, 2);
-    assert_eq!(model_tier.relations()[1].head, 0); // ROOT
-}
-
-#[test]
-#[cfg(feature = "trait_tests")]
-fn convert_id_to_model() {
-    let input = "eng|corpus|CHI|3;00.|female|typical||Child|||\n";
-    let model = parser::parse_id_header(input).unwrap();
-    assert_eq!(model.speaker.to_string(), "CHI");
-    assert_eq!(model.role.to_string(), "Child");
-}
-
-#[test]
-#[cfg(feature = "trait_tests")]
-fn convert_participants_to_model() {
-    let input = "CHI Target_Child, MOT Mother\n";
-    let parsed = parser::parse_participants_header(input, &talkbank_model::NullErrorSink);
-    let entries = parsed;
-    assert_eq!(entries.len(), 2);
-    assert_eq!(entries[0].speaker_code.to_string(), "CHI");
-    assert_eq!(
-        entries[0].role().expect("authored role").to_string(),
-        "Target_Child"
-    );
-    assert_eq!(entries[1].speaker_code.to_string(), "MOT");
-}
-
-#[test]
-#[cfg(feature = "trait_tests")]
-fn convert_languages_to_model() {
-    let input = "eng, fra, zho\n";
-    let talkbank_model::ParseOutcome::Parsed(model) = parser::parse_languages_header(input) else {
-        panic!("valid language list rejected");
-    };
-    assert_eq!(model.as_slice().len(), 3);
-}
-
-#[test]
-fn lex_fixture_header_location() {
-    load_and_verify_lex("header_location");
-}
-
-#[test]
-fn lex_fixture_main_tier_rich() {
-    load_and_verify_lex("main_tier_rich");
+    assert_eq!(model_tier.relations()[0].index().get(), 1);
+    assert_eq!(model_tier.relations()[0].head().as_raw(), 2);
+    assert_eq!(model_tier.relations()[1].head().as_raw(), 0); // ROOT
 }

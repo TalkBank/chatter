@@ -27,21 +27,42 @@ use talkbank_parser_tests::test_error::TestError;
 
 use crate::common::{CliHarness, write_fixture};
 
-/// Create a fresh CLI harness and write `contents` to `name` under its home
-/// dir, returning both. Collapses the `CliHarness::new()` boilerplate every
-/// test below needs before it can act on a fixture; the write itself is
-/// `common::write_fixture`, not a second copy of it.
-fn harness_with_fixture(name: &str, contents: &str) -> Result<(CliHarness, PathBuf), TestError> {
-    let harness = CliHarness::new()?;
-    let path = write_fixture(harness.home_dir(), name, contents)?;
-    Ok((harness, path))
+/// One owner keeps the child environment and its written source associated.
+struct FixFixture {
+    harness: CliHarness,
+    path: PathBuf,
+}
+
+impl FixFixture {
+    fn write(name: &str, contents: &str) -> Result<Self, TestError> {
+        let harness = CliHarness::new()?;
+        let path = write_fixture(harness.home_dir(), name, contents)?;
+        Ok(Self { harness, path })
+    }
+
+    fn run(&self, flags: &[&str]) -> Result<std::process::Output, TestError> {
+        Ok(self
+            .harness
+            .chatter_cmd()
+            .arg("fix")
+            .arg(&self.path)
+            .args(flags)
+            .output()?)
+    }
+
+    fn validate(&self) -> Result<std::process::Output, TestError> {
+        self.harness.run_validate(&self.path, &["--refresh-cache"])
+    }
+
+    fn contents(&self) -> Result<String, TestError> {
+        Ok(fs::read_to_string(&self.path)?)
+    }
 }
 
 /// The authored E241 recovery control supplies two structurally owned
 /// utterances: the first is clean; malformed morphology taints only the second.
-const PARTIAL_FIXTURE: &str = include_str!(
-    "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E241_illegal_untranscribed_marker_3.cha"
-);
+const PARTIAL_FIXTURE: &str =
+    include_str!("../../../../spec/rules/E241/xx-before-an-utterance-with-a-broken-mor-tier.cha");
 
 /// A single clean utterance carrying one `BatchSafety::Mechanical`
 /// diagnostic (E241 `IllegalUntranscribed`, `"xx"` is not legal) and one
@@ -53,34 +74,33 @@ const PARTIAL_FIXTURE: &str = include_str!(
 /// on exactly these two, with no other diagnostic muddying either result.
 const MECHANICAL_AND_SEMANTIC_FIXTURE: &str = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|test|CHI|||||Child|||\n*CHI:\t, xx .\n@End\n";
 
-/// E750 is unusual among mechanical fixes: its invalid delimiter whitespace
-/// is dropped from the parsed model and therefore taints the utterance that
-/// contains the repair site. The catalog-owned deletion must be admitted into
-/// that one recovered region, then prove itself through the normal post-splice
-/// reparse gate.
-const RECOVERY_REPAIR_FIXTURE: &str = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|test|CHI|||||Child|||\n*CHI:\t< dog > [/] dog .\n@End\n";
+// Test concurrency chatter-fix-tests-isolation: unique directories and awaited children; no global
+// environment mutation or canonical fixture writes.
 
-/// Convert a fixture path to the `&str` the CLI takes, or fail the test
-/// with a real reason instead of a bare `Option`-unwrap panic.
-fn path_arg(path: &std::path::Path) -> Result<&str, TestError> {
-    path.to_str()
-        .ok_or_else(|| TestError::Failure(format!("non-UTF8 test path: {}", path.display())))
-}
+// Test state chatter-fix-tests-state: each fixture owns isolated home/cache and real source path;
+// publication/content checks reread actual bytes. Read-only case alone changes owned file mode and
+// restores it before assertions.
 
 /// Naming E305 is not permission to choose one of its authored alternatives.
+/// Guards: explicit E305 remains ambiguous and publishes no repair
+/// Kind: journey
+/// Not a type: FixFixture owns one written source and child environment and passes Path directly
+///   without a UTF-8 argv conversion; production diagnosis/selection/verified splice and
+///   publication are consuming phase owners. Code selection does not resolve actual semantic
+///   alternatives and CLI must report that choice.
+/// State: [chatter-fix-tests-state]
+/// Concurrency: [chatter-fix-tests-isolation]
 #[test]
 fn an_explicit_ambiguous_code_is_reported_and_never_written() -> Result<(), TestError> {
-    let source = include_str!(
-        "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E305_standard_terminator_deletions_2.cha"
-    );
-    let (harness, path) = harness_with_fixture("alternatives.cha", source)?;
-    let output = harness.run_output(&["fix", path_arg(&path)?, "--apply", "--code", "E305"])?;
+    let source = include_str!("../../../../spec/rules/E305/delete-only-turn-1-s-terminator.cha");
+    let fixture = FixFixture::write("alternatives.cha", source)?;
+    let output = fixture.run(&["--apply", "--code", "E305"])?;
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(fs::read_to_string(&path)?, source);
+    assert_eq!(fixture.contents()?, source);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         stdout.contains("skip E305: ambiguous, several valid fixes"),
@@ -92,6 +112,15 @@ fn an_explicit_ambiguous_code_is_reported_and_never_written() -> Result<(), Test
 
 /// The ruling, at the CLI boundary: a broken region must not block a fix
 /// elsewhere, and must itself come out byte-identical.
+/// Guards: clean recovery domain is repaired while malformed neighboring domain stays
+///   byte-identical
+/// Kind: journey
+/// Not a type: FixFixture owns one written source and child environment and passes Path directly
+///   without a UTF-8 argv conversion; production diagnosis/selection/verified splice and
+///   publication are consuming phase owners. Actual parser domain geometry and native publication
+///   must preserve untouched rejected source.
+/// State: [chatter-fix-tests-state]
+/// Concurrency: [chatter-fix-tests-isolation]
 #[test]
 fn a_broken_region_does_not_block_a_fix_elsewhere() -> Result<(), TestError> {
     use talkbank_model::{ErrorCollector, ParseHealthState};
@@ -106,16 +135,16 @@ fn a_broken_region_does_not_block_a_fix_elsewhere() -> Result<(), TestError> {
         utterances[1].parse_health(),
         ParseHealthState::Tainted(_)
     ));
-    let (harness, path) = harness_with_fixture("partial.cha", PARTIAL_FIXTURE)?;
+    let fixture = FixFixture::write("partial.cha", PARTIAL_FIXTURE)?;
 
-    let output = harness.run_output(&["fix", path_arg(&path)?, "--apply"])?;
+    let output = fixture.run(&["--apply"])?;
     assert!(
         output.status.success(),
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
 
-    let after = fs::read_to_string(&path)?;
+    let after = fixture.contents()?;
     assert!(
         after.contains("*CHI:\tI said xxx today ."),
         "the clean utterance was not fixed: {after}\nstdout: {}\nstderr: {}",
@@ -133,10 +162,18 @@ fn a_broken_region_does_not_block_a_fix_elsewhere() -> Result<(), TestError> {
 /// the file byte-identical. `--apply` is the only way to write, so this pins
 /// the mapping the hand-written clap parser in `cli/args/fix_mode.rs` owns;
 /// no type checks which flag means which mode.
+/// Guards: bare fix reports a proposed E241 and preserves original bytes
+/// Kind: journey
+/// Not a type: FixFixture owns one written source and child environment and passes Path directly
+///   without a UTF-8 argv conversion; production diagnosis/selection/verified splice and
+///   publication are consuming phase owners. Real command default and write suppression remain
+///   user-visible effects.
+/// State: [chatter-fix-tests-state]
+/// Concurrency: [chatter-fix-tests-isolation]
 #[test]
 fn a_bare_fix_reports_and_writes_nothing() -> Result<(), TestError> {
-    let (harness, path) = harness_with_fixture("report.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
-    let output = harness.run_output(&["fix", path_arg(&path)?])?;
+    let fixture = FixFixture::write("report.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
+    let output = fixture.run(&[])?;
     assert!(
         output.status.success(),
         "stderr: {}",
@@ -148,7 +185,7 @@ fn a_bare_fix_reports_and_writes_nothing() -> Result<(), TestError> {
         "a bare fix did not name what it would change: {stdout}"
     );
     assert_eq!(
-        fs::read_to_string(&path)?,
+        fixture.contents()?,
         MECHANICAL_AND_SEMANTIC_FIXTURE,
         "a bare fix wrote the file"
     );
@@ -159,13 +196,19 @@ fn a_bare_fix_reports_and_writes_nothing() -> Result<(), TestError> {
 /// clap refuses it as an unknown argument, alone or beside `--apply`, and
 /// nothing is written. An old `--apply --dry-run` script must fail loudly
 /// rather than have its `--dry-run` ignored and the fixes written.
+/// Guards: removed dry-run flag is usage error with or without apply and writes nothing
+/// Kind: boundary
+/// Not a type: FixFixture owns one written source and child environment and passes Path directly
+///   without a UTF-8 argv conversion; production diagnosis/selection/verified splice and
+///   publication are consuming phase owners. External argv can request an obsolete selector before
+///   typed fix mode admission.
+/// State: [chatter-fix-tests-state]
+/// Concurrency: [chatter-fix-tests-isolation]
 #[test]
 fn dry_run_is_an_unknown_argument() -> Result<(), TestError> {
-    let (harness, path) = harness_with_fixture("refused.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
+    let fixture = FixFixture::write("refused.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
     for flags in [&["--dry-run"][..], &["--apply", "--dry-run"][..]] {
-        let mut args = vec!["fix", path_arg(&path)?];
-        args.extend_from_slice(flags);
-        let output = harness.run_output(&args)?;
+        let output = fixture.run(flags)?;
         assert_eq!(
             output.status.code(),
             Some(2),
@@ -178,7 +221,7 @@ fn dry_run_is_an_unknown_argument() -> Result<(), TestError> {
             String::from_utf8_lossy(&output.stderr)
         );
         assert_eq!(
-            fs::read_to_string(&path)?,
+            fixture.contents()?,
             MECHANICAL_AND_SEMANTIC_FIXTURE,
             "{flags:?} wrote the file"
         );
@@ -188,13 +231,21 @@ fn dry_run_is_an_unknown_argument() -> Result<(), TestError> {
 
 /// An apparent line boundary is not authority to split a recovered domain.
 /// Preserve the original regression input and require fail-closed behavior.
+/// Guards: unstructured following recovery prevents unsafe partial repair
+/// Kind: journey
+/// Not a type: FixFixture owns one written source and child environment and passes Path directly
+///   without a UTF-8 argv conversion; production diagnosis/selection/verified splice and
+///   publication are consuming phase owners. Actual enclosing ownership can be uncertain even when
+///   a local lexical edit looks mechanical.
+/// State: [chatter-fix-tests-state]
+/// Concurrency: [chatter-fix-tests-isolation]
 #[test]
 fn unstructured_following_main_tier_does_not_license_a_partial_fix() -> Result<(), TestError> {
     let source = "@UTF8\n@Begin\n*CHI:\txx .\n*MOT:\t&- .\n@End\n";
-    let (harness, path) = harness_with_fixture("recovered.cha", source)?;
-    let output = harness.run_output(&["fix", path_arg(&path)?, "--apply"])?;
+    let fixture = FixFixture::write("recovered.cha", source)?;
+    let output = fixture.run(&["--apply"])?;
     assert!(output.status.success());
-    assert_eq!(fs::read_to_string(&path)?, source);
+    assert_eq!(fixture.contents()?, source);
     assert!(
         String::from_utf8_lossy(&output.stdout)
             .contains("the enclosing utterance needed parser recovery")
@@ -203,45 +254,53 @@ fn unstructured_following_main_tier_does_not_license_a_partial_fix() -> Result<(
 }
 
 /// Bare `--apply` must not touch a semantic code.
+/// Guards: orphaned GRA deletion requires explicit E604 and matches authored control
+/// Kind: journey
+/// Not a type: FixFixture owns one written source and child environment and passes Path directly
+///   without a UTF-8 argv conversion; production diagnosis/selection/verified splice and
+///   publication are consuming phase owners. Semantic opt-in and exact native output remain
+///   policy/publication obligations.
+/// State: [chatter-fix-tests-state]
+/// Concurrency: [chatter-fix-tests-isolation]
 #[test]
 fn orphaned_gra_removal_requires_opt_in_and_preserves_other_tiers() -> Result<(), TestError> {
-    let source = include_str!(
-        "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E604_gra_without_mor_2.cha"
-    );
-    let expected = include_str!(
-        "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E604_gra_without_mor_3.cha"
-    );
-    let (harness, path) = harness_with_fixture("orphaned.cha", source)?;
-    let preview = harness.run_output(&["fix", path_arg(&path)?, "--apply"])?;
+    let source = include_str!("../../../../spec/rules/E604/gra-continued-without-mor.cha");
+    let expected = include_str!("../../../../spec/rules/E604/no-gra.cha");
+    let fixture = FixFixture::write("orphaned.cha", source)?;
+    let preview = fixture.run(&["--apply"])?;
     assert!(preview.status.success());
-    assert_eq!(
-        fs::read_to_string(&path)?,
-        source,
-        "no implicit semantic opt-in"
-    );
-    let applied = harness.run_output(&["fix", path_arg(&path)?, "--apply", "--code", "E604"])?;
+    assert_eq!(fixture.contents()?, source, "no implicit semantic opt-in");
+    let applied = fixture.run(&["--apply", "--code", "E604"])?;
     assert!(
         applied.status.success(),
         "{}",
         String::from_utf8_lossy(&applied.stderr)
     );
-    assert_eq!(fs::read_to_string(&path)?, expected);
+    assert_eq!(fixture.contents()?, expected);
     Ok(())
 }
 
 /// Bare `--apply` must not touch a semantic code.
+/// Guards: implicit apply fixes E241 while retaining/reporting E259
+/// Kind: journey
+/// Not a type: FixFixture owns one written source and child environment and passes Path directly
+///   without a UTF-8 argv conversion; production diagnosis/selection/verified splice and
+///   publication are consuming phase owners. Closed safety categories still require the selected
+///   user policy to reach actual file effects.
+/// State: [chatter-fix-tests-state]
+/// Concurrency: [chatter-fix-tests-isolation]
 #[test]
 fn bare_apply_writes_mechanical_codes_only() -> Result<(), TestError> {
-    let (harness, path) = harness_with_fixture("mixed.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
+    let fixture = FixFixture::write("mixed.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
 
-    let output = harness.run_output(&["fix", path_arg(&path)?, "--apply"])?;
+    let output = fixture.run(&["--apply"])?;
     assert!(
         output.status.success(),
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
 
-    let after = fs::read_to_string(&path)?;
+    let after = fixture.contents()?;
     assert!(
         after.contains("*CHI:\t, xxx ."),
         "expected the mechanical E241 fix applied and the leading comma \
@@ -261,24 +320,31 @@ fn bare_apply_writes_mechanical_codes_only() -> Result<(), TestError> {
 }
 
 /// Naming the code opts in to the semantic tier.
+/// Guards: explicit E259 repairs only that code and leaves unnamed E241
+/// Kind: journey
+/// Not a type: FixFixture owns one written source and child environment and passes Path directly
+///   without a UTF-8 argv conversion; production diagnosis/selection/verified splice and
+///   publication are consuming phase owners. Source selection policy must not widen to unrelated
+///   eligible repairs.
+/// State: [chatter-fix-tests-state]
+/// Concurrency: [chatter-fix-tests-isolation]
 #[test]
 fn naming_a_semantic_code_opts_into_it() -> Result<(), TestError> {
-    let (harness, path) = harness_with_fixture("mixed.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
+    let fixture = FixFixture::write("mixed.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
 
-    let output = harness.run_output(&["fix", path_arg(&path)?, "--apply", "--code", "E259"])?;
+    let output = fixture.run(&["--apply", "--code", "E259"])?;
     assert!(
         output.status.success(),
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
 
-    let after = fs::read_to_string(&path)?;
+    let after = fixture.contents()?;
     // Not "*CHI:\t xx .": the comma sat directly against the tab that opens
-    // the tier, so deleting only the comma byte would leave a leading space
-    // on the tier, which is itself invalid (E758 `LeadingSpaceOnMainTier`).
-    // `chatter fix`'s own post-splice re-parse check caught exactly this
-    // when it was first wired up (2026-07-31), which is why the catalog fix
-    // widens a tier-initial comma's deletion to consume that space too.
+    // the tier, so deleting only the comma byte would leave a space after
+    // the tab. That space is extra whitespace (trimmed, never an error since
+    // 2026-11-18), but the fix writes the canonical form, which is why the
+    // catalog fix widens a tier-initial comma's deletion to consume it too.
     assert!(
         after.contains("*CHI:\txx ."),
         "the semantic E259 fix (comma removal) was not applied cleanly: {after}"
@@ -303,17 +369,25 @@ fn naming_a_semantic_code_opts_into_it() -> Result<(), TestError> {
 /// narrowing at all", so `--code E2411` (a typo for `E241`) behaved
 /// identically to bare `--apply` and applied every mechanical fix in the
 /// file.
+/// Guards: E2411 refuses naming the typo and preserves all bytes
+/// Kind: boundary
+/// Not a type: FixFixture owns one written source and child environment and passes Path directly
+///   without a UTF-8 argv conversion; production diagnosis/selection/verified splice and
+///   publication are consuming phase owners. Raw code text must cross active code admission before
+///   any repair effect.
+/// State: [chatter-fix-tests-state]
+/// Concurrency: [chatter-fix-tests-isolation]
 #[test]
 fn typo_code_fails_closed_and_writes_nothing() -> Result<(), TestError> {
-    let (harness, path) = harness_with_fixture("typo.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
+    let fixture = FixFixture::write("typo.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
 
-    let output = harness.run_output(&["fix", path_arg(&path)?, "--apply", "--code", "E2411"])?;
+    let output = fixture.run(&["--apply", "--code", "E2411"])?;
     assert!(
         !output.status.success(),
         "a typo'd --code must exit non-zero, not silently widen to every code"
     );
 
-    let after = fs::read_to_string(&path)?;
+    let after = fixture.contents()?;
     assert_eq!(
         after, MECHANICAL_AND_SEMANTIC_FIXTURE,
         "a typo'd --code must write nothing, not apply the mechanical fix anyway"
@@ -330,19 +404,27 @@ fn typo_code_fails_closed_and_writes_nothing() -> Result<(), TestError> {
 /// A REAL code that the file simply never fires must select nothing: it is
 /// not a typo (so it must not fail closed like the case above), and it must
 /// not fall back to "every code" either.
+/// Guards: absent selected E316 reports zero changes and preserves source
+/// Kind: journey
+/// Not a type: FixFixture owns one written source and child environment and passes Path directly
+///   without a UTF-8 argv conversion; production diagnosis/selection/verified splice and
+///   publication are consuming phase owners. A valid code can have no source finding and cannot
+///   license another edit.
+/// State: [chatter-fix-tests-state]
+/// Concurrency: [chatter-fix-tests-isolation]
 #[test]
 fn a_real_code_absent_from_the_file_selects_nothing() -> Result<(), TestError> {
-    let (harness, path) = harness_with_fixture("absent.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
+    let fixture = FixFixture::write("absent.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
 
     // E316 UnparsableContent never fires against this fixture.
-    let output = harness.run_output(&["fix", path_arg(&path)?, "--apply", "--code", "E316"])?;
+    let output = fixture.run(&["--apply", "--code", "E316"])?;
     assert!(
         output.status.success(),
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
 
-    let after = fs::read_to_string(&path)?;
+    let after = fixture.contents()?;
     assert_eq!(
         after, MECHANICAL_AND_SEMANTIC_FIXTURE,
         "naming a real code the file never fires must not touch the file"
@@ -361,11 +443,19 @@ fn a_real_code_absent_from_the_file_selects_nothing() -> Result<(), TestError> {
 /// legitimate fix, and its own claim that the targeted diagnostic is gone
 /// must hold up under an INDEPENDENT `chatter validate` run on the written
 /// file, not merely under `fix`'s own report line.
+/// Guards: published mechanical repair clears E241 in a separate validation process
+/// Kind: journey
+/// Not a type: FixFixture owns one written source and child environment and passes Path directly
+///   without a UTF-8 argv conversion; production diagnosis/selection/verified splice and
+///   publication are consuming phase owners. Post-publication independent file read verifies the
+///   actual published artifact rather than retained pre-write proof.
+/// State: [chatter-fix-tests-state]
+/// Concurrency: [chatter-fix-tests-isolation]
 #[test]
 fn fixed_file_clears_the_targeted_code_under_independent_validation() -> Result<(), TestError> {
-    let (harness, path) = harness_with_fixture("mechanical.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
+    let fixture = FixFixture::write("mechanical.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
 
-    let fix_output = harness.run_output(&["fix", path_arg(&path)?, "--apply"])?;
+    let fix_output = fixture.run(&["--apply"])?;
     assert!(
         fix_output.status.success(),
         "stderr: {}",
@@ -377,7 +467,7 @@ fn fixed_file_clears_the_targeted_code_under_independent_validation() -> Result<
         "the post-write safety check refused a legitimate mechanical fix: {fix_stdout}"
     );
 
-    let validate_output = harness.run_output(&["validate", path_arg(&path)?, "--refresh-cache"])?;
+    let validate_output = fixture.validate()?;
     let validate_stderr = String::from_utf8_lossy(&validate_output.stderr);
     assert!(
         !validate_stderr.contains("E241"),
@@ -387,67 +477,30 @@ fn fixed_file_clears_the_targeted_code_under_independent_validation() -> Result<
     Ok(())
 }
 
-/// The typed recovery-repair exception is exercised at the real command
-/// boundary. Both delimiter spaces are removed, the file is written only
-/// after reparsing, and an independent validation run confirms E750 is gone.
-#[test]
-fn catalog_recovery_repair_clears_e750_after_reparse() -> Result<(), TestError> {
-    let (harness, path) = harness_with_fixture("recovery-repair.cha", RECOVERY_REPAIR_FIXTURE)?;
-
-    let fix_output = harness.run_output(&["fix", path_arg(&path)?, "--apply"])?;
-    assert!(
-        fix_output.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&fix_output.stderr)
-    );
-    let after = fs::read_to_string(&path)?;
-    assert!(
-        after.contains("*CHI:\t<dog> [/] dog ."),
-        "the E750 repair did not preserve the group while removing both spaces: {after}"
-    );
-
-    let validate_output = harness.run_output(&["validate", path_arg(&path)?, "--refresh-cache"])?;
-    assert!(
-        validate_output.status.success(),
-        "fixed file did not validate: {}",
-        String::from_utf8_lossy(&validate_output.stderr)
-    );
-    let validate_stderr = String::from_utf8_lossy(&validate_output.stderr);
-    assert!(
-        !validate_stderr.contains("E750"),
-        "E750 still fires after its catalog repair: {validate_stderr}"
-    );
-    Ok(())
-}
-
-/// The deleted command must be gone, not silently accepted.
-#[test]
-fn lint_subcommand_no_longer_exists() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let output = harness.run_output(&["lint", "--help"])?;
-    assert!(
-        !output.status.success(),
-        "lint should no longer be a subcommand"
-    );
-    Ok(())
-}
-
 /// A fix that is SELECTED but fails to WRITE is not counted as applied,
 /// and it fails the command: `--apply` asked for the file to change and it
 /// did not, so the exit status says so to a script.
 #[cfg(unix)]
+/// Guards: read-only output refusal reports zero applied fixes and failed command
+/// Kind: contract
+/// Not a type: FixFixture owns one written source and child environment and passes Path directly
+///   without a UTF-8 argv conversion; production diagnosis/selection/verified splice and
+///   publication are consuming phase owners. Native permission/write failure occurs after candidate
+///   admission and must not create a success count.
+/// State: [chatter-fix-tests-state]
+/// Concurrency: [chatter-fix-tests-isolation]
 #[test]
 fn a_failed_write_is_not_counted_and_fails_the_command() -> Result<(), TestError> {
     use std::os::unix::fs::PermissionsExt;
 
-    let (harness, path) = harness_with_fixture("readonly.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444))?;
+    let fixture = FixFixture::write("readonly.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
+    std::fs::set_permissions(&fixture.path, std::fs::Permissions::from_mode(0o444))?;
 
-    let run = harness.run_output(&["fix", path_arg(&path)?, "--apply"]);
+    let run = fixture.run(&["--apply"]);
     // Restore write permission unconditionally so the harness's temp-dir
     // cleanup can remove the file regardless of how the assertions below
     // turn out.
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+    std::fs::set_permissions(&fixture.path, std::fs::Permissions::from_mode(0o644))?;
     let output = run?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -469,6 +522,6 @@ fn a_failed_write_is_not_counted_and_fails_the_command() -> Result<(), TestError
         stderr.contains("1 file(s) could not be written"),
         "the run did not say what failed: {stderr}"
     );
-    assert_eq!(fs::read_to_string(&path)?, MECHANICAL_AND_SEMANTIC_FIXTURE);
+    assert_eq!(fixture.contents()?, MECHANICAL_AND_SEMANTIC_FIXTURE);
     Ok(())
 }

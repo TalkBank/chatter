@@ -91,8 +91,7 @@ expression: snapshot
               "mij",
               "ʃow",
               "juw"
-            ],
-            "tier_type": "Mod"
+            ]
           },
           "type": "Mod"
         },
@@ -104,8 +103,7 @@ expression: snapshot
               "mij",
               "ʃɔ",
               "ij"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         },
@@ -124,7 +122,6 @@ expression: snapshot
         },
         {
           "data": {
-            "tier_type": "Modsyl",
             "words": [
               "*:U",
               "j:Ou:Nw:C",
@@ -137,7 +134,6 @@ expression: snapshot
         },
         {
           "data": {
-            "tier_type": "Phosyl",
             "words": [
               "ə:N",
               "j:Oɑ:N",

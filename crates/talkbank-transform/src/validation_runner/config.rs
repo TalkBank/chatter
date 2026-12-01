@@ -3,8 +3,8 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 pub use talkbank_model::ParserKind;
 
@@ -150,20 +150,21 @@ pub struct ValidationConfig {
     /// WHICH RULES RUN: the rule set the worker validates against, and the
     /// semantic rule component of the cache identity, alongside `parser_kind`.
     ///
-    /// Deliberately separate from [`Self::presentation`]. v0.6.0 held both in
+    /// Deliberately separate from [`Self::suppressed`]. v0.6.0 held both in
     /// one value and keyed the cache on all of it, so a `--suppress` list
     /// partitioned the cache and a second pass over a 106,000-file corpus
     /// re-validated everything. The two fields answer different questions and a
     /// caller composing a cache key can only reach for this one.
     pub rules: talkbank_model::RuleSelection,
 
-    /// WHAT A READER SEES: suppression and severity remapping, applied to
-    /// diagnostics the worker has already computed and already counted.
+    /// WHAT A READER SEES: the suppressed codes, hidden from diagnostics the
+    /// worker has already computed and already counted.
     ///
-    /// Never consulted when deciding what to cache. The cached fact is "this
+    /// Never consulted when deciding what to cache, and never changes a
+    /// diagnostic's severity, which is derived from its code. The cached fact is "this
     /// file produced no diagnostics at all under `rules`", which is true or
     /// false independently of how any run chooses to display them.
-    pub presentation: crate::PresentationPolicy,
+    pub suppressed: crate::SuppressedCodes,
 }
 
 impl Default for ValidationConfig {
@@ -176,7 +177,7 @@ impl Default for ValidationConfig {
             error_limit: super::ErrorLimit::Unlimited,
             parser_kind: ParserKind::TreeSitter,
             rules: talkbank_model::RuleSelection::default(),
-            presentation: crate::PresentationPolicy::default(),
+            suppressed: crate::SuppressedCodes::default(),
         }
     }
 }

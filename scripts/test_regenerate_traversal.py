@@ -8,35 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from regenerate_traversal import TSGU, ConsumerInputs, RegenerationError
-
-
-class ConsumerInputsTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.consumer = Path(self.temporary.name)
-        (self.consumer / "Cargo.toml").write_text(
-            '[workspace.package]\nedition = "2024"\n'
-        )
-        (self.consumer / "rust-toolchain.toml").write_text(
-            '[toolchain]\nchannel = "stable"\n'
-        )
-
-    def test_invalid_consumer_formatting_configuration_is_refused(self) -> None:
-        (self.consumer / "Cargo.toml").write_text(
-            '[workspace.package]\nedition = "future"\n'
-        )
-        with self.assertRaisesRegex(RegenerationError, "edition"):
-            ConsumerInputs(self.consumer)
-        (self.consumer / "Cargo.toml").write_text(
-            '[workspace.package]\nedition = "2024"\n'
-        )
-        (self.consumer / "rust-toolchain.toml").write_text(
-            '[toolchain]\nchannel = ""\n'
-        )
-        with self.assertRaisesRegex(RegenerationError, "channel"):
-            ConsumerInputs(self.consumer)
+from regenerate_traversal import TSGU
 
 
 class SelectionTests(unittest.TestCase):
@@ -51,7 +23,23 @@ class SelectionTests(unittest.TestCase):
             env=environment,
         )
 
+    # Test concurrency regenerate-traversal-isolation: each child receives an explicit environment
+    #   copy. Temporary paths are unique and the parent process environment and source files remain
+    #   unmodified.
+    # Test state regenerate-traversal-state: real traversal-script children qualify script-level
+    #   selection and refusal wiring. The missing-path control owns one temporary namespace, while
+    #   the unset control needs only the immutable consumer checkout.
     def test_an_unset_generator_selection_has_no_default(self) -> None:
+        """
+        Guards: Traversal regeneration refuses missing producer selection before reporting a
+          generator.
+        Kind: journey
+        Not a type: BuiltGenerator retains the pinned producer through actual command execution,
+          with source-scoped Git environment at each producer phase. A child-only environment without TSGU_DIR must exit unsuccessfully with
+          attributable selection text.
+        State: [regenerate-traversal-state]
+        Concurrency: [regenerate-traversal-isolation]
+        """
         environment = {
             key: value for key, value in os.environ.items() if key != TSGU.variable
         }
@@ -61,6 +49,15 @@ class SelectionTests(unittest.TestCase):
         self.assertNotIn("generator source", result.stdout)
 
     def test_a_missing_selected_checkout_is_refused(self) -> None:
+        """
+        Guards: Traversal regeneration refuses an explicitly selected missing checkout.
+        Kind: journey
+        Not a type: BuiltGenerator retains the pinned producer through actual command execution,
+          with source-scoped Git environment at each producer phase. An owned absent path must cause the actual script to fail before any
+          generator source is reported.
+        State: [regenerate-traversal-state]
+        Concurrency: [regenerate-traversal-isolation]
+        """
         with tempfile.TemporaryDirectory() as directory:
             result = self.run_script(
                 {**os.environ, TSGU.variable: str(Path(directory) / "missing")}

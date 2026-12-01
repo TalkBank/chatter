@@ -11,4 +11,5 @@
 *CHI:	and (1:30.5) then we eat .
 @Comment:	Authored precision controls; submillisecond digits remain in the source spelling.
 *MOT:	wait (0.25) a (0.125) little (0.1234) longer .
+*CHI:	<café (.) (..) (...) (1:02.5) there> [!] .
 @End

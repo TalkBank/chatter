@@ -4,7 +4,7 @@
 //! minimal synthetic document, then locating and decoding the target header node.
 //!
 //! CHAT reference anchors:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Languages_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Participants_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#ID_Header>

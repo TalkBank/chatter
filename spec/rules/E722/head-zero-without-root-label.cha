@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Child
+@ID:	eng|corpus|CHI|||||Child|||
+*CHI:	we'll .
+%mor:	pron|we~aux|will .
+%gra:	1|0|NSUBJ 2|1|AUX 3|1|PUNCT
+@End

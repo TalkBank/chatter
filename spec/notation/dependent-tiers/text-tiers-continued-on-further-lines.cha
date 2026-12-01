@@ -1,0 +1,30 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*CHI:	I want the ball .
+%alt:	I want
+	the ball
+%coh:	a request
+	for the ball
+%def:	ball means
+	the red one
+%eng:	I want
+	the ball
+%err:	none
+	found
+%fac:	smiling
+	at MOT
+%flo:	I want
+	the ball .
+%gls:	I want
+	the ball
+%ort:	I want
+	the ball
+%par:	pointing
+	at the ball
+%xnote:	asked
+	twice
+@End

@@ -10,22 +10,22 @@
     clippy::unimplemented
 )]
 
-//! Shared-model parsing benchmark: TreeSitterParser vs Re2cParser.
+//! Shared-model parsing benchmark: `TreeSitterParser` vs `Re2cParser`.
 //!
 //! Run: `cargo bench -p talkbank-parser-re2c --bench parse_comparison`
 //!
 //! All content pre-loaded via `include_str!`. Zero I/O during timed sections.
 //! `divan::black_box()` prevents dead-code elimination.
-//! Both backends use ChatParser at offset zero with collected diagnostics.
+//! Both backends use `ChatParser` at offset zero with collected diagnostics.
 //! These timings do not include model validation or prove semantic equivalence.
 
-use talkbank_model::{ChatFile, ChatParser, ErrorCollector, ParseOutcome};
+use talkbank_model::{ChatParser, ErrorCollector, LenientChatFile, ParseOutcome};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_re2c::Re2cParser;
 
 /// Keep the result boundary identical: never compare a public model with a
 /// backend's borrowed intermediate AST. Diagnostic collection is timed too.
-fn parse_file(parser: &impl ChatParser, input: &str) -> ParseOutcome<ChatFile> {
+fn parse_file(parser: &impl ChatParser, input: &str) -> ParseOutcome<LenientChatFile> {
     observed(|errors| parser.parse_chat_file(input, 0, errors))
 }
 
@@ -51,7 +51,8 @@ mod file_parse {
     const MOR_GRA: &str = include_str!("../../../corpus/reference/tiers/mor-gra.cha");
     const INTONATION: &str = include_str!("../../../corpus/reference/ca/intonation.cha");
     const CJK: &str = include_str!("../../../corpus/reference/languages/zho-conversation.cha");
-    const COMPOUNDS: &str = include_str!("../../../corpus/reference/word-features/impdenis.cha");
+    const COMPOUNDS: &str =
+        include_str!("../../../corpus/reference/word-features/compound-dialogue.cha");
 
     // ── TreeSitter with constructor cost ────────────────────────
 
@@ -150,7 +151,7 @@ mod file_parse {
 mod batch_parse {
     use super::*;
 
-    fn corpus() -> &'static [&'static str] {
+    const fn corpus() -> &'static [&'static str] {
         &[
             include_str!("../../../corpus/reference/core/basic-conversation.cha"),
             include_str!("../../../corpus/reference/core/headers-comments.cha"),
@@ -184,9 +185,9 @@ mod batch_parse {
             include_str!("../../../corpus/reference/languages/rus-conversation.cha"),
             include_str!("../../../corpus/reference/languages/spa-conversation.cha"),
             include_str!("../../../corpus/reference/languages/eng-conversation.cha"),
-            include_str!("../../../corpus/reference/word-features/impdenis.cha"),
-            include_str!("../../../corpus/reference/word-features/1082.cha"),
-            include_str!("../../../corpus/reference/word-features/000829.cha"),
+            include_str!("../../../corpus/reference/word-features/compound-dialogue.cha"),
+            include_str!("../../../corpus/reference/word-features/morphology-partitions.cha"),
+            include_str!("../../../corpus/reference/word-features/compound-narration.cha"),
         ]
     }
 

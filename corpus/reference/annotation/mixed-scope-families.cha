@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Comment:	The long feature and nonvocal scopes have the same label and close independently.
+*CHI:	&{l=THUMP tell &{n=THUMP &=nonvocal me .
+*CHI:	&}l=THUMP &=nonvocal now &}n=THUMP .
+@End

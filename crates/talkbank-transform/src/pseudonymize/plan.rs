@@ -272,9 +272,11 @@ fn assess_word<'input>(
             {
                 return;
             }
-            let proposed = plan.apply();
-            match plan.source_edits(input.parsed_source()) {
-                Ok(edits) => result.previews.push(WordPreview {
+            match plan
+                .source_edits(input.parsed_source())
+                .map(|edits| (plan.apply(), edits))
+            {
+                Ok((proposed, edits)) => result.previews.push(WordPreview {
                     location,
                     plan,
                     proposed,

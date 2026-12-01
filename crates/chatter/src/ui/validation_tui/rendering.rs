@@ -120,7 +120,7 @@ pub fn render_file_list(f: &mut Frame, area: Rect, state: &mut TuiState) {
         .files
         .iter()
         .map(|file| {
-            let line = match (&file.failure, file.errors.len()) {
+            let line = match (file.failure(), file.errors().len()) {
                 (Some(_), 0) => format!("{} (failed) ✗", file.path.display()),
                 (_, error_count) => format!("{} ({error_count}) ✗", file.path.display()),
             };
@@ -212,7 +212,7 @@ pub fn render_error_details(
     let mut error_line_starts: Vec<u16> = Vec::new();
 
     if let Some(file) = state.files.get(file_idx) {
-        if let Some(failure) = &file.failure {
+        if let Some(failure) = file.failure() {
             all_lines.push(Line::from(Span::styled(
                 format!("  ✗ {failure}"),
                 Style::default()
@@ -221,7 +221,7 @@ pub fn render_error_details(
             )));
             all_lines.push(Line::from(""));
         }
-        for (error_idx, error) in file.errors.iter().enumerate() {
+        for (error_idx, error) in file.errors().iter().enumerate() {
             let is_selected = error_idx == selected_error;
             // Style applied to all lines belonging to this error for selection highlight
             let bg_style = if is_selected {

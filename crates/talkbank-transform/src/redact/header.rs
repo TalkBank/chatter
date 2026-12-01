@@ -18,7 +18,7 @@ pub(crate) fn sanitize_header(header: &mut Header) -> Result<(), super::RedactEr
             anonymize_id(id);
         }
         Header::Comment { content } => {
-            *content = model::CommentContent::from_content(REDACTED_CONTENT);
+            *content = model::CommentContent::from_content(REDACTED_CONTENT)?;
         }
         // Preserve each header's typed identity, replacing only its payload.
         // In particular, Birthplace's speaker reference is not free text.

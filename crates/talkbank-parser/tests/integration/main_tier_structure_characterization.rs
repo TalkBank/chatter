@@ -60,20 +60,23 @@
 
 use talkbank_model::model::LinkerKind;
 
-use crate::common::parse_utterances_and_diags;
+use crate::common::SourceObservation;
 
-fn read_fixture(relative: &str) -> String {
-    let path = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("corpus/reference")
-        .join(relative);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
-}
+// Test concurrency parser-findings-owned: each invocation owns its parser and findings collector.
+// The completed model and findings are borrowed from the observation of those same bytes.
 
+/// Guards: Main-tier language switches retain the declared speaker and code.
+/// Kind: boundary
+/// Not a type: Source-bound extraction retains tree identity and lexical ranges before closed model
+///   variants represent the decoded alternatives. The language-switching reference must attach zho
+///   to the first CHI utterance without parse findings.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [parser-findings-owned]
 #[test]
 fn valid_langcode_switch_attaches_language_code_with_zero_diagnostics() {
-    let input = read_fixture("content/language-switching.cha");
-    let (utterances, diags) = parse_utterances_and_diags(&input);
+    let input = include_str!("../../../../corpus/reference/content/language-switching.cha");
+    let observed = SourceObservation::capture(input);
+    let diags = observed.parse_diagnostics();
 
     assert!(
         diags.is_empty(),
@@ -82,7 +85,11 @@ fn valid_langcode_switch_attaches_language_code_with_zero_diagnostics() {
 
     // First utterance is `*CHI:\t[- zho] 我 要 吃 .`: the `[- zho]` inline
     // language-code switch attaches to `main.content.language_code`.
-    let first = &utterances[0];
+    let first = observed
+        .model()
+        .utterances()
+        .next()
+        .expect("first utterance");
     assert_eq!(first.main.speaker.as_str(), "CHI");
     assert_eq!(
         first
@@ -96,10 +103,18 @@ fn valid_langcode_switch_attaches_language_code_with_zero_diagnostics() {
     );
 }
 
+/// Guards: Reference linker source decodes to its exact closed variants.
+/// Kind: boundary
+/// Not a type: Source-bound extraction retains tree identity and lexical ranges before closed model
+///   variants represent the decoded alternatives. Four authored utterance positions must produce
+///   one corresponding self-completion other-completion quick-uptake or lazy-overlap linker.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [parser-findings-owned]
 #[test]
 fn valid_single_linkers_decode_to_expected_variants() {
-    let input = read_fixture("content/linkers.cha");
-    let (utterances, diags) = parse_utterances_and_diags(&input);
+    let input = include_str!("../../../../corpus/reference/content/linkers.cha");
+    let observed = SourceObservation::capture(input);
+    let diags = observed.parse_diagnostics();
 
     assert!(
         diags.is_empty(),
@@ -127,9 +142,10 @@ fn valid_single_linkers_decode_to_expected_variants() {
         (8, LinkerKind::LazyOverlapPrecedes),
     ];
 
+    let mut utterances = observed.model().utterances().enumerate();
     for (index, expected_kind) in expectations {
-        let utt = utterances
-            .get(*index)
+        let (_, utt) = utterances
+            .find(|(ordinal, _)| ordinal == index)
             .unwrap_or_else(|| panic!("utterance index {index} present"));
         // Compare linker KINDS: spans are position provenance, not part of
         // the decode expectation.
@@ -142,10 +158,18 @@ fn valid_single_linkers_decode_to_expected_variants() {
     }
 }
 
+/// Guards: Multiple linker source tokens preserve their within-utterance order.
+/// Kind: boundary
+/// Not a type: Source-bound extraction retains tree identity and lexical ranges before closed model
+///   variants represent the decoded alternatives. The CHI and SIS reference utterances must retain
+///   their two distinct expected linker sequences.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [parser-findings-owned]
 #[test]
 fn valid_multiple_linkers_on_one_utterance_preserve_document_order() {
-    let input = read_fixture("content/linkers-multiple.cha");
-    let (utterances, diags) = parse_utterances_and_diags(&input);
+    let input = include_str!("../../../../corpus/reference/content/linkers-multiple.cha");
+    let observed = SourceObservation::capture(input);
+    let diags = observed.parse_diagnostics();
 
     assert!(
         diags.is_empty(),
@@ -153,8 +177,9 @@ fn valid_multiple_linkers_on_one_utterance_preserve_document_order() {
     );
 
     // `*CHI:\t+< +, the dog ran away .`: two linkers in document order.
-    let chi = utterances
-        .iter()
+    let chi = observed
+        .model()
+        .utterances()
         .find(|u| u.main.speaker.as_str() == "CHI")
         .expect("CHI utterance present");
     let chi_kinds: Vec<LinkerKind> = chi.main.content.linkers.iter().map(|l| l.kind).collect();
@@ -165,8 +190,9 @@ fn valid_multiple_linkers_on_one_utterance_preserve_document_order() {
     );
 
     // `*SIS:\t+, ++ in the park !`
-    let sis = utterances
-        .iter()
+    let sis = observed
+        .model()
+        .utterances()
         .find(|u| u.main.speaker.as_str() == "SIS")
         .expect("SIS utterance present");
     let sis_kinds: Vec<LinkerKind> = sis.main.content.linkers.iter().map(|l| l.kind).collect();

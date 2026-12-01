@@ -34,13 +34,15 @@ fn edits(result: Value, version: i32) -> Vec<TextEdit> {
         .collect()
 }
 
-fn shutdown(editor: &mut Editor) {
-    editor.send(json!({"jsonrpc":"2.0","id":99,"method":"shutdown"}));
-    assert!(editor.response(99)["error"].is_null());
-    editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-    editor.expect_exit(0);
-}
-
+/// Guards: Rename and prepare-rename honor negotiated versioned-edit support.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. Both
+///   unsupported capability payloads must advertise false and return no edits for actual direct
+///   requests.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn rename_requires_revision_capability_even_for_direct_requests() {
     for capabilities in [
@@ -54,7 +56,7 @@ fn rename_requires_revision_capability_even_for_direct_requests() {
             false
         );
         editor.open(SOURCE);
-        assert_eq!(editor.diagnostics(), json!([]));
+        assert_eq!(editor.diagnostics(1), json!([]));
         let position = offset_to_position(SOURCE, SOURCE.find("*CHI:").unwrap() + 1);
         assert_eq!(rename(&mut editor, 3, position), Value::Null);
         editor.send(
@@ -62,10 +64,19 @@ fn rename_requires_revision_capability_even_for_direct_requests() {
             "textDocument":{"uri":URI},"position":position}}),
         );
         assert_eq!(editor.response(4)["result"], Value::Null);
-        shutdown(&mut editor);
+        editor.shutdown(99).exit();
     }
 }
 
+/// Guards: Speaker rename follows unsaved revisions and preserves identity-looking prose.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual
+///   CRLF crab-bearing trace must return version-correct CHI-only edits, retain comment CHI text,
+///   validate the applied source and reset after close/reopen.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn rename_tracks_edits_reopen_and_utf16_source_without_rewriting_prose() {
     let mut editor = Editor::start();
@@ -80,7 +91,7 @@ fn rename_tracks_edits_reopen_and_utf16_source_without_rewriting_prose() {
         .replace("Minimal valid CHAT file", "CHI 🦀: Minimal valid CHAT file")
         .replace('\n', "\r\n");
     editor.open(&source);
-    assert_eq!(editor.diagnostics(), json!([]));
+    assert_eq!(editor.diagnostics(1), json!([]));
     let position = offset_to_position(&source, source.find("*CHI:").unwrap() + 1);
     let first = edits(rename(&mut editor, 3, position), 1);
     assert_eq!(first.len(), 4);
@@ -90,7 +101,7 @@ fn rename_tracks_edits_reopen_and_utf16_source_without_rewriting_prose() {
     );
     let changed = source.replace("@End", "@Comment:\tcontinued\r\n@End");
     // Move all speaker positions and request before the diagnostic debounce.
-    let changed = changed.replace("@Participants:", "@Comment:\t🦀\r\n@Participants:");
+    let changed = changed.replace("@Begin", "@Font:\tWin:Courier New:14:25\r\n@Begin");
     editor.send(
         json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
         "textDocument":{"uri":URI,"version":2},"contentChanges":[{"text":changed}]}}),
@@ -126,9 +137,18 @@ fn rename_tracks_edits_reopen_and_utf16_source_without_rewriting_prose() {
     editor.open(&source);
     let reopened = offset_to_position(&source, source.find("*CHI:").unwrap() + 1);
     assert_eq!(edits(rename(&mut editor, 8, reopened), 1).len(), 4);
-    shutdown(&mut editor);
+    editor.shutdown(99).exit();
 }
 
+/// Guards: Rename admits actual target tokens and current syntax before issuing edits.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. Eight
+///   malformed or colliding targets must return invalid-params, identity rename must be empty,
+///   missing metadata must still permit structural rename and damaged speaker syntax must refuse.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn rename_refuses_invalid_targets_collisions_and_incomplete_syntax() {
     let mut editor = Editor::start();
@@ -136,7 +156,7 @@ fn rename_refuses_invalid_targets_collisions_and_incomplete_syntax() {
         json!({"workspace":{"workspaceEdit":{"documentChanges":true}}}),
     );
     editor.open(SOURCE);
-    assert_eq!(editor.diagnostics(), json!([]));
+    assert_eq!(editor.diagnostics(1), json!([]));
     let position = offset_to_position(SOURCE, SOURCE.find("*CHI:").unwrap() + 1);
     for (index, name) in ["", "A B", "A|B", "A:B", "\n@End", "CHILDREN", "🦀", "MOT"]
         .into_iter()
@@ -185,9 +205,19 @@ fn rename_refuses_invalid_targets_collisions_and_incomplete_syntax() {
         "textDocument":{"uri":URI},"position":position}}),
     );
     assert!(editor.response(23)["result"].is_null());
-    shutdown(&mut editor);
+    editor.shutdown(99).exit();
 }
 
+/// Guards: Personal speaker headers participate in current-source rename alongside declarations and
+///   speech.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. LF and CRLF
+///   Birth Birthplace and L1 requests must preserve exact token ranges, ignore prose and yield
+///   clean revision-three output after applying the actual edits.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn rename_from_personal_headers_preserves_payloads_and_current_revision() {
     const PERSONAL: &str =
@@ -204,12 +234,14 @@ fn rename_from_personal_headers_preserves_payloads_and_current_revision() {
         ] {
             let source = PERSONAL.replace('\n', newline);
             editor.open(&source);
-            assert_eq!(editor.diagnostics(), json!([]));
+            assert_eq!(editor.diagnostics(1), json!([]));
             // Move the headers in an unsaved revision and retain identity-like prose.
-            let changed = source.replace(
-                "@Participants:",
-                &format!("@Comment:\t🦀 MOT F_A_T{newline}@Participants:"),
-            );
+            let changed = source
+                .replace(
+                    "@Begin",
+                    &format!("@Font:\tWin:Courier New:14:25{newline}@Begin"),
+                )
+                .replace("@End", &format!("@Comment:\t🦀 MOT F_A_T{newline}@End"));
             editor.send(
                 json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
                 "textDocument":{"uri":URI,"version":2},"contentChanges":[{"text":changed}]}}),
@@ -260,6 +292,6 @@ fn rename_from_personal_headers_preserves_payloads_and_current_revision() {
             assert_eq!(diagnosed["result"]["items"], json!([]));
             editor.close();
         }
-        shutdown(&mut editor);
+        editor.shutdown(99).exit();
     }
 }

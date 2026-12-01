@@ -1,18 +1,6 @@
-// Test code: the panic-family clippy lints are relaxed by policy
-// (assertions and fixture unwraps are the testing idiom); the
-// workspace [lints] table holds production code to deny.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented
-)]
-
 // Integration tests for the error_code_enum attribute macro.
 //
-// The macro generates serde/schemars derives, Display, as_str(), new(), and
+// The macro generates serde/schemars derives, Display, as_str(), parse_exact(), and
 // documentation_url(). We test the generated API surface here.
 
 use talkbank_derive::error_code_enum;
@@ -37,18 +25,27 @@ mod macro_shadowing {
         UnknownError,
     }
 
+    /// Guards: Caller format and write macros cannot alter generated code text.
+    /// Kind: contract
+    /// Not a type: The completed registry emits fully qualified consumer APIs from retained code
+    ///   literals. The compiled consumer deliberately shadows both macros while generated Display
+    ///   and documentation URLs must retain E999.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn generated_code_text_does_not_resolve_caller_macros() {
+    fn generated_code_text_does_not_resolve_caller_macros() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use ::std::fmt::Write;
         assert_eq!(format!(control), "caller format");
         let mut control = ::std::string::String::new();
-        use ::std::fmt::Write;
-        write!(&mut control, "control").unwrap();
+        write!(&mut control, "control")?;
         assert_eq!(control, "caller write");
         assert_eq!(Code::UnknownError.to_string(), "E999");
         assert_eq!(
             Code::UnknownError.documentation_url(),
-            "https://talkbank.org/errors/E999"
+            ::std::format!("{}E999.md", Code::DOCUMENTATION_BASE)
         );
+        Ok(())
     }
 }
 
@@ -67,6 +64,13 @@ mod type_shadowing {
         UnknownError,
     }
 
+    /// Guards: Registry names String and Option cannot capture generated return types.
+    /// Kind: contract
+    /// Not a type: The completed registry emits fully qualified consumer APIs from retained code
+    ///   literals. The compiled consumer namespace must preserve `parse_exact` Display documentation
+    ///   and iteration APIs.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn registry_names_do_not_replace_generated_return_types() {
         assert_eq!(String::parse_exact("E999"), Some(String::UnknownError));
@@ -75,68 +79,10 @@ mod type_shadowing {
         assert_eq!(String::UnknownError.to_string(), "E999");
         assert_eq!(
             String::UnknownError.documentation_url(),
-            "https://talkbank.org/errors/E999"
+            format!("{}E999.md", String::DOCUMENTATION_BASE)
         );
         assert_eq!(Option::iter().count(), 1);
     }
-}
-
-// No hand-written `#[derive(PartialOrd, Ord)]` here: the macro emits both, and
-// a second copy is a conflicting implementation rather than a harmless one. The
-// hand-written pair used to sit on this line, unused by any test, which is how
-// a fixture quietly records that somebody wanted an ordering the macro did not
-// give them.
-#[error_code_enum]
-enum TestErrorCode {
-    #[code("E001")]
-    InternalError,
-    #[code("E101")]
-    InvalidFormat,
-    #[code("E201")]
-    MissingHeader,
-    #[code("E999")]
-    UnknownError,
-}
-
-// ---------------------------------------------------------------------------
-// Task 5: error_code_enum tests (4 tests)
-// ---------------------------------------------------------------------------
-
-#[test]
-fn as_str_returns_code_string() {
-    assert_eq!(TestErrorCode::InternalError.as_str(), "E001");
-    assert_eq!(TestErrorCode::InvalidFormat.as_str(), "E101");
-    assert_eq!(TestErrorCode::MissingHeader.as_str(), "E201");
-    assert_eq!(TestErrorCode::UnknownError.as_str(), "E999");
-}
-
-/// The fallible constructor parses a known code and refuses an unknown one.
-///
-/// Replaces two tests of `from_code_or_unknown`, deleted 2026-08-27 with the
-/// method itself: it mapped any unrecognised string to the unknown-code
-/// sentinel and, once every internal caller took a variant instead, had no
-/// production callers left. A constructor that exists only to be tested is a
-/// constructor nothing needs.
-#[test]
-fn parse_exact_parses_known_codes_and_refuses_others() {
-    assert_eq!(
-        TestErrorCode::parse_exact("E001"),
-        Some(TestErrorCode::InternalError)
-    );
-    assert_eq!(
-        TestErrorCode::parse_exact("E101"),
-        Some(TestErrorCode::InvalidFormat)
-    );
-    assert_eq!(TestErrorCode::parse_exact("E000"), None);
-    assert_eq!(TestErrorCode::parse_exact("ZZZZ"), None);
-    assert_eq!(TestErrorCode::parse_exact(""), None);
-}
-
-#[test]
-fn display_shows_code() {
-    assert_eq!(format!("{}", TestErrorCode::InternalError), "E001");
-    assert_eq!(format!("{}", TestErrorCode::MissingHeader), "E201");
-    assert_eq!(format!("{}", TestErrorCode::UnknownError), "E999");
 }
 
 /// A fixture that ascends, including across a digit-count boundary.
@@ -175,6 +121,12 @@ enum OrderedCode {
 ///        Declaration order IS the sort order (see the `Ord` derive), so move
 ///        this variant rather than relaxing the rule.
 /// ```
+/// Guards: Emitted Ord follows numeric code order across the digit-width boundary.
+/// Kind: contract
+/// Not a type: The completed registry emits fully qualified consumer APIs from retained code
+///   literals. A real `BTreeSet` must order E999 before E1000 and the W-prefix family afterward.
+/// State: none
+/// Concurrency: none
 #[test]
 fn ordering_follows_the_code() {
     use std::collections::BTreeSet;

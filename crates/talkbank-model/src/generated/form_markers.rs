@@ -45,7 +45,7 @@ use talkbank_derive::SpanShift;
 /// - `@si` - Singing (`lalala@si`)
 /// - `@sl` - Signed language (`apple@sl`, signs apple)
 /// - `@t` - Test word (`wug@t`)
-/// - `@u` - Unibet transcription (`binga@u`)
+/// - `@u` - Phonetic transcription (`ŋa@u`)
 /// - `@wp` - Word play (`goobarumba@wp`)
 /// - `@x` - Excluded words (`stuff@x`)
 /// - `@z:<label>` - User-defined code (`word@z:rtfd`, any user code)
@@ -54,7 +54,7 @@ use talkbank_derive::SpanShift;
 ///
 /// - [Special Form Markers](https://talkbank.org/0info/manuals/CHAT.html#SpecialForm_Marker)
 ///
-/// Per-marker anchors are on each variant below.
+/// Variants link to their manual entries where available.
 #[derive(
     Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
 )]
@@ -84,8 +84,6 @@ pub enum FormType {
     F,
 
     /// `@fp` - Filled pause (`um@fp`, deprecated, use `&-um` instead, because filled pauses are excluded from grammatical analysis)
-    ///
-    /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#FilledPause_Marker>
     #[serde(rename = "fp")]
     FP,
 
@@ -167,9 +165,7 @@ pub enum FormType {
     #[serde(rename = "t")]
     T,
 
-    /// `@u` - Unibet transcription (`binga@u`)
-    ///
-    /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#Unibet_Marker>
+    /// `@u` - Phonetic transcription (`ŋa@u`)
     #[serde(rename = "u")]
     U,
 
@@ -241,6 +237,11 @@ impl FormType {
     /// one misses, and corpus markers are already lowercase in essentially
     /// every case: this runs about a million times per corpus pass, once per
     /// form-marked word, and previously allocated a `String` every time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UndeclaredFormMarker`] when no registry row declares the
+    /// payload's code, or a label-taking code's label is not a valid label.
     pub fn from_payload(payload: FormMarkerPayload<'_>) -> Result<Self, UndeclaredFormMarker> {
         let declared = match payload.label() {
             None => {
@@ -253,34 +254,34 @@ impl FormType {
                     code
                 };
                 match code {
-                    "b" => Some(FormType::B),
-                    "c" => Some(FormType::C),
-                    "d" => Some(FormType::D),
-                    "f" => Some(FormType::F),
-                    "fp" => Some(FormType::FP),
-                    "g" => Some(FormType::G),
-                    "i" => Some(FormType::I),
-                    "k" => Some(FormType::K),
-                    "l" => Some(FormType::L),
-                    "ls" => Some(FormType::LS),
-                    "n" => Some(FormType::N),
-                    "o" => Some(FormType::O),
-                    "p" => Some(FormType::P),
-                    "q" => Some(FormType::Q),
-                    "sas" => Some(FormType::SAS),
-                    "si" => Some(FormType::SI),
-                    "sl" => Some(FormType::SL),
-                    "t" => Some(FormType::T),
-                    "u" => Some(FormType::U),
-                    "wp" => Some(FormType::WP),
-                    "x" => Some(FormType::X),
+                    "b" => Some(Self::B),
+                    "c" => Some(Self::C),
+                    "d" => Some(Self::D),
+                    "f" => Some(Self::F),
+                    "fp" => Some(Self::FP),
+                    "g" => Some(Self::G),
+                    "i" => Some(Self::I),
+                    "k" => Some(Self::K),
+                    "l" => Some(Self::L),
+                    "ls" => Some(Self::LS),
+                    "n" => Some(Self::N),
+                    "o" => Some(Self::O),
+                    "p" => Some(Self::P),
+                    "q" => Some(Self::Q),
+                    "sas" => Some(Self::SAS),
+                    "si" => Some(Self::SI),
+                    "sl" => Some(Self::SL),
+                    "t" => Some(Self::T),
+                    "u" => Some(Self::U),
+                    "wp" => Some(Self::WP),
+                    "x" => Some(Self::X),
                     _ => None,
                 }
             }
             // Labels are admitted once by their shared lexical type, including
             // independently supplied payloads outside either parser's alphabet.
             Some(label) => match payload.code() {
-                "z" => FormLabel::new(label).ok().map(FormType::UserDefined),
+                "z" => FormLabel::new(label).ok().map(Self::UserDefined),
                 _ => None,
             },
         };
@@ -292,33 +293,34 @@ impl FormType {
     /// The exact inverse of [`FormType::from_payload`], because both are
     /// generated from the same registry rows: a marker cannot be readable and
     /// unwritable, or written under a code nothing parses.
+    #[must_use]
     pub fn to_chat_marker(&self) -> Cow<'static, str> {
         match self {
-            FormType::B => Cow::Borrowed("b"),
-            FormType::C => Cow::Borrowed("c"),
-            FormType::D => Cow::Borrowed("d"),
-            FormType::F => Cow::Borrowed("f"),
-            FormType::FP => Cow::Borrowed("fp"),
-            FormType::G => Cow::Borrowed("g"),
-            FormType::I => Cow::Borrowed("i"),
-            FormType::K => Cow::Borrowed("k"),
-            FormType::L => Cow::Borrowed("l"),
-            FormType::LS => Cow::Borrowed("ls"),
-            FormType::N => Cow::Borrowed("n"),
-            FormType::O => Cow::Borrowed("o"),
-            FormType::P => Cow::Borrowed("p"),
-            FormType::Q => Cow::Borrowed("q"),
-            FormType::SAS => Cow::Borrowed("sas"),
-            FormType::SI => Cow::Borrowed("si"),
-            FormType::SL => Cow::Borrowed("sl"),
-            FormType::T => Cow::Borrowed("t"),
-            FormType::U => Cow::Borrowed("u"),
-            FormType::WP => Cow::Borrowed("wp"),
-            FormType::X => Cow::Borrowed("x"),
-            FormType::UserDefined(label) => Cow::Owned(format!("z:{label}")),
+            Self::B => Cow::Borrowed("b"),
+            Self::C => Cow::Borrowed("c"),
+            Self::D => Cow::Borrowed("d"),
+            Self::F => Cow::Borrowed("f"),
+            Self::FP => Cow::Borrowed("fp"),
+            Self::G => Cow::Borrowed("g"),
+            Self::I => Cow::Borrowed("i"),
+            Self::K => Cow::Borrowed("k"),
+            Self::L => Cow::Borrowed("l"),
+            Self::LS => Cow::Borrowed("ls"),
+            Self::N => Cow::Borrowed("n"),
+            Self::O => Cow::Borrowed("o"),
+            Self::P => Cow::Borrowed("p"),
+            Self::Q => Cow::Borrowed("q"),
+            Self::SAS => Cow::Borrowed("sas"),
+            Self::SI => Cow::Borrowed("si"),
+            Self::SL => Cow::Borrowed("sl"),
+            Self::T => Cow::Borrowed("t"),
+            Self::U => Cow::Borrowed("u"),
+            Self::WP => Cow::Borrowed("wp"),
+            Self::X => Cow::Borrowed("x"),
+            Self::UserDefined(label) => Cow::Owned(format!("z:{label}")),
             // Verbatim, so a word carrying an undeclared marker serializes
             // back to exactly what was read.
-            FormType::Undeclared(text) => Cow::Owned(text.clone()),
+            Self::Undeclared(text) => Cow::Owned(text.clone()),
         }
     }
 }

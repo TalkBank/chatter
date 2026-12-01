@@ -10,14 +10,15 @@
 use std::fs;
 use std::path::PathBuf;
 
-use talkbank_model::ChatFile;
+use talkbank_model::LenientChatFile;
 use talkbank_model::{ErrorCollector, ParseError};
 use talkbank_parser::TreeSitterParser;
 
 /// Parsed transcript, original text, and validation diagnostics for rendering.
 pub(super) struct AlignmentContext {
     pub content: String,
-    pub chat_file: ChatFile,
+    /// The parse's model, read-only: it may hold recovered content.
+    pub chat_file: LenientChatFile,
     pub validation_errors: Vec<ParseError>,
 }
 
@@ -32,7 +33,7 @@ pub(super) struct AlignmentContext {
 /// region alongside a malformed one) is not an error here: the parse
 /// diagnostics are folded into `validation_errors` alongside the
 /// alignment-validation errors, and the caller still gets a
-/// [`ChatFile`] to render, healthy utterances included. Only a document
+/// read-only model to render, healthy utterances included. Only a document
 /// that could not build a model at all
 /// ([`talkbank_parser::ParseProduct::Unbuildable`]) is a hard `Err`.
 pub(super) fn load_alignment_context(input: &PathBuf) -> Result<AlignmentContext, String> {
@@ -65,7 +66,11 @@ pub(super) fn load_alignment_context(input: &PathBuf) -> Result<AlignmentContext
     let errors = ErrorCollector::new();
     // The stored basename, not an argument spelling or a whole path, supplies
     // the media-name comparison. Resolution failure was refused at ingress.
-    chat_file.validate_with_alignment(&errors, stored.name());
+    chat_file.report(
+        talkbank_model::validation::ReportCoverage::complete(),
+        &errors,
+        stored.name(),
+    );
     validation_errors.extend(errors.into_vec());
 
     Ok(AlignmentContext {

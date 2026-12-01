@@ -48,6 +48,11 @@ pub const CACHE_DIR_ENV: &str = "TALKBANK_CHAT_CACHE_DIR";
 /// no name appended); otherwise the platform cache root (`~/Library/Caches` on
 /// macOS, `XDG_CACHE_HOME` or `~/.cache` on Linux, `%LocalAppData%` on Windows)
 /// plus `CACHE_DIR_NAME`.
+///
+/// # Errors
+///
+/// Returns [`CacheError::CacheDirMissing`] when the variable is unset and the
+/// platform has no cache root.
 pub fn default_cache_dir() -> Result<PathBuf, CacheError> {
     if let Some(dir) = std::env::var_os(CACHE_DIR_ENV)
         && !dir.is_empty()
@@ -63,6 +68,7 @@ pub fn default_cache_dir() -> Result<PathBuf, CacheError> {
 ///
 /// Every caller that needs the file (opening it, or reporting its size to a
 /// user) goes through this, so the file name exists once.
+#[must_use]
 pub fn cache_db_path(cache_dir: &Path) -> PathBuf {
     cache_dir.join(CACHE_DB_FILE_NAME)
 }
@@ -73,10 +79,17 @@ mod tests {
 
     /// The database always sits inside the directory it was asked for, which is
     /// what lets a caller reason about the cache as one relocatable unit.
+    /// Guards: The database filename remains a child of the caller's cache directory.
+    /// Kind: boundary
+    /// Not a type: Cache database path construction receives one directory and creates its database
+    ///   child before any actual storage opening. The actual some-cache-root path must remain the
+    ///   parent of the constructed database path.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn the_database_lives_inside_the_cache_directory() {
         let dir = Path::new("/some/cache/root");
         let db = cache_db_path(dir);
-        assert_eq!(db.parent(), Some(dir));
+        assert_eq!(db, dir.join("talkbank-cache.db"));
     }
 }

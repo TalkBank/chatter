@@ -3,7 +3,8 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// I/O prevented a complete audit; a newly created report may be partial.
+/// An input or I/O prevented a complete audit; a newly created report may be
+/// partial.
 #[derive(Debug, thiserror::Error)]
 pub enum AuditError {
     /// A selected input could not be read as UTF-8 during processing.
@@ -13,6 +14,16 @@ pub enum AuditError {
         path: PathBuf,
         /// Underlying read failure.
         source: std::io::Error,
+    },
+    /// An input has parse errors. An audit counts what a file contains, and a
+    /// recovered model does not say that (an unreadable tier keeps no text),
+    /// so the audit stops rather than undercount.
+    #[error("{} has parse errors and must be fixed first: {diagnostics}", path.display())]
+    ParseErrors {
+        /// Input whose parse reported errors.
+        path: PathBuf,
+        /// The parse diagnostics.
+        diagnostics: talkbank_model::ParseErrors,
     },
     /// Report creation, writing or final flushing failed.
     #[error("cannot complete audit report {path}: {source}; any new partial report is retained")]
@@ -63,11 +74,18 @@ impl OpenReport<std::io::BufWriter<std::fs::File>> {
 }
 
 impl<W: Write> OpenReport<W> {
-    pub(super) fn record(mut self, record: &serde_json::Value) -> Result<Self, AuditError> {
-        writeln!(self.writer, "{record}").map_err(|source| AuditError::Report {
-            path: self.path.clone(),
-            source,
-        })?;
+    /// Append one JSON line: the record serialized once, then a newline.
+    pub(super) fn record<R: serde::Serialize + ?Sized>(
+        mut self,
+        record: &R,
+    ) -> Result<Self, AuditError> {
+        serde_json::to_writer(&mut self.writer, record)
+            .map_err(std::io::Error::from)
+            .and_then(|()| writeln!(self.writer))
+            .map_err(|source| AuditError::Report {
+                path: self.path.clone(),
+                source,
+            })?;
         Ok(self)
     }
 
@@ -104,6 +122,18 @@ mod tests {
         }
     }
 
+    // Test concurrency debug-report-isolation: each consuming report uniquely owns its double.
+
+    // Test state debug-report-state: closed write/flush failure double and optional in-memory
+    // BufWriter; no real file is needed for these failure policies.
+
+    /// Guards: write failure cannot issue a finishable report or completion receipt
+    /// Kind: boundary
+    /// Not a type: OpenReport owns its writer through consuming record transitions; only successful
+    ///   explicit flush issues FinishedReport. A Write effect double may fail on the actual record
+    ///   write before transition.
+    /// State: [debug-report-state]
+    /// Concurrency: [debug-report-isolation]
     #[test]
     fn audit_report_failed_record_cannot_finish() {
         let report = OpenReport {
@@ -113,6 +143,13 @@ mod tests {
         assert!(report.record(&serde_json::json!({"groups": 1})).is_err());
     }
 
+    /// Guards: flush failure with successful record emits no completion receipt
+    /// Kind: boundary
+    /// Not a type: OpenReport owns its writer through consuming record transitions; only successful
+    ///   explicit flush issues FinishedReport. A writer can accept all bytes but fail its external
+    ///   flush effect.
+    /// State: [debug-report-state]
+    /// Concurrency: [debug-report-isolation]
     #[test]
     fn audit_report_failed_flush_has_no_receipt() {
         let report = OpenReport {
@@ -123,6 +160,13 @@ mod tests {
         assert!(report.finish().is_err());
     }
 
+    /// Guards: buffered write failure discovered at flush emits no completion receipt
+    /// Kind: boundary
+    /// Not a type: OpenReport owns its writer through consuming record transitions; only successful
+    ///   explicit flush issues FinishedReport. BufWriter defers the native write effect until
+    ///   finish, beyond record acceptance.
+    /// State: [debug-report-state]
+    /// Concurrency: [debug-report-isolation]
     #[test]
     fn audit_report_buffered_write_failure_has_no_receipt() {
         let report = OpenReport {

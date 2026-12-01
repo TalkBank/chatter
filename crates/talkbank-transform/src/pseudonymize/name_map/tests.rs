@@ -10,6 +10,20 @@ fn entry(original: &str, replacement: &str) -> String {
     format!("[[transcripts.names]]\noriginal = '{original}'\nreplacement = '{replacement}'\n")
 }
 
+// Test concurrency pseudonymize-name-map-isolation: independent parser and map owners isolate
+// lookup and admission without external storage.
+
+// Test state pseudonymize-name-map-state: each map owns decoded TOML and one real native parser
+// used to admit plain CHAT tokens.
+
+/// Guards: Name lookup uses exact scope and case while replacement text remains stable.
+/// Kind: boundary
+/// Not a type: NameMap privately admits transcript scope, plain lexical tokens and collision-free
+///   replacement decisions. Consumers borrow TranscriptNames and receive a closed Keep CaseNearMiss
+///   or Replace outcome. Rose must replace with PersonA, case variants must warn, roses must stay
+///   and sample.cha must remain a different key.
+/// State: [pseudonymize-name-map-state]
+/// Concurrency: [pseudonymize-name-map-isolation]
 #[test]
 fn exact_case_decisions_and_replacement_idempotence() {
     let parser = TreeSitterParser::new().unwrap();
@@ -31,6 +45,14 @@ fn exact_case_decisions_and_replacement_idempotence() {
     assert!(map.for_transcript("sample.cha").is_none());
 }
 
+/// Guards: Accented names retain exact identity while multiple names may share a safe placeholder.
+/// Kind: boundary
+/// Not a type: NameMap privately admits transcript scope, plain lexical tokens and collision-free
+///   replacement decisions. Consumers borrow TranscriptNames and receive a closed Keep CaseNearMiss
+///   or Replace outcome. Émile and Summer map to PersonA, ÉMILE warns and unaccented Emile remains
+///   unchanged.
+/// State: [pseudonymize-name-map-state]
+/// Concurrency: [pseudonymize-name-map-isolation]
 #[test]
 fn unicode_names_and_shared_placeholders_keep_exact_identity() {
     let parser = TreeSitterParser::new().unwrap();
@@ -48,6 +70,14 @@ fn unicode_names_and_shared_placeholders_keep_exact_identity() {
     assert!(matches!(names.decide("PersonA"), NameDecision::Keep));
 }
 
+/// Guards: Unsafe replacement graphs and repeated original names fail map admission.
+/// Kind: boundary
+/// Not a type: NameMap privately admits transcript scope, plain lexical tokens and collision-free
+///   replacement decisions. Consumers borrow TranscriptNames and receive a closed Keep CaseNearMiss
+///   or Replace outcome. Self replacement, case collision, chains, cycles and duplicate Rose
+///   entries must retain their distinct refusal categories.
+/// State: [pseudonymize-name-map-state]
+/// Concurrency: [pseudonymize-name-map-isolation]
 #[test]
 fn refuses_cycles_identity_duplicates_and_case_collisions() {
     let parser = TreeSitterParser::new().unwrap();
@@ -72,6 +102,14 @@ fn refuses_cycles_identity_duplicates_and_case_collisions() {
     );
 }
 
+/// Guards: Both original and replacement spellings must be plain lexical tokens.
+/// Kind: boundary
+/// Not a type: NameMap privately admits transcript scope, plain lexical tokens and collision-free
+///   replacement decisions. Consumers borrow TranscriptNames and receive a closed Keep CaseNearMiss
+///   or Replace outcome. Empty multiword marked and xxx yyy www token bytes must fail native token
+///   admission on either side of the mapping.
+/// State: [pseudonymize-name-map-state]
+/// Concurrency: [pseudonymize-name-map-isolation]
 #[test]
 fn refuses_markup_and_untranscribed_tokens_at_both_boundaries() {
     let parser = TreeSitterParser::new().unwrap();
@@ -95,6 +133,14 @@ fn refuses_markup_and_untranscribed_tokens_at_both_boundaries() {
     }
 }
 
+/// Guards: Name-map formatting and admission errors conceal supplied private lexical text.
+/// Kind: boundary
+/// Not a type: NameMap privately admits transcript scope, plain lexical tokens and collision-free
+///   replacement decisions. Consumers borrow TranscriptNames and receive a closed Keep CaseNearMiss
+///   or Replace outcome. Rose must be absent from Debug Display and error-source output while map
+///   and transcript views use their exact private summaries.
+/// State: [pseudonymize-name-map-state]
+/// Concurrency: [pseudonymize-name-map-isolation]
 #[test]
 fn errors_and_debug_do_not_disclose_runtime_values() {
     let parser = TreeSitterParser::new().unwrap();
@@ -116,6 +162,15 @@ fn errors_and_debug_do_not_disclose_runtime_values() {
     }
 }
 
+/// Guards: Map versions scope uniqueness required entries and unknown fields are admitted
+///   explicitly.
+/// Kind: boundary
+/// Not a type: NameMap privately admits transcript scope, plain lexical tokens and collision-free
+///   replacement decisions. Consumers borrow TranscriptNames and receive a closed Keep CaseNearMiss
+///   or Replace outcome. Version 2 empty maps blank keys repeated scopes and unknown keys must
+///   refuse while cross-transcript placeholder reuse remains legal.
+/// State: [pseudonymize-name-map-state]
+/// Concurrency: [pseudonymize-name-map-isolation]
 #[test]
 fn schema_and_transcript_scoping_are_explicit() {
     let parser = TreeSitterParser::new().unwrap();

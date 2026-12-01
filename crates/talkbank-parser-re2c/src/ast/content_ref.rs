@@ -13,6 +13,7 @@ pub enum ContentRef<'item, 'source> {
 
 impl<'item, 'source> ContentRef<'item, 'source> {
     /// Immediate children, including the item inside a single retrace.
+    #[must_use]
     pub fn children(self) -> ContentChildren<'item, 'source> {
         match self {
             Self::Item(item) => item.children(),

@@ -1,18 +1,19 @@
 //! Parser snapshot tests.
 //!
 //! Captures insta snapshots of parser output for representative inputs
-//! to detect unexpected changes in AST structure across both backends.
+//! to detect unexpected changes in AST structure for tree-sitter.
 
 use insta::assert_snapshot;
 use serde::Serialize;
 use serde_json::to_string_pretty;
-use talkbank_model::ErrorCollector;
-use talkbank_model::ParseOutcome;
-use talkbank_parser_tests::GoldenBugs;
+use talkbank_model::ChatParser;
 use talkbank_parser_tests::golden::golden_words;
 use talkbank_parser_tests::test_error::TestError;
 
-use super::parser_impl::{MOR_TIER_INPUT, SAMPLE_WORD_COUNT, UTTERANCE_INPUT, parser_suite};
+use super::observation::{
+    CleanFragment, GoldenInputs, MOR_TIER_INPUT, SAMPLE_WORD_COUNT, UTTERANCE_INPUT,
+};
+use talkbank_parser::TreeSitterParser;
 
 /// Formats snapshot entry.
 fn format_snapshot_entry<T: Serialize>(
@@ -26,41 +27,40 @@ fn format_snapshot_entry<T: Serialize>(
     ))
 }
 
+// Test concurrency parser-suite-snapshot-tests-isolation: every snapshot has a unique test-derived
+// artifact name; parser and serialization buffers are locally owned. Automatic snapshot acceptance
+// is disabled.
+
+// Test state parser-suite-snapshot-tests-state: actual read-only insta snapshot artifacts. Native
+// parsing and serde run in process; insta compares the reviewed artifacts and may create a
+// distinct failure artifact.
+
 /// Captures parser snapshots for representative word inputs.
+/// Guards: Word source examples retain reviewed JSON snapshot structure
+/// Kind: wire
+/// Not a type: CleanFragment privately retains the exact operation input and a read-only model
+///   after intrinsic completion and zero-finding admission. GoldenInputs admits a nonempty
+///   population; the old singleton parser wrapper and alias are removed. The first three actual
+///   golden spellings must produce exactly the recorded JSON field values for their actual source bytes.
+/// State: [parser-suite-snapshot-tests-state]
+/// Concurrency: [parser-suite-snapshot-tests-isolation]
 #[test]
 fn parser_word_snapshot() -> Result<(), TestError> {
-    let bugs = GoldenBugs::load().map_err(|err| TestError::Failure(err.to_string()))?;
-    let words: Vec<&'static str> = golden_words().into_iter().take(SAMPLE_WORD_COUNT).collect();
+    let words = GoldenInputs::admit(golden_words().into_iter().take(SAMPLE_WORD_COUNT).collect())?;
     let mut rows = Vec::new();
 
-    for parser in parser_suite()? {
-        for word in &words {
-            let sink = ErrorCollector::new();
-            let parsed = match parser.parse_word_fragment(word, 0, &sink) {
-                ParseOutcome::Parsed(parsed) => parsed,
-                ParseOutcome::Rejected => {
-                    return Err(TestError::Failure(format!(
-                        "parser rejected `{}` despite no sink errors",
-                        word
-                    )));
-                }
-            };
+    let parser = TreeSitterParser::new()?;
 
-            assert!(
-                sink.is_empty(),
-                "[{}] unexpected errors parsing `{}`: {:?}",
-                "tree-sitter",
-                word,
-                sink.to_vec()
-            );
+    for word in words.entries() {
+        let parsed =
+            CleanFragment::observe(word, |source, errors| parser.parse_word(source, 0, errors))?;
 
-            let mut label = format!("word `{word}`");
-            if bugs.is_expected_wrong(word) {
-                label.push_str(" [KNOWN BUG]");
-            }
-
-            rows.push(format_snapshot_entry("tree-sitter", &label, &parsed)?);
-        }
+        let label = format!("word `{word}`");
+        rows.push(format_snapshot_entry(
+            "tree-sitter",
+            &label,
+            parsed.value(),
+        )?);
     }
 
     assert_snapshot!(rows.join("\n\n"));
@@ -68,66 +68,59 @@ fn parser_word_snapshot() -> Result<(), TestError> {
 }
 
 /// Captures parser snapshots for representative `%mor` tier inputs.
+/// Guards: MOR source bytes retain reviewed JSON snapshot structure
+/// Kind: wire
+/// Not a type: CleanFragment privately retains the exact operation input and a read-only model
+///   after intrinsic completion and zero-finding admission. GoldenInputs admits a nonempty
+///   population; the old singleton parser wrapper and alias are removed. The literal pro-I, want,
+///   plural-cookie and terminator morphology must retain its exact recorded serialized model
+///   fields.
+/// State: [parser-suite-snapshot-tests-state]
+/// Concurrency: [parser-suite-snapshot-tests-isolation]
 #[test]
 fn parser_mor_snapshot() -> Result<(), TestError> {
     let mut rows = Vec::new();
 
-    for parser in parser_suite()? {
-        let sink = ErrorCollector::new();
-        let mor = match parser.parse_mor_tier_fragment(MOR_TIER_INPUT, 0, &sink) {
-            ParseOutcome::Parsed(mor) => mor,
-            ParseOutcome::Rejected => {
-                return Err(TestError::Failure(format!(
-                    "parser {} rejected %mor input despite no sink errors",
-                    "tree-sitter"
-                )));
-            }
-        };
+    let parser = TreeSitterParser::new()?;
 
-        assert!(
-            sink.is_empty(),
-            "[{}] %mor parsing errors: {:?}",
-            "tree-sitter",
-            sink.to_vec()
-        );
+    let mor = CleanFragment::observe(MOR_TIER_INPUT, |source, errors| {
+        parser.parse_mor_tier(source, 0, errors)
+    })?;
 
-        rows.push(format_snapshot_entry("tree-sitter", "%mor tier", &mor)?);
-    }
+    rows.push(format_snapshot_entry(
+        "tree-sitter",
+        "%mor tier",
+        mor.value(),
+    )?);
 
     assert_snapshot!(rows.join("\n\n"));
     Ok(())
 }
 
 /// Captures parser snapshots for representative utterance inputs.
+/// Guards: Utterance source bytes retain reviewed JSON snapshot structure
+/// Kind: wire
+/// Not a type: CleanFragment privately retains the exact operation input and a read-only model
+///   after intrinsic completion and zero-finding admission. GoldenInputs admits a nonempty
+///   population; the old singleton parser wrapper and alias are removed. The authored I-want-cookie
+///   main tier and MOR text must retain their exact recorded nested JSON values.
+/// State: [parser-suite-snapshot-tests-state]
+/// Concurrency: [parser-suite-snapshot-tests-isolation]
 #[test]
 fn parser_utterance_snapshot() -> Result<(), TestError> {
     let mut rows = Vec::new();
 
-    for parser in parser_suite()? {
-        let sink = ErrorCollector::new();
-        let utterance = match parser.parse_utterance_fragment(UTTERANCE_INPUT, 0, &sink) {
-            ParseOutcome::Parsed(utterance) => utterance,
-            ParseOutcome::Rejected => {
-                return Err(TestError::Failure(format!(
-                    "parser {} rejected utterance despite no sink errors",
-                    "tree-sitter"
-                )));
-            }
-        };
+    let parser = TreeSitterParser::new()?;
 
-        assert!(
-            sink.is_empty(),
-            "[{}] utterance parsing errors: {:?}",
-            "tree-sitter",
-            sink.to_vec()
-        );
+    let utterance = CleanFragment::observe(UTTERANCE_INPUT, |source, errors| {
+        parser.parse_utterance(source, 0, errors)
+    })?;
 
-        rows.push(format_snapshot_entry(
-            "tree-sitter",
-            "utterance",
-            &utterance,
-        )?);
-    }
+    rows.push(format_snapshot_entry(
+        "tree-sitter",
+        "utterance",
+        utterance.value(),
+    )?);
 
     assert_snapshot!(rows.join("\n\n"));
     Ok(())

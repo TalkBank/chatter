@@ -1,190 +1,105 @@
 //! Source-bound CST decoding for `%pho` and `%mod` tiers.
 
-use crate::generated_traversal::{
-    AsRawNode, ModDependentTierNode, NonMissingKindSlot, PhoDependentTierNode, PhoGroupNode,
-    PhoGroupsNode, SourceBound, SourceField, SourceSlotView,
-};
-use crate::parser::node_span::span_of;
-use crate::parser::typed_cst::ExtractCanonical;
-use talkbank_model::ErrorSink;
-use talkbank_model::model::dependent_tier::PhoGroupWords;
-use talkbank_model::model::{PhoItem, PhoTier, PhoTierType, PhoWord};
+use super::super::grouped_views::lower_pho_groups;
+use crate::generated_views::{AsRawNode, PhoGroupsNode};
+use crate::parser::tier_parsers::located::{HealthyTierEnvelope, located_envelope};
+use talkbank_model::model::{PhoTier, PhoTierType, PhoWordError};
+use talkbank_model::{ErrorSink, ParseOutcome};
 
-use super::groups::{extract_pho_group_items, push_pho_separator};
-use crate::parser::tree_parsing::helpers::unexpected_node_error;
-use crate::parser::tree_parsing::parser_helpers::surface_displaced;
-
-/// Decode a `%pho` tier admitted by its owning parsed source.
-pub fn parse_pho_tier<'tree>(
-    node: SourceBound<'tree, '_, PhoDependentTierNode<'tree>>,
-    errors: &impl ErrorSink,
-) -> Result<PhoTier, crate::CstFailure> {
-    parse_pho_tier_inner(PhoBodyTier::Pho(node), errors)
+/// Why a `%pho` or `%mod` tier node did not become a [`PhoTier`].
+///
+/// Either way the caller retains the tier's source line as the unparsed
+/// variant: a tier is never built from part of a body, and no word is made
+/// up to stand for text that could not be read.
+#[derive(Debug)]
+pub enum PhoTierFailure {
+    /// The typed tree could not be read: a defect of the producer, reported
+    /// as an internal error.
+    Cst(crate::CstFailure),
+    /// The tree was read, and its body is not a phonology body.
+    Word,
 }
 
-/// Decode a `%mod` tier admitted by its owning parsed source.
-pub fn parse_mod_tier<'tree>(
-    node: SourceBound<'tree, '_, ModDependentTierNode<'tree>>,
-    errors: &impl ErrorSink,
-) -> Result<PhoTier, crate::CstFailure> {
-    parse_pho_tier_inner(PhoBodyTier::Mod(node), errors)
+impl From<crate::CstFailure> for PhoTierFailure {
+    fn from(failure: crate::CstFailure) -> Self {
+        Self::Cst(failure)
+    }
 }
 
-/// Each tier owns its node and source. The model tag and extractor are derived
-/// together; neither a mismatched tier kind nor unrelated text can be supplied.
-enum PhoBodyTier<'tree, 'source> {
-    Pho(SourceBound<'tree, 'source, PhoDependentTierNode<'tree>>),
-    Mod(SourceBound<'tree, 'source, ModDependentTierNode<'tree>>),
+impl From<PhoWordError> for PhoTierFailure {
+    fn from(_: PhoWordError) -> Self {
+        Self::Word
+    }
 }
 
-/// Per-rule admission proves ordinary composite bodies present. Nested lexical
-/// recovery remains independent of this envelope proof.
-fn parse_pho_tier_inner(
-    tier: PhoBodyTier<'_, '_>,
-    errors: &impl ErrorSink,
-) -> Result<PhoTier, crate::CstFailure> {
-    let (tier_type, node, body) = match tier {
-        PhoBodyTier::Pho(n) => {
-            let children = crate::parser::typed_cst::extract_envelope(n)?;
-            surface_displaced(
-                &children.children().unexpected,
-                "pho_dependent_tier",
-                n.source(),
-                errors,
-            );
-            let SourceSlotView::Present(body) = children.field_child_2().slot().view();
-            (PhoTierType::Pho, n.raw_node(), body.read()?)
+impl PhoTierFailure {
+    /// Report why the tier at `tier_node` is retained as unparsed source.
+    ///
+    /// A refused body gets the code and the message the other backend gives
+    /// a `%pho` or `%mod` body it cannot parse, so the same line reads the
+    /// same way through either parser.
+    pub(crate) fn report(
+        self,
+        tier: PhoTierType,
+        tier_node: tree_sitter::Node<'_>,
+        source: &str,
+        errors: &impl ErrorSink,
+    ) {
+        use talkbank_model::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
+        match self {
+            Self::Cst(failure) => {
+                crate::parser::typed_cst::report_cst_failure(tier_node, source, failure, errors);
+            }
+            Self::Word => {
+                let span = crate::parser::node_span::span_of(tier_node);
+                errors.report(ParseError::new(
+                    ErrorCode::UnparsableContent,
+                    DiagnosticLocation::new(span),
+                    ErrorContext::new(source, span, tier_node.kind()),
+                    tier.unreadable_body_message(),
+                ));
+            }
         }
-        PhoBodyTier::Mod(n) => {
-            let children = crate::parser::typed_cst::extract_envelope(n)?;
-            surface_displaced(
-                &children.children().unexpected,
-                "mod_dependent_tier",
-                n.source(),
-                errors,
-            );
-            let SourceSlotView::Present(body) = children.field_child_2().slot().view();
-            (PhoTierType::Mod, n.raw_node(), body.read()?)
+    }
+}
+
+// The selected native envelope supplies both the source of the report and
+// the body to decode. The same groups reader serves the direct PHO CST adapter.
+macro_rules! healthy_phonology_tier {
+    ($name:ident, $node:ident, $rule:ident, $prefix:ident, $kind:ident) => {
+        located_envelope!($node, $rule, $prefix, PhoGroupsNode, pho_groups);
+
+        pub(in crate::parser) fn $name<'tree, 'source>(
+            selected: HealthyTierEnvelope<'tree, 'source, PhoGroupsNode<'tree>>,
+            errors: &impl ErrorSink,
+        ) -> ParseOutcome<PhoTier> {
+            selected.lower(|body, source, span| match lower_pho_groups(body) {
+                Ok(items) => ParseOutcome::Parsed(PhoTier::new(span, items)),
+                Err(failure) => {
+                    failure.report(
+                        PhoTierType::$kind,
+                        source.raw_node(),
+                        source.source(),
+                        errors,
+                    );
+                    ParseOutcome::Rejected
+                }
+            })
         }
     };
-    let items = parse_pho_groups(body, errors)?;
-    Ok(PhoTier::new(span_of(node), tier_type, items))
 }
 
-/// Traverse the generated first group and repeated separator/group pairs.
-fn parse_pho_groups<'tree>(
-    typed: SourceBound<'tree, '_, PhoGroupsNode<'tree>>,
-    errors: &impl ErrorSink,
-) -> Result<Vec<PhoItem>, crate::CstFailure> {
-    let source = typed.source();
-    let groups = typed.extract_canonical()?;
-    let mut items = Vec::with_capacity(groups.field_child_1().slot().iter().len() + 1);
-    push_pho_group(groups.field_child_0().slot(), errors, &mut items)?;
-    for element in groups.field_child_1().slot().iter() {
-        match element.slot().view() {
-            SourceSlotView::Present(pair) => {
-                push_pho_separator(pair.field_child_0().slot(), errors, "pho_groups");
-                push_pho_group(pair.field_child_1().slot(), errors, &mut items)?;
-                for node in pair.field_unexpected().iter() {
-                    surface_displaced(&[node.raw_node()], "pho_groups", node.source(), errors);
-                }
-            }
-            SourceSlotView::Error(raw) => {
-                errors.report(unexpected_node_error(raw.raw_node(), source, "pho_groups"));
-            }
-            SourceSlotView::Absent(never) => match never {},
-            SourceSlotView::Missing(never) | SourceSlotView::Unexpected(never) => match never {},
-        }
-    }
-    surface_displaced(&groups.children().unexpected, "pho_groups", source, errors);
-    Ok(items)
-}
-
-/// Decode present groups, diagnose Error, and omit absent positions.
-/// Compiled admission excludes MISSING at this composite group position.
-fn push_pho_group<'tree, A: crate::generated_traversal::Absence>(
-    slot: SourceField<
-        '_,
-        'tree,
-        '_,
-        NonMissingKindSlot<'tree, PhoGroupNode<'tree>, crate::generated_traversal::Raw, A>,
-    >,
-    errors: &impl ErrorSink,
-    items: &mut Vec<PhoItem>,
-) -> Result<(), crate::CstFailure> {
-    let source = slot.source();
-    match slot.view() {
-        SourceSlotView::Present(group) => {
-            items.extend(extract_pho_group_items(group.read()?, errors)?);
-        }
-        SourceSlotView::Error(raw) => {
-            errors.report(unexpected_node_error(raw.raw_node(), source, "pho_groups"));
-        }
-        SourceSlotView::Absent(_) => {}
-        SourceSlotView::Unexpected(never) => match never {},
-    }
-    Ok(())
-}
-
-/// Preserve the entire admitted group's text when structural recovery needs it.
-pub(crate) fn fallback_group_as_text<'tree>(
-    node: SourceBound<'tree, '_, PhoGroupNode<'tree>>,
-) -> Vec<PhoItem> {
-    let text = node.text();
-    if text.is_empty() {
-        Vec::new()
-    } else {
-        vec![PhoItem::Word(PhoWord::new(text))]
-    }
-}
-
-/// Builds group from words for downstream use.
-pub(crate) fn build_group_from_words(words: Vec<&str>) -> Vec<PhoItem> {
-    if !words.is_empty() {
-        let pho_words: Vec<PhoWord> = words.into_iter().map(PhoWord::new).collect();
-        vec![PhoItem::Group(PhoGroupWords::new(pho_words))]
-    } else {
-        vec![]
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::TreeSitterParser;
-    use crate::generated_traversal::SourceBindingError;
-
-    /// Direct ownership boundary evidence, not a claim that the valid fixture
-    /// selects fallback through the production recovery extractor.
-    #[test]
-    fn typed_phonology_fallback_preserves_text_from_its_owning_parse() {
-        let source = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../corpus/reference/tiers/pho-groupings.cha"
-        ));
-        let parser = TreeSitterParser::new().expect("grammar");
-        let parsed = parser
-            .parse_source_incremental(source, None)
-            .expect("parse");
-        let other = parser
-            .parse_source_incremental(source, None)
-            .expect("independent parse");
-        let mut witnessed = 0;
-        for node in parsed.root().expect("root").descendants() {
-            let node = node.expect("source-bound descendant");
-            let Some(group) = node.typed::<PhoGroupNode>() else {
-                continue;
-            };
-            assert_eq!(
-                fallback_group_as_text(group),
-                vec![PhoItem::Word(PhoWord::new(group.text()))]
-            );
-            assert!(matches!(
-                other.bind(group.raw_node()),
-                Err(SourceBindingError::ForeignTree)
-            ));
-            witnessed += 1;
-        }
-        assert!(witnessed > 0);
-    }
-}
+healthy_phonology_tier!(
+    parse_healthy_pho_envelope,
+    PhoDependentTierNode,
+    pho_dependent_tier,
+    pho_tier_prefix,
+    Pho
+);
+healthy_phonology_tier!(
+    parse_healthy_mod_envelope,
+    ModDependentTierNode,
+    mod_dependent_tier,
+    mod_tier_prefix,
+    Mod
+);

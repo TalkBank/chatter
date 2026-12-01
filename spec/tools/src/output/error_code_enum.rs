@@ -31,7 +31,7 @@
 use std::fmt::Write as _;
 
 use crate::rust_source::doc_comment;
-use talkbank_spec_vocabulary::registry::{CodeEntry, CodeRegistry};
+use talkbank_spec_vocabulary::registry::{CodeRegistry, RuntimeCode};
 
 /// The file this generator writes inside the model's `codes` module.
 pub const OUTPUT_FILE: &str = "generated_error_code.rs";
@@ -64,7 +64,7 @@ pub fn render(registry: &CodeRegistry) -> String {
 
     out.push_str(ENUM_DOC);
     out.push_str("#[talkbank_derive::error_code_enum]\npub enum ErrorCode {\n");
-    for entry in registry.entries() {
+    for entry in registry.runtime_entries() {
         push_variant(&mut out, entry);
     }
     out.push_str("}\n");
@@ -86,11 +86,11 @@ pub fn render(registry: &CodeRegistry) -> String {
 /// what noticed.
 ///
 /// [`format_generated_rust`]: crate::rust_source::format_generated_rust
-fn push_variant(out: &mut String, entry: &CodeEntry) {
+fn push_variant(out: &mut String, entry: RuntimeCode<'_>) {
     out.push_str(&doc_comment(entry.rustdoc().lines()));
     let _ = writeln!(out, "\n#[code(\"{}\")]", entry.code());
     // ONE owner for "which statuses mean the check does not run". It was the
-    // deleted gate's `as_check_status`, whose policy is now `Status::is_enforced`.
+    // deleted gate's `as_check_status`, whose policy is now `RuntimeStatus::is_enforced`.
     if !entry.status().is_enforced() {
         out.push_str("#[status(planned)]\n");
     } else if !entry.rules().is_default() {
@@ -142,10 +142,21 @@ const ENUM_DOC: &str = "\
 #[cfg(test)]
 mod tests {
     use super::render;
-    use talkbank_spec_vocabulary::registry::CodeRegistry;
+    use talkbank_spec_vocabulary::registry::{CodeRegistry, RegistryError};
 
-    fn registry() -> CodeRegistry {
-        CodeRegistry::parse(
+    // Test state generated-diagnostic-wire: raw registry TOML and emitted Rust stay in memory.
+    // Test concurrency generated-diagnostic-isolation: each invocation owns its registry and output buffer.
+
+    /// Guards: Registered enforcement and documentation appear together in the generated Rust.
+    /// Kind: wire
+    /// Not a type: Registry admission resolves each variant, status, and summary. The emitted
+    ///   Rust must put the correct attributes on each named variant and render a retirement as a
+    ///   comment with its stated reason.
+    /// State: [generated-diagnostic-wire]
+    /// Concurrency: [generated-diagnostic-isolation]
+    #[test]
+    fn admitted_codes_render_their_exact_rust_contract() -> Result<(), RegistryError> {
+        let registry = CodeRegistry::parse(
             "[[retired]]\ncode = 'W601'\nreason = 'renumbered to E756'\n\
              [[code]]\ncode = 'E001'\nvariant = 'InternalError'\n\
              summary = 'Internal error.'\nkind = 'Invalidity'\n\
@@ -153,56 +164,26 @@ mod tests {
              [[code]]\ncode = 'E003'\nvariant = 'EmptyString'\n\
              summary = 'Input string is empty.'\nkind = 'Invalidity'\n\
              status = 'not_implemented'\n",
-        )
-        .expect("well-formed")
+        )?;
+        let source = render(&registry);
+        for expected in [
+            "// W601: renumbered to E756",
+            "/// Internal error.\n#[code(\"E001\")]\nInternalError,",
+            "/// Input string is empty.\n#[code(\"E003\")]\n#[status(planned)]\nEmptyString,",
+        ] {
+            assert!(source.contains(expected), "missing {expected}:\n{source}");
+        }
+        Ok(())
     }
 
-    /// The attribute is emitted from the STATUS, which is the whole of R1's
-    /// first deletion: there is no second copy for a gate to reconcile.
+    /// Guards: Multi-paragraph registry summaries retain a Rustdoc paragraph break.
+    /// Kind: wire
+    /// Not a type: CodeRegistry admits multiline text. The rendered Rust and its schema
+    ///   documentation need a bare doc-comment line between the two actual paragraphs.
+    /// State: [generated-diagnostic-wire]
+    /// Concurrency: [generated-diagnostic-isolation]
     #[test]
-    fn only_a_not_implemented_status_is_marked_planned() {
-        let source = render(&registry());
-        let implemented = source
-            .split("InternalError")
-            .next()
-            .expect("text before the first variant");
-        assert!(
-            !implemented.ends_with("#[status(planned)]\n"),
-            "an implemented code must not be marked planned:\n{source}"
-        );
-        assert!(
-            source.contains("#[status(planned)]\nEmptyString,"),
-            "a not_implemented code must be marked planned:\n{source}"
-        );
-    }
-
-    /// Retired numbers reach the reader who arrives at the enum first, with
-    /// the reason the registry recorded.
-    #[test]
-    fn retired_numbers_are_listed_with_their_reasons() {
-        let source = render(&registry());
-        assert!(source.contains("// W601: renumbered to E756"), "{source}");
-    }
-
-    /// A wire-format property of the emitted text: the summary becomes the
-    /// variant's rustdoc, which is what puts a placeholder description
-    /// somewhere embarrassing enough to get fixed.
-    #[test]
-    fn the_summary_becomes_the_variants_rustdoc() {
-        let source = render(&registry());
-        assert!(
-            source.contains("/// Input string is empty.\n#[code(\"E003\")]"),
-            "{source}"
-        );
-    }
-
-    /// A paragraph break survives into the emitted source as a bare `///`.
-    ///
-    /// The regression this pins: emitting the doc with one `writeln!` turned
-    /// every multi-paragraph rustdoc into a run-on sentence, and it reached
-    /// `schema/chat-file.schema.json` before anything noticed.
-    #[test]
-    fn a_paragraph_break_emits_as_a_bare_doc_line() {
+    fn a_paragraph_break_emits_as_a_bare_doc_line() -> Result<(), RegistryError> {
         let toml = [
             "[[code]]",
             "code = 'E001'",
@@ -212,10 +193,11 @@ mod tests {
             "status = 'implemented'",
         ]
         .join("\n");
-        let source = render(&CodeRegistry::parse(&toml).expect("well-formed"));
+        let source = render(&CodeRegistry::parse(&toml)?);
         assert!(
             source.contains("/// First.\n///\n/// Second.\n"),
             "{source}"
         );
+        Ok(())
     }
 }

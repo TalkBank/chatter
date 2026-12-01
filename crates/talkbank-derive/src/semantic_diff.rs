@@ -4,9 +4,13 @@ use proc_macro2::TokenStream;
 use quote::quote;
 
 use crate::bindings::{SemanticBindings, TypeArguments};
-use crate::field_plan::{BodyPlan, FieldsPlan, InputPlan, Semantic};
+use crate::field_plan::{BodyPlan, FieldAccess, FieldsPlan, InputPlan, PatternUse, Semantic};
 
-fn field_diffs(fields: &FieldsPlan, bound: bool, bindings: &SemanticBindings) -> TokenStream {
+fn field_diffs(
+    fields: &FieldsPlan,
+    access: FieldAccess,
+    bindings: &SemanticBindings,
+) -> TokenStream {
     let other = &bindings.other;
     let path = &bindings.path;
     let report = &bindings.report;
@@ -18,10 +22,13 @@ fn field_diffs(fields: &FieldsPlan, bound: bool, bindings: &SemanticBindings) ->
         let member = &field.member;
         let left = &field.left;
         let right = &field.right;
-        let call = if bound {
-            quote! { crate::model::SemanticDiff::semantic_diff_into(#left, #right, #path, #report, #ctx); }
-        } else {
-            quote! { crate::model::SemanticDiff::semantic_diff_into(&self.#member, &#other.#member, #path, #report, #ctx); }
+        let call = match access {
+            FieldAccess::Binding => {
+                quote! { crate::model::SemanticDiff::semantic_diff_into(#left, #right, #path, #report, #ctx); }
+            }
+            FieldAccess::Member => {
+                quote! { crate::model::SemanticDiff::semantic_diff_into(&self.#member, &#other.#member, #path, #report, #ctx); }
+            }
         };
         quote! {
             if #report.is_truncated() { break #block; }
@@ -30,7 +37,7 @@ fn field_diffs(fields: &FieldsPlan, bound: bool, bindings: &SemanticBindings) ->
             #path.pop();
         }
     });
-    let span = fields.span_expr(bound);
+    let span = fields.span_expr(access);
     quote! {
         let #previous = #ctx.push_location(#span);
         #block: { #(#diffs)* }
@@ -58,14 +65,16 @@ pub(crate) fn impl_semantic_diff(input: &InputPlan<Semantic>) -> TokenStream {
             if fields.active().next().is_none() {
                 quote! { let _ = (#other, #path, #report, #ctx); }
             } else {
-                field_diffs(fields, false, bindings)
+                field_diffs(fields, FieldAccess::Member, bindings)
             }
         }
         BodyPlan::Enum(variants) => {
             let arms = variants.iter().map(|variant| {
-                let left = variant.fields.pattern(&variant.name, false, true);
-                let right = variant.fields.pattern(&variant.name, true, true);
-                let diffs = field_diffs(&variant.fields, true, bindings);
+                let left = variant
+                    .fields
+                    .pattern(&variant.name, PatternUse::LeftWithContext);
+                let right = variant.fields.pattern(&variant.name, PatternUse::Right);
+                let diffs = field_diffs(&variant.fields, FieldAccess::Binding, bindings);
                 quote! { (#left, #right) => { #diffs } }
             });
             let names: Vec<_> = variants

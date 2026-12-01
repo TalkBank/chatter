@@ -3,9 +3,7 @@
 
 use super::admitted::EndingField;
 use super::*;
-use talkbank_parser::generated_traversal::{
-    BulletNode, NodeSlot, PostcodeNode, TierBodyNode, UtteranceEndNode,
-};
+use talkbank_parser::generated_views::{BulletNode, PostcodeNode, TierBodyNode, UtteranceEndNode};
 
 const CONTROL: &str = include_str!("../../../../corpus/reference/content/body-ending-controls.cha");
 const WORDS: [&str; 4] = ["alder", "maple", "pine", "larch"];
@@ -25,21 +23,22 @@ enum TailPolicy {
     Recovery,
 }
 
+/// `path` is the example file already checked to hold `candidate`, from
+/// `Candidate::fixture` or `Candidate::example`.
 fn check_candidate(
     candidate: &Candidate<'_>,
-    stem: &str,
-    index: usize,
+    path: std::path::PathBuf,
     verdict: Verdict,
     policy: TailPolicy,
     failures: &mut Vec<String>,
 ) {
-    let path = candidate.fixture(stem, index);
+    // The example's name, for messages.
+    let label = path
+        .file_stem()
+        .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
     let file = observe(candidate, verdict, NativeNeighbors::Isolated, failures);
     let parser = TreeSitterParser::new().expect("parser");
-    let native = parser
-        .parse_source_incremental(&candidate.source, None)
-        .expect("source-owned native observation");
-    let root = native.root().expect("source owner");
+    let root = file.native.root().expect("source owner");
     let mut main = None;
     let mut body = None;
     let mut ending = None;
@@ -63,28 +62,24 @@ fn check_candidate(
     let main = main.expect("this deck retains a main carrier");
     let body = body.expect("this deck retains a body carrier");
     let ending = ending.expect("this deck retains an ending carrier");
-    let main_slots = main.extract();
-    let SourceSlotView::Present(positioned_body) = main_slots.field_child_5().slot().view() else {
-        panic!("this finite deck has a positioned body, not displaced-body evidence");
+    let main_view =
+        talkbank_parser::generated_views::main_tier::SourceView::of(main).expect("main placement");
+    let SourceMember::Present(positioned_body) = main_view.body().tier_body() else {
+        panic!("the authored tier has a positioned body");
     };
-    assert_eq!(
-        positioned_body.read().expect("body owner").raw_node(),
-        body.raw_node()
-    );
-    let body_slots = body.extract();
+    assert_eq!(positioned_body.raw_node(), body.raw_node());
+    let body_view =
+        talkbank_parser::generated_views::tier_body::SourceView::of(body).expect("body placement");
     assert!(matches!(
-        body_slots.field_content_2().slot().view(),
-        SourceSlotView::Present(_)
+        body_view.body().content(),
+        SourceMember::Present(_)
     ));
-    let SourceSlotView::Present(positioned_end) = body_slots.field_ending().slot().view() else {
-        panic!("omitted terminators do not establish absent ending carriers");
+    let SourceMember::Present(positioned_end) = body_view.body().ending() else {
+        panic!("the authored body has a positioned ending");
     };
-    assert_eq!(
-        positioned_end.read().expect("ending owner").raw_node(),
-        ending.raw_node()
-    );
+    assert_eq!(positioned_end.raw_node(), ending.raw_node());
     println!(
-        "{stem}_{index}: main={:?}, body={:?}, ending={:?}",
+        "{label}: main={:?}, body={:?}, ending={:?}",
         (main.raw_node().byte_range(), main.raw_node().has_error()),
         (body.raw_node().byte_range(), body.raw_node().has_error()),
         (
@@ -116,17 +111,11 @@ fn check_candidate(
                 healthy_ending,
                 "body cases have healthy actual ending carriers"
             );
-            let associated = ending.extract();
-            let slots = associated.children();
-            let terminator = match slots.child_0.slot() {
-                Some(NodeSlot::Present(choice)) => Some(
-                    candidate
-                        .source
-                        .get(choice.raw_node().byte_range())
-                        .expect("native terminator")
-                        .to_owned(),
-                ),
-                None => None,
+            let view = talkbank_parser::generated_views::utterance_end::SourceView::of(ending)
+                .expect("ending placement");
+            let terminator = match view.body().part0() {
+                SourceMember::Present(child) => Some(child.text().to_owned()),
+                SourceMember::Absent => None,
                 other => panic!("healthy ending's terminator: {other:?}"),
             };
             let range = ending.raw_node().byte_range();
@@ -153,7 +142,7 @@ fn check_candidate(
                     .as_ref()
                     .map(WriteChat::to_chat_string),
                 terminator,
-                "{stem}_{index}: actual native terminator"
+                "{label}: actual native terminator"
             );
             assert_eq!(
                 actual
@@ -163,7 +152,7 @@ fn check_candidate(
                     .map(WriteChat::to_chat_string)
                     .collect::<Vec<_>>(),
                 codes,
-                "{stem}_{index}: actual native final codes"
+                "{label}: actual native final codes"
             );
             if let Some(bullet) = bullet {
                 let expected = expected
@@ -183,7 +172,7 @@ fn check_candidate(
                         .as_ref()
                         .and_then(talkbank_model::BulletState::as_parsed)
                         .is_some_and(|value| expected.semantic_eq(value)),
-                    "{stem}_{index}: healthy grammar-owned terminal timing lost"
+                    "{label}: healthy grammar-owned terminal timing lost"
                 );
             }
         }
@@ -199,7 +188,7 @@ fn check_candidate(
                 })
             {
                 failures.push(format!(
-                    "{stem}_{index}: terminator omission lost its ending payload"
+                    "{label}: terminator omission lost its ending payload"
                 ));
             }
         }
@@ -207,7 +196,7 @@ fn check_candidate(
             assert_eq!(
                 healthy_ending,
                 matches!(boundary, BulletBoundary::DecoderRefusal),
-                "legacy syntax recovery is not a clean numeric decoder rejection"
+                "native syntax and numeric decoder boundaries"
             );
             if !actual.is_some_and(|actual| {
                 expected
@@ -224,7 +213,7 @@ fn check_candidate(
                     )
             }) {
                 failures.push(format!(
-                    "{stem}_{index}: bullet refusal invented timing or lost codes"
+                    "{label}: bullet refusal invented timing or lost codes"
                 ));
             }
         }
@@ -245,9 +234,7 @@ fn check_candidate(
             | TailPolicy::Recovery
             | TailPolicy::RejectedBullet(BulletBoundary::SyntaxRecovery) => {
                 if !matches!(outcome, ParseOutcome::Rejected) || errors.is_empty() {
-                    failures.push(format!(
-                        "{stem}_{index}: syntax recovery admitted as a fragment"
-                    ));
+                    failures.push(format!("{label}: syntax recovery admitted as a fragment"));
                 }
             }
             TailPolicy::RejectedBullet(BulletBoundary::DecoderRefusal) => {
@@ -256,7 +243,7 @@ fn check_candidate(
                     .iter()
                     .any(|error| error.code.as_str() == "E360")
                 {
-                    failures.push(format!("{stem}_{index}: fragment bullet refusal lost"));
+                    failures.push(format!("{label}: fragment bullet refusal lost"));
                 }
                 if let ParseOutcome::Parsed(main) = outcome {
                     assert!(
@@ -273,8 +260,12 @@ fn check_candidate(
     }
 }
 
-#[test]
-fn admitted_body_ending_control_owns_complete_token_edits() {
+fn body_control() -> &'static AdmittedControl {
+    static CONTROL: std::sync::OnceLock<AdmittedControl> = std::sync::OnceLock::new();
+    CONTROL.get_or_init(admit_body_control)
+}
+
+fn admit_body_control() -> AdmittedControl {
     let control = AdmittedControl::parse(CONTROL);
     for (field, spelling) in [
         (EndingField::Terminator, "."),
@@ -287,11 +278,7 @@ fn admitted_body_ending_control_owns_complete_token_edits() {
         assert_eq!(owner.source().get(range.clone()), Some(spelling));
         assert!(tier.start <= range.start && range.end <= tier.end);
     }
-    let parser = TreeSitterParser::new().expect("parser");
-    let native = parser
-        .parse_source_incremental(CONTROL, None)
-        .expect("native producer");
-    let root = native.root().expect("source owner");
+    let root = control.parsed_source().root().expect("source owner");
     for word in WORDS.into_iter().chain(["hazel"]) {
         let word = control.word(word);
         let expected = control
@@ -312,45 +299,85 @@ fn admitted_body_ending_control_owns_complete_token_edits() {
                     == expected.main.location.span().expect("located").start()
             })
             .expect("admitted native main");
-        let main = tier.extract();
-        let SourceSlotView::Present(body) = main.field_child_5().slot().view() else {
+        let main = talkbank_parser::generated_views::main_tier::SourceView::of(tier)
+            .expect("main placement");
+        let SourceMember::Present(body) = main.body().tier_body() else {
             panic!("control has a positioned body");
         };
-        let body = body.read().expect("same owner");
-        let body = body.extract();
-        assert!(matches!(
-            body.field_content_2().slot().view(),
-            SourceSlotView::Present(_)
-        ));
-        assert!(matches!(
-            body.field_ending().slot().view(),
-            SourceSlotView::Present(_)
-        ));
+        let body = talkbank_parser::generated_views::tier_body::SourceView::of(
+            body.typed::<talkbank_parser::generated_views::TierBodyNode>()
+                .expect("a tier body at the body position"),
+        )
+        .expect("body placement");
+        assert!(matches!(body.body().content(), SourceMember::Present(_)));
+        assert!(matches!(body.body().ending(), SourceMember::Present(_)));
         assert!(expected.main.content.terminator.is_some());
         assert!(!expected.main.content.postcodes.is_empty());
         assert!(expected.main.content.bullet.is_some());
     }
+    control
 }
 
+// Test concurrency talkbank-parser-tests-body-ending-recovery-corpus-isolation: the shared control
+// is immutable. Every candidate, native CST, finding collection and failure inventory is locally
+// owned.
+
+// Test state talkbank-parser-tests-body-ending-recovery-corpus-state: canonical reference/spec
+// bytes are immutable. Each candidate owns edited source and its native observation. A shared
+// OnceLock admits the healthy control and source slots once.
+
+/// Guards: Malformed body bytes preserve healthy native ending payloads
+/// Kind: boundary
+/// Not a type: AdmittedControl retains its producing CST and validated source. Its private edit
+///   issuers bind complete tokens to that owner. MainObservation retains the producing candidate
+///   CST, completed parse diagnostics and alignment ModelReview together, and shared control
+///   admission establishes the finite ending-carrier prerequisites once. Bare ampersands and
+///   unclosed replacements at four authored words must retain actual native terminator, codes and
+///   bullet fields while strict fragments refuse.
+/// State: [talkbank-parser-tests-body-ending-recovery-corpus-state]
+/// Concurrency: [talkbank-parser-tests-body-ending-recovery-corpus-isolation]
 #[test]
 fn body_marker_and_unclosed_replacement_specs_preserve_healthy_endings() {
-    let control = AdmittedControl::parse(CONTROL);
+    let control = body_control();
     let mut failures = Vec::new();
-    for (position, word) in WORDS.into_iter().enumerate() {
-        for (index, replacement) in [
-            (position + 2, "&".to_owned()),
-            (position + 6, format!("{word} [: branch")),
+    // An unclosed replacement before the last word's ending runs into the
+    // ending itself, which leaves a required element missing (E342).
+    for (word, bare_marker, unclosed, unclosed_verdict) in [
+        (
+            "alder",
+            "rules/E316/alder-replace-one-word-with-a-bare-marker.cha",
+            "rules/E316/alder-unclosed-replacement-before-the-ending.cha",
+            Verdict::ParseInTier("E316"),
+        ),
+        (
+            "maple",
+            "rules/E316/maple-replace-one-word-with-a-bare-marker.cha",
+            "rules/E316/maple-unclosed-replacement-before-the-ending.cha",
+            Verdict::ParseInTier("E316"),
+        ),
+        (
+            "pine",
+            "rules/E316/pine-replace-one-word-with-a-bare-marker.cha",
+            "rules/E316/pine-unclosed-replacement-before-the-ending.cha",
+            Verdict::ParseInTier("E316"),
+        ),
+        (
+            "larch",
+            "rules/E316/larch-replace-one-word-with-a-bare-marker.cha",
+            "rules/E316/larch-unclosed-replacement-before-the-ending.cha",
+            Verdict::ParseInTier("E342"),
+        ),
+    ] {
+        for (example, replacement, verdict) in [
+            (bare_marker, "&".to_owned(), Verdict::Parse("E316")),
+            (unclosed, format!("{word} [: branch"), unclosed_verdict),
         ] {
-            let candidate = Candidate::word(&control, word, &replacement);
-            let verdict = match index {
-                6..=8 => Verdict::ParseInTier("E316"),
-                9 => Verdict::ParseInTier("E342"),
-                _ => Verdict::Parse("E316"),
-            };
+            let candidate = Candidate::word(control, word, &replacement);
             check_candidate(
                 &candidate,
-                "E316_body_ending",
-                index,
+                candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
+                    example,
+                )),
                 verdict,
                 TailPolicy::NativeCarrier,
                 &mut failures,
@@ -360,20 +387,54 @@ fn body_marker_and_unclosed_replacement_specs_preserve_healthy_endings() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// Guards: Malformed replacement delimiters retain their specified diagnostic routing
+/// Kind: boundary
+/// Not a type: AdmittedControl retains its producing CST and validated source. Its private edit
+///   issuers bind complete tokens to that owner. MainObservation retains the producing candidate
+///   CST, completed parse diagnostics and alignment ModelReview together, and shared control
+///   admission establishes the finite ending-carrier prerequisites once. Empty replacements and
+///   unmatched closing brackets must select E376 or E316 in eight authored byte edits while
+///   preserving healthy endings.
+/// State: [talkbank-parser-tests-body-ending-recovery-corpus-state]
+/// Concurrency: [talkbank-parser-tests-body-ending-recovery-corpus-isolation]
 #[test]
 fn empty_replacements_and_unmatched_delimiters_keep_specific_routing() {
-    let control = AdmittedControl::parse(CONTROL);
+    let control = body_control();
     let mut failures = Vec::new();
-    for (position, word) in WORDS.into_iter().enumerate() {
-        for (stem, code, replacement) in [
-            ("E376_body_ending", "E376", format!("{word} [:]")),
-            ("E375_body_ending", "E316", format!("{word} ]]]]")),
+    // Each word's empty replacement (E376) and unmatched closing brackets
+    // (E316).
+    for (word, empty_replacement, unmatched_brackets) in [
+        (
+            "alder",
+            "rules/E376/alder-empty-replacement.cha",
+            "rules/E375/alder-unmatched-closing-annotation-delimiters.cha",
+        ),
+        (
+            "maple",
+            "rules/E376/maple-empty-replacement.cha",
+            "rules/E375/maple-unmatched-closing-annotation-delimiters.cha",
+        ),
+        (
+            "pine",
+            "rules/E376/pine-empty-replacement.cha",
+            "rules/E375/pine-unmatched-closing-annotation-delimiters.cha",
+        ),
+        (
+            "larch",
+            "rules/E376/larch-empty-replacement.cha",
+            "rules/E375/larch-unmatched-closing-annotation-delimiters.cha",
+        ),
+    ] {
+        for (example, code, replacement) in [
+            (empty_replacement, "E376", format!("{word} [:]")),
+            (unmatched_brackets, "E316", format!("{word} ]]]]")),
         ] {
-            let candidate = Candidate::word(&control, word, &replacement);
+            let candidate = Candidate::word(control, word, &replacement);
             check_candidate(
                 &candidate,
-                stem,
-                position + 2,
+                candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
+                    example,
+                )),
                 Verdict::Parse(code),
                 TailPolicy::NativeCarrier,
                 &mut failures,
@@ -383,20 +444,43 @@ fn empty_replacements_and_unmatched_delimiters_keep_specific_routing() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// Guards: Malformed ending tokens retain exact recovery source ownership
+/// Kind: boundary
+/// Not a type: AdmittedControl retains its producing CST and validated source. Its private edit
+///   issuers bind complete tokens to that owner. MainObservation retains the producing candidate
+///   CST, completed parse diagnostics and alignment ModelReview together, and shared control
+///   admission establishes the finite ending-carrier prerequisites once. Stray terminator text,
+///   empty postcode and malformed bullet bytes must retain their actual CST recovery carrier and
+///   readable diagnostic spans.
+/// State: [talkbank-parser-tests-body-ending-recovery-corpus-state]
+/// Concurrency: [talkbank-parser-tests-body-ending-recovery-corpus-isolation]
 #[test]
 fn malformed_ending_tokens_remain_source_owned_recovery() {
-    let control = AdmittedControl::parse(CONTROL);
+    let control = body_control();
     let mut failures = Vec::new();
-    for (index, field, replacement) in [
-        (10, EndingField::Terminator, ". stray"),
-        (11, EndingField::FirstPostcode, "[+ ]"),
-        (12, EndingField::Bullet, "\u{15}500x600\u{15}"),
+    for (example, field, replacement) in [
+        (
+            "rules/E316/a-word-after-the-final-terminator.cha",
+            EndingField::Terminator,
+            ". stray",
+        ),
+        (
+            "rules/E316/malformed-first-final-postcode.cha",
+            EndingField::FirstPostcode,
+            "[+]",
+        ),
+        (
+            "rules/E316/malformed-terminal-bullet-syntax.cha",
+            EndingField::Bullet,
+            "\u{15}500x600\u{15}",
+        ),
     ] {
         let candidate = Candidate::replace(control.ending_edit("hazel", field), replacement);
         check_candidate(
             &candidate,
-            "E316_body_ending",
-            index,
+            candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
+                example,
+            )),
             Verdict::Parse("E316"),
             TailPolicy::Recovery,
             &mut failures,
@@ -405,15 +489,26 @@ fn malformed_ending_tokens_remain_source_owned_recovery() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// Guards: Terminator omission preserves ordered codes and original timing
+/// Kind: policy
+/// Not a type: AdmittedControl retains its producing CST and validated source. Its private edit
+///   issuers bind complete tokens to that owner. MainObservation retains the producing candidate
+///   CST, completed parse diagnostics and alignment ModelReview together, and shared control
+///   admission establishes the finite ending-carrier prerequisites once. Removing the admitted
+///   period must select E305 during validation while native ending and model preserve the existing
+///   postcodes and terminal bullet.
+/// State: [talkbank-parser-tests-body-ending-recovery-corpus-state]
+/// Concurrency: [talkbank-parser-tests-body-ending-recovery-corpus-isolation]
 #[test]
 fn omitted_terminator_retains_ordered_codes_and_terminal_timing() {
-    let control = AdmittedControl::parse(CONTROL);
+    let control = body_control();
     let candidate = Candidate::replace(control.ending_edit("hazel", EndingField::Terminator), "");
     let mut failures = Vec::new();
     check_candidate(
         &candidate,
-        "E305_body_ending",
-        2,
+        candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
+            "rules/E305/no-terminator-before-postcodes-and-bullet.cha",
+        )),
         Verdict::Validation("E305"),
         TailPolicy::MissingTerminator,
         &mut failures,
@@ -421,13 +516,31 @@ fn omitted_terminator_retains_ordered_codes_and_terminal_timing() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// Guards: Rejected terminal timing preserves independent ending fields
+/// Kind: boundary
+/// Not a type: AdmittedControl retains its producing CST and validated source. Its private edit
+///   issuers bind complete tokens to that owner. MainObservation retains the producing candidate
+///   CST, completed parse diagnostics and alignment ModelReview together, and shared control
+///   admission establishes the finite ending-carrier prerequisites once. Malformed syntax and an
+///   overflowing timestamp must distinguish native recovery from numeric decoder refusal and retain
+///   codes plus unparsed bullet bytes.
+/// State: [talkbank-parser-tests-body-ending-recovery-corpus-state]
+/// Concurrency: [talkbank-parser-tests-body-ending-recovery-corpus-isolation]
 #[test]
 fn rejected_terminal_bullets_preserve_other_ending_fields() {
-    let control = AdmittedControl::parse(CONTROL);
+    let control = body_control();
     let mut failures = Vec::new();
-    for (index, replacement) in [
-        (2, "\u{15}500_600-\u{15}"),
-        (3, "\u{15}500_18446744073709551616\u{15}"),
+    for (example, replacement, boundary) in [
+        (
+            "rules/E360/unsupported-legacy-terminal-skip-bullet.cha",
+            "\u{15}500_600-\u{15}",
+            BulletBoundary::SyntaxRecovery,
+        ),
+        (
+            "rules/E360/overflowing-terminal-timestamp.cha",
+            "\u{15}500_18446744073709551616\u{15}",
+            BulletBoundary::DecoderRefusal,
+        ),
     ] {
         let candidate = Candidate::replace(
             control.ending_edit("hazel", EndingField::Bullet),
@@ -435,14 +548,11 @@ fn rejected_terminal_bullets_preserve_other_ending_fields() {
         );
         check_candidate(
             &candidate,
-            "E360_body_ending",
-            index,
+            candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
+                example,
+            )),
             Verdict::Parse("E360"),
-            TailPolicy::RejectedBullet(match index {
-                2 => BulletBoundary::SyntaxRecovery,
-                3 => BulletBoundary::DecoderRefusal,
-                _ => unreachable!("authored bullet rows"),
-            }),
+            TailPolicy::RejectedBullet(boundary),
             &mut failures,
         );
     }

@@ -35,6 +35,7 @@ use std::sync::OnceLock;
 /// and validation without external synchronization.
 ///
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct StringInterner {
     cache: DashMap<Arc<str>, Arc<str>>,
 }
@@ -520,10 +521,23 @@ pub fn participant_interner() -> &'static StringInterner {
 mod tests {
     use super::*;
 
+    // Test concurrency model-intern-isolation: each test owns its interner. Its internal
+    // synchronization is exercised by ordinary calls without shared test fixtures.
+
+    // Test state model-intern-state: one test-owned StringInterner and two live Arc handles
+    // observe actual allocation identity. No filesystem or process resource is used.
+
     /// Interning the same string twice returns the same shared allocation.
     ///
     /// Pointer equality is the core guarantee that provides memory savings and
     /// cheap clone semantics in hot code paths.
+    /// Guards: Repeated equal strings share one simultaneously held allocation.
+    /// Kind: measurement
+    /// Not a type: The synchronized interner returns owned Arc handles tied to its actual string
+    ///   population. The real interner must reuse the hello allocation while both returned handles
+    ///   remain alive.
+    /// State: [model-intern-state]
+    /// Concurrency: [model-intern-isolation]
     #[test]
     fn test_interner_deduplicates() {
         let interner = StringInterner::new();
@@ -539,6 +553,13 @@ mod tests {
     /// Distinct strings should not alias to the same interned pointer.
     ///
     /// This protects correctness for equality checks that rely on lexical identity.
+    /// Guards: Distinct strings retain distinct values and allocations.
+    /// Kind: measurement
+    /// Not a type: The synchronized interner returns owned Arc handles tied to its actual string
+    ///   population. The real interner must keep hello and world payloads distinct while both
+    ///   handles are held.
+    /// State: [model-intern-state]
+    /// Concurrency: [model-intern-isolation]
     #[test]
     fn test_interner_different_strings() {
         let interner = StringInterner::new();

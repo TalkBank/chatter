@@ -246,6 +246,17 @@ const ROWS: &[Row] = &[
 /// SURVIVES a type change, and says which category: this is behaviour a
 /// signature cannot describe, the pairing of a linker on one line with a
 /// terminator on an earlier or later one, across speakers.
+/// Guards: Cross utterance linkers preserve specified speaker and terminator pairings
+/// Kind: policy
+/// Not a type: Dialogue derives the document from ordered speaker/line pairs. Its native review
+///   owns completed parse findings and computed validation under closed Rules::StrictLinkers before
+///   yielding diagnostics. Fired expectations bind an exact code to the required message fragment.
+///   Nineteen actual dialogue sequences must distinguish self-completion, other-completion,
+///   quotation directions, intervening speakers and two independent simultaneous faults with exact
+///   code/message obligations.
+/// State: Native parser and validator process in-memory dialogue fixtures with exact expected
+///   findings. No external state is required.
+/// Concurrency: Each dialogue owns its source and completed diagnostics.
 #[test]
 fn every_linker_rule_holds_over_a_parsed_dialogue() -> Result<(), TestError> {
     let mut wrong = Vec::new();

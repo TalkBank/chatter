@@ -17,6 +17,16 @@ fn symbols(editor: &mut Editor, id: u64, query: &str) -> Vec<SymbolInformation> 
         .unwrap_or_default()
 }
 
+/// Guards: Workspace symbols withhold recovered draft text while preserving healthy current
+///   regions.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual
+///   damaged CHI line must never appear as a symbol, MOT must remain navigable and repair must
+///   restore the original symbol set before close clears it.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn workspace_symbols_exclude_unparsed_drafts_and_restore_current_symbols() {
     let (line, original) = SOURCE
@@ -60,9 +70,6 @@ fn workspace_symbols_exclude_unparsed_drafts_and_restore_current_symbols() {
         editor.send(json!({"jsonrpc":"2.0","method":"textDocument/didClose",
             "params":{"textDocument":{"uri":URI}}}));
         assert!(symbols(&mut editor, 6, "").is_empty());
-        editor.send(json!({"jsonrpc":"2.0","id":99,"method":"shutdown"}));
-        assert!(editor.response(99)["error"].is_null());
-        editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-        editor.expect_exit(0);
+        editor.shutdown(99).exit();
     }
 }

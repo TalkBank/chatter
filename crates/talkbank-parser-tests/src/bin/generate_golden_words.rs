@@ -4,8 +4,8 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use clap::Parser;
 use shellexpand::tilde;
@@ -124,7 +124,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 /// Insert lexical words extracted from parsed CHAT lines into the set.
 fn insert_words_from_chat(chat: &ChatFile, collector: &mut BTreeSet<String>, limit: usize) {
-    for line in chat.lines.iter() {
+    for line in chat.lines().iter() {
         if collector.len() >= limit {
             break;
         }
@@ -135,17 +135,14 @@ fn insert_words_from_chat(chat: &ChatFile, collector: &mut BTreeSet<String>, lim
                     break;
                 }
 
-                match content {
-                    UtteranceContent::Word(word) => {
-                        collector.insert(word.to_chat());
-                    }
-                    UtteranceContent::AnnotatedWord(annotated) => {
-                        collector.insert(annotated.inner.to_chat());
-                    }
-                    UtteranceContent::ReplacedWord(replaced) => {
-                        collector.insert(replaced.word.to_chat());
-                    }
-                    _ => {}
+                // A bare word, an annotated word's inner word, or a replaced
+                // word's original; other content holds no top-level word.
+                if let UtteranceContent::Word(word) = content {
+                    collector.insert(word.to_chat());
+                } else if let UtteranceContent::AnnotatedWord(annotated) = content {
+                    collector.insert(annotated.inner.to_chat());
+                } else if let UtteranceContent::ReplacedWord(replaced) = content {
+                    collector.insert(replaced.word.to_chat());
                 }
             }
         }

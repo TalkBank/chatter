@@ -1,23 +1,27 @@
-//! Cardinality admission for a resolved mixed or ambiguous language set.
+//! Cardinality admission for mixed and ambiguous word languages.
 
-use crate::LanguageCode;
+use std::sync::Arc;
+
+use crate::{LanguageCode, LanguageCodeError};
 
 /// At least two language codes, in their authored order.
 ///
 /// This proves cardinality only. Code shape and registry membership retain
-/// their separate shared validation policy. Recovery markers may carry shorter
-/// lists, but those lists cannot be represented as a resolved multi-code set.
-/// The JSON representation remains an array, with the same admission on import.
-///
-/// ```compile_fail
-/// use talkbank_model::MultipleLanguageCodes;
-/// let empty = MultipleLanguageCodes(Vec::new());
-/// ```
+/// their separate shared validation policy. The marker, its resolution and
+/// language metadata share the same immutable list. The JSON representation
+/// remains an array, with the same cardinality admission on import.
 #[derive(
-    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, talkbank_derive::SpanShift,
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    talkbank_derive::SemanticEq,
+    talkbank_derive::SpanShift,
 )]
 #[serde(try_from = "Vec<LanguageCode>")]
-pub struct MultipleLanguageCodes(Vec<LanguageCode>);
+pub struct MultipleLanguageCodes(#[span_shift(skip)] Arc<[LanguageCode]>);
 
 impl schemars::JsonSchema for MultipleLanguageCodes {
     fn schema_name() -> std::borrow::Cow<'static, str> {
@@ -48,13 +52,29 @@ impl TryFrom<Vec<LanguageCode>> for MultipleLanguageCodes {
                 observed: codes.len(),
             })
         } else {
-            Ok(Self(codes))
+            Ok(Self(codes.into()))
         }
     }
 }
 
 impl MultipleLanguageCodes {
+    /// Admit one code and the non-optional remainder after a separator.
+    /// Splitting the remainder always supplies at least one segment. An
+    /// empty segment refuses admission through `LanguageCode::new`.
+    pub(in crate::model) fn from_split(
+        first: &str,
+        remainder: &str,
+        separator: char,
+    ) -> Result<Self, LanguageCodeError> {
+        std::iter::once(first)
+            .chain(remainder.split(separator))
+            .map(LanguageCode::new)
+            .collect::<Result<Arc<[_]>, _>>()
+            .map(Self)
+    }
+
     /// Borrow the admitted codes without granting length-changing access.
+    #[must_use]
     pub fn as_slice(&self) -> &[LanguageCode] {
         &self.0
     }
@@ -62,20 +82,21 @@ impl MultipleLanguageCodes {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    /// Guards: Mixed and ambiguous marker, resolution and metadata JSON reject short lists
+    ///   and preserve the authored order of admitted lists.
+    /// Kind: wire
+    /// Not a type: `MultipleLanguageCodes` carries the cardinality proof between stages.
+    ///   Recursive JSON input for every public carrier must actually enter that boundary.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn construction_and_wire_share_cardinality_admission() {
+    fn every_language_carrier_uses_the_same_wire_admission()
+    -> Result<(), Box<dyn std::error::Error>> {
         for wire in ["[]", "[\"eng\"]"] {
-            let codes: Vec<LanguageCode> = serde_json::from_str(wire).expect("raw codes");
-            let count = codes.len();
-            assert_eq!(
-                MultipleLanguageCodes::try_from(codes),
-                Err(TooFewLanguageCodes { observed: count })
-            );
-            assert!(serde_json::from_str::<MultipleLanguageCodes>(wire).is_err());
-            for variant in ["Multiple", "Ambiguous"] {
+            for (variant, kind) in [("Multiple", "multiple"), ("Ambiguous", "ambiguous")] {
                 let resolution = format!("{{\"{variant}\":{wire}}}");
+                let marker = format!("{{\"type\":\"{kind}\",\"code\":{wire}}}");
+                assert!(serde_json::from_str::<crate::WordLanguageMarker>(&marker).is_err());
                 assert!(
                     serde_json::from_str::<crate::validation::LanguageResolution>(&resolution)
                         .is_err()
@@ -83,25 +104,28 @@ mod tests {
                 assert!(serde_json::from_str::<crate::WordLanguages>(&resolution).is_err());
             }
         }
-        for wire in ["[\"eng\",\"spa\"]", "[\"eng\",\"spa\",\"fra\"]"] {
-            let codes: MultipleLanguageCodes = serde_json::from_str(wire).expect("multiple codes");
-            assert_eq!(serde_json::to_string(&codes).expect("array wire"), wire);
-            assert_eq!(codes.as_slice()[0].as_str(), "eng");
-            for variant in ["Multiple", "Ambiguous"] {
+        for wire in ["[\"spa\",\"eng\"]", "[\"fra\",\"eng\",\"spa\"]"] {
+            for (variant, kind) in [("Multiple", "multiple"), ("Ambiguous", "ambiguous")] {
+                let marker = format!("{{\"type\":\"{kind}\",\"code\":{wire}}}");
+                let admitted: crate::WordLanguageMarker = serde_json::from_str(&marker)?;
+                assert_eq!(serde_json::to_string(&admitted)?, marker);
                 let wire = format!("{{\"{variant}\":{wire}}}");
-                let resolution: crate::validation::LanguageResolution =
-                    serde_json::from_str(&wire).expect("resolved languages");
-                let metadata: crate::WordLanguages =
-                    serde_json::from_str(&wire).expect("language metadata");
+                let resolution: crate::validation::LanguageResolution = serde_json::from_str(&wire)
+                    .map_err(|error| format!("resolved languages: {error:?}"))?;
+                let metadata: crate::WordLanguages = serde_json::from_str(&wire)
+                    .map_err(|error| format!("language metadata: {error:?}"))?;
                 assert_eq!(
-                    serde_json::to_string(&resolution).expect("resolution wire"),
+                    serde_json::to_string(&resolution)
+                        .map_err(|error| format!("resolution wire: {error:?}"))?,
                     wire
                 );
                 assert_eq!(
-                    serde_json::to_string(&metadata).expect("metadata wire"),
+                    serde_json::to_string(&metadata)
+                        .map_err(|error| format!("metadata wire: {error:?}"))?,
                     wire
                 );
             }
         }
+        Ok(())
     }
 }

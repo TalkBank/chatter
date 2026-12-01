@@ -11,7 +11,7 @@
 )]
 
 //! Word-level validation must reach words nested inside groups, end to end
-//! through the CLI.
+//! through native source admission, with a representative CLI contract.
 //!
 //! # The defect these pin
 //!
@@ -53,9 +53,22 @@ fn chat_file(words: &str) -> String {
     )
 }
 
+// Test concurrency chatter-nested-word-validation-tests-isolation: models and collectors are
+// local; the CLI control uses its isolated command environment.
+
+// Test state chatter-nested-word-validation-tests-state: six cases are in-memory; the flat control
+// alone owns a temporary source and actual CLI process.
+
 /// Baseline: the defect is about NESTING, so the un-nested case must already
 /// be rejected. If this ever fails, the probe rule itself has changed and the
 /// rest of the file proves nothing.
+/// Guards: CLI rejects a digit-bearing lexical control with E220
+/// Kind: journey
+/// Not a type: CompletedDiagnostics carries one native parse/review and the closed Verdict requires
+///   the intended error code; exhaustive recursive content traversal is shared. The actual process
+///   must render the semantic finding and failed-file count.
+/// State: [chatter-nested-word-validation-tests-state]
+/// Concurrency: [chatter-nested-word-validation-tests-isolation]
 #[test]
 fn a_digit_bearing_word_is_rejected_when_it_stands_alone() -> Result<(), TestError> {
     crate::common::assert_validation(
@@ -65,27 +78,48 @@ fn a_digit_bearing_word_is_rejected_when_it_stands_alone() -> Result<(), TestErr
     )
 }
 
+/// Guards: retrace nesting preserves E220 on its contained word
+/// Kind: boundary
+/// Not a type: CompletedDiagnostics carries one native parse/review and the closed Verdict requires
+///   the intended error code; exhaustive recursive content traversal is shared. Raw retrace syntax
+///   must reach the recursive word checker.
+/// State: [chatter-nested-word-validation-tests-state]
+/// Concurrency: [chatter-nested-word-validation-tests-isolation]
 #[test]
 fn a_digit_bearing_word_is_rejected_inside_a_retrace() -> Result<(), TestError> {
-    crate::common::assert_validation(
+    crate::common::assert_source_validation(
         "retrace.cha",
         &chat_file("hello3 [/] hello dog"),
         crate::common::Verdict::Rejected(talkbank_model::ErrorCode::IllegalDigits),
     )
 }
 
+/// Guards: reformulation nesting preserves E220 on its contained word
+/// Kind: boundary
+/// Not a type: CompletedDiagnostics carries one native parse/review and the closed Verdict requires
+///   the intended error code; exhaustive recursive content traversal is shared. Distinct
+///   reformulation bytes must lower into the recursive traversal.
+/// State: [chatter-nested-word-validation-tests-state]
+/// Concurrency: [chatter-nested-word-validation-tests-isolation]
 #[test]
 fn a_digit_bearing_word_is_rejected_inside_a_reformulation() -> Result<(), TestError> {
-    crate::common::assert_validation(
+    crate::common::assert_source_validation(
         "reformulation.cha",
         &chat_file("hello3 [//] hello dog"),
         crate::common::Verdict::Rejected(talkbank_model::ErrorCode::IllegalDigits),
     )
 }
 
+/// Guards: angle-group nesting preserves E220 on its contained word
+/// Kind: boundary
+/// Not a type: CompletedDiagnostics carries one native parse/review and the closed Verdict requires
+///   the intended error code; exhaustive recursive content traversal is shared. Grouping bytes must
+///   not hide illegal lexical digits.
+/// State: [chatter-nested-word-validation-tests-state]
+/// Concurrency: [chatter-nested-word-validation-tests-isolation]
 #[test]
 fn a_digit_bearing_word_is_rejected_inside_an_angle_group() -> Result<(), TestError> {
-    crate::common::assert_validation(
+    crate::common::assert_source_validation(
         "group.cha",
         &chat_file("<hello3 there> [/] hello there dog"),
         crate::common::Verdict::Rejected(talkbank_model::ErrorCode::IllegalDigits),
@@ -94,9 +128,16 @@ fn a_digit_bearing_word_is_rejected_inside_an_angle_group() -> Result<(), TestEr
 
 /// The prefix-marker rule gets the same guarantee, so a language-gated check
 /// added after the walker fix cannot regress back to flat iteration.
+/// Guards: nested prefix-marker word retains its language restriction
+/// Kind: boundary
+/// Not a type: CompletedDiagnostics carries one native parse/review and the closed Verdict requires
+///   the intended error code; exhaustive recursive content traversal is shared. Raw sun# syntax in
+///   an English retrace must still select E762.
+/// State: [chatter-nested-word-validation-tests-state]
+/// Concurrency: [chatter-nested-word-validation-tests-isolation]
 #[test]
 fn a_prefix_marker_word_is_rejected_inside_a_retrace() -> Result<(), TestError> {
-    crate::common::assert_validation(
+    crate::common::assert_source_validation(
         "marker_retrace.cha",
         &chat_file("sun# [/] sun dog"),
         crate::common::Verdict::Rejected(talkbank_model::ErrorCode::PrefixMarkerLanguageNotAllowed),
@@ -107,9 +148,16 @@ fn a_prefix_marker_word_is_rejected_inside_a_retrace() -> Result<(), TestError> 
 ///
 /// Without this, "validate everything nested" could be satisfied by a rule
 /// that simply rejects nested content, and the suite would not notice.
+/// Guards: a legal retraced word stays accepted
+/// Kind: boundary
+/// Not a type: CompletedDiagnostics carries one native parse/review and the closed Verdict requires
+///   the intended error code; exhaustive recursive content traversal is shared. The checker must
+///   distinguish valid recursive content from the rejected control.
+/// State: [chatter-nested-word-validation-tests-state]
+/// Concurrency: [chatter-nested-word-validation-tests-isolation]
 #[test]
 fn a_legal_word_stays_legal_inside_a_retrace() -> Result<(), TestError> {
-    crate::common::assert_validation(
+    crate::common::assert_source_validation(
         "legal_retrace.cha",
         &chat_file("hello [/] hello dog"),
         crate::common::Verdict::Valid,
@@ -117,9 +165,16 @@ fn a_legal_word_stays_legal_inside_a_retrace() -> Result<(), TestError> {
 }
 
 /// Control: a legal word inside an angle group stays legal.
+/// Guards: legal grouped words stay accepted
+/// Kind: boundary
+/// Not a type: CompletedDiagnostics carries one native parse/review and the closed Verdict requires
+///   the intended error code; exhaustive recursive content traversal is shared. Legal group bytes
+///   must not be rejected merely for nesting.
+/// State: [chatter-nested-word-validation-tests-state]
+/// Concurrency: [chatter-nested-word-validation-tests-isolation]
 #[test]
 fn a_legal_word_stays_legal_inside_an_angle_group() -> Result<(), TestError> {
-    crate::common::assert_validation(
+    crate::common::assert_source_validation(
         "legal_group.cha",
         &chat_file("<hello there> [/] hello there dog"),
         crate::common::Verdict::Valid,

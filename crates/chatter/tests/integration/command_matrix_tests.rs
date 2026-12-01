@@ -16,7 +16,6 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::thread::sleep;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -24,13 +23,32 @@ use talkbank_parser_tests::test_error::TestError;
 use tempfile::tempdir;
 
 use crate::common::command_surface::{CoverageExpectation, SurfaceFamily, surface_group};
+use crate::common::json_output::CompletedValidation;
 use crate::common::{
     CliHarness, assert_failure, assert_success, combined_output, parse_json, stderr_string,
     stdout_string, write_fixture,
 };
 
+// Test concurrency chatter-command-matrix-tests-isolation: unique homes, cache roots and source
+// paths isolate tests. Each journey sequences child completion before observing the next state. No
+// parent environment or resource limit changes.
+
+// Test state chatter-command-matrix-tests-state: each retained command contract owns its real
+// CliHarness and temporary source/report tree. Cache journeys require actual cross-process SQLite
+// persistence. Flush failure applies a resource limit only inside its child.
+
 /// Long version identifies its source stamp explicitly; short version remains
 /// the package version for existing scripts.
+/// Guards: Native version output distinguishes package version from source fingerprint
+/// Kind: contract
+/// Not a type: CliHarness owns the admitted executable and isolated cache/home roots.
+///   CompletedValidation now binds native exit status, all decoded records and one summary, and
+///   only a consuming singleton transition exposes file(). The closed Rewrite matrix derives each
+///   source and expected output together, consolidating three writer journeys. The real executable
+///   must emit the exact short package version and a sixteen-hex build-input fingerprint in long
+///   output, with no clock component or stderr.
+/// State: [chatter-command-matrix-tests-state]
+/// Concurrency: [chatter-command-matrix-tests-isolation]
 #[test]
 fn version_display_distinguishes_source_stamp_from_package_version() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -43,15 +61,22 @@ fn version_display_distinguishes_source_stamp_from_package_version() -> Result<(
     let long = harness.chatter_cmd().arg("--version").output()?;
     assert_success(&long, "long version");
     let text = stdout_string(&long);
-    let stamp = text
+    // Exactly `chatter <version> (build <version>-source-<16 hex>)`: the
+    // build-input fingerprint and nothing else, in particular no clock
+    // component, which would differ between builds of identical inputs.
+    let fingerprint = text
         .trim()
-        .strip_suffix(')')
-        .and_then(|text| text.split_once("-source-").map(|(_, stamp)| stamp))
+        .strip_prefix(concat!(
+            "chatter ",
+            env!("CARGO_PKG_VERSION"),
+            " (build ",
+            env!("CARGO_PKG_VERSION"),
+            "-source-"
+        ))
+        .and_then(|rest| rest.strip_suffix(')'))
         .expect("explicit source stamp");
-    let (fingerprint, seconds) = stamp.rsplit_once('-').expect("source and clock components");
     assert_eq!(fingerprint.len(), 16);
     assert!(fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    assert!(seconds.parse::<u64>().is_ok());
     assert!(long.stderr.is_empty());
     Ok(())
 }
@@ -173,13 +198,6 @@ fn assert_manifest_contracts(
     }
 }
 
-fn summary_event(events: &[Value]) -> &Value {
-    events
-        .iter()
-        .find(|event| event["type"].as_str() == Some("summary"))
-        .expect("validation JSONL output should include a summary event")
-}
-
 fn run_command(harness: &CliHarness, args: &[&str]) -> Result<Output, TestError> {
     harness.run_output(args)
 }
@@ -226,25 +244,72 @@ pub(crate) fn cache_stats_json(harness: &CliHarness) -> Result<Value, TestError>
     parse_json(&stats)
 }
 
+/// Guards: Language rewrite publishes exact bytes for three source policies
+/// Kind: journey
+/// Not a type: CliHarness owns the admitted executable and isolated cache/home roots.
+///   CompletedValidation now binds native exit status, all decoded records and one summary, and
+///   only a consuming singleton transition exposes file(). The closed Rewrite matrix derives each
+///   source and expected output together, consolidating three writer journeys. Whole-utterance,
+///   single-word and missing-declaration inputs must reach the real apply command and publish the
+///   three authored outputs. Typed fixture selection cannot prove native argument wiring and actual
+///   replacement bytes.
+/// State: [chatter-command-matrix-tests-state]
+/// Concurrency: [chatter-command-matrix-tests-isolation]
 #[test]
 fn debug_fix_s_rewrites_whole_utterance_switch_in_place() -> Result<(), TestError> {
+    enum Rewrite {
+        WholeUtterance,
+        SingleWord,
+        MissingDeclaration,
+    }
     let harness = CliHarness::new()?;
     let dir = tempdir()?;
-    let file_path = write_fixture(dir.path(), "needs-fix.cha", WHOLE_UTTERANCE_SHORTCUT_CHAT)?;
-
-    let output = run_path_command(
-        &harness,
-        &["experimental", "transform", "language-runs", "--apply"],
-        &file_path,
-        &[],
-    )?;
-    assert_success(&output, "debug fix-s rewrite");
-
-    let rewritten = fs::read_to_string(&file_path)?;
-    assert_eq!(rewritten, WHOLE_UTTERANCE_PRECODE_CHAT);
+    for case in [
+        Rewrite::WholeUtterance,
+        Rewrite::SingleWord,
+        Rewrite::MissingDeclaration,
+    ] {
+        let (name, source, expected) = match case {
+            Rewrite::WholeUtterance => (
+                "whole.cha",
+                WHOLE_UTTERANCE_SHORTCUT_CHAT,
+                WHOLE_UTTERANCE_PRECODE_CHAT,
+            ),
+            Rewrite::SingleWord => (
+                "single.cha",
+                SINGLE_WORD_SWITCH_CHAT,
+                SINGLE_WORD_PRECODE_CHAT,
+            ),
+            Rewrite::MissingDeclaration => (
+                "declaration.cha",
+                MISSING_EXPLICIT_LANGUAGE_HEADER_CHAT,
+                APPENDED_EXPLICIT_LANGUAGE_HEADER_CHAT,
+            ),
+        };
+        let file = write_fixture(dir.path(), name, source)?;
+        let output = run_path_command(
+            &harness,
+            &["experimental", "transform", "language-runs", "--apply"],
+            &file,
+            &[],
+        )?;
+        assert_success(&output, "apply language rewrite");
+        assert_eq!(fs::read_to_string(file)?, expected, "{name}");
+    }
     Ok(())
 }
 
+/// Guards: An already-correct language file preserves bytes and modification time
+/// Kind: contract
+/// Not a type: CliHarness owns the admitted executable and isolated cache/home roots.
+///   CompletedValidation now binds native exit status, all decoded records and one summary, and
+///   only a consuming singleton transition exposes file(). The closed Rewrite matrix derives each
+///   source and expected output together, consolidating three writer journeys. The actual apply
+///   command must leave a predated filesystem timestamp intact. Explicitly setting that timestamp
+///   replaces a one-second sleep and prevents filesystem timestamp granularity from hiding a
+///   rewrite.
+/// State: [chatter-command-matrix-tests-state]
+/// Concurrency: [chatter-command-matrix-tests-isolation]
 #[test]
 fn debug_fix_s_leaves_already_correct_file_unmodified() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -255,7 +320,8 @@ fn debug_fix_s_leaves_already_correct_file_unmodified() -> Result<(), TestError>
         WHOLE_UTTERANCE_PRECODE_CHAT,
     )?;
 
-    sleep(Duration::from_secs(1));
+    fs::File::open(&file_path)?
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000))?;
     let before_modified = fs::metadata(&file_path)?.modified()?;
 
     let output = run_path_command(
@@ -276,6 +342,16 @@ fn debug_fix_s_leaves_already_correct_file_unmodified() -> Result<(), TestError>
     Ok(())
 }
 
+/// Guards: Native validation reports E255 for a whole single-word switch
+/// Kind: contract
+/// Not a type: CliHarness owns the admitted executable and isolated cache/home roots.
+///   CompletedValidation now binds native exit status, all decoded records and one summary, and
+///   only a consuming singleton transition exposes file(). The closed Rewrite matrix derives each
+///   source and expected output together, consolidating three writer journeys. Actual native exit
+///   failure and rendered E255 must both occur for the authored single-word source, exercising
+///   command routing and user-visible diagnostic output.
+/// State: [chatter-command-matrix-tests-state]
+/// Concurrency: [chatter-command-matrix-tests-isolation]
 #[test]
 fn validate_flags_single_word_language_switch_with_e255() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -287,6 +363,7 @@ fn validate_flags_single_word_language_switch_with_e255() -> Result<(), TestErro
     )?;
 
     let output = run_path_command(&harness, &["validate"], &file_path, &["--refresh-cache"])?;
+    assert_failure(&output, "single-word switch validation");
     let text = combined_output(&output);
     assert!(
         text.contains("E255"),
@@ -297,56 +374,17 @@ fn validate_flags_single_word_language_switch_with_e255() -> Result<(), TestErro
     Ok(())
 }
 
-#[test]
-fn debug_fix_s_rewrites_single_word_switch_to_precode() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let file_path = write_fixture(
-        dir.path(),
-        "single-word-switch.cha",
-        SINGLE_WORD_SWITCH_CHAT,
-    )?;
-
-    let output = run_path_command(
-        &harness,
-        &["experimental", "transform", "language-runs", "--apply"],
-        &file_path,
-        &[],
-    )?;
-    assert_success(&output, "debug fix-s single-word rewrite");
-
-    let rewritten = fs::read_to_string(&file_path)?;
-    assert_eq!(
-        rewritten, SINGLE_WORD_PRECODE_CHAT,
-        "fix-s rewrites a single-word whole-utterance @s switch to the \
-         [- LANG] precode, same as any other whole-utterance switch"
-    );
-    Ok(())
-}
-
-#[test]
-fn debug_fix_s_appends_missing_explicit_language_to_languages_header() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let file_path = write_fixture(
-        dir.path(),
-        "missing-language.cha",
-        MISSING_EXPLICIT_LANGUAGE_HEADER_CHAT,
-    )?;
-
-    let output = run_path_command(
-        &harness,
-        &["experimental", "transform", "language-runs", "--apply"],
-        &file_path,
-        &[],
-    )?;
-    assert_success(&output, "debug fix-s append language header");
-
-    let rewritten = fs::read_to_string(&file_path)?;
-    assert_eq!(rewritten, APPENDED_EXPLICIT_LANGUAGE_HEADER_CHAT);
-    Ok(())
-}
-
+/// Guards: One-file JSON streams report the actual cache miss then hit
+/// Kind: journey
+/// Not a type: CliHarness owns the admitted executable and isolated cache/home roots.
+///   CompletedValidation now binds native exit status, all decoded records and one summary, and
+///   only a consuming singleton transition exposes file(). The closed Rewrite matrix derives each
+///   source and expected output together, consolidating three writer journeys. Two native runs over
+///   one unchanged source must carry the same path and valid status, with exact miss and hit
+///   summary counters. The consuming stream owner proves unique file and summary association before
+///   policy assertions.
+/// State: [chatter-command-matrix-tests-state]
+/// Concurrency: [chatter-command-matrix-tests-isolation]
 #[test]
 fn validate_matrix_single_file_json_reports_cached_state() -> Result<(), TestError> {
     assert_manifest_contracts(
@@ -362,32 +400,24 @@ fn validate_matrix_single_file_json_reports_cached_state() -> Result<(), TestErr
     let dir = tempdir()?;
     let file_path = write_fixture(dir.path(), "sample.cha", VALID_CHAT)?;
 
-    let first = harness.run_validate(&file_path, &["--format", "json"])?;
-    assert_success(&first, "first validate --format json");
-    let first_events = crate::common::parse_json_lines(&first.stdout)?;
-    let first_file = first_events
-        .iter()
-        .find(|event| event["type"].as_str() == Some("file"))
-        .ok_or_else(|| {
-            TestError::Failure("missing file event in first validation run".to_string())
-        })?;
-    let first_summary = summary_event(&first_events);
+    let first =
+        CompletedValidation::admit(harness.run_validate(&file_path, &["--format", "json"])?)?
+            .into_single()?;
+    assert_success(first.output(), "first validate --format json");
+    let first_file = first.file();
+    let first_summary = first.summary();
     assert_eq!(first_file["status"].as_str(), Some("valid"));
     assert_eq!(first_file["file"].as_str(), file_path.to_str());
     assert_eq!(first_file["cache_hit"].as_bool(), Some(false));
     assert_eq!(first_summary["cache_hits"].as_u64(), Some(0));
     assert_eq!(first_summary["cache_misses"].as_u64(), Some(1));
 
-    let second = harness.run_validate(&file_path, &["--format", "json"])?;
-    assert_success(&second, "second validate --format json");
-    let second_events = crate::common::parse_json_lines(&second.stdout)?;
-    let second_file = second_events
-        .iter()
-        .find(|event| event["type"].as_str() == Some("file"))
-        .ok_or_else(|| {
-            TestError::Failure("missing file event in second validation run".to_string())
-        })?;
-    let second_summary = summary_event(&second_events);
+    let second =
+        CompletedValidation::admit(harness.run_validate(&file_path, &["--format", "json"])?)?
+            .into_single()?;
+    assert_success(second.output(), "second validate --format json");
+    let second_file = second.file();
+    let second_summary = second.summary();
     assert_eq!(second_file["status"].as_str(), Some("valid"));
     assert_eq!(second_file["file"].as_str(), file_path.to_str());
     assert_eq!(second_file["cache_hit"].as_bool(), Some(true));
@@ -397,6 +427,17 @@ fn validate_matrix_single_file_json_reports_cached_state() -> Result<(), TestErr
     Ok(())
 }
 
+/// Guards: Directory JSON streams retain discovered files and complete cache counters
+/// Kind: journey
+/// Not a type: CliHarness owns the admitted executable and isolated cache/home roots.
+///   CompletedValidation now binds native exit status, all decoded records and one summary, and
+///   only a consuming singleton transition exposes file(). The closed Rewrite matrix derives each
+///   source and expected output together, consolidating three writer journeys. Actual recursive
+///   discovery must emit both valid file records and a complete summary, then report two persisted
+///   SQLite hits on the next process. Admitted stream structure cannot prove filesystem discovery
+///   or persistence.
+/// State: [chatter-command-matrix-tests-state]
+/// Concurrency: [chatter-command-matrix-tests-isolation]
 #[test]
 fn validate_matrix_directory_json_stream_reports_summary_and_cache_hits() -> Result<(), TestError> {
     assert_manifest_contracts(
@@ -415,15 +456,10 @@ fn validate_matrix_directory_json_stream_reports_summary_and_cache_hits() -> Res
     write_fixture(&corpus, "a.cha", VALID_CHAT)?;
     write_fixture(&corpus, "nested/b.cha", SECOND_VALID_CHAT)?;
 
-    let first = harness.run_validate(&corpus, &["--format", "json"])?;
-    assert_success(&first, "first directory validate --format json");
-    let first_events = crate::common::parse_json_lines(&first.stdout)?;
-    let first_summary = summary_event(&first_events);
-    let first_file_events: Vec<_> = first_events
-        .iter()
-        .filter(|event| event["type"].as_str() == Some("file"))
-        .collect();
-
+    let first = CompletedValidation::admit(harness.run_validate(&corpus, &["--format", "json"])?)?;
+    assert_success(first.output(), "first directory validate --format json");
+    let first_summary = first.summary();
+    let first_file_events = first.files();
     assert_eq!(first_file_events.len(), 2);
     assert!(
         first_file_events
@@ -442,15 +478,10 @@ fn validate_matrix_directory_json_stream_reports_summary_and_cache_hits() -> Res
     assert_eq!(first_summary["cache_misses"].as_u64(), Some(2));
     assert_eq!(first_summary["outcome"].as_str(), Some("complete"));
 
-    let second = harness.run_validate(&corpus, &["--format", "json"])?;
-    assert_success(&second, "second directory validate --format json");
-    let second_events = crate::common::parse_json_lines(&second.stdout)?;
-    let second_summary = summary_event(&second_events);
-    let second_file_events: Vec<_> = second_events
-        .iter()
-        .filter(|event| event["type"].as_str() == Some("file"))
-        .collect();
-
+    let second = CompletedValidation::admit(harness.run_validate(&corpus, &["--format", "json"])?)?;
+    assert_success(second.output(), "second directory validate --format json");
+    let second_summary = second.summary();
+    let second_file_events = second.files();
     assert_eq!(second_file_events.len(), 2);
     assert!(
         second_file_events
@@ -464,6 +495,16 @@ fn validate_matrix_directory_json_stream_reports_summary_and_cache_hits() -> Res
     Ok(())
 }
 
+/// Guards: Audit publication carries exact findings while leaving the cache absent
+/// Kind: journey
+/// Not a type: CliHarness owns the admitted executable and isolated cache/home roots.
+///   CompletedValidation now binds native exit status, all decoded records and one summary, and
+///   only a consuming singleton transition exposes file(). The closed Rewrite matrix derives each
+///   source and expected output together, consolidating three writer journeys. The native
+///   mixed-corpus audit must publish the actual E321 and E502 records at the authored line and
+///   EOF byte column, retain report-path rendering and leave the SQLite database absent.
+/// State: [chatter-command-matrix-tests-state]
+/// Concurrency: [chatter-command-matrix-tests-isolation]
 #[test]
 fn validate_matrix_audit_mode_writes_jsonl_without_cache_writes() -> Result<(), TestError> {
     assert_manifest_contracts(
@@ -480,7 +521,8 @@ fn validate_matrix_audit_mode_writes_jsonl_without_cache_writes() -> Result<(), 
     let corpus = dir.path().join("audit-corpus");
     fs::create_dir_all(&corpus)?;
     write_fixture(&corpus, "good.cha", VALID_CHAT)?;
-    write_fixture(&corpus, "bad.cha", INVALID_CHAT_MISSING_END)?;
+    let damaged = include_str!("../../../../spec/rules/E321/unparsable-last-line.cha");
+    write_fixture(&corpus, "bad.cha", damaged)?;
     let audit_path = dir.path().join("audit.jsonl");
 
     let mut cmd = harness.chatter_cmd();
@@ -505,20 +547,23 @@ fn validate_matrix_audit_mode_writes_jsonl_without_cache_writes() -> Result<(), 
 
     let audit_records = crate::common::parse_json_lines(&fs::read(&audit_path)?)?;
 
-    assert_eq!(audit_records.len(), 1);
-    assert_eq!(
-        audit_records[0]["file"]
-            .as_str()
-            .map(|path| path.ends_with("bad.cha")),
-        Some(true)
-    );
-    assert_eq!(audit_records[0]["code"].as_str(), Some("E502"));
-    assert_eq!(audit_records[0]["severity"].as_str(), Some("Error"));
-    assert!(
-        audit_records[0]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("@End"))
-    );
+    let [rejected, missing_end] = audit_records.as_slice() else {
+        panic!("expected two records for the damaged terminal turn: {audit_records:?}");
+    };
+    for finding in [rejected, missing_end] {
+        assert_eq!(
+            finding["file"]
+                .as_str()
+                .map(|path| path.ends_with("bad.cha")),
+            Some(true)
+        );
+        assert_eq!(finding["severity"].as_str(), Some("Error"));
+        assert_eq!(finding["line"].as_u64(), Some(8));
+    }
+    assert_eq!(rejected["code"].as_str(), Some("E321"));
+    assert_eq!(rejected["column"].as_u64(), Some(1));
+    assert_eq!(missing_end["code"].as_str(), Some("E502"));
+    assert_eq!(missing_end["column"].as_u64(), Some(21));
 
     // The audit only reads the cache, and with none it made none: stats
     // finds no database (and, since it only reads too, makes none either).
@@ -531,6 +576,17 @@ fn validate_matrix_audit_mode_writes_jsonl_without_cache_writes() -> Result<(), 
 /// A file-size limit makes the final buffered flush fail on Unix, including
 /// macOS where /dev/full is unavailable. Only this child inherits the limit.
 #[cfg(unix)]
+/// Guards: A real flush failure preserves previous reports without completion claims
+/// Kind: contract
+/// Not a type: CliHarness owns the admitted executable and isolated cache/home roots.
+///   CompletedValidation now binds native exit status, all decoded records and one summary, and
+///   only a consuming singleton transition exposes file(). The closed Rewrite matrix derives each
+///   source and expected output together, consolidating three writer journeys. The child alone
+///   receives a zero file-size limit. Actual write failure must keep new output absent or preserve
+///   existing bytes and refuse both success messages. The shared Write double covers pure failure
+///   decisions, while this qualifies real buffered filesystem failure.
+/// State: [chatter-command-matrix-tests-state]
+/// Concurrency: [chatter-command-matrix-tests-isolation]
 #[test]
 fn validate_matrix_audit_flush_failure_never_claims_report_completion() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -590,6 +646,17 @@ fn validate_matrix_audit_flush_failure_never_claims_report_completion() -> Resul
     Ok(())
 }
 
+/// Guards: A stopped validation run withholds staged audit publication
+/// Kind: journey
+/// Not a type: CliHarness owns the admitted executable and isolated cache/home roots.
+///   CompletedValidation now binds native exit status, all decoded records and one summary, and
+///   only a consuming singleton transition exposes file(). The closed Rewrite matrix derives each
+///   source and expected output together, consolidating three writer journeys. Actual jobs-one
+///   max-errors-one execution over twenty invalid files must leave the previous report intact and
+///   issue the withheld-publication diagnostic. A finished writer alone cannot prove the current
+///   run ended completely.
+/// State: [chatter-command-matrix-tests-state]
+/// Concurrency: [chatter-command-matrix-tests-isolation]
 #[test]
 fn validate_matrix_audit_stopped_run_preserves_report() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -623,6 +690,16 @@ fn validate_matrix_audit_stopped_run_preserves_report() -> Result<(), TestError>
     Ok(())
 }
 
+/// Guards: Empty discovery leaves audit output absent without completion claims
+/// Kind: contract
+/// Not a type: CliHarness owns the admitted executable and isolated cache/home roots.
+///   CompletedValidation now binds native exit status, all decoded records and one summary, and
+///   only a consuming singleton transition exposes file(). The closed Rewrite matrix derives each
+///   source and expected output together, consolidating three writer journeys. Real empty-directory
+///   discovery and command conclusion must return failure and leave the report absent, exercising
+///   the external no-work path beyond admitted destination types.
+/// State: [chatter-command-matrix-tests-state]
+/// Concurrency: [chatter-command-matrix-tests-isolation]
 #[test]
 fn validate_matrix_audit_nothing_found_leaves_report_absent() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -643,6 +720,16 @@ fn validate_matrix_audit_nothing_found_leaves_report_absent() -> Result<(), Test
     Ok(())
 }
 
+/// Guards: Stats preview prefix clear and full clear report exact persisted row transitions.
+/// Kind: journey
+/// Not a type: Typed Preview/Apply selection reaches the real command, while admitted path
+///   discovery and cache identity own row selection before storage effects. The real SQLite-backed
+///   two-prefix journey must preserve rows on preview remove one prefix then clear all and render
+///   actual text and JSON metadata.
+/// State: One isolated harness and two temporary corpus directories are required to observe actual
+///   child commands SQLite persistence and reported metadata.
+/// Concurrency: Unique harness home cache and source paths isolate every child process. Requests
+///   run sequentially so each observed row count belongs to the previous completed transition.
 #[test]
 fn cache_matrix_stats_and_clear_commands_track_state() -> Result<(), TestError> {
     assert_manifest_contracts(
@@ -668,6 +755,12 @@ fn cache_matrix_stats_and_clear_commands_track_state() -> Result<(), TestError> 
     assert_success(&validate_a, "validate cache fixture A");
     assert_success(&validate_b, "validate cache fixture B");
 
+    let text_stats = run_command(&harness, &["cache", "stats"])?;
+    assert_success(&text_stats, "populated cache text stats");
+    let text = stdout_string(&text_stats);
+    for heading in ["Cache Statistics", "Cache Directory:", "Total Entries:"] {
+        assert!(text.contains(heading), "{text}");
+    }
     let initial_stats = cache_stats_json(&harness)?;
     assert_eq!(initial_stats["total_entries"].as_u64(), Some(2));
     let cache_dir = PathBuf::from(
@@ -727,6 +820,16 @@ fn cache_matrix_stats_and_clear_commands_track_state() -> Result<(), TestError> 
     Ok(())
 }
 
+/// Guards: Raw invalid cache selector arguments produce usage refusals
+/// Kind: boundary
+/// Not a type: CliHarness owns the admitted executable and isolated cache/home roots.
+///   CompletedValidation now binds native exit status, all decoded records and one summary, and
+///   only a consuming singleton transition exposes file(). The closed Rewrite matrix derives each
+///   source and expected output together, consolidating three writer journeys. External missing and
+///   conflicting argv selectors must reach clap rejection with exact selector guidance. The closed
+///   admitted cache mode cannot represent these raw invalid argument strings.
+/// State: [chatter-command-matrix-tests-state]
+/// Concurrency: [chatter-command-matrix-tests-isolation]
 #[test]
 fn cache_matrix_invalid_clear_selector_cases_fail_fast() -> Result<(), TestError> {
     assert_manifest_contracts(

@@ -35,6 +35,13 @@ fn make_parser() -> Result<TreeSitterParser, TestError> {
 
 /// Half-open containment: an offset exactly at one utterance's end
 /// belongs to the NEXT utterance, never to both.
+/// Guards: first utterance exclusive end resolves to the next utterance
+/// Kind: boundary
+/// Not a type: Strict parse admission retains source locations and half-open Span semantics;
+///   arbitrary editor offsets remain raw queries. Runtime source coordinates must preserve actual
+///   adjacent-node ownership.
+/// State: none
+/// Concurrency: none
 #[test]
 fn utterance_containment_is_half_open_at_the_boundary() -> Result<(), TestError> {
     let source = "@UTF8\n@Begin\n*CHI:\thi .\n*MOT:\tbye .\n@End\n";
@@ -58,6 +65,13 @@ fn utterance_containment_is_half_open_at_the_boundary() -> Result<(), TestError>
 }
 
 /// An offset strictly inside an utterance's main tier resolves to it.
+/// Guards: an interior byte offset resolves to its containing utterance
+/// Kind: boundary
+/// Not a type: Strict parse admission retains source locations and half-open Span semantics;
+///   arbitrary editor offsets remain raw queries. Source-derived query arithmetic remains outside
+///   parser admission.
+/// State: none
+/// Concurrency: none
 #[test]
 fn utterance_containing_finds_an_interior_offset() -> Result<(), TestError> {
     let source = "@UTF8\n@Begin\n*CHI:\thi .\n@End\n";
@@ -75,6 +89,13 @@ fn utterance_containing_finds_an_interior_offset() -> Result<(), TestError> {
 
 /// An offset with no covering utterance (past end of file) resolves to
 /// nothing, never to a dummy-spanned utterance.
+/// Guards: end-of-file offset resolves to no utterance
+/// Kind: boundary
+/// Not a type: Strict parse admission retains source locations and half-open Span semantics;
+///   arbitrary editor offsets remain raw queries. External cursor positions can legitimately lie
+///   beyond every utterance.
+/// State: none
+/// Concurrency: none
 #[test]
 fn utterance_containing_returns_none_past_the_last_utterance() -> Result<(), TestError> {
     let source = "@UTF8\n@Begin\n*CHI:\thi .\n@End\n";

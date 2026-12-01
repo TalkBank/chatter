@@ -9,14 +9,14 @@
 //! [`corroborate_wor_timing`] (the words), which the model says a
 //! count-matched pair "must then pass" because equal counts cannot see a
 //! same-count edit. Corroboration compares the two tiers' TEXT, so the
-//! verdict has to be taken while both still carry it: [`WorPlan::decide`]
-//! runs before the main tier is sanitized and [`WorPlan::apply`] after.
+//! verdict has to be taken while both still carry it: [`WorRedaction::decide`]
+//! runs before the main tier is sanitized and [`WorRedaction::apply`] after.
+//! The decision keeps the exclusive borrow of the exact tier it will edit.
 //!
 //! [`WorMainTierProjection::bind_present_timing`]: talkbank_model::alignment::WorMainTierProjection::bind_present_timing
 
 use talkbank_model::alignment::{WorTimingCorrespondence, corroborate_wor_timing};
-use talkbank_model::dependent_tier::WorItem;
-use talkbank_model::{DependentTier, MainTier, WorTier};
+use talkbank_model::{MainTier, WorTier};
 
 use super::placeholder::PlaceholderState;
 use super::word::sanitize_word;
@@ -34,60 +34,27 @@ enum WorAgreement {
     NotCorroborated,
 }
 
-/// The verdict for every `%wor` tier of one utterance, in tier order.
-///
-/// `decide` and `apply` walk the same dependent tiers through the same
-/// `wor_tiers` filter, and only the main tier changes between them, so the
-/// verdicts line up with the tiers by position.
+/// One `%wor` tier and the agreement observed against its original main tier.
 #[derive(Debug)]
-pub(crate) struct WorPlan {
-    verdicts: Vec<WorAgreement>,
+pub(super) struct WorRedaction<'tier> {
+    target: &'tier mut WorTier,
+    agreement: WorAgreement,
 }
 
-impl WorPlan {
-    /// Decides every `%wor` tier's agreement against the unsanitized main
-    /// tier.
-    pub(crate) fn decide<'t>(
-        main: &MainTier,
-        tiers: impl Iterator<Item = &'t DependentTier>,
-    ) -> Self {
-        let verdicts = wor_tiers(tiers).map(|wor| agreement(main, wor)).collect();
-        Self { verdicts }
+impl<'tier> WorRedaction<'tier> {
+    /// Decides agreement against the unsanitized main tier.
+    pub(super) fn decide(main: &MainTier, target: &'tier mut WorTier) -> Self {
+        let agreement = agreement(main, target);
+        Self { target, agreement }
     }
 
-    /// Rewrites every `%wor` tier in the terms of the now-sanitized main
-    /// tier, per its verdict.
-    pub(crate) fn apply<'t>(
-        self,
-        main: &MainTier,
-        tiers: impl Iterator<Item = &'t mut DependentTier>,
-        state: &mut PlaceholderState,
-    ) {
-        for (wor, verdict) in wor_tiers_mut(tiers).zip(self.verdicts) {
-            match verdict {
-                WorAgreement::Corroborated => take_main_placeholders(wor, main, state),
-                WorAgreement::NotCorroborated => take_fresh_placeholders(wor, state),
-            }
+    /// Consumes the choice and rewrites its selected tier.
+    pub(super) fn apply(self, main: &MainTier, state: &mut PlaceholderState) {
+        match self.agreement {
+            WorAgreement::Corroborated => take_main_placeholders(self.target, main, state),
+            WorAgreement::NotCorroborated => take_fresh_placeholders(self.target, state),
         }
     }
-}
-
-fn wor_tiers<'t>(
-    tiers: impl Iterator<Item = &'t DependentTier>,
-) -> impl Iterator<Item = &'t WorTier> {
-    tiers.filter_map(|tier| match tier {
-        DependentTier::Wor(wor) => Some(wor),
-        _ => None,
-    })
-}
-
-fn wor_tiers_mut<'t>(
-    tiers: impl Iterator<Item = &'t mut DependentTier>,
-) -> impl Iterator<Item = &'t mut WorTier> {
-    tiers.filter_map(|tier| match tier {
-        DependentTier::Wor(wor) => Some(wor),
-        _ => None,
-    })
 }
 
 fn agreement(main: &MainTier, wor: &WorTier) -> WorAgreement {
@@ -103,17 +70,13 @@ fn agreement(main: &MainTier, wor: &WorTier) -> WorAgreement {
 /// Each `%wor` word becomes its paired main-tier word's display text, now
 /// that word's placeholders (`wordaworda` for a sanitized compound): the form a
 /// generated `%wor` carries and the form corroboration compares. Its
-/// bullet stays. An untranscribed marker written on `%wor` passes through
-/// as it does on the main tier, keeping the slot it holds in the pairing.
+/// bullet stays. A marker (`xxx`, `yyy`, `www`) written on `%wor` is an untranscribed stretch,
+/// not a word of the pairing, and passes through as written.
 fn take_main_placeholders(wor: &mut WorTier, main: &MainTier, state: &mut PlaceholderState) {
     // The binding borrows the tier, so the paired texts are taken before
-    // the tier is rewritten; one small string per `%wor` word.
-    let paired: Vec<talkbank_model::WordText> = match main.wor_projection().bind_present_timing(wor)
-    {
-        Ok(matched) => matched
-            .main_display_texts()
-            .map(|text| talkbank_model::WordText::from(text.into_owned()))
-            .collect(),
+    // the tier is rewritten; one small word per `%wor` word.
+    let paired: Vec<talkbank_model::Word> = match main.wor_projection().bind_present_timing(wor) {
+        Ok(matched) => matched.main_display_words().collect(),
         // Sanitizing changes no word count, so a tier decided Corroborated
         // binds count-matched again; count drift still takes the
         // non-asserting action.
@@ -122,25 +85,25 @@ fn take_main_placeholders(wor: &mut WorTier, main: &MainTier, state: &mut Placeh
             return;
         }
     };
-    for (word, text) in words_mut(wor).zip(paired) {
-        if word.untranscribed().is_some() {
-            continue;
+    // Both sides are word slots only: an `xxx` stretch is in neither.
+    let mut paired = paired.into_iter();
+    wor.rewrite_words(|mut word| {
+        // Only the spelling becomes the main-tier word's display spelling;
+        // the `%wor` word keeps its place, bullet, id, part of speech,
+        // category and suffix, as `replace_simple_text` kept them.
+        if let Some(display) = paired.next() {
+            word.replace_content(display.contents());
         }
-        word.replace_simple_text(text);
-    }
+        word
+    });
 }
 
 /// Every word takes a fresh placeholder; untranscribed markers pass through
-/// (`sanitize_word`'s own rule).
+/// (`sanitize_word`'s own rule). A written `xxx` is a stretch item, holds no
+/// text to sanitize and stays as written.
 fn take_fresh_placeholders(wor: &mut WorTier, state: &mut PlaceholderState) {
-    for word in words_mut(wor) {
-        sanitize_word(word, state);
-    }
-}
-
-fn words_mut(wor: &mut WorTier) -> impl Iterator<Item = &mut talkbank_model::Word> {
-    wor.items.iter_mut().filter_map(|item| match item {
-        WorItem::Word(word) => Some(word.as_mut()),
-        WorItem::Separator { .. } => None,
-    })
+    wor.rewrite_words(|mut word| {
+        sanitize_word(&mut word, state);
+        word
+    });
 }

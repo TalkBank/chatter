@@ -2,7 +2,8 @@
 
 use super::graph::{CycleEvidence, ObservedGraGraph};
 use super::{GraTier, GrammaticalRelation};
-use crate::{ErrorCode, ErrorSink, ParseError, Severity};
+use crate::alignment::GraHeadRef;
+use crate::{ErrorCode, ErrorSink, ParseError};
 
 /// Shared facts borrowed from an unchanged tier. Consumers cannot pair a
 /// second tier with these facts or mutate the tier while the analysis is live.
@@ -34,7 +35,6 @@ impl<'a> GraStructure<'a> {
             errors.report(
                 ParseError::at_location(
                     ErrorCode::GraMultipleRoots,
-                    Severity::Error,
                     self.tier.location,
                     format!(
                         "%gra tier has {} ROOT relations, expected 1",
@@ -48,7 +48,6 @@ impl<'a> GraStructure<'a> {
             CycleEvidence::Present => errors.report(
                 ParseError::at_location(
                     ErrorCode::GraCircularDependency,
-                    Severity::Error,
                     self.tier.location,
                     "%gra tier has circular dependency",
                 )
@@ -58,19 +57,20 @@ impl<'a> GraStructure<'a> {
         }
     }
 
-    /// The utterance owns this pairing with its alignment diagnostics. Empty
-    /// tiers and disputed alignments cannot support whole-tier findings.
-    pub(crate) fn into_whole(self, alignment_diagnostics: &[ParseError]) -> Option<WholeGra<'a>> {
-        if self.tier.is_empty()
-            || alignment_diagnostics.iter().any(|diagnostic| {
-                matches!(
-                    diagnostic.code,
-                    ErrorCode::MorGraCountMismatch
-                        | ErrorCode::GraInvalidWordIndex
-                        | ErrorCode::GraInvalidHeadIndex
-                )
-            })
-        {
+    /// The utterance owns this pairing with its alignment diagnostics.
+    /// Disputed alignments cannot support whole-tier findings.
+    pub(crate) fn into_whole(
+        self,
+        mut alignment_diagnostics: impl Iterator<Item = &'a ParseError>,
+    ) -> Option<WholeGra<'a>> {
+        if alignment_diagnostics.any(|diagnostic| {
+            matches!(
+                diagnostic.code,
+                ErrorCode::MorGraCountMismatch
+                    | ErrorCode::GraInvalidWordIndex
+                    | ErrorCode::GraInvalidHeadIndex
+            )
+        }) {
             None
         } else {
             Some(WholeGra { structure: self })
@@ -79,10 +79,12 @@ impl<'a> GraStructure<'a> {
 }
 
 /// A nonempty GRA tier whose alignment diagnostics do not dispute its whole
-/// interpretation. This gates sequential-index and missing-root checks, but
+/// interpretation.
+///
+/// This gates sequential-index and missing-root checks, but
 /// does not certify valid CHAT or a valid dependency tree.
 ///
-/// Rejected lowering cannot construct a GraTier. UnparsedGra recovery never
+/// Rejected lowering cannot construct a `GraTier`. `UnparsedGra` recovery never
 /// reaches graph validation. The admitted analysis keeps its original borrow.
 pub struct WholeGra<'a> {
     structure: GraStructure<'a>,
@@ -100,7 +102,6 @@ impl WholeGra<'_> {
                 CycleEvidence::Absent => errors.report(
                     ParseError::at_location(
                         ErrorCode::GraNoRoot,
-                        Severity::Error,
                         structure.tier.location,
                         "%gra tier has no ROOT relation",
                     )
@@ -117,19 +118,18 @@ fn report_non_sequential_index(
     location: crate::Location,
     errors: &impl crate::ErrorSink,
 ) {
-    use crate::{ErrorCode, ParseError, Severity};
+    use crate::{ErrorCode, ParseError};
 
     for (position, relation) in relations.iter().enumerate() {
         let expected = position + 1;
-        if relation.index != expected {
+        if relation.index().as_usize() != expected {
             errors.report(
                 ParseError::at_location(
                     ErrorCode::GraNonSequentialIndex,
-                    Severity::Error,
                     location,
                     format!(
                         "%gra indices not sequential: expected {expected}, found {}",
-                        relation.index
+                        relation.index()
                     ),
                 )
                 .with_suggestion("Indices must be 1, 2, 3, ..., N"),
@@ -144,6 +144,9 @@ fn report_non_sequential_index(
 /// Count actual ROOT relations by position, including a root at the final
 /// position. A self-headed non-ROOT edge remains a cycle.
 fn is_valid_root_relation(relation: &GrammaticalRelation) -> bool {
-    relation.relation.as_str().eq_ignore_ascii_case("ROOT")
-        && (relation.head == 0 || relation.head == relation.index)
+    relation.relation().as_str().eq_ignore_ascii_case("ROOT")
+        && match relation.head() {
+            GraHeadRef::Root => true,
+            GraHeadRef::Word(head) => head == relation.index(),
+        }
 }

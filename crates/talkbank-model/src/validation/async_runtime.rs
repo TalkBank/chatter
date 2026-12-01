@@ -7,13 +7,19 @@
 //!
 //! References:
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
 //!
 //! Enable the crate's `async` feature and call these functions from a Tokio
 //! runtime. Complete validation returns [`crate::validation::ValidChatFile`];
 //! selecting individual rules reports findings without producing that proof.
 //!
 //! # Example with a caller-supplied document
+//!
+//! Guards: the async collection recipe compiles through opaque input transfer and an owned channel sink.
+//! Kind: contract
+//! Not a type: this independent downstream example checks that the documented source-to-task call and diagnostic collection recipe remains expressible through the public API.
+//! State: the compiler builds an async function without running a task or opening a channel.
+//! Concurrency: none, the example is compile-only.
 //!
 //! ```no_run
 //! use talkbank_model::{AsyncChannelErrorSink, ChatFile, ParseError};
@@ -27,7 +33,7 @@
 //!
 //!     // The task owns the sink. Its sender is dropped when the task completes.
 //!     let result = validate_async(
-//!         file, AsyncChannelErrorSink::new(sender), OwnedTranscriptName::Anonymous,
+//!         file.into(), AsyncChannelErrorSink::new(sender), OwnedTranscriptName::Anonymous,
 //!     ).await;
 //!
 //!     // Retain even partial findings if the result reports a task failure.
@@ -43,6 +49,32 @@
 use crate::ErrorSink;
 use crate::model::ChatFile;
 use crate::validation::RuleSelection;
+
+/// An owned model held unchanged until its blocking-validation operation.
+/// Construct it from a raw model or consume an immutable parse owner with `into()`.
+/// It exposes no model access, mutation or release operation. The async operations
+/// validate the model and retain model findings; input parse-warning ownership is
+/// consumed by a parse-owner transfer.
+///
+/// Guards: transferred validation input cannot release a mutable source model.
+/// Kind: contract
+/// Not a type: this downstream compiler control pins the opaque payload boundary against future public extraction APIs.
+/// State: a downstream function compiles with an input parameter and no actual runtime.
+/// Concurrency: none, this control compiles without spawning a task.
+///
+/// ```compile_fail,E0599
+/// fn mutate(input: talkbank_model::validation::ValidationInput) {
+///     let _ = input.into_document();
+/// }
+/// ```
+#[derive(Debug)]
+pub struct ValidationInput(ChatFile);
+
+impl From<ChatFile> for ValidationInput {
+    fn from(file: ChatFile) -> Self {
+        Self(file)
+    }
+}
 
 /// Async wrapper errors emitted by validation task orchestration.
 #[cfg(feature = "async")]
@@ -63,7 +95,7 @@ pub enum AsyncValidationError {
 ///
 /// # Parameters
 ///
-/// * `file` - The `ChatFile` to validate (consumed, success returns `ValidChatFile`)
+/// * `file` - Opaque `ValidationInput` consumed by the blocking task
 /// * `errors` - Owned error sink (`ErrorSink + Send + 'static`); no `Clone` bound
 /// * `name` - The transcript's name, for the rules about it (`@Media`)
 ///
@@ -74,6 +106,12 @@ pub enum AsyncValidationError {
 ///
 /// # Example
 ///
+/// Guards: the named validation recipe transfers its model and owned filename through the public async boundary.
+/// Kind: contract
+/// Not a type: the separately compiled documentation program detects source-level drift in the intended named-input recipe and its public error conversions.
+/// State: the compiler checks an async function with model and name values, without executing Tokio.
+/// Concurrency: none, this documented recipe is compiled without spawning tasks.
+///
 /// ```no_run
 /// use talkbank_model::{ChatFile, ErrorCollector};
 /// use talkbank_model::model::{OwnedFileStem, OwnedTranscriptName};
@@ -82,23 +120,26 @@ pub enum AsyncValidationError {
 /// async fn validate_named(file: ChatFile) -> Result<ValidChatFile, Box<dyn std::error::Error>> {
 ///     let errors = ErrorCollector::new();
 ///     let name = OwnedTranscriptName::Named(OwnedFileStem::new("sample")?);
-///     Ok(validate_async(file, errors, name).await?)
+///     Ok(validate_async(file.into(), errors, name).await?)
 /// }
 /// # fn main() {}
 /// ```
 #[cfg(feature = "async")]
 pub async fn validate_async<S>(
-    file: ChatFile,
+    file: ValidationInput,
     errors: S,
     name: crate::model::OwnedTranscriptName,
 ) -> Result<crate::validation::ValidChatFile, AsyncValidationError>
 where
     S: ErrorSink + Send + 'static,
 {
-    tokio::task::spawn_blocking(move || file.validate_into(&errors, name.borrow()))
-        .await
-        .map_err(AsyncValidationError::from)?
-        .map_err(AsyncValidationError::from)
+    let ValidationInput(file) = file;
+    tokio::task::spawn_blocking(move || {
+        file.validate_construction(RuleSelection::new(), &errors, name.borrow())
+    })
+    .await
+    .map_err(AsyncValidationError::from)?
+    .map_err(AsyncValidationError::from)
 }
 
 /// Validate a `ChatFile` asynchronously with a custom `RuleSelection`.
@@ -108,7 +149,7 @@ where
 ///
 /// # Parameters
 ///
-/// * `file` - The `ChatFile` to inspect (consumed by the async task)
+/// * `file` - Opaque `ValidationInput` consumed by the blocking task
 /// * `rules` - Which validation rules to run
 /// * `errors` - Error sink for collecting validation errors (must be Send + 'static)
 /// * `name` - The transcript's name, for the rules about it (`@Media`)
@@ -120,6 +161,12 @@ where
 /// Use [`validate_async`] when a complete `ValidChatFile` proof is required.
 ///
 /// # Example
+///
+/// Guards: the selected-rule recipe compiles its owned sink and task-completion result without claiming model validity.
+/// Kind: contract
+/// Not a type: this independent program checks the documented custom-rule call shape and channel receive loop against the public async API.
+/// State: the compiler builds the function while leaving its model, channel and runtime unexecuted.
+/// Concurrency: none, no blocking work starts in a compile-only example.
 ///
 /// ```no_run
 /// use talkbank_model::{AsyncChannelErrorSink, ChatFile, ParseError};
@@ -134,7 +181,7 @@ where
 ///     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
 ///
 ///     let result = validate_with_rules_async(
-///         file, rules, AsyncChannelErrorSink::new(sender), OwnedTranscriptName::Anonymous,
+///         file.into(), rules, AsyncChannelErrorSink::new(sender), OwnedTranscriptName::Anonymous,
 ///     ).await;
 ///     let mut diagnostics = Vec::new();
 ///     while let Some(diagnostic) = receiver.recv().await {
@@ -146,7 +193,7 @@ where
 /// ```
 #[cfg(feature = "async")]
 pub async fn validate_with_rules_async<S>(
-    file: ChatFile,
+    file: ValidationInput,
     rules: RuleSelection,
     errors: S,
     name: crate::model::OwnedTranscriptName,
@@ -154,56 +201,18 @@ pub async fn validate_with_rules_async<S>(
 where
     S: ErrorSink + Send + 'static,
 {
-    tokio::task::spawn_blocking(move || file.validate_with_rules(rules, &errors, name.borrow()))
-        .await
-        .map_err(AsyncValidationError::from)
-}
-
-#[cfg(all(test, feature = "async"))]
-mod tests {
-    use super::*;
-    use crate::ErrorCollector;
-    use crate::model::{Header, Line};
-
-    /// Builds a minimal syntactically valid test file.
-    fn make_test_file() -> ChatFile {
-        ChatFile::new(vec![
-            Line::header(crate::Location::Unlocated, Header::Utf8),
-            Line::header(crate::Location::Unlocated, Header::Begin),
-            Line::header(crate::Location::Unlocated, Header::End),
-        ])
-    }
-
-    /// Ensures semantic refusal remains distinct from task failure.
-    #[tokio::test]
-    async fn test_validate_async() -> Result<(), AsyncValidationError> {
-        let file = make_test_file();
-        let errors = ErrorCollector::new();
-
-        let rejected =
-            validate_async(file, errors, crate::model::OwnedTranscriptName::Anonymous).await;
-        assert!(matches!(rejected, Err(AsyncValidationError::Validation(_))));
-
-        // Should complete without panicking
-        Ok(())
-    }
-
-    /// Verifies validate with config async.
-    #[tokio::test]
-    async fn test_validate_with_rules_async() -> Result<(), AsyncValidationError> {
-        let file = make_test_file();
-        let config = RuleSelection::new();
-        let errors = ErrorCollector::new();
-
-        validate_with_rules_async(
-            file,
-            config,
-            errors,
-            crate::model::OwnedTranscriptName::Anonymous,
+    let ValidationInput(file) = file;
+    tokio::task::spawn_blocking(move || {
+        let mut file = file;
+        file.report(
+            crate::validation::ReportCoverage::new(
+                rules,
+                crate::validation::AlignmentValidation::Structure,
+            ),
+            &errors,
+            name.borrow(),
         )
-        .await?;
-
-        // Should complete without panicking
-        Ok(())
-    }
+    })
+    .await
+    .map_err(AsyncValidationError::from)
 }

@@ -3,11 +3,7 @@ source: crates/talkbank-parser-re2c/tests/snapshot_tests.rs
 expression: tokens
 ---
 - kind: PhoWord
-  text: wɑ
-- kind: PhoPlus
-  text: +
-- kind: PhoWord
-  text: kɪŋ
+  text: wɑ+kɪŋ
 - kind: Whitespace
   text: " "
 - kind: PhoWord

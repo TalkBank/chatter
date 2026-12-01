@@ -52,28 +52,10 @@ new internal grouping.
 
 ## Diagnostics and transforms
 
-`validate_to_level` now takes `&CompletedDiagnostics`, replacing a raw diagnostic
-slice. Consume the full, unsuppressed producer batch through
-`CompletedDiagnostics::admit` first. Handle `InternalFailure` separately,
-including internal findings with warning severity. Ordinary input findings
-remain accessible through `diagnostics()`. Completion does not itself prove
-CHAT validity or bind a model to its producer diagnostics.
-
 Strict and lenient transform parsing both refuse internal parser failures.
 Lenient parsing still permits its documented ordinary input recovery, but
 retains the rejected parse's diagnostic context. Do not classify an internal
 failure as a malformed transcript or as successful recovery.
-
-Replace command strings passed to `validate_output` with the closed policy:
-
-| Policy | Partial checks |
-| --- | --- |
-| `OutputChecks::Terminators` | Terminators, retaining the CA exemption |
-| `OutputChecks::MorphologyCounts` | Terminators plus existing MOR position counts |
-| `OutputChecks::UtteranceTiming` | Terminators plus terminal timing |
-
-Choose the intended policy explicitly. These checks do not certify full CHAT
-validity, transform preservation or alignment quality.
 
 `SanitizedDocument::write_chat` accepts `W: ChatWriter` and returns
 `Result<(), W::Error>`. Preserve the destination's associated error type in
@@ -144,8 +126,8 @@ whole-parser correctness. Regenerate through the
 
 ## Build and acceptance limits
 
-Spec tooling uses Tera 2 with explicit filesystem template loading. Ordinary
-builds consume committed traversal and metadata artifacts without the generator
+This release switched spec tooling to explicit filesystem template loading.
+Ordinary builds consume committed traversal and metadata artifacts without the generator
 checkout. Regenerating them still requires the exact maintainer-provided source
 named by `tsgu-revision`; the public checkout alone does not reproduce those
 files. See [setup](setup.md) and [grammar workflow](grammar-workflow.md).

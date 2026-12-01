@@ -4,15 +4,11 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Grammatical_Relations>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier>
 
 mod relation;
 mod tier;
 
-#[cfg(test)]
-mod tests;
-
-pub use tier::parse_gra_tier;
-pub(crate) use tier::{gra_recovery_separator, parse_gra_tier_with_separator};
+pub(in crate::parser) use tier::parse_healthy_gra_envelope;

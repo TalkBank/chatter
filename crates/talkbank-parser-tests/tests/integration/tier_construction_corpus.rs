@@ -1,6 +1,7 @@
 //! Public construction and wire contracts using parsed reference payloads.
 //! Builders produce ordinary models, not validation or source-binding proofs.
 
+use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::{MainTier, SemanticEq, TierContent, TierContentItems, WriteChat};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::chat_corpus::ChatCorpus;
@@ -11,6 +12,27 @@ mod decoration_contracts;
 
 /// Exercise public text adapters on a parsed lexical value. Reconstructing an
 /// open token preserves text, but does not issue a validation/source proof.
+/// A parsed phonological word is located at its own bytes, and its lexical
+/// surface is its text. Unlike the plain lexical types it has no
+/// conversion from a bare string (that would mint an unlocated word), so
+/// JSON is its one text admission, and what JSON reads is unlocated.
+fn assert_pho_word_adapters(word: &talkbank_model::model::PhoWord) {
+    let text = word.as_str();
+    assert!(
+        matches!(word.location(), talkbank_model::Location::Located(_)),
+        "a parsed word is located: {word:?}"
+    );
+    assert_eq!(AsRef::<str>::as_ref(word), text);
+    assert_eq!(word.to_string(), text);
+    assert_eq!(word.to_chat_string(), text);
+    let wire = serde_json::to_value(word).expect("lexical JSON");
+    assert_eq!(wire, serde_json::Value::String(text.to_owned()));
+    let decoded: talkbank_model::model::PhoWord =
+        serde_json::from_value(wire).expect("lexical JSON admission");
+    assert_eq!(decoded.as_str(), text);
+    assert_eq!(decoded.location(), talkbank_model::Location::Unlocated);
+}
+
 fn assert_lexical_adapters<T>(original: &T, text: &str)
 where
     T: AsRef<str>
@@ -42,11 +64,28 @@ where
     }
 }
 
+// Test concurrency talkbank-parser-tests-tier-construction-corpus-isolation: reference snapshots
+// are immutable. Each test owns candidate models, type coverage sets and wire controls.
+
+// Test state talkbank-parser-tests-tier-construction-corpus-state: canonical reference and spec
+// files are immutable. Every reconstructed draft, serde mutation and collection is locally owned.
+// Malformed header-wire controls execute once per concrete type, while every actual payload keeps
+// its positive control.
+
 /// Consumer views preserve authored POS refinements and feature wire spelling;
 /// converting these open lexical values does not certify CHAT validity.
+/// Guards: Morphology views retain exact POS refinements and feature spelling
+/// Kind: contract
+/// Not a type: ErrorFreeChatFile retains immutable parser admission while construction APIs produce
+///   independent raw drafts. Nonempty annotation owners refuse invalid construction at their edge.
+///   Structured tier collections retain their variants, and borrowed payload inspection replaces
+///   throwaway flattened string allocations. Japanese n:let and authored keyed or unkeyed feature
+///   bytes must preserve category, subcategory and exact feature spelling.
+/// State: [talkbank-parser-tests-tier-construction-corpus-state]
+/// Concurrency: [talkbank-parser-tests-tier-construction-corpus-isolation]
 #[test]
 fn reference_morphology_views_preserve_pos_and_feature_identity() {
-    use talkbank_model::model::MorFeature;
+    use talkbank_model::model::MorFeatures;
     use talkbank_parser_tests::repo_paths::workspace_root;
 
     let parser = TreeSitterParser::new().expect("parser");
@@ -56,7 +95,7 @@ fn reference_morphology_views_preserve_pos_and_feature_identity() {
     for path in [
         "corpus/reference/languages/jpn-mlue-postcode.cha",
         "corpus/reference/edge-cases/clitics-and-compounds.cha",
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E711_postclitic_features_2.cha",
+        "spec/rules/E702/host-and-clitic-keyed-features-control.cha",
     ] {
         let source = std::fs::read_to_string(workspace_root().join(path))
             .expect("authored morphology control");
@@ -76,45 +115,26 @@ fn reference_morphology_views_preserve_pos_and_feature_identity() {
                         assert!(pos.subcategories().next().is_none());
                         plain += 1;
                     }
-                    for feature in &word.features {
-                        let text = feature.to_chat_string();
-                        feature_spellings.insert(text.clone());
-                        for rebuilt in [MorFeature::from(text.as_str()), MorFeature::from(text)] {
-                            assert!(rebuilt.semantic_eq(feature));
-                            assert_eq!(rebuilt.key(), feature.key());
-                            assert_eq!(rebuilt.value(), feature.value());
-                            assert_eq!(
-                                serde_json::to_value(&rebuilt).expect("feature wire"),
-                                serde_json::to_value(feature).expect("original feature wire")
-                            );
-                        }
-                    }
+                    // Every written feature re-admits from its own text to the
+                    // same list, with the same wire form.
+                    let texts: Vec<String> =
+                        word.features.iter().map(|f| f.to_chat_string()).collect();
+                    feature_spellings.extend(texts.iter().cloned());
+                    let rebuilt = MorFeatures::from_written(texts.iter().map(String::as_str))
+                        .expect("written features re-admit");
+                    assert!(rebuilt.semantic_eq(&word.features));
+                    assert_eq!(
+                        serde_json::to_value(&rebuilt).expect("feature wire"),
+                        serde_json::to_value(&word.features).expect("original feature wire")
+                    );
                 }
             }
         }
         assert_eq!(
-            file.to_chat_string(),
+            file.unvalidated_text().into_unvalidated_string(),
             source,
             "views cannot rewrite the control"
         );
-        if path.ends_with("E711_postclitic_features_2.cha") {
-            let mor = file
-                .utterances()
-                .next()
-                .expect("utterance")
-                .mor_tier()
-                .expect("morphology");
-            let item = &mor.items()[0];
-            let case = &item.main.features[0];
-            let tense = &item.post_clitics[0].features[0];
-            assert_eq!(case.key(), Some("Case"));
-            assert_eq!(tense.key(), Some("Tense"));
-            assert!(
-                !case.semantic_eq(tense),
-                "different authored keys are not equivalent"
-            );
-            assert!(!tense.semantic_eq(case));
-        }
     }
     assert_eq!(refined, 8, "both Japanese utterances are inspected");
     assert!(plain > 0);
@@ -129,6 +149,16 @@ fn reference_morphology_views_preserve_pos_and_feature_identity() {
 
 /// Removing the final scoped annotation must leave the annotated type, rather
 /// than admitting an empty wrapper through an editor or JSON import.
+/// Guards: Scoped annotation construction retains nonempty ordered payloads
+/// Kind: wire
+/// Not a type: ErrorFreeChatFile retains immutable parser admission while construction APIs produce
+///   independent raw drafts. Nonempty annotation owners refuse invalid construction at their edge.
+///   Structured tier collections retain their variants, and borrowed payload inspection replaces
+///   throwaway flattened string allocations. Actual parsed annotated groups must preserve
+///   annotation order while external empty arrays, null and object payloads plus last-annotation
+///   deletion refuse.
+/// State: [talkbank-parser-tests-tier-construction-corpus-state]
+/// Concurrency: [talkbank-parser-tests-tier-construction-corpus-isolation]
 #[test]
 fn reference_scoped_annotations_require_nonempty_constructor_and_wire_admission() {
     use talkbank_model::model::{AnnotatedContentAnnotations, UtteranceContent};
@@ -178,6 +208,16 @@ fn reference_scoped_annotations_require_nonempty_constructor_and_wire_admission(
 
 /// Header text adapters preserve each parsed field without promising semantic
 /// admission. Concrete type witnesses keep shared macro coverage nonvacuous.
+/// Guards: Header adapters preserve each concrete lexical payload
+/// Kind: wire
+/// Not a type: ErrorFreeChatFile retains immutable parser admission while construction APIs produce
+///   independent raw drafts. Nonempty annotation owners refuse invalid construction at their edge.
+///   Structured tier collections retain their variants, and borrowed payload inspection replaces
+///   throwaway flattened string allocations. All 23 canonical header payload types must preserve
+///   exact borrowed and owned spelling while each concrete deserializer refuses its malformed
+///   scalar and container controls.
+/// State: [talkbank-parser-tests-tier-construction-corpus-state]
+/// Concurrency: [talkbank-parser-tests-tier-construction-corpus-isolation]
 #[test]
 fn reference_header_text_adapters_preserve_authored_payloads() {
     use talkbank_model::model::{Header, Line};
@@ -196,16 +236,19 @@ fn reference_header_text_adapters_preserve_authored_payloads() {
                 assert_eq!(&rebuilt, value);
                 assert_eq!(rebuilt.to_chat_string(), text);
             }
-            for invalid in [
-                serde_json::json!(null),
-                serde_json::json!(true),
-                serde_json::json!(1),
-                serde_json::json!([]),
-                serde_json::json!({}),
-            ] {
-                assert!(serde_json::from_value::<talkbank_model::model::$kind>(invalid).is_err());
+            if witnessed.insert(stringify!($kind)) {
+                for invalid in [
+                    serde_json::json!(null),
+                    serde_json::json!(true),
+                    serde_json::json!(1),
+                    serde_json::json!([]),
+                    serde_json::json!({}),
+                ] {
+                    assert!(
+                        serde_json::from_value::<talkbank_model::model::$kind>(invalid).is_err()
+                    );
+                }
             }
-            witnessed.insert(stringify!($kind));
         }};
     }
     // A header payload that is nonempty by construction: rebuilt through
@@ -222,33 +265,86 @@ fn reference_header_text_adapters_preserve_authored_payloads() {
                 assert_eq!(&rebuilt, value);
                 assert_eq!(rebuilt.to_chat_string(), text);
             }
-            assert!(talkbank_model::model::$kind::try_new("").is_err());
-            for invalid in [
-                serde_json::json!(""),
-                serde_json::json!(null),
-                serde_json::json!(true),
-                serde_json::json!(1),
-                serde_json::json!([]),
-                serde_json::json!({}),
-            ] {
-                assert!(serde_json::from_value::<talkbank_model::model::$kind>(invalid).is_err());
+            if witnessed.insert(stringify!($kind)) {
+                assert!(talkbank_model::model::$kind::try_new("").is_err());
+                for invalid in [
+                    serde_json::json!(""),
+                    serde_json::json!(null),
+                    serde_json::json!(true),
+                    serde_json::json!(1),
+                    serde_json::json!([]),
+                    serde_json::json!({}),
+                ] {
+                    assert!(
+                        serde_json::from_value::<talkbank_model::model::$kind>(invalid).is_err()
+                    );
+                }
             }
-            witnessed.insert(stringify!($kind));
+        }};
+    }
+    // A one-word `@Participants` value (E554): rebuilt through its checked
+    // constructor, and refused on every route in when it is empty or holds
+    // a space, tab, comma or line break.
+    macro_rules! check_word {
+        ($kind:ident, $value:expr) => {{
+            let value = $value;
+            let text = value.as_str();
+            assert_lexical_adapters(value, text);
+            for rebuilt in [
+                talkbank_model::model::$kind::new(text).expect("one word"),
+                talkbank_model::model::$kind::new(text.to_owned()).expect("one word"),
+            ] {
+                assert_eq!(&rebuilt, value);
+                assert_eq!(rebuilt.to_chat_string(), text);
+            }
+            if witnessed.insert(stringify!($kind)) {
+                for invalid in [
+                    "",
+                    " \t",
+                    "Alex Marie",
+                    "Alex, MOT Mother",
+                    "Alex\r@End",
+                    "Alex\n@End",
+                    "Alex\tMarie",
+                ] {
+                    assert!(
+                        talkbank_model::model::$kind::new(invalid).is_err(),
+                        "{invalid:?}"
+                    );
+                    assert!(
+                        serde_json::from_value::<talkbank_model::model::$kind>(serde_json::json!(
+                            invalid
+                        ))
+                        .is_err(),
+                        "{invalid:?}"
+                    );
+                }
+                for invalid in [
+                    serde_json::json!(null),
+                    serde_json::json!(true),
+                    serde_json::json!(1),
+                    serde_json::json!([]),
+                    serde_json::json!({}),
+                ] {
+                    assert!(
+                        serde_json::from_value::<talkbank_model::model::$kind>(invalid).is_err()
+                    );
+                }
+            }
         }};
     }
     for fixture in corpus.fixtures() {
         let file =
             strict_parse(parser.parse_chat_file(fixture.source())).expect("reference parses");
-        let before = file.to_chat_string();
-        for line in &file.lines {
-            let Line::Header { header, .. } = line else {
+        for line in file.lines() {
+            let Line::Header(header) = line else {
                 continue;
             };
             match header.as_ref() {
                 Header::Participants { entries } => {
                     for entry in entries {
                         if let Some(name) = entry.name() {
-                            check!(ParticipantName, name);
+                            check_word!(ParticipantName, name);
                         }
                         if let Some(role) = entry.role() {
                             check!(ParticipantRole, role);
@@ -256,8 +352,16 @@ fn reference_header_text_adapters_preserve_authored_payloads() {
                     }
                 }
                 Header::ID(id) => {
-                    check!(CorpusName, &id.corpus);
-                    check!(ParticipantRole, &id.role);
+                    check!(
+                        CorpusName,
+                        id.corpus
+                            .written()
+                            .expect("a reference @ID writes its corpus")
+                    );
+                    check!(
+                        ParticipantRole,
+                        id.role.written().expect("a reference @ID writes its role")
+                    );
                     if let Some(group) = &id.group {
                         check!(GroupName, group);
                     }
@@ -300,14 +404,35 @@ fn reference_header_text_adapters_preserve_authored_payloads() {
                 Header::Font { font } => check_non_empty!(FontSpec, font),
                 Header::Window { geometry } => check_non_empty!(WindowGeometry, geometry),
                 Header::ColorWords { colors } => check_non_empty!(ColorWordList, colors),
-                _ => {} // Structured payloads have separate admission contracts.
+                // Structured payloads have separate admission contracts.
+                Header::Utf8
+                | Header::Begin
+                | Header::End
+                | Header::Languages { .. }
+                | Header::UnparsedLanguages(_)
+                | Header::UnparsedParticipants(_)
+                | Header::UnparsedID(_)
+                | Header::EmptyContent(_)
+                | Header::Date { .. }
+                | Header::Comment { .. }
+                | Header::Media(_)
+                | Header::Types(_)
+                | Header::BeginGem { .. }
+                | Header::EndGem { .. }
+                | Header::LazyGem { .. }
+                | Header::Number { .. }
+                | Header::RecordingQuality { .. }
+                | Header::Transcription { .. }
+                | Header::NewEpisode
+                | Header::TimeDuration { .. }
+                | Header::TimeStart { .. }
+                | Header::Birth { .. }
+                | Header::L1Of { .. }
+                | Header::Blank
+                | Header::Unknown { .. }
+                | Header::Options { .. } => {}
             }
         }
-        assert_eq!(
-            file.to_chat_string(),
-            before,
-            "adapters cannot mutate the source model"
-        );
     }
     assert_eq!(
         witnessed,
@@ -343,6 +468,11 @@ fn reference_header_text_adapters_preserve_authored_payloads() {
 
 /// The SES reference control must remain fully admitted, not merely parseable
 /// through a generic header token or represented by a skipped test glob.
+/// Guards: the SES vocabulary preserves every authored field and canonical CHAT output
+/// Kind: transcript
+/// Not a type: The SES domain representation restricts values, while parsing and serialization must still preserve the exact eight supplied ID field spellings and their order.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_ses_vocabulary_preserves_all_authored_fields() {
     use talkbank_model::model::{Header, Line};
@@ -354,14 +484,19 @@ fn reference_ses_vocabulary_preserves_all_authored_fields() {
     let parser = TreeSitterParser::new().expect("parser");
     let file = strict_parse(parser.parse_chat_file(source)).expect("clean reference parsing");
     let proof = file
-        .validate_into(&NullErrorSink, TranscriptName::Anonymous)
+        .align()
+        .validated(
+            talkbank_model::RuleSelection::new(),
+            &NullErrorSink,
+            TranscriptName::Anonymous,
+        )
         .expect("the whole reference model must validate");
     let values: Vec<_> = proof
         .document()
-        .lines
+        .lines()
         .iter()
         .filter_map(|line| {
-            let Line::Header { header, .. } = line else {
+            let Line::Header(header) = line else {
                 return None;
             };
             let Header::ID(id) = header.as_ref() else {
@@ -393,6 +528,16 @@ fn reference_ses_vocabulary_preserves_all_authored_fields() {
 
 /// Structured header imports preserve field order and refuse wrong JSON types
 /// instead of stringifying them into plausible CHAT metadata.
+/// Guards: Types headers preserve field order and strict atomic wire admission
+/// Kind: wire
+/// Not a type: ErrorFreeChatFile retains immutable parser admission while construction APIs produce
+///   independent raw drafts. Nonempty annotation owners refuse invalid construction at their edge.
+///   Structured tier collections retain their variants, and borrowed payload inspection replaces
+///   throwaway flattened string allocations. The long, toyplay and TD control plus 36 malformed
+///   field replacements and nine custom tokens must agree between generated schema, native types
+///   and serializer.
+/// State: [talkbank-parser-tests-tier-construction-corpus-state]
+/// Concurrency: [talkbank-parser-tests-tier-construction-corpus-isolation]
 #[test]
 fn reference_types_header_preserves_fields_and_refuses_nonstring_json() {
     use serde_json::json;
@@ -406,10 +551,10 @@ fn reference_types_header_preserves_fields_and_refuses_nonstring_json() {
     let parser = TreeSitterParser::new().expect("parser");
     let file = strict_parse(parser.parse_chat_file(&source)).expect("reference parses");
     let original = file
-        .lines
+        .lines()
         .iter()
         .find_map(|line| {
-            if let Line::Header { header, .. } = line
+            if let Line::Header(header) = line
                 && let Header::Types(types) = header.as_ref()
             {
                 return Some(types);
@@ -482,6 +627,16 @@ fn reference_types_header_preserves_fields_and_refuses_nonstring_json() {
     }
 }
 
+/// Guards: Public tier construction preserves actual structured source payloads
+/// Kind: contract
+/// Not a type: ErrorFreeChatFile retains immutable parser admission while construction APIs produce
+///   independent raw drafts. Nonempty annotation owners refuse invalid construction at their edge.
+///   Structured tier collections retain their variants, and borrowed payload inspection replaces
+///   throwaway flattened string allocations. All supported source-derived builders, append
+///   ordering, MOR features, phonology groups, decorations and editing collections must retain
+///   exact values while JSON withdraws locations.
+/// State: [talkbank-parser-tests-tier-construction-corpus-state]
+/// Concurrency: [talkbank-parser-tests-tier-construction-corpus-isolation]
 #[test]
 fn reference_tiers_preserve_payload_through_public_construction_and_json() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -492,18 +647,21 @@ fn reference_tiers_preserve_payload_through_public_construction_and_json() {
     let mut phonology_shapes = [0usize; 2];
     let mut appender_witnesses = [false; 4];
     let mut lexical_witnesses = [0usize; 5];
-    let mut sign_shapes = [0usize; 2];
     for fixture in corpus.fixtures() {
         let file =
             strict_parse(parser.parse_chat_file(fixture.source())).expect("reference parses");
         for utterance in file.utterances() {
             use talkbank_model::alignment::helpers::{ContentItem, walk_content};
             walk_content(&utterance.main.content.content, None, &mut |item| {
-                let (label, family) = match item {
-                    ContentItem::NonvocalBegin(value) => (&value.label, 2),
-                    ContentItem::NonvocalEnd(value) => (&value.label, 3),
-                    ContentItem::NonvocalSimple(value) => (&value.label, 4),
-                    _ => return, // This adapter contract selects nonvocal labels only.
+                // This adapter contract selects nonvocal labels only.
+                let (label, family) = if let ContentItem::NonvocalBegin(value) = item {
+                    (&value.label, 2)
+                } else if let ContentItem::NonvocalEnd(value) = item {
+                    (&value.label, 3)
+                } else if let ContentItem::NonvocalSimple(value) = item {
+                    (&value.label, 4)
+                } else {
+                    return;
                 };
                 assert_lexical_adapters(label, label.as_str());
                 // Importers may construct from borrowed or owned payloads;
@@ -543,7 +701,8 @@ fn reference_tiers_preserve_payload_through_public_construction_and_json() {
             let mut projected = talkbank_model::model::Utterance::new(utterance.main.clone());
             let mut expected_tiers = Vec::new();
             if let Some(tier) = utterance.mor_tier() {
-                projected = projected.with_mor(tier.clone());
+                projected =
+                    projected.add_dependent_tier(talkbank_model::DependentTier::Mor(tier.clone()));
                 expected_tiers.push(talkbank_model::model::DependentTier::Mor(tier.clone()));
                 appender_witnesses[0] = true;
             }
@@ -551,10 +710,10 @@ fn reference_tiers_preserve_payload_through_public_construction_and_json() {
                 let labels: std::collections::HashSet<_> = tier
                     .relations()
                     .iter()
-                    .map(|relation| relation.relation.clone())
+                    .map(|relation| relation.relation().clone())
                     .collect();
                 for relation in tier.relations() {
-                    let label = &relation.relation;
+                    let label = relation.relation();
                     assert_lexical_adapters(label, label.as_str());
                     let borrowed: &str = std::borrow::Borrow::borrow(label);
                     assert_eq!(borrowed, label.as_str());
@@ -564,50 +723,21 @@ fn reference_tiers_preserve_payload_through_public_construction_and_json() {
                     );
                     lexical_witnesses[0] += 1;
                 }
-                projected = projected.with_gra(tier.clone());
+                projected =
+                    projected.add_dependent_tier(talkbank_model::DependentTier::Gra(tier.clone()));
                 expected_tiers.push(talkbank_model::model::DependentTier::Gra(tier.clone()));
                 appender_witnesses[1] = true;
             }
             if let Some(tier) = utterance.sin_tier() {
-                use talkbank_model::model::{SinItem, SinTier};
-                let structured = SinTier::new(tier.location, tier.items.to_vec());
-                assert_eq!(
-                    &structured, tier,
-                    "structured construction preserves groups and provenance"
-                );
-                assert_eq!(tier.is_empty(), tier.items.is_empty());
-                let flat: Option<Vec<String>> = tier
-                    .items
-                    .iter()
-                    .map(|item| match item {
-                        SinItem::Token(token) => Some(token.as_ref().to_owned()),
-                        SinItem::SinGroup(_) => None,
-                    })
-                    .collect();
-                match flat {
-                    Some(mut tokens) => {
-                        let rebuilt = SinTier::from_tokens(tier.location, tokens.clone())
-                            .expect("nonempty parsed tokens");
-                        assert_eq!(&rebuilt, tier, "flat admission preserves token order");
-                        assert_eq!(rebuilt.to_chat_string(), tier.to_chat_string());
-                        // A failed imported token rejects the whole construction;
-                        // it must not silently shorten an aligned tier.
-                        tokens.push(String::new());
-                        assert!(
-                            SinTier::from_tokens(talkbank_model::Location::Unlocated, tokens)
-                                .is_err()
-                        );
-                        sign_shapes[0] += 1;
-                    }
-                    None => sign_shapes[1] += 1,
-                }
-                projected = projected.with_sin(tier.clone());
+                projected =
+                    projected.add_dependent_tier(talkbank_model::DependentTier::Sin(tier.clone()));
                 expected_tiers.push(talkbank_model::model::DependentTier::Sin(tier.clone()));
                 appender_witnesses[2] = true;
             }
             for dependent in &utterance.dependent_tiers {
                 if let talkbank_model::model::DependentTier::Com(tier) = &dependent.tier {
-                    projected = projected.with_com(tier.clone());
+                    projected = projected
+                        .add_dependent_tier(talkbank_model::DependentTier::Com(tier.clone()));
                     expected_tiers.push(talkbank_model::model::DependentTier::Com(tier.clone()));
                     appender_witnesses[3] = true;
                 }
@@ -621,85 +751,68 @@ fn reference_tiers_preserve_payload_through_public_construction_and_json() {
             }
             for dependent in &utterance.dependent_tiers {
                 use talkbank_model::model::{DependentTier, PhoItem, PhoTier};
-                let (original, rebuilt, family) = match &dependent.tier {
-                    DependentTier::Pho(tier) => (
+                // This contract covers only phonological tiers.
+                let (original, rebuilt, family) = if let DependentTier::Pho(tier) = &dependent.tier
+                {
+                    (
                         tier,
-                        PhoTier::new_pho(talkbank_model::Location::Unlocated, tier.items.to_vec()),
+                        PhoTier::new(talkbank_model::Location::Unlocated, tier.items.to_vec()),
                         0,
-                    ),
-                    DependentTier::Mod(tier) => (
+                    )
+                } else if let DependentTier::Mod(tier) = &dependent.tier {
+                    (
                         tier,
-                        PhoTier::new_mod(talkbank_model::Location::Unlocated, tier.items.to_vec()),
+                        PhoTier::new(talkbank_model::Location::Unlocated, tier.items.to_vec()),
                         1,
-                    ),
-                    _ => continue, // This contract covers only phonological tiers.
+                    )
+                } else {
+                    continue;
                 };
                 assert_eq!(rebuilt.location, talkbank_model::Location::Unlocated);
-                assert_eq!(rebuilt.is_pho(), family == 0);
-                assert_eq!(rebuilt.is_mod(), family == 1);
                 assert_eq!(rebuilt.len(), original.items.len());
                 assert_eq!(rebuilt.is_empty(), original.items.is_empty());
-                assert_eq!(rebuilt.to_chat(), original.to_chat());
                 assert_eq!(rebuilt.to_content(), original.to_content());
                 for item in original.items.iter() {
                     match item {
                         PhoItem::Word(word) => {
-                            assert_lexical_adapters(word, word.as_str());
+                            assert_pho_word_adapters(word);
                             lexical_witnesses[1] += 1;
                         }
                         PhoItem::Group(words) => {
-                            for word in words.iter() {
-                                assert_lexical_adapters(word, word.as_str());
+                            for word in words.words().iter() {
+                                assert_pho_word_adapters(word);
                                 lexical_witnesses[1] += 1;
                             }
                         }
                     }
                 }
-                let tokens: Option<Vec<String>> = original
-                    .items
-                    .iter()
-                    .map(|item| match item {
-                        PhoItem::Word(word) => Some(word.as_str().to_owned()),
-                        PhoItem::Group(_) => None,
-                    })
-                    .collect();
-                match tokens {
-                    Some(tokens) => {
-                        let token_tier = PhoTier::from_tokens(
-                            talkbank_model::Location::Unlocated,
-                            original.tier_type,
-                            tokens,
-                        );
-                        assert_eq!(token_tier.location, talkbank_model::Location::Unlocated);
-                        assert!(token_tier.semantic_eq(original));
-                        assert_eq!(token_tier.to_chat(), original.to_chat());
-                        phonology_shapes[0] += 1;
-                    }
-                    None => {
+                let first_group = original.items.iter().find_map(|item| match item {
+                    PhoItem::Word(_) => None,
+                    PhoItem::Group(group) => Some(group),
+                });
+                match first_group {
+                    None => phonology_shapes[0] += 1,
+                    Some(_) => {
                         // A group has no lossless flat-token projection.
                         // Retain the structured constructor result above.
                         phonology_shapes[1] += 1;
                     }
                 }
                 // Constructed at the parsed location, the tier IS the parsed tier.
-                let bound = PhoTier::new(
-                    original.location,
-                    original.tier_type,
-                    original.items.to_vec(),
-                );
+                let bound = PhoTier::new(original.location, original.items.to_vec());
                 assert_eq!(&bound, original);
                 let decoded: PhoTier =
                     serde_json::from_value(serde_json::to_value(&bound).expect("phonology JSON"))
                         .expect("reconstruct phonology");
                 assert_eq!(decoded.location, talkbank_model::Location::Unlocated);
                 assert!(decoded.semantic_eq(original));
-                assert_eq!(decoded.to_chat(), original.to_chat());
+                assert_eq!(decoded.to_content(), original.to_content());
                 phonology_witnesses[family] += 1;
             }
             if let Some(mor) = utterance.mor_tier() {
                 let rebuilt = talkbank_model::model::MorTier::new_mor(
                     talkbank_model::Location::Unlocated,
-                    mor.clone().into_items(),
+                    mor.items().to_vec(),
                     mor.terminator.clone(),
                 );
                 assert_eq!(
@@ -712,7 +825,7 @@ fn reference_tiers_preserve_payload_through_public_construction_and_json() {
                 assert_eq!(rebuilt.to_content(), mor.to_content());
                 let bound = talkbank_model::model::MorTier::new_mor(
                     mor.location,
-                    mor.clone().into_items(),
+                    mor.items().to_vec(),
                     mor.terminator.clone(),
                 );
                 assert_eq!(
@@ -823,7 +936,6 @@ fn reference_tiers_preserve_payload_through_public_construction_and_json() {
             }
             main.location = expected.location;
             main.speaker_location = expected.speaker_location;
-            main = main.with_separator(expected.separator);
             assert_eq!(&content, payload, "{}", fixture.path().display());
             assert_eq!(&main, expected, "{}", fixture.path().display());
             assert_eq!(content.to_content_string(), payload.to_content_string());
@@ -869,10 +981,6 @@ fn reference_tiers_preserve_payload_through_public_construction_and_json() {
     assert!(
         morphology_witnesses > 0,
         "reference morphology must exercise construction"
-    );
-    assert!(
-        sign_shapes.into_iter().all(|count| count > 0),
-        "flat and grouped sign tiers need reference witnesses: {sign_shapes:?}"
     );
     assert!(
         lexical_witnesses.into_iter().all(|count| count > 0),

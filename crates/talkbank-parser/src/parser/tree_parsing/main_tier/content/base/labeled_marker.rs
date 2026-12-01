@@ -4,10 +4,9 @@
 //! a generated marker node, never a label beside an independent shape flag.
 
 use crate::error::ErrorSink;
-use crate::generated_traversal::{
-    AsRawNode, LongFeatureBeginNode, LongFeatureEndNode, LongFeatureLabelNode, NodeSlot,
-    NonvocalBeginNode, NonvocalEndNode, NonvocalSimpleNode, RecoveryNode, SourceBound,
-    SourceSlotView,
+use crate::generated_views::{
+    AsRawNode, LongFeatureBeginNode, LongFeatureEndNode, LongFeatureLabelNode, NonvocalBeginNode,
+    NonvocalEndNode, NonvocalSimpleNode, Placement, SourceBound, SourceMember,
 };
 use crate::model::{
     LongFeatureBegin, LongFeatureEnd, LongFeatureLabel, NonvocalBegin, NonvocalEnd, NonvocalLabel,
@@ -15,10 +14,8 @@ use crate::model::{
 };
 use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::main_tier::content::report_tree_shape;
-use crate::parser::tree_parsing::parser_helpers::{
-    check_not_missing, expect_delimiter, surface_displaced,
-};
-use crate::parser::typed_cst::RequiredLexicalField;
+use crate::parser::tree_parsing::parser_helpers::{check_not_missing, surface_view_displaced};
+use crate::parser::typed_cst::report_admission;
 use talkbank_model::{ParseOutcome, Span};
 
 /// The closed set of generated shapes that carry these labels.
@@ -45,30 +42,24 @@ enum CheckedMarker {
 // The generated carriers have distinct position types. Keep each field at its
 // generated type while sharing the consuming admission and reporting order.
 macro_rules! admit_marker {
-    ($node:ident, $errors:ident, $within:literal,
+    ($node:ident, $errors:ident, $rule:ident,
      [$($field:ident => $what:literal),+], $variant:ident, $label:ident) => {{
+        let within = stringify!($rule);
         let source = $node.source();
-        let associated = crate::parser::typed_cst::report_admission(
-            crate::parser::typed_cst::extract_inner($node),
-            $node.raw_node(),
-            source,
-            $errors,
-        )
-        .map_err(|_| ReportedMarkerDefect)?;
-        let children = associated.children();
-        surface_displaced(&children.unexpected, $within, source, $errors);
-        let displaced = if children.unexpected.is_empty() {
-            Ok(())
-        } else {
+        let view = crate::generated_views::$rule::SourceView::of($node).map_err(crate::CstFailure::from);
+        let view = report_admission(view, $node.raw_node(), source, $errors)
+            .map_err(|_| ReportedMarkerDefect)?;
+        let children = view.body();
+        surface_view_displaced(view.walk(), within, $errors);
+        let displaced = if view.walk().children().iter().any(|(_, placement)| matches!(placement, Placement::Listed(_))) {
             Err(ReportedMarkerDefect)
+        } else {
+            Ok(())
         };
-
-        // Evaluate every delimiter before combining results. Reporting must
-        // continue even when an earlier delimiter or displaced node failed.
         let delimiters = [$(delimiter(
-            children.$field.slot(), $what, $within, source, $errors,
+            children.$field(), $what, within, $node.raw_node(), source, $errors,
         )),+];
-        let label = marker_label(associated.field_child_2().slot(), $within, $errors);
+        let label = marker_label(children.long_feature_label(), within, $errors);
         displaced
             .and(delimiters.into_iter().collect::<Result<(), _>>())
             .and(label)
@@ -93,24 +84,24 @@ impl MarkerSource<'_, '_> {
     fn admit(self, errors: &impl ErrorSink) -> Result<CheckedMarker, ReportedMarkerDefect> {
         match self {
             Self::LongFeatureBegin(node) => admit_marker!(
-                node, errors, "long_feature_begin",
-                [child_0 => "'&'", child_1 => "'{l='"], LongFeatureBegin, LongFeatureLabel
+                node, errors, long_feature_begin,
+                [ampersand => "'&'", long_feature_begin_marker => "'{l='"], LongFeatureBegin, LongFeatureLabel
             ),
             Self::LongFeatureEnd(node) => admit_marker!(
-                node, errors, "long_feature_end",
-                [child_0 => "'&'", child_1 => "'}l='"], LongFeatureEnd, LongFeatureLabel
+                node, errors, long_feature_end,
+                [ampersand => "'&'", long_feature_end_marker => "'}l='"], LongFeatureEnd, LongFeatureLabel
             ),
             Self::NonvocalBegin(node) => admit_marker!(
-                node, errors, "nonvocal_begin",
-                [child_0 => "'&'", child_1 => "'{n='"], NonvocalBegin, NonvocalLabel
+                node, errors, nonvocal_begin,
+                [ampersand => "'&'", nonvocal_begin_marker => "'{n='"], NonvocalBegin, NonvocalLabel
             ),
             Self::NonvocalEnd(node) => admit_marker!(
-                node, errors, "nonvocal_end",
-                [child_0 => "'&'", child_1 => "'}n='"], NonvocalEnd, NonvocalLabel
+                node, errors, nonvocal_end,
+                [ampersand => "'&'", nonvocal_end_marker => "'}n='"], NonvocalEnd, NonvocalLabel
             ),
             Self::NonvocalSimple(node) => admit_marker!(
-                node, errors, "nonvocal_simple",
-                [child_0 => "'&'", child_1 => "'{n='", child_3 => "'}'"],
+                node, errors, nonvocal_simple,
+                [ampersand => "'&'", nonvocal_begin_marker => "'{n='", right_brace => "'}'"],
                 NonvocalSimple, NonvocalLabel
             ),
         }
@@ -139,40 +130,43 @@ impl CheckedMarker {
     }
 }
 
-/// Preserve the existing delimiter policy: lexical Missing is reported by the
-/// whole-tree owner, while structural defects reject the local marker.
-fn delimiter<'tree, T, M, E: RecoveryNode<'tree>, U: RecoveryNode<'tree>, A>(
-    slot: &NodeSlot<T, M, E, U, A>,
+/// Missing delimiters are reported by the whole-tree owner.
+fn delimiter(
+    member: SourceMember<'_, '_>,
     what: &str,
     within: &str,
+    parent: tree_sitter::Node<'_>,
     source: &str,
     errors: &impl ErrorSink,
 ) -> Result<(), ReportedMarkerDefect> {
-    let mut result = Ok(());
-    expect_delimiter(slot, |bad| {
-        result = Err(ReportedMarkerDefect);
-        report_tree_shape(
-            bad,
-            format!("Expected {what} in {within}, found '{}'", bad.kind()),
-            source,
-            errors,
-        );
-    });
-    result
-}
-
-fn marker_label<'value, 'tree: 'value, 'source>(
-    slot: RequiredLexicalField<'value, 'tree, 'source, LongFeatureLabelNode<'tree>>,
-    within: &str,
-    errors: &impl ErrorSink,
-) -> Result<String, ReportedMarkerDefect> {
-    match slot.view() {
-        SourceSlotView::Present(node) => crate::parser::typed_cst::read_source_field(node, errors)
-            .map(|node| node.text().to_owned())
-            .ok_or(ReportedMarkerDefect),
-        SourceSlotView::Missing(node) => {
-            check_not_missing(node.raw_node(), slot.source(), errors, within);
+    match member {
+        SourceMember::Present(_) | SourceMember::Missing(_) => Ok(()),
+        SourceMember::Absent => {
+            report_tree_shape(
+                parent,
+                format!("Expected {what} in {within}"),
+                source,
+                errors,
+            );
             Err(ReportedMarkerDefect)
         }
+    }
+}
+
+fn marker_label<'source>(
+    member: SourceMember<'_, 'source>,
+    within: &str,
+    errors: &impl ErrorSink,
+) -> Result<&'source str, ReportedMarkerDefect> {
+    match member {
+        SourceMember::Present(node) => node
+            .typed::<LongFeatureLabelNode>()
+            .map(|label| label.text())
+            .ok_or(ReportedMarkerDefect),
+        SourceMember::Missing(node) => {
+            check_not_missing(node.raw_node(), node.source(), errors, within);
+            Err(ReportedMarkerDefect)
+        }
+        SourceMember::Absent => Err(ReportedMarkerDefect),
     }
 }

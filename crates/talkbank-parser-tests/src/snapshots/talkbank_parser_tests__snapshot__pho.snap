@@ -115,8 +115,7 @@ expression: snapshot
           "data": {
             "items": [
               "ˈmɑmiː"
-            ],
-            "tier_type": "Mod"
+            ]
           },
           "type": "Mod"
         },
@@ -124,8 +123,7 @@ expression: snapshot
           "data": {
             "items": [
               "ˈɑmɪ"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         },
@@ -196,8 +194,7 @@ expression: snapshot
               "d",
               "e",
               "f"
-            ],
-            "tier_type": "Mod"
+            ]
           },
           "type": "Mod"
         },
@@ -207,8 +204,7 @@ expression: snapshot
               "a",
               "b",
               "c"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         }
@@ -264,8 +260,7 @@ expression: snapshot
           "data": {
             "items": [
               "wɑ+kɪŋ"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         }

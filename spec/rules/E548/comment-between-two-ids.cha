@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|3;06.|male|||Target_Child|||
+@Comment:	between the two @ID lines
+@ID:	eng|sample|MOT|||||Mother|||
+*CHI:	hello world .
+@End

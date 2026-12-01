@@ -33,7 +33,7 @@ fallback values.
 - `src/artifacts.rs` owns core artifact destinations and builders; runtime
   artifacts are owned by the sibling runtime crate.
 - `src/generated/` contains generated vocabulary sites, not authored lists.
-- `templates/` contains the Tera files; `src/templates/` is their Rust tooling.
+- `templates/` contains the literal fragment templates; `src/templates/` is their Rust tooling.
 
 Artifacts return their intended files before the owning output layer writes
 them. Preserve the distinction between named-file ownership in a shared

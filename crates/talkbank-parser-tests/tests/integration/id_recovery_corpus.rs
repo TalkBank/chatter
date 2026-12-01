@@ -1,126 +1,118 @@
-//! Rejected native ID source remains invalid through validation, JSON and transforms.
+//! An `@ID` language list with an empty item is reported where it is born and
+//! never reaches a transform.
 //!
 //! This public-source workflow is registered once in the canonical validation
 //! family; it does not require identical recovery shapes from the peer parsers.
 
+/// Guards: An `@ID` language list with an empty item (`eng,,ara`, `,`) is E510 at parse time
+///   in the re2c backend (ruling of 2026-11-18), keeps the participant's `@ID` without an
+///   undefined-speaker cascade, and is refused by every writer admission, on the model's
+///   recovery state even when no diagnostic travels with it; the `@ID` fragment alone is refused.
+/// Kind: boundary
+/// Not a type: `IdLanguages::WithEmptyItems` makes the recovery visible on the model, so error-free
+///   admission refuses it without the diagnostics; what remains is that the re2c lexer, header
+///   lowering and trait fragment entry each turn these real bytes
+///   into that state and report E510 once. Five comma and space forms across three line endings
+///   are real lexical inputs; the legal control runs once first.
+/// State: [spec-curated-inputs]
+/// Concurrency: [spec-curated-isolation]
 #[test]
-fn native_id_language_list_rejection_preserves_source() {
+fn native_id_language_empty_items_are_reported_and_refuse_writers() {
     use talkbank_model::{
-        ChatParser, ErrorCollector, Header, Line, ParseOutcome, TranscriptName, WriteChat,
+        ChatParser, ErrorCode, ErrorCollector, ErrorFreeChatFile, Header, ParseOutcome,
+        ParseProduct, ParseRefusal,
     };
     let parser = talkbank_parser_re2c::Re2cParser::new();
-    let original = include_str!("../error_corpus/validation_errors/E510_1.cha");
-    let control_source = original.replace("@ID:\t|", "@ID:\teng|");
-    let control = parser
-        .parse_chat_file(&control_source, 0, &talkbank_model::NullErrorSink)
-        .into_option()
-        .unwrap();
-    let retained = control.unique_utterance_speakers();
+    let original = include_str!("../../../../spec/rules/E510/empty-language.cha");
+    fn language_case(original: &str, languages: &str) -> String {
+        let (before, after) = original
+            .split_once("@ID:\t|")
+            .expect("authored empty-language anchor");
+        format!("{before}@ID:\t{languages}|{after}")
+    }
+    let control_source = language_case(original, "eng");
+    let control = ErrorFreeChatFile::admit(ParseProduct::parse(&parser, &control_source))
+        .expect("the control's @ID parses");
+    let mapping =
+        talkbank_transform::speaker_id::parse_mapping_spec("CHI=INV:Investigator").unwrap();
+    assert!(
+        talkbank_transform::speaker_id::apply_mapping_chat(
+            &talkbank_parser_tests::test_error::valid_copy(&control),
+            &mapping
+        )
+        .unwrap()
+        .contains("*INV:")
+    );
     for languages in ["eng,,ara", ",eng", "eng,", ",", "eng, ,ara"] {
-        let original = original.replace("@ID:\t|", &format!("@ID:\t{languages}|"));
+        let original = language_case(original, languages);
+        let raw = original
+            .lines()
+            .find(|line| line.starts_with("@ID:"))
+            .unwrap();
+        // The trait fragment reports E510 and refuses the recovered header.
+        let errors = ErrorCollector::new();
+        assert!(matches!(
+            parser.parse_id_header(raw, 200, &errors),
+            ParseOutcome::Rejected
+        ));
+        assert!(
+            errors
+                .into_vec()
+                .iter()
+                .any(|error| error.code == ErrorCode::EmptyIDLanguage),
+            "{languages}"
+        );
         for ending in ["\n", "\r\n", "\r"] {
             let source = original.replace('\n', ending);
-            let raw = original
-                .lines()
-                .find(|line| line.starts_with("@ID:"))
-                .unwrap();
-            assert!(
-                talkbank_parser_re2c::parser::parse_id_header(raw.strip_prefix("@ID:\t").unwrap())
-                    .is_none()
-            );
-            let errors = ErrorCollector::new();
-            assert!(matches!(
-                parser.parse_id_header(raw, 200, &errors),
-                ParseOutcome::Rejected
-            ));
-            assert!(errors.has_errors());
             let errors = ErrorCollector::new();
             let file = parser
                 .parse_chat_file(&source, 200, &errors)
                 .into_option()
                 .unwrap();
-            let findings = errors.into_vec();
+            let refusal = ErrorFreeChatFile::admit(ParseProduct::Built {
+                file,
+                diagnostics: errors.into_vec(),
+            })
+            .expect_err("an empty language item cannot enter a writer");
+            let ParseRefusal::ParseErrors(refused) = refusal else {
+                panic!("ordinary rejected ID diagnostics")
+            };
+            let ParseProduct::Built {
+                file,
+                diagnostics: findings,
+            } = *refused.into_product()
+            else {
+                panic!("the @ID is still built")
+            };
             assert!(
                 findings
                     .iter()
-                    .all(|error| error.code != talkbank_model::ErrorCode::SpeakerNotDefined)
+                    .any(|error| error.code == ErrorCode::EmptyIDLanguage),
+                "{languages}"
             );
             assert!(
-                file.headers()
-                    .any(|header| matches!(header, Header::UnparsedID(_)))
+                findings
+                    .iter()
+                    .all(|error| error.code != ErrorCode::SpeakerNotDefined)
             );
-            let decoded: talkbank_model::ChatFile =
-                serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap();
-            for model in [file, decoded] {
-                assert!(model.lines.iter().all(|line| !matches!(line, Line::Header { header, .. } if matches!(&**header, Header::ID(_)))));
-                assert!(model.to_chat_string().contains(raw));
-                let before = serde_json::to_value(&model).unwrap();
-                use talkbank_transform::{
-                    SpeakerRewriteError, rediarize, speaker_id, transcript_merge,
-                };
-                let mapping = speaker_id::parse_mapping_spec("CHI=INV:Investigator").unwrap();
-                let refusal = speaker_id::apply_mapping_chat(&model, &mapping).unwrap_err();
-                let speaker_id::SpeakerIdError::SpeakerRewrite(refusal) = refusal else {
-                    panic!("expected unreadable input identity refusal");
-                };
-                assert_eq!(refusal, SpeakerRewriteError::UnparsedID);
-                let recorded = speaker_id::RecordedSpeakerIdentificationAttempt::input_rejected(
-                    speaker_id::RecordedSpeakerIdentificationInput::Donor,
-                    &talkbank_transform::PipelineError::from(refusal),
-                );
-                let recorded = serde_json::to_value(recorded).unwrap();
-                assert_eq!(recorded["failure_kind"], "unparsed_id");
-                assert_eq!(
-                    rediarize::rediarize(
-                        &model,
-                        &rediarize::DiarizationTimeline::new(Vec::new()),
-                        None,
-                        &talkbank_model::NullErrorSink,
-                    )
-                    .unwrap_err(),
-                    SpeakerRewriteError::UnparsedID
-                );
-                for (reference, donor, expected_input) in [
-                    (&model, &control, transcript_merge::MergeInput::Reference),
-                    (&control, &model, transcript_merge::MergeInput::Donor),
-                ] {
-                    assert!(matches!(
-                        transcript_merge::merge_chat_files_by_source_order(reference, donor, &retained, &[]),
-                        Err(transcript_merge::MergeError::SpeakerHeaders {input, reason: SpeakerRewriteError::UnparsedID}) if input == expected_input
-                    ));
-                }
-                assert!(
-                    speaker_id::apply_mapping_chat(&control, &mapping)
-                        .unwrap()
-                        .contains("*INV:")
-                );
-                assert_eq!(serde_json::to_value(&model).unwrap(), before);
-                let errors = ErrorCollector::new();
-                model.validate(&errors, TranscriptName::Anonymous);
-                let findings = errors.into_vec();
-                assert!(
-                    findings
-                        .iter()
-                        .all(|error| error.code != talkbank_model::ErrorCode::SpeakerNotDefined)
-                );
-                assert!(matches!(
-                    talkbank_transform::redact::sanitize(
-                        model.clone(),
-                        &talkbank_transform::redact::SanitizationPolicy::strict()
-                    ),
-                    Err(talkbank_transform::redact::RedactError::UnparsedID)
-                ));
-                assert!(
-                    findings
-                        .iter()
-                        .any(|error| error.code == talkbank_model::ErrorCode::UnparsableContent)
-                );
-            }
+            assert!(file.headers().any(|header| matches!(header, Header::ID(_))));
+            let unreported = ErrorFreeChatFile::admit(ParseProduct::Built {
+                file,
+                diagnostics: Vec::new(),
+            })
+            .expect_err("the model itself holds the empty item");
+            assert!(matches!(unreported, ParseRefusal::UnreportedRecovery(_)));
         }
     }
     // A genuinely empty field is still represented as observed absence for E510.
     assert!(
-        talkbank_parser_re2c::parser::parse_id_header("|corpus|CHI|||||Target_Child|||")
+        talkbank_parser_re2c::Re2cParser
+            .parse_id_header(
+                "@ID:\t|corpus|CHI|||||Target_Child|||",
+                0,
+                &talkbank_model::NullErrorSink
+            )
+            .into_option()
             .unwrap()
             .language
             .is_empty()

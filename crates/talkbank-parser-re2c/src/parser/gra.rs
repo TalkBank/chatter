@@ -1,7 +1,7 @@
 //! Admit lexical GRA fields directly into shared grammatical relations.
 use crate::source_text::SourceText;
 use talkbank_model::model::*;
-use talkbank_model::{ErrorCode, ErrorSink, ParseError, ParseOutcome, Severity};
+use talkbank_model::{ErrorCode, ErrorSink, ParseError, ParseOutcome};
 
 pub(super) fn relation(
     index_text: &str,
@@ -10,47 +10,22 @@ pub(super) fn relation(
     source: SourceText<'_>,
     errors: &(impl ErrorSink + ?Sized),
 ) -> ParseOutcome<GrammaticalRelation> {
-    let index = match index_text.parse::<usize>() {
-        Ok(0) => {
+    let numbers = match GraNumberFields::admit(index_text, head_text) {
+        Ok(numbers) => numbers,
+        Err(rejection) => {
+            let field = rejection.field_text(index_text, head_text);
             report_gra(
                 errors,
                 source,
-                index_text,
-                ErrorCode::InvalidGrammarIndex,
-                "Index cannot be 0 (indices are 1-indexed)",
-            );
-            return ParseOutcome::rejected();
-        }
-        Ok(index) => index,
-        Err(_) => {
-            report_gra(
-                errors,
-                source,
-                index_text,
-                ErrorCode::MalformedGrammarRelation,
-                &format!("Invalid index '{}': must be a positive integer", index_text),
-            );
-            return ParseOutcome::rejected();
-        }
-    };
-    let head = match head_text.parse::<usize>() {
-        Ok(head) => head,
-        Err(_) => {
-            report_gra(
-                errors,
-                source,
-                head_text,
-                ErrorCode::UnexpectedGrammarNode,
-                &format!(
-                    "Invalid head '{}': must be a non-negative integer",
-                    head_text
-                ),
+                field,
+                rejection.code(),
+                &rejection.message(field),
             );
             return ParseOutcome::rejected();
         }
     };
     match GrammaticalRelationType::new(label) {
-        Ok(label) => ParseOutcome::parsed(GrammaticalRelation::new(index, head, label)),
+        Ok(label) => ParseOutcome::parsed(numbers.with_relation(label)),
         Err(error) => {
             report_gra(
                 errors,
@@ -73,10 +48,9 @@ fn report_gra(
     message: &str,
 ) {
     match source.span_of(field) {
-        Some(span) => errors.report(ParseError::at_span(code, Severity::Error, span, message)),
+        Some(span) => errors.report(ParseError::at_span(code, span, message)),
         None => errors.report(ParseError::at_location(
             ErrorCode::InternalError,
-            Severity::Error,
             talkbank_model::DiagnosticLocation::Unlocated,
             format!("GRA field does not belong to its source: {message}"),
         )),

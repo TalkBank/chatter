@@ -18,11 +18,8 @@
 //! - whether the file declares `@Options: CA`,
 //! - which corpus the file belongs to.
 //!
-//! The aggregate then reports, per mark, the share of occurrences in its single
-//! most common (slot, glue) shape. That number is the answer to "do CA
-//! transcribers do anything?": a mark at 99% is regular notation with a typo
-//! tail, and a mark at 40% is genuinely unconstrained. The claim is testable,
-//! and this is the test.
+//! The aggregate reports each mark's share of occurrences in the most
+//! common (slot, glue) shape among the selected transcripts.
 //!
 //! Adjacency is read from the source bytes immediately outside each mark's own
 //! span. That is whitespace detection at a known byte offset, the same question
@@ -36,22 +33,21 @@
 //!     --data-root /path/to/corpora \
 //!     --out /path/to/ca-census.json
 //!
-//! The file list is a preselection of candidate paths (locating files with a
-//! symbol search is fine; a file with no CA mark contributes nothing to the
-//! census, so preselection cannot bias the counts).
+//! The file list defines the population. Files without marks affect the
+//! file totals but contribute no mark occurrences.
 
 use anyhow::{Context, Result};
 use clap::Parser as ClapParser;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use talkbank_model::alignment::helpers::{ContentItem, walk_content};
 use talkbank_model::model::{
-    CADelimiter, CAElement, ChatOptionFlag, Header, OverlapPoint, OverlapPointKind, Separator,
-    Word, WordContent,
+    ChatOptionFlag, Header, OverlapPointKind, Separator, Word, WordContent,
 };
-use talkbank_parser::TreeSitterParser;
+use talkbank_model::{CompletedDiagnostics, InternalFailure, Location};
+use talkbank_parser::{ParseProduct, TreeSitterParser};
 
 #[derive(ClapParser)]
 #[command(name = "ca_census")]
@@ -121,6 +117,15 @@ impl Slot {
         }
     }
 
+    fn with_neighbours(left: Option<&str>, right: Option<&str>) -> Self {
+        match (left, right) {
+            (None, None) => Self::Only,
+            (None, Some(_)) => Self::First,
+            (Some(_), None) => Self::Last,
+            (Some(_), Some(_)) => Self::Medial,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Slot::Only => "only",
@@ -139,8 +144,7 @@ enum Glue {
     LeftGlued,
     RightGlued,
     BothGlued,
-    /// The mark carried no real span, so adjacency is unknowable (the re2c
-    /// front end fills dummy spans; so does direct model construction).
+    /// The model carried no source location for the mark.
     Unknown,
 }
 
@@ -157,12 +161,10 @@ impl Glue {
 }
 
 /// One mark's accumulated evidence.
-#[derive(Default, Serialize)]
+#[derive(Serialize)]
 struct MarkStats {
-    /// Role label; a mark that somehow appears in two roles keeps the first.
-    role: String,
-    /// The mark's own symbol, for readers.
-    symbol: String,
+    role: &'static str,
+    symbol: &'static str,
     total: u64,
     /// Occurrences in files that declare `@Options: CA`, and those that do not.
     ca_declared: u64,
@@ -182,33 +184,51 @@ struct MarkStats {
     /// not guaranteed by the map; read `dominant_shape` for the headline.
     shapes: BTreeMap<String, u64>,
     #[serde(skip)]
-    file_ids: BTreeSet<usize>,
+    last_file: Option<usize>,
 }
 
 impl MarkStats {
+    fn new(role: Role, symbol: &'static str) -> Self {
+        Self {
+            role: role.label(),
+            symbol,
+            total: 0,
+            ca_declared: 0,
+            ca_undeclared: 0,
+            files: 0,
+            corpora: BTreeMap::new(),
+            slot: BTreeMap::new(),
+            glue: BTreeMap::new(),
+            glued_left_neighbour: BTreeMap::new(),
+            glued_right_neighbour: BTreeMap::new(),
+            dominant_shape: String::new(),
+            dominant_share: 0.0,
+            shapes: BTreeMap::new(),
+            last_file: None,
+        }
+    }
+
     /// Fold one occurrence in.
     #[allow(clippy::too_many_arguments)]
     fn observe(
         &mut self,
-        role: Role,
-        symbol: &str,
         slot: Slot,
         glue: Glue,
         left: Option<&'static str>,
         right: Option<&'static str>,
         file: &FileFacts,
     ) {
-        if self.role.is_empty() {
-            self.role = role.label().to_owned();
-            self.symbol = symbol.to_owned();
-        }
         self.total += 1;
-        if file.ca_declared {
-            self.ca_declared += 1;
-        } else {
-            self.ca_undeclared += 1;
+        match file.declaration {
+            CaDeclaration::Declared => self.ca_declared += 1,
+            CaDeclaration::Undeclared => self.ca_undeclared += 1,
         }
-        self.file_ids.insert(file.id);
+        // The driver finishes this file before starting the next one.
+        // Adjacent observations for this mark share one ordinal.
+        if self.last_file != Some(file.id) {
+            self.files += 1;
+            self.last_file = Some(file.id);
+        }
         *self.corpora.entry(file.corpus.clone()).or_default() += 1;
         *self.slot.entry(slot.label().to_owned()).or_default() += 1;
         *self.glue.entry(glue.label().to_owned()).or_default() += 1;
@@ -236,7 +256,6 @@ impl MarkStats {
 
     /// Compute the derived fields once accumulation is done.
     fn finish(&mut self) {
-        self.files = self.file_ids.len() as u64;
         if let Some((shape, count)) = self.shapes.iter().max_by_key(|(_, count)| **count) {
             self.dominant_shape = shape.clone();
             self.dominant_share = if self.total == 0 {
@@ -248,11 +267,89 @@ impl MarkStats {
     }
 }
 
+/// Retain the exact input from which these model locations were obtained.
+/// The census reads the parse, recovered or not, through its read-only form.
+struct SourceModel<'a> {
+    file: talkbank_model::LenientChatFile,
+    source: &'a str,
+}
+
+impl<'a> SourceModel<'a> {
+    fn parse(parser: &TreeSitterParser, source: &'a str) -> Result<Option<Self>, InternalFailure> {
+        match parser.parse_chat_file(source) {
+            ParseProduct::Built { file, diagnostics } => {
+                CompletedDiagnostics::admit(diagnostics)?;
+                Ok(Some(Self { file, source }))
+            }
+            ParseProduct::Unbuildable { diagnostics } => {
+                CompletedDiagnostics::admit(diagnostics)?;
+                Ok(None)
+            }
+        }
+    }
+}
+
 /// Per-file facts every occurrence is tagged with.
 struct FileFacts {
     id: usize,
     corpus: String,
-    ca_declared: bool,
+    declaration: CaDeclaration,
+}
+
+#[derive(Clone, Copy)]
+enum CaDeclaration {
+    Declared,
+    Undeclared,
+}
+
+impl CaDeclaration {
+    fn from_file(file: &talkbank_model::LenientChatFile) -> Self {
+        let declares_ca = file.headers().any(|header| {
+            let Header::Options { options } = header else {
+                return false;
+            };
+            options
+                .iter()
+                .any(|flag| matches!(flag, ChatOptionFlag::Ca))
+        });
+        if declares_ca {
+            Self::Declared
+        } else {
+            Self::Undeclared
+        }
+    }
+}
+
+#[derive(Default)]
+struct CensusMarks {
+    next_file_id: usize,
+    marks: BTreeMap<String, MarkStats>,
+}
+
+impl CensusMarks {
+    /// A live file holds the only writable access to the marks, so two
+    /// files cannot interleave their observations. File ordinals are minted here.
+    fn start_file<'a>(&'a mut self, model: &'a SourceModel<'a>, corpus: String) -> FileCensus<'a> {
+        let id = self.next_file_id;
+        self.next_file_id += 1;
+        FileCensus {
+            model,
+            facts: FileFacts {
+                id,
+                corpus,
+                declaration: CaDeclaration::from_file(&model.file),
+            },
+            marks: &mut self.marks,
+            presence: MarkPresence::Absent,
+        }
+    }
+
+    fn finish(mut self) -> BTreeMap<String, MarkStats> {
+        for stats in self.marks.values_mut() {
+            stats.finish();
+        }
+        self.marks
+    }
 }
 
 /// The whole census.
@@ -302,30 +399,6 @@ fn overlap_identity(kind: OverlapPointKind) -> (&'static str, &'static str) {
     }
 }
 
-/// A short kind label for a content item, used to describe neighbours.
-fn item_kind(item: &ContentItem<'_>) -> &'static str {
-    match item {
-        ContentItem::Word(_) => "word",
-        ContentItem::ReplacedWord(_) => "replaced_word",
-        ContentItem::Separator(_) => "separator",
-        ContentItem::Event(_) => "event",
-        ContentItem::Pause(_) => "pause",
-        ContentItem::Action(_) => "action",
-        ContentItem::OverlapPoint(_) => "overlap_point",
-        ContentItem::OtherSpokenEvent(_) => "other_spoken_event",
-        ContentItem::Freecode(_) => "freecode",
-        ContentItem::OrphanAnnotation(_) => "orphan_annotation",
-        ContentItem::InternalBullet(_) => "internal_bullet",
-        ContentItem::LongFeatureBegin(_) => "long_feature_begin",
-        ContentItem::LongFeatureEnd(_) => "long_feature_end",
-        ContentItem::UnderlineBegin(_) => "underline_begin",
-        ContentItem::UnderlineEnd(_) => "underline_end",
-        ContentItem::NonvocalBegin(_) => "nonvocal_begin",
-        ContentItem::NonvocalEnd(_) => "nonvocal_end",
-        ContentItem::NonvocalSimple(_) => "nonvocal_simple",
-    }
-}
-
 /// Whether the byte at `offset` in `source` is CHAT whitespace or absent.
 ///
 /// Absent counts as free: a mark at a line edge has no glued neighbour.
@@ -356,154 +429,191 @@ fn glue_of(source: &str, location: talkbank_model::Location) -> Glue {
     }
 }
 
-/// Record every word-interior CA mark in one word.
-fn census_word(
-    word: &Word,
-    source: &str,
-    file: &FileFacts,
-    marks: &mut BTreeMap<String, MarkStats>,
-) {
-    let contents: Vec<&WordContent> = word.content().iter().collect();
-    let len = contents.len();
-    for (index, content) in contents.iter().enumerate() {
-        let slot = Slot::of(index, len);
-        match content {
-            WordContent::CAElement(element) => {
-                let CAElement {
-                    element_type,
-                    location: span,
-                    ..
-                } = element;
-                let name = format!("{element_type:?}");
-                let key = format!("element:{name}");
-                marks.entry(key).or_default().observe(
-                    Role::WordElement,
-                    element_type.to_symbol(),
-                    slot,
-                    glue_of(source, *span),
-                    None,
-                    None,
-                    file,
-                );
-            }
-            WordContent::CADelimiter(delimiter) => {
-                let CADelimiter {
-                    delimiter_type,
-                    location: span,
-                    ..
-                } = delimiter;
-                let name = format!("{delimiter_type:?}");
-                let key = format!("delimiter:{name}");
-                marks.entry(key).or_default().observe(
-                    Role::WordDelimiter,
-                    delimiter_type.to_symbol(),
-                    slot,
-                    glue_of(source, *span),
-                    None,
-                    None,
-                    file,
-                );
-            }
-            _ => {}
+/// Evidence emitted by one typed occurrence.
+struct CensusMark {
+    key: String,
+    role: Role,
+    symbol: &'static str,
+    location: Location,
+}
+
+struct StreamItem {
+    kind: &'static str,
+    mark: Option<CensusMark>,
+}
+
+impl StreamItem {
+    const fn plain(kind: &'static str) -> Self {
+        Self { kind, mark: None }
+    }
+
+    fn marked(kind: &'static str, mark: CensusMark) -> Self {
+        Self {
+            kind,
+            mark: Some(mark),
         }
     }
 }
 
-/// Record every CA mark in one file. Returns whether any was found.
-fn census_file(
-    chat_file: &talkbank_model::model::ChatFile,
-    source: &str,
-    file: &FileFacts,
-    marks: &mut BTreeMap<String, MarkStats>,
-) -> bool {
-    let mut found = false;
+/// An item needs its right neighbour before it can be recorded. The walk
+/// retains at most one pending item and a name for the item to its left.
+struct PendingItem {
+    item: StreamItem,
+    left: Option<&'static str>,
+}
 
-    for utterance in chat_file.utterances() {
-        // In-order recursive traversal is the project's definition of
-        // adjacency (design rule 4), so the neighbour of a mark inside a
-        // group is the item that really precedes it in the source.
-        let mut stream: Vec<(
-            &'static str,
-            Option<talkbank_model::Location>,
-            Option<MarkRef>,
-        )> = Vec::new();
-        walk_content(
-            utterance.main.content.content.as_slice(),
-            None,
-            &mut |item| {
-                let mark = match &item {
-                    ContentItem::Separator(separator) => {
-                        Some(MarkRef::Separator(separator.location(), {
-                            let (name, symbol) = separator_identity(separator);
-                            (name, symbol)
-                        }))
-                    }
-                    ContentItem::OverlapPoint(point) => {
-                        let OverlapPoint {
-                            kind,
-                            location: span,
-                            ..
-                        } = point;
-                        Some(MarkRef::Overlap(*span, overlap_identity(*kind)))
-                    }
-                    _ => None,
-                };
-                if let ContentItem::Word(word) = &item {
-                    census_word(word, source, file, marks);
-                }
-                let span = match &item {
-                    ContentItem::Word(word) => Some(word.location),
-                    ContentItem::Separator(separator) => Some(separator.location()),
-                    ContentItem::Pause(pause) => Some(pause.location),
-                    ContentItem::OverlapPoint(point) => Some(point.location),
-                    _ => None,
-                };
-                stream.push((item_kind(&item), span, mark));
-            },
-        );
+enum MarkPresence {
+    Absent,
+    Present,
+}
 
-        let len = stream.len();
-        for index in 0..len {
-            let Some(mark) = stream[index].2 else {
-                continue;
-            };
-            let left = index.checked_sub(1).map(|i| stream[i].0);
-            let right = stream.get(index + 1).map(|entry| entry.0);
-            let slot = Slot::of(index, len);
-            let (role, key, symbol, span) = match mark {
-                MarkRef::Separator(span, (name, symbol)) => (
-                    Role::TopLevelSeparator,
-                    format!("separator:{name}"),
-                    symbol,
-                    Some(span),
-                ),
-                MarkRef::Overlap(span, (name, symbol)) => (
-                    Role::TopLevelOverlapPoint,
-                    format!("overlap:{name}"),
-                    symbol,
-                    Some(span),
-                ),
-            };
-            found = true;
-            marks.entry(key).or_default().observe(
-                role,
-                symbol,
-                slot,
-                glue_of(source, span.unwrap_or(talkbank_model::Location::Unlocated)),
-                left,
+struct FileCensus<'a> {
+    model: &'a SourceModel<'a>,
+    facts: FileFacts,
+    marks: &'a mut BTreeMap<String, MarkStats>,
+    presence: MarkPresence,
+}
+
+impl FileCensus<'_> {
+    fn collect(mut self) -> (MarkPresence, CaDeclaration) {
+        let model = self.model;
+        for utterance in model.file.utterances() {
+            let mut pending: Option<PendingItem> = None;
+            walk_content(
+                utterance.main.content.content.as_slice(),
+                None,
+                &mut |item| {
+                    let current = self.observe_item(item);
+                    let left = pending.take().map(|previous| {
+                        let kind = previous.item.kind;
+                        self.flush(previous, Some(current.kind));
+                        kind
+                    });
+                    pending = Some(PendingItem {
+                        item: current,
+                        left,
+                    });
+                },
+            );
+            if let Some(last) = pending {
+                self.flush(last, None);
+            }
+        }
+        (self.presence, self.facts.declaration)
+    }
+
+    fn flush(&mut self, pending: PendingItem, right: Option<&'static str>) {
+        if let Some(mark) = pending.item.mark {
+            self.observe(
+                mark,
+                Slot::with_neighbours(pending.left, right),
+                pending.left,
                 right,
-                file,
             );
         }
     }
-    found
-}
 
-/// A CA mark spotted during the walk, carried until its neighbours are known.
-#[derive(Clone, Copy)]
-enum MarkRef {
-    Separator(talkbank_model::Location, (&'static str, &'static str)),
-    Overlap(talkbank_model::Location, (&'static str, &'static str)),
+    fn observe(
+        &mut self,
+        mark: CensusMark,
+        slot: Slot,
+        left: Option<&'static str>,
+        right: Option<&'static str>,
+    ) {
+        self.presence = MarkPresence::Present;
+        self.marks
+            .entry(mark.key)
+            .or_insert_with(|| MarkStats::new(mark.role, mark.symbol))
+            .observe(
+                slot,
+                glue_of(self.model.source, mark.location),
+                left,
+                right,
+                &self.facts,
+            );
+    }
+
+    fn observe_item(&mut self, item: ContentItem<'_>) -> StreamItem {
+        match item {
+            ContentItem::Word(word) => {
+                self.observe_word(word);
+                StreamItem::plain("word")
+            }
+            ContentItem::Separator(separator) => {
+                let (name, symbol) = separator_identity(separator);
+                StreamItem::marked(
+                    "separator",
+                    CensusMark {
+                        key: format!("separator:{name}"),
+                        role: Role::TopLevelSeparator,
+                        symbol,
+                        location: separator.location(),
+                    },
+                )
+            }
+            ContentItem::OverlapPoint(point) => {
+                let (name, symbol) = overlap_identity(point.kind);
+                StreamItem::marked(
+                    "overlap_point",
+                    CensusMark {
+                        key: format!("overlap:{name}"),
+                        role: Role::TopLevelOverlapPoint,
+                        symbol,
+                        location: point.location,
+                    },
+                )
+            }
+            ContentItem::ReplacedWord(_) => StreamItem::plain("replaced_word"),
+            ContentItem::Event(_) => StreamItem::plain("event"),
+            ContentItem::Pause(_) => StreamItem::plain("pause"),
+            ContentItem::Action(_) => StreamItem::plain("action"),
+            ContentItem::OtherSpokenEvent(_) => StreamItem::plain("other_spoken_event"),
+            ContentItem::Freecode(_) => StreamItem::plain("freecode"),
+            ContentItem::OrphanAnnotation(_) => StreamItem::plain("orphan_annotation"),
+            ContentItem::Unreadable(_) => StreamItem::plain("unreadable"),
+            ContentItem::InternalBullet(_) => StreamItem::plain("internal_bullet"),
+            ContentItem::LongFeatureBegin(_) => StreamItem::plain("long_feature_begin"),
+            ContentItem::LongFeatureEnd(_) => StreamItem::plain("long_feature_end"),
+            ContentItem::UnderlineBegin(_) => StreamItem::plain("underline_begin"),
+            ContentItem::UnderlineEnd(_) => StreamItem::plain("underline_end"),
+            ContentItem::NonvocalBegin(_) => StreamItem::plain("nonvocal_begin"),
+            ContentItem::NonvocalEnd(_) => StreamItem::plain("nonvocal_end"),
+            ContentItem::NonvocalSimple(_) => StreamItem::plain("nonvocal_simple"),
+        }
+    }
+
+    fn observe_word(&mut self, word: &Word) {
+        let contents = word.content();
+        for (index, content) in contents.iter().enumerate() {
+            let mark = match content {
+                WordContent::CAElement(element) => CensusMark {
+                    key: format!("element:{:?}", element.element_type),
+                    role: Role::WordElement,
+                    symbol: element.element_type.to_symbol(),
+                    location: element.location,
+                },
+                WordContent::CADelimiter(delimiter) => CensusMark {
+                    key: format!("delimiter:{:?}", delimiter.delimiter_type),
+                    role: Role::WordDelimiter,
+                    symbol: delimiter.delimiter_type.to_symbol(),
+                    location: delimiter.location,
+                },
+                WordContent::Text(_)
+                | WordContent::Phonetic(_)
+                | WordContent::Shortening(_)
+                | WordContent::OverlapPoint(_)
+                | WordContent::StressMarker(_)
+                | WordContent::Lengthening(_)
+                | WordContent::SyllablePause(_)
+                | WordContent::UnderlineBegin(_)
+                | WordContent::UnderlineEnd(_)
+                | WordContent::CompoundMarker(_)
+                | WordContent::CliticBoundary(_)
+                | WordContent::LinkageMarker(_) => continue,
+            };
+            self.observe(mark, Slot::of(index, contents.len()), None, None);
+        }
+    }
 }
 
 /// The corpus label for a path: the first component below `data_root`.
@@ -519,34 +629,30 @@ fn main() -> Result<()> {
     let args = Args::parse();
     let list = std::fs::read_to_string(&args.file_list)
         .with_context(|| format!("reading file list {}", args.file_list.display()))?;
-    let paths: Vec<PathBuf> = list
+    let paths = list
         .lines()
         .filter(|line| !line.trim().is_empty())
-        .map(PathBuf::from)
-        .take(args.limit.unwrap_or(usize::MAX))
-        .collect();
+        .map(Path::new)
+        .take(args.limit.unwrap_or(usize::MAX));
 
     let parser = TreeSitterParser::new().map_err(|error| anyhow::anyhow!("{error}"))?;
-    let mut marks: BTreeMap<String, MarkStats> = BTreeMap::new();
+    let mut marks = CensusMarks::default();
     let mut files_parsed = 0usize;
     let mut files_unparsable = 0usize;
     let mut files_with_marks = 0usize;
     let mut files_with_marks_without_ca_option = 0usize;
 
-    for (id, path) in paths.iter().enumerate() {
+    let mut files_listed = 0;
+    for path in paths {
+        files_listed += 1;
         let Ok(source) = std::fs::read_to_string(path) else {
             files_unparsable += 1;
             continue;
         };
-        // CA-mode detection needs the parsed headers, so parse once here and
-        // hand the source to the census; a file that will not build a model
-        // at all is counted and skipped rather than guessed at. A file that
-        // builds a model but also carries diagnostics is still usable here
-        // (the census only reads headers), matching the stated intent
-        // ("will not parse at all") more literally than the old
-        // any-diagnostic-fails behavior did.
-        let talkbank_parser::ParseProduct::Built { file: parsed, .. } =
-            parser.parse_chat_file(&source)
+        // The census records marks from any built model, including one with
+        // document recovery findings. A producer failure cannot give a census.
+        let Some(model) = SourceModel::parse(&parser, &source)
+            .with_context(|| format!("collecting CA marks from {}", path.display()))?
         else {
             files_unparsable += 1;
             continue;
@@ -555,36 +661,24 @@ fn main() -> Result<()> {
         if files_parsed.is_multiple_of(500) {
             eprintln!("  {files_parsed} files parsed...");
         }
-        let ca_declared = parsed.headers().any(|header| match header {
-            Header::Options { options } => options
-                .iter()
-                .any(|flag| matches!(flag, ChatOptionFlag::Ca)),
-            _ => false,
-        });
-        let file = FileFacts {
-            id,
-            corpus: corpus_of(path, &args.data_root),
-            ca_declared,
-        };
-        if census_file(&parsed, &source, &file, &mut marks) {
+        let (presence, declaration) = marks
+            .start_file(&model, corpus_of(path, &args.data_root))
+            .collect();
+        if let MarkPresence::Present = presence {
             files_with_marks += 1;
-            if !ca_declared {
+            if let CaDeclaration::Undeclared = declaration {
                 files_with_marks_without_ca_option += 1;
             }
         }
     }
 
-    for stats in marks.values_mut() {
-        stats.finish();
-    }
-
     let census = CaCensus {
-        files_listed: paths.len(),
+        files_listed,
         files_parsed,
         files_unparsable,
         files_with_marks,
         files_with_marks_without_ca_option,
-        marks,
+        marks: marks.finish(),
     };
 
     let json = serde_json::to_string_pretty(&census)?;

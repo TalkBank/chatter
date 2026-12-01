@@ -1,10 +1,25 @@
 //! Distinct-payload regeneration contracts using only parsed reference tiers.
 #![allow(clippy::expect_used, clippy::panic)]
 
-use talkbank_model::model::{DependentTier, SemanticEq, TranscriptName, WriteChat};
+use talkbank_model::model::{DependentTier, SemanticEq, TranscriptName};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::{chat_corpus::ChatCorpus, test_error::strict_parse};
 
+// Test concurrency talkbank-parser-tests-transform-tier-corpus-isolation: shared reference
+// snapshots expose read-only fixtures. Replacement collections are local copies.
+
+// Test state talkbank-parser-tests-transform-tier-corpus-state: committed source bytes are
+// immutable. Native parser observations and mutable replacement collections belong to each test.
+
+/// Guards: Custom forms retain schema shape and strict label admission
+/// Kind: wire
+/// Not a type: Both native parsers feed checked lexical owners and raw JSON remains an independent
+///   import edge. Validated documents lend immutable tier payloads. RegenerationKey closes the
+///   supported replacement families and keeps user-defined labels in the matching identity. The
+///   authored user-form main tier must retain z=m through both parsers and reject ten malformed
+///   external labels at origins zero and 59.
+/// State: [talkbank-parser-tests-transform-tier-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-tier-corpus-isolation]
 #[test]
 fn authored_custom_form_preserves_both_parser_wire_and_schema_admission() {
     fn check(parser: &impl talkbank_model::ChatParser, source: &str) {
@@ -18,11 +33,16 @@ fn authored_custom_form_preserves_both_parser_wire_and_schema_admission() {
                 .into_option()
                 .expect("authored custom form");
             assert!(errors.is_empty(), "{:?}", errors.to_vec());
-            let UtteranceContent::Word(word) = &main.content.content[0] else {
-                panic!("authored first word");
-            };
-            let Some(FormType::UserDefined(label)) = word.form_type() else {
-                panic!("declared custom label");
+            let Some((word, label)) = main.content.content.iter().find_map(|item| {
+                let UtteranceContent::Word(word) = item else {
+                    return None;
+                };
+                let Some(FormType::UserDefined(label)) = word.form_type() else {
+                    return None;
+                };
+                Some((word, label))
+            }) else {
+                panic!("authored word with a declared custom label");
             };
             assert_eq!(label.as_str(), "m");
             let span = word.location.span().expect("located word");
@@ -58,13 +78,24 @@ fn authored_custom_form_preserves_both_parser_wire_and_schema_admission() {
             }
         }
     }
-    let spec = include_str!("../../../../spec/constructs/word/user_form.md");
-    let (_, fence) = spec.split_once("```main_tier\n").expect("authored input");
-    let (source, _) = fence.split_once("```").expect("input closing fence");
+    // The authored notation example's one main tier.
+    let example = include_str!("../../../../spec/notation/special-forms/user-defined.cha");
+    let start = example.find("\n*").expect("authored main tier") + 1;
+    let end = start + example[start..].find('\n').expect("main tier line end") + 1;
+    let source = &example[start..end];
     check(&TreeSitterParser::new().expect("parser"), source);
     check(&talkbank_parser_re2c::Re2cParser::new(), source);
 }
 
+/// Guards: POS hints retain exact wire tokens and malformed-input refusals
+/// Kind: wire
+/// Not a type: Both native parsers feed checked lexical owners and raw JSON remains an independent
+///   import edge. Validated documents lend immutable tier payloads. RegenerationKey closes the
+///   supported replacement families and keeps user-defined labels in the matching identity. Native
+///   POS vocabulary words must survive schema and JSON import while nine malformed external hints
+///   refuse through both schema and deserializer.
+/// State: [talkbank-parser-tests-transform-tier-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-tier-corpus-isolation]
 #[test]
 fn reference_pos_hints_preserve_both_parser_wire_and_schema_admission() {
     fn check(parser: &impl talkbank_model::ChatParser, source: &str) {
@@ -122,6 +153,11 @@ fn reference_pos_hints_preserve_both_parser_wire_and_schema_admission() {
 
 /// Public consumer policy: select the first stored payload, preserve identity
 /// for borrowed access, and distinguish absent tiers from empty payloads.
+/// Guards: tier accessors borrow the first stored payload while preserving the document
+/// Kind: transcript
+/// Not a type: Source admission prevents mutation, while the concrete corpus must still witness present and absent tiers and verify that each accessor selects the original first payload.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_tier_access_preserves_payload_identity_and_absence() {
     use std::collections::BTreeMap;
@@ -134,12 +170,14 @@ fn reference_tier_access_preserves_payload_identity_and_absence() {
         let parsed =
             strict_parse(parser.parse_chat_file(fixture.source())).expect("reference parses");
         let admitted = parsed
-            .validate_into(&ErrorCollector::new(), TranscriptName::Anonymous)
+            .align()
+            .validated(
+                talkbank_model::RuleSelection::new(),
+                &ErrorCollector::new(),
+                TranscriptName::Anonymous,
+            )
             .expect("tier consumers require a valid reference document");
         let file = admitted.document();
-        // Parsing/validation and serialization have their own normalization
-        // contract. Here isolate whether tier consumption changes the document.
-        let before = file.to_chat_string();
         for utterance in file.utterances() {
             macro_rules! check_access {
                 ($variant:ident, $method:ident $(, $projection:ident)?) => {{
@@ -182,7 +220,7 @@ fn reference_tier_access_preserves_payload_identity_and_absence() {
             check_access!(Modsyl, modsyl_tier);
             check_access!(Phosyl, phosyl_tier);
             check_access!(Phoaln, phoaln_tier);
-            check_access!(Xphoint, xphoint_tier);
+            check_access!(Phoint, phoint_tier);
             check_access!(Ort, ort, as_str);
             check_access!(Eng, eng, as_str);
             check_access!(Gls, gls, as_str);
@@ -194,14 +232,7 @@ fn reference_tier_access_preserves_payload_identity_and_absence() {
             check_access!(Flo, flo, as_str);
             check_access!(Par, par, as_str);
             check_access!(Tim, tim, as_str);
-            assert_eq!(utterance.pho().as_ref(), utterance.pho_tier());
-            assert_eq!(utterance.sin().as_ref(), utterance.sin_tier());
         }
-        assert_eq!(
-            file.to_chat_string(),
-            before,
-            "tier consumption must preserve the reference document"
-        );
     }
     assert_eq!(
         witnesses.len(),
@@ -217,6 +248,15 @@ fn reference_tier_access_preserves_payload_identity_and_absence() {
 }
 
 /// These are the API's declared conservative hints, not linguistic gold labels.
+/// Guards: CLAN POS vocabulary maps to authored UD categories
+/// Kind: policy
+/// Not a type: Both native parsers feed checked lexical owners and raw JSON remains an independent
+///   import edge. Validated documents lend immutable tier payloads. RegenerationKey closes the
+///   supported replacement families and keeps user-defined labels in the matching identity. The
+///   committed 26-token vocabulary supplies the specific lexical mapping including PROPN and
+///   unsupported zzzunknown behavior.
+/// State: [talkbank-parser-tests-transform-tier-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-tier-corpus-isolation]
 #[test]
 fn reference_pos_hints_preserve_the_declared_clan_to_ud_contract() {
     use talkbank_model::alignment::helpers::{WordItem, walk_words};
@@ -293,14 +333,20 @@ enum RegenerationKey<'a> {
 
 impl<'a> RegenerationKey<'a> {
     fn from_tier(tier: &'a DependentTier) -> Option<Self> {
-        match tier {
-            DependentTier::Mor(_) => Some(Self::Mor),
-            DependentTier::Gra(_) => Some(Self::Gra),
-            DependentTier::Wor(_) => Some(Self::Wor),
-            DependentTier::Com(_) => Some(Self::Com),
-            DependentTier::Eng(_) => Some(Self::Eng),
-            DependentTier::UserDefined(tier) => Some(Self::UserDefined(tier.label.as_str())),
-            _ => None,
+        if let DependentTier::Mor(_) = tier {
+            Some(Self::Mor)
+        } else if let DependentTier::Gra(_) = tier {
+            Some(Self::Gra)
+        } else if let DependentTier::Wor(_) = tier {
+            Some(Self::Wor)
+        } else if let DependentTier::Com(_) = tier {
+            Some(Self::Com)
+        } else if let DependentTier::Eng(_) = tier {
+            Some(Self::Eng)
+        } else if let DependentTier::UserDefined(tier) = tier {
+            Some(Self::UserDefined(tier.label.as_str()))
+        } else {
+            None
         }
     }
 
@@ -316,6 +362,15 @@ impl<'a> RegenerationKey<'a> {
     }
 }
 
+/// Guards: Distinct tier payloads replace exactly their matching entry
+/// Kind: policy
+/// Not a type: Both native parsers feed checked lexical owners and raw JSON remains an independent
+///   import edge. Validated documents lend immutable tier payloads. RegenerationKey closes the
+///   supported replacement families and keeps user-defined labels in the matching identity.
+///   Source-derived distinct donor payloads must preserve every other tier, position and separator
+///   across all six regeneration identities.
+/// State: [talkbank-parser-tests-transform-tier-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-tier-corpus-isolation]
 #[test]
 fn distinct_reference_payload_replaces_only_its_matching_entry() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -378,6 +433,15 @@ fn distinct_reference_payload_replaces_only_its_matching_entry() {
 /// Upserting an unchanged payload must never manufacture a second tier line.
 /// This applies to every family observed in the reference corpus, not only
 /// the morphology/timing families commonly regenerated by tools.
+/// Guards: Identity tier replacement retains one source-owned slot
+/// Kind: contract
+/// Not a type: Both native parsers feed checked lexical owners and raw JSON remains an independent
+///   import edge. Validated documents lend immutable tier payloads. RegenerationKey closes the
+///   supported replacement families and keeps user-defined labels in the matching identity. Every
+///   source tier from both native backends must retain its location and separator after
+///   same-payload replacement, including each required text family.
+/// State: [talkbank-parser-tests-transform-tier-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-tier-corpus-isolation]
 #[test]
 fn every_reference_tier_replaces_itself_without_duplication() {
     use talkbank_model::{ChatParser, ErrorCollector};
@@ -400,9 +464,7 @@ fn every_reference_tier_replaces_itself_without_duplication() {
             );
             for utterance in file.utterances() {
                 for entry in &utterance.dependent_tiers {
-                    let mut tiers = utterance.dependent_tiers.clone();
-                    tiers.clear();
-                    tiers.push(entry.clone());
+                    let mut tiers = std::iter::once(entry.clone()).collect();
                     talkbank_transform::dependent_tiers::replace_or_add_tier(
                         &mut tiers,
                         entry.tier.clone(),

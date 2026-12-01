@@ -4,10 +4,9 @@
 //! pauses, fillers) and verifies parse → serialize → reparse stability.
 
 use proptest::prelude::*;
-use talkbank_model::ErrorCollector;
 use talkbank_parser::TreeSitterParser;
 
-use super::slow_test_config;
+use super::{FragmentObservation, slow_test_config};
 
 /// Strategy for speaker codes (3-letter uppercase).
 fn speaker_code() -> impl Strategy<Value = &'static str> {
@@ -49,80 +48,89 @@ fn main_tier_line() -> impl Strategy<Value = String> {
         .prop_map(|(speaker, words, term)| format!("*{}:\t{} {}", speaker, words.join(" "), term))
 }
 
-/// Helper: parse main tier with the tree-sitter parser.
-fn parse_main(input: &str) -> Option<String> {
-    let ts = TreeSitterParser::new().ok()?;
-    let errors = ErrorCollector::new();
-    let parsed = ts.parse_main_tier_fragment(input, 0, &errors);
-    parsed.into_option().map(|tier| tier.to_chat())
-}
-
 proptest! {
     #![proptest_config(slow_test_config())]
 
     /// Simple main tier roundtrips.
+    /// Guards: Generated mixed main tiers preserve their complete source encoding.
+    /// Kind: contract
+    /// Not a type: FragmentObservation carries the exact native source with its admitted model and
+    ///   exposes shared read-only operations. Concrete constructors select the word main MOR or GRA
+    ///   entry, and refusal or findings prevent a positive observation. Selected speaker codes
+    ///   words fillers pauses and terminators must all admit and roundtrip through native main-tier
+    ///   parsing.
+    /// State: [proptest-samples-declared-syntactic-state]
+    /// Concurrency: [native-state-fragment-observations-isolation]
     #[test]
     fn simple_main_tier_roundtrip(line in main_tier_line()) {
-        if let Some(output) = parse_main(&line) {
-            prop_assert_eq!(
-                &output, &line,
-                "[tree-sitter] roundtrip: '{}' -> '{}'",
-                line, output
-            );
-        }
+        let parser = TreeSitterParser::new().map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let observed = FragmentObservation::parse_main(&parser, &line)?;
+        let output = observed.model().to_chat();
+        prop_assert_eq!(output.as_str(), observed.source());
     }
 
     /// Main tier with just words and terminator.
+    /// Guards: Generated plain main tiers preserve speaker word and terminator bytes.
+    /// Kind: contract
+    /// Not a type: FragmentObservation carries the exact native source with its admitted model and
+    ///   exposes shared read-only operations. Concrete constructors select the word main MOR or GRA
+    ///   entry, and refusal or findings prevent a positive observation. One-to-four lowercase words
+    ///   with a selected three-letter speaker and period question or exclamation must admit and
+    ///   roundtrip exactly.
+    /// State: [proptest-samples-declared-syntactic-state]
+    /// Concurrency: [native-state-fragment-observations-isolation]
     #[test]
     fn plain_words_main_tier_roundtrip(
         speaker in speaker_code(),
         words in prop::collection::vec(word(), 1..5),
         term in terminator()
     ) {
+        let parser = TreeSitterParser::new().map_err(|error| TestCaseError::fail(error.to_string()))?;
         let line = format!("*{}:\t{} {}", speaker, words.join(" "), term);
-        if let Some(output) = parse_main(&line) {
-            prop_assert_eq!(
-                &output, &line,
-                "[tree-sitter] roundtrip: '{}' -> '{}'",
-                line, output
-            );
-        }
+        let observed = FragmentObservation::parse_main(&parser, &line)?;
+        let output = observed.model().to_chat();
+        prop_assert_eq!(output.as_str(), observed.source());
     }
 
     /// Main tier with fillers roundtrips.
+    /// Guards: Generated filler main tiers preserve marked and context words.
+    /// Kind: contract
+    /// Not a type: FragmentObservation carries the exact native source with its admitted model and
+    ///   exposes shared read-only operations. Concrete constructors select the word main MOR or GRA
+    ///   entry, and refusal or findings prevent a positive observation. A literal CHI speaker with
+    ///   one marked filler and one context word must admit and preserve its selected terminator and
+    ///   original source.
+    /// State: [proptest-samples-declared-syntactic-state]
+    /// Concurrency: [native-state-fragment-observations-isolation]
     #[test]
     fn filler_main_tier_roundtrip(
         filler_word in word(),
         context_word in word(),
         term in terminator()
     ) {
+        let parser = TreeSitterParser::new().map_err(|error| TestCaseError::fail(error.to_string()))?;
         let line = format!("*CHI:\t&-{} {} {}", filler_word, context_word, term);
-        if let Some(output) = parse_main(&line) {
-            prop_assert_eq!(
-                &output, &line,
-                "[tree-sitter] roundtrip: '{}' -> '{}'",
-                line, output
-            );
-        }
+        let observed = FragmentObservation::parse_main(&parser, &line)?;
+        let output = observed.model().to_chat();
+        prop_assert_eq!(output.as_str(), observed.source());
     }
 
     /// Double roundtrip is stable for main tiers.
+    /// Guards: Generated main-tier serialization reaches a native fixed point.
+    /// Kind: contract
+    /// Not a type: FragmentObservation carries the exact native source with its admitted model and
+    ///   exposes shared read-only operations. Concrete constructors select the word main MOR or GRA
+    ///   entry, and refusal or findings prevent a positive observation. Mixed word filler and pause
+    ///   lines must admit without findings on both passes and preserve identical complete writer
+    ///   output.
+    /// State: [proptest-samples-declared-syntactic-state]
+    /// Concurrency: [native-state-fragment-observations-isolation]
     #[test]
     fn main_tier_double_roundtrip_stable(line in main_tier_line()) {
-        if let Ok(ts) = TreeSitterParser::new() {
-            let e1 = ErrorCollector::new();
-            if let Some(tier1) = ts.parse_main_tier_fragment(&line, 0, &e1).into_option() {
-                let chat1 = tier1.to_chat();
-                let e2 = ErrorCollector::new();
-                if let Some(tier2) = ts.parse_main_tier_fragment(&chat1, 0, &e2).into_option() {
-                    let chat2 = tier2.to_chat();
-                    prop_assert_eq!(
-                        &chat1, &chat2,
-                        "double roundtrip unstable: '{}' -> '{}' -> '{}'",
-                        line, chat1, chat2
-                    );
-                }
-            }
-        }
+        let parser = TreeSitterParser::new().map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let observed = FragmentObservation::parse_main(&parser, &line)?;
+        let output = observed.model().to_chat();
+        let second = FragmentObservation::parse_main(&parser, &output)?;
+        prop_assert_eq!(second.model().to_chat(), output);
     }
 }

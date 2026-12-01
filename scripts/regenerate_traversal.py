@@ -1,48 +1,65 @@
-"""Regenerate both traversal artifacts from the reviewed, locked TSGU source."""
+"""Regenerate the typed CST views and their vendored runtime from the pinned producer.
+
+The producer is `tree-sitter-grammar-utils`, at the commit `tsgu-revision`
+pins, in the clean checkout `TSGU_DIR` names (no default). One run does four
+things, in order, with that producer's own command line tool:
+
+1. builds the tool from the admitted checkout, which is how the tool learns
+   the commit it stamps into what it writes;
+2. vendors the runtime crates (`vendor/tsgu-kernel`, `vendor/tsgu-runtime`)
+   from that commit;
+3. writes the views module from the committed upstream Tree-sitter files
+   `grammar/src/grammar.json` and `grammar/src/node-types.json`;
+4. verifies that the vendored crates and the module are of one producer
+   commit.
+
+The views are written with `views --stock-files`. `views --stock <grammar>`
+would run upstream Tree-sitter itself, but at this pin it removes the
+grammar's `src/node-types.json` and `src/grammar.json` before that run and
+leaves them removed if it fails, so the two files come from `just grammar-gen`
+instead, which stages its output before replacing anything.
+"""
 
 import subprocess
 import sys
 import tempfile
 from contextlib import ExitStack
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
-import tomllib
-from generate_grammar import CONTRACT
-from generate_if_changed import exit_status, publish
+from generate_if_changed import PublicationPlan, StagedOutput, exit_status
 from pinned_checkout import BuildError, Pin, PinError, PinnedCheckout
 
 #: The traversal generator, pinned by `tsgu-revision` and selected by `TSGU_DIR`.
 TSGU = Pin(file="tsgu-revision", variable="TSGU_DIR")
 
+#: The generated module, relative to the repository root.
+VIEWS = Path("crates/talkbank-parser/src/generated_views.rs")
+
+#: The directory holding the two vendored runtime crates.
+VENDOR = Path("vendor")
+
+#: The upstream Tree-sitter files the views are generated from.
+GRAMMAR_FILES = (Path("grammar/src/grammar.json"), Path("grammar/src/node-types.json"))
+
 
 class RegenerationError(Exception):
-    """A source, build or generated-output admission failed."""
+    """A generation input changed while the producer was reading it."""
 
 
-@dataclass(frozen=True, init=False)
-class ConsumerInputs:
-    """Validated consumer-owned formatting configuration."""
+class Mode(Enum):
+    """What one run does with the producer."""
 
-    root: Path
-    edition: str
-    toolchain: str
-
-    def __init__(self, root: Path) -> None:
-        object.__setattr__(self, "root", root.resolve())
-        manifest = tomllib.loads((self.root / "Cargo.toml").read_text())
-        toolchain = tomllib.loads((self.root / "rust-toolchain.toml").read_text())
-        object.__setattr__(self, "edition", manifest["workspace"]["package"]["edition"])
-        object.__setattr__(self, "toolchain", toolchain["toolchain"]["channel"])
-        if self.edition not in {"2015", "2018", "2021", "2024"}:
-            raise RegenerationError("workspace edition is not supported by rustfmt")
-        if not isinstance(self.toolchain, str) or not self.toolchain:
-            raise RegenerationError("rust-toolchain.toml needs a nonempty channel")
+    #: Vendor the runtime, write the module, then verify both.
+    REGENERATE = "regenerate"
+    #: Only verify that the committed module and vendored crates agree.
+    VERIFY = "verify"
 
 
 @dataclass(frozen=True, init=False)
 class BuiltGenerator:
-    """The executable reported by a successful build of an admitted checkout."""
+    """The producer's command line tool, built from an admitted checkout."""
 
     checkout: PinnedCheckout
     executable: Path
@@ -53,76 +70,84 @@ class BuiltGenerator:
             self,
             "executable",
             checkout.build_executable(
-                [
-                    "--example",
-                    "generate_typed_traversal",
-                    "-p",
-                    "tree-sitter-node-types",
-                ],
-                "generate_typed_traversal",
-                "example",
+                ["-p", "tree-sitter-grammar-utils"],
+                "tree-sitter-grammar-utils",
+                "bin",
             ),
         )
 
-    def regenerate(self, inputs: ConsumerInputs) -> None:
-        """Finish both children before publication; unchanged files retain mtimes."""
-        self.checkout.revalidate()
-        outputs = (
-            (
-                inputs.root / "crates/talkbank-parser/src/generated_traversal.rs",
-                [
-                    str(inputs.root / "grammar/src" / CONTRACT),
-                    "--edition",
-                    inputs.edition,
-                    "--toolchain",
-                    inputs.toolchain,
-                ],
-            ),
-            (
-                inputs.root / "grammar/bindings/rust/tsgu_language_metadata.c",
-                ["--metadata-bridge"],
-            ),
+    def _run(self, root: Path, *arguments: str) -> None:
+        subprocess.run(
+            [str(self.executable), *arguments],
+            cwd=root,
+            env=self.checkout.execution_environment(),
+            check=True,
         )
+
+    def verify(self, root: Path) -> None:
+        """Hold the vendored crates and the module to one producer commit."""
+        self._run(
+            root,
+            "vendor-runtime",
+            str(root / VENDOR),
+            "--verify",
+            "--module",
+            str(root / VIEWS),
+        )
+
+    def regenerate(self, root: Path) -> None:
+        """Vendor, generate into staging, publish, then verify."""
+        self.checkout.revalidate()
+        self._run(
+            root,
+            "vendor-runtime",
+            str(root / VENDOR),
+            "--producer",
+            str(self.checkout.directory),
+        )
+        sources = [root / relative for relative in GRAMMAR_FILES]
+        before = [source.read_bytes() for source in sources]
+        view_path = root / VIEWS
         with ExitStack() as cleanup:
-            staged = []
-            for output, arguments in outputs:
-                stream = cleanup.enter_context(
-                    tempfile.NamedTemporaryFile(
-                        dir=output.parent,
-                        prefix=f".{output.name}.",
-                        delete=False,
-                    )
+            stage = cleanup.enter_context(
+                tempfile.NamedTemporaryFile(
+                    dir=view_path.parent, prefix=f".{view_path.name}.", delete=False
                 )
-                temporary = Path(stream.name)
-                cleanup.callback(temporary.unlink, missing_ok=True)
-                subprocess.run(
-                    [str(self.executable), *arguments],
-                    cwd=inputs.root,
-                    check=True,
-                    stdout=stream,
-                )
-                stream.flush()
-                stream.close()
-                staged.append((temporary, output))
-            with staged[0][0].open(encoding="utf-8") as traversal:
-                header = traversal.readline().rstrip("\r\n")
-            if not header.endswith(f", source {self.checkout.describe()}"):
-                raise RegenerationError(
-                    "generated header does not identify the admitted source"
-                )
+            )
+            temporary = Path(stage.name)
+            stage.close()
+            cleanup.callback(temporary.unlink, missing_ok=True)
+            self._run(
+                root,
+                "views",
+                "--stock-files",
+                *(str(source) for source in sources),
+                "-o",
+                str(temporary),
+            )
             self.checkout.revalidate()
-            for temporary, output in staged:
-                publish(temporary, output)
+            if [source.read_bytes() for source in sources] != before:
+                raise RegenerationError("a grammar file changed during view generation")
+            PublicationPlan(root, [StagedOutput(temporary, view_path)]).publish()
+        self.verify(root)
 
 
 def main() -> int:
+    mode = Mode.VERIFY if sys.argv[1:] == ["--verify"] else Mode.REGENERATE
+    if mode is Mode.REGENERATE and sys.argv[1:]:
+        print("usage: regenerate_traversal.py [--verify]", file=sys.stderr)
+        return 2
     try:
-        inputs = ConsumerInputs(Path(__file__).resolve().parent.parent)
-        generator = BuiltGenerator(TSGU.checkout(inputs.root))
+        root = Path(__file__).resolve().parent.parent
+        generator = BuiltGenerator(TSGU.checkout(root))
         print(
             f"generator source {generator.checkout.revision.commit}: {generator.executable}"
         )
-        generator.regenerate(inputs)
+        match mode:
+            case Mode.REGENERATE:
+                generator.regenerate(root)
+            case Mode.VERIFY:
+                generator.verify(root)
     except subprocess.CalledProcessError as error:
         if error.stderr:
             print(error.stderr, file=sys.stderr, end="")

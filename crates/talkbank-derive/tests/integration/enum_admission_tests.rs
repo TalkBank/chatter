@@ -1,5 +1,4 @@
 //! Native macro policy/API boundaries, not canonical CHAT coverage.
-#![allow(clippy::panic, clippy::unwrap_used)]
 
 use talkbank_derive::{ValidationTagged, error_code_enum};
 use talkbank_model::model::{ValidationTag, ValidationTagged as TagTrait};
@@ -69,8 +68,16 @@ enum EmptyStatusRegistry {
     UnknownError,
 }
 
+/// Guards: Conditional variants remain synchronized across typed counts APIs JSON and schema.
+/// Kind: contract
+/// Not a type: Completed typed registry and tagging plans own the accepted variant vocabulary and
+///   metadata. Actual Rust cfg and nested `cfg_attr` evaluation must agree in generated arrays
+///   matching serialization and public schema.
+/// State: none
+/// Concurrency: none
 #[test]
-fn conditional_registry_keeps_api_counts_and_wire_values_in_sync() {
+fn conditional_registry_keeps_api_counts_and_wire_values_in_sync()
+-> Result<(), Box<dyn std::error::Error>> {
     use ConditionalRegistry::{Active, OptIn, Planned, Unconditional, UnknownError};
     let all: &[ConditionalRegistry; 5] = ConditionalRegistry::all();
     let planned: &[ConditionalRegistry; 1] = ConditionalRegistry::planned();
@@ -85,9 +92,9 @@ fn conditional_registry_keeps_api_counts_and_wire_values_in_sync() {
     for (value, code) in all.iter().zip(["E001", "E003", "E004", "E006", "E999"]) {
         assert_eq!(value.as_str(), code);
         assert_eq!(ConditionalRegistry::parse_exact(code), Some(*value));
-        assert_eq!(serde_json::to_value(value).unwrap(), code);
+        assert_eq!(serde_json::to_value(value)?, code);
         assert_eq!(
-            serde_json::from_value::<ConditionalRegistry>(code.into()).unwrap(),
+            serde_json::from_value::<ConditionalRegistry>(code.into())?,
             *value
         );
     }
@@ -97,8 +104,8 @@ fn conditional_registry_keeps_api_counts_and_wire_values_in_sync() {
     }
     let empty_planned: &[EmptyStatusRegistry; 0] = EmptyStatusRegistry::planned();
     let empty_opt_in: &[EmptyStatusRegistry; 0] = EmptyStatusRegistry::opt_in();
-    assert!(empty_planned.is_empty());
-    assert!(empty_opt_in.is_empty());
+    assert_eq!(empty_planned.as_slice(), []);
+    assert_eq!(empty_opt_in.as_slice(), []);
     assert_eq!(
         EmptyStatusRegistry::all(),
         &[EmptyStatusRegistry::UnknownError]
@@ -106,24 +113,32 @@ fn conditional_registry_keeps_api_counts_and_wire_values_in_sync() {
     let schema = schemars::schema_for!(ConditionalRegistry);
     // Schemars groups plain unit variants into `enum` and emits the documented
     // variant as a separate `const` branch. Verify both membership and its docs.
-    let branches = schema.as_value()["oneOf"].as_array().unwrap();
+    let branches = schema.as_value()["oneOf"]
+        .as_array()
+        .ok_or("the schema has `oneOf` branches")?;
     let schema_codes: std::collections::BTreeSet<_> = branches
         .iter()
-        .flat_map(|branch| {
+        .map(|branch| -> Result<Vec<&str>, Box<dyn std::error::Error>> {
             assert_eq!(branch["type"], "string");
-            match branch.get("enum") {
-                Some(values) => values
+            if let Some(values) = branch.get("enum") {
+                values
                     .as_array()
-                    .unwrap()
+                    .ok_or("an `enum` branch holds an array")?
                     .iter()
-                    .map(|v| v.as_str().unwrap())
-                    .collect::<Vec<_>>(),
-                None => {
-                    assert_eq!(branch["description"], "A retained planned variant.");
-                    vec![branch["const"].as_str().unwrap()]
-                }
+                    .map(|v| v.as_str().ok_or_else(|| "a schema code is a string".into()))
+                    .collect()
+            } else {
+                assert_eq!(branch["description"], "A retained planned variant.");
+                Ok(vec![
+                    branch["const"]
+                        .as_str()
+                        .ok_or("a `const` branch holds a string")?,
+                ])
             }
         })
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
         .collect();
     assert_eq!(
         schema_codes,
@@ -131,6 +146,7 @@ fn conditional_registry_keeps_api_counts_and_wire_values_in_sync() {
             .into_iter()
             .collect()
     );
+    Ok(())
 }
 
 #[error_code_enum]
@@ -149,6 +165,13 @@ enum Registry {
     FourDigit,
 }
 
+/// Guards: Generated registry APIs preserve literal codes numeric ordering and status populations.
+/// Kind: contract
+/// Not a type: Completed typed registry and tagging plans own the accepted variant vocabulary and
+///   metadata. The compiled E999-to-E1000 boundary and refused padded spellings require emitted API
+///   behavior.
+/// State: none
+/// Concurrency: none
 #[test]
 fn generated_registry_api_preserves_spelling_order_and_status_policy() {
     let expected = [
@@ -164,7 +187,11 @@ fn generated_registry_api_preserves_spelling_order_and_status_policy() {
         assert_eq!(Registry::parse_exact(code), Some(value));
         assert_eq!(
             value.documentation_url(),
-            format!("https://talkbank.org/errors/{code}")
+            format!(
+                "{}/blob/v{}/docs/errors/{code}.md",
+                env!("CARGO_PKG_REPOSITORY"),
+                env!("CARGO_PKG_VERSION")
+            )
         );
     }
     assert_eq!(Registry::all(), &expected.map(|(value, _)| value));
@@ -201,6 +228,13 @@ where
     r#type,
 }
 
+/// Guards: Tagging preserves generic payload shapes raw names and explicit overrides.
+/// Kind: contract
+/// Not a type: Completed typed registry and tagging plans own the accepted variant vocabulary and
+///   metadata. Actual consumer Rust compilation must accept unconstrained payloads while mapping
+///   selected attributes ahead of suffix conventions.
+/// State: none
+/// Concurrency: none
 #[test]
 fn tagging_preserves_generic_shapes_raw_names_and_explicit_precedence() {
     let payload = Payload;

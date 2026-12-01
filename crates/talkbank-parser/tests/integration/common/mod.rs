@@ -12,8 +12,8 @@
 #![allow(dead_code)]
 
 use talkbank_model::model::TranscriptName;
-use talkbank_model::model::{Line, Utterance};
-use talkbank_model::{ErrorCollector, ParseError, ParseOutcome};
+use talkbank_model::model::Utterance;
+use talkbank_model::{CompletedDiagnostics, ErrorCollector, ParseError};
 use talkbank_parser::TreeSitterParser;
 
 /// One diagnostic as surfaced at the streaming boundary:
@@ -32,9 +32,9 @@ pub fn parse_and_collect_errors(input: &str) -> Vec<ParseError> {
 /// Parse `input` as a CHAT file fragment and then run typed-model validation,
 /// returning every (error code, message) pair from both phases.
 ///
-/// Uses `parse_chat_file_fragment` with offset 0 (equivalent to streaming).
-/// On `ParseOutcome::Rejected`, panics with a diagnostic that includes the
-/// input, so callers can pin "must not regress to Rejected" via the panic.
+/// Native streaming production and model review retain one source-associated
+/// observation. Intrinsic parser or validation failure refuses this instrument
+/// before findings can be mistaken for ordinary CHAT rejection.
 ///
 /// The `name` decides whether rules about the transcript's own file name
 /// (E531) run; most fixtures are strings with no name and pass
@@ -49,52 +49,114 @@ pub fn parse_validate_and_collect_diagnostics(
     name: TranscriptName<'_>,
 ) -> Vec<(String, String)> {
     let parser = TreeSitterParser::new().expect("grammar loads");
-    let parse_errors = ErrorCollector::new();
-    let outcome = parser.parse_chat_file_fragment(input, 0, &parse_errors);
-    let mut collected = parse_errors.into_vec();
-    match outcome {
-        ParseOutcome::Parsed(mut chat_file) => {
-            let validation_errors = ErrorCollector::new();
-            chat_file.validate_with_alignment(&validation_errors, name);
-            collected.extend(validation_errors.into_vec());
-        }
-        ParseOutcome::Rejected => {
-            panic!("input must parse into a structured node, but the parser rejected it: {input}");
-        }
-    }
-    collected
-        .iter()
-        .map(|e| (e.code.as_str().to_string(), e.message.clone()))
+    SourceObservation::observe(&parser, input)
+        .review(name)
+        .diagnostics()
+        .map(|error| (error.code.as_str().to_owned(), error.message.clone()))
         .collect()
 }
 
-/// Parse `input` at the real streaming boundary, returning the parsed utterances
-/// (cloned out of the line list) and every collected diagnostic as
-/// `(code, start, end, message)` tuples.
-pub fn parse_utterances_and_diags(input: &str) -> (Vec<Utterance>, Vec<DiagRecord>) {
-    let parser = TreeSitterParser::new().expect("grammar loads");
-    let errors = ErrorCollector::new();
-    let file = parser.parse_chat_file_streaming(input, &errors);
-    let utterances = file
-        .lines
-        .as_slice()
-        .iter()
-        .filter_map(|line| match line {
-            Line::Utterance(utt) => Some(utt.as_ref().clone()),
-            Line::Header { .. } => None,
-        })
-        .collect();
-    let diags = errors
-        .into_vec()
-        .into_iter()
-        .map(|d| {
-            (
-                d.code.as_str().to_string(),
-                d.location.span().expect("located diagnostic").start(),
-                d.location.span().expect("located diagnostic").end(),
-                d.message,
-            )
-        })
-        .collect();
-    (utterances, diags)
+/// A source-associated observation whose payload carries its completed phase.
+/// Fields are private, so raw model construction cannot forge source provenance.
+pub struct SourceObservation<'source, Model> {
+    source: &'source str,
+    parsed: CompletedDiagnostics,
+    model: Model,
+}
+
+impl<'source, Model> SourceObservation<'source, Model> {
+    pub fn source(&self) -> &'source str {
+        self.source
+    }
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+    pub fn parse_diagnostics(&self) -> &[ParseError] {
+        self.parsed.diagnostics()
+    }
+}
+
+impl<'source> SourceObservation<'source, talkbank_model::LenientChatFile> {
+    /// Capture one native result whose source, model and completed diagnostics stay together.
+    pub fn capture(source: &'source str) -> Self {
+        let parser = TreeSitterParser::new().expect("grammar loads");
+        Self::observe(&parser, source)
+    }
+
+    /// Borrow the actual utterance after establishing that its source produced exactly one.
+    pub fn single_utterance(&self) -> &Utterance {
+        let mut utterances = self.model.utterances();
+        match (utterances.next(), utterances.next()) {
+            (Some(utterance), None) => utterance,
+            (None, _) => panic!("native fixture produced no utterance"),
+            (Some(_), Some(_)) => panic!("native fixture produced multiple utterances"),
+        }
+    }
+
+    pub fn observe(parser: &TreeSitterParser, source: &'source str) -> Self {
+        let findings = ErrorCollector::new();
+        let model = parser.parse_chat_file_streaming(source, &findings);
+        let parsed = CompletedDiagnostics::admit(findings.into_vec())
+            .expect("native parsing completed without an internal fault");
+        Self {
+            source,
+            parsed,
+            model,
+        }
+    }
+
+    pub fn diagnostic_records(&self) -> Vec<DiagRecord> {
+        self.parse_diagnostics()
+            .iter()
+            .map(|error| {
+                let span = error.location.span().expect("located native diagnostic");
+                (
+                    error.code.as_str().to_owned(),
+                    span.start(),
+                    span.end(),
+                    error.message.clone(),
+                )
+            })
+            .collect()
+    }
+
+    /// Consumes unreviewed raw input and retains its real validation computation.
+    pub fn review(
+        self,
+        name: TranscriptName<'_>,
+    ) -> SourceObservation<
+        'source,
+        talkbank_model::validation::ModelReview<talkbank_model::LenientChatFile>,
+    > {
+        let model = self
+            .model
+            .review_with_policy(talkbank_model::RuleSelection::new(), name)
+            .expect("model review completed without an internal fault");
+        SourceObservation {
+            source: self.source,
+            parsed: self.parsed,
+            model,
+        }
+    }
+
+    pub fn dependent_tiers(&self) -> impl Iterator<Item = &talkbank_model::DependentTier> {
+        self.model
+            .utterances()
+            .flat_map(|utterance| &utterance.dependent_tiers)
+            .map(|entry| &entry.tier)
+    }
+}
+
+impl
+    SourceObservation<'_, talkbank_model::validation::ModelReview<talkbank_model::LenientChatFile>>
+{
+    pub fn document(&self) -> &talkbank_model::ReadOnlyChatFile {
+        self.model.document()
+    }
+    pub fn diagnostics(&self) -> impl Iterator<Item = &ParseError> {
+        self.parsed
+            .diagnostics()
+            .iter()
+            .chain(self.model.diagnostics())
+    }
 }

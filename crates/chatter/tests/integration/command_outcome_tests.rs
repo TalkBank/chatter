@@ -16,6 +16,19 @@ fn launch_tui(harness: &crate::common::CliHarness, output: TerminalOutput) -> Ru
     Pty::open().launch(command, output)
 }
 
+// Test concurrency chatter-command-outcome-tests-isolation: unique descriptors/homes; child
+// termination is awaited and no shared terminal is modified.
+
+// Test state chatter-command-outcome-tests-state: each TUI contract owns a PTY, child and isolated
+// CliHarness; the argv case owns only its child.
+
+/// Guards: forced Ctrl-C exit restores terminal and returns 130
+/// Kind: journey
+/// Not a type: Pty owns descriptors, RunningTerminal owns the launched child and retained original
+///   flags, and TerminalOutput is a closed effect selection. Actual terminal escape sequencing
+///   input bytes and kernel termios effects are external.
+/// State: [chatter-command-outcome-tests-state]
+/// Concurrency: [chatter-command-outcome-tests-isolation]
 #[test]
 fn force_quit_returns_130_after_restoring_the_terminal() {
     let harness = crate::common::CliHarness::new().unwrap();
@@ -27,6 +40,13 @@ fn force_quit_returns_130_after_restoring_the_terminal() {
     running.assert_restored();
 }
 
+/// Guards: closed output failure restores raw-mode flags before exit one
+/// Kind: contract
+/// Not a type: Pty owns descriptors, RunningTerminal owns the launched child and retained original
+///   flags, and TerminalOutput is a closed effect selection. Real descriptor failure and terminal
+///   restoration cannot be supplied by an accepted command plan.
+/// State: [chatter-command-outcome-tests-state]
+/// Concurrency: [chatter-command-outcome-tests-isolation]
 #[test]
 fn tui_output_failure_restores_raw_mode_before_returning() {
     let harness = crate::common::CliHarness::new().unwrap();
@@ -35,7 +55,17 @@ fn tui_output_failure_restores_raw_mode_before_returning() {
     running.assert_restored();
 }
 
+/// Guards: terminal observation detects intentionally changed raw flags
+/// Kind: contract
+/// Not a type: Pty owns descriptors, RunningTerminal owns the launched child and retained original
+///   flags, and TerminalOutput is a closed effect selection. The kernel termios adapter must
+///   distinguish actual original and raw descriptor states.
+/// State: opens one PTY of its own and sets and reads its termios flags; no child process or
+///   CliHarness is involved.
+/// Concurrency: the PTY is private to the test and no shared terminal is modified.
 #[test]
+// Reason: POSIX terminal and process FFI (openpty, termios, pre_exec) has no safe std wrapper.
+#[allow(unsafe_code)]
 fn terminal_observation_detects_unrestored_raw_mode() {
     let pty = Pty::open();
     let mut attributes = std::mem::MaybeUninit::uninit();
@@ -57,6 +87,14 @@ fn terminal_observation_detects_unrestored_raw_mode() {
     );
 }
 
+/// Guards: non-UTF-8 argv yields usage exit two
+/// Kind: boundary
+/// Not a type: Pty owns descriptors, RunningTerminal owns the launched child and retained original
+///   flags, and TerminalOutput is a closed effect selection. OS argv bytes can be invalid UTF-8
+///   before command parsing.
+/// State: one CliHarness supplies an isolated home and cache directory, and one real child
+///   receives the non-Unicode argument; no PTY is used.
+/// Concurrency: [chatter-command-outcome-tests-isolation]
 #[test]
 fn non_unicode_arguments_are_usage_errors_without_a_startup_panic() {
     use std::os::unix::ffi::OsStringExt;

@@ -66,13 +66,13 @@ the right tool for scripting and CI.
 macOS / Linux:
 
 ```bash
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/TalkBank/chatter/releases/latest/download/chatter-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/TalkBank/chatter/releases/latest/download/talkbank-chatter-installer.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://github.com/TalkBank/chatter/releases/latest/download/chatter-installer.ps1 | iex
+irm https://github.com/TalkBank/chatter/releases/latest/download/talkbank-chatter-installer.ps1 | iex
 ```
 
 Then run `chatter --version` and `chatter --help`, followed by the

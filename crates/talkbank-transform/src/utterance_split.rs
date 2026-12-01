@@ -2,11 +2,16 @@
 //!
 //! This proves a structural split, not complete CHAT validity or output-write
 //! permission. Rebuilt children still require checked construction.
+//!
+//! Every child but the last is written with a terminator the source never
+//! had, and the plan has no evidence of its own for one, so the caller states
+//! it ([`EarlierChildEndings`]): the terminator its segmenter predicted at
+//! each boundary, or a period at every boundary when the segmenter predicts
+//! none. A plan cannot be admitted without that statement, so a period can
+//! no longer be written where a question was predicted by anyone forgetting
+//! to say so.
 
-use talkbank_model::alignment::helpers::PositionalDomain;
 use talkbank_model::model::{DependentTier, MainTier, Terminator, Utterance, UtteranceContent};
-
-use crate::extract;
 
 /// A proposed boundary that cannot preserve the producing CHAT structure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -40,6 +45,89 @@ pub enum SplitRefusal {
         /// Index in this source's main-tier content.
         content_index: usize,
     },
+    /// The stated boundary terminators do not number the boundaries between
+    /// the children the assignments make.
+    #[error("split states {actual} boundary terminators for {expected} boundaries")]
+    BoundaryTerminatorCount {
+        /// Boundaries between consecutive children: one fewer than the children.
+        expected: usize,
+        /// Terminators the caller stated.
+        actual: usize,
+    },
+}
+
+/// A terminator a segmenter can state at the boundary between two children:
+/// one of the three standard sentence ends. The interruption and quotation
+/// terminators describe a relation to the next speaker's turn that a boundary
+/// inside one utterance cannot establish, so they are not among these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundaryTerminator {
+    /// `.`
+    Period,
+    /// `?`
+    Question,
+    /// `!`
+    Exclamation,
+}
+
+impl BoundaryTerminator {
+    /// The main-tier terminator this writes, at the location the rebuilt
+    /// child's tier points to.
+    fn terminator(self, location: talkbank_model::Location) -> Terminator {
+        match self {
+            Self::Period => Terminator::Period { location },
+            Self::Question => Terminator::Question { location },
+            Self::Exclamation => Terminator::Exclamation { location },
+        }
+    }
+}
+
+/// How every child before the last ends, stated by the caller when the plan
+/// is admitted. The last child keeps the source's own terminator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EarlierChildEndings<'a> {
+    /// Every earlier child ends with a period: the segmenter states
+    /// boundaries and no terminator for them (a constituency parse, a speaker
+    /// change). A choice the caller writes down, not a default taken for it.
+    Period,
+    /// The terminator the segmenter stated at each boundary between
+    /// consecutive children, in order: exactly one per boundary, so one fewer
+    /// than the children.
+    Stated(&'a [BoundaryTerminator]),
+}
+
+/// The endings admitted against the plan's group count, owned by the plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AdmittedEndings {
+    Period,
+    Stated(Vec<BoundaryTerminator>),
+}
+
+impl AdmittedEndings {
+    /// Admit `endings` for a split with `boundaries` boundaries between
+    /// children (zero when the source is left whole).
+    fn admit(endings: EarlierChildEndings<'_>, boundaries: usize) -> Result<Self, SplitRefusal> {
+        match endings {
+            EarlierChildEndings::Period => Ok(Self::Period),
+            EarlierChildEndings::Stated(terminators) if terminators.len() == boundaries => {
+                Ok(Self::Stated(terminators.to_vec()))
+            }
+            EarlierChildEndings::Stated(terminators) => {
+                Err(SplitRefusal::BoundaryTerminatorCount {
+                    expected: boundaries,
+                    actual: terminators.len(),
+                })
+            }
+        }
+    }
+
+    /// Only the group owner reads these indices, from its earlier children.
+    fn at(&self, child_index: usize) -> BoundaryTerminator {
+        match self {
+            Self::Period => BoundaryTerminator::Period,
+            Self::Stated(terminators) => terminators[child_index],
+        }
+    }
 }
 
 /// Why an existing dependent tier cannot describe the partitioned children.
@@ -129,69 +217,122 @@ impl<'source> SplitChildren<'source> {
 /// use talkbank_model::model::Utterance;
 /// use talkbank_transform::utterance_split::UtteranceSplitPlan;
 /// fn forge(source: &Utterance) -> UtteranceSplitPlan<'_> {
-///     UtteranceSplitPlan { content_groups: None }
+///     UtteranceSplitPlan { partition: todo!() }
 /// }
 /// ```
 #[must_use]
 pub struct UtteranceSplitPlan<'source> {
-    content_groups: Option<ContentItemGroups<'source>>,
+    partition: PlannedPartition<'source>,
+}
+
+enum PlannedPartition<'source> {
+    Unchanged,
+    Split {
+        groups: ContentItemGroups<'source>,
+        timing: SplitWordTiming<'source>,
+    },
+}
+
+/// Source-bound morphology slots that can be retained while obtaining labels.
+///
+/// Counts use the extraction domain, including tag separators. Each occupied
+/// root retains one exclusive slot endpoint, including roots with many words.
+#[must_use]
+pub struct MorphologySplitSource<'source>(SplitSourceSlots<'source>);
+
+impl<'source> MorphologySplitSource<'source> {
+    /// Observe the slots of exactly this error-free source.
+    pub fn new(source: talkbank_model::ErrorFreeUtterance<'source>) -> Self {
+        Self(SplitSourceSlots::for_morphology(source.utterance()))
+    }
+
+    /// Number of morphology assignments expected from the segmenter.
+    #[must_use]
+    pub fn slot_count(&self) -> usize {
+        self.0.slot_count()
+    }
+
+    /// Admit assignments using the retained source population.
+    ///
+    /// # Errors
+    /// Refuses drift between the labels and the source, unsafe boundaries,
+    /// unparsed timing or an incorrect number of stated endings.
+    pub fn plan(
+        &self,
+        assignments: &[usize],
+        endings: EarlierChildEndings<'_>,
+    ) -> Result<UtteranceSplitPlan<'source>, SplitRefusal> {
+        UtteranceSplitPlan::admit(&self.0, assignments, endings, SplitWordTiming::Morphology)
+    }
 }
 
 impl<'source> UtteranceSplitPlan<'source> {
-    /// Admit assignments in the morphology/extraction domain used by utseg.
+    /// Admit assignments in the morphology/extraction domain used by utseg,
+    /// with how each child before the last ends.
     ///
     /// # Errors
-    /// Refuses count drift, disjoint child runs and boundaries inside indivisible
-    /// content or before separators.
+    /// Refuses count drift, disjoint child runs, boundaries inside indivisible
+    /// content or before separators, and a stated terminator list that does
+    /// not number the boundaries.
     pub fn for_morphology(
-        source: &'source Utterance,
+        source: talkbank_model::ErrorFreeUtterance<'source>,
         assignments: &[usize],
+        endings: EarlierChildEndings<'_>,
     ) -> Result<Self, SplitRefusal> {
-        Self::admit(
-            source,
-            assignments,
-            build_word_to_content_map(&source.main.content.content),
-        )
+        MorphologySplitSource::new(source).plan(assignments, endings)
     }
 
-    /// Admit assignments in the same original-word domain used by word timing.
+    /// Admit assignments in the same original-word domain used by word timing,
+    /// with how each child before the last ends.
     ///
     /// The model's word-slot membership policy owns exclusions; replacements
     /// therefore occupy their spoken original slot, not replacement-target slots.
     ///
     /// # Errors
-    /// Refuses count drift, disjoint child runs and indivisible-content boundaries.
+    /// Refuses count drift, disjoint child runs, indivisible-content boundaries
+    /// and a stated terminator list that does not number the boundaries.
     pub fn for_word_timing(
-        source: &'source Utterance,
+        source: talkbank_model::ErrorFreeUtterance<'source>,
         assignments: &[usize],
+        endings: EarlierChildEndings<'_>,
     ) -> Result<Self, SplitRefusal> {
-        Self::admit(source, assignments, word_timing_content_map(source))
+        let (slots, projection) = SplitSourceSlots::for_word_timing(source.utterance());
+        Self::admit(
+            &slots,
+            assignments,
+            endings,
+            SplitWordTiming::Projected(projection),
+        )
     }
 
     fn admit(
-        source: &'source Utterance,
+        slots: &SplitSourceSlots<'source>,
         assignments: &[usize],
-        word_to_content: Vec<usize>,
+        endings: EarlierChildEndings<'_>,
+        timing: SplitWordTiming<'source>,
     ) -> Result<Self, SplitRefusal> {
-        if source.main.content.has_unparsed_bullets() {
+        if slots.source().main.content.has_unparsed_bullets() {
             return Err(SplitRefusal::UnparsedTiming);
         }
 
-        let groups = ContentItemGroups::admit(source, &word_to_content, assignments)?;
-        Ok(Self {
-            content_groups: groups,
-        })
+        let partition = match ContentItemGroups::admit(slots, assignments, endings)? {
+            Some(groups) => PlannedPartition::Split { groups, timing },
+            None => PlannedPartition::Unchanged,
+        };
+        Ok(Self { partition })
     }
 
     /// Rebuild from the retained plan and source; no parser or independent rematch.
     /// An assignment that splits nothing copies nothing.
     pub fn execute(self) -> SplitOutcome<'source> {
-        let Some(content_groups) = self.content_groups else {
-            return SplitOutcome::Unchanged;
-        };
-        SplitOutcome::Split(execute_split(&content_groups, |_| {
-            content_groups.source().main.speaker.clone()
-        }))
+        match self.partition {
+            PlannedPartition::Unchanged => SplitOutcome::Unchanged,
+            PlannedPartition::Split { groups, timing } => SplitOutcome::Split(execute_split(
+                &groups,
+                |_| groups.source().main.speaker.clone(),
+                timing.partition(&groups),
+            )),
+        }
     }
 }
 
@@ -201,10 +342,14 @@ fn execute_split<'source, Affiliation>(
     speaker: impl FnMut(
         &content_groups::ContentGroup<'source, Affiliation>,
     ) -> talkbank_model::SpeakerCode,
+    partitioned_wor: Option<PartitionedWorTiers<'source>>,
 ) -> SplitChildren<'source> {
     let source = content_groups.source();
-    let children = rebuild_split(content_groups, speaker).into_vec();
-    let retained_wor = children.iter().any(|child| child.wor_tier().is_some());
+    let mut children = rebuild_split(content_groups, speaker);
+    let retained_wor = partitioned_wor.is_some();
+    if let Some(partitioned) = partitioned_wor {
+        partitioned.attach(&mut children);
+    }
     let invalidated = source
         .dependent_tiers
         .iter()
@@ -225,34 +370,18 @@ fn execute_split<'source, Affiliation>(
         })
         .collect();
     SplitChildren {
-        children,
+        children: children.into_vec(),
         invalidated,
     }
 }
 
-/// The same policy-selected source-word domain for ordinary and speaker splits.
-fn word_timing_content_map(source: &Utterance) -> Vec<usize> {
-    source
-        .main
-        .wor_projection()
-        .source_content()
-        .map(|location| location.index())
-        .collect()
-}
-
 /// Build a mapping from extracted-word index to top-level content item index.
-///
-/// Counts each item's extracted words with extraction's own walk
-/// ([`extract::count_utterance_content`]) instead of building them: only the
-/// number is read, and building a word costs two owned strings.
+/// Callers planning a split can retain its compact source population through
+/// [`MorphologySplitSource`].
 pub fn build_word_to_content_map(content: &[UtteranceContent]) -> Vec<usize> {
-    let mut word_to_content = Vec::new();
-    for (content_idx, item) in content.iter().enumerate() {
-        let words =
-            extract::count_utterance_content(std::slice::from_ref(item), PositionalDomain::Mor);
-        word_to_content.extend(std::iter::repeat_n(content_idx, words));
-    }
-    word_to_content
+    morphology_roots(content)
+        .flat_map(|(index, count)| std::iter::repeat_n(index, count.get()))
+        .collect()
 }
 
 /// Per-tier behavior when an utterance is split into multiple children.
@@ -310,7 +439,7 @@ const XCOREF_LABEL: &str = "xcoref";
 
 fn policy_for_tier(tier: &DependentTier) -> TierSplitPolicy {
     match tier {
-        DependentTier::UnparsedText(_) => TierSplitPolicy::Drop,
+        DependentTier::UnreadableText(_) => TierSplitPolicy::Drop,
 
         // Per-word timing: partitionable by word index.
         DependentTier::Wor(_) => TierSplitPolicy::Partition,
@@ -335,15 +464,17 @@ fn policy_for_tier(tier: &DependentTier) -> TierSplitPolicy {
         | DependentTier::UnparsedMod(_)
         | DependentTier::UnparsedSin(_)
         | DependentTier::UnparsedWor(_)
+        | DependentTier::UnparsedModsyl(_)
+        | DependentTier::UnparsedPhosyl(_)
         | DependentTier::UnparsedPhoaln(_) => TierSplitPolicy::Drop,
 
-        // `%xphoint` indexes INTO `%pho`: it is per-phone time intervals
+        // `%phoint` indexes INTO `%pho`: it is per-phone time intervals
         // segmenting each `%pho` word. `%pho` is dropped two arms above, so
         // attaching these to the first child leaves interval bullets for
         // phones that are no longer in that utterance, and nothing on the
         // rest. It reached `AttachFirst` through the wildcard this match used
         // to end with, which is the failure the arm above is written to avoid.
-        DependentTier::Xphoint(_) | DependentTier::UnparsedXphoint(_) => TierSplitPolicy::Drop,
+        DependentTier::Phoint(_) | DependentTier::UnparsedPhoint(_) => TierSplitPolicy::Drop,
 
         // Free-form / loosely-structured utterance-level annotations:
         // preserve on first child rather than silently lose.
@@ -388,6 +519,7 @@ fn policy_for_tier(tier: &DependentTier) -> TierSplitPolicy {
 }
 
 mod content_groups;
+mod source_slots;
 #[cfg(test)]
 mod tests;
 mod wor_partition;
@@ -395,10 +527,8 @@ mod word_ownership;
 mod word_speaker;
 
 use content_groups::{ChildPosition, ContentItemGroups, RebuiltChildren};
-use wor_partition::{
-    CompletePerChildMainTiming, SplitMainTimingEvidence, partition_wor_tier,
-    split_main_timing_evidence,
-};
+use source_slots::{SplitSourceSlots, morphology_roots};
+use wor_partition::{PartitionedWorTiers, SplitWordTiming};
 pub use word_ownership::WordSpeakerOwnership;
 pub use word_speaker::{
     WordSpeakerPartition, WordSpeakerSource, WordSpeakerSplitOutcome, WordSpeakerSplitParts,
@@ -417,36 +547,22 @@ fn rebuild_split<'source, Affiliation>(
 
     let parent_main_span = utt.main.location;
     let parent_speaker_span = utt.main.speaker_location;
-
-    // Compute per-child %wor item lists only when the parent tier is count-
-    // matched and lexically corroborated against the typed main tier. None
-    // means absent or stale evidence (graceful drop).
-    let partitioned_wor = utt
-        .dependent_tiers
-        .iter()
-        // A search for one tier, not a policy over all of them, so the
-        // "everything else" case is genuinely "not the tier I am looking for"
-        // and a tier added later is correctly not it. Written as a `let-else`
-        // rather than a match with a wildcard so that distinction is visible:
-        // the file denies wildcard matches precisely because the OTHER one in
-        // it was a policy decision wearing the same syntax.
-        .find_map(|tier| {
-            let DependentTier::Wor(wor) = &tier.tier else {
-                return None;
-            };
-            Some(wor)
-        })
-        .and_then(|wor| partition_wor_tier(wor, content_groups));
-    let mut result = content_groups.rebuild(|position, group| {
+    content_groups.rebuild(|position, group| {
+        let ending = match position {
+            ChildPosition::First(ending) | ChildPosition::Interior(ending) => {
+                Some(ending.terminator(parent_main_span))
+            }
+            ChildPosition::Last => utt.main.content.terminator.clone(),
+        };
         let mut main = MainTier::new(
-            talkbank_model::MainTierLocations::UNLOCATED,
+            talkbank_model::MainTierLocations {
+                line: parent_main_span,
+                speaker: parent_speaker_span,
+                content: talkbank_model::Location::Unlocated,
+            },
             speaker(group),
             group.cloned_content(),
-            // Earlier children need a derived ending with a parent source
-            // pointer. Positional metadata below replaces the last ending.
-            Terminator::Period {
-                location: parent_main_span,
-            },
+            ending,
         );
         // Language code applies to every child (utterance-scope), set
         // it at construction time. Linkers, terminator and postcodes use the
@@ -454,62 +570,21 @@ fn rebuild_split<'source, Affiliation>(
         if let Some(ref lang) = utt.main.content.language_code {
             main.content = main.content.with_language_code(lang.clone());
         }
-        // Source spans: inherit the parent's so children retain a
-        // useful (if coarse) source pointer instead of `Span::DUMMY`.
-        main.location = parent_main_span;
-        main.speaker_location = parent_speaker_span;
         let mut child = Utterance::new(main);
         match position {
-            ChildPosition::First => {
-                child.main.content.linkers = utt.main.content.linkers.clone();
+            ChildPosition::First(_) => {
+                child.edit_tiers().main.content.linkers = utt.main.content.linkers.clone();
                 for tier in &utt.dependent_tiers {
                     if matches!(policy_for_tier(&tier.tier), TierSplitPolicy::AttachFirst) {
-                        child.dependent_tiers.push(tier.clone());
+                        child.edit_tiers().dependent_tiers.push(tier.clone());
                     }
                 }
             }
-            ChildPosition::Interior => {}
+            ChildPosition::Interior(_) => {}
             ChildPosition::Last => {
-                // Absence is authored too (CA unmarked endings). Do not keep
-                // the temporary period when the source had no terminator.
-                child.main.content.terminator = utt.main.content.terminator.clone();
-                child.main.content.postcodes = utt.main.content.postcodes.clone();
+                child.edit_tiers().main.content.postcodes = utt.main.content.postcodes.clone();
             }
         }
         child
-    });
-
-    // Attach partitioned %wor after child main-tier terminators are final, so
-    // the dependent tier cannot retain the parent's terminator on an earlier
-    // child or retain the default period on the last child.
-    // Both producers retain every admitted group in the same dense order.
-    // An empty word partition is omitted rather than emitted as an empty tier;
-    // missing content groups and independent index rematches are not possible.
-    if let Some(per_group) = partitioned_wor {
-        for (child, child_wor) in result
-            .as_mut_slice()
-            .iter_mut()
-            .zip(per_group.into_groups())
-        {
-            if !child_wor.items.is_empty() {
-                let child_wor = child_wor.with_terminator(child.main.content.terminator.clone());
-                child
-                    .dependent_tiers
-                    .push(DependentTier::Wor(child_wor).into());
-            }
-        }
-    }
-
-    match split_main_timing_evidence(&result) {
-        // One bullet per kept child, by construction (see
-        // `split_main_timing_evidence`).
-        SplitMainTimingEvidence::CompletePerChild(CompletePerChildMainTiming { bullets }) => {
-            for (child, bullet) in result.as_mut_slice().iter_mut().zip(bullets) {
-                child.main.content.bullet = Some(bullet.into());
-            }
-        }
-        SplitMainTimingEvidence::Unmeasured => {}
-    }
-
-    result
+    })
 }

@@ -35,10 +35,8 @@
 //! path still flags `@zz`, does NOT regress to generic E316, and does NOT
 //! false-positive on valid markers (`@i`, `@s:eng`).
 
-use talkbank_model::ErrorCollector;
 use talkbank_model::model::FileStem;
 use talkbank_model::model::TranscriptName;
-use talkbank_model::model::WriteChat;
 use talkbank_parser::TreeSitterParser;
 
 /// The four shapes the at-most-one-`@`-suffix rule refuses, together.
@@ -61,16 +59,36 @@ fn document(body: &str) -> String {
     )
 }
 
+// Test state regression-parse-and-review: a locally owned native parser and collectors observe
+// declared immutable CHAT encodings or embedded canonical error-spec bytes. Model review computes
+// alignment once and keeps its findings with that model.
+
+// Test concurrency regression-parse-isolation: each test owns its parser and source review. A
+// multi-case control reuses only its own parser across independent immutable inputs.
+
 /// An unknown form marker `word@zz` must be flagged E203 via the typed
 /// `form_marker` dispatch, and must NOT regress to a generic E316.
+/// Guards: Undeclared form source preserves bytes and reports one precise lexical finding.
+/// Kind: boundary
+/// Not a type: SourceObservation<ModelReview> retains the exact native source parse diagnostics and completed
+///   ModelReview together. Raw recovery serialization and diagnostic selection reuse that single
+///   observation without granting valid-CHAT admission. The exact word-at-zz document must
+///   roundtrip unchanged and emit exactly one E203 without generic E316 recovery.
+/// State: [regression-parse-and-review]
+/// Concurrency: [regression-parse-isolation]
 #[test]
 fn unknown_form_marker_emits_e203_not_e316() {
+    let parser = TreeSitterParser::new().expect("native parser");
     let input = document("word@zz .");
 
-    let diags = crate::common::parse_validate_and_collect_diagnostics(
-        &input,
+    let observed = crate::common::SourceObservation::observe(&parser, &input).review(
         TranscriptName::Named(FileStem::from_stem("e203_regression").expect("a stem")),
     );
+    let diags: Vec<_> = observed
+        .diagnostics()
+        .map(|error| (error.code.as_str().to_owned(), error.message.clone()))
+        .collect();
+    assert!(observed.document().reproduces(observed.source()));
     let codes: Vec<&str> = diags.iter().map(|(c, _)| c.as_str()).collect();
 
     assert_eq!(
@@ -86,6 +104,14 @@ fn unknown_form_marker_emits_e203_not_e316() {
 
 /// A valid built-in form marker `hello@i` (interjection) must NOT be flagged
 /// E203 (no false positive) and must not produce E316.
+/// Guards: Declared builtin form source avoids false lexical or recovery findings.
+/// Kind: boundary
+/// Not a type: SourceObservation<ModelReview> retains the exact native source parse diagnostics and completed
+///   ModelReview together. Raw recovery serialization and diagnostic selection reuse that single
+///   observation without granting valid-CHAT admission. The exact hello-at-i document must avoid
+///   E203 and E316 after actual parsing and model validation.
+/// State: [regression-parse-and-review]
+/// Concurrency: [regression-parse-isolation]
 #[test]
 fn valid_builtin_form_marker_not_flagged() {
     let input = document("hello@i .");
@@ -108,6 +134,14 @@ fn valid_builtin_form_marker_not_flagged() {
 
 /// A valid language suffix `hello@s:eng` must NOT be flagged E203 (its base `s`
 /// is a language tag, not a form marker) and must not produce E316.
+/// Guards: Declared language suffix source avoids form-marker misclassification.
+/// Kind: boundary
+/// Not a type: SourceObservation<ModelReview> retains the exact native source parse diagnostics and completed
+///   ModelReview together. Raw recovery serialization and diagnostic selection reuse that single
+///   observation without granting valid-CHAT admission. The exact hello-at-s-eng document must
+///   avoid E203 and E316 after the same named validation path.
+/// State: [regression-parse-and-review]
+/// Concurrency: [regression-parse-isolation]
 #[test]
 fn valid_language_suffix_not_flagged() {
     let input = document("hello@s:eng .");
@@ -128,84 +162,6 @@ fn valid_language_suffix_not_flagged() {
     );
 }
 
-/// An undeclared marker survives a parse-and-serialize round trip byte for
-/// byte.
-///
-/// # Why this exists
-///
-/// The recovery path used to store `FormType::UserDefined(payload)` for
-/// `word@zz`, which asserts that the word carries the `@z` user-defined marker
-/// with label `zz`. `Word::write_chat` rebuilds the marker from `form_type`
-/// rather than from the raw text, so it wrote `word@z:zz`: a silent
-/// corruption, unobservable only because every command that serializes aborts
-/// on E203 first. That is a latent trap, not a safe state, and the re2c parser
-/// stored nothing at all for the same input, so the two parsers disagreed.
-///
-/// A ROUNDTRIP test rather than an assertion about which variant is stored,
-/// deliberately: this pins the property that matters (the transcript comes
-/// back unchanged), which no type signature can state, and it still holds if
-/// the recovery representation changes again.
-#[test]
-fn an_undeclared_form_marker_round_trips_unchanged() {
-    let input = document("word@zz .");
-
-    let parser = TreeSitterParser::new().expect("parser");
-    let errors = ErrorCollector::new();
-    let chat_file = parser.parse_chat_file_streaming(&input, &errors);
-
-    let mut serialized = String::new();
-    chat_file.write_chat(&mut serialized).expect("serialize");
-
-    assert_eq!(
-        serialized, input,
-        "an undeclared form marker must serialize back verbatim; storing it as \
-         a DECLARED marker rewrote `word@zz` as `word@z:zz`"
-    );
-}
-
-/// A word carrying TWO `@` suffixes round-trips byte for byte.
-///
-/// # The rule
-///
-/// A word may carry at most ONE `@` suffix. Ruled by the maintainer on
-/// 2026-08-27, asked directly because CLAN CHECK accepts these and chatter did
-/// not: "Multiple suffixes might make logical sense, but it is computationally
-/// messy. So, let's disallow that." So `word@k@s:spa` is invalid even though
-/// `word@k` and `word@s:spa` are each fine.
-///
-/// # Why a ROUND-TRIP test for an invalid construct
-///
-/// Because being invalid is not a licence to rewrite it. On 2026-08-27 the
-/// grammar gained a `repeated_form_marker` node with no lowering arm, so its
-/// text reached no `WordContent`, `form_type` stayed `None`, and serialization
-/// rebuilt the word without it: `chatter normalize` wrote `the bebe here .`
-/// for `the bebe@k@s:spa here .` and EXITED 0. Silent data loss on a write
-/// path reporting success.
-///
-/// This pins the OUTCOME rather than the mechanism, which is what a round-trip
-/// test is for: it still holds if the storage representation changes again.
-/// The shape is attested only in `%com` and `%exp` free text
-/// (`action@man@s:eng`, Serbian SCECL Milos 031003); main-tier words carrying
-/// two `@` runs number ZERO across ~106,000 corpus files.
-#[test]
-fn a_word_with_two_at_suffixes_round_trips_unchanged() {
-    for word in TWO_AT_SUFFIX_WORDS {
-        let input = document(&format!("the {word} here ."));
-
-        let parser = TreeSitterParser::new().expect("parser");
-        let errors = ErrorCollector::new();
-        let chat_file = parser.parse_chat_file_streaming(&input, &errors);
-
-        let mut serialized = String::new();
-        chat_file.write_chat(&mut serialized).expect("serialize");
-        assert_eq!(
-            serialized, input,
-            "`{word}` must serialize back verbatim; with no lowering arm its \
-             suffix was dropped and `normalize` wrote a shorter word, exit 0"
-        );
-    }
-}
-
 /// The same words are REFUSED, exactly once, by a diagnostic that names the
 /// actual defect.
 ///
@@ -223,15 +179,29 @@ fn a_word_with_two_at_suffixes_round_trips_unchanged() {
 ///
 /// SURVIVES as a test rather than a type: it pins a POLICY, the maintainer's
 /// ruling, which has a real alternative (CLAN CHECK still accepts these).
+/// Guards: Multiple word suffixes preserve source and report the one-suffix policy once.
+/// Kind: boundary
+/// Not a type: SourceObservation<ModelReview> retains the exact native source parse diagnostics and completed
+///   ModelReview together. Raw recovery serialization and diagnostic selection reuse that single
+///   observation without granting valid-CHAT admission. All four original mixed form-language
+///   doubled-sigil and two-form spellings must roundtrip unchanged and emit one named E203 without
+///   E316.
+/// State: [regression-parse-and-review]
+/// Concurrency: [regression-parse-isolation]
 #[test]
 fn a_word_with_two_at_suffixes_is_refused_once_and_named() {
+    let parser = TreeSitterParser::new().expect("native parser");
     for word in TWO_AT_SUFFIX_WORDS {
         let input = document(&format!("the {word} here ."));
 
-        let diags = crate::common::parse_validate_and_collect_diagnostics(
-            &input,
+        let observed = crate::common::SourceObservation::observe(&parser, &input).review(
             TranscriptName::Named(FileStem::from_stem("e203_regression").expect("a stem")),
         );
+        let diags: Vec<_> = observed
+            .diagnostics()
+            .map(|error| (error.code.as_str().to_owned(), error.message.clone()))
+            .collect();
+        assert!(observed.document().reproduces(observed.source()));
         let codes: Vec<&str> = diags.iter().map(|(c, _)| c.as_str()).collect();
 
         let e203s = codes.iter().filter(|code| **code == "E203").count();

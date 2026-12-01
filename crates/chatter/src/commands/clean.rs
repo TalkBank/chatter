@@ -11,7 +11,7 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 use std::fs;
 use std::path::PathBuf;
@@ -20,22 +20,28 @@ use tracing::{Level, debug, info, span, warn};
 
 use crate::cli::OutputFormat;
 use talkbank_model::LineMap;
-use talkbank_model::alignment::helpers::{WordItem, walk_words};
-use talkbank_model::model::{MainTier, Word};
+use talkbank_model::alignment::helpers::visit_counted_words;
+use talkbank_model::model::{CountingPolicy, MainTier, Word};
 
 /// A single word entry with raw and cleaned forms.
 #[derive(serde::Serialize)]
-struct WordEntry {
+struct WordEntry<'a> {
     raw: String,
-    cleaned: String,
+    cleaned: &'a str,
 }
 
 /// An utterance's worth of word entries.
 #[derive(serde::Serialize)]
-struct UtteranceEntry {
-    speaker: String,
+struct UtteranceEntry<'a> {
+    speaker: &'a str,
     line: usize,
-    words: Vec<WordEntry>,
+    words: Vec<WordEntry<'a>>,
+}
+
+#[derive(Clone, Copy)]
+enum WordSelection {
+    All,
+    Changed,
 }
 
 /// Show cleaned text for each word in a CHAT file's utterances.
@@ -76,7 +82,12 @@ pub fn clean_file(
 
     let line_map = LineMap::new(&content);
 
-    let mut entries: Vec<UtteranceEntry> = Vec::new();
+    let selection = if diff_only {
+        WordSelection::Changed
+    } else {
+        WordSelection::All
+    };
+    let mut entries = Vec::new();
 
     for utt in chat_file.utterances() {
         let main = &utt.main;
@@ -86,18 +97,12 @@ pub fn clean_file(
             .location
             .span()
             .map_or(0, |span| line_map.line_of(span.start()) + 1);
-        let speaker = main.speaker.to_string();
-
         let mut words = Vec::new();
-        collect_words_from_main(main, &mut words);
+        collect_words_from_main(main, selection, &mut words);
 
-        if diff_only {
-            words.retain(|w| w.raw != w.cleaned);
-        }
-
-        if !diff_only || !words.is_empty() {
+        if matches!(selection, WordSelection::All) || !words.is_empty() {
             entries.push(UtteranceEntry {
-                speaker,
+                speaker: main.speaker.as_ref(),
                 line: line_num,
                 words,
             });
@@ -134,25 +139,20 @@ pub fn clean_file(
 /// Walks the validated `MainTier` content and delegates to `collect_words_from_utterance_content`,
 /// ensuring that punctuation, pauses, and other non-word constituents are skipped per the CHAT manual’s
 /// Main Tier blueprint.
-fn collect_words_from_main(main: &MainTier, out: &mut Vec<WordEntry>) {
-    // `walk_words` with no tier domain is exactly this walk: it recurses into
-    // every group kind, quotations and both retrace forms, and skips pauses,
-    // events, markers and overlap points. Two hand-rolled matches used to say
-    // the same thing in 99 lines, and each new content variant had to be added
-    // to both of them as well as to the walker.
-    //
-    // Separators are yielded by the walker and dropped here, because `clean`
-    // surfaces only canonical words for alignment and NLP.
-    walk_words(&main.content.content, None, &mut |item| match item {
-        WordItem::Word(word) => push_word(word, out),
-        WordItem::ReplacedWord(replaced) => push_word(&replaced.word, out),
-        WordItem::Separator(_) => {}
+fn collect_words_from_main<'a>(
+    main: &'a MainTier,
+    selection: WordSelection,
+    out: &mut Vec<WordEntry<'a>>,
+) {
+    visit_counted_words(&main.content.content, CountingPolicy::WRITTEN, |word| {
+        push_word(word, selection, out);
     });
 }
 
-fn push_word(word: &Word, out: &mut Vec<WordEntry>) {
-    out.push(WordEntry {
-        raw: word.raw_text().to_string(),
-        cleaned: word.cleaned_text().to_string(),
-    });
+fn push_word<'a>(word: &'a Word, selection: WordSelection, out: &mut Vec<WordEntry<'a>>) {
+    let raw = word.raw_text();
+    let cleaned = word.cleaned_text();
+    if matches!(selection, WordSelection::All) || raw != cleaned {
+        out.push(WordEntry { raw, cleaned });
+    }
 }

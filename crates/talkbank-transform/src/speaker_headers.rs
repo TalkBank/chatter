@@ -1,20 +1,28 @@
 //! Admission shared by transforms that rewrite participant identities.
 
 use talkbank_model::model::ParticipantDeclarationError;
-use talkbank_model::{ChatFile, Header, ParticipantEntries};
+use talkbank_model::{ChatFile, ErrorFreeDocument, ParticipantEntries};
 
 /// Why participant identity headers cannot be safely rewritten.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SpeakerRewriteError {
     /// There is no single readable participant declaration.
     #[error(transparent)]
     Declaration(#[from] ParticipantDeclarationError),
-    /// A recognized ID contains unreadable identity or demographic fields.
-    #[error("cannot rewrite speakers with an unparsed @ID header; repair its syntax first")]
-    UnparsedID,
+    /// A participant entry has more words than its code, a name and a role
+    /// (E554), so no word can be carried as its name through a rewrite.
+    #[error(
+        "participant {speaker} has extra words (E554); correct the entry before rewriting speakers"
+    )]
+    ExtraWords {
+        /// The entry's speaker code.
+        speaker: talkbank_model::SpeakerCode,
+    },
 }
 
-/// A borrowed input with one declaration and no recognized unreadable IDs.
+/// A borrowed error-free input with one declaration whose entries all read
+/// by position. Being error-free, it holds no unreadable `@ID` header, and
+/// admission refuses an entry with extra words, so no rewrite can meet one.
 /// This is not CHAT validity or proof that every speaker reference is supported.
 pub(crate) struct SpeakerRewriteInput<'a> {
     file: &'a ChatFile,
@@ -22,13 +30,18 @@ pub(crate) struct SpeakerRewriteInput<'a> {
 }
 
 impl<'a> SpeakerRewriteInput<'a> {
-    pub(crate) fn admit(file: &'a ChatFile) -> Result<Self, SpeakerRewriteError> {
+    pub(crate) fn admit(file: &'a impl ErrorFreeDocument) -> Result<Self, SpeakerRewriteError> {
+        let file = file.document();
         let participants = file.participant_declaration()?;
-        if file
-            .headers()
-            .any(|header| matches!(header, Header::UnparsedID(_)))
-        {
-            return Err(SpeakerRewriteError::UnparsedID);
+        if let Some(entry) = participants.iter().find(|entry| {
+            matches!(
+                entry.details,
+                talkbank_model::ParticipantDetails::ExtraWords { .. }
+            )
+        }) {
+            return Err(SpeakerRewriteError::ExtraWords {
+                speaker: entry.speaker_code.clone(),
+            });
         }
         Ok(Self { file, participants })
     }

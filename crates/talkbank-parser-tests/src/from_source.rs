@@ -31,7 +31,7 @@
 //! defect that became the 2026-09-08 ruling: until then a bullet INSIDE the
 //! main tier counted for neither rule.
 
-use talkbank_model::model::{ChatFile, Line, MainTier, TranscriptName, Utterance};
+use talkbank_model::model::{LenientChatFile, Line, MainTier, TranscriptName, Utterance};
 use talkbank_model::{CompletedDiagnostics, ErrorCollector, RuleSelection};
 use talkbank_parser::TreeSitterParser;
 
@@ -107,28 +107,44 @@ impl<'a> SingleSpeaker<'a> {
     /// under the default rule selection reports exactly `expected_codes` (as a
     /// set; `&[]` means valid CHAT).
     ///
-    /// The verdict is taken from a separate parse, so the returned file has
-    /// had no validator run over it and carries no computed state a method
-    /// under test might otherwise inherit.
-    pub fn parsed(&self, expected_codes: &[&str]) -> Result<ChatFile, TestError> {
+    /// The same parse supplies the verdict and method input. A consuming model
+    /// review withdraws computed metadata while retaining its source provenance,
+    /// so the method under test inherits no validation computations.
+    pub fn parsed(&self, expected_codes: &[&str]) -> Result<LenientChatFile, TestError> {
         parsed_with_verdict(&self.source(), self.lines, expected_codes, Rules::Default)
     }
 
     /// The first utterance of the parsed fixture.
     pub fn utterance(&self, expected_codes: &[&str]) -> Result<Utterance, TestError> {
         let file = self.parsed(expected_codes)?;
-        file.lines
-            .into_iter()
+        // Borrowing iteration: a parse's model is read-only, so the first
+        // utterance is cloned out of it.
+        file.lines()
+            .iter()
             .find_map(|line| match line {
-                Line::Utterance(utterance) => Some(*utterance),
-                _ => None,
+                Line::Utterance(utterance) => Some(utterance.as_ref().clone()),
+                Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => None,
             })
             .ok_or_else(|| TestError::Failure(format!("{:?} built no utterance", self.lines)))
     }
 
+    /// Retain the completed model computation and declared diagnostic verdict.
+    pub fn reviewed(
+        &self,
+        parser: &TreeSitterParser,
+        expected_codes: &[&str],
+    ) -> Result<talkbank_model::validation::ModelReview<LenientChatFile>, TestError> {
+        let source = self.source();
+        admit_reviewed_fixture(
+            reviewed_fixture_with_parser(parser, &source, Rules::Default)?,
+            self.lines,
+            expected_codes,
+        )
+    }
+
     /// The first utterance's main tier.
     pub fn main_tier(&self, expected_codes: &[&str]) -> Result<MainTier, TestError> {
-        Ok(self.utterance(expected_codes)?.main)
+        Ok(self.utterance(expected_codes)?.into_tiers().main)
     }
 }
 
@@ -190,7 +206,11 @@ impl Dialogue<'_> {
 
     /// Parse the fixture, having first checked that it reports exactly
     /// `expected_codes` under `rules`; see [`SingleSpeaker::parsed`].
-    pub fn parsed(&self, expected_codes: &[&str], rules: Rules) -> Result<ChatFile, TestError> {
+    pub fn parsed(
+        &self,
+        expected_codes: &[&str],
+        rules: Rules,
+    ) -> Result<LenientChatFile, TestError> {
         let source = self.source();
         let described = self
             .lines
@@ -205,20 +225,70 @@ impl Dialogue<'_> {
 /// Parse and validate `source` under `rules`, retaining completed diagnostics.
 /// Internal tool failures cannot be expected fixture verdicts, regardless of severity.
 pub fn diagnostics_of(source: &str, rules: Rules) -> Result<CompletedDiagnostics, TestError> {
+    let reviewed = reviewed_fixture(source, rules)?;
+    let mut diagnostics = reviewed.parsed;
+    diagnostics.append(reviewed.model.into_diagnostics());
+    Ok(diagnostics)
+}
+
+/// A single native parse and its completed review stay associated until the
+/// fixture chooses findings alone or the original uncomputed raw method input.
+pub struct ReviewedFixture<'source> {
+    source: &'source str,
+    model: talkbank_model::validation::ModelReview<LenientChatFile>,
+    parsed: CompletedDiagnostics,
+}
+
+impl ReviewedFixture<'_> {
+    /// The source against which the model and findings were produced.
+    #[must_use]
+    pub const fn source(&self) -> &str {
+        self.source
+    }
+
+    /// Completed parser and model findings, in the order they were reported.
+    pub fn diagnostics(&self) -> impl Iterator<Item = &talkbank_model::ParseError> {
+        self.parsed
+            .diagnostics()
+            .iter()
+            .chain(self.model.diagnostics())
+    }
+
+    /// Give the method under test the original parsed model.
+    #[must_use]
+    pub fn into_uncomputed_document(self) -> LenientChatFile {
+        self.model.into_uncomputed().0
+    }
+}
+
+/// Parse an authored fixture once and carry its reviewed model and findings.
+pub fn reviewed_fixture(source: &str, rules: Rules) -> Result<ReviewedFixture<'_>, TestError> {
     let parser = TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
-    let verdict = ErrorCollector::new();
-    let mut checked = parser.parse_chat_file_streaming(source, &verdict);
-    checked.validate_with_alignment_and_rules(
-        rules.selection(),
-        &verdict,
-        TranscriptName::Anonymous,
-    );
-    CompletedDiagnostics::admit(verdict.into_vec())
-        .map_err(|failure| TestError::Failure(failure.to_string()))
+    reviewed_fixture_with_parser(&parser, source, rules)
+}
+
+fn reviewed_fixture_with_parser<'source>(
+    parser: &TreeSitterParser,
+    source: &'source str,
+    rules: Rules,
+) -> Result<ReviewedFixture<'source>, TestError> {
+    let parsed = ErrorCollector::new();
+    let document = parser.parse_chat_file_streaming(source, &parsed);
+    // Classify parser tool failure before attempting model validation.
+    let parsed = CompletedDiagnostics::admit(parsed.into_vec())
+        .map_err(|failure| TestError::Failure(failure.to_string()))?;
+    let model = document
+        .review_with_policy(rules.selection(), TranscriptName::Anonymous)
+        .map_err(|failure| TestError::Failure(failure.to_string()))?;
+    Ok(ReviewedFixture {
+        source,
+        model,
+        parsed,
+    })
 }
 
 /// The verdict check behind `parsed`: refuse any code set but `expected_codes`,
-/// then return a fresh parse that no validator has touched.
+/// then return the same parsed structure with validation computations withdrawn.
 /// Parse any CHAT source, having first checked that parsing AND validating
 /// it under `rules` reports exactly `expected_codes` (as a set; `&[]` means
 /// valid CHAT), like [`SingleSpeaker::parsed`] for a document a test wrote
@@ -227,7 +297,7 @@ pub fn parsed_document(
     source: &str,
     expected_codes: &[&str],
     rules: Rules,
-) -> Result<ChatFile, TestError> {
+) -> Result<LenientChatFile, TestError> {
     parsed_with_verdict(source, source, expected_codes, rules)
 }
 
@@ -236,10 +306,22 @@ fn parsed_with_verdict(
     described_as: &str,
     expected_codes: &[&str],
     rules: Rules,
-) -> Result<ChatFile, TestError> {
-    let completed = diagnostics_of(source, rules)?;
-    let reported = completed.diagnostics();
-    let mut got: Vec<&str> = reported.iter().map(|e| e.code.as_str()).collect();
+) -> Result<LenientChatFile, TestError> {
+    Ok(admit_reviewed_fixture(
+        reviewed_fixture(source, rules)?,
+        described_as,
+        expected_codes,
+    )?
+    .into_uncomputed()
+    .0)
+}
+
+fn admit_reviewed_fixture(
+    reviewed: ReviewedFixture<'_>,
+    described_as: &str,
+    expected_codes: &[&str],
+) -> Result<talkbank_model::validation::ModelReview<LenientChatFile>, TestError> {
+    let mut got: Vec<&str> = reviewed.diagnostics().map(|e| e.code.as_str()).collect();
     got.sort_unstable();
     got.dedup();
     let mut want: Vec<&str> = expected_codes.to_vec();
@@ -248,19 +330,14 @@ fn parsed_with_verdict(
     if got != want {
         return Err(TestError::Failure(format!(
             "fixture {described_as:?} was expected to report {want:?} and reported {got:?}: {}",
-            reported
-                .iter()
+            reviewed
+                .diagnostics()
                 .map(|e| format!("{} {}", e.code.as_str(), e.message))
                 .collect::<Vec<_>>()
                 .join("; ")
         )));
     }
-    let parser = TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
-    let fresh = ErrorCollector::new();
-    let file = parser.parse_chat_file_streaming(source, &fresh);
-    CompletedDiagnostics::admit(fresh.into_vec())
-        .map_err(|failure| TestError::Failure(failure.to_string()))?;
-    Ok(file)
+    Ok(reviewed.model)
 }
 
 /// One code a fixture must report exactly once, with a fragment its message
@@ -321,4 +398,23 @@ pub fn fired_mismatches(
         }
     }
     wrong
+}
+
+/// The findings of a lexical control beyond the overlap relation's warnings.
+///
+/// Spec fragments and reference transcripts that exhibit a word's spelling
+/// often carry one `⌈` with no partner: the file's overlap relation reports
+/// that, correctly, as the warning W347. A control that is about something
+/// else states that it is otherwise valid by requiring this remainder to be
+/// empty. Every W347 is set aside, whatever its reason, so a control using
+/// this does not observe the relation's warnings; the relation is pinned by
+/// the W347 spec and by its own decision tables. A stray end (E348) is an
+/// invalidity, never set aside.
+pub fn beyond_overlap_pairing_warnings(
+    diagnostics: &[talkbank_model::ParseError],
+) -> Vec<&talkbank_model::ParseError> {
+    diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code != talkbank_model::ErrorCode::UnresolvedOverlapStart)
+        .collect()
 }

@@ -2,6 +2,15 @@
 
 use crate::position_conversion::{assert_offset_to_position, assert_position_to_offset};
 
+/// Guards: Mixed CR CRLF and LF text preserves protocol line identity and atomic line endings.
+/// Kind: boundary
+/// Not a type: LineIndex borrows its exact source and protocol conversion resolves raw UTF-16
+///   positions at the admission edge. Wire offsets and surrogate interiors remain external numeric
+///   inputs with explicit rounding and clamping policy. The a-emoji/b/c byte deck including
+///   interior scalar CRLF EOF and beyond-EOF values must match explicit coordinates for indexed and
+///   streaming conversion.
+/// State: none
+/// Concurrency: none
 #[test]
 fn protocol_line_endings_preserve_utf16_and_atomic_crlf() {
     let text = "a😀\rb\r\nc\n";
@@ -40,6 +49,14 @@ fn protocol_line_endings_preserve_utf16_and_atomic_crlf() {
 }
 
 /// Verify clamping when offsets extend beyond the document.
+/// Guards: Outgoing offsets past EOF clamp to the final protocol position.
+/// Kind: boundary
+/// Not a type: LineIndex borrows its exact source and protocol conversion resolves raw UTF-16
+///   positions at the admission edge. Wire offsets and surrogate interiors remain external numeric
+///   inputs with explicit rounding and clamping policy. The five-byte hello source must map both
+///   five and one hundred to line zero column five.
+/// State: none
+/// Concurrency: none
 #[test]
 fn test_offset_beyond_text() {
     let text = "hello";
@@ -49,6 +66,14 @@ fn test_offset_beyond_text() {
 }
 
 /// Verify clamping when positions extend beyond the document.
+/// Guards: Incoming line and column overflow clamp at their respective document or line boundaries.
+/// Kind: boundary
+/// Not a type: LineIndex borrows its exact source and protocol conversion resolves raw UTF-16
+///   positions at the admission edge. Wire offsets and surrogate interiors remain external numeric
+///   inputs with explicit rounding and clamping policy. Line ten must resolve to EOF while column
+///   one hundred on line zero resolves before its newline.
+/// State: none
+/// Concurrency: none
 #[test]
 fn test_position_beyond_document() {
     let text = "line1\nline2";
@@ -58,6 +83,14 @@ fn test_position_beyond_document() {
 }
 
 /// Verify empty-document behavior.
+/// Guards: An empty source has the single origin protocol position.
+/// Kind: boundary
+/// Not a type: LineIndex borrows its exact source and protocol conversion resolves raw UTF-16
+///   positions at the admission edge. Wire offsets and surrogate interiors remain external numeric
+///   inputs with explicit rounding and clamping policy. Zero-byte source conversion in both
+///   directions must preserve zero offset and zero line/column.
+/// State: none
+/// Concurrency: none
 #[test]
 fn test_empty_document() {
     let text = "";
@@ -67,6 +100,14 @@ fn test_empty_document() {
 }
 
 /// UTF-16 columns exclude line endings and never split UTF-8 characters.
+/// Guards: Surrogate interiors round down and CRLF interiors remain on the preceding line.
+/// Kind: boundary
+/// Not a type: LineIndex borrows its exact source and protocol conversion resolves raw UTF-16
+///   positions at the admission edge. Wire offsets and surrogate interiors remain external numeric
+///   inputs with explicit rounding and clamping policy. The emoji CRLF source must match the
+///   explicit interior-byte surrogate-column line-end and final-empty-line coordinate table.
+/// State: none
+/// Concurrency: none
 #[test]
 fn test_utf16_and_crlf_boundaries() {
     let text = "😀\r\n";

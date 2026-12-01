@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@Media:	two-phones-in-one-interval, audio
+*CHI:	example . 0_100
+%pho:	ka
+%phoint:	ka 0_100
+@End

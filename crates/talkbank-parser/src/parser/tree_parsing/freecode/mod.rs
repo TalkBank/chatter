@@ -3,10 +3,10 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Freecodes>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
-use crate::generated_traversal::{AsRawNode, FreecodeNode, SourceBound};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::generated_views::{AsRawNode, FreecodeNode, SourceBound};
 use crate::model::{Freecode, UtteranceContent};
 use crate::parser::node_span::span_of;
 use talkbank_model::ParseOutcome;
@@ -18,8 +18,9 @@ use talkbank_model::ParseOutcome;
 /// freecode: $ => token(/\[\^ [^\]\r\n]+\]/)
 /// ```
 ///
-/// The node is now a single leaf token. Extract the code by stripping
-/// the `[^ ` prefix and `]` suffix, then trimming trailing whitespace.
+/// The node is a single leaf token (structuring it would collide with
+/// `[^c]`). The code is what lies between the `[^ ` prefix and the `]`;
+/// `Freecode::from_lexed` trims its padding, as re2c's lowering does.
 pub fn parse_freecode<'tree>(
     typed: SourceBound<'tree, '_, FreecodeNode<'tree>>,
     errors: &impl ErrorSink,
@@ -34,7 +35,6 @@ pub fn parse_freecode<'tree>(
     if value.text().is_none() {
         errors.report(ParseError::new(
             ErrorCode::UnparsableContent,
-            Severity::Error,
             DiagnosticLocation::new(span_of(node)),
             ErrorContext::new(source, span_of(node), "freecode"),
             "Freecode is missing required content",

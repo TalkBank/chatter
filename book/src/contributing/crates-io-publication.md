@@ -26,7 +26,8 @@ The publication order is:
 12. `talkbank-chatter`
 
 `talkbank-build` is build-only support for the model and parser source
-fingerprints and must be published before those consumers.
+fingerprints and the CLI's build identity, and must be published before those
+consumers.
 
 `talkbank-parser-re2c` is included because
 `talkbank-transform` has a **runtime dependency** on it. Holding it back would
@@ -81,35 +82,42 @@ contracts cover scoped cache recovery and LSP lifecycle/diagnostic/edit behavior
 not registry installation, released upgrades or every CLI/LSP feature. They do
 not replace the published-candidate installation requirement above.
 
-The CLI's long-version build stamp combines package version, its own `src/`
-fingerprint and build-script time. It works from an extracted package without
-Git and cannot borrow an enclosing repository's revision. Missing/unreadable
-source or a failed clock read stops the build. This stamp is diagnostic, not a
-cryptographic executable hash or a record of all dependency revisions; retain
-artifact checksums and the source/toolchain receipt separately.
+The CLI's long-version build stamp, `<version>-source-<fingerprint>`, comes from
+`talkbank_build::BinaryIdentity`. In a workspace checkout the fingerprint
+covers the package source of every workspace crate the CLI links (found from
+the `path` dependencies in its manifests, without test, bench and example
+targets; the grammar contributes its `package.include` list, generated
+`src/parser.c` included), the workspace manifest, `Cargo.lock`, `rustc -vV`,
+the target, profile and enabled features. A build from an extracted package
+covers that package and its packaged lockfile, which pins every dependency by
+version and checksum. It needs no Git and cannot borrow an enclosing
+repository's revision. There is no clock component: identical inputs give an
+identical stamp, and Cargo reruns the build script whenever a covered input
+changes. Missing or unreadable inputs, a missing lockfile, an unsupported
+manifest shape or a failed compiler query stops the build.
+
+The stamp does not cover settings Cargo withholds from build scripts (the
+profile's name and its `lto`/`codegen-units`/`panic` values, `RUSTFLAGS`, the
+linker, Cargo configuration files). Its FNV-1a digest is not a cryptographic
+executable hash: retain artifact checksums and the source/toolchain receipt
+separately.
 
 Binary distribution follows the new package identity: cargo-dist produces
 `talkbank-chatter-installer.sh` and `.ps1` and records `talkbank-chatter` receipts.
-The publication prerequisite retains `chatter-installer.sh` and `.ps1` wrappers
-for existing download links and older self-updaters. They preserve the generated
-installer payload and translate legacy `CHATTER_*` settings using cargo-dist's
-environment mapping; explicit `TALKBANK_CHATTER_*` settings take precedence.
-Uploaded wrappers are checked against the payload and mapping before announcement.
-New binaries load current receipts first, fall back to legacy `chatter` receipts
-only when the current receipt is absent, and target the new release identity. Receipts for
-another executable or release source are refused. Actual released upgrade
-acceptance remains required; local compatibility checks do not certify a release.
+Only these canonical installer names and `TALKBANK_CHATTER_*` settings are
+supported. Staging retains the producer's exact bytes; cargo-dist's announcer
+owns their single upload. Self-update requires a current `talkbank-chatter`
+receipt bound to this executable and the official release source.
 
 The local boundary checks are:
 
 ```bash
 cargo test -p talkbank-chatter --test integration update_command_tests
-node --test scripts/release/cli-installer-compatibility.test.mjs scripts/release/verify-desktop-candidate.test.mjs
+node --test scripts/release/cli-installers.test.mjs scripts/release/verify-desktop-candidate.test.mjs
 ```
 
-They cover receipt refusal, legacy shell settings and wrapper/payload integrity;
-native Windows execution
-and actual released upgrades remain separate acceptance obligations.
+They cover receipt refusal, complete canonical installer inputs and publication
+ordering. Actual released upgrades remain a separate acceptance obligation.
 
 ## What the repo automates
 

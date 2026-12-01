@@ -1,7 +1,7 @@
 //! Admitted non-empty text and explicit empty-text recovery.
 
 use crate::validation::{Validate, ValidationContext};
-use crate::{ErrorCode, ErrorSink, ParseError, Severity};
+use crate::{ErrorCode, ErrorSink, ParseError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -12,6 +12,7 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// Whitespace is non-empty; CHAT lexical rules are separate.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, SemanticEq, SpanShift)]
 #[serde(try_from = "String")]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct NonEmptyString(smol_str::SmolStr);
 
 impl JsonSchema for NonEmptyString {
@@ -29,6 +30,7 @@ impl JsonSchema for NonEmptyString {
 /// a `NonEmptyString`. Rendering preserves the observed text and does not admit it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, JsonSchema, SemanticEq, SpanShift)]
 #[serde(from = "String")]
+#[talkbank_derive::chat_model(infrastructure)]
 pub enum RecoveryText {
     /// Text with established non-emptiness, not necessarily valid CHAT syntax.
     NonEmpty(NonEmptyString),
@@ -96,6 +98,7 @@ impl TryFrom<&str> for RecoveryText {
 impl RecoveryText {
     /// The text a recovery observed, exactly as written: `Empty` when it
     /// observed nothing. Copies the text once, straight into its storage.
+    #[must_use]
     pub fn observed(text: &str) -> Self {
         match NonEmptyString::new(text) {
             Ok(text) => Self::NonEmpty(text),
@@ -108,12 +111,25 @@ impl RecoveryText {
         NonEmptyString::new(text).map(Self::NonEmpty)
     }
 
+    /// Admit the free text of a tier read from a source: non-empty, kept as
+    /// written except that each line break inside it (a continuation) is
+    /// stored as LF ([`NonEmptyString::free_text`]).
+    ///
+    /// # Errors
+    ///
+    /// [`EmptyText`] for empty input, as [`Self::new`].
+    pub fn free_text(text: &str) -> Result<Self, EmptyText> {
+        NonEmptyStr::new(text).map(|text| Self::NonEmpty(NonEmptyString::free_text(text)))
+    }
+
     /// Compose text with an observed non-empty prefix.
+    #[must_use]
     pub fn from_head_and_tail(head: char, tail: &str) -> Self {
         Self::NonEmpty(NonEmptyString::from_head_and_tail(head, tail))
     }
 
     /// Borrow the exact observed text. This does not establish non-emptiness.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             Self::NonEmpty(text) => text.as_str(),
@@ -122,6 +138,7 @@ impl RecoveryText {
     }
 
     /// Consume the state and return its exact observed text.
+    #[must_use]
     pub fn into_inner(self) -> String {
         match self {
             Self::NonEmpty(text) => text.into_inner(),
@@ -155,6 +172,7 @@ impl fmt::Display for RecoveryText {
 /// not have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("text cannot be empty")]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct EmptyText;
 
 /// Borrowed text admitted as non-empty, without recovery or deserialization paths.
@@ -163,6 +181,7 @@ pub struct EmptyText;
 /// let forged = talkbank_model::model::NonEmptyStr("");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct NonEmptyStr<'a>(&'a str);
 
 impl<'a> NonEmptyStr<'a> {
@@ -177,11 +196,31 @@ impl<'a> NonEmptyStr<'a> {
     }
 
     /// Borrow the original text for its original lifetime.
-    pub fn as_str(self) -> &'a str {
+    #[must_use]
+    pub const fn as_str(self) -> &'a str {
         self.0
     }
 
+    /// Split before the first matching character after the initial scalar.
+    ///
+    /// The prefix preserves the proof of nonemptiness. The scan supplies a
+    /// UTF-8 boundary, and the suffix may be empty.
+    pub(crate) fn split_before_later(
+        self,
+        mut predicate: impl FnMut(char) -> bool,
+    ) -> (Self, &'a str) {
+        let boundary = self
+            .0
+            .char_indices()
+            .skip(1)
+            .find(|&(_, character)| predicate(character))
+            .map_or(self.0.len(), |(offset, _)| offset);
+        let (prefix, suffix) = self.0.split_at(boundary);
+        (Self(prefix), suffix)
+    }
+
     /// Copy admitted text into owned storage without repeating admission.
+    #[must_use]
     pub fn into_owned(self) -> NonEmptyString {
         NonEmptyString(smol_str::SmolStr::from(self.0))
     }
@@ -196,6 +235,7 @@ impl<'a> NonEmptyStr<'a> {
 /// let forged = talkbank_model::model::NonEmptyLiteral("");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct NonEmptyLiteral(&'static str);
 
 impl NonEmptyLiteral {
@@ -206,6 +246,11 @@ impl NonEmptyLiteral {
         } else {
             Ok(Self(text))
         }
+    }
+
+    /// Borrow the static text without repeating literal admission.
+    pub(crate) const fn as_non_empty(self) -> NonEmptyStr<'static> {
+        NonEmptyStr(self.0)
     }
 }
 
@@ -242,6 +287,25 @@ impl NonEmptyString {
         NonEmptyStr::new(s.as_ref()).map(NonEmptyStr::into_owned)
     }
 
+    /// Free text read from a source, its line breaks in the model's one
+    /// convention: each CRLF or lone CR inside it is stored as LF
+    /// ([`canonical_line_breaks`](crate::model::canonical_line_breaks)), so
+    /// the same transcript builds the same model under every line ending.
+    /// Nothing else changes, so the text stays non-empty and nothing can fail.
+    ///
+    /// ```
+    /// use talkbank_model::model::{NonEmptyStr, NonEmptyString};
+    ///
+    /// let text = NonEmptyStr::new("one\r\n\ttwo").expect("non-empty");
+    /// assert_eq!(NonEmptyString::free_text(text).as_str(), "one\n\ttwo");
+    /// ```
+    #[must_use]
+    pub fn free_text(text: NonEmptyStr<'_>) -> Self {
+        Self(smol_str::SmolStr::from(
+            crate::model::canonical_line_breaks(text.as_str()).as_ref(),
+        ))
+    }
+
     /// A string that begins with `head`: non-empty by construction, so
     /// nothing is checked and nothing can fail. The one route to a
     /// `NonEmptyString` built from a possibly-empty tail, for a value the
@@ -256,6 +320,7 @@ impl NonEmptyString {
     /// assert_eq!(NonEmptyString::from_head_and_tail('x', "mor").as_str(), "xmor");
     /// assert_eq!(NonEmptyString::from_head_and_tail('x', "").as_str(), "x");
     /// ```
+    #[must_use]
     pub fn from_head_and_tail(head: char, tail: &str) -> Self {
         let mut text = String::with_capacity(head.len_utf8() + tail.len());
         text.push(head);
@@ -290,22 +355,31 @@ impl NonEmptyString {
     /// let _ = talkbank_model::model::NonEmptyString::from_checked_literal("");
     /// ```
     #[doc(hidden)]
-    pub fn from_checked_literal(literal: NonEmptyLiteral) -> Self {
+    #[must_use]
+    pub const fn from_checked_literal(literal: NonEmptyLiteral) -> Self {
         Self(smol_str::SmolStr::new_static(literal.0))
     }
 
+    /// Share the owned backing storage without re-admitting the text.
+    pub(crate) fn shared_storage(&self) -> smol_str::SmolStr {
+        self.0.clone()
+    }
+
     /// Borrow the inner string.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
     /// Borrow the text with its nonempty proof, for a constructor that takes
     /// [`NonEmptyStr`]; nothing is re-checked.
+    #[must_use]
     pub fn as_non_empty(&self) -> NonEmptyStr<'_> {
         NonEmptyStr(&self.0)
     }
 
     /// Consume and return an owned `String`.
+    #[must_use]
     pub fn into_inner(self) -> String {
         self.0.to_string()
     }
@@ -349,21 +423,17 @@ impl Validate for RecoveryText {
         let code = context.field_error_code.unwrap_or(ErrorCode::EmptyString);
 
         errors.report(
-            ParseError::new(
-                code,
-                Severity::Error,
-                location,
-                None,
-                format!("{} cannot be empty", label),
-            )
-            .with_suggestion("Provide a non-empty value"),
+            ParseError::new(code, location, None, format!("{label} cannot be empty"))
+                .with_suggestion("Provide a non-empty value"),
         );
     }
 }
 
 /// A [`NonEmptyString`] from a string literal, proven non-empty by the
 /// compiler: an empty literal is a compile error, so the value needs no
-/// runtime check and no `Result`. A literal of another kind (a number, a
+/// runtime check and no `Result`.
+///
+/// A literal of another kind (a number, a
 /// byte string) is refused where the typed constant is declared.
 ///
 /// ```
@@ -417,39 +487,63 @@ macro_rules! non_empty_literal {
 mod tests {
     use super::*;
 
+    /// Guards: JSON emptiness remains `RecoveryText::Empty` and cannot be promoted, while Unicode and
+    ///   whitespace retain exact bytes.
+    /// Kind: wire
+    /// Not a type: `NonEmptyStr`, `NonEmptyString` and `NonEmptyLiteral` have private admitted
+    ///   representations, while `RecoveryText` carries explicit emptiness. Serde reads external
+    ///   strings before lexical proof exists and must select the correct explicit state.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn recovery_is_explicit_and_cannot_be_admitted_as_nonempty() {
-        let recovered: RecoveryText = serde_json::from_str("\"\"").unwrap();
+    fn recovery_is_explicit_and_cannot_be_admitted_as_nonempty()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let recovered: RecoveryText = serde_json::from_str("\"\"")?;
         assert_eq!(recovered, RecoveryText::Empty);
         assert_eq!(NonEmptyString::try_from(recovered), Err(EmptyText));
         assert!(serde_json::from_str::<NonEmptyString>("\"\"").is_err());
         for raw in ["word", "話", " ", "😀"] {
-            let wire = serde_json::to_string(raw).unwrap();
-            let recovered: RecoveryText = serde_json::from_str(&wire).unwrap();
+            let wire = serde_json::to_string(raw)?;
+            let recovered: RecoveryText = serde_json::from_str(&wire)?;
             let RecoveryText::NonEmpty(admitted) = recovered else {
-                panic!("nonempty input")
+                return Err("nonempty input".into());
             };
             assert_eq!(admitted.as_str(), raw);
-            assert_eq!(serde_json::to_string(&admitted).unwrap(), wire);
-            assert_eq!(
-                serde_json::from_str::<NonEmptyString>(&wire).unwrap(),
-                admitted
-            );
+            assert_eq!(serde_json::to_string(&admitted)?, wire);
+            assert_eq!(serde_json::from_str::<NonEmptyString>(&wire)?, admitted);
         }
+        Ok(())
     }
 
+    /// Guards: Borrowed admission rejects emptiness and retains Unicode bytes through ownership
+    ///   conversion.
+    /// Kind: boundary
+    /// Not a type: `NonEmptyStr`, `NonEmptyString` and `NonEmptyLiteral` have private admitted
+    ///   representations, while `RecoveryText` carries explicit emptiness. Arbitrary borrowed bytes
+    ///   still require admission and exact copying into owned storage.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn borrowed_admission_preserves_text_when_owned() {
+    fn borrowed_admission_preserves_text_when_owned() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(NonEmptyStr::new(""), Err(EmptyText));
-        let recovered: RecoveryText = serde_json::from_str("\"\"").unwrap();
+        let recovered: RecoveryText = serde_json::from_str("\"\"")?;
         assert_eq!(NonEmptyStr::new(recovered.as_str()), Err(EmptyText));
         for text in ["word", "話", " ", "😀"] {
-            let admitted = NonEmptyStr::new(text).unwrap();
+            let admitted = NonEmptyStr::new(text)?;
             assert_eq!(admitted.as_str(), text);
             assert_eq!(admitted.into_owned().as_str(), text);
         }
+        Ok(())
     }
 
+    /// Guards: Literal admission rejects empty text and preserves lemma, Unicode and a space.
+    /// Kind: boundary
+    /// Not a type: `NonEmptyStr`, `NonEmptyString` and `NonEmptyLiteral` have private admitted
+    ///   representations, while `RecoveryText` carries explicit emptiness. The const constructor is
+    ///   also callable with runtime inputs, and macro expansion must emit the correct admitted
+    ///   literal.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn literal_admission() {
         assert_eq!(NonEmptyLiteral::new(""), Err(EmptyText));
@@ -462,6 +556,13 @@ mod tests {
     }
 
     /// Non-empty inputs construct successfully.
+    /// Guards: Recovery construction preserves hello, a and padded x as nonempty.
+    /// Kind: boundary
+    /// Not a type: `NonEmptyStr`, `NonEmptyString` and `NonEmptyLiteral` have private admitted
+    ///   representations, while `RecoveryText` carries explicit emptiness. The raw-string constructor
+    ///   is the admission edge for text that lacks a proof.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_construction() {
         assert!(RecoveryText::new("hello").is_ok());
@@ -470,12 +571,26 @@ mod tests {
     }
 
     /// Empty input is rejected by `new()`.
+    /// Guards: Fallible `RecoveryText` construction refuses empty input.
+    /// Kind: boundary
+    /// Not a type: `NonEmptyStr`, `NonEmptyString` and `NonEmptyLiteral` have private admitted
+    ///   representations, while `RecoveryText` carries explicit emptiness. Observed emptiness needs
+    ///   the explicit recovery variant instead of a successful constructor result.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_empty_rejected() {
         assert!(RecoveryText::new("").is_err());
     }
 
     /// Whitespace-only input is still non-empty and therefore valid.
+    /// Guards: Spaces and tab/newline text remain lexically nonempty.
+    /// Kind: policy
+    /// Not a type: `NonEmptyStr`, `NonEmptyString` and `NonEmptyLiteral` have private admitted
+    ///   representations, while `RecoveryText` carries explicit emptiness. The lexical rule
+    ///   deliberately differs from semantic blank-header admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_whitespace_allowed() {
         // Whitespace-only strings are valid (not empty)
@@ -483,24 +598,29 @@ mod tests {
         assert!(RecoveryText::new("\t\n").is_ok());
     }
 
-    /// `Deref<str>` behavior is available.
-    #[test]
-    fn test_deref() -> Result<(), String> {
-        let s = RecoveryText::new("hello").map_err(|error| error.to_string())?;
-        assert_eq!(s.as_str().get(0..2), Some("he"));
-        assert_eq!(s.len(), 5);
-        Ok(())
-    }
-
     /// `Display` prints inner contents.
+    /// Guards: `RecoveryText` display emits exactly hello.
+    /// Kind: transcript
+    /// Not a type: `NonEmptyStr`, `NonEmptyString` and `NonEmptyLiteral` have private admitted
+    ///   representations, while `RecoveryText` carries explicit emptiness. Private ownership cannot
+    ///   prove Display emits the exact retained text.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_display() -> Result<(), String> {
         let s = RecoveryText::new("hello").map_err(|error| error.to_string())?;
-        assert_eq!(format!("{}", s), "hello");
+        assert_eq!(format!("{s}"), "hello");
         Ok(())
     }
 
     /// Serde roundtrip preserves values.
+    /// Guards: Nonempty recovery text uses a plain hello JSON string.
+    /// Kind: wire
+    /// Not a type: `NonEmptyStr`, `NonEmptyString` and `NonEmptyLiteral` have private admitted
+    ///   representations, while `RecoveryText` carries explicit emptiness. The concrete serde
+    ///   representation remains an external-byte contract.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_serde_roundtrip() -> Result<(), String> {
         let s = RecoveryText::new("hello").map_err(|error| error.to_string())?;
@@ -514,26 +634,31 @@ mod tests {
         Ok(())
     }
 
-    /// Empty payload may deserialize and is caught by validation later.
-    #[test]
-    fn test_deserialize_empty_allowed_but_invalid() -> Result<(), String> {
-        let s: RecoveryText = serde_json::from_str(r#""""#)
-            .map_err(|err| format!("Failed to deserialize empty RecoveryText: {err}"))?;
-        assert!(s.as_str().is_empty());
-        Ok(())
-    }
-
     /// Whitespace payload deserializes as valid non-empty content.
+    /// Guards: A JSON space-only string retains all three spaces.
+    /// Kind: wire
+    /// Not a type: `NonEmptyStr`, `NonEmptyString` and `NonEmptyLiteral` have private admitted
+    ///   representations, while `RecoveryText` carries explicit emptiness. Import must preserve
+    ///   outside whitespace without silently trimming it.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_deserialize_whitespace_valid() -> Result<(), String> {
         let s: RecoveryText = serde_json::from_str(r#""   ""#)
             .map_err(|err| format!("Failed to deserialize whitespace RecoveryText: {err}"))?;
-        assert!(!s.as_str().is_empty());
+        assert_ne!(s.as_str(), "");
         assert_eq!(s.as_str(), "   ");
         Ok(())
     }
 
     /// Validation reports `EmptyString` for empty payloads.
+    /// Guards: Explicit empty recovery produces the canonical `EmptyString` diagnostic.
+    /// Kind: policy
+    /// Not a type: `NonEmptyStr`, `NonEmptyString` and `NonEmptyLiteral` have private admitted
+    ///   representations, while `RecoveryText` carries explicit emptiness. The recovery variant
+    ///   cannot determine which contextual diagnostic code the validator emits.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_validate_empty_reports_error() -> Result<(), String> {
         use crate::ErrorCollector;
@@ -550,8 +675,7 @@ mod tests {
             error_vec
                 .iter()
                 .any(|e| e.code == crate::ErrorCode::EmptyString),
-            "Expected E003 for empty RecoveryText, got: {:#?}",
-            error_vec
+            "Expected E003 for empty RecoveryText, got: {error_vec:#?}"
         );
         Ok(())
     }

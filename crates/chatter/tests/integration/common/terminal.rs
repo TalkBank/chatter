@@ -16,6 +16,8 @@ pub struct Pty {
 }
 
 impl Pty {
+    // Reason: POSIX terminal and process FFI (openpty, termios, pre_exec) has no safe std wrapper.
+    #[allow(unsafe_code)]
     pub fn open() -> Self {
         let mut master = std::mem::MaybeUninit::uninit();
         let mut slave = std::mem::MaybeUninit::uninit();
@@ -54,6 +56,8 @@ impl Pty {
         }
     }
 
+    // Reason: POSIX terminal and process FFI (openpty, termios, pre_exec) has no safe std wrapper.
+    #[allow(unsafe_code)]
     pub fn launch(
         self,
         mut command: std::process::Command,
@@ -107,6 +111,8 @@ impl Pty {
     }
 }
 
+// Reason: POSIX terminal and process FFI (openpty, termios, pre_exec) has no safe std wrapper.
+#[allow(unsafe_code)]
 pub fn terminal_flags(file: &File) -> libc::tcflag_t {
     let mut attributes = std::mem::MaybeUninit::uninit();
     // SAFETY: tcgetattr writes termios on success; the File owns a live PTY fd.

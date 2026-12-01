@@ -20,9 +20,11 @@ fn check_registry_symbols(parser: &impl ChatParser) {
             let elements: Vec<_> = word
                 .content()
                 .iter()
-                .filter_map(|item| match item {
-                    WordContent::CAElement(element) => Some(element),
-                    _ => None,
+                .filter_map(|item| {
+                    let WordContent::CAElement(element) = item else {
+                        return None;
+                    };
+                    Some(element)
                 })
                 .collect();
             assert_eq!(elements.len(), 1, "{kind:?}");
@@ -47,9 +49,11 @@ fn check_registry_symbols(parser: &impl ChatParser) {
             let delimiters: Vec<_> = word
                 .content()
                 .iter()
-                .filter_map(|item| match item {
-                    WordContent::CADelimiter(delimiter) => Some(delimiter),
-                    _ => None,
+                .filter_map(|item| {
+                    let WordContent::CADelimiter(delimiter) = item else {
+                        return None;
+                    };
+                    Some(delimiter)
                 })
                 .collect();
             assert_eq!(delimiters.len(), 2, "{kind:?}");
@@ -64,6 +68,14 @@ fn check_registry_symbols(parser: &impl ChatParser) {
     }
 }
 
+/// Guards: all current CA word symbols preserve kind count and exact UTF-8 location through both
+///   backends
+/// Kind: contract
+/// Not a type: Closed registry CA element/delimiter kinds carry symbol identity and locations;
+///   parser origin admission supplies checked source coordinates. Native Unicode symbol recognition
+///   and origin translation remain real source-byte behavior.
+/// State: none
+/// Concurrency: none
 #[test]
 fn registry_word_symbols_retain_semantics_and_locations() {
     check_registry_symbols(&talkbank_parser::TreeSitterParser::new().unwrap());

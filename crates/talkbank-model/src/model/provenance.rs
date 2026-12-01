@@ -6,8 +6,8 @@
 //!
 //! References:
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier>
 
 use schemars::JsonSchema;
@@ -23,6 +23,7 @@ use std::marker::PhantomData;
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct Provenance<M, T = String> {
     /// The wrapped data value.
     pub data: T,
@@ -33,7 +34,7 @@ pub struct Provenance<M, T = String> {
 
 impl<M, T> Provenance<M, T> {
     /// Wrap a value with provenance metadata.
-    pub fn new(data: T) -> Self {
+    pub const fn new(data: T) -> Self {
         Self {
             data,
             _marker: PhantomData,
@@ -65,48 +66,56 @@ impl<M, T: fmt::Display> fmt::Display for Provenance<M, T> {
 ///
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct RawChatText;
 
 /// JSON representing a transcript build request.
 ///
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct TranscriptJson;
 
 /// JSON representing ASR words.
 ///
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#Utterance_Media>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct AsrWordsJson;
 
 /// A language identifier (e.g., "eng").
 ///
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#Language_Codes>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct LanguageId;
 
 /// An alignment domain name (e.g., "mor").
 ///
-/// Reference: <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+/// Reference: <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct TierDomainMarker;
 
 /// Words that have been tokenized by an NLP tool.
 ///
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#Word_Tier>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct TokenizedWords;
 
 /// Morphosyntax produced by an NLP tool.
 ///
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct Morphosyntax;
 
 /// JSON received as a response from an NLP callback.
 ///
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct NlpResponseJson;
 
 /// Tokenized words produced by NLP.

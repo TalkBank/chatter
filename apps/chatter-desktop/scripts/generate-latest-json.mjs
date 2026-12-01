@@ -24,7 +24,7 @@ const RELEASE_ASSET_BASE = "https://github.com";
 // Producer and recovery verification share the exact supported population.
 export { targetToPlatformKey } from "../../../scripts/release/updater-platforms.mjs";
 import { CompleteUpdaterPlatforms } from "../../../scripts/release/updater-platforms.mjs";
-import { ReleaseTag } from "../../../scripts/release/cli-installer-compatibility.mjs";
+import { ReleaseTag } from "../../../scripts/release/cli-installers.mjs";
 
 /// Build the `latest.json` object from platform entries and release metadata.
 ///

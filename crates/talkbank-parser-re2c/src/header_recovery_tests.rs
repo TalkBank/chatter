@@ -2,17 +2,24 @@
 #![allow(clippy::unwrap_used)]
 use talkbank_model::{ChatParser, ErrorCode, ErrorCollector, Span, model::TranscriptName};
 
+/// Guards: Missing UTF8 preserves speech and emits exactly one end-boundary diagnostic.
+/// Kind: boundary
+/// Not a type: `CompletedDiagnostics` admits backend findings, source-bound spans preserve origins,
+///   and rejected headers retain explicit unknown source. Parse recovery and model validity remain
+///   distinct phases. E503 absent/present controls at three origins independently fix E503
+///   multiplicity and location for both backends.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
-fn missing_encoding_keeps_the_document_and_locates_the_single_refusal() {
-    const MISSING: &str =
-        include_str!("../../talkbank-parser-tests/tests/error_corpus/validation_errors/E503_1.cha");
-    const DECLARED: &str =
-        include_str!("../../talkbank-parser-tests/tests/error_corpus/validation_errors/E503_2.cha");
-    fn check(parser: &impl ChatParser) {
+fn missing_encoding_keeps_the_document_and_locates_the_single_refusal()
+-> Result<(), Box<dyn std::error::Error>> {
+    const MISSING: &str = include_str!("../../../spec/rules/E503/no-utf8-header.cha");
+    const DECLARED: &str = include_str!("../../../spec/rules/E503/utf8-header-present.cha");
+    fn check(parser: &impl ChatParser) -> Result<(), Box<dyn std::error::Error>> {
         for (input, missing) in [(MISSING, true), (DECLARED, false)] {
             for offset in [0, 200, u32::MAX as usize - input.len()] {
                 let errors = ErrorCollector::new();
-                let file = parser
+                let mut file = parser
                     .parse_chat_file(input, offset, &errors)
                     .into_option()
                     .unwrap();
@@ -22,13 +29,23 @@ fn missing_encoding_keeps_the_document_and_locates_the_single_refusal() {
                     "{} must retain spoken content",
                     parser.parser_name()
                 );
-                file.validate(&errors, TranscriptName::Anonymous);
+                file.report(
+                    talkbank_model::validation::ReportCoverage::new(
+                        talkbank_model::RuleSelection::new(),
+                        talkbank_model::validation::AlignmentValidation::Structure,
+                    ),
+                    &errors,
+                    TranscriptName::Anonymous,
+                );
                 let errors = errors.into_vec();
                 if missing {
                     assert_eq!(errors.len(), 1, "{}: {errors:?}", parser.parser_name());
                     assert_eq!(errors[0].code, ErrorCode::MissingUTF8Header);
                     assert_eq!(
-                        errors[0].location.span().expect("located diagnostic"),
+                        errors[0]
+                            .location
+                            .span()
+                            .ok_or("expected a located diagnostic")?,
                         Span::at(offset + input.len()),
                         "{}",
                         parser.parser_name()
@@ -38,24 +55,39 @@ fn missing_encoding_keeps_the_document_and_locates_the_single_refusal() {
                 }
             }
         }
+        Ok(())
     }
-    check(&talkbank_parser::TreeSitterParser::new().unwrap());
-    check(&crate::Re2cParser::new());
+    check(&talkbank_parser::TreeSitterParser::new().unwrap())?;
+    check(&crate::Re2cParser::new())?;
+    Ok(())
 }
 
+/// Guards: Missing End is reported without spurious syntax findings.
+/// Kind: boundary
+/// Not a type: `CompletedDiagnostics` admits backend findings, source-bound spans preserve origins,
+///   and rejected headers retain explicit unknown source. Parse recovery and model validity remain
+///   distinct phases. The E502 source with and without its last newline must produce only
+///   `MissingEndHeader` through both backends.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn missing_end_has_no_spurious_syntax_error_with_or_without_final_newline() {
     fn check(parser: &impl ChatParser) {
-        let source = include_str!(
-            "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E502_1.cha"
-        );
+        let source = include_str!("../../../spec/rules/E502/no-end-header.cha");
         for input in [source, source.trim_end_matches('\n')] {
             let errors = ErrorCollector::new();
-            let file = parser
+            let mut file = parser
                 .parse_chat_file(input, 0, &errors)
                 .into_option()
                 .unwrap();
-            file.validate(&errors, TranscriptName::Anonymous);
+            file.report(
+                talkbank_model::validation::ReportCoverage::new(
+                    talkbank_model::RuleSelection::new(),
+                    talkbank_model::validation::AlignmentValidation::Structure,
+                ),
+                &errors,
+                TranscriptName::Anonymous,
+            );
             let codes: Vec<_> = errors
                 .into_vec()
                 .into_iter()
@@ -73,11 +105,18 @@ fn missing_end_has_no_spurious_syntax_error_with_or_without_final_newline() {
     check(&crate::Re2cParser::new());
 }
 
+/// Guards: Lowered header extents preserve physical line bytes and caller origin.
+/// Kind: contract
+/// Not a type: `CompletedDiagnostics` admits backend findings, source-bound spans preserve origins,
+///   and rejected headers retain explicit unknown source. Parse recovery and model validity remain
+///   distinct phases. The compiled valid header control, LF/CRLF encodings and origin 200
+///   independently specify every source-line header span.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn header_lexer_extents_survive_file_lowering_and_rebasing() {
     use talkbank_model::model::Line;
-    let original =
-        include_str!("../../talkbank-parser-tests/tests/error_corpus/validation_errors/E503_2.cha");
+    let original = include_str!("../../../spec/rules/E503/utf8-header-present.cha");
     for newline in ["\n", "\r\n"] {
         let input = original.replace('\n', newline);
         let offset = 200;
@@ -87,11 +126,12 @@ fn header_lexer_extents_survive_file_lowering_and_rebasing() {
             .into_option()
             .unwrap();
         let actual: Vec<_> = file
-            .lines
+            .lines()
             .iter()
             .filter_map(|line| match line {
-                Line::Header { location: span, .. } => Some(*span),
-                Line::Utterance(_) => None,
+                Line::Header(header) => Some(header.location()),
+                // Neither is a header; the span comparison names what is missing.
+                Line::Utterance(_) | Line::Unreadable(_) | Line::Record(_) => None,
             })
             .collect();
         let expected: Vec<_> = input
@@ -112,6 +152,14 @@ fn header_lexer_extents_survive_file_lowering_and_rebasing() {
 }
 
 /// New authored optional-field controls must mean the same thing through both APIs.
+/// Guards: Optional ID field controls retain valid semantics across public backends.
+/// Kind: contract
+/// Not a type: `CompletedDiagnostics` admits backend findings, source-bound spans preserve origins,
+///   and rejected headers retain explicit unknown source. Parse recovery and model validity remain
+///   distinct phases. Two E514 examples at origins zero/25 must agree semantically and pass model
+///   validation without diagnostics.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn structured_id_specs_preserve_legal_semantics_across_backends() {
     use talkbank_model::model::{ChatFile, SemanticEq};
@@ -127,13 +175,13 @@ fn structured_id_specs_preserve_legal_semantics_across_backends() {
             parser.parser_name(),
             errors.into_vec()
         );
-        file
+        file.into_editable().unwrap()
     }
     let tree = talkbank_parser::TreeSitterParser::new().unwrap();
     let re2c = crate::Re2cParser::new();
     for input in [
-        include_str!("../../talkbank-parser-tests/tests/error_corpus/validation_errors/E514_2.cha"),
-        include_str!("../../talkbank-parser-tests/tests/error_corpus/validation_errors/E514_3.cha"),
+        include_str!("../../../spec/rules/E514/all-fields-populated.cha"),
+        include_str!("../../../spec/rules/E514/unicode-optional-fields.cha"),
     ] {
         for origin in [0, 25] {
             let left = parse_clean(&tree, input, origin);
@@ -141,8 +189,12 @@ fn structured_id_specs_preserve_legal_semantics_across_backends() {
             assert!(left.semantic_eq(&right), "supported ID semantics agree");
             for file in [left, right] {
                 let errors = ErrorCollector::new();
-                file.validate_into(&errors, TranscriptName::Anonymous)
-                    .unwrap();
+                file.validate_construction(
+                    talkbank_model::RuleSelection::new(),
+                    &errors,
+                    TranscriptName::Anonymous,
+                )
+                .unwrap();
                 assert!(errors.is_empty());
             }
         }
@@ -150,24 +202,37 @@ fn structured_id_specs_preserve_legal_semantics_across_backends() {
 }
 
 /// Detection needs an error, not warning-only output or an internal tool failure.
+/// Guards: Invalid structured ID controls retain error-level detection.
+/// Kind: boundary
+/// Not a type: `CompletedDiagnostics` admits backend findings, source-bound spans preserve origins,
+///   and rejected headers retain explicit unknown source. Parse recovery and model validity remain
+///   distinct phases. The E511/E515 examples must reject model admission or parsing with an
+///   admitted actual error batch in each backend.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn structured_id_specs_require_error_level_invalidity_from_each_backend() {
     fn check(parser: &impl ChatParser, input: &str, origin: usize) {
         let errors = ErrorCollector::new();
         if let Some(file) = parser.parse_chat_file(input, origin, &errors).into_option() {
-            assert!(
-                file.validate_into(&errors, TranscriptName::Anonymous)
+            // A parse that recorded recovery has no editable model, so it
+            // cannot reach construction admission at all.
+            if let Ok(file) = file.into_editable() {
+                assert!(
+                    file.validate_construction(
+                        talkbank_model::RuleSelection::new(),
+                        &errors,
+                        TranscriptName::Anonymous
+                    )
                     .is_err(),
-                "{}: invalid ID cannot gain validity",
-                parser.parser_name()
-            );
+                    "{}: invalid ID cannot gain validity",
+                    parser.parser_name()
+                );
+            }
         }
         let completed = talkbank_model::CompletedDiagnostics::admit(errors.into_vec()).unwrap();
         assert!(
-            completed
-                .diagnostics()
-                .iter()
-                .any(|error| error.severity == talkbank_model::Severity::Error),
+            completed.diagnostics().iter().any(|error| error.is_error()),
             "{}: warnings or silence do not satisfy detection",
             parser.parser_name()
         );
@@ -175,8 +240,8 @@ fn structured_id_specs_require_error_level_invalidity_from_each_backend() {
     let tree = talkbank_parser::TreeSitterParser::new().unwrap();
     let re2c = crate::Re2cParser::new();
     for input in [
-        include_str!("../../talkbank-parser-tests/tests/error_corpus/validation_errors/E511_3.cha"),
-        include_str!("../../talkbank-parser-tests/tests/error_corpus/validation_errors/E515_3.cha"),
+        include_str!("../../../spec/rules/E511/empty-speaker-in-full-id.cha"),
+        include_str!("../../../spec/rules/E515/empty-role-in-full-id.cha"),
     ] {
         for origin in [0, 25] {
             check(&tree, input, origin);
@@ -185,17 +250,26 @@ fn structured_id_specs_require_error_level_invalidity_from_each_backend() {
     }
 }
 
+/// Guards: Valid metadata headers retain file/fragment semantics and source-relative boundaries.
+/// Kind: contract
+/// Not a type: `CompletedDiagnostics` admits backend findings, source-bound spans preserve origins,
+///   and rejected headers retain explicit unknown source. Parse recovery and model validity remain
+///   distinct phases. Two controls, two newline encodings and two origins exercise three original
+///   Languages/Types/Situation headers through both APIs/backends.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
-fn metadata_headers_legal_specs_agree_through_files_and_fragments() {
+fn metadata_headers_legal_specs_agree_through_files_and_fragments()
+-> Result<(), Box<dyn std::error::Error>> {
     use talkbank_model::model::{Header, Line, SemanticEq};
     let tree = talkbank_parser::TreeSitterParser::new().unwrap();
     let re2c = crate::Re2cParser::new();
     for source in [
         include_str!(
-            "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_metadata_headers_1.cha"
+            "../../../spec/rules/E316/multilingual-metadata-with-unicode-situation-text.cha"
         ),
         include_str!(
-            "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_metadata_headers_2.cha"
+            "../../../spec/rules/E316/optional-types-comma-whitespace-preserves-the-same-fields.cha"
         ),
     ] {
         for newline in ["\n", "\r\n"] {
@@ -217,30 +291,38 @@ fn metadata_headers_legal_specs_agree_through_files_and_fragments() {
                     right.headers().collect::<Vec<_>>()
                 );
                 let left = left
-                    .validate_into(&left_errors, TranscriptName::Anonymous)
+                    .into_editable()
+                    .unwrap()
+                    .validate_construction(
+                        talkbank_model::RuleSelection::new(),
+                        &left_errors,
+                        TranscriptName::Anonymous,
+                    )
                     .unwrap();
                 right
-                    .validate_into(&right_errors, TranscriptName::Anonymous)
+                    .into_editable()
+                    .unwrap()
+                    .validate_construction(
+                        talkbank_model::RuleSelection::new(),
+                        &right_errors,
+                        TranscriptName::Anonymous,
+                    )
                     .unwrap();
                 assert!(left_errors.is_empty(), "{:?}", left_errors.to_vec());
                 assert!(right_errors.is_empty(), "{:?}", right_errors.to_vec());
                 let mut compared = 0;
-                for line in &left.document().lines {
-                    let Line::Header {
-                        header,
-                        location: span,
-                        ..
-                    } = line
-                    else {
+                for line in left.document().lines() {
+                    let Line::Header(header) = line else {
                         continue;
                     };
+                    let span = header.location();
                     if !matches!(
                         header.as_ref(),
                         Header::Languages { .. } | Header::Types(_) | Header::Situation { .. }
                     ) {
                         continue;
                     }
-                    let header_span = span.span().expect("located");
+                    let header_span = span.span().ok_or("expected a located header")?;
                     let input = &source[header_span.start() - origin..header_span.end() - origin];
                     let left_errors = ErrorCollector::new();
                     let left_fragment =
@@ -262,23 +344,36 @@ fn metadata_headers_legal_specs_agree_through_files_and_fragments() {
             }
         }
     }
+    Ok(())
 }
 
+/// Guards: Malformed metadata files require an actual error in each backend.
+/// Kind: boundary
+/// Not a type: `CompletedDiagnostics` admits backend findings, source-bound spans preserve origins,
+///   and rejected headers retain explicit unknown source. Parse recovery and model validity remain
+///   distinct phases. Eight authored separator/field/emptiness examples at both transports/origins
+///   cannot pass by warning or silence.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn metadata_headers_invalid_specs_require_error_level_file_detection() {
     fn check(parser: &impl ChatParser, input: &str, origin: usize) {
         let errors = ErrorCollector::new();
-        if let Some(file) = parser.parse_chat_file(input, origin, &errors).into_option() {
+        if let Some(mut file) = parser.parse_chat_file(input, origin, &errors).into_option() {
             // Preserve parse diagnostics alongside model validation. A
             // salvaged model does not certify the original source bytes.
-            file.validate(&errors, TranscriptName::Anonymous);
+            file.report(
+                talkbank_model::validation::ReportCoverage::new(
+                    talkbank_model::RuleSelection::new(),
+                    talkbank_model::validation::AlignmentValidation::Structure,
+                ),
+                &errors,
+                TranscriptName::Anonymous,
+            );
         }
         let completed = talkbank_model::CompletedDiagnostics::admit(errors.into_vec()).unwrap();
         assert!(
-            completed
-                .diagnostics()
-                .iter()
-                .any(|error| error.severity == talkbank_model::Severity::Error),
+            completed.diagnostics().iter().any(|error| error.is_error()),
             "{}: warnings or silence cannot satisfy detection",
             parser.parser_name()
         );
@@ -287,25 +382,17 @@ fn metadata_headers_invalid_specs_require_error_level_file_detection() {
     let re2c = crate::Re2cParser::new();
     for input in [
         include_str!(
-            "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_metadata_headers_3.cha"
+            "../../../spec/rules/E316/truncating-types-after-design-removes-the-required-activity.cha"
         ),
+        include_str!("../../../spec/rules/E316/internal-whitespace-is-not-an-activity-atom.cha"),
+        include_str!("../../../spec/rules/E316/punctuation-is-not-part-of-a-types-group-atom.cha"),
         include_str!(
-            "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_metadata_headers_4.cha"
+            "../../../spec/rules/E316/unicode-free-text-cannot-extend-a-types-group-atom.cha"
         ),
-        include_str!(
-            "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_metadata_headers_5.cha"
-        ),
-        include_str!(
-            "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_metadata_headers_6.cha"
-        ),
-        include_str!(
-            "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_13.cha"
-        ),
-        include_str!(
-            "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_14.cha"
-        ),
-        include_str!("../../talkbank-parser-tests/tests/error_corpus/validation_errors/E507_2.cha"),
-        include_str!("../../talkbank-parser-tests/tests/error_corpus/validation_errors/E519_1.cha"),
+        include_str!("../../../spec/rules/E316/replace-a-language-list-comma-with-a-semicolon.cha"),
+        include_str!("../../../spec/rules/E316/duplicate-a-language-list-comma.cha"),
+        include_str!("../../../spec/rules/E507/tab-and-nothing.cha"),
+        include_str!("../../../spec/rules/E519/unknown-code-in-languages.cha"),
     ] {
         for newline in ["\n", "\r\n"] {
             let input = input.replace('\n', newline);
@@ -317,59 +404,63 @@ fn metadata_headers_invalid_specs_require_error_level_file_detection() {
     }
 }
 
+/// Guards: Typed CST field mutations preserve authored whole bytes and cause fragment errors.
+/// Kind: boundary
+/// Not a type: `CompletedDiagnostics` admits backend findings, source-bound spans preserve origins,
+///   and rejected headers retain explicit unknown source. Parse recovery and model validity remain
+///   distinct phases. Four Types field edits use generated source slots, match their authored
+///   invalid files and retain located errors in both backends.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
-fn metadata_headers_types_mutations_detect_faults_through_isolated_headers() {
-    use talkbank_parser::generated_traversal::{AsRawNode, SourceSlotView, TypesHeaderNode};
-    fn check(parser: &impl ChatParser, input: &str, origin: usize) {
+fn metadata_headers_types_mutations_detect_faults_through_isolated_headers()
+-> Result<(), Box<dyn std::error::Error>> {
+    use talkbank_parser::generated_views::{AsRawNode, SourceMember, TypesHeaderNode};
+    fn check(
+        parser: &impl ChatParser,
+        input: &str,
+        origin: usize,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let errors = ErrorCollector::new();
         let _outcome = parser.parse_header(input, origin, &errors);
         let completed = talkbank_model::CompletedDiagnostics::admit(errors.into_vec()).unwrap();
-        assert!(
-            completed
-                .diagnostics()
-                .iter()
-                .any(|error| error.severity == talkbank_model::Severity::Error)
-        );
+        assert!(completed.diagnostics().iter().any(|error| error.is_error()));
         for error in completed.diagnostics() {
-            assert!(error.location.span().expect("located diagnostic").start() >= origin);
-            assert!(
-                error.location.span().expect("located diagnostic").end() <= origin + input.len()
-            );
+            let span = error
+                .location
+                .span()
+                .ok_or("expected a located diagnostic")?;
+            assert!(span.start() >= origin);
+            assert!(span.end() <= origin + input.len());
         }
+        Ok(())
     }
     let tree = talkbank_parser::TreeSitterParser::new().unwrap();
     let re2c = crate::Re2cParser::new();
     let control = include_str!(
-        "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_metadata_headers_1.cha"
+        "../../../spec/rules/E316/multilingual-metadata-with-unicode-situation-text.cha"
     );
     for newline in ["\n", "\r\n"] {
         let source = control.replace('\n', newline);
-        let parsed = tree.parse_source_incremental(&source, None).unwrap();
+        let parsed = tree.parse_source(&source).unwrap();
         let mut mutations = 0;
         for node in parsed.root().unwrap().descendants() {
             let node = node.unwrap();
             let Some(types) = node.typed::<TypesHeaderNode>() else {
                 continue;
             };
-            let children = types.extract();
-            let Some(fields) = children.field_child_2().slot().optional() else {
-                panic!("types fields")
+            let view = talkbank_parser::generated_views::types_header::SourceView::of(types)
+                .map_err(|fault| format!("types placement: {fault:?}"))?;
+            let fields = view.body().part2().ok_or("expected control types fields")?;
+            let SourceMember::Present(design) = fields.types_design() else {
+                return Err("missing control design".into());
             };
-            let SourceSlotView::Present(fields) = fields.view() else {
-                panic!("types fields")
+            let SourceMember::Present(group) = fields.types_group() else {
+                return Err("missing control group".into());
             };
-            let SourceSlotView::Present(design) = fields.field_child_0().slot().view() else {
-                panic!("design")
+            let SourceMember::Present(activity) = fields.types_activity() else {
+                return Err("missing control activity".into());
             };
-            let SourceSlotView::Present(activity) = fields.field_child_4().slot().view() else {
-                panic!("activity")
-            };
-            let SourceSlotView::Present(group) = fields.field_child_8().slot().view() else {
-                panic!("group")
-            };
-            let design = design.read().unwrap();
-            let activity = activity.read().unwrap();
-            let group = group.read().unwrap();
             let start = types.raw_node().start_byte();
             let end = types.raw_node().end_byte();
             for (range, replacement, authored) in [
@@ -377,28 +468,28 @@ fn metadata_headers_types_mutations_detect_faults_through_isolated_headers() {
                     design.raw_node().end_byte()..group.raw_node().end_byte(),
                     "",
                     include_str!(
-                        "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_metadata_headers_3.cha"
+                        "../../../spec/rules/E316/truncating-types-after-design-removes-the-required-activity.cha"
                     ),
                 ),
                 (
                     activity.raw_node().byte_range(),
                     "toy play",
                     include_str!(
-                        "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_metadata_headers_4.cha"
+                        "../../../spec/rules/E316/internal-whitespace-is-not-an-activity-atom.cha"
                     ),
                 ),
                 (
                     group.raw_node().byte_range(),
                     "T-D",
                     include_str!(
-                        "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_metadata_headers_5.cha"
+                        "../../../spec/rules/E316/punctuation-is-not-part-of-a-types-group-atom.cha"
                     ),
                 ),
                 (
                     group.raw_node().byte_range(),
                     "TDé",
                     include_str!(
-                        "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_metadata_headers_6.cha"
+                        "../../../spec/rules/E316/unicode-free-text-cannot-extend-a-types-group-atom.cha"
                     ),
                 ),
             ] {
@@ -412,26 +503,39 @@ fn metadata_headers_types_mutations_detect_faults_through_isolated_headers() {
                 let mut fragment = source[start..end].to_owned();
                 fragment.replace_range(range.start - start..range.end - start, replacement);
                 for origin in [0, 25] {
-                    check(&tree, &fragment, origin);
-                    check(&re2c, &fragment, origin);
+                    check(&tree, &fragment, origin)?;
+                    check(&re2c, &fragment, origin)?;
                 }
                 mutations += 1;
             }
         }
         assert_eq!(mutations, 4);
     }
+    Ok(())
 }
 
+/// Guards: Rejected Types/media headers retain their full original line through JSON.
+/// Kind: wire
+/// Not a type: `CompletedDiagnostics` admits backend findings, source-bound spans preserve origins,
+///   and rejected headers retain explicit unknown source. Parse recovery and model validity remain
+///   distinct phases. Three authored rejected lines, three transports and two origins must preserve
+///   Unknown header text and error-level validation; JSON import refuses the lenient parse as a
+///   recovery, since the parse reported an error on the header, and the header fragment alone is
+///   refused rather than returned as parsed.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
-fn rejected_headers_preserve_original_source_through_model_and_json() {
-    use talkbank_model::model::{ChatFile, Header, Line, WriteChat};
+fn rejected_headers_preserve_original_source_through_model_and_json()
+-> Result<(), Box<dyn std::error::Error>> {
+    use talkbank_model::model::{Header, Line, WriteChat};
     const TYPES: &str = include_str!(
-        "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_metadata_headers_3.cha"
+        "../../../spec/rules/E316/truncating-types-after-design-removes-the-required-activity.cha"
     );
-    const PARTIAL_MEDIA: &str =
-        include_str!("../../talkbank-parser-tests/tests/error_corpus/validation_errors/E342_7.cha");
+    const PARTIAL_MEDIA: &str = include_str!(
+        "../../../spec/rules/E342/deleting-the-media-status-retains-its-introducing-separator.cha"
+    );
     const PARTIAL_TYPES: &str = include_str!(
-        "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_metadata_headers_6.cha"
+        "../../../spec/rules/E316/unicode-free-text-cannot-extend-a-types-group-atom.cha"
     );
     // A header written with nothing after its separator is empty content
     // (E553), not a rejected header; these are headers with malformed content.
@@ -447,81 +551,125 @@ fn rejected_headers_preserve_original_source_through_model_and_json() {
                 .find(|line| line.starts_with(prefix))
                 .unwrap();
             for offset in [0, 200] {
+                // The fragment needed recovery, so it is refused, never
+                // returned as a parsed header; its error is reported.
                 let fragment_errors = ErrorCollector::new();
-                let fragment = crate::Re2cParser::new()
-                    .parse_header(expected, offset, &fragment_errors)
-                    .into_option()
-                    .expect("retained header fragment");
-                assert_eq!(fragment.to_chat_string(), expected);
+                assert!(
+                    crate::Re2cParser::new()
+                        .parse_header(expected, offset, &fragment_errors)
+                        .is_rejected(),
+                    "{prefix}: a recovered header fragment is refused"
+                );
+                assert!(fragment_errors.has_errors(), "{prefix}");
                 let errors = ErrorCollector::new();
                 let file = crate::Re2cParser::new()
                     .parse_chat_file(&input, offset, &errors)
                     .into_option()
-                    .expect("retained document");
-                let restored: ChatFile =
-                    serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap();
-                for model in [&file, &restored] {
-                    let recovered = model
-                        .lines
+                    .ok_or("expected a retained document")?;
+                // Model JSON of the file is refused on import as a recovered
+                // parse (the header's reported error is recorded on it), so
+                // no decoded model exists; the parsed model keeps the header.
+                let json = serde_json::to_string(&file)?;
+                let Err(refusal) = talkbank_model::validation::ValidChatFile::from_json(
+                    &json,
+                    TranscriptName::Anonymous,
+                ) else {
+                    return Err("expected an unknown header to be refused on import".into());
+                };
+                let talkbank_model::validation::JsonImportRefusal::Recovered(_) = refusal else {
+                    return Err(format!("a reported header error is a recovery: {refusal}").into());
+                };
+                let model = &file;
+                let recovered = model
+                    .lines()
+                    .iter()
+                    .find_map(|line| match line {
+                        Line::Header(header)
+                            if matches!(header.as_ref(), Header::Unknown { .. }) =>
+                        {
+                            Some(header)
+                        }
+                        Line::Header(_)
+                        | Line::Utterance(_)
+                        | Line::Unreadable(_)
+                        | Line::Record(_) => None,
+                    })
+                    .ok_or("expected an explicit rejected header")?;
+                assert_eq!(recovered.header().to_chat_string(), expected, "{prefix}");
+                let validation = ErrorCollector::new();
+                model.clone().report(
+                    talkbank_model::validation::ReportCoverage::new(
+                        talkbank_model::RuleSelection::new(),
+                        talkbank_model::validation::AlignmentValidation::Structure,
+                    ),
+                    &validation,
+                    TranscriptName::Anonymous,
+                );
+                assert!(
+                    validation
+                        .into_vec()
                         .iter()
-                        .find_map(|line| match line {
-                            Line::Header { header, .. }
-                                if matches!(header.as_ref(), Header::Unknown { .. }) =>
-                            {
-                                Some(header)
-                            }
-                            _ => None,
-                        })
-                        .expect("explicit rejected header");
-                    assert_eq!(recovered.to_chat_string(), expected, "{prefix}");
-                    let validation = ErrorCollector::new();
-                    model.validate(&validation, TranscriptName::Anonymous);
-                    assert!(
-                        validation
-                            .into_vec()
-                            .iter()
-                            .any(|error| error.code == ErrorCode::UnknownHeader
-                                && error.severity == talkbank_model::Severity::Error)
-                    );
-                }
+                        .any(|error| error.code == ErrorCode::UnknownHeader)
+                );
             }
         }
     }
+    Ok(())
 }
 
 /// Unknown names cannot inherit a known header's payload or parser policy.
+/// Guards: Header-name extensions remain unknown with unchanged source.
+/// Kind: boundary
+/// Not a type: `CompletedDiagnostics` admits backend findings, source-bound spans preserve origins,
+///   and rejected headers retain explicit unknown source. Parse recovery and model validity remain
+///   distinct phases. Commentary/DateExtra/OptionsExtra/BgExtra controls must retain exactly one
+///   original unknown line and spoken content in both backends.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
-fn header_name_prefixes_preserve_unknown_source_and_refuse_validation() {
-    fn check(parser: &impl ChatParser, original: &str, name: &str) {
+fn header_name_prefixes_preserve_unknown_source_and_refuse_validation()
+-> Result<(), Box<dyn std::error::Error>> {
+    fn check(
+        parser: &impl ChatParser,
+        original: &str,
+        name: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let expected = original
+            .lines()
+            .find(|line| line.starts_with(name))
+            .ok_or("expected a line with the header name")?;
         for newline in ["\n", "\r\n", "\r"] {
             let input = original.replace('\n', newline);
             for origin in [0, 200] {
                 let errors = ErrorCollector::new();
-                let file = parser
+                let mut file = parser
                     .parse_chat_file(&input, origin, &errors)
                     .into_option()
                     .unwrap();
-                let expected = original
-                    .lines()
-                    .find(|line| line.starts_with(name))
-                    .unwrap();
+
                 let unknown: Vec<_> = file
-                    .lines
+                    .lines()
                     .iter()
-                    .filter_map(|line| match line {
-                        talkbank_model::model::Line::Header { header, .. } => match header.as_ref()
+                    .filter_map(|line| {
+                        if let talkbank_model::model::Line::Header(header) = line
+                            && let talkbank_model::Header::Unknown { text, .. } = header.as_ref()
                         {
-                            talkbank_model::Header::Unknown { text, .. } => {
-                                Some(text.as_str().trim_end_matches(['\r', '\n']))
-                            }
-                            _ => None,
-                        },
-                        _ => None,
+                            Some(text.as_str().trim_end_matches(['\r', '\n']))
+                        } else {
+                            None
+                        }
                     })
                     .collect();
                 assert_eq!(unknown, [expected], "{}: {name}", parser.parser_name());
                 assert_eq!(file.utterances().count(), 1);
-                file.validate(&errors, TranscriptName::Anonymous);
+                file.report(
+                    talkbank_model::validation::ReportCoverage::new(
+                        talkbank_model::RuleSelection::new(),
+                        talkbank_model::validation::AlignmentValidation::Structure,
+                    ),
+                    &errors,
+                    TranscriptName::Anonymous,
+                );
                 assert!(
                     errors
                         .into_vec()
@@ -532,42 +680,45 @@ fn header_name_prefixes_preserve_unknown_source_and_refuse_validation() {
                 );
             }
         }
+        Ok(())
     }
     let tree = talkbank_parser::TreeSitterParser::new().unwrap();
     let native = crate::Re2cParser::new();
     for (source, name) in [
         (
-            include_str!(
-                "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E525_5.cha"
-            ),
+            include_str!("../../../spec/rules/E525/comment-with-extra-letters.cha"),
             "@Commentary:",
         ),
         (
-            include_str!(
-                "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E525_6.cha"
-            ),
+            include_str!("../../../spec/rules/E525/date-with-extra-letters.cha"),
             "@DateExtra:",
         ),
         (
-            include_str!(
-                "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E525_7.cha"
-            ),
+            include_str!("../../../spec/rules/E525/options-with-extra-letters.cha"),
             "@OptionsExtra:",
         ),
         (
-            include_str!(
-                "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E525_8.cha"
-            ),
+            include_str!("../../../spec/rules/E525/bg-with-extra-letters.cha"),
             "@BgExtra:",
         ),
     ] {
-        check(&tree, source, name);
-        check(&native, source, name);
+        check(&tree, source, name)?;
+        check(&native, source, name)?;
     }
+    Ok(())
 }
 
+/// Guards: An extra Types triple cannot become an admitted structured header.
+/// Kind: boundary
+/// Not a type: `CompletedDiagnostics` admits backend findings, source-bound spans preserve origins,
+///   and rejected headers retain explicit unknown source. Parse recovery and model validity remain
+///   distinct phases. The authored doubled-triple example must emit errors through file/fragment
+///   APIs, the recovered fragment must be refused, and the file must retain Unknown text over both
+///   transports/origins.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
-fn types_header_requires_one_complete_triple() {
+fn types_header_requires_one_complete_triple() -> Result<(), Box<dyn std::error::Error>> {
     fn check(parser: &impl ChatParser, source: &str, fragment: &str, origin: usize) {
         #[derive(Debug, Clone, Copy)]
         enum Input<'a> {
@@ -589,7 +740,7 @@ fn types_header_requires_one_complete_triple() {
                 completed
                     .diagnostics()
                     .iter()
-                    .any(|error| { error.severity == talkbank_model::Severity::Error }),
+                    .any(|error| { error.is_error() }),
                 "extra Types triple must be rejected ({input:?}, origin={origin})"
             );
         }
@@ -597,7 +748,7 @@ fn types_header_requires_one_complete_triple() {
     let tree = talkbank_parser::TreeSitterParser::new().unwrap();
     let native = crate::Re2cParser::new();
     let authored = include_str!(
-        "../../talkbank-parser-tests/tests/error_corpus/validation_errors/E316_metadata_headers_7.cha"
+        "../../../spec/rules/E316/a-continuation-cannot-add-a-second-types-triple.cha"
     );
     for newline in ["\n", "\r\n"] {
         let source = authored.replace('\n', newline);
@@ -607,15 +758,33 @@ fn types_header_requires_one_complete_triple() {
         for origin in [0, 37] {
             check(&tree, &source, fragment, origin);
             check(&native, &source, fragment, origin);
+            // The fragment is refused; the whole-file parse keeps the
+            // rejected header, read-only, as Unknown text.
             let errors = ErrorCollector::new();
-            let header = native
-                .parse_header(fragment, origin, &errors)
+            assert!(native.parse_header(fragment, origin, &errors).is_rejected());
+            let errors = ErrorCollector::new();
+            let file = native
+                .parse_chat_file(&source, origin, &errors)
                 .into_option()
-                .unwrap();
-            let talkbank_model::Header::Unknown { text, .. } = header else {
-                panic!("a rejected Types body must not become a valid triple")
-            };
-            assert_eq!(text.as_str(), fragment.trim_end_matches(['\r', '\n']));
+                .ok_or("the document parses leniently")?;
+            let text = file
+                .lines()
+                .iter()
+                .find_map(|line| match line {
+                    talkbank_model::Line::Header(header) => {
+                        if let talkbank_model::Header::Unknown { text, .. } = header.header() {
+                            Some(text.as_str())
+                        } else {
+                            None
+                        }
+                    }
+                    talkbank_model::Line::Utterance(_)
+                    | talkbank_model::Line::Unreadable(_)
+                    | talkbank_model::Line::Record(_) => None,
+                })
+                .ok_or("a rejected Types body must not become a valid triple")?;
+            assert_eq!(text, fragment.trim_end_matches(['\r', '\n']));
         }
     }
+    Ok(())
 }

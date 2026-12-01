@@ -18,7 +18,6 @@ use super::state::Backend;
 mod filter_document;
 mod format_bullet;
 mod scoped_find;
-mod shared;
 mod speakers;
 #[cfg(test)]
 mod tests;

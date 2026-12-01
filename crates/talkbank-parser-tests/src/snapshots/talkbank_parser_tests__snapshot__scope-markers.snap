@@ -411,7 +411,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "scoped_annotations": [
                 {
                   "type": "uncertain"

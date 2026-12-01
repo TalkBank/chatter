@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { verifyCandidate, verifyPreAnnouncementCandidate, verifyCompleteCandidate } from './verify-desktop-candidate.mjs';
-import { admitInstallerCompatibility, installerPairs } from './cli-installer-compatibility.mjs';
+import { admitInstallerInputs, cliInstallers } from './cli-installers.mjs';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +12,7 @@ function candidate() {
   const tag = 'v1.2.3', repo = 'example/project';
   const names = ['Chatter-macos-apple-silicon.dmg', 'Chatter-macos-intel.dmg',
     'Chatter-windows-setup.exe', 'Chatter-linux-x86_64.AppImage', 'Chatter-linux-x86_64.deb', 'latest.json'];
-  for (const pair of installerPairs) names.push(pair.current, pair.legacy);
+  names.push(...cliInstallers);
   const platforms = {};
   for (const key of ['darwin-aarch64', 'darwin-x86_64', 'windows-x86_64', 'linux-x86_64']) {
     const name = `${key}.bundle`;
@@ -52,45 +52,39 @@ function stagedCandidate(t, version = '1.2.3') {
   t.after(() => rmSync(directory, { recursive: true }));
   const plan = { announcement_tag: `v${version}`, releases: [{ app_name: 'talkbank-chatter', app_version: version,
     env: { install_dir_env_var: 'TALKBANK_CHATTER_INSTALL_DIR', no_modify_path_env_var: 'TALKBANK_CHATTER_NO_MODIFY_PATH' } }] };
-  for (const pair of installerPairs) writeFileSync(join(directory, pair.current), `producer input ${pair.current}\n`);
-  const compatibility = admitInstallerCompatibility(plan);
-  compatibility.create(directory);
-  const evidence = compatibility.verify(directory);
-  c.release.assets = c.release.assets.filter(asset => !installerPairs.some(pair => pair.current === asset.name));
-  for (const pair of installerPairs) c.release.assets.find(asset => asset.name === pair.legacy).size = readFileSync(join(directory, pair.legacy)).length;
+  for (const name of cliInstallers) writeFileSync(join(directory, name), `producer input ${name}\n`);
+  const evidence = admitInstallerInputs(plan).present(directory);
+  c.release.assets = c.release.assets.filter(asset => !cliInstallers.includes(asset.name));
   const verifyStaged = proof => verifyPreAnnouncementCandidate(c.release, c.manifest, c.tag, c.repo, proof);
   return { c, evidence, verifyStaged };
 }
 
-test('pre-announcement admits verified incoming originals without pretending they are uploaded', t => {
+test('pre-announcement admits present incoming originals without pretending they are uploaded', t => {
   const { c, evidence, verifyStaged } = stagedCandidate(t);
   verifyStaged(evidence);
   assert.throws(() => verify(c), /missing CLI installer/);
-  assert.ok(c.release.assets.every(asset => !installerPairs.some(pair => pair.current === asset.name)));
+  assert.ok(c.release.assets.every(asset => !cliInstallers.includes(asset.name)));
 });
 
 test('pre-announcement rejects raw, prototype-forged and constructor-forged evidence', t => {
   const { evidence, verifyStaged } = stagedCandidate(t);
-  assert.throws(() => verifyStaged({}), /missing verified installer evidence/);
-  assert.throws(() => verifyStaged(Object.create(Object.getPrototypeOf(evidence))), /missing verified installer evidence/);
+  assert.throws(() => verifyStaged({}), /missing installer presence evidence/);
+  assert.throws(() => verifyStaged(Object.create(Object.getPrototypeOf(evidence))), /missing installer presence evidence/);
   const forged = Object.create(Object.getPrototypeOf(evidence));
   Object.defineProperty(forged, 'assertBeforeAnnouncement', { value: () => {} });
-  assert.throws(() => verifyStaged(forged), /missing verified installer evidence/);
+  assert.throws(() => verifyStaged(forged), /missing installer presence evidence/);
   assert.throws(() => Object.defineProperty(Object.getPrototypeOf(evidence), 'assertBeforeAnnouncement', { value: () => {} }));
-  assert.throws(() => new evidence.constructor({}, {}, []), /must come from byte verification/);
+  assert.throws(() => new evidence.constructor({}, {}, []), /must come from input admission/);
 });
 
-test('release identity and uploaded alias sizes must match the verified owner', t => {
+test('release identity must match the admitted input owner', t => {
   const other = stagedCandidate(t, '1.2.2');
   assert.throws(() => other.verifyStaged(other.evidence), /another release/);
-  const same = stagedCandidate(t);
-  same.c.release.assets.find(asset => asset.name === installerPairs[0].legacy).size += 1;
-  assert.throws(() => same.verifyStaged(same.evidence), /differs from verified bytes/);
 });
 
 test('uploaded originals cannot masquerade as still-pending announcement inputs', t => {
   const { c, evidence, verifyStaged } = stagedCandidate(t);
-  c.release.assets.push({ name: installerPairs[0].current, size: 1 });
+  c.release.assets.push({ name: cliInstallers[0], size: 1 });
   assert.throws(() => verifyStaged(evidence), /already uploaded/);
 });
 
@@ -102,7 +96,7 @@ const cliTargets = [
 
 function completeCandidate() {
   const c = candidate();
-  const names = installerPairs.map(pair => pair.current);
+  const names = [...cliInstallers];
   const plan = { announcement_tag: c.tag,
     releases: [{ app_name: 'talkbank-chatter', app_version: c.manifest.version, artifacts: [...names],
       env: { install_dir_env_var: 'TALKBANK_CHATTER_INSTALL_DIR', no_modify_path_env_var: 'TALKBANK_CHATTER_NO_MODIFY_PATH' } },
@@ -143,6 +137,14 @@ test('complete recovery refuses each omitted product target even when the plan a
   }
 });
 
+// Guards: Missing, malformed, unsupported or already claimed target declarations
+// cannot satisfy a product's target inventory, even when every asset is uploaded.
+// Kind: wire contract.
+// Not a type: The remaining-target set owns each product's unclaimed targets.
+// The producer's raw JSON may repeat an otherwise valid archive reference or
+// give invalid target lists. It must be rejected at that admission edge.
+// State: Independent in-memory release and producer records.
+// Concurrency: Every case owns its records.
 test('only executable archives with admitted target declarations satisfy platform coverage', () => {
   const changes = [
     f => { delete f.plan.artifacts['lsp.archive'].target_triples; },
@@ -151,6 +153,7 @@ test('only executable archives with admitted target declarations satisfy platfor
     f => { f.plan.artifacts['lsp.archive'].target_triples = [null]; },
     f => { f.plan.artifacts['lsp.archive'].target_triples = ['aarch64-apple-darwin', 'aarch64-apple-darwin']; },
     f => { f.plan.artifacts['lsp.archive'].target_triples = ['aarch64-apple-darwin', 'unknown-target']; },
+    f => { f.plan.releases[1].artifacts.push('lsp.archive'); },
     f => {
       omitTarget(f, 1, 'aarch64-apple-darwin');
       f.plan.artifacts['cli.archive.sha256'].target_triples = ['aarch64-apple-darwin'];
@@ -163,6 +166,13 @@ test('only executable archives with admitted target declarations satisfy platfor
   }
 });
 
+// Guards: One archive may consume both unclaimed macOS targets when each names
+// the same expected executable path.
+// Kind: wire policy.
+// Not a type: Target grouping originates in producer JSON. The inventory can
+// admit grouping without certifying the machine types in the archive bytes.
+// State: In-memory release and producer records.
+// Concurrency: The test owns both records.
 test('a multi-target executable archive can cover both macOS targets', () => {
   const f = completeCandidate();
   omitTarget(f, 1, 'x86_64-apple-darwin');
@@ -204,6 +214,14 @@ test('complete inventory refuses an omitted LSP even when its artifacts are omit
   assert.throws(f.verifyComplete, /product population/);
 });
 
+// Guards: Each target's sole executable asset declares the product name and
+// the actual installed program path, including the Windows .exe suffix.
+// Kind: wire contract.
+// Not a type: A raw dist plan can name the right product while declaring
+// another program path or multiple executable assets. Only complete admission
+// can establish which executable a release archive claims.
+// State: Independent in-memory release and producer records.
+// Concurrency: Every case owns its records.
 test('product names alone cannot certify a missing or wrong executable', () => {
   const changes = [
     f => { f.plan.releases[1].artifacts = ['cli.archive']; delete f.plan.artifacts['lsp.archive'];
@@ -212,15 +230,15 @@ test('product names alone cannot certify a missing or wrong executable', () => {
     f => { delete f.plan.artifacts['lsp.archive'].assets; },
     f => { f.plan.artifacts['lsp.archive'].assets[0].kind = 'readme'; },
     f => { f.plan.artifacts['lsp.archive'].assets[0].name = 'chatter'; },
+    f => { f.plan.artifacts['lsp.archive'].assets[0].path = 'chatter'; },
+    f => { f.plan.artifacts['lsp.archive'].assets.push({ name: 'unexpected', path: 'unexpected', kind: 'executable' }); },
+    f => { f.plan.artifacts['lsp-x86_64-pc-windows-msvc.archive'].assets[0].path = 'talkbank-lsp'; },
     f => { f.plan.artifacts['cli.archive'].kind = 'source-tarball'; },
   ];
   for (const change of changes) {
     const f = completeCandidate(); change(f);
     assert.throws(f.verifyComplete, /product executable/);
   }
-  const windows = completeCandidate();
-  windows.plan.artifacts['lsp-x86_64-pc-windows-msvc.archive'].assets[0].name = 'talkbank-lsp.exe';
-  assert.equal(windows.verifyComplete().tag, windows.c.tag);
 });
 
 

@@ -5,7 +5,7 @@
 //! References:
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Speaker_Codes>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Participants_Header>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Line>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 use crate::validation::{Validate, ValidationContext};
 use schemars::JsonSchema;
@@ -87,7 +87,7 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// # References
 ///
 /// - [CHAT Manual: Speaker Codes](https://talkbank.org/0info/manuals/CHAT.html#Speaker_Codes)
-/// - [Main Tier Format](https://talkbank.org/0info/manuals/CHAT.html#Main_Line)
+/// - [Main Tier Format](https://talkbank.org/0info/manuals/CHAT.html#Utterances)
 /// - [Participants Header](https://talkbank.org/0info/manuals/CHAT.html#Participants_Header)
 #[derive(
     Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq, Hash, SemanticEq, SpanShift,
@@ -109,6 +109,7 @@ impl SpeakerCode {
     ///
     /// This is the preferred accessor for validation and formatting code that
     /// should not depend on the internal `Arc<str>` representation.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -176,8 +177,22 @@ impl Validate for SpeakerCode {
 mod tests {
     use super::*;
 
+    // Test concurrency codes-speaker-isolation: the interner synchronizes access. Tests do not
+    // reset it or depend on population size or insertion order.
+
+    // Test state codes-speaker-state: the real synchronized speaker interner provides allocation
+    // identity. Diagnostic collectors and tokens are local values.
+
     /// Direct validation uses the same E307 structural rule as headers and
     /// main tiers instead of assigning unrelated parser/relationship codes.
+    /// Guards: Overlong and colon-bearing speaker tokens emit the canonical `InvalidSpeaker` code
+    ///   once.
+    /// Kind: boundary
+    /// Not a type: `SpeakerCode` preserves observed tokens and shared structural validation decides
+    ///   whether they are valid speaker identifiers. Raw recovery tokens can remain representable,
+    ///   so validator attribution and diagnostic count require observation.
+    /// State: [codes-speaker-state]
+    /// Concurrency: [codes-speaker-isolation]
     #[test]
     fn direct_validation_reports_canonical_structural_code() {
         for malformed in ["CHILDREN", "CH:I"] {
@@ -198,6 +213,14 @@ mod tests {
 
     /// Non-ASCII is invalid independently of length. Seven scalar values must
     /// not acquire a second, byte-count-based length error.
+    /// Guards: A non-ASCII speaker token emits the ASCII diagnostic without a spurious length
+    ///   error.
+    /// Kind: policy
+    /// Not a type: `SpeakerCode` preserves observed tokens and shared structural validation decides
+    ///   whether they are valid speaker identifiers. Failure precedence over actual Unicode input
+    ///   is a semantic choice.
+    /// State: [codes-speaker-state]
+    /// Concurrency: [codes-speaker-isolation]
     #[test]
     fn direct_validation_rejects_unicode_without_inventing_a_length_error() {
         let code = SpeakerCode::new("ÄBCDEFG");
@@ -214,6 +237,13 @@ mod tests {
     /// Standard speaker codes are interned to shared allocations.
     ///
     /// This verifies pre-seeded interner behavior for the most frequent labels.
+    /// Guards: Repeated CHI tokens share one backing allocation.
+    /// Kind: measurement
+    /// Not a type: `SpeakerCode` preserves observed tokens and shared structural validation decides
+    ///   whether they are valid speaker identifiers. An Arc field cannot prove that two constructor
+    ///   calls reuse the same allocation.
+    /// State: [codes-speaker-state]
+    /// Concurrency: [codes-speaker-isolation]
     #[test]
     fn test_standard_codes_are_interned() {
         let chi1 = SpeakerCode::new("CHI");
@@ -227,6 +257,13 @@ mod tests {
     /// Unknown speaker codes are also interned after first insertion.
     ///
     /// Runtime-added values should still preserve pointer-sharing semantics.
+    /// Guards: Repeated custom XYZ tokens share storage.
+    /// Kind: measurement
+    /// Not a type: `SpeakerCode` preserves observed tokens and shared structural validation decides
+    ///   whether they are valid speaker identifiers. Custom keys exercise actual interner insertion
+    ///   and reuse beyond prepopulated names.
+    /// State: [codes-speaker-state]
+    /// Concurrency: [codes-speaker-isolation]
     #[test]
     fn test_custom_codes_are_interned() {
         let custom1 = SpeakerCode::new("XYZ");
@@ -240,6 +277,13 @@ mod tests {
     /// Different speaker codes must remain distinct interned values.
     ///
     /// This avoids accidental aliasing between unrelated participants.
+    /// Guards: CHI and MOT retain distinct values and backing storage.
+    /// Kind: measurement
+    /// Not a type: `SpeakerCode` preserves observed tokens and shared structural validation decides
+    ///   whether they are valid speaker identifiers. Correct key lookup and distinct allocation
+    ///   identity remain actual interner observations.
+    /// State: [codes-speaker-state]
+    /// Concurrency: [codes-speaker-isolation]
     #[test]
     fn test_different_codes() {
         let chi = SpeakerCode::new("CHI");
@@ -253,6 +297,13 @@ mod tests {
     /// `From<String>` delegates to the same interning path as `new`.
     ///
     /// Owned-string callers should observe identical behavior to borrowed input.
+    /// Guards: The owned speaker conversion preserves CHI.
+    /// Kind: boundary
+    /// Not a type: `SpeakerCode` preserves observed tokens and shared structural validation decides
+    ///   whether they are valid speaker identifiers. The From adapter still needs to preserve the
+    ///   supplied raw token.
+    /// State: [codes-speaker-state]
+    /// Concurrency: [codes-speaker-isolation]
     #[test]
     fn test_from_string() {
         let code = SpeakerCode::from("CHI".to_string());
@@ -262,6 +313,13 @@ mod tests {
     /// `From<&str>` constructs interned speaker codes from literals.
     ///
     /// This keeps tests and hand-built fixtures concise and consistent.
+    /// Guards: The borrowed speaker conversion preserves MOT.
+    /// Kind: boundary
+    /// Not a type: `SpeakerCode` preserves observed tokens and shared structural validation decides
+    ///   whether they are valid speaker identifiers. Borrowed input must pass through the correct
+    ///   public token adapter.
+    /// State: [codes-speaker-state]
+    /// Concurrency: [codes-speaker-isolation]
     #[test]
     fn test_from_str() {
         let code = SpeakerCode::from("MOT");

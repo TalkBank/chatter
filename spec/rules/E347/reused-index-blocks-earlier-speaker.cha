@@ -1,0 +1,14 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Child, MOT Mother, FAT Father
+@ID:	eng|corpus|CHI|||||Child|||
+@ID:	eng|corpus|MOT|||||Mother|||
+@ID:	eng|corpus|FAT|||||Father|||
+*CHI:	⌈2 first ⌉2 .
+*CHI:	⌊2 self ⌋2 .
+*MOT:	⌈2 later ⌉2 .
+*MOT:	⌊2 own ⌋2 .
+*FAT:	⌊2 yes ⌋2 .
+*FAT:	⌊2 again ⌋2 .
+@End

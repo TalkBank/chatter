@@ -6,9 +6,11 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#WordInternalPause_Marker>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Part_of_Speech>
 
-use crate::model::content::word::{MarkerSpelling, UntranscribedStatus};
-use crate::model::{Word, WordContent, WordMaterial, WordStressMarkerType};
-use crate::{ErrorCode, ErrorSink, ParseError, Severity};
+use crate::model::content::word::{
+    NoSpelling, PartEdge, PartPosition, PartSlot, UntranscribedStatus, WordLeaf, part_slots,
+};
+use crate::model::{Join, Word, WordContent, WordMaterial, WordStressMarkerType};
+use crate::{ErrorCode, ErrorSink, ParseError};
 
 /// Enforce character-level hygiene for the normalized word surface.
 ///
@@ -17,49 +19,21 @@ use crate::{ErrorCode, ErrorSink, ParseError, Severity};
 /// - Bullet markers (U+0015 / byte 0x15)
 /// - Other control characters
 ///
-/// NOTE: Validates cleaned_text, NOT raw_text. Raw text may contain formatting markers
+/// NOTE: Validates `cleaned_text`, NOT `raw_text`. Raw text may contain formatting markers
 /// (underline U+0001, U+0002, etc.) that are parsed into word content structure.
 ///
 /// This validation catches parser bugs where word boundaries are incorrectly determined.
 pub(crate) fn check_word_characters(word: &Word, errors: &impl ErrorSink) {
     let cleaned = word.cleaned_text();
 
-    // Orthographic leaves cannot encode structure owned by typed markers.
-    // Phonetic leaves have a separate alphabet and are deliberately excluded.
-    for content in word.content() {
-        let text = match content {
-            WordContent::Text(text) => Some(text.as_ref()),
-            WordContent::Shortening(text) => Some(text.as_ref()),
-            WordContent::Phonetic(_)
-            | WordContent::OverlapPoint(_)
-            | WordContent::CAElement(_)
-            | WordContent::CADelimiter(_)
-            | WordContent::StressMarker(_)
-            | WordContent::Lengthening(_)
-            | WordContent::SyllablePause(_)
-            | WordContent::UnderlineBegin(_)
-            | WordContent::UnderlineEnd(_)
-            | WordContent::CompoundMarker(_)
-            | WordContent::CliticBoundary(_) => None,
-        };
-        if let Some(text) = text
-            && text.contains(['@', '(', ')'])
-        {
-            errors.report(ParseError::at_location(
-                ErrorCode::IllegalCharactersInWord,
-                Severity::Error,
-                word.location,
-                "Lexical text contains a structural delimiter; use typed word markers",
-            ));
-        }
-    }
+    // Word text cannot hold `@`, `(` or `)`: `WordText` admission refuses
+    // them on every route, so no text leaf carries structure as text.
 
     // Check for whitespace
-    if cleaned.chars().any(|c| c.is_whitespace()) {
+    if cleaned.chars().any(char::is_whitespace) {
         errors.report(
             ParseError::at_location(
                 ErrorCode::IllegalCharactersInWord,
-                Severity::Error,
                 word.location,
                 "Word contains illegal whitespace characters",
             )
@@ -74,7 +48,6 @@ pub(crate) fn check_word_characters(word: &Word, errors: &impl ErrorSink) {
         errors.report(
             ParseError::at_location(
                 ErrorCode::IllegalCharactersInWord,
-                Severity::Error,
                 word.location,
                 "Word contains illegal bullet marker (U+0015)",
             )
@@ -85,12 +58,11 @@ pub(crate) fn check_word_characters(word: &Word, errors: &impl ErrorSink) {
     }
 
     // Check for the %mor tier delimiter `|` (CLAN CHECK 48, bare-pipe shape;
-    // spec E243_pipe_in_word.md): it has no meaning in main-tier word text.
+    // spec/rules/E243/a-bare-pipe-as-a-word.cha): it has no meaning in main-tier word text.
     if cleaned.contains('|') {
         errors.report(
             ParseError::at_location(
                 ErrorCode::IllegalCharactersInWord,
-                Severity::Error,
                 word.location,
                 "Word contains reserved tier-delimiter character '|'",
             )
@@ -107,7 +79,6 @@ pub(crate) fn check_word_characters(word: &Word, errors: &impl ErrorSink) {
         errors.report(
             ParseError::at_location(
                 ErrorCode::IllegalCharactersInWord,
-                Severity::Error,
                 word.location,
                 "Standalone slash is not a spoken word",
             )
@@ -123,7 +94,6 @@ pub(crate) fn check_word_characters(word: &Word, errors: &impl ErrorSink) {
         errors.report(
             ParseError::at_location(
                 ErrorCode::IllegalCharactersInWord,
-                Severity::Error,
                 word.location,
                 "Word contains Unicode ellipsis (U+2026)",
             )
@@ -140,7 +110,6 @@ pub(crate) fn check_word_characters(word: &Word, errors: &impl ErrorSink) {
             errors.report(
                 ParseError::at_location(
                     ErrorCode::IllegalCharactersInWord,
-                    Severity::Error,
                     word.location,
                     format!("Word contains illegal control character U+{:04X} at position {}", ch as u32, idx),
                 )
@@ -159,7 +128,6 @@ pub(crate) fn check_word_characters(word: &Word, errors: &impl ErrorSink) {
             errors.report(
                 ParseError::at_location(
                     ErrorCode::IllegalCharactersInWord,
-                    Severity::Error,
                     word.location,
                     format!(
                         "Word contains a Unicode {category} U+{:04X} at position {idx}",
@@ -177,16 +145,16 @@ pub(crate) fn check_word_characters(word: &Word, errors: &impl ErrorSink) {
 /// A scalar admitted as forbidden lexical content, retaining its category.
 /// Rust `char` already excludes surrogates and out-of-range integers.
 /// Unicode defines these stable ranges; CHAT chooses to reject them in words.
-/// https://www.unicode.org/faq/private_use.html
+/// <https://www.unicode.org/faq/private_use.html>
 enum RejectedLexicalScalar {
     PrivateUse(char),
     Noncharacter(char),
 }
 
 impl RejectedLexicalScalar {
-    fn admit(character: char) -> Option<Self> {
+    const fn admit(character: char) -> Option<Self> {
         let cp = character as u32;
-        if matches!(cp, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD) {
+        if matches!(cp, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x0010_0000..=0x0010_FFFD) {
             Some(Self::PrivateUse(character))
         } else if matches!(cp, 0xFDD0..=0xFDEF) || cp & 0xFFFF >= 0xFFFE {
             Some(Self::Noncharacter(character))
@@ -195,7 +163,7 @@ impl RejectedLexicalScalar {
         }
     }
 
-    fn into_parts(self) -> (char, &'static str) {
+    const fn into_parts(self) -> (char, &'static str) {
         match self {
             Self::PrivateUse(character) => (character, "private-use character"),
             Self::Noncharacter(character) => (character, "noncharacter"),
@@ -203,68 +171,112 @@ impl RejectedLexicalScalar {
     }
 }
 
-/// Progress through lexical compound parts, not raw character positions.
-/// A join resets spoken-material evidence; prosodic markers cannot fill a part.
-enum CompoundPartState {
-    InitialEmpty,
-    InitialSpoken,
-    JoinedEmpty,
-    JoinedSpoken,
-}
-
-impl CompoundPartState {
-    fn with_spoken(self) -> Self {
-        match self {
-            Self::InitialEmpty | Self::InitialSpoken => Self::InitialSpoken,
-            Self::JoinedEmpty | Self::JoinedSpoken => Self::JoinedSpoken,
-        }
-    }
-}
-
-/// Validate `+` compound marker placement within a token.
+/// Validate a word's joins (E232, E233): each part that a compound `+`, a
+/// linkage `_` or a clitic boundary `~` joins holds pronounced material, and
+/// each side of a `_` is lexical material, never a mark.
 ///
-/// Compound markers must separate non-empty lexical segments, so leading,
-/// trailing, or doubled markers are all rejected.
-pub(crate) fn check_compound_markers(word: &Word, errors: &impl ErrorSink) {
-    let mut state = CompoundPartState::InitialEmpty;
-    for item in word.content().iter() {
-        if matches!(item, WordContent::CompoundMarker(_)) {
-            match state {
-                CompoundPartState::InitialEmpty => errors.report(
-                    ParseError::at_location(
-                        ErrorCode::InvalidCompoundMarkerPosition,
-                        Severity::Error,
-                        word.location,
-                        "Compound marker '+' has no preceding spoken part",
-                    )
-                    .with_suggestion("Add spoken material before '+' or remove the marker"),
-                ),
-                CompoundPartState::JoinedEmpty => errors.report(
-                    ParseError::at_location(
-                        ErrorCode::EmptyCompoundPart,
-                        Severity::Error,
-                        word.location,
-                        "Compound markers '+' enclose an empty spoken part",
-                    )
-                    .with_suggestion("Remove one '+' or add content between compound markers"),
-                ),
-                CompoundPartState::InitialSpoken | CompoundPartState::JoinedSpoken => {}
-            }
-            state = CompoundPartState::JoinedEmpty;
-        } else if is_spoken_material(item) {
-            state = state.with_spoken();
+/// The shared slot reader classifies material before judging it against
+/// the neighboring joins. A linkage admits a wholly omitted component.
+/// Compound and clitic joins require pronunciation in each component.
+/// Word-level pronunciation (E209) is [`ProsodicWord`]'s measurement, which
+/// reads the same leaves.
+///
+/// The first part empty before a `+` is E232 (nothing before the compound
+/// marker); every other empty part is E233. A word with no join has one
+/// part, and an empty word is other rules' to report (E209).
+pub(crate) fn check_word_joins(word: &Word, errors: &impl ErrorSink) {
+    let (mut part, joined) = part_slots::<NoSpelling>(word);
+    for (join, next) in joined {
+        report_inadmissible_part(word, &part, errors);
+        // An absent slot is already reported. Judge the spelling at the
+        // join only when both components contain lexical material.
+        if join == Join::Linkage && part.has_material() && next.has_material() {
+            check_linkage_sides(word, &part, &next, errors);
         }
+        part = next;
     }
+    report_inadmissible_part(word, &part, errors);
+}
 
-    if matches!(state, CompoundPartState::JoinedEmpty) {
+/// Report a slot that lacks the material required by its joins.
+fn report_inadmissible_part(word: &Word, part: &PartSlot<'_, NoSpelling>, errors: &impl ErrorSink) {
+    if part.admitted().is_some() {
+        return;
+    }
+    let (code, message, suggestion) = match part.position {
+        PartPosition::Only => return,
+        PartPosition::First(Join::Compound) => (
+            ErrorCode::InvalidCompoundMarkerPosition,
+            "Compound marker '+' has no preceding spoken part",
+            "Add spoken material before '+' or remove the marker",
+        ),
+        PartPosition::Last(Join::Compound) => (
+            ErrorCode::EmptyCompoundPart,
+            "Compound marker '+' cannot have an empty trailing part",
+            "Add content after '+' or remove the trailing marker",
+        ),
+        PartPosition::Between(Join::Linkage, _)
+        | PartPosition::Between(_, Join::Linkage)
+        | PartPosition::First(Join::Linkage)
+        | PartPosition::Last(Join::Linkage) => (
+            ErrorCode::EmptyCompoundPart,
+            "An underscore '_' must join two written components of a word",
+            "Remove the extra '_', or write the mark after the whole word (Lady_and_the_Tramp, Hong_Kong-s)",
+        ),
+        PartPosition::Between(Join::Clitic, _)
+        | PartPosition::Between(_, Join::Clitic)
+        | PartPosition::First(Join::Clitic)
+        | PartPosition::Last(Join::Clitic) => (
+            ErrorCode::EmptyCompoundPart,
+            "A clitic boundary '~' must stand between two parts of a word, with spoken material on both sides",
+            "Remove the extra '~', or add the clitic it joins (le~ha)",
+        ),
+        PartPosition::Between(Join::Compound, Join::Compound) => (
+            ErrorCode::EmptyCompoundPart,
+            "Compound markers '+' enclose an empty spoken part",
+            "Remove one '+' or add content between compound markers",
+        ),
+    };
+    errors
+        .report(ParseError::at_location(code, word.location, message).with_suggestion(suggestion));
+}
+
+/// A mark a `_` may not touch: not lexical material (`Kong-`, `Claus'`).
+const fn is_mark(byte: u8) -> bool {
+    matches!(byte, b'-' | b'\'' | b'"')
+}
+
+/// Each side of the `_` between `left` and `right` is lexical material, never
+/// a mark: CHECK (error 65) refuses `_` beside a suffix dash (`Hong_Kong_-s`),
+/// an apostrophe (`Santa_Claus_'s`), a quotation mark, or a shortening's inner
+/// edge (`(be_)cause`, `be(_c)ause`), and so does Chatter. A shortening's
+/// outer edge is lexical (`(be)cause_x`, `x_(be)cause`). An empty side is
+/// [`report_inadmissible_part`]'s. The edges are
+/// the slot reader's, read in its one pass.
+fn check_linkage_sides(
+    word: &Word,
+    left: &PartSlot<'_, NoSpelling>,
+    right: &PartSlot<'_, NoSpelling>,
+    errors: &impl ErrorSink,
+) {
+    let marked_before = match left.last_edge() {
+        PartEdge::Text(byte) => is_mark(byte),
+        PartEdge::Opening => true,
+        PartEdge::Closing | PartEdge::Phonetic | PartEdge::Absent => false,
+    };
+    let marked_after = match right.first_edge() {
+        PartEdge::Text(byte) => is_mark(byte),
+        PartEdge::Closing => true,
+        PartEdge::Opening | PartEdge::Phonetic | PartEdge::Absent => false,
+    };
+    if marked_before || marked_after {
         errors.report(
             ParseError::at_location(
                 ErrorCode::EmptyCompoundPart,
-                Severity::Error,
                 word.location,
-                "Compound marker '+' cannot have an empty trailing part",
+                "An underscore '_' must stand between two parts of a word, with letters on both sides (not a suffix, apostrophe, clitic or parenthesis)",
             )
-            .with_suggestion("Add content after '+' or remove the trailing marker"),
+            .with_suggestion("Remove the extra '_', or write the mark after the whole word (Lady_and_the_Tramp, Hong_Kong-s)"),
         );
     }
 }
@@ -296,7 +308,7 @@ pub(crate) fn illegal_untranscribed_marker(word: &Word) -> Option<UntranscribedS
         WordMaterial::Sound => None,
         // Orthography, spoken or not: `0xx` and `(xx)` are ordinary words that
         // were not uttered, and the letters are still a spelling.
-        WordMaterial::Orthography => MarkerSpelling::of(word.cleaned_text()).misspelled(),
+        WordMaterial::Orthography => word.marker_spelling().misspelled(),
     }
 }
 
@@ -309,7 +321,8 @@ pub(crate) fn illegal_untranscribed_marker(word: &Word) -> Option<UntranscribedS
 ///
 /// Rules:
 /// - E244: Multiple consecutive stress markers are invalid (ˈˌtest)
-/// - E245: Stress must be before spoken material, not at word end or before another marker
+/// - E245: Stress must be before spoken material, not at word end or before another marker;
+///   and a word's spoken material must hold a letter, number or mark (a lone `-` holds none)
 /// - E246: Lengthening (colon) must be after spoken material, not at word start
 /// - E247: Only one primary stress per word allowed
 /// - E250: Secondary stress requires primary stress in the same word
@@ -323,17 +336,108 @@ pub(crate) struct ProsodicWord<'a> {
 
 /// The first and last spoken segments, measured from the borrowed word.
 /// Absence is distinct from a segment at index zero.
-enum SpokenExtent {
+///
+/// Also the whole-word evidence [`ProsodicWord::check`] hands back for E209
+/// and CA omission: `Absent` is a word with no spoken or repeated material
+/// in any leaf.
+pub(crate) enum SpokenExtent {
+    /// No spoken or repeated material appeared anywhere in the word.
     Absent,
-    Present { first: usize, last: usize },
+    /// The word contains spoken or repeated material, between these leaves.
+    Present {
+        first: usize,
+        last: usize,
+        /// Whether any of that material is a letter, number or mark.
+        characters: SpokenCharacters,
+    },
+}
+
+/// What the characters of a word's spoken material are, by Unicode general
+/// category. E245 flags a word whose spoken material is all
+/// [`SpokenCharacters::SymbolsOnly`], such as a lone `-`.
+#[derive(Clone, Copy)]
+pub(crate) enum SpokenCharacters {
+    /// Some character is a Letter (L*), Number (N*) or Mark (M*). Marks
+    /// count so that a script with standalone combining characters (Thai
+    /// vowel and tone signs) is spoken material too.
+    Lexical,
+    /// Every character is punctuation, a symbol or another non-lexical
+    /// category.
+    SymbolsOnly,
+}
+
+impl SpokenCharacters {
+    /// Classify one pronounced text.
+    fn of(text: &str) -> Self {
+        if text.chars().any(is_lexical_character) || AdmittedSymbolWord::of(text).is_some() {
+            Self::Lexical
+        } else {
+            Self::SymbolsOnly
+        }
+    }
+
+    /// The classification of two runs of the same word: lexical if either is.
+    const fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Lexical, _) | (_, Self::Lexical) => Self::Lexical,
+            (Self::SymbolsOnly, Self::SymbolsOnly) => Self::SymbolsOnly,
+        }
+    }
+}
+
+/// Punctuation that stands as a whole word and is not flagged by E245, a
+/// closed set. CLAN CHECK accepts each of these as a word, and they occur in
+/// Japanese, Cantonese and Mandarin transcripts; whether they should be words
+/// at all is an open question. Deleting a variant reverses the decision for it.
+#[derive(Clone, Copy)]
+enum AdmittedSymbolWord {
+    /// `、` U+3001 IDEOGRAPHIC COMMA.
+    IdeographicComma,
+    /// `，` U+FF0C FULLWIDTH COMMA.
+    FullwidthComma,
+    /// `·` U+00B7 MIDDLE DOT.
+    MiddleDot,
+}
+
+impl AdmittedSymbolWord {
+    /// The admitted word this whole text is, if any.
+    fn of(text: &str) -> Option<Self> {
+        match text {
+            "\u{3001}" => Some(Self::IdeographicComma),
+            "\u{FF0C}" => Some(Self::FullwidthComma),
+            "\u{00B7}" => Some(Self::MiddleDot),
+            _ => None,
+        }
+    }
+}
+
+/// Whether a character's Unicode general category is a Letter, Number or Mark.
+/// The categories are listed rather than tested by `char::is_alphabetic`,
+/// whose Alphabetic property also admits some symbols (circled letters).
+fn is_lexical_character(character: char) -> bool {
+    use unicode_general_category::GeneralCategory as Category;
+    matches!(
+        unicode_general_category::get_general_category(character),
+        Category::UppercaseLetter
+            | Category::LowercaseLetter
+            | Category::TitlecaseLetter
+            | Category::ModifierLetter
+            | Category::OtherLetter
+            | Category::DecimalNumber
+            | Category::LetterNumber
+            | Category::OtherNumber
+            | Category::NonspacingMark
+            | Category::SpacingMark
+            | Category::EnclosingMark
+    )
 }
 
 impl SpokenExtent {
-    fn precedes(&self, index: usize) -> bool {
+    const fn precedes(&self, index: usize) -> bool {
         matches!(self, Self::Present { first, .. } if *first < index)
     }
 
-    fn follows(&self, index: usize) -> bool {
+    const fn follows(&self, index: usize) -> bool {
         matches!(self, Self::Present { last, .. } if *last > index)
     }
 }
@@ -345,19 +449,26 @@ impl<'a> ProsodicWord<'a> {
         let mut spoken = SpokenExtent::Absent;
         let mut primary_stress_count = 0;
         let mut secondary_stress_count = 0;
-        for (index, item) in word.content().iter().enumerate() {
-            if is_spoken_material(item) {
+        for (index, part) in word.lexical_parts().enumerate() {
+            if let Some(text) = part.contribution().pronounced_text() {
+                let these = SpokenCharacters::of(text);
                 match &mut spoken {
                     SpokenExtent::Absent => {
                         spoken = SpokenExtent::Present {
                             first: index,
                             last: index,
+                            characters: these,
                         };
                     }
-                    SpokenExtent::Present { last, .. } => *last = index,
+                    SpokenExtent::Present {
+                        last, characters, ..
+                    } => {
+                        *last = index;
+                        *characters = characters.and(these);
+                    }
                 }
             }
-            if let WordContent::StressMarker(marker) = item {
+            if let WordLeaf::Item(WordContent::StressMarker(marker)) = part.leaf() {
                 match marker.marker_type {
                     WordStressMarkerType::Primary => primary_stress_count += 1,
                     WordStressMarkerType::Secondary => secondary_stress_count += 1,
@@ -373,7 +484,9 @@ impl<'a> ProsodicWord<'a> {
     }
 
     /// Consume measured evidence and emit the existing prosodic diagnostics.
-    pub(crate) fn check(self, errors: &impl ErrorSink) {
+    /// The spoken extent already says whether the word is pronounced at all,
+    /// so it is returned as the word-level evidence instead of measured again.
+    pub(crate) fn check(self, errors: &impl ErrorSink) -> SpokenExtent {
         let Self {
             word,
             spoken,
@@ -387,11 +500,9 @@ impl<'a> ProsodicWord<'a> {
             errors.report(
                 ParseError::at_location(
                     ErrorCode::MultiplePrimaryStress,
-                    Severity::Error,
                     word.location,
                     format!(
-                        "Word has {} primary stress markers, but only one is allowed",
-                        primary_stress_count
+                        "Word has {primary_stress_count} primary stress markers, but only one is allowed"
                     ),
                 )
                 .with_suggestion("A word can have at most one primary stress (ˈ)"),
@@ -403,7 +514,6 @@ impl<'a> ProsodicWord<'a> {
             errors.report(
                 ParseError::at_location(
                     ErrorCode::SecondaryStressWithoutPrimary,
-                    Severity::Error,
                     word.location,
                     "Word has secondary stress (ˌ) but no primary stress (ˈ)",
                 )
@@ -424,7 +534,6 @@ impl<'a> ProsodicWord<'a> {
             errors.report(
                 ParseError::at_location(
                     ErrorCode::ConsecutiveStressMarkers,
-                    Severity::Error,
                     word.location,
                     "Multiple consecutive stress markers",
                 )
@@ -434,7 +543,34 @@ impl<'a> ProsodicWord<'a> {
             );
         }
 
-        for (i, item) in content.iter().enumerate() {
+        // E245: spoken material with no letter, number or mark (a lone `-`)
+        // is not a word. The walk that measured the extent classified it.
+        if let SpokenExtent::Present {
+            characters: SpokenCharacters::SymbolsOnly,
+            ..
+        } = spoken
+        {
+            errors.report(
+                ParseError::at_location(
+                    ErrorCode::StressNotBeforeSpokenMaterial,
+                    word.location,
+                    format!(
+                        "Word '{}' contains no spoken material after markers are stripped",
+                        word.raw_text()
+                    ),
+                )
+                .with_suggestion(
+                    "A word needs a letter, number or mark; transcribe it, or write xxx for an unintelligible word",
+                ),
+            );
+        }
+
+        // Positions are in the lexical walk's leaf order, the order the spoken
+        // extent was measured in, so a shortening's body counts in place.
+        for (i, part) in word.lexical_parts().enumerate() {
+            let WordLeaf::Item(item) = part.leaf() else {
+                continue;
+            };
             if matches!(item, WordContent::StressMarker(_)) {
                 // E245: Stress must be followed by spoken material
                 let has_following_text = spoken.follows(i);
@@ -443,7 +579,6 @@ impl<'a> ProsodicWord<'a> {
                     errors.report(
                         ParseError::at_location(
                             ErrorCode::StressNotBeforeSpokenMaterial,
-                            Severity::Error,
                             word.location,
                             "Stress marker not followed by spoken material",
                         )
@@ -462,7 +597,6 @@ impl<'a> ProsodicWord<'a> {
                     errors.report(
                     ParseError::at_location(
                         ErrorCode::LengtheningNotAfterSpokenMaterial,
-                        Severity::Error,
                         word.location,
                         "Lengthening marker (:) not after spoken material",
                     )
@@ -482,7 +616,6 @@ impl<'a> ProsodicWord<'a> {
                     errors.report(
                         ParseError::at_location(
                             ErrorCode::SyllablePauseNotBetweenSpokenMaterial,
-                            Severity::Error,
                             word.location,
                             "Syllable pause marker (^) must be between spoken material",
                         )
@@ -493,26 +626,6 @@ impl<'a> ProsodicWord<'a> {
                 }
             }
         }
+        spoken
     }
-}
-
-/// Return whether a word-content item contributes spoken lexical material.
-///
-/// Prosodic placement checks use this to distinguish markers from segment text.
-fn is_spoken_material(content: &WordContent) -> bool {
-    match content {
-        WordContent::Text(text) => !text.as_ref().is_empty(),
-        // A @u phonetic form IS spoken material: it is the phonetic
-        // transcription of what was said.
-        WordContent::Phonetic(form) => !form.as_ref().is_empty(),
-        _ => false,
-    }
-}
-
-/// Return whether the word contains at least one spoken lexical segment.
-///
-/// This is used by higher-level validators that need to gate marker checks on
-/// actual spoken content presence.
-pub(crate) fn has_spoken_material(word: &Word) -> bool {
-    word.content().iter().any(is_spoken_material)
 }

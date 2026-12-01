@@ -11,19 +11,30 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Lengthening_Marker>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#WordInternalPause_Marker>
 
+mod authored_role;
+pub(crate) mod body;
+
 /// Conversation Analysis (CA) prosodic markers within words.
 pub mod ca;
 /// Word category prefixes (omission, filler, fragment, nonword).
 pub mod category;
 /// Internal word content elements (text, shortening, stress, lengthening, etc.).
 pub mod content;
+mod counting;
 /// Special form markers (`@a`..`@z:label`).
 pub mod form;
 mod form_label;
 /// Language override markers (`@s`, `@s:code`).
 pub mod language;
 mod lexical;
+/// Core [`Word`] struct and methods.
+/// A word's lexical parts and the joins between them.
+mod parts;
+pub(crate) use parts::{NoSpelling, PartEdge, PartPosition, PartSlot, part_slots};
 mod pos_tag;
+mod spelling;
+/// The one proof that a word stands for an untranscribed stretch.
+mod stretch;
 mod suffix;
 /// Untranscribed word status (`xxx`, `yyy`, `www`).
 pub mod untranscribed;
@@ -31,25 +42,41 @@ pub mod untranscribed;
 mod word_contents;
 /// Serialization and display implementations for [`Word`].
 mod word_serialize;
-/// Core [`Word`] struct and methods.
 mod word_type;
 /// [`Validate`] implementations for [`Word`] and [`WordContents`].
 mod word_validate;
 mod word_wire;
+mod written_body;
 
+pub use authored_role::{
+    AuthoredWordRole, LexicalSpelling, OmissionKind, RecoveredWordRole, VocalizationKind,
+    WordRecoveryKind,
+};
 pub use ca::{CADelimiter, CADelimiterType, CAElement, CAElementType, NotationFamily};
+pub(crate) use category::WordRole;
 pub use category::{WordCategory, WordMaterial};
 pub use content::{
-    UnderlineMarker, WordCliticBoundary, WordCompoundMarker, WordContent, WordLengthening,
-    WordPhonetic, WordShortening, WordStressMarker, WordStressMarkerType, WordSyllablePause,
-    WordText, WordUnderlineBegin, WordUnderlineEnd,
+    ShorteningItem, ShorteningMarker, UnderlineMarker, WordCliticBoundary, WordCompoundMarker,
+    WordContent, WordLengthening, WordLinkageMarker, WordPhonetic, WordShortening,
+    WordStressMarker, WordStressMarkerType, WordSyllablePause, WordText, WordTextLiteral,
+    WordTextRefusal,
 };
+pub use counting::{CountingPolicy, ReplacementCounting, RetraceCounting, WordInclusion};
 pub use form::{FormMarkerPayload, FormType, UndeclaredFormMarker};
 pub use form_label::{FormLabel, InvalidFormLabel};
 pub use language::WordLanguageMarker;
-pub use lexical::{LexicalContribution, WordLexicalPart, WordLexicalParts};
+pub use lexical::{LexicalContribution, WordLeaf, WordLexicalPart, WordLexicalParts};
+pub use parts::{
+    EmptyWordPart, Join, LexicalPart, LexicalPartRefusal, Linkage, PartIndex, PartMaterial,
+    WordComposition, WordPart, WordParts, WordPartsRefusal,
+};
 pub use pos_tag::{InvalidWordPosTag, WordPosTag};
+pub use stretch::UntranscribedStretch;
 pub use suffix::{ConflictingWordSuffixes, WordSuffix};
 pub use untranscribed::{MarkerSpelling, UntranscribedStatus};
-pub use word_contents::WordContents;
+pub use word_contents::{AdjacentRunLeaves, LeafRun, WordContents};
 pub use word_type::Word;
+pub use written_body::{
+    WrittenBodyWithoutText, WrittenSegment, WrittenWordBody, WrittenWordBodyBuilder,
+    WrittenWordText,
+};

@@ -15,13 +15,7 @@
 // the grammar and the model consume are DERIVED here from `parse_role`; they
 // are no longer written down anywhere.
 //
-// This module also owns the parts every generator needs and each used to carry
-// its own copy of: `fail`, the Rust literal escaper, `rustfmt`, and the
-// write-or-`--check` footer. Four copies of that footer existed once the
-// generators went from two to four, and the two newest had already drifted from
-// the two oldest in their STALE message. A generator directory that duplicates
-// its own boilerplate is the defect this registry exists to remove, one level
-// up.
+// The Rust renderers also share the literal escaper and rustfmt adapter here.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -37,9 +31,32 @@ const CHARACTER_CLASS_KEYS = [
   'word_segment_forbidden_start_symbols',
   'word_segment_forbidden_rest_symbols',
   'word_segment_forbidden_common_symbols',
+  'compound_part_forbidden_alone_symbols',
+  'pho_word_forbidden_symbols',
+  'mor_lemma_forbidden_rest_symbols',
+  'mor_lemma_forbidden_start_extra_symbols',
+  'mor_pos_part_symbols',
+  'mor_pos_separator_symbols',
   'scoped_marker_label_symbols',
   'event_segment_forbidden_symbols',
   'event_segment_forbidden_common_symbols',
+  'phon_stress_marks',
+  'phon_syllable_boundaries',
+  'phon_intra_word_pauses',
+  'phon_other_marks',
+  'phon_linking_ties',
+  'phon_tone_numbers',
+  'phon_group_delimiters',
+  'phon_consonants',
+  'phon_vowels',
+  'phon_glides',
+  'phon_cover_symbols',
+  'phon_prefix_diacritics',
+  'phon_suffix_diacritics',
+  'phon_combining_diacritics',
+  'phon_role_reversal',
+  'phon_length_marks',
+  'phon_ligatures',
 ];
 
 /** Builds the `fail` every script needs, differing only in its prefix. */
@@ -140,50 +157,22 @@ function rustfmt(source) {
 }
 
 /**
- * Whether this invocation was asked to compare rather than write.
- *
- * Read when asked, NOT captured at import. As a module-level const shared by
- * four scripts it was ambient state deciding whether a write happens: any
- * process that happened to carry an unrelated `--check` flipped every generator
- * into compare mode, and no single process could ever do both.
+ * Concatenates named character classes into one, failing on a character two of
+ * them both hold: a composed class is a partition of its parts, so every
+ * character keeps exactly one owner.
  */
-function checkRequested() {
-  return process.argv.includes('--check');
-}
-
-/**
- * Writes a generated artifact, or under `--check` compares and exits non-zero.
- *
- * `--check` exists so a test can gate these outputs: the generators write to
- * fixed repository paths, so a gate that simply ran them would mutate the tree
- * it is checking. Until 2026-08-11 nothing verified any of them and a hand-edit
- * to a generated file was undetectable.
- */
-function writeGenerated(repoRoot, outputPath, content) {
-  const relative = path.relative(repoRoot, outputPath);
-  const existing = fs.existsSync(outputPath) ? fs.readFileSync(outputPath, 'utf8') : null;
-  const matches = existing === content;
-  if (checkRequested()) {
-    if (!matches) {
-      console.error(
-        `STALE: ${outputPath} does not match spec/symbols/symbol_registry.json. ` +
-          'Regenerate with `just symbols-gen`.',
-      );
-      // Sets the code rather than exiting, so a generator with more than one
-      // output reports ALL of its stale files instead of only the first. The
-      // process still exits non-zero, which is all the drift gate reads.
-      process.exitCode = 1;
-      return;
+function disjointUnion(name, parts) {
+  const owner = new Map();
+  for (const [key, values] of parts) {
+    for (const symbol of values) {
+      const earlier = owner.get(symbol);
+      if (earlier !== undefined) {
+        fail(`${name}: ${JSON.stringify(symbol)} is in both ${earlier} and ${key}`);
+      }
+      owner.set(symbol, key);
     }
-    console.log(`current: ${relative}`);
-    return;
   }
-  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-  if (!matches) fs.writeFileSync(outputPath, content, 'utf8');
-  // Says which of the two things happened. It used to say "updated" for a file
-  // it had just decided not to write, so a no-op regeneration looked like five
-  // rewrites.
-  console.log(`${matches ? 'unchanged' : 'updated'}: ${relative}`);
+  return [...owner.keys()];
 }
 
 /**
@@ -281,6 +270,42 @@ function loadRegistry() {
     categories[key] = values;
   }
 
+  // Each union is composed here, once, and every generator reads the composed
+  // set rather than restating it. The parts of a union must be disjoint, or
+  // one of them restates another and the composition hides which owner a
+  // character belongs to.
+  //
+  // A %mor lemma's first character refuses what a later character refuses
+  // plus the CHAT markers a lemma may hold only inside it.
+  categories.mor_lemma_forbidden_first_symbols = disjointUnion(
+    'mor_lemma_forbidden_first_symbols',
+    ['mor_lemma_forbidden_rest_symbols', 'mor_lemma_forbidden_start_extra_symbols']
+      .map((key) => [key, categories[key]]),
+  );
+  // A %mor part of speech is a POSITIVE class: ASCII letters and
+  // digits, in parts joined by the separator. The lexers read the union; the
+  // model's PosCategory admission also checks that each separator has a
+  // nonempty part on each side, which no character class states.
+  for (const symbol of [...categories.mor_pos_part_symbols, ...categories.mor_pos_separator_symbols]) {
+    if (symbol.codePointAt(0) >= 0x80) {
+      fail(`a %mor part of speech is ASCII; ${JSON.stringify(symbol)} is not`);
+    }
+  }
+  if (categories.mor_pos_separator_symbols.length !== 1) {
+    fail('mor_pos_separator_symbols must hold exactly one separator');
+  }
+  categories.mor_pos_symbols = disjointUnion(
+    'mor_pos_symbols',
+    ['mor_pos_part_symbols', 'mor_pos_separator_symbols'].map((key) => [key, categories[key]]),
+  );
+
+  categories.phon_bare_marks = [
+    ...categories.phon_stress_marks,
+    ...categories.phon_syllable_boundaries,
+    ...categories.phon_intra_word_pauses,
+    ...categories.phon_other_marks,
+  ];
+
   return { repoRoot, symbols, categories };
 }
 
@@ -294,5 +319,4 @@ module.exports = {
   rustLiteral,
   rustVariant,
   rustfmt,
-  writeGenerated,
 };

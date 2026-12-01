@@ -1,0 +1,8 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+*CHI:	give me the stuff@x .
+%mor:	verb|give-Imp pron|I-Prs-Acc-S1 det|the-Def-Art x|stuff .
+@End

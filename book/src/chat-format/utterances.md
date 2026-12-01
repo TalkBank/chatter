@@ -91,7 +91,7 @@ Common group annotations:
 - `(.)`: short pause
 - `(..)`: medium pause
 - `(...)`: long pause
-- `(1.5)`: timed pause in seconds
+- `(1.5)`: timed pause in seconds (`(.5)` is half a second, `(1:05.15)` a minute and 5.15 seconds)
 - `&=laughs`: paralinguistic event
 - `&-uh`: filler
 

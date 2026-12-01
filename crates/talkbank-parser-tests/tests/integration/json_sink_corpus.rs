@@ -4,8 +4,22 @@ use std::io::Cursor;
 use talkbank_model::model::{ContentStructure, Descend, Line, WriteChat};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::chat_corpus::ChatCorpus;
-use talkbank_parser_tests::test_error::strict_parse;
 
+// Test concurrency talkbank-parser-tests-json-sink-corpus-isolation: onceLock serializes native
+// fixture admission and shares immutable results; each writer matrix owns its buffer and cursor.
+
+// Test state talkbank-parser-tests-json-sink-corpus-state: immutable admitted reference fixtures;
+// bounded in-memory Cursor buffers model write exhaustion. No OS writer or temporary file is
+// needed for this serde contract.
+
+/// Guards: Word JSON writers preserve every prefix and report truncation
+/// Kind: wire
+/// Not a type: Immutable ChatFixture owns bytes and its OnceLock-admitted native model. Bounded
+///   Cursor slices implement the shared Write effect double; each observed wire layout retains one
+///   complete encoding through its capacity matrix. Real serde writes into capacities inside UTF-8
+///   and field bytes must return I/O refusal and retain the exact accepted prefix.
+/// State: [talkbank-parser-tests-json-sink-corpus-state]
+/// Concurrency: [talkbank-parser-tests-json-sink-corpus-isolation]
 #[test]
 fn reference_word_json_propagates_bounded_output_failure() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -14,7 +28,9 @@ fn reference_word_json_propagates_bounded_output_failure() {
     let mut fields = BTreeSet::new();
     let mut refusals = 0;
     for fixture in corpus.fixtures() {
-        let file = strict_parse(parser.parse_chat_file(fixture.source())).expect("reference parse");
+        let file = fixture
+            .parsed_tree_sitter(&parser)
+            .expect("reference parse");
         for utterance in file.utterances() {
             for item in &utterance.main.content.content {
                 item.structure().walk(&mut |structure| {
@@ -52,6 +68,14 @@ fn reference_word_json_propagates_bounded_output_failure() {
     );
 }
 
+/// Guards: Header and dependent JSON writers propagate bounded sink failure
+/// Kind: wire
+/// Not a type: Immutable ChatFixture owns bytes and its OnceLock-admitted native model. Bounded
+///   Cursor slices implement the shared Write effect double; each observed wire layout retains one
+///   complete encoding through its capacity matrix. Actual tagged reference layouts must preserve
+///   byte prefixes at every short capacity and succeed at exact capacity.
+/// State: [talkbank-parser-tests-json-sink-corpus-state]
+/// Concurrency: [talkbank-parser-tests-json-sink-corpus-isolation]
 #[test]
 fn reference_header_and_tier_json_propagate_bounded_output_failure() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -59,12 +83,21 @@ fn reference_header_and_tier_json_propagate_bounded_output_failure() {
     let mut headers = BTreeSet::new();
     let mut tiers = BTreeSet::new();
     for fixture in corpus.fixtures() {
-        let file = strict_parse(parser.parse_chat_file(fixture.source())).expect("reference parse");
-        for line in &file.lines {
+        let file = fixture
+            .parsed_tree_sitter(&parser)
+            .expect("reference parse");
+        for line in file.lines() {
             match line {
-                Line::Header { header, .. } => {
-                    if headers.insert(wire_layout(header)) {
-                        assert!(assert_json_refusals(header, fixture.path()) > 0);
+                Line::Record(record) => panic!("a test fixture holds a file record: {record:?}"),
+                Line::Unreadable(line) => {
+                    panic!(
+                        "a test fixture holds an unreadable line: {:?}",
+                        line.bytes()
+                    )
+                }
+                Line::Header(header) => {
+                    if headers.insert(wire_layout(header.header())) {
+                        assert!(assert_json_refusals(header.header(), fixture.path()) > 0);
                     }
                 }
                 Line::Utterance(utterance) => {

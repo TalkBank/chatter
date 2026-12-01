@@ -13,7 +13,7 @@
 //! - `write_chat`: CHAT serialization for header values
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Languages_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Participants_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#ID_Header>
@@ -35,14 +35,15 @@ pub use unparsed::{
 // Re-export everything from the split modules
 pub use codes::*;
 pub use enums::*;
-pub use gem::{GemEndFailure, GemEvent, GemPair, GemState, UnclosedGem};
+pub use gem::{GemBegin, GemEndFailure, GemEvent, GemPair, GemState, UnclosedGem};
 pub use header_enum::{
-    BlankContent, CaOptionEffect, ChatOptionFlag, ChatOptionFlags, CommentContent, EmptyHeader,
-    FixedKind, GemKind, Header, HeaderContent, HeaderKind, HeaderPrefix, HeaderText, LanguageCodes,
-    MALFORMED_HEADER_CONTENT, MalformedOptionList, ParticipantEntries, PlainKind, QualifiedKind,
-    StructuredKind, TextKind, WrittenSeparator,
+    BlankContent, CaOptionEffect, ChatOptionFlag, ChatOptionFlags, CommentContent,
+    CommentTextError, EmptyHeader, FixedKind, GemKind, Header, HeaderContent, HeaderKind,
+    HeaderPrefix, HeaderText, LanguageCodes, MALFORMED_HEADER_CONTENT, MalformedOptionList,
+    ParticipantEntries, ParticipantGap, ParticipantListGap, ParticipantSpacing, PlainKind,
+    QualifiedKind, StructuredKind, TextKind, WrittenSeparator,
 };
-pub use id::IDHeader;
+pub use id::{IDHeader, IdFieldsRead, RequiredIdField, WrittenIdField};
 pub use media::{DeclaredRecording, MediaHeader};
 pub use types_header::*;
 

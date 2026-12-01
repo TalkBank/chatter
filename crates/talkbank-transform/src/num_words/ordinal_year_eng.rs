@@ -229,6 +229,15 @@ mod tests {
     use super::*;
     use serde::Deserialize;
 
+    /// Guards: English decade admission preserves unsupported complete source tokens.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. Unaligned out-of-range and
+    ///   overflowing decades must pass through while supported zero-padded spellings render their
+    ///   selected plural forms.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn decade_admission_preserves_unsupported_spelling_at_the_public_boundary() {
         for input in [
@@ -272,6 +281,14 @@ mod tests {
 
     /// Check the retained lexical fixture, including the reviewed CHAT
     /// punctuation policy rather than general-purpose prose-format parity.
+    /// Guards: English ordinal output follows the retained CHAT spelling artifact.
+    /// Kind: contract
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. Every embedded ordinal fixture key
+    ///   must render its authored lexical value after numeric domain admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn ordinals_match_chat_spelling_fixture() {
         let f = load_fixtures();
@@ -286,6 +303,14 @@ mod tests {
     }
 
     /// Same cross-check for year forms over 1900-2100.
+    /// Guards: English year output follows the retained independent lexical artifact.
+    /// Kind: contract
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. Every embedded year fixture key must
+    ///   render its retained num2words spelling after supported-year admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn years_match_num2words_fixture() {
         let f = load_fixtures();
@@ -301,6 +326,14 @@ mod tests {
 
     /// Decade composition: year + pluralize. Spot-check the cases
     /// users will actually see (Whisper "1950s" / "80s" output).
+    /// Guards: English decades pluralize the admitted spoken year form.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. Ten authored cases from short
+    ///   decades through century-aligned twenty-nine-nineties pin the lexical pluralization policy.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn decade_pluralizes_year_form() {
         for (n, expected) in [
@@ -321,6 +354,15 @@ mod tests {
     }
 
     /// Checked admission owns the range; unsupported values cannot reach composition.
+    /// Guards: English ordinal admission bounds numeric composition at its raw edge.
+    /// Kind: boundary
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. Boundary integers through unsigned
+    ///   maximum and zero-padded overflowing suffix tokens must admit or preserve their exact
+    ///   source appropriately.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn ordinal_admission_bounds_composition_and_preserves_rejected_spelling() {
         for value in [0, 19, 99, 999, 9999] {

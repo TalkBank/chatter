@@ -2,54 +2,28 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#OverlapMarkers>
 
+use super::super::recovery::{ContentsPlace, Flank, SlotLayout, keep_view_sink};
 use crate::error::ErrorSink;
-use crate::generated_traversal::{
-    AsRawNode, ContentsChildren, ContentsNode, KindAdmitted, SourceBound, SourceChildren,
+use crate::generated_views::{AsRawNode, ContentsNode, SourceBound, SourceMember, SourceWalk};
+use crate::model::{BracketedContent, BracketedItem, UtteranceContent};
+use crate::parser::tree_parsing::main_tier::structure::contents::parse_main_tier_contents;
+use crate::parser::typed_cst::{
+    CstFailure, GeneratedPosition, report_admission, required_view_member,
 };
-use crate::model::{BracketedItem, UtteranceContent};
-use crate::parser::typed_cst::ExtractCanonical;
 use talkbank_model::ParseOutcome;
 
-use crate::parser::tree_parsing::main_tier::structure::contents::parse_contents;
-
-/// Extract a bracketed construct's `contents` under the admitted proof.
-///
-/// The enclosing producer has already admitted this node's source range.
-/// `None` means nested grammar admission failed and was reported; callers
-/// yield no items and add no second diagnostic.
-pub(crate) fn contents_of<'tree, 'source>(
-    bound: SourceBound<'tree, 'source, ContentsNode<'tree>>,
-    errors: &impl ErrorSink,
-) -> Option<SourceChildren<'tree, 'source, ContentsChildren<'tree, KindAdmitted>>> {
-    // Admitted, like the tier body's `contents`, so the walker below
-    // receives the proof that empties its rule-kind MISSING arms.
-    let extraction = bound.extract_canonical();
-    crate::parser::typed_cst::report_admission(extraction, bound.raw_node(), bound.source(), errors)
-        .ok()
-}
-
-/// Parse an extracted `contents` node inside brackets into `BracketedItem`s.
-///
-/// The one `contents` grammar rule serves the tier body and every bracketed
-/// construct, so this is the one walker
-/// ([`parse_contents`]) in its bracketed region, followed by the total
-/// conversion below. Until 2026-09-08 the angle group, the quotation, the
-/// pho group and the sin group each walked `contents` with their own copy
-/// of a `node.kind()` match and a shared second dispatcher
-/// (`group/nested.rs`) beneath it.
-/// A producer failure is reported here and returned as rejection, never an
-/// empty successful vector. Callers still surface their enclosing recovery.
+/// Bracketed and top-level contents share the one source-bound walk.
 pub(crate) fn parse_group_contents<'tree>(
-    contents: &SourceChildren<'tree, '_, ContentsChildren<'tree, KindAdmitted>>,
+    contents: SourceBound<'tree, '_, ContentsNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<Vec<BracketedItem>> {
-    match crate::parser::typed_cst::report_admission(
-        parse_contents(contents, errors),
-        contents.parent().raw_node(),
+    match report_admission(
+        parse_main_tier_contents(contents, errors),
+        contents.raw_node(),
         contents.source(),
         errors,
     ) {
@@ -58,6 +32,54 @@ pub(crate) fn parse_group_contents<'tree>(
         }
         Err(_) => ParseOutcome::Rejected,
     }
+}
+
+/// Close a group or quotation around its source-owned contents.
+pub(crate) fn lower_bracketed_contents<'tree, R>(
+    walk: &SourceWalk<'tree, '_, R>,
+    contents: SourceMember<'tree, '_>,
+    close: SourceMember<'tree, '_>,
+    rule: &'static str,
+    errors: &impl ErrorSink,
+    past: &mut Flank,
+) -> ParseOutcome<BracketedContent> {
+    let parent = walk.source();
+    let projected = required_view_member::<ContentsNode>(contents, rule, "contents");
+    let Ok(contents) = report_admission(projected, parent.raw_node(), parent.source(), errors)
+    else {
+        crate::parser::tree_parsing::parser_helpers::surface_view_displaced(walk, rule, errors);
+        return ParseOutcome::Rejected;
+    };
+    let close_start = match close {
+        SourceMember::Present(close) | SourceMember::Missing(close) => {
+            close.raw_node().start_byte()
+        }
+        SourceMember::Absent => {
+            let fault = CstFailure::AbsentRequiredPosition {
+                rule,
+                position: GeneratedPosition::new("closing delimiter"),
+            };
+            let _ = report_admission::<()>(Err(fault), parent.raw_node(), parent.source(), errors);
+            return ParseOutcome::Rejected;
+        }
+    };
+    let items = parse_group_contents(contents, errors);
+    let layout = SlotLayout::new(
+        None,
+        ContentsPlace::At(contents.raw_node().byte_range()),
+        Some(close_start),
+    );
+    let displaced = keep_view_sink(walk, rule, &layout, errors);
+    let ParseOutcome::Parsed(items) = items else {
+        past.append_past(displaced.abandon());
+        return ParseOutcome::Rejected;
+    };
+    let (items, tail) = displaced.around(items, BracketedItem::Unreadable);
+    past.append_past(tail);
+    if items.is_empty() {
+        return ParseOutcome::Rejected;
+    }
+    ParseOutcome::Parsed(BracketedContent::new(items))
 }
 
 /// Convert `UtteranceContent` into `BracketedItem` when the content is valid inside a bracketed tier.
@@ -95,10 +117,11 @@ pub(crate) fn convert_to_group_content(content: UtteranceContent) -> BracketedIt
         UtteranceContent::AnnotatedAction(ann) => BracketedItem::AnnotatedAction(ann),
         UtteranceContent::Group(group) => BracketedItem::Group(group),
         UtteranceContent::OverlapPoint(marker) => BracketedItem::OverlapPoint(marker),
-        UtteranceContent::Separator(sep) => BracketedItem::Separator(sep.clone()),
+        UtteranceContent::Separator(sep) => BracketedItem::Separator(sep),
         UtteranceContent::InternalBullet(bullet) => BracketedItem::InternalBullet(bullet),
         UtteranceContent::Freecode(freecode) => BracketedItem::Freecode(freecode),
         UtteranceContent::OrphanAnnotation(raw) => BracketedItem::OrphanAnnotation(raw),
+        UtteranceContent::Unreadable(stretch) => BracketedItem::Unreadable(stretch),
         UtteranceContent::LongFeatureBegin(marker) => BracketedItem::LongFeatureBegin(marker),
         UtteranceContent::LongFeatureEnd(marker) => BracketedItem::LongFeatureEnd(marker),
         UtteranceContent::NonvocalBegin(marker) => BracketedItem::NonvocalBegin(marker),
@@ -106,7 +129,7 @@ pub(crate) fn convert_to_group_content(content: UtteranceContent) -> BracketedIt
         UtteranceContent::NonvocalSimple(marker) => BracketedItem::NonvocalSimple(marker),
         UtteranceContent::UnderlineBegin(marker) => BracketedItem::UnderlineBegin(marker),
         UtteranceContent::UnderlineEnd(marker) => BracketedItem::UnderlineEnd(marker),
-        UtteranceContent::OtherSpokenEvent(event) => BracketedItem::OtherSpokenEvent(event.clone()),
+        UtteranceContent::OtherSpokenEvent(event) => BracketedItem::OtherSpokenEvent(event),
         // Groups CAN contain annotated groups (e.g., retraces inside pho groups)
         UtteranceContent::AnnotatedGroup(ann) => BracketedItem::AnnotatedGroup(ann),
         UtteranceContent::Retrace(retrace) => BracketedItem::Retrace(retrace),

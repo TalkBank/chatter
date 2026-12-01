@@ -1,13 +1,12 @@
 //! Structural roundtrip property tests for %gra tiers.
 //!
 //! Generates valid dependency graphs (index|head|relation triples) and verifies
-//! parse → serialize → reparse stability across both parsers.
+//! parse → serialize → reparse stability through the native parser.
 
 use proptest::prelude::*;
-use talkbank_model::ErrorCollector;
 use talkbank_parser::TreeSitterParser;
 
-use super::slow_test_config;
+use super::{FragmentObservation, slow_test_config};
 
 /// Strategy for grammatical relation labels (common UD relations).
 fn relation_label() -> impl Strategy<Value = &'static str> {
@@ -66,60 +65,69 @@ fn gra_content(n: usize) -> impl Strategy<Value = String> {
     })
 }
 
-/// Helper: parse gra tier content with the tree-sitter parser.
-fn parse_gra(input: &str) -> Option<String> {
-    let ts = TreeSitterParser::new().ok()?;
-    let errors = ErrorCollector::new();
-    let parsed = ts.parse_gra_tier_fragment(input, 0, &errors);
-    parsed.into_option().map(|tier| tier.to_content())
-}
-
 proptest! {
     #![proptest_config(slow_test_config())]
 
+    // Test concurrency native-state-fragment-observations-isolation: native state and fragment observations are local to
+    // each case. Proptest manages source-file failure persistence.
+
+    // Test state proptest-samples-declared-syntactic-state: proptest samples declared syntactic components under the twenty-
+    // case configuration. Each case owns one native parser and collectors and may persist
+    // minimized failures under the runner default policy.
+
     /// Small dependency graph (2-3 relations) roundtrips.
+    /// Guards: Generated small grammar tiers preserve complete source serialization.
+    /// Kind: contract
+    /// Not a type: FragmentObservation carries the exact native source with its admitted model and
+    ///   exposes shared read-only operations. Concrete constructors select the word main MOR or GRA
+    ///   entry, and refusal or findings prevent a positive observation. Two- and three-relation
+    ///   source encodings with selected indices heads and labels must admit without findings and
+    ///   roundtrip exactly.
+    /// State: [proptest-samples-declared-syntactic-state]
+    /// Concurrency: [native-state-fragment-observations-isolation]
     #[test]
     fn small_gra_roundtrip(content in gra_content(2).prop_union(gra_content(3))) {
-        if let Some(output) = parse_gra(&content) {
-            prop_assert_eq!(
-                &output, &content,
-                "[tree-sitter] roundtrip: '{}' -> '{}'",
-                content, output
-            );
-        }
+        let parser = TreeSitterParser::new().map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let observed = FragmentObservation::parse_gra(&parser, &content)?;
+        let output = observed.model().to_content();
+        prop_assert_eq!(output.as_str(), observed.source());
     }
 
     /// Medium dependency graph (4-6 relations) roundtrips.
+    /// Guards: Generated medium grammar tiers preserve complete source serialization.
+    /// Kind: contract
+    /// Not a type: FragmentObservation carries the exact native source with its admitted model and
+    ///   exposes shared read-only operations. Concrete constructors select the word main MOR or GRA
+    ///   entry, and refusal or findings prevent a positive observation. Four-to-six-relation source
+    ///   encodings must admit without findings and retain every ordered relation in writer output.
+    /// State: [proptest-samples-declared-syntactic-state]
+    /// Concurrency: [native-state-fragment-observations-isolation]
     #[test]
     fn medium_gra_roundtrip(
         content in (4..=6usize).prop_flat_map(gra_content)
     ) {
-        if let Some(output) = parse_gra(&content) {
-            prop_assert_eq!(
-                &output, &content,
-                "[tree-sitter] roundtrip: '{}' -> '{}'",
-                content, output
-            );
-        }
+        let parser = TreeSitterParser::new().map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let observed = FragmentObservation::parse_gra(&parser, &content)?;
+        let output = observed.model().to_content();
+        prop_assert_eq!(output.as_str(), observed.source());
     }
 
     /// Double roundtrip is stable for gra tiers.
+    /// Guards: Generated grammar tier serialization reaches a native fixed point.
+    /// Kind: contract
+    /// Not a type: FragmentObservation carries the exact native source with its admitted model and
+    ///   exposes shared read-only operations. Concrete constructors select the word main MOR or GRA
+    ///   entry, and refusal or findings prevent a positive observation. Three-relation source must
+    ///   admit at both parses with no findings and yield identical content after the second writer
+    ///   pass.
+    /// State: [proptest-samples-declared-syntactic-state]
+    /// Concurrency: [native-state-fragment-observations-isolation]
     #[test]
     fn gra_double_roundtrip_stable(content in gra_content(3)) {
-        if let Ok(ts) = TreeSitterParser::new() {
-            let e1 = ErrorCollector::new();
-            if let Some(tier1) = ts.parse_gra_tier_fragment(&content, 0, &e1).into_option() {
-                let chat1 = tier1.to_content();
-                let e2 = ErrorCollector::new();
-                if let Some(tier2) = ts.parse_gra_tier_fragment(&chat1, 0, &e2).into_option() {
-                    let chat2 = tier2.to_content();
-                    prop_assert_eq!(
-                        &chat1, &chat2,
-                        "double roundtrip unstable: '{}' -> '{}' -> '{}'",
-                        content, chat1, chat2
-                    );
-                }
-            }
-        }
+        let parser = TreeSitterParser::new().map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let observed = FragmentObservation::parse_gra(&parser, &content)?;
+        let output = observed.model().to_content();
+        let second = FragmentObservation::parse_gra(&parser, &output)?;
+        prop_assert_eq!(second.model().to_content(), output);
     }
 }

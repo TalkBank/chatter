@@ -4,32 +4,50 @@
 //! fragment, no synthetic full-document wrapper needed.
 //!
 //! CHAT reference anchors:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 use super::TreeSitterParser;
+use super::helpers::{FragmentChoice, FragmentRoot};
+use crate::api::fragment::reported;
 use crate::api::fragment::{ParsedFragment, WrappedFragment};
 use crate::error::{
-    DiagnosticLocation, ErrorCode, ErrorContext, ParseError, ParseErrors, ParseResult, Severity,
+    DiagnosticLocation, ErrorCode, ErrorContext, ParseError, ParseErrors, ParseResult,
 };
-use crate::generated_traversal::{
-    AsRawNode, FromNodeKind, MainTierNode, NodeSlot, SourceBound, SourceFileChoice, SourceFileNode,
-    extract_source_file,
-};
+use crate::generated_views::{AsRawNode, MainTierNode, SourceBound};
 use crate::model::MainTier;
 use crate::parser::tree_parsing::helpers::analyze_bound_error_node;
 use crate::parser::tree_parsing::main_tier::structure::convert_main_tier_node;
+use talkbank_model::{ErrorSink, ParseOutcome};
 
-/// Parse one main tier line into `MainTier`.
+/// Lower one main tier line into `MainTier`, in input coordinates.
 ///
 /// With multi-root grammar, the input (e.g., `*CHI:\thello .`) is parsed
 /// directly as a main_tier fragment. Admission requires the typed main tier
-/// to account for the entire `source_file`.
-pub(super) fn parse_main_tier(parser: &TreeSitterParser, input: &str) -> ParseResult<MainTier> {
+/// to account for the entire `source_file`. Every diagnostic reaches
+/// `errors`; a tier lowered past one is still returned, for the fragment
+/// admission to refuse.
+pub(super) fn lower_main_tier(
+    parser: &TreeSitterParser,
+    input: &str,
+    errors: &impl ErrorSink,
+) -> ParseOutcome<MainTier> {
     // Multi-root needs only a line terminator, never document scaffolding.
     let newline = if input.ends_with('\n') { "" } else { "\n" };
-    let fragment = WrappedFragment::local(&[], input, newline)?;
-    let parsed = fragment.parse(parser)?;
-    MainTierFragment::admit(&parsed)?.lower()
+    let ParseOutcome::Parsed(fragment) =
+        reported(WrappedFragment::local(&[], input, newline), errors)
+    else {
+        return ParseOutcome::Rejected;
+    };
+    let ParseOutcome::Parsed(parsed) = reported(fragment.parse(parser), errors) else {
+        return ParseOutcome::Rejected;
+    };
+    match MainTierFragment::admit(&parsed) {
+        Ok(admitted) => admitted.lower(errors),
+        Err(refused) => {
+            errors.report_vec(refused.into_error_vec());
+            ParseOutcome::Rejected
+        }
+    }
 }
 
 /// Evidence that the typed main-tier node accounts for the complete parse source.
@@ -47,23 +65,25 @@ impl<'tree, 'source, 'input> MainTierFragment<'tree, 'source, 'input> {
         let failure = |code, message: &str| {
             ParseErrors::from(vec![fragment.whole_input_error(
                 code,
-                Severity::Error,
                 fragment.input(),
                 message,
             )])
         };
-        let root = SourceFileNode::from_node(parsed.root_node())
+        let root = FragmentRoot::inspect(parsed)
+            .map_err(|error| {
+                failure(
+                    ErrorCode::InternalError,
+                    &format!("Main-tier root is unreadable: {error}"),
+                )
+            })?
             .ok_or_else(|| failure(ErrorCode::TreeParsingError, "Expected source_file root"))?;
-        let children = extract_source_file(root);
-        let NodeSlot::Present(SourceFileChoice::MainTier(node)) = children.content.slot() else {
+        let Some(FragmentChoice::MainTier(node)) = root.choice() else {
             return Err(failure(
                 ErrorCode::MissingMainTier,
                 "Expected exactly one complete main-tier fragment",
             ));
         };
-        if !children.unexpected.is_empty()
-            || !children.trailing_extras.is_empty()
-            || !children.content.leading_extras().is_empty()
+        if root.has_surplus()
             || !fragment.covers_whole_source(parsed_fragment.node_span(node.raw_node()))
         {
             return Err(failure(
@@ -72,42 +92,43 @@ impl<'tree, 'source, 'input> MainTierFragment<'tree, 'source, 'input> {
             ));
         }
         Ok(Self {
-            source: parsed.bind_typed(*node).map_err(|error| {
-                failure(
-                    ErrorCode::InternalError,
-                    &format!("Main-tier node is not bound to its parse source: {error}"),
-                )
-            })?,
+            source: node,
             parsed: parsed_fragment,
         })
     }
 
-    fn lower(self) -> ParseResult<MainTier> {
+    fn lower(self, errors: &impl ErrorSink) -> ParseOutcome<MainTier> {
+        // A tree with recovery nodes reports them, located in the caller's
+        // input, and is not lowered: the recovery nodes are the finding.
         if self.source.raw_node().has_error() {
-            let errors = self.collect_errors();
-            if !errors.is_empty() {
-                return Err(errors);
+            let found = self.collect_errors();
+            if found.is_empty() {
+                // A recovery node the walk could not describe: this
+                // backend's defect, reported as one, never a silent lowering
+                // of a recovered tree.
+                let _ = talkbank_model::RecoveryFinding::report_tool_failure(
+                    errors,
+                    talkbank_model::Span::new(0, self.parsed.fragment().input().len()),
+                    "a main-tier fragment holds recovery that no diagnostic describes",
+                );
+            } else {
+                errors.report_vec(found.into_error_vec());
             }
+            return ParseOutcome::Rejected;
         }
         let Self { source, parsed } = self;
         let fragment = parsed.fragment();
         // Convert the main_tier node to MainTier model; its spans are
-        // synthetic until the wrapper projects them.
-        let errors_sink = crate::error::ErrorCollector::new();
-        let main_tier = parsed.lowered(convert_main_tier_node(
-            source,
-            &fragment.error_sink(&errors_sink),
-        ));
-
-        let tier_errors = errors_sink.into_vec();
-        let has_actual_errors = tier_errors
-            .iter()
-            .any(|e| matches!(e.severity, Severity::Error));
-        match main_tier.try_map(|lowered| lowered.ok().filter(|_| !has_actual_errors).ok_or(())) {
-            Ok(main_tier) => fragment.rebase_main_tier(main_tier),
+        // synthetic until the wrapper projects them. Every diagnostic of the
+        // conversion reaches the caller; a tier lowered past an error is
+        // returned for the fragment admission to refuse.
+        let main_tier =
+            parsed.lowered(convert_main_tier_node(source, &fragment.error_sink(errors)));
+        match main_tier.try_map(|lowered| lowered.map_err(drop)) {
+            Ok(main_tier) => reported(fragment.rebase_main_tier(main_tier), errors),
             // A rejection carries evidence that its producer already reported
-            // a diagnostic to this collector. No synthetic fallback is needed.
-            Err(()) => Err(ParseErrors::from(tier_errors)),
+            // a diagnostic to this sink. No synthetic fallback is needed.
+            Err(()) => ParseOutcome::Rejected,
         }
     }
 
@@ -124,7 +145,6 @@ impl<'tree, 'source, 'input> MainTierFragment<'tree, 'source, 'input> {
                 Err(error) => {
                     errors.push(fragment.whole_input_error(
                         ErrorCode::InternalError,
-                        Severity::Error,
                         input,
                         format!("Main-tier recovery source binding failed: {error}"),
                     ));
@@ -141,7 +161,6 @@ impl<'tree, 'source, 'input> MainTierFragment<'tree, 'source, 'input> {
                 errors.push(
                     ParseError::new(
                         ErrorCode::MissingNode,
-                        Severity::Error,
                         DiagnosticLocation::from_offsets(start, start),
                         ErrorContext::new(input, talkbank_model::Span::new(start, start), ""),
                         format!("Missing '{}'", node.kind()),
@@ -163,7 +182,6 @@ impl<'tree, 'source, 'input> MainTierFragment<'tree, 'source, 'input> {
                     }
                     None => errors.push(fragment.whole_input_error(
                         ErrorCode::InternalError,
-                        Severity::Error,
                         input,
                         "Main-tier recovery range is not a UTF-8 slice of its caller input",
                     )),

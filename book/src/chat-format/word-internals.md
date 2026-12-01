@@ -39,31 +39,31 @@ grammar or a claim that its children may appear in any order.
 
 ```mermaid
 flowchart TD
-    sw["standalone_word\n(grammar.js, prec.right 6)"]
+    sw["standalone_word<br/>(grammar.js, prec.right 6)"]
 
-    zero["zero\n'0' -- omission prefix"]
-    wp["word_prefix\n'&amp;-' filler | '&amp;~' nonword | '&amp;+' fragment"]
+    zero["zero<br/>'0' -- omission prefix"]
+    wp["word_prefix<br/>'&amp;-' filler | '&amp;~' nonword | '&amp;+' fragment"]
 
-    wb["word_body\n(required)"]
-    fm["form_marker\n@b, @c, @d, @z:label, ..."]
-    wls["word_lang_suffix\n@s, @s:eng, @s:eng+fra"]
-    pos["pos_tag\n$n, $v, $adj, ..."]
+    wb["word_body<br/>(required)"]
+    fm["form_marker<br/>@b, @c, @d, @z:label, ..."]
+    wls["word_lang_suffix<br/>@s, @s:eng, @s:eng+fra"]
+    pos["pos_tag<br/>$n, $v, $adj, ..."]
 
     sw -->|"optional prefix"| zero & wp
     sw -->|"required"| wb
     sw -->|"optional suffix"| fm & wls
     sw -->|"optional"| pos
 
-    ws["word_segment\npure spoken text"]
-    short["shortening\n'(text)' omitted sound"]
-    sm["stress_marker\nprimary or secondary"]
-    len["lengthening\n':' one or more colons"]
-    op["overlap_point\none of four brackets"]
-    cae["ca_element\nsingle CA marker"]
-    cad["ca_delimiter\npaired CA marker"]
-    ub["underline_begin\ncontrol char pair"]
-    ue["underline_end\ncontrol char pair"]
-    cm["'+'\ncompound marker"]
+    ws["word_segment<br/>pure spoken text"]
+    short["shortening<br/>'(' text and '_' items ')' omitted sound"]
+    sm["stress_marker<br/>primary or secondary"]
+    len["lengthening<br/>':' one or more colons"]
+    op["overlap_point<br/>one of four brackets"]
+    cae["ca_element<br/>single CA marker"]
+    cad["ca_delimiter<br/>paired CA marker"]
+    ub["underline_begin<br/>control char pair"]
+    ue["underline_end<br/>control char pair"]
+    cm["'+'<br/>compound marker"]
 
     wb -->|"examples of ordered children"| ws & short & sm & len & op & cae & cad & ub & ue & cm
 ```
@@ -200,7 +200,7 @@ one-to-one node mapping.
 |---|---|---|---|
 | `word_segment` | `Text` | `WordText(RecoveryText)` | `hello`, `want` |
 | folded body of a `@u` word | `Phonetic` | `WordPhonetic(RecoveryText)` | `rɛmbə˞` in `rɛmbə˞@u` |
-| `shortening` | `Shortening` | `WordShortening(RecoveryText)` | `(be)` in `(be)cause` |
+| `shortening` | `Shortening` | `WordShortening` (two `ShorteningMarker`s, a `NonEmptyVec<ShorteningItem>` body) | `(be)` in `(be)cause`; `(a_b)` holds a `Linkage` item |
 | `overlap_point` | `OverlapPoint` | `OverlapPoint` | `⌈`, `⌉2` |
 | `ca_element` | `CAElement` | `CAElement` | `↑`, `↓` |
 | `ca_delimiter` | `CADelimiter` | `CADelimiter` | `∆`, `°` |
@@ -211,49 +211,155 @@ one-to-one node mapping.
 | `underline_end` | `UnderlineEnd` | `UnderlineMarker` | `\x02\x02` |
 | `+` (compound) | `CompoundMarker` | `WordCompoundMarker` | `+` in `ice+cream` |
 | `~` (clitic boundary) | `CliticBoundary` | `WordCliticBoundary` | `~` in `le~ha` |
+| `underscore` | `LinkageMarker` | `WordLinkageMarker` | `_` in `Santa_Claus` |
 
 ### cleaned_text()
 
-`Word::cleaned_text()` concatenates the `Spoken` contributions produced by
-`lexical_parts()`. That iterator classifies `Text`, `Phonetic` and `Shortening`
-leaves in their segment-repetition context: text inside a `↫...↫` pair is
-`Repeated`, not `Spoken`, and is excluded from the cleaned projection. Other
-structural leaves contribute no text. For example, `↫b-b-b↫boy` projects to
+`Word::cleaned_text()` concatenates each contribution's
+`cleaned_spelling()` from `lexical_parts()`: the text of every `Spoken` and
+`Omitted` contribution, and `_` for each `Linkage` join, since a linkage stays
+one token (`Santa_Claus`). That iterator classifies `Text` and `Phonetic`
+leaves and linkage joins in their segment-repetition and shortening context:
+text between a shortening's parentheses is `Omitted` (restored in the cleaned
+spelling, but not pronounced), text inside a `↫...↫` pair is `Repeated`, not
+`Spoken`, and is excluded from the cleaned projection, and a linkage there is
+`Structural`. Other structural leaves contribute no text.
+`LexicalContribution::is_pronounced()` (spoken or repeated text) is the one
+statement of what counts as material for prosodic placement (E245, E246,
+E252), for "the word has spoken material" (E209) and for a word part. For example, `↫b-b-b↫boy` projects to
 `boy`, while `∆fast∆` retains `fast`.
 
-The implementation is owned by `Word::compute_cleaned_text` in `word_type.rs`
-and `WordLexicalParts` in `word/lexical.rs`. Consumers needing repeated sounds
-or compound/clitic boundaries should retain those typed leaves rather than
-try to reconstruct them from cleaned text. This projection is not a universal
-input contract for every NLP engine and is not byte-preserving serialization.
+`WordBody` in `word/body.rs` retains the result of `WordLexicalParts` along
+with its nonempty and marker-spelling evidence. Consumers needing repeated
+sounds or compound and clitic boundaries can read the typed leaves through
+`lexical_parts()`. Use `WriteChat` for canonical CHAT spelling.
+
+### Parts and joins: `Word::parts()`
+
+A word can be written in parts: a compound joins them with `+`
+(`ice+cream`), a linkage with `_` (`Santa_Claus`), a clitic boundary with `~`
+(`le~ha`). Each join is a word item, so the parts are parsed structure, and
+`Word::parts()` (`word/parts.rs`) is the one reader of them. A consumer picks
+its own rendering from the typed parts (one token, the parts, or the parts
+joined by spaces) and never scans text for `+`, `_` or `~`.
+
+```mermaid
+flowchart LR
+    W["Santa_Claus"] --> P["Word::parts()"]
+    P --> A["part 0: Santa"]
+    P --> B["Linkage, part 1: Claus"]
+    P --> C["composition: Linkage"]
+```
+
+- `WordParts` is nonempty by construction: a first part, then each later part
+  with the `Join` (`Compound`, `Linkage`, `Clitic`) before it.
+- Each `WordPart` holds the word items it touches, their `item_range()` (a
+  part that begins or ends inside a shortening touches that whole item), and its
+  `material()`, built from `lexical_parts()`: `Spoken` with a spelling, in
+  which a shortening is restored and CA repetition is left out (`(be)cause` is
+  one part spelled `because`), `Omitted` with its written spelling for a wholly
+  omitted linkage component, or `Repeated` for a part whose only material is
+  CA repetition (the filler `&-↫w-w-w↫`).
+- `PartIndex` is minted only by `WordParts`, so a consumer that renders parts and
+  folds results back indexes the same parts it was given.
+- `composition()` names the whole: `Simple`, `Compound`, `Linkage`,
+  `Cliticized` or `Mixed` (`ice+cream_truck`).
+- `parts()` refuses missing components (`un++do`, `Lady_and_`, `ice+ˈ`)
+  with `WordPartsRefusal::EmptyPart`, which names the part.
+  A wholly omitted component is admitted within a linkage (`how_(about)`)
+  and requires linkage joins at every adjoining boundary. `(a_b)c` retains
+  omitted `a` and partly spoken `bc`. Compound and clitic joins require
+  pronounced material on each side.
+- `parts()` refuses a linkage whose every component is omitted
+  (`(how)_(about)`) with `WordPartsRefusal::NothingPronounced`, so a
+  `WordParts` always holds a pronounced part and no consumer looks for one.
+  Validation reports that word as E209. Use `0how_about` for a completely
+  omitted linkage.
+- The same slot reading supplies E232/E233. A part's material has one type
+  at every step, `PartMaterial<S>`: the reader builds it, admission passes
+  it on and `WordPart::material()` lends it as `PartMaterial<&str>`.
+- Lexical consumers can read the written spelling of omitted components.
+  Acoustic consumers can skip those components while keeping their source
+  positions, and use `LexicalContribution` for the spoken sounds of a
+  partly pronounced component. Apply the word's category first to exclude
+  whole-word omissions such as `0how_about`.
+
+```mermaid
+flowchart LR
+    leaves["Lexical leaves"] --> slots["Slots with adjacent joins"]
+    slots --> admission{"Material admitted at this position?"}
+    admission -->|Pronounced| present["Spoken spelling or repeated material"]
+    admission -->|Omitted linkage component| omission["Omitted spelling"]
+    admission -->|Missing or disallowed| refused["E232 or E233"]
+    slots --> evidence["Whole-word pronunciation"]
+    evidence -->|Unspoken ordinary word| e209["E209"]
+    present --> parts["WordParts when decomposed"]
+    omission --> parts
+```
+
+Producers build the same shape with `Word::joined(location, first, rest)` from
+`LexicalPart`s, which refuse any character the symbol registry reserves for
+word structure, so a part cannot smuggle in a join as text.
+
+`WordText` itself refuses a join, `@`, `(` and `)` on every route in:
+`WordText::new`, a compile-time `word_text!("hello")` literal and JSON import
+all share one admission (`admit_word_text` in `word/content.rs`), and
+compile-time checks tie those characters to the registry's word-segment
+class, which both parsers lex word text by. So a join, a suffix and a
+shortening are always structure. `WordText` does not refuse the whole
+segment class, because it also carries the text of a `@u` word before
+spelling admission folds it into a phonetic form (`tʃɛ:`); `LexicalPart` is
+that admission plus the class, the stricter producer admission. A generated
+`%wor` word is built from its main-tier word's own admitted text runs, each
+linkage join kept as an item, or, for a word spelling admission read as
+phonetic, as its phonetic form with `@u`, so it is the word a parser reads
+back.
 
 ### `@u` phonetic forms are typed phonetic content
 
-A `@u` word is a phonetic transcription (UNIBET or, more
-usually, IPA) standing in a word slot: used when the orthographic word is
-unknown, unintelligible, or a paraphasia, frequently the spoken side of
-a `[: target]` replacement in aphasia data (`rɛmbə˞@u [: remember]`).
+An `@u` word carries a phonetic transcription in a word slot. For example,
+`rɛmbə˞@u [: remember]` records the spoken form with its orthographic target.
 Because its content obeys phonetic conventions rather than orthographic
-word conventions, the parsers fold a `@u` word's body into a single
-`WordContent::Phonetic(WordPhonetic)` node instead of `Text`. This makes
-"orthographic rules apply to orthographic words only" a property of the
-model: word-hygiene rules structurally cannot reach phonetic content.
-The phonetic string itself is deliberately lenient (IPA, ASCII UNIBET,
-and X-SAMPA all pass; only non-emptiness is enforced), matching the
-`%pho` tier's `PhoWord` stance. In `to-json` output the node appears as
-`{"type": "phonetic", "content": "..."}`, and `cleaned_text` remains the
-phonetic string verbatim. The scope is `@u` only: sibling special forms
-(`@b`, `@o`, ...) remain orthographic words.
+word conventions, shared word admission folds a `@u` word's body into a single
+`WordContent::Phonetic(WordPhonetic)` leaf. The phonetic spelling supplies its
+own marker, and whole-body edits preserve the `@u` interpretation. Orthographic
+hygiene checks work on text leaves.
+The model stores the supplied spelling as opaque nonempty text. In `to-json`
+output the node appears as `{"type": "phonetic", "content": "..."}`.
+`cleaned_text` returns the phonetic string verbatim. Sibling special forms
+such as `@b` and `@o` use orthographic word content.
+
+When reading model JSON, Chatter admits a phonetic leaf and its `form_type: "u"`
+together. If the leaf and marker disagree, validation reports E212 and the model
+retains the submitted fields. `Word::content()` returns a borrowed slice for
+either a phonetic leaf or a sequence of structured leaves.
+
+Both parser lowerers append typed written leaves to
+`WrittenWordBodyBuilder`. Text admits its nonempty segments before it enters
+the builder, and a shortening enters whole, as one `WordShortening` item:
+its two parentheses and a nonempty body of `ShorteningItem`s
+(text or linkage). When a producer supplies adjacent text pieces, the
+shortening builder combines them at the body's guaranteed last item; a
+linkage remains a separate item. An unpaired, nested, crossed or empty
+shortening cannot be built on any route, the content constructors and JSON
+included, so no pairing check exists. Lexical walks (`lexical_parts()`, `parts()`,
+`cleaned_text()`) step into the body through `WordLeaf`: a shortening's
+opening parenthesis, each body item and its closing parenthesis, so a `_`
+inside one still splits parts. Its finished buffer can go directly into
+`Word::from_written_body`. Tree-sitter also uses the recorded text presence
+to select the existing recovery outcome when lowering leaves no text.
 
 Examples:
 
 | Input | `content` | `cleaned_text()` |
 |---|---|---|
 | `hello` | `[Text("hello")]` | `hello` |
-| `(be)cause` | `[Shortening("be"), Text("cause")]` | `because` |
+| `(be)cause` | `[Shortening[Text("be")], Text("cause")]` | `because` |
+| `(a_b)c` | `[Shortening[Text("a"), Linkage, Text("b")], Text("c")]` | `a_bc` |
 | `no::` | `[Text("no"), Lengthening(2)]` | `no` |
 | `ice+cream` | `[Text("ice"), CompoundMarker, Text("cream")]` | `icecream` |
 | `le~ha` | `[Text("le"), CliticBoundary, Text("ha")]` | `leha` |
+| `Santa_Claus` | `[Text("Santa"), LinkageMarker, Text("Claus")]` | `Santa_Claus` |
 | `ja^ja` | `[Text("ja"), SyllablePause, Text("ja")]` | `jaja` |
 | `he↑llo` | `[Text("he"), CAElement(PitchUp), Text("llo")]` | `hello` |
 | `°soft°` | `[CADelimiter(Softer), Text("soft"), CADelimiter(Softer)]` | `soft` |
@@ -272,9 +378,11 @@ character-filtering implementation, owns that context.
 |---|---|---|---|
 | `Text` | lexical text | Yes, outside repetition | Lexical spelling |
 | `Phonetic` | phonetic text | Yes, outside repetition | Typed phonetic spelling |
-| `Shortening` | `(be)` | Yes, outside repetition | Restores the omitted portion to the full form |
+| `Shortening` body text | `be` of `(be)` | Yes, outside repetition | Restores the omitted portion to the full form |
+| `Shortening` parentheses | `(` `)` | No | The parentheses mark the omitted portion |
 | `CompoundMarker` | `+` | No | Structural boundary, not spoken |
 | `CliticBoundary` | `~` | No | Morphological boundary, not spoken |
+| `LinkageMarker` | `_` | Yes, outside repetition | A linkage is one lexical token (`Santa_Claus`), as CLAN FREQ counts it; consumers read its parts from the typed leaves |
 | `SyllablePause` | `^` | No | Pause between syllables, not spoken |
 | `Lengthening` | `:` `::` `:::` | No | Prosodic marker, not spoken |
 | `StressMarker` | `ˈ` `ˌ` | No | Prosodic marker, not spoken |
@@ -362,7 +470,7 @@ Partially parenthesized `hel(lo)` is always a shortening.
 
 Distinguishing these requires file-level context (`@Options` header).
 The parser sets `WordCategory::CAOmission` when the word is fully
-parenthesized in CA mode. Isolated `parser.parse_word_fragment()` calls
+parenthesized in CA mode. Isolated `parser.parse_word()` fragment calls
 cannot determine CA mode -- they need a `FragmentSemanticContext`.
 
 ### 4. Colon -- lengthening vs separator
@@ -442,24 +550,24 @@ from grammar through model.
 ## Testing: The word_segment Purity Gate
 
 The purity invariant, each structural marker produces a separate CST
-child rather than being consumed by `word_segment`, is enforced by a
-group of tree-sitter corpus tests under
-`grammar/test/corpus/generated/word/`. Each `*_in_word_lint.txt` file embeds a
-structural marker inside a word and asserts the CST splits the word
-appropriately:
+child rather than being consumed by `word_segment`, is pinned by the
+hand-maintained grammar case
+`grammar/test/corpus/manual/word_markers/word_purity.txt`. It embeds
+structural markers inside words and records the reviewed tree, in which each
+marker is its own child:
 
-| Test file | Input | Asserts |
-|---|---|---|
-| `overlap_in_word_lint.txt` | `butt⌈er⌉` | `word_segment`, `overlap_point`, `word_segment`, `overlap_point` |
-| `ca_element_in_word_lint.txt` | CA element inside a word | `word_segment`, `ca_element`, `word_segment` |
-| `ca_delimiter_in_word_lint.txt` | CA delimiter pair around a word | `ca_delimiter`, `word_segment`, `ca_delimiter` |
-| `lengthening.txt`, `lengthening_between_segments.txt` | `no::`, etc. | `word_segment`, `lengthening` |
-| `stacked_ca_markers.txt` | Multiple adjacent CA markers in one word | Each marker is its own CST child |
+| Input | Asserts |
+|---|---|
+| `butt⌈er⌉` | `word_segment`, `overlap_point`, `word_segment`, `overlap_point` |
+| `he↑llo` | `word_segment`, `ca_element`, `word_segment` |
+| `°↑hi°` | `ca_delimiter`, `ca_element`, `word_segment`, `ca_delimiter` |
+| `s:paghetti`, `no::` | `word_segment`, `lengthening` |
 
-Underline and stress invariants are covered by corpus tests elsewhere
-in `grammar/test/corpus/` and by the parser-equivalence tests in
-`crates/talkbank-parser-tests/`. Each construct has its own test file, as the
-spec generators produce from the spec sources.
+What these words mean, each one word and one `%mor` item, is specified by the
+notation examples in `spec/notation/word-internal-marks/`,
+`ca-word-marks/` and `overlap-points/`. Underline and stress invariants are
+covered by other cases in `grammar/test/corpus/manual/` and by the
+parser-equivalence tests in `crates/talkbank-parser-tests/`.
 
 ### How to add a new purity-style test
 
@@ -468,17 +576,13 @@ If you add a new structural marker to the grammar:
 1. Add its characters to the symbol registry
    (`spec/symbols/symbol_registry.json`).
 2. Run `just symbols-gen` to regenerate the exclusion sets.
-3. Add a spec in `spec/constructs/` that embeds the marker inside a
-   word; regenerate the affected grammar/parser fixtures with the
-   current `spec/tools` commands from
-   [Spec Workflow](../contributing/spec-workflow.md) so a
-   per-construct test fixture is created in `grammar/test/corpus/generated/word/`.
-   Verify the CST output names each marker as its own child.
+3. Add a valid example that embeds the marker inside a word to a notation
+   directory, with a `%mor` tier showing the word is one item, and add the
+   marker to the purity case, reviewing that the tree names it as its own
+   child.
 4. Follow the current [Grammar Workflow](../contributing/grammar-workflow.md)
    and [Spec Workflow](../contributing/spec-workflow.md) for regeneration and
-   affected parser, equivalence and roundtrip checks. Review authored CST
-   expectations separately: generated fixture currency alone does not prove
-   the authored fragment agrees with the implementation.
+   affected parser, equivalence and roundtrip checks.
 
 ## Key Source Files
 
@@ -486,7 +590,7 @@ If you add a new structural marker to the grammar:
 |---|---|
 | `grammar/grammar.js` | search for `standalone_word`, `word_body`, `word_segment`, `_word_marker` |
 | `grammar/src/generated_symbol_sets.js` | Character exclusion sets (generated, do not edit) |
-| `grammar/test/corpus/generated/word/*_in_word_lint.txt`, `lengthening*.txt`, `stacked_ca_markers.txt` | Per-construct purity-invariant gate tests |
+| `grammar/test/corpus/manual/word_markers/word_purity.txt` | The purity-invariant grammar case |
 | `grammar/docs/tokenization-rules.md` | The 6 tokenization ambiguities with full examples |
 | `grammar/docs/precedence-decisions.md` | Precedence proofs (zero, colon, purity invariant) |
 | `grammar/docs/pre-coarsening-grammar.js.reference` | The structured word grammar shape in `word_content` form, kept as a reference |

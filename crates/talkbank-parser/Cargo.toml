@@ -20,6 +20,9 @@ thiserror = { workspace = true } #unified
 tracing = { workspace = true }
 tree-sitter = { workspace = true }
 tree-sitter-talkbank = { workspace = true }
+# The grammar-independent runtime of `generated_views.rs`, vendored by the
+# producer tool; the verified kernel and `vstd` come through it.
+tsgu-runtime = { path = "../../vendor/tsgu-runtime" }
 
 [dev-dependencies]
 talkbank-repo = { path = "../talkbank-repo" }

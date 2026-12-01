@@ -1,0 +1,14 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*CHI:	smells good +.
+%mor:	verb|smell-Fin-Ind-Pres-S3 adj|good +.
+%wor:	smells good +.
+*MOT:	yeah +.
+%mor:	intj|yeah +.
+*CHI:	I like it .
+%mor:	pron|I-Prs-Nom-S1 verb|like-Fin-Ind-Pres pron|it-Prs-Acc-S3 .
+@End

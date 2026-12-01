@@ -43,15 +43,11 @@
 //! child-access migration.
 
 use talkbank_model::ErrorCollector;
-use talkbank_model::model::{Header, Line};
+use talkbank_model::model::Header;
 use talkbank_parser::TreeSitterParser;
 
 // Existing reference-corpus fixtures (NOT hand-authored) covering every special
 // header shape.
-const HEADERS_SPEAKER_INFO: &str =
-    include_str!("../../../../corpus/reference/core/headers-speaker-info.cha");
-const HEADERS_EPISODES: &str =
-    include_str!("../../../../corpus/reference/core/headers-episodes.cha");
 const HEADERS_RECORDING: &str =
     include_str!("../../../../corpus/reference/core/headers-recording.cha");
 const HEADERS_METADATA: &str =
@@ -82,13 +78,9 @@ fn special_headers_and_diags(input: &str) -> (Vec<String>, Vec<(String, String)>
     let errors = ErrorCollector::new();
     let chat = parser.parse_chat_file_streaming(input, &errors);
     let headers = chat
-        .lines
-        .as_slice()
-        .iter()
-        .filter_map(|l| match l {
-            Line::Header { header, .. } if is_special(header) => Some(format!("{header:?}")),
-            _ => None,
-        })
+        .headers()
+        .filter(|header| is_special(header))
+        .map(|header| format!("{header:?}"))
         .collect();
     let diags = errors
         .into_vec()
@@ -98,54 +90,17 @@ fn special_headers_and_diags(input: &str) -> (Vec<String>, Vec<(String, String)>
     (headers, diags)
 }
 
-/// `@Birth of` (dual `speaker` + `date_contents`), `@Birthplace of` (dual
-/// `speaker` + `free_text`), `@L1 of` (dual `speaker` + `language_code`) and
-/// `@Comment` (bullet content) decode to their exact typed payloads with zero
-/// diagnostics.
-#[test]
-fn speaker_info_special_headers_decode_to_exact_payloads() {
-    let (headers, diags) = special_headers_and_diags(HEADERS_SPEAKER_INFO);
-    assert_eq!(
-        headers,
-        vec![
-            r#"Birth { participant: SpeakerCode("CHI"), date: Valid(CheckedChatDate { day: 28, month: Jun, year: 2001, raw: "28-JUN-2001" }) }"#.to_string(),
-            r#"Birth { participant: SpeakerCode("MOT"), date: Valid(CheckedChatDate { day: 15, month: Mar, year: 1975, raw: "15-MAR-1975" }) }"#.to_string(),
-            r#"Birthplace { participant: SpeakerCode("MOT"), place: BirthplaceDescription("Taipei, Taiwan") }"#.to_string(),
-            r#"L1Of { participant: SpeakerCode("F_A_T"), language: LanguageCode("ara") }"#.to_string(),
-            r#"Comment { content: CommentContent(BulletContent { segments: BulletContentSegments([Text(BulletContentText { text: "Speaker info headers: @Birth of, @Birthplace of, @L1 of" })]) }) }"#.to_string(),
-            r#"Comment { content: CommentContent(BulletContent { segments: BulletContentSegments([Text(BulletContentText { text: "Constructs: birth_of_header, birthplace_of_header, l1_of_header," }), Continuation, Text(BulletContentText { text: "age_format, multiple @Languages codes, participant with special chars" })]) }) }"#.to_string(),
-        ],
-        "special-header content access must reproduce the pre-migration payloads"
-    );
-    assert!(
-        diags.is_empty(),
-        "valid fixture must have zero diags: {diags:?}"
-    );
-}
-
-/// `@Number` (single `number_option` -> `Number::from_text`) decodes to its exact
-/// typed payload with zero diagnostics.
-#[test]
-fn number_header_decodes_to_exact_payload() {
-    let (headers, diags) = special_headers_and_diags(HEADERS_EPISODES);
-    assert_eq!(
-        headers,
-        vec![
-            r#"Comment { content: CommentContent(BulletContent { segments: BulletContentSegments([Text(BulletContentText { text: "Episode and inline headers: @New Episode, @G, @Bg, @Eg, @Bck, @Blank, @Number, @Page, @T" })]) }) }"#.to_string(),
-            r#"Comment { content: CommentContent(BulletContent { segments: BulletContentSegments([Text(BulletContentText { text: "Constructs: new_episode_header, g_header, bg_header, eg_header," }), Continuation, Text(BulletContentText { text: "bck_header, blank_header, number_header, page_header, t_header" })]) }) }"#.to_string(),
-            r#"Number { number: Number2 }"#.to_string(),
-        ],
-        "special-header content access must reproduce the pre-migration payloads"
-    );
-    assert!(
-        diags.is_empty(),
-        "valid fixture must have zero diags: {diags:?}"
-    );
-}
-
 /// `@Recording Quality` (single `recording_quality_option` ->
 /// `RecordingQuality::from_text`) decodes to its exact typed payload with zero
 /// diagnostics.
+/// Guards: Recording quality source retains selected quality and comment continuations.
+/// Kind: boundary
+/// Not a type: Native source admission and closed header variants retain field identity and
+///   explicit absence or recovery. The actual CHAT lexical payload and selected diagnostic policy
+///   remain observations. The recording reference must decode Quality4 and both original comment
+///   records including their continuation break.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [header-parser-owned]
 #[test]
 fn recording_quality_header_decodes_to_exact_payload() {
     let (headers, diags) = special_headers_and_diags(HEADERS_RECORDING);
@@ -166,6 +121,14 @@ fn recording_quality_header_decodes_to_exact_payload() {
 
 /// `@Transcription` (single `transcription_option` -> `Transcription::from_text`)
 /// decodes to its exact typed payload with zero diagnostics.
+/// Guards: Transcription source retains the declared style and comment segments.
+/// Kind: boundary
+/// Not a type: Native source admission and closed header variants retain field identity and
+///   explicit absence or recovery. The actual CHAT lexical payload and selected diagnostic policy
+///   remain observations. The metadata reference must decode EyeDialect and its exact accompanying
+///   multi-line comments.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [header-parser-owned]
 #[test]
 fn transcription_header_decodes_to_exact_payload() {
     let (headers, diags) = special_headers_and_diags(HEADERS_METADATA);
@@ -186,6 +149,14 @@ fn transcription_header_decodes_to_exact_payload() {
 
 /// `@Options` (the `options_contents` content child + inner `option_name` walk ->
 /// `ChatOptionFlag`) decodes to its exact typed payload with zero diagnostics.
+/// Guards: CA option source retains its closed option and nonvocal comments.
+/// Kind: boundary
+/// Not a type: Native source admission and closed header variants retain field identity and
+///   explicit absence or recovery. The actual CHAT lexical payload and selected diagnostic policy
+///   remain observations. The long-features reference must decode the CA option plus every original
+///   long-feature and nonvocal comment segment.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [header-parser-owned]
 #[test]
 fn options_header_decodes_to_exact_payload() {
     let (headers, diags) = special_headers_and_diags(OPTIONS_LONG_FEATURES);

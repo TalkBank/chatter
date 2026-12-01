@@ -28,75 +28,98 @@
 //! spec examples never put an overlap marker inside a group. The typed
 //! walker keeps them; these rows are the pin.
 //!
-//! Every fixture here is valid CHAT (`parsed(&[])`), so the byte-exact
+//! Every fixture here is valid CHAT apart from its lone overlap marks, which
+//! the rows state (`W347`), so the byte-exact
 //! roundtrip is the whole assertion: a construct that dropped an item would
 //! write back shorter.
 
-use talkbank_model::model::{BracketedItem, ChatFile, UtteranceContent, WriteChat};
-use talkbank_parser_tests::from_source::{Media, SingleSpeaker};
+use talkbank_model::ReadChatFile as _;
+use talkbank_model::model::{BracketedItem, LenientChatFile, UtteranceContent};
+use talkbank_parser_tests::from_source::{Rules, SingleSpeaker, parsed_document};
 use talkbank_parser_tests::test_error::TestError;
 
-/// The file the parser builds for one valid utterance, and the source it
-/// was built from.
-fn parsed(utterance: &str) -> Result<(ChatFile, String), TestError> {
-    let lines = format!("*CHI:\t{utterance}");
-    let fixture = SingleSpeaker {
-        languages: "eng",
-        options: None,
-        media: Media::Undeclared,
-        lines: &lines,
-    };
-    Ok((fixture.parsed(&[])?, fixture.source()))
+struct BracketedSource {
+    file: LenientChatFile,
+    source: String,
 }
 
-/// The items inside the first bracketed construct of the utterance.
-fn first_bracketed_items(file: &ChatFile) -> Vec<BracketedItem> {
-    let utterance = file.utterances().next().expect("one utterance");
-    utterance
-        .main
-        .content
-        .content
-        .iter()
-        .find_map(|item| match item {
-            UtteranceContent::Retrace(retrace) => Some(retrace.content.content.to_vec()),
-            UtteranceContent::Group(group) => Some(group.content.content.to_vec()),
-            UtteranceContent::Quotation(quotation) => Some(quotation.content.content.to_vec()),
-            UtteranceContent::PhoGroup(pho) => Some(pho.content.content.to_vec()),
-            UtteranceContent::SinGroup(sin) => Some(sin.content.content.to_vec()),
-            _ => None,
-        })
-        .expect("a bracketed construct")
+impl BracketedSource {
+    fn parse(utterance: &str, codes: &[&str]) -> Result<Self, TestError> {
+        let lines = format!("*CHI:\t{utterance}");
+        let source = SingleSpeaker::english(&lines).source();
+        let file = parsed_document(&source, codes, Rules::Default)?;
+        Ok(Self { file, source })
+    }
+
+    fn first_items(&self) -> &[BracketedItem] {
+        self.file
+            .utterances()
+            .next()
+            .expect("one utterance")
+            .main
+            .content
+            .content
+            .iter()
+            .find_map(|item| {
+                if let UtteranceContent::Retrace(retrace) = item {
+                    Some(retrace.content.content.as_slice())
+                } else if let UtteranceContent::Group(group) = item {
+                    Some(group.content.content.as_slice())
+                } else if let UtteranceContent::Quotation(quotation) = item {
+                    Some(quotation.content.content.as_slice())
+                } else if let UtteranceContent::PhoGroup(pho) = item {
+                    Some(pho.content.content.as_slice())
+                } else if let UtteranceContent::SinGroup(sin) = item {
+                    Some(sin.content.content.as_slice())
+                } else {
+                    None
+                }
+            })
+            .expect("a bracketed construct")
+    }
 }
 
 /// Each row: the utterance, and the kinds of item its first construct holds.
-const ROWS: &[(&str, &[&str])] = &[
+/// Each row: the utterance, the codes it reports, and its first construct's
+/// item kinds.
+const ROWS: &[(&str, &[&str], &[&str])] = &[
     (
         "<hello \u{2308} there \u{2309}> [/] hello there .",
+        &["W347"],
         &["word", "overlap_point", "word", "overlap_point"],
     ),
     (
         "\u{201c}hello \u{2308} there \u{2309}\u{201d} .",
+        &["W347"],
         &["word", "overlap_point", "word", "overlap_point"],
     ),
     (
         "\u{2039}hello \u{2308} there \u{2309}\u{203a} .",
+        &["W347"],
         &["word", "overlap_point", "word", "overlap_point"],
     ),
     (
         "\u{3014}hello \u{2308} there \u{2309}\u{3015} .",
+        &["W347"],
         &["word", "overlap_point", "word", "overlap_point"],
     ),
     (
         "<hello , there> [/] hello there .",
+        &[],
         &["word", "separator", "word"],
     ),
     (
         "<hello <there> [/] there> [//] hello there .",
+        &[],
         &["word", "retrace", "word"],
     ),
 ];
 
 /// The kind of one bracketed item, for the row table.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "the row table names only the four kinds it asserts on; every other item is deliberately the tag \"other\""
+)]
 fn kind(item: &BracketedItem) -> &'static str {
     match item {
         BracketedItem::Word(_) => "word",
@@ -109,19 +132,29 @@ fn kind(item: &BracketedItem) -> &'static str {
 
 /// Every item the grammar admits inside a construct is in the model, in
 /// order, and the file writes back byte for byte.
+/// Guards: Bracketed constructs preserve every authored item in order
+/// Kind: wire
+/// Not a type: BracketedSource binds one constructed source to its completed native method fixture.
+///   The constructor uses that exact source once and checks the full parse/validation verdict.
+///   Interior item slices borrow from the held model, removing detached cloned content lists. Six
+///   retrace, quotation, PHO and SIN source rows containing overlap markers, commas and nested
+///   retraces must retain their actual item sequence and byte-exact CHAT output.
+/// State: Actual native in-memory fixtures carry complete expected diagnostic admission. No
+///   external resources are required.
+/// Concurrency: Each source/model owner lends immutable item slices for its invocation.
 #[test]
 fn bracketed_contents_keep_every_item_and_roundtrip() -> Result<(), TestError> {
-    for (utterance, expected) in ROWS {
-        let (file, source) = parsed(utterance)?;
-        let items = first_bracketed_items(&file);
+    for (utterance, codes, expected) in ROWS {
+        let observed = BracketedSource::parse(utterance, codes)?;
+        let items = observed.first_items();
         let kinds: Vec<&str> = items.iter().map(kind).collect();
         assert_eq!(
             &kinds, expected,
             "items inside the construct of {utterance:?}"
         );
         assert_eq!(
-            file.to_chat_string(),
-            source,
+            observed.file.unvalidated_text().into_unvalidated_string(),
+            observed.source,
             "byte-exact roundtrip of {utterance:?}"
         );
     }

@@ -2,7 +2,6 @@
 
 use talkbank_model::model::{ChatFile, TranscriptName};
 use talkbank_model::{ChatParser, ErrorCode, ErrorCollector};
-use talkbank_parser_tests::{error_specs, repo_paths::workspace_root};
 
 #[derive(Clone, Copy)]
 enum Control {
@@ -12,11 +11,18 @@ enum Control {
 }
 
 impl Control {
-    fn title(self) -> &'static str {
+    /// The control's example, relative to `spec/`.
+    fn example(self) -> &'static str {
         match self {
-            Self::Shortened => "Entirely shortened untranscribed spellings have no spoken content",
-            Self::Bare => "Bare untranscribed markers retain spoken-content eligibility",
-            Self::CaOmission => "CA normalizes parenthesized marker spellings as omissions",
+            Self::Shortened => {
+                "rules/E209/entirely-shortened-untranscribed-spellings-have-no-spoken-co.cha"
+            }
+            Self::Bare => {
+                "rules/E209/bare-untranscribed-markers-retain-spoken-content-eligibility.cha"
+            }
+            Self::CaOmission => {
+                "rules/E209/ca-normalizes-parenthesized-marker-spellings-as-omissions.cha"
+            }
         }
     }
     fn codes(self) -> Vec<ErrorCode> {
@@ -27,21 +33,23 @@ impl Control {
     }
 }
 
+/// Guards: E209 distinguishes entirely shortened markers bare markers and preserved CA omissions
+/// Kind: policy
+/// Not a type: Control is closed and owns each authored title and expected diagnostic sequence.
+///   Parser-produced and actual JSON-imported models are reviewed independently because source
+///   provenance is deliberately absent from the wire. The exact three authored E209 spellings
+///   select language policy after parsing. Native and imported models must emit precisely the
+///   declared codes through both backends.
+/// State: The committed E209 specification is read-only. Real parsers JSON buffers and collectors
+///   are owned locally. No mutable external resource is used.
+/// Concurrency: Each backend and observation is owned by this invocation. Specification inputs are
+///   immutable.
 #[test]
 fn shortening_only_markers_cannot_bypass_spoken_content_validation() {
-    let specs = error_specs::load(workspace_root()).expect("specs");
-    let spec = specs
-        .iter()
-        .find(|spec| spec.filename == "E209.md")
-        .expect("E209");
     let tree = talkbank_parser::TreeSitterParser::new().expect("parser");
     let native = talkbank_parser_re2c::Re2cParser::new();
     for control in [Control::Shortened, Control::Bare, Control::CaOmission] {
-        let example = spec
-            .examples()
-            .iter()
-            .find(|example| example.title.as_deref() == Some(control.title()))
-            .expect("authored control");
+        let source = talkbank_parser_tests::repo_paths::spec_example(control.example());
         fn check(parser: &impl ChatParser, source: &str, control: Control) {
             let errors = ErrorCollector::new();
             let file = parser
@@ -49,11 +57,22 @@ fn shortening_only_markers_cannot_bypass_spoken_content_validation() {
                 .into_option()
                 .expect("file");
             assert!(errors.is_empty(), "{:?}", errors.into_vec());
-            let decoded: ChatFile =
-                serde_json::from_str(&serde_json::to_string(&file).expect("wire")).expect("model");
-            for document in [&file, &decoded] {
+            let decoded: ChatFile = talkbank_parser_tests::test_error::json_import(
+                &serde_json::to_string(&file).expect("wire"),
+            )
+            .expect("model");
+            for round_trip in
+                talkbank_parser_tests::test_error::RoundTripFile::both(&file, Some(&decoded))
+            {
                 let errors = ErrorCollector::new();
-                document.validate(&errors, TranscriptName::Anonymous);
+                round_trip.report_copy(
+                    talkbank_model::validation::ReportCoverage::new(
+                        talkbank_model::RuleSelection::new(),
+                        talkbank_model::validation::AlignmentValidation::Structure,
+                    ),
+                    &errors,
+                    TranscriptName::Anonymous,
+                );
                 assert_eq!(
                     errors
                         .into_vec()
@@ -63,11 +82,11 @@ fn shortening_only_markers_cannot_bypass_spoken_content_validation() {
                     control.codes(),
                     "{}: {}",
                     parser.parser_name(),
-                    control.title()
+                    control.example()
                 );
             }
         }
-        check(&tree, example.chat.as_str(), control);
-        check(&native, example.chat.as_str(), control);
+        check(&tree, &source, control);
+        check(&native, &source, control);
     }
 }

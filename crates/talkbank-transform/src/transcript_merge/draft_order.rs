@@ -31,6 +31,30 @@ pub enum DraftOrderReason {
     },
 }
 
+impl From<DraftOrderReason> for MergeError {
+    fn from(reason: DraftOrderReason) -> Self {
+        match reason {
+            DraftOrderReason::Utterances { reference, donor } => {
+                Self::AmbiguousUtteranceOrder { reference, donor }
+            }
+            DraftOrderReason::Section {
+                header,
+                competing,
+                previous_end,
+                next_start,
+            } => Self::AmbiguousSectionPlacement {
+                header,
+                competing,
+                previous_end,
+                next_start,
+            },
+            DraftOrderReason::Sections { reference, donor } => {
+                Self::AmbiguousSectionOrder { reference, donor }
+            }
+        }
+    }
+}
+
 /// A boundary counted in output utterances, never CHAT lines or headers.
 ///
 /// Constructed by assembly from its emitted utterances. Zero denotes the
@@ -63,35 +87,15 @@ pub(super) enum DraftOrderPolicy {
 impl DraftOrderPolicy {
     pub(super) fn resolve(
         self,
-        error: MergeError,
+        reason: DraftOrderReason,
         boundary: usize,
     ) -> Result<DraftOrderReview, MergeError> {
-        if matches!(self, Self::Strict) {
-            return Err(error);
+        match self {
+            Self::Strict => Err(reason.into()),
+            Self::FlaggedReferenceFirst => Ok(DraftOrderReview {
+                before_output_utterance: OutputUtteranceBoundary(boundary),
+                reason,
+            }),
         }
-        let reason = match error {
-            MergeError::AmbiguousUtteranceOrder { reference, donor } => {
-                DraftOrderReason::Utterances { reference, donor }
-            }
-            MergeError::AmbiguousSectionPlacement {
-                header,
-                competing,
-                previous_end,
-                next_start,
-            } => DraftOrderReason::Section {
-                header,
-                competing,
-                previous_end,
-                next_start,
-            },
-            MergeError::AmbiguousSectionOrder { reference, donor } => {
-                DraftOrderReason::Sections { reference, donor }
-            }
-            other => return Err(other),
-        };
-        Ok(DraftOrderReview {
-            before_output_utterance: OutputUtteranceBoundary(boundary),
-            reason,
-        })
     }
 }

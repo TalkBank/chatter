@@ -1,9 +1,7 @@
 //! Unicode matching inside typed prose payloads, never raw CHAT structure.
 
 use talkbank_model::{DependentTier, Header, WordText};
-use talkbank_parser::generated_traversal::{
-    AsRawNode, RestOfLineNode, SourceSlice, TextSegmentNode,
-};
+use talkbank_parser::generated_views::{AsRawNode, RestOfLineNode, SourceSlice, TextSegmentNode};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{NameDecision, PseudonymizationInput, TranscriptNames};
@@ -146,11 +144,11 @@ fn inspect<'input>(
     let parsed = input.parsed_source();
     // Text that cannot be placed in the source cannot be pseudonymized in it.
     let span = source.span().ok_or(FreeTextRefusal)?;
-    let node = parsed
-        .root_node()
-        .named_descendant_for_byte_range(span.start(), span.end())
-        .ok_or(FreeTextRefusal)?;
-    let root = parsed.bind(node).map_err(|_| FreeTextRefusal)?;
+    let root = crate::cst_source::enclosing(parsed, span, |child| {
+        child.raw_node().is_named().then_some(child)
+    })
+    .map_err(|_| FreeTextRefusal)?
+    .ok_or(FreeTextRefusal)?;
     for descendant in root.descendants() {
         let field = descendant.map_err(|_| FreeTextRefusal)?;
         if field.typed::<RestOfLineNode>().is_none() && field.typed::<TextSegmentNode>().is_none() {
@@ -315,10 +313,12 @@ fn tier_is_prose(tier: &DependentTier) -> bool {
         | DependentTier::UnparsedMod(_)
         | DependentTier::UnparsedSin(_)
         | DependentTier::UnparsedWor(_)
+        | DependentTier::UnparsedModsyl(_)
+        | DependentTier::UnparsedPhosyl(_)
         | DependentTier::UnparsedPhoaln(_)
-        | DependentTier::Xphoint(_)
-        | DependentTier::UnparsedText(_)
-        | DependentTier::UnparsedXphoint(_)
+        | DependentTier::Phoint(_)
+        | DependentTier::UnreadableText(_)
+        | DependentTier::UnparsedPhoint(_)
         | DependentTier::Tim(_)
         | DependentTier::Wor(_)
         | DependentTier::UnparsedMor(_)

@@ -4,9 +4,9 @@ use super::Span;
 use super::codes::ErrorCode;
 use super::context::ErrorContext;
 use super::parse_error::ParseError;
-use super::source_location::{DiagnosticLocation, ErrorLabel, Severity};
+use super::source_location::{DiagnosticLocation, ErrorLabel};
 
-/// Builder for constructing ParseError instances ergonomically.
+/// Builder for constructing `ParseError` instances ergonomically.
 ///
 /// Created via `ParseError::build(code)`. Provides a fluent API for
 /// setting error properties without the verbose constructor.
@@ -21,16 +21,18 @@ use super::source_location::{DiagnosticLocation, ErrorLabel, Severity};
 /// Setters may be called in either order; finishing is infallible and only
 /// available when both values are present.
 ///
-/// # Optional Fields with Defaults
+/// # Optional Fields
 ///
-/// - `severity` - Defaults to `Severity::Error`
+/// There is no severity to set: the finished diagnostic derives it from the
+/// code's registry kind ([`ParseError::severity`]).
+///
 /// - `context` - No context by default
 /// - `suggestion` - No suggestion by default
 ///
 /// # Example
 ///
 /// ```
-/// use talkbank_model::{ParseError, ErrorCode, Severity};
+/// use talkbank_model::{ParseError, ErrorCode};
 ///
 /// // Minimal usage
 /// let _error = ParseError::build(ErrorCode::InvalidMediaBullet)
@@ -40,7 +42,6 @@ use super::source_location::{DiagnosticLocation, ErrorLabel, Severity};
 ///
 /// // Full usage
 /// let _error = ParseError::build(ErrorCode::MissingTerminator)
-///     .severity(Severity::Error)
 ///     .at(0, 5)
 ///     .context_from_source("hello world", 0..5, "hello")
 ///     .message("Missing utterance terminator")
@@ -62,7 +63,6 @@ use super::source_location::{DiagnosticLocation, ErrorLabel, Severity};
 #[derive(Debug)]
 pub struct ParseErrorBuilder<Message = (), Location = ()> {
     code: ErrorCode,
-    severity: Severity,
     location: Location,
     context: Option<ErrorContext>,
     message: Message,
@@ -72,10 +72,9 @@ pub struct ParseErrorBuilder<Message = (), Location = ()> {
 
 impl ParseErrorBuilder {
     /// Create a new builder with the given error code.
-    pub(crate) fn new(code: ErrorCode) -> Self {
+    pub(crate) const fn new(code: ErrorCode) -> Self {
         Self {
             code,
-            severity: Severity::Error,
             location: (),
             context: None,
             message: (),
@@ -86,12 +85,6 @@ impl ParseErrorBuilder {
 }
 
 impl<Message, Location> ParseErrorBuilder<Message, Location> {
-    /// Set the error severity (default: Error).
-    pub fn severity(mut self, severity: Severity) -> Self {
-        self.severity = severity;
-        self
-    }
-
     /// Set the error location from byte offsets.
     pub fn at(self, start: usize, end: usize) -> ParseErrorBuilder<Message, DiagnosticLocation> {
         self.location(DiagnosticLocation::from_offsets(start, end))
@@ -102,14 +95,13 @@ impl<Message, Location> ParseErrorBuilder<Message, Location> {
         self.location(DiagnosticLocation::new(span))
     }
 
-    /// Set the error location from a DiagnosticLocation.
+    /// Set the error location from a `DiagnosticLocation`.
     pub fn location(
         self,
         location: DiagnosticLocation,
     ) -> ParseErrorBuilder<Message, DiagnosticLocation> {
         ParseErrorBuilder {
             code: self.code,
-            severity: self.severity,
             location,
             context: self.context,
             message: self.message,
@@ -119,6 +111,7 @@ impl<Message, Location> ParseErrorBuilder<Message, Location> {
     }
 
     /// Set the error context directly.
+    #[must_use]
     pub fn context(mut self, context: ErrorContext) -> Self {
         self.context = Some(context);
         self
@@ -129,8 +122,9 @@ impl<Message, Location> ParseErrorBuilder<Message, Location> {
     /// # Arguments
     ///
     /// * `source_text` - The source code containing the error
-    /// * `span` - Byte range of the error within source_text
+    /// * `span` - Byte range of the error within `source_text`
     /// * `offending_text` - The specific text that caused the error
+    #[must_use]
     pub fn context_from_source(
         mut self,
         source_text: impl Into<String>,
@@ -149,7 +143,6 @@ impl<Message, Location> ParseErrorBuilder<Message, Location> {
     pub fn message(self, message: impl Into<String>) -> ParseErrorBuilder<String, Location> {
         ParseErrorBuilder {
             code: self.code,
-            severity: self.severity,
             location: self.location,
             context: self.context,
             message: message.into(),
@@ -159,12 +152,14 @@ impl<Message, Location> ParseErrorBuilder<Message, Location> {
     }
 
     /// Set a suggestion for how to fix the error.
+    #[must_use]
     pub fn suggestion(mut self, suggestion: impl Into<String>) -> Self {
         self.suggestion = Some(suggestion.into());
         self
     }
 
     /// Add a secondary label span.
+    #[must_use]
     pub fn label(mut self, label: ErrorLabel) -> Self {
         self.labels.push(label);
         self
@@ -173,18 +168,15 @@ impl<Message, Location> ParseErrorBuilder<Message, Location> {
 
 impl ParseErrorBuilder<String, DiagnosticLocation> {
     /// Build the diagnostic after both required fields have been supplied.
+    #[must_use]
     pub fn finish(self) -> ParseError {
-        let help_url = Some(self.code.documentation_url());
-
         ParseError {
             code: self.code,
-            severity: self.severity,
             location: self.location,
             context: self.context,
             labels: self.labels,
             message: self.message,
             suggestion: self.suggestion,
-            help_url,
         }
     }
 }

@@ -41,10 +41,10 @@ github-custom-job-permissions = { release-desktop = { contents = "write" }, rele
 # Do NOT ship a standalone self-updater binary. `chatter update` self-updates
 # IN-PROCESS: it embeds axoupdater as a library, reads the cargo-dist install
 # receipt (keyed by the package name), and replaces the running binary in place
-# from GitHub Releases. Legacy `chatter` receipts remain readable. The desktop
-# publication prerequisite wraps the new installers under the legacy asset
-# names, preserving payloads and legacy settings, and verifies the uploaded
-# wrappers before announcement, so older binaries can migrate forward.
+# from GitHub Releases. Only the current package receipt is admitted, bound to
+# this executable and the official release source. The desktop publication job
+# verifies the canonical installer assets before announcement; obsolete receipt
+# names and installer aliases are not accepted or produced.
 # No new signing key: the updater downloads the
 # same codesigned release artifacts the installer uses. See
 # docs/strategy/distribution-and-signing.md "Auto-update".

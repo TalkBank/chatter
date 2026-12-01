@@ -1,6 +1,12 @@
 //! A total assignment of top-level content items to the children of a split,
 //! and the one owner of "is this content node a retrace".
-use talkbank_model::model::{Retrace, UtteranceContent};
+use std::cmp::Ordering;
+use std::collections::HashSet;
+
+use talkbank_model::model::{NonEmptyVec, Retrace, UtteranceContent};
+
+use super::source_slots::{OccupiedRoot, SplitSourceSlots};
+use super::{AdmittedEndings, BoundaryTerminator, EarlierChildEndings, SplitRefusal};
 
 /// The retrace this content node is, in EITHER spelling, or `None`.
 ///
@@ -36,6 +42,7 @@ pub(super) fn as_retrace(item: &UtteranceContent) -> Option<&Retrace> {
         | UtteranceContent::Action(_)
         | UtteranceContent::AnnotatedAction(_)
         | UtteranceContent::OrphanAnnotation(_)
+        | UtteranceContent::Unreadable(_)
         | UtteranceContent::Freecode(_)
         | UtteranceContent::Separator(_)
         | UtteranceContent::OverlapPoint(_)
@@ -78,8 +85,8 @@ impl<'source, Affiliation> ContentGroup<'source, Affiliation> {
 
 /// Metadata position in a split that has distinct first and last children.
 pub(super) enum ChildPosition {
-    First,
-    Interior,
+    First(BoundaryTerminator),
+    Interior(BoundaryTerminator),
     Last,
 }
 
@@ -91,6 +98,7 @@ pub(super) struct ContentItemGroups<'source, Affiliation = ()> {
     first: ContentGroup<'source, Affiliation>,
     interior: Vec<ContentGroup<'source, Affiliation>>,
     last: ContentGroup<'source, Affiliation>,
+    endings: AdmittedEndings,
 }
 
 /// Rebuilt children with the admitted partition's cardinality.
@@ -98,10 +106,6 @@ pub(super) struct ContentItemGroups<'source, Affiliation = ()> {
 pub(super) struct RebuiltChildren(Vec<talkbank_model::model::Utterance>);
 
 impl RebuiltChildren {
-    pub(super) fn as_slice(&self) -> &[talkbank_model::model::Utterance] {
-        &self.0
-    }
-
     pub(super) fn as_mut_slice(&mut self) -> &mut [talkbank_model::model::Utterance] {
         &mut self.0
     }
@@ -112,165 +116,166 @@ impl RebuiltChildren {
 }
 
 impl<'source> ContentItemGroups<'source> {
-    /// Admit the proposed word labels against their producing content domain.
-    /// `None` means no structural split, not an empty rebuilt child list.
+    /// Admit labels against their producing slot inventory.
     pub(super) fn admit(
-        source: &'source talkbank_model::model::Utterance,
-        word_to_content: &[usize],
+        slots: &SplitSourceSlots<'source>,
         assignments: &[usize],
-    ) -> Result<Option<Self>, super::SplitRefusal> {
-        Self::admit_with_affiliation(source, word_to_content, assignments, |_| ())
+        endings: EarlierChildEndings<'_>,
+    ) -> Result<Option<Self>, SplitRefusal> {
+        Self::admit_with_affiliation(slots, assignments, endings, |_| ())
     }
 }
 
-/// A normalized run retains the source-word slot that established it.
+/// Collect only the starts of later runs. The first run starts at slot zero;
+/// an empty result proves the entire source stays together.
+fn later_run_starts(assignments: &[usize]) -> Result<Option<NonEmptyVec<usize>>, SplitRefusal> {
+    let Some((&first, rest)) = assignments.split_first() else {
+        return Ok(None);
+    };
+    let mut labels = rest
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(index, label)| (index + 1, label));
+    let Some((second_slot, second_label)) = labels.find(|&(_, label)| label != first) else {
+        return Ok(None);
+    };
+    let mut previous = second_label;
+    let mut seen = HashSet::from([first, second_label]);
+    NonEmptyVec::try_new(
+        second_slot,
+        labels.filter_map(|(slot, label)| {
+            if label == previous {
+                return None;
+            }
+            previous = label;
+            Some(if seen.insert(label) {
+                Ok(slot)
+            } else {
+                Err(SplitRefusal::DisjointGroup { group: label })
+            })
+        }),
+    )
+    .map(Some)
+}
+
+/// The content cut and first slot of the child it introduces.
 #[derive(Clone, Copy)]
-struct AssignedRun {
-    index: usize,
-    first_word_slot: usize,
+struct ContentStart {
+    content_index: usize,
+    first_slot: usize,
+}
+
+impl ContentStart {
+    /// Consume root boundaries in source order across all cuts. A cut between
+    /// occupied roots travels back to the first retrace in that gap: the
+    /// following child then owns that retrace and everything after it.
+    fn after_roots<'a>(
+        slot: usize,
+        items: &[UtteranceContent],
+        pairs: &mut impl Iterator<Item = (&'a OccupiedRoot, &'a OccupiedRoot)>,
+        last: &OccupiedRoot,
+    ) -> Result<Self, SplitRefusal> {
+        for (left, right) in pairs {
+            match slot.cmp(&left.end_slot) {
+                Ordering::Less => {
+                    return Err(SplitRefusal::IndivisibleContent {
+                        content_index: left.content_index,
+                    });
+                }
+                Ordering::Equal => {
+                    let gap_start = left.content_index + 1;
+                    let content_index = items[gap_start..right.content_index]
+                        .iter()
+                        .position(|item| as_retrace(item).is_some())
+                        .map_or(right.content_index, |offset| gap_start + offset);
+                    return Ok(Self {
+                        content_index,
+                        first_slot: slot,
+                    });
+                }
+                Ordering::Greater => {}
+            }
+        }
+        // All label boundaries are strictly before the admitted last slot's
+        // exclusive endpoint. If none of the preceding roots owns this slot,
+        // the cut falls inside the final root.
+        Err(SplitRefusal::IndivisibleContent {
+            content_index: last.content_index,
+        })
+    }
 }
 
 impl<'source, Affiliation> ContentItemGroups<'source, Affiliation> {
     /// Attach evidence at the producing word slot, before content is rebuilt.
     pub(super) fn admit_with_affiliation(
-        source: &'source talkbank_model::model::Utterance,
-        word_to_content: &[usize],
+        slots: &SplitSourceSlots<'source>,
         assignments: &[usize],
+        endings: EarlierChildEndings<'_>,
         mut affiliation: impl FnMut(usize) -> Affiliation,
-    ) -> Result<Option<Self>, super::SplitRefusal> {
-        use super::SplitRefusal;
-        use std::collections::HashSet;
-
-        if assignments.len() != word_to_content.len() {
+    ) -> Result<Option<Self>, SplitRefusal> {
+        let expected = slots.slot_count();
+        if assignments.len() != expected {
             return Err(SplitRefusal::SlotCount {
-                expected: word_to_content.len(),
+                expected,
                 actual: assignments.len(),
             });
         }
-        // Labels become dense source-ordered runs; their magnitude never sizes
-        // a collection. Reappearing labels would reorder content and refuse.
-        let mut seen = HashSet::new();
-        let mut previous = None;
-        let mut run_count = 0usize;
-        let mut first_word_slot = 0usize;
-        let mut normalized = Vec::with_capacity(assignments.len());
-        for (slot, &label) in assignments.iter().enumerate() {
-            if previous != Some(label) {
-                if !seen.insert(label) {
-                    return Err(SplitRefusal::DisjointGroup { group: label });
-                }
-                run_count += 1;
-                previous = Some(label);
-                first_word_slot = slot;
-            }
-            normalized.push(AssignedRun {
-                index: run_count - 1,
-                first_word_slot,
-            });
-        }
-        let Some((&first_group, _)) = normalized.split_first() else {
+        let Some((last_root, preceding_roots)) = slots.roots().split_last() else {
+            AdmittedEndings::admit(endings, 0)?;
             return Ok(None);
         };
-        let content_items = &source.main.content.content;
-        let mut partial: Vec<Option<AssignedRun>> = vec![None; content_items.len()];
-        for (&content_index, &group) in word_to_content.iter().zip(&normalized) {
-            match partial[content_index] {
-                Some(previous) if previous.index != group.index => {
-                    return Err(SplitRefusal::IndivisibleContent { content_index });
-                }
-                Some(_) | None => partial[content_index] = Some(group),
-            }
-        }
+        let Some(boundaries) = later_run_starts(assignments)? else {
+            AdmittedEndings::admit(endings, 0)?;
+            return Ok(None);
+        };
 
-        // A retrace marker binds FORWARD to the repeated/corrected material it
-        // points at: `<X> [/] Y` is one unit where X was abandoned and Y is the
-        // retry, so a retrace content node must travel with the following kept
-        // word's group. Retraced words are not counted in the Mor word domain, so
-        // retrace nodes get no direct assignment above; the generic back-fill
-        // below would attach them to the PRECEDING word, stranding them as a
-        // dangling `[/]` when the split boundary falls between the retrace and its
-        // material (real utterance-segmentation output stranded retraces this
-        // way). Pre-assign each un-grouped retrace node the group of
-        // the next already-grouped content item; if none follows (a legitimately
-        // utterance-final retrace), leave it for the back-fill.
-        // Regression: `utseg_split_does_not_strand_retrace`.
-        // One reverse pass carries the next DIRECTLY assigned group, so a
-        // run of retraces is linear rather than one forward scan each. A
-        // retrace filled here is not a direct assignment and does not
-        // become the "next group" of the items before it, which is what
-        // the forward scan it replaces saw as well.
-        let mut next_direct = None;
-        for (slot, item) in partial.iter_mut().zip(content_items).rev() {
-            match slot {
-                Some(group) => next_direct = Some(*group),
-                None if as_retrace(item).is_some() => *slot = next_direct,
-                None => {}
-            }
-        }
-
-        // One back-fill pass, seeded with the first extracted word's own
-        // group. The seed is what makes this total, and it is evidence
-        // rather than a default: an item sitting before the first grouped
-        // one is punctuation or a marker, and it travels with the child
-        // holding the utterance's first word, which is the group the model
-        // chose for that word. Everything after a grouped item travels
-        // with the most recent one, as before. The separate forward-fill
-        // pass that used to repair leading `None`s is what the seed
-        // replaces.
-        let mut last_group = first_group;
-        let by_content = partial.into_iter().map(|slot| {
-            if let Some(group) = slot {
-                last_group = group;
-            }
-            last_group
-        });
-        let mut items = content_items.iter().zip(by_content).enumerate();
-        let Some((mut start, (mut head, mut group))) = items.next() else {
-            return Ok(None);
+        let source = slots.source();
+        let items = &source.main.content.content;
+        let mut pairs = preceding_roots.iter().zip(slots.roots().iter().skip(1));
+        let mut current =
+            ContentStart::after_roots(*boundaries.first(), items, &mut pairs, last_root)?;
+        let mut completed = |index, start: ContentStart, end| ContentGroup {
+            index,
+            content_index: start.content_index,
+            first: &items[start.content_index],
+            remaining: &items[start.content_index + 1..end],
+            affiliation: affiliation(start.first_slot),
         };
-        let mut first = None;
-        let mut interior = Vec::new();
-        for (index, (item, next_group)) in items {
-            if group.index != next_group.index {
-                let completed = ContentGroup {
-                    index: group.index,
-                    content_index: start,
-                    first: head,
-                    remaining: &content_items[start + 1..index],
-                    affiliation: affiliation(group.first_word_slot),
-                };
-                match first {
-                    None => first = Some(completed),
-                    Some(_) => interior.push(completed),
-                }
-                start = index;
-                head = item;
-                group = next_group;
-            }
-        }
-        let Some(first) = first else {
-            return Ok(None);
-        };
-        let admitted = Self {
-            source,
-            first,
-            interior,
-            last: ContentGroup {
-                index: group.index,
-                content_index: start,
-                first: head,
-                remaining: &content_items[start + 1..],
-                affiliation: affiliation(group.first_word_slot),
+        let first = completed(
+            0,
+            ContentStart {
+                content_index: 0,
+                first_slot: 0,
             },
-        };
-        for group in admitted.groups() {
+            current.content_index,
+        );
+        let mut interior = Vec::with_capacity(boundaries.len() - 1);
+        for (index, &slot) in boundaries.iter().enumerate().skip(1) {
+            let next = ContentStart::after_roots(slot, items, &mut pairs, last_root)?;
+            interior.push(completed(index, current, next.content_index));
+            current = next;
+        }
+        let last = completed(boundaries.len(), current, items.len());
+        // Check headings after all cuts have been placed, so indivisible
+        // content takes precedence over a separator refusal.
+        for group in std::iter::once(&first)
+            .chain(&interior)
+            .chain(std::iter::once(&last))
+        {
             if matches!(group.first, UtteranceContent::Separator(_)) {
                 return Err(SplitRefusal::LeadingSeparator {
                     content_index: group.content_index,
                 });
             }
         }
-        Ok(Some(admitted))
+        Ok(Some(Self {
+            source,
+            first,
+            interior,
+            last,
+            endings: AdmittedEndings::admit(endings, boundaries.len())?,
+        }))
     }
 
     fn groups(&self) -> impl Iterator<Item = &ContentGroup<'source, Affiliation>> {
@@ -283,17 +288,11 @@ impl<'source, Affiliation> ContentItemGroups<'source, Affiliation> {
         self.source
     }
 
-    /// Content and affiliation travel together, in their producing order.
-    pub(super) fn items_with_groups(
-        &self,
-    ) -> impl Iterator<Item = (&'source UtteranceContent, usize)> + '_ {
+    /// Later child starts in source order, including each child's dense index.
+    pub(super) fn later_group_starts(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
         self.groups()
-            .flat_map(|group| group.items().map(move |item| (item, group.index)))
-    }
-
-    /// The admitted first child's source affiliation, including leading markers.
-    pub(super) const fn first_group(&self) -> usize {
-        self.first.index
+            .skip(1)
+            .map(|group| (group.content_index, group.index))
     }
 
     /// Every admitted run owns content, so this also sizes dense tier partitions.
@@ -310,11 +309,14 @@ impl<'source, Affiliation> ContentItemGroups<'source, Affiliation> {
         ) -> talkbank_model::model::Utterance,
     ) -> RebuiltChildren {
         let mut children = Vec::with_capacity(self.group_count());
-        children.push(make_child(ChildPosition::First, &self.first));
+        children.push(make_child(
+            ChildPosition::First(self.endings.at(self.first.index)),
+            &self.first,
+        ));
         children.extend(
-            self.interior
-                .iter()
-                .map(|group| make_child(ChildPosition::Interior, group)),
+            self.interior.iter().map(|group| {
+                make_child(ChildPosition::Interior(self.endings.at(group.index)), group)
+            }),
         );
         children.push(make_child(ChildPosition::Last, &self.last));
         RebuiltChildren(children)

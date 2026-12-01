@@ -21,7 +21,6 @@
 //!
 //! Add a test file by dropping it in this directory and declaring it below.
 
-mod adjudication_tests;
 mod book_library_usage_examples;
 // The three suites below exercise the validation runner / result cache and
 // only compile with the default-on `validation-runner` feature.

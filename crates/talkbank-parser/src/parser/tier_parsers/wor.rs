@@ -7,335 +7,272 @@
 //! `bullet` (timing), and tag-marker separators. Words and bullets are
 //! siblings; the parser pairs each word with its following bullet.
 //!
-//! Driven by the generated typed visitor. `extract_wor_dependent_tier` exposes the
-//! body (`wor_tier_body`) as the typed `child_2.slot`; `extract_wor_tier_body` then
-//! exposes the body's four ordered fields as typed `Positioned` slots: the optional
-//! `language_code` (a NESTED `(langcode, whitespaces)` group, since the grammar
-//! makes the whole pair optional), the item repeat (`child_1`, each element a
-//! `(choice, whitespaces)` pair whose `child_0` carries the typed
-//! [`WorTierBodyChild1Child0Choice`]), the optional `terminator` supertype
-//! (`child_2`, decoded via the SHARED [`terminator_from_new_choice`]), and the
-//! required `newline` (`child_3`). Every slot is matched EXHAUSTIVELY over
-//! [`NodeSlot`], so a recovery node is handled explicitly rather than silently
-//! dropped, and there is NO `node.kind()` string dispatch and NO positional
-//! `node.child(idx)` tier-structure hand-walk. `extract_wor_word_item` retains
-//! the nested standalone-word type through conversion and exposes recovery
-//! slots and displaced children explicitly.
+//! The tier owns its generated envelope and selects the body once. Source
+//! geometry and model lowering use that same body. In recovery the broad
+//! reading preserves the newline boundary and the original tier. A clean tier
+//! consumes a kind- and range-admitted body to lower words, timing bullets,
+//! marker separators and the optional terminator.
+//!
+//! The first item starts a nonempty list. A separator introduces each later
+//! item. The list may end with a terminator, and a tier may also contain a
+//! terminator by itself. Both item positions lower through one typed choice.
 //!
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Word_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Working_with_Media>
 
 mod lowering;
+mod source;
+
+pub(crate) use source::{LoweredWorTier, WorDisposition, parse_wor_tier};
+
+use crate::parser::typed_cst::BoundKind;
 use lowering::{WorItemRejected, WorLowering};
 
-use crate::generated_traversal::{
-    AsRawNode, BulletNode, ChoiceSlot, KindAdmitted, KindSlot, LangcodeNode, NoChild, NodeSlot,
-    SlotView, SourceBound, SourceBoundKind, SourceField, SourceSlotView, WhitespacesNode,
-    WorDependentTierNode, WorTierBodyChild1Child0Choice, WorTierBodyChild1Child0ChoiceBoundView,
-    WorTierBodyChild1Child0Missing, WorTierBodyNode,
+use crate::CstFailure;
+use crate::generated_views::{
+    AsRawNode, BulletNode, SourceBound, SourceMember, SourceSlice, TerminatorChoice,
+    WorWordItemNode, wor_tier_body,
 };
 use crate::parser::node_span::span_of;
-use crate::parser::tier_parsers::admission::HealthyTier;
-use crate::parser::typed_cst::ExtractCanonical;
-use talkbank_model::ErrorSink;
-use talkbank_model::model::Bullet;
-use talkbank_model::model::dependent_tier::{WorItem, WorTier};
-
-use crate::parser::tree_parsing::helpers::unexpected_node_error;
-use crate::parser::tree_parsing::main_tier::structure::terminator::terminator_from_new_choice;
+use crate::parser::tree_parsing::main_tier::structure::terminator::terminator_from_choice;
 use crate::parser::tree_parsing::main_tier::word::convert_word_node;
-use crate::parser::tree_parsing::parser_helpers::{
-    check_not_missing, extract_utf8_text, surface_displaced,
-};
-use crate::parser::typed_cst::read_source_field;
-use talkbank_model::ParseOutcome;
+use crate::parser::typed_cst::required_view_member;
+use talkbank_model::model::dependent_tier::wor::{WorSeparator, WorTier};
+use talkbank_model::model::{Bullet, Terminator};
+use talkbank_model::{ErrorSink, ParseOutcome};
 
-/// Converts `%wor` into a `WorTier`.
-///
-/// The CST body (`wor_tier_body`) is a flat sequence:
-///   `langcode? (wor_word_item | bullet | comma | tag_marker | vocative_marker)*
-///    terminator? newline`
-/// Words and bullets are siblings; each word is paired with the immediately
-/// following `bullet` (if any) by attaching it to the last-pushed word item.
-///
-/// Per-rule admission proves the ordinary `wor_tier_body` at child_2 present.
-/// Its nested optional language, word sequence and terminator retain their
-/// recovery states in their generated types, but the owning tier must first
-/// cross recovery admission. This does not certify CHAT validity, and
-/// source-range refusal propagates as a producer failure.
-pub fn parse_wor_tier<'tree>(
-    tier: HealthyTier<'tree, '_, WorDependentTierNode<'tree>>,
-    errors: &impl ErrorSink,
-) -> Result<ParseOutcome<WorTier>, crate::CstFailure> {
-    let typed = tier.node();
-    let source = typed.source();
-    let node = typed.node().raw_node();
-    let span = span_of(node);
+const RULE: &str = "wor_tier_body";
 
-    let associated = crate::parser::typed_cst::extract_envelope(typed)?;
-    let children = associated.children();
-    surface_displaced(&children.unexpected, "wor_dependent_tier", source, errors);
-
-    let SourceSlotView::Present(body) = associated.field_child_2().slot().view();
-    parse_wor_tier_body(span, body.read()?, errors)
+enum WorBodyFailure {
+    Projection(CstFailure),
+    ItemRejected,
 }
 
-/// Decode the `wor_tier_body` node into a `WorTier` (langcode, items, terminator),
-/// driven by the generated `extract_wor_tier_body` visitor.
-///
-/// Each typed field is handled explicitly. Item rejection prevents constructing
-/// a partial tier; successful construction receives the owning tier location.
-fn parse_wor_tier_body<'tree>(
-    location: impl Into<talkbank_model::Location>,
-    typed: SourceBound<'tree, '_, WorTierBodyNode<'tree>>,
+impl From<CstFailure> for WorBodyFailure {
+    fn from(fault: CstFailure) -> Self {
+        Self::Projection(fault)
+    }
+}
+
+impl From<WorItemRejected> for WorBodyFailure {
+    fn from(_: WorItemRejected) -> Self {
+        Self::ItemRejected
+    }
+}
+
+fn lower_body(
+    span: talkbank_model::Span,
+    view: &wor_tier_body::SourceView<'_, '_>,
     errors: &impl ErrorSink,
-) -> Result<ParseOutcome<WorTier>, crate::CstFailure> {
-    let source = typed.source();
-    let associated = typed.extract_canonical()?;
-    let children = associated.children();
-    surface_displaced(&children.unexpected, "wor_tier_body", source, errors);
-
-    // `language_code` (optional): reproduce the old LANGCODE arm. Unlike the OLD
-    // backend's flat `Option<KindSlot<LangcodeNode>>`, the NEW backend groups the
-    // whole grammar-optional `(langcode, whitespaces)` pair into one NESTED
-    // carrier (`WorTierBodyLanguageCodeChildren`), because that pair together is
-    // what is optional, not `langcode` alone (the B2 nested-group precedent).
-    // Descend one level to the `langcode` slot (`child_0`); only a `Present`
-    // langcode contributes a code, every other state (a malformed group, an absent
-    // group) yields none, exactly as the old loop only acted on a real
-    // `LANGCODE`-kind child. Surface the nested group's own `unexpected` sink (R2).
-    let language_code = match children.language_code.slot().as_ref().map(NodeSlot::view) {
-        Some(SlotView::Present(group)) => {
-            surface_displaced(&group.unexpected, "wor_tier_body", source, errors);
-            match group.child_0.slot().view() {
-                SlotView::Present(langcode) => extract_langcode(*langcode, source, errors),
-                SlotView::Error(_) => None,
-                SlotView::Absent(never) => match never {},
-            }
+) -> Result<WorTier, WorBodyFailure> {
+    let body = view.body();
+    let language_code = match body.language_code() {
+        Some(group) => {
+            let token = required_view_member::<crate::generated_views::LangcodeNode>(
+                group.langcode(),
+                RULE,
+                "language_code",
+            )?;
+            crate::tokens::parse_langcode_token(token.text())
         }
-        Some(SlotView::Missing(_) | SlotView::Error(_)) | None => None,
+        None => None,
     };
+    let (items, terminator) = match body.part1() {
+        Some(wor_tier_body::Choice0::Alternative0(list)) => {
+            let capacity = view.walk().children().len().div_ceil(2);
+            let mut items = push_wor_item(
+                read_wor_item(list.part0().into())?,
+                errors,
+                WorLowering::new(capacity),
+            )?;
+            for pair in list.part1().iter() {
+                items = push_wor_item(read_wor_item(pair.part1().into())?, errors, items)?;
+            }
+            let ending = match list.part2().map(|tail| tail.part1()) {
+                Some(member) => wor_terminator(member)?,
+                None => None,
+            };
+            (items, ending)
+        }
+        Some(wor_tier_body::Choice0::Alternative1(member)) => {
+            (WorLowering::new(0), wor_terminator(member)?)
+        }
+        Some(wor_tier_body::Choice0::Absent) => {
+            return Err(CstFailure::DeterministicRuleMismatch { rule: RULE }.into());
+        }
+        None => (WorLowering::new(0), None),
+    };
+    Ok(WorTier::new(span, items.finish())
+        .with_terminator(terminator)
+        .with_language_code(language_code))
+}
 
-    // Item repeat (`child_1`): each element is a `(choice, whitespaces)` pair, so
-    // the item is `pair.child_0` (the typed choice) and `pair.child_1` is the
-    // trailing separator whitespace, handled by `push_wor_separator` (mirrors the
-    // gra/pho/sin separator helpers; the NEW backend models it explicitly since it
-    // does not use `--skip whitespaces`). Iterate the typed elements, pairing each
-    // bullet with its preceding word.
-    let mut items = WorLowering::new(children.child_1.slot().len());
-    for element in associated.field_child_1().slot().iter() {
-        match element.slot().view() {
-            SourceSlotView::Present(pair) => {
-                items = match push_wor_item(pair.field_child_0().slot(), errors, items) {
-                    Ok(next) => next,
-                    Err(WorItemRejected) => return Ok(ParseOutcome::Rejected),
-                };
-                push_wor_separator(pair.field_child_1().slot(), errors, "wor_tier_body");
-                for bad in pair.field_unexpected().iter() {
-                    surface_displaced(&[bad.raw_node()], "wor_tier_body", source, errors);
+fn wor_terminator(member: SourceMember<'_, '_>) -> Result<Option<Terminator>, CstFailure> {
+    match member {
+        SourceMember::Present(node) => {
+            let choice = node
+                .typed::<TerminatorChoice>()
+                .ok_or(CstFailure::DeterministicRuleMismatch { rule: RULE })?;
+            Ok(Some(terminator_from_choice(&choice)))
+        }
+        SourceMember::Missing(_) => Err(CstFailure::RecoveryInsideHealthyTier { rule: RULE }),
+        SourceMember::Absent => Ok(None),
+    }
+}
+
+/// One `%wor` item, read from either grammar position that holds one.
+#[derive(Clone, Copy)]
+enum WorSourceItem<'tree, 'source> {
+    Word(SourceBound<'tree, 'source, WorWordItemNode<'tree>>),
+    Bullet(SourceBound<'tree, 'source, BulletNode<'tree>>),
+    /// A comma, tag or vocative marker, with the span of its grammar token.
+    Separator {
+        marker: WorSeparator,
+        location: talkbank_model::Span,
+    },
+}
+
+/// Retain the typed marker with the span of its concrete grammar token.
+fn separator<'tree, T: BoundKind<'tree>>(
+    node: SourceBound<'tree, '_, T>,
+    marker: WorSeparator,
+) -> WorSourceItem<'tree, 'static> {
+    WorSourceItem::Separator {
+        marker,
+        location: span_of(node.raw_node()),
+    }
+}
+
+/// The positions for the first and later items express the same ordered
+/// grammar choice. Collapse both type families before timing association.
+enum ItemMember<'tree, 'source> {
+    Word(SourceMember<'tree, 'source>),
+    Bullet(SourceMember<'tree, 'source>),
+    Comma(SourceMember<'tree, 'source>),
+    Tag(SourceMember<'tree, 'source>),
+    Vocative(SourceMember<'tree, 'source>),
+    Absent,
+}
+
+macro_rules! wor_item_choice {
+    ($choice:ident) => {
+        impl<'tree, 'source> From<wor_tier_body::$choice<SourceSlice<'tree, 'source>>>
+            for ItemMember<'tree, 'source>
+        {
+            fn from(choice: wor_tier_body::$choice<SourceSlice<'tree, 'source>>) -> Self {
+                use wor_tier_body::$choice as Choice;
+                match choice {
+                    Choice::Alternative0(member) => Self::Word(member),
+                    Choice::Alternative1(member) => Self::Bullet(member),
+                    Choice::Alternative2(member) => Self::Comma(member),
+                    Choice::Alternative3(member) => Self::Tag(member),
+                    Choice::Alternative4(member) => Self::Vocative(member),
+                    Choice::Absent => Self::Absent,
                 }
             }
-            // An inline sequence is never MISSING or displaced; `SeqSlot` says so.
-            SourceSlotView::Error(raw) => {
-                errors.report(unexpected_node_error(
-                    raw.raw_node(),
-                    source,
-                    "wor_tier_body",
-                ));
-            }
-            SourceSlotView::Absent(never) => match never {},
         }
-    }
-
-    // `child_2` (`terminator` supertype, optional, previously UNCONSUMED): a
-    // `Present` choice maps through the SHARED exhaustive `terminator_from_new_choice`
-    // (the NEW-backend twin; wor's terminator is `WorTierBodyChild2Choice`). `None`
-    // (absent from the source), `Missing` or `Error` yield no
-    // terminator, matching the old behavior when no terminator child was seen.
-    let terminator = match children.child_2.slot().as_ref().map(NodeSlot::view) {
-        Some(SlotView::Present(choice)) => Some(terminator_from_new_choice(choice)),
-        Some(SlotView::Missing(_) | SlotView::Error(_)) | None => None,
     };
-
-    // `child_3` (`newline`, required): structural only, no model representation.
-    // Every slot state is a no-op, matched explicitly so the required newline slot
-    // is never silently dropped (as the old `NEWLINE => {}` arm did).
-    match children.child_3.slot().view() {
-        SlotView::Present(_)
-        | SlotView::Missing(_)
-        | SlotView::Error(_)
-        | SlotView::Absent(NoChild) => {}
-    }
-
-    Ok(ParseOutcome::Parsed(
-        WorTier::new(location, items.finish())
-            .with_terminator(terminator)
-            .with_language_code(language_code),
-    ))
 }
+wor_item_choice!(Choice1);
+wor_item_choice!(Choice2);
 
-/// Handle the separating `whitespaces` token trailing each `wor_tier_body`
-/// item-repeat pair.
-///
-/// A NEW position with no OLD counterpart: the OLD backend was generated with
-/// `--skip whitespaces`, so the space after each word/bullet/marker item was
-/// never a modeled child at all. It carries no content, so `Present` is a
-/// no-op; the recovery arms reuse the SAME diagnostic vocabulary the sibling
-/// item-slot handling uses (`check_not_missing` / `unexpected_node_error`),
-/// mirroring the gra/pho/sin separator helpers (`push_gra_separator` /
-/// `push_pho_separator` / `push_sin_separator`). Whitespace is lexical, so
-/// canonical grammar admission does not remove its Missing state. A caller's
-/// clean-tier policy is not encoded in this source-bound API; preserve recovery.
-/// `context` is the enclosing rule name used by the sibling diagnostics.
-fn push_wor_separator<'tree>(
-    slot: SourceField<'_, 'tree, '_, KindSlot<'tree, WhitespacesNode<'tree>>>,
-    errors: &impl ErrorSink,
-    context: &str,
-) {
-    let source = slot.source();
-    match slot.view() {
-        SourceSlotView::Present(_) | SourceSlotView::Absent(NoChild) => {}
-        SourceSlotView::Missing(raw) => {
-            check_not_missing(raw.raw_node(), source, errors, context);
-        }
-        SourceSlotView::Error(raw) => {
-            errors.report(unexpected_node_error(raw.raw_node(), source, context));
-        }
+fn read_wor_item<'tree, 'source>(
+    member: ItemMember<'tree, 'source>,
+) -> Result<WorSourceItem<'tree, 'source>, CstFailure> {
+    match member {
+        ItemMember::Word(word) => Ok(WorSourceItem::Word(required_view_member(
+            word,
+            RULE,
+            "wor_word_item",
+        )?)),
+        ItemMember::Bullet(bullet) => Ok(WorSourceItem::Bullet(required_view_member(
+            bullet, RULE, "bullet",
+        )?)),
+        ItemMember::Comma(comma) => Ok(separator(
+            required_view_member::<crate::generated_views::CommaNode>(comma, RULE, "comma")?,
+            WorSeparator::Comma,
+        )),
+        ItemMember::Tag(tag) => Ok(separator(
+            required_view_member::<crate::generated_views::TagMarkerNode>(tag, RULE, "tag_marker")?,
+            WorSeparator::Tag,
+        )),
+        ItemMember::Vocative(vocative) => Ok(separator(
+            required_view_member::<crate::generated_views::VocativeMarkerNode>(
+                vocative,
+                RULE,
+                "vocative_marker",
+            )?,
+            WorSeparator::Vocative,
+        )),
+        ItemMember::Absent => Err(CstFailure::DeterministicRuleMismatch { rule: RULE }),
     }
 }
 
 /// Decode one source item into the pending association phase.
 ///
 /// A bullet consumes the immediately preceding untimed word. Completed items
-/// cannot receive another bullet. A missing, unreadable or rejected item refuses
-/// the whole tier instead of constructing a partial timing model. The file owner
-/// then retains original source; fragments return explicit rejection.
-fn push_wor_item<'tree>(
-    slot: SourceField<
-        '_,
-        'tree,
-        '_,
-        ChoiceSlot<
-            'tree,
-            WorTierBodyChild1Child0Choice<'tree>,
-            WorTierBodyChild1Child0Missing<'tree, KindAdmitted>,
-        >,
-    >,
+/// cannot receive another bullet. A rejected item refuses the whole tier
+/// instead of constructing a partial timing model. The file owner then
+/// retains original source; fragments return explicit rejection.
+fn push_wor_item(
+    item: WorSourceItem<'_, '_>,
     errors: &impl ErrorSink,
-    mut items: WorLowering,
-) -> Result<WorLowering, WorItemRejected> {
-    let source = slot.source();
-    match slot.view() {
-        SourceSlotView::Present(item) => {
-            let Some(item) = read_source_field(item, errors) else {
-                return Err(WorItemRejected);
-            };
-            match item.view() {
-                WorTierBodyChild1Child0ChoiceBoundView::WorWordItem(word_item) => {
-                    let Ok(associated) = crate::parser::typed_cst::report_admission(
-                        word_item.extract_canonical(),
-                        word_item.raw_node(),
-                        source,
-                        errors,
-                    ) else {
-                        return Err(WorItemRejected);
-                    };
-                    let word_children = associated.children();
-                    surface_displaced(&word_children.unexpected, "wor_word_item", source, errors);
-                    match associated.field_content().slot().view() {
-                        SourceSlotView::Present(word_node) => {
-                            if let Some(word_node) = read_source_field(word_node, errors)
-                                && let Ok(lowered) = convert_word_node(word_node, errors)
-                                && let ParseOutcome::Parsed(word) = lowered.into_word()
-                            {
-                                items = items.push(WorItem::Word(Box::new(word)));
-                            } else {
-                                return Err(WorItemRejected);
-                            }
-                        }
-                        SourceSlotView::Error(bad) => {
-                            errors.report(unexpected_node_error(
-                                bad.raw_node(),
-                                source,
-                                "wor_word_item",
-                            ));
-                            return Err(WorItemRejected);
-                        }
-                        SourceSlotView::Absent(NoChild) => return Err(WorItemRejected),
-                    }
-                }
-                WorTierBodyChild1Child0ChoiceBoundView::Bullet(bullet_node) => {
-                    let bullet = parse_inline_bullet(bullet_node, errors).ok_or(WorItemRejected)?;
-                    items = items.attach(bullet).inspect_err(|_| {
-                        errors.report(talkbank_model::ParseError::at_span(
-                            talkbank_model::ErrorCode::UnparsableContent,
-                            talkbank_model::Severity::Error,
-                            span_of(bullet_node.raw_node()),
-                            "WOR timing bullet requires an immediately preceding untimed word",
-                        ));
-                    })?;
-                }
-                // Retain each marker's checked source slice through model construction.
-                WorTierBodyChild1Child0ChoiceBoundView::Comma(marker) => {
-                    items = push_marker_separator(marker, items);
-                }
-                WorTierBodyChild1Child0ChoiceBoundView::TagMarker(marker) => {
-                    items = push_marker_separator(marker, items);
-                }
-                WorTierBodyChild1Child0ChoiceBoundView::VocativeMarker(marker) => {
-                    items = push_marker_separator(marker, items);
-                }
-            }
-        }
-        SourceSlotView::Error(raw) => {
-            errors.report(unexpected_node_error(
-                raw.raw_node(),
-                source,
-                "wor_tier_body",
-            ));
-            return Err(WorItemRejected);
-        }
-        SourceSlotView::Missing(_) | SourceSlotView::Absent(NoChild) => {
-            return Err(WorItemRejected);
-        }
-        SourceSlotView::Unexpected(never) => match never {},
-    }
-    Ok(items)
-}
-
-/// Push a tag-marker separator (`comma` / `tag_marker` / `vocative_marker`) onto
-/// `items` as a [`WorItem::Separator`], carrying the marker's raw text and span.
-///
-/// Shared by the three marker arms of [`push_wor_item`] (the NEW backend types
-/// each marker variant separately, so they cannot share a `match` binding but
-/// have byte-identical handling). Admission already proved the text readable;
-/// the marker cannot be silently dropped through a second decoding attempt.
-fn push_marker_separator<'tree, T: SourceBoundKind<'tree>>(
-    marker: SourceBound<'tree, '_, T>,
     items: WorLowering,
-) -> WorLowering {
-    items.push(WorItem::Separator {
-        text: marker.text().to_string(),
-        location: span_of(marker.raw_node()).into(),
-    })
+) -> Result<WorLowering, WorItemRejected> {
+    match item {
+        WorSourceItem::Word(word) => push_wor_word(word, errors, items),
+        WorSourceItem::Bullet(bullet_node) => {
+            let bullet = parse_inline_bullet(bullet_node, errors).ok_or(WorItemRejected)?;
+            items.attach(bullet).inspect_err(|_| {
+                errors.report(talkbank_model::ParseError::at_span(
+                    talkbank_model::ErrorCode::UnparsableContent,
+                    span_of(bullet_node.raw_node()),
+                    "WOR timing bullet requires an immediately preceding untimed word",
+                ));
+            })
+        }
+        WorSourceItem::Separator { marker, location } => {
+            Ok(items.push_separator(marker, location.into()))
+        }
+    }
 }
 
-/// Extract language code from a `langcode` node.
-///
-/// Delegates to the shared token parser in the direct parser crate. Reads the raw
-/// text of the whole `langcode` node (`[- code]`) exactly as the old LANGCODE arm
-/// did.
-fn extract_langcode(
-    node: LangcodeNode,
-    source: &str,
+fn push_wor_word<'tree>(
+    word_item: SourceBound<'tree, '_, WorWordItemNode<'tree>>,
     errors: &impl ErrorSink,
-) -> Option<talkbank_model::model::LanguageCode> {
-    let raw =
-        extract_utf8_text(node.raw_node(), source, errors, "wor language code").into_option()?;
-    crate::tokens::parse_langcode_token(raw)
+    items: WorLowering,
+) -> Result<WorLowering, WorItemRejected> {
+    const RULE: &str = "wor_word_item";
+    let projection = crate::generated_views::wor_word_item::SourceView::of(word_item)
+        .map_err(CstFailure::from)
+        .and_then(|view| {
+            crate::parser::typed_cst::require_clean_view(view.walk(), RULE)?;
+            required_view_member(view.body(), RULE, "content")
+        });
+    let word = crate::parser::typed_cst::report_admission(
+        projection,
+        word_item.raw_node(),
+        word_item.source(),
+        errors,
+    )
+    .map_err(|_| WorItemRejected)?;
+    let lowered = convert_word_node(word, errors).map_err(|_| WorItemRejected)?;
+    let ParseOutcome::Parsed(word) = lowered.into_untimed() else {
+        return Err(WorItemRejected);
+    };
+    // A malformed form marker cannot become an untimed word.
+    if let Some(diagnostic) = word
+        .word()
+        .form_type()
+        .and_then(|form| form.recovery_diagnostic(word.word().location))
+    {
+        errors.report(diagnostic);
+        return Err(WorItemRejected);
+    }
+    Ok(items.push_word(word))
 }
 
 /// Parse a `bullet` node into a `Bullet`.

@@ -8,7 +8,7 @@
 //! Three repair scopes are provided, selected via [`RetraceJoinScope`]:
 //!
 //! - [`RetraceJoinScope::RepetitionOnly`] (default, Wave 1): joins ONLY
-//!   partial-repetition retraces (`[/]`, [`RetraceKind::Partial`]) where the
+//!   partial-repetition retraces (`[/]`, [`RetraceKind::Repetition`]) where the
 //!   next same-speaker utterance's leading lexical words repeat the retraced
 //!   material. Corrections (`[//]`), multiple retraces (`[///]`), reformulations
 //!   (`[/-]`), and non-repeating successors are deliberately left untouched.
@@ -48,10 +48,14 @@
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope>
 
-use talkbank_model::alignment::helpers::{WordItem, walk_words};
+#![deny(clippy::wildcard_enum_match_arm)]
+
+use std::ops::ControlFlow;
+
+use talkbank_model::alignment::helpers::{WordItem, try_walk_words};
 use talkbank_model::model::{
-    BracketedContent, BracketedItem, Bullet, ChatFile, Line, MainTier, RetraceKind, TierContent,
-    Utterance, UtteranceContent,
+    BracketedContent, BracketedItem, Bullet, Line, MainTier, RetraceKind, TierContent, Utterance,
+    UtteranceContent,
 };
 
 /// Controls which dangling-retrace kinds the join transform handles.
@@ -106,27 +110,33 @@ impl JoinRetraceStats {
 /// retrace kinds are eligible; see [`RetraceJoinScope`] for the exact gate
 /// applied per kind. See the module docs for the join, bullet-union, and
 /// dependent-tier rules.
-pub fn join_dangling_retraces(chat: &mut ChatFile, scope: RetraceJoinScope) -> JoinRetraceStats {
+pub fn join_dangling_retraces(
+    chat: &mut talkbank_model::ChatFileEdit,
+    scope: RetraceJoinScope,
+) -> JoinRetraceStats {
+    // The edit owns mutable access. Completed output must pass its consuming admission.
+    let chat = chat.document_mut();
     let mut stats = JoinRetraceStats::default();
 
     // The result owns the processed prefix; the iterator owns the untouched
     // suffix. Only the last result line can meet the next source line, so
     // headers are barriers and self-joins are unrepresentable. A merged line
     // stays last, allowing an entire retrace chain to collapse in one pass.
-    let source = chat.lines.take();
-    let mut joined = Vec::with_capacity(source.len());
-    for next in source {
-        match (joined.last_mut(), next) {
-            (Some(Line::Utterance(previous)), Line::Utterance(successor)) => {
-                match EligibleJoin::admit(previous, successor, scope) {
-                    Ok(pair) => pair.apply(&mut stats),
-                    Err(successor) => joined.push(Line::Utterance(successor)),
+    chat.edit_lines(|source| {
+        let mut joined = Vec::with_capacity(source.len());
+        for next in source {
+            match (joined.last_mut(), next) {
+                (Some(Line::Utterance(previous)), Line::Utterance(successor)) => {
+                    match EligibleJoin::admit(previous, successor, scope) {
+                        Ok(pair) => pair.apply(&mut stats),
+                        Err(successor) => joined.push(Line::Utterance(successor)),
+                    }
                 }
+                (_, next) => joined.push(next),
             }
-            (_, next) => joined.push(next),
         }
-    }
-    chat.lines = joined.into();
+        joined
+    });
 
     stats
 }
@@ -151,175 +161,125 @@ pub fn join_dangling_retraces(chat: &mut ChatFile, scope: RetraceJoinScope) -> J
 /// differ, or when the successor carries leading linkers or an
 /// utterance-scoped language code (which inlining would silently drop).
 fn join_policy_allows(u: &Utterance, v: &Utterance, scope: RetraceJoinScope) -> bool {
-    // U's last main-tier content node must be a dangling retrace of a kind
-    // allowed by the current scope.
-    let Some((kind, opt_material)) = dangling_retrace_kind(&u.main, scope) else {
+    if v.main.speaker != u.main.speaker
+        || v.main.content.language_code.is_some()
+        || !v.main.content.linkers.is_empty()
+    {
+        return false;
+    }
+    match JoinRequirement::for_main(&u.main, scope) {
+        None => false,
+        Some(JoinRequirement::SameSpeaker) => true,
+        Some(JoinRequirement::RepeatedWords(material)) => {
+            leading_words_match_prefix(&v.main, material)
+        }
+    }
+}
+
+/// The selected scope determines which evidence this retrace needs.
+/// Material belongs only to repetition admission, borrowed from its actual source.
+enum JoinRequirement<'a> {
+    SameSpeaker,
+    RepeatedWords(&'a BracketedContent),
+}
+
+impl<'a> JoinRequirement<'a> {
+    fn for_main(main: &'a MainTier, scope: RetraceJoinScope) -> Option<Self> {
+        let UtteranceContent::Retrace(retrace) = main.content.content.last()? else {
+            return None;
+        };
+        match (retrace.kind, scope) {
+            (
+                RetraceKind::Repetition
+                | RetraceKind::Retracing
+                | RetraceKind::Reformulation
+                | RetraceKind::FalseStart,
+                RetraceJoinScope::AllSameSpeakerSuccessor,
+            ) => Some(Self::SameSpeaker),
+            (
+                RetraceKind::Repetition,
+                RetraceJoinScope::RepetitionOnly | RetraceJoinScope::RepetitionAndCorrections,
+            ) => Some(Self::RepeatedWords(&retrace.content)),
+            (
+                RetraceKind::Retracing | RetraceKind::Reformulation | RetraceKind::FalseStart,
+                RetraceJoinScope::RepetitionOnly,
+            ) => None,
+            (
+                RetraceKind::Retracing | RetraceKind::Reformulation | RetraceKind::FalseStart,
+                RetraceJoinScope::RepetitionAndCorrections,
+            ) => Some(Self::SameSpeaker),
+        }
+    }
+}
+
+/// Admit one plain-word prefix item without copying its spelling.
+fn plain_word(item: &BracketedItem) -> Option<&talkbank_model::Word> {
+    match item {
+        BracketedItem::Word(word) => Some(word),
+        BracketedItem::AnnotatedWord(_)
+        | BracketedItem::ReplacedWord(_)
+        | BracketedItem::Event(_)
+        | BracketedItem::AnnotatedEvent(_)
+        | BracketedItem::Pause(_)
+        | BracketedItem::Action(_)
+        | BracketedItem::AnnotatedAction(_)
+        | BracketedItem::Group(_)
+        | BracketedItem::AnnotatedGroup(_)
+        | BracketedItem::Retrace(_)
+        | BracketedItem::AnnotatedRetrace(_)
+        | BracketedItem::PhoGroup(_)
+        | BracketedItem::SinGroup(_)
+        | BracketedItem::Quotation(_)
+        | BracketedItem::AnnotatedQuotation(_)
+        | BracketedItem::OverlapPoint(_)
+        | BracketedItem::Separator(_)
+        | BracketedItem::InternalBullet(_)
+        | BracketedItem::OrphanAnnotation(_)
+        | BracketedItem::Unreadable(_)
+        | BracketedItem::Freecode(_)
+        | BracketedItem::LongFeatureBegin(_)
+        | BracketedItem::LongFeatureEnd(_)
+        | BracketedItem::UnderlineBegin(_)
+        | BracketedItem::UnderlineEnd(_)
+        | BracketedItem::NonvocalBegin(_)
+        | BracketedItem::NonvocalEnd(_)
+        | BracketedItem::NonvocalSimple(_)
+        | BracketedItem::OtherSpokenEvent(_) => None,
+    }
+}
+
+/// Compare the borrowed material and successor in one short-circuiting pass.
+/// Every prefix item must be a top-level plain word. Successor word order and
+/// container descent come from the shared walker. Once matched or refused,
+/// no remaining successor subtree is visited.
+fn leading_words_match_prefix(main: &MainTier, prefix: &BracketedContent) -> bool {
+    enum PrefixDecision {
+        Matched,
+        Refused,
+    }
+    let mut remaining = prefix.content.iter();
+    let Some(mut expected) = remaining.next().and_then(plain_word) else {
         return false;
     };
-
-    // Same speaker.
-    if v.main.speaker != u.main.speaker {
-        return false;
-    }
-
-    // Conservative successor-attribute gate: the join appends V's content
-    // INLINE after U's retrace marker. V's leading linkers (`++`, `+<`, ...)
-    // and utterance-scoped language code (`[- code]`) cannot be re-expressed
-    // mid-utterance, so a join would silently drop them (a `[- spa]`
-    // continuation would be relabeled to the default language). Refuse the
-    // join when V carries either; such cases are left for manual review.
-    if v.main.content.language_code.is_some() || !v.main.content.linkers.is_empty() {
-        return false;
-    }
-
-    // Partial retrace (`[/]`) is a REPETITION marker: it requires a verifiable
-    // pure-word repeat under BOTH `RepetitionOnly` and `RepetitionAndCorrections`.
-    // `corrections` ADDS the correction kinds; it never loosens the `[/]` rule
-    // (that would break the `repetition` ⊂ `corrections` ⊂ `all` ladder, letting
-    // `corrections` join a `[/]` that `repetition` refuses). A non-pure-word
-    // `[/]` (`opt_material` is None) cannot be verified, so it is deferred to
-    // `AllSameSpeakerSuccessor`. Under `all`, any same-speaker successor is
-    // accepted regardless of material purity.
-    //
-    // Corrections (Full / Multiple / Reformulation) REPLACE rather than repeat,
-    // so they need neither a prefix match nor pure-word material under any
-    // corrections-enabled scope.
-    match kind {
-        RetraceKind::Partial => match scope {
-            RetraceJoinScope::RepetitionOnly | RetraceJoinScope::RepetitionAndCorrections => {
-                let Some(material) = opt_material else {
-                    return false;
-                };
-                if material.is_empty() {
-                    return false;
-                }
-                if !leading_words_match_prefix(&v.main, &material) {
-                    return false;
-                }
-            }
-            RetraceJoinScope::AllSameSpeakerSuccessor => {
-                // No prefix check: any same-speaker successor is accepted,
-                // even when the retraced material is non-pure-word.
-            }
-        },
-        RetraceKind::Full | RetraceKind::Multiple | RetraceKind::Reformulation => {
-            // Corrections: no prefix match required under any corrections-enabled
-            // scope; pure-word material is not required either.
-        }
-    }
-
-    true
-}
-
-/// Returns the retrace kind and optionally the retraced material's lexical-word
-/// `cleaned_text` sequence when the main tier's LAST content node is a
-/// dangling retrace of a kind allowed by `scope`; otherwise `None`.
-///
-/// "Dangling" means the retrace marker is the last content node (nothing after
-/// it on the main tier).
-///
-/// The material (`Vec<String>`) is extracted only when the retrace content is a
-/// PURE plain-word sequence. If the content contains non-word items (pauses,
-/// events, error markers, etc.), the material slot is `None`. The caller
-/// decides whether a `None` material disqualifies the join: a partial retrace
-/// requires plain-word material under both `RepetitionOnly` and
-/// `RepetitionAndCorrections`. Correction kinds do not require a prefix match;
-/// `AllSameSpeakerSuccessor` also permits non-plain partial retraces.
-fn dangling_retrace_kind(
-    main: &MainTier,
-    scope: RetraceJoinScope,
-) -> Option<(RetraceKind, Option<Vec<String>>)> {
-    let last = main.content.content.last()?;
-    let UtteranceContent::Retrace(retrace) = last else {
-        return None;
-    };
-    // Check whether this kind is enabled under the current scope.
-    match retrace.kind {
-        RetraceKind::Partial => {
-            // Enabled under all scopes.
-        }
-        RetraceKind::Full | RetraceKind::Multiple | RetraceKind::Reformulation => {
-            // Only enabled when corrections are explicitly opted into.
-            match scope {
-                RetraceJoinScope::RepetitionOnly => return None,
-                RetraceJoinScope::RepetitionAndCorrections
-                | RetraceJoinScope::AllSameSpeakerSuccessor => {}
-            }
-        }
-    }
-
-    // Attempt pure-word extraction; a None result is not fatal here.
-    let opt_words = pure_word_sequence_from_bracketed(&retrace.content);
-    Some((retrace.kind, opt_words))
-}
-
-/// Extract a pure plain-word `cleaned_text` sequence from a retrace's bracketed
-/// content, returning `None` if it contains anything other than top-level plain
-/// words (nested groups, replaced words, separators, events, etc.).
-///
-/// Wave 1 is deliberately conservative: only `word [/]` / `<word ...> [/]`
-/// repetitions of plain words count as OBVIOUS. Anything richer is left for a
-/// later wave, so a single non-`Word` bracketed item disqualifies the case.
-fn pure_word_sequence_from_bracketed(content: &BracketedContent) -> Option<Vec<String>> {
-    let mut words = Vec::with_capacity(content.content.len());
-    for item in content.content.iter() {
+    let decision = try_walk_words(&main.content.content, None, &mut |item| {
         match item {
-            BracketedItem::Word(word) => words.push(word.cleaned_text().to_owned()),
-            BracketedItem::AnnotatedWord(_)
-            | BracketedItem::ReplacedWord(_)
-            | BracketedItem::Event(_)
-            | BracketedItem::AnnotatedEvent(_)
-            | BracketedItem::Pause(_)
-            | BracketedItem::Action(_)
-            | BracketedItem::AnnotatedAction(_)
-            | BracketedItem::Group(_)
-            | BracketedItem::AnnotatedGroup(_)
-            | BracketedItem::Retrace(_)
-            | BracketedItem::AnnotatedRetrace(_)
-            | BracketedItem::PhoGroup(_)
-            | BracketedItem::SinGroup(_)
-            | BracketedItem::Quotation(_)
-            | BracketedItem::AnnotatedQuotation(_)
-            | BracketedItem::OverlapPoint(_)
-            | BracketedItem::Separator(_)
-            | BracketedItem::InternalBullet(_)
-            | BracketedItem::OrphanAnnotation(_)
-            | BracketedItem::Freecode(_)
-            | BracketedItem::LongFeatureBegin(_)
-            | BracketedItem::LongFeatureEnd(_)
-            | BracketedItem::UnderlineBegin(_)
-            | BracketedItem::UnderlineEnd(_)
-            | BracketedItem::NonvocalBegin(_)
-            | BracketedItem::NonvocalEnd(_)
-            | BracketedItem::NonvocalSimple(_)
-            | BracketedItem::OtherSpokenEvent(_) => return None,
-        }
-    }
-    Some(words)
-}
-
-/// Returns `true` when the main tier's leading lexical words (in document
-/// order) equal `prefix` as a prefix. The leading run up to `prefix.len()`
-/// words must all be plain words (no replaced words / separators), and their
-/// `cleaned_text` must match `prefix` exactly in order.
-fn leading_words_match_prefix(main: &MainTier, prefix: &[String]) -> bool {
-    let mut leading = Vec::with_capacity(prefix.len());
-    let mut impure_before_prefix = false;
-    walk_words(&main.content.content, None, &mut |item| {
-        if leading.len() >= prefix.len() {
-            return;
-        }
-        match item {
-            WordItem::Word(word) => leading.push(word.cleaned_text().to_owned()),
-            WordItem::ReplacedWord(_) | WordItem::Separator(_) => {
-                // A non-plain-word among the leading run makes the successor
-                // non-obvious; record it so we reject below.
-                impure_before_prefix = true;
+            WordItem::Word(word) if word.cleaned_text() == expected.cleaned_text() => {}
+            WordItem::Word(_) | WordItem::ReplacedWord(_) | WordItem::Separator(_) => {
+                return ControlFlow::Break(PrefixDecision::Refused);
             }
+        }
+        match remaining.next() {
+            None => ControlFlow::Break(PrefixDecision::Matched),
+            Some(item) => match plain_word(item) {
+                Some(word) => {
+                    expected = word;
+                    ControlFlow::Continue(())
+                }
+                None => ControlFlow::Break(PrefixDecision::Refused),
+            },
         }
     });
-
-    !impure_before_prefix && leading.len() == prefix.len() && leading == prefix
+    matches!(decision, ControlFlow::Break(PrefixDecision::Matched))
 }
 
 /// An admitted mutation owns the successor and exclusively borrows its target.
@@ -374,7 +334,7 @@ impl<'a> EligibleJoin<'a> {
             successor,
             unioned_bullet,
         } = self;
-        let v = *successor;
+        let v = (*successor).into_tiers();
 
         // Count dependent tiers dropped from BOTH sides before consuming V.
         // Neither set aligns with the joined main tier under this repair policy.
@@ -393,6 +353,7 @@ impl<'a> EligibleJoin<'a> {
             location: _,
         } = v.main.content;
 
+        let u = u.edit_tiers();
         // U retains its retrace marker; V supplies the final terminator.
         u.main.content.content.append(v_items);
         u.main.content.terminator = v_terminator;
@@ -429,7 +390,7 @@ fn union_bullets(u_bullet: Option<&Bullet>, v_bullet: Option<&Bullet>) -> Option
 #[cfg(test)]
 mod tests {
     use super::{JoinRetraceStats, RetraceJoinScope, join_dangling_retraces};
-    use talkbank_model::model::WriteChat;
+
     use talkbank_parser::TreeSitterParser;
     use talkbank_parser_tests::test_error::ParseProductTestExt;
 
@@ -443,18 +404,49 @@ mod tests {
     /// serialized result and stats.
     fn join_with_scope(chat: &str, scope: RetraceJoinScope) -> (String, JoinRetraceStats) {
         let parser = TreeSitterParser::new().expect("parser");
-        let mut parsed = parser.parse_chat_file(chat).expect_built();
+        let mut parsed = parser
+            .parse_chat_file(chat)
+            .expect_error_free()
+            .into_editable();
         let stats = join_dangling_retraces(&mut parsed, scope);
-        (parsed.to_chat_string(), stats)
+        (
+            // The edited model's lines, observed: a repair claims no
+            // validity, and the command writes it through a source-bound edit.
+            parsed
+                .admit()
+                .expect("recovery-free retrace edit")
+                .into_document()
+                .unvalidated_text()
+                .into_unvalidated_string(),
+            stats,
+        )
     }
 
-    const HEADER: &str = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n";
-
+    /// Derive the policy control by replacing the complete authored speech region.
+    /// The reference supplies the real CHI/MOT declarations and complete headers.
     fn doc(body: &str) -> String {
-        format!("{HEADER}{body}@End\n")
+        let source = include_str!("../../../corpus/reference/core/basic-conversation.cha");
+        let (header, speech) = source
+            .split_once("*CHI:\t")
+            .expect("first authored child speech anchor");
+        assert!(speech.ends_with("@End\n"), "authored terminal End");
+        format!("{header}{body}@End\n")
     }
+
+    // Test state join-retrace-reference-edit: each test builds its input from the basic-
+    // conversation reference (compiled in with include_str!), keeping its real CHI and MOT
+    // declarations, and parses and edits it in memory; nothing touches the filesystem, a process,
+    // the network or a live clock.
+
+    // Test concurrency immutable-input-owned-models: inputs are immutable, and each test owns its
+    // mutable models and collectors.
 
     /// The OBVIOUS single-word `[/]` case joins into one utterance.
+    /// Guards: an eligible single-word repetition joins with exact counts and output.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. The supplied repetition prefix must satisfy join admission, and the renderer must emit the exact single-turn content with the expected counters.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn joins_obvious_partial_retrace() {
         let input = doc("*CHI:\tI want and [/] .\n*CHI:\tand the cat .\n");
@@ -476,6 +468,11 @@ mod tests {
 
     /// A multi-word group retrace `<the dog> [/]` joins when the successor
     /// repeats the full retraced material as a prefix.
+    /// Guards: an eligible group repetition joins with its complete repeated prefix.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. An admitted group can contain several words, whose concrete sequence must match the successor prefix before a repetition join is issued.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn joins_group_form_partial_retrace() {
         let input = doc("*CHI:\t<the dog> [/] .\n*CHI:\tthe dog runs .\n");
@@ -489,6 +486,11 @@ mod tests {
 
     /// When either side carried dependent tiers, the join drops them and
     /// reports the utterance as needing re-morphotag.
+    /// Guards: a retrace join reports every dropped dependent tier and remorphotag requirement.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. The joined candidate can carry different concrete tier populations on each side, which determine the exact loss count and remorphotag receipt.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn drops_dependent_tiers_and_flags_remorphotag() {
         let input = doc(
@@ -510,6 +512,11 @@ mod tests {
     }
 
     /// Bullets union: start from U, end from V.
+    /// Guards: joining turns uses the first start and second end timestamps.
+    /// Kind: measurement
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. Two independently admitted bullets supply numeric endpoints, and the join must select the earlier owner's start and successor owner's end in its output.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn unions_main_tier_time_bullets() {
         let input = doc(
@@ -522,6 +529,11 @@ mod tests {
 
     /// Negative (RepetitionOnly): a `[//]` correction is left untouched under
     /// the default scope.
+    /// Guards: repetition-only scope preserves a correction retrace.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. The concrete correction marker belongs outside repetition-only scope, whose constructor must select an unchanged result for this supplied pair.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn leaves_correction_retrace_untouched_under_repetition_only() {
         let input = doc("*CHI:\tthe cat [//] .\n*CHI:\tthe dog runs .\n");
@@ -531,6 +543,11 @@ mod tests {
     }
 
     /// Negative: a non-repeating successor is left untouched.
+    /// Guards: conservative retrace scope preserves a non-repeating successor.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. Both utterances are structurally admitted, while the actual successor word sequence fails the conservative repetition-prefix comparison.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn leaves_non_repeating_successor_untouched() {
         let input = doc("*CHI:\tthe dog [/] .\n*CHI:\twhat happened next .\n");
@@ -540,6 +557,11 @@ mod tests {
     }
 
     /// Negative: a different-speaker successor is left untouched.
+    /// Guards: repetition scope preserves a different-speaker successor.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. The two supplied speaker codes can differ despite valid declarations, and repetition admission must preserve their separate turns.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn leaves_different_speaker_successor_untouched() {
         let input = doc("*CHI:\tthe dog [/] .\n*MOT:\tthe dog runs .\n");
@@ -553,6 +575,11 @@ mod tests {
     /// A dangling `[//]` full-correction retrace joins under
     /// RepetitionAndCorrections, producing `the cat [//] the dog runs .` which
     /// `chatter validate` would accept.
+    /// Guards: correction scope joins a full-correction retrace with exact output.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. A full-correction marker selects the correction-enabled branch, whose admitted pair must still render the supplied replacement continuation correctly.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn joins_full_correction_retrace_under_corrections_scope() {
         let input = doc("*CHI:\tthe cat [//] .\n*CHI:\tthe dog runs .\n");
@@ -572,18 +599,13 @@ mod tests {
         assert_eq!(out.matches("*CHI:").count(), 1, "got:\n{out}");
     }
 
-    /// The SAME `[//]` dangling case is NOT joined under RepetitionOnly (the
-    /// default), confirming the gate is scope-controlled.
-    #[test]
-    fn does_not_join_full_correction_under_repetition_only() {
-        let input = doc("*CHI:\tthe cat [//] .\n*CHI:\tthe dog runs .\n");
-        let (out, stats) = join_with_scope(&input, RetraceJoinScope::RepetitionOnly);
-        assert!(stats.is_empty(), "stats: {stats:?}");
-        assert_eq!(out, input);
-    }
-
     /// A `[//]` dangling retrace with a DIFFERENT-speaker successor is NOT
     /// joined even under RepetitionAndCorrections.
+    /// Guards: correction scope refuses a different-speaker successor.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. Correction-enabled scope does not establish that the two actual utterances share a speaker, which remains an admission obligation.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn does_not_join_correction_different_speaker() {
         let input = doc("*CHI:\tthe cat [//] .\n*MOT:\tthe dog runs .\n");
@@ -594,6 +616,11 @@ mod tests {
 
     /// Dependent tiers on a `[//]` join are dropped and flagged as
     /// needing re-morphotag.
+    /// Guards: correction joining reports and drops both turns' dependent tiers.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. The supplied correction turns each own dependent tiers, and their actual population must be removed and counted when their boundary disappears.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn drops_dependent_tiers_on_correction_join() {
         let input = doc(
@@ -611,6 +638,11 @@ mod tests {
     }
 
     /// A dangling `[///]` multiple-retrace joins under RepetitionAndCorrections.
+    /// Guards: correction scope includes the multiple-retrace marker.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. The external multiple-retrace spelling must lower to the correction-family kind that the selected scope admits for this continuation.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn joins_multiple_retrace_under_corrections_scope() {
         let input = doc("*CHI:\tgoing [///] .\n*CHI:\tI want to go .\n");
@@ -623,6 +655,11 @@ mod tests {
     }
 
     /// A dangling `[/-]` reformulation retrace joins under RepetitionAndCorrections.
+    /// Guards: correction scope includes the reformulation marker.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. The external reformulation spelling must retain its kind through parsing and select the correction-enabled join policy.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn joins_reformulation_retrace_under_corrections_scope() {
         let input = doc("*CHI:\tand then [/-] .\n*CHI:\tso we went .\n");
@@ -643,6 +680,11 @@ mod tests {
     /// The fixture uses "要 去 [/]" with successor "我 要 去 公 園": the
     /// retraced material is "要 去" but the successor leads with "我" (not
     /// "要"), so the prefix match fails, confirming a true non-repeat case.
+    /// Guards: only broad scope joins the supplied non-repeating Unicode continuation.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. The actual Unicode word sequence fails prefix matching, so the scope-dependent constructor must refuse conservative modes and admit the broad mode.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn joins_nonrepeat_partial_retrace_under_all_scope() {
         let input = doc("*CHI:\t要 去 [/] .\n*CHI:\t我 要 去 公 園 .\n");
@@ -675,6 +717,11 @@ mod tests {
     }
 
     /// A `[//]` correction still joins under `AllSameSpeakerSuccessor`.
+    /// Guards: broad scope includes full-correction joining.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. The supplied full-correction pair must remain eligible under the broader scope and retain its exact serialized marker and continuation.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn joins_full_correction_retrace_under_all_scope() {
         let input = doc("*CHI:\tthe cat [//] .\n*CHI:\tthe dog runs .\n");
@@ -688,6 +735,11 @@ mod tests {
 
     /// A different-speaker successor is NEVER joined, even under
     /// `AllSameSpeakerSuccessor`.
+    /// Guards: broad scope still refuses a different-speaker continuation.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. Broad scope relaxes material matching, while the actual unequal speaker values must still prevent this join.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn does_not_join_different_speaker_under_all_scope() {
         let input = doc("*CHI:\t要 去 [/] .\n*MOT:\t要 去 公 園 .\n");
@@ -701,6 +753,11 @@ mod tests {
 
     /// Dependent tiers are dropped and flagged for re-morphotag under
     /// `AllSameSpeakerSuccessor`.
+    /// Guards: broad-scope joining retains explicit dependent-tier loss counts.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. The broad-scope candidate carries concrete dependent tiers whose exact loss count must accompany the rebuilt utterance.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn drops_dependent_tiers_under_all_scope() {
         let input = doc(
@@ -720,9 +777,13 @@ mod tests {
     /// joined under `RepetitionOnly` (which needs pure words for prefix-match).
     ///
     /// Fixture: `<the (.) dog> [/]` with successor `the dog runs .`
-    /// The embedded `(.)` pause makes `pure_word_sequence_from_bracketed`
-    /// return `None`, so the current code skips this in ALL scopes.
-    /// After the fix, corrections/all scopes join it; repetition still skips.
+    /// The embedded `(.)` pause prevents a plain-word repetition proof.
+    /// The broad scope admits the same-speaker continuation without that proof.
+    /// Guards: broad scope joins pause-bearing repetition material that conservative scope refuses.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. A pause inside the supplied retraced group removes pure-word prefix evidence, which must affect conservative and broad scope admission differently.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn joins_partial_retrace_with_pause_material_under_all_scope() {
         let input = doc("*CHI:\t<the (.) dog> [/] .\n*CHI:\tthe dog runs .\n");
@@ -754,6 +815,11 @@ mod tests {
     /// but NOT under `RepetitionOnly`.
     ///
     /// Fixture: `<my (.) falled> [//]` with successor `I fell down .`
+    /// Guards: correction scopes join pause-bearing correction material.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. The supplied correction material contains a pause, whose presence must not impose the partial-repetition purity rule on correction-enabled scopes.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn joins_correction_retrace_with_pause_material_under_corrections_scope() {
         let input = doc("*CHI:\t<my (.) falled> [//] .\n*CHI:\tI fell down .\n");
@@ -795,6 +861,11 @@ mod tests {
 
     /// A different-speaker successor with non-pure-word material is NEVER joined,
     /// even under `AllSameSpeakerSuccessor`.
+    /// Guards: pause-bearing material cannot bypass the same-speaker gate.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. The actual pair combines pause-bearing material with unequal speakers, and broad material admission must not override the separate speaker refusal.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn does_not_join_pause_material_retrace_different_speaker() {
         let input = doc("*CHI:\t<the (.) dog> [/] .\n*MOT:\tthe dog runs .\n");
@@ -814,6 +885,11 @@ mod tests {
     /// yields `the [/] the dog [/]`, whose last node is STILL a dangling
     /// retrace. The transform must re-examine the merged line and join the
     /// third utterance too, leaving exactly one utterance (no residual E370).
+    /// Guards: one scan collapses a complete dangling-retrace chain.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. After one admitted join the resulting last utterance can meet another source successor, and the actual chain must collapse without another external scan.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn chain_of_dangling_retraces_collapses_in_one_pass() {
         let input = doc("*CHI:\tthe [/] .\n*CHI:\tthe dog [/] .\n*CHI:\tthe dog runs .\n");
@@ -835,6 +911,11 @@ mod tests {
 
     /// A repetition chain also collapses under the DEFAULT scope when each
     /// level prefix-matches: `the [/]` -> `the [/]` -> `the dog`.
+    /// Guards: default scope collapses successive prefix-matching repetitions.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. Each newly exposed successor supplies another concrete matching prefix, whose admission must continue until the default-scope chain is exhausted.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn repetition_chain_collapses_under_default_scope() {
         let input = doc("*CHI:\tthe [/] .\n*CHI:\tthe [/] .\n*CHI:\tthe dog .\n");
@@ -847,6 +928,11 @@ mod tests {
     /// the successor must be the IMMEDIATELY following line. Crossing a header
     /// would silently move it past the content it scoped (or pull V out of a
     /// gem), producing a structurally wrong file that still parses.
+    /// Guards: an intervening header remains a join barrier.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. Adjacency belongs to the source scan, and the actual header line must remain a barrier between otherwise joinable utterances.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn does_not_join_across_intervening_header() {
         let input = doc("*CHI:\tthe dog [/] .\n@Comment:\tchild paused\n*CHI:\tthe dog runs .\n");
@@ -866,6 +952,11 @@ mod tests {
     /// language code (`[- code]`); inlining it after the retrace marker would
     /// silently relabel the continuation's language. Verified under all-scope
     /// so only the successor-attribute gate can block it.
+    /// Guards: a successor's utterance language prevents an inlining join.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. The supplied successor owns an utterance-scoped language value that cannot survive inlining, which must prevent join admission.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn does_not_join_when_successor_has_language_code() {
         let input = doc("*CHI:\tthe dog [/] .\n*CHI:\t[- spa] el perro corre .\n");
@@ -879,6 +970,11 @@ mod tests {
 
     /// A join is REFUSED when the successor begins with a linker (`++`, `+<`,
     /// ...); inlining it mid-utterance would silently drop the linker.
+    /// Guards: a successor's leading linker prevents an inlining join.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. The supplied successor's leading linker cannot be preserved mid-utterance, so the constructor must refuse that concrete attribute state.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn does_not_join_when_successor_has_linker() {
         let input = doc("*CHI:\tthe dog [/] .\n*CHI:\t++ the dog runs .\n");
@@ -894,6 +990,11 @@ mod tests {
     /// pause) with a NON-repeating successor is NOT joined under `corrections`
     /// (corrections does not loosen the `[/]` repeat rule; it only adds the
     /// correction kinds). It joins ONLY under `all`.
+    /// Guards: correction scope preserves its conservative rule for non-pure partial repetitions.
+    /// Kind: policy
+    /// Not a type: Scope selection now carries either same-speaker policy or borrowed repetition material. EligibleJoin retains both actual endpoints exclusively until consuming application. The actual partial-retrace material lacks a pure-word prefix, and correction scope must preserve its partial-kind restriction while broad scope admits the pair.
+    /// State: [join-retrace-reference-edit]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn nonpureword_partial_not_joined_under_corrections_scope() {
         let input = doc("*CHI:\t<the (.) dog> [/] .\n*CHI:\twhat happened next .\n");

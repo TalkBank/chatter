@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@Media:	starts-two-milliseconds-early, audio
+*CHI:	a . 100_200
+%pho:	a
+%phoint:	a 98_200
+@End

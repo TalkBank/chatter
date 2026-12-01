@@ -6,9 +6,9 @@
 //! generated API types, and display writes directly to its formatter.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 #[cfg(test)]
 #[path = "macro_hygiene_tests.rs"]
@@ -82,8 +82,8 @@ macro_rules! string_newtype_read_impls {
 /// checked constructor.
 ///
 /// This macro generates:
-/// - Basic newtype struct with Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq, Hash
-/// - Everything in [`string_newtype_read_impls!`]: `as_str`, WriteChat, Display, Deref, `AsRef<str>`
+/// - Basic newtype struct with Serialize, Deserialize, `JsonSchema`, Debug, Clone, `PartialEq`, Eq, Hash
+/// - Everything in [`string_newtype_read_impls!`]: `as_str`, `WriteChat`, Display, Deref, `AsRef<str>`
 /// - An infallible `new(impl Into<SmolStr>)`
 /// - `From<String>` and `From<&str>` implementations
 #[macro_export]
@@ -133,7 +133,7 @@ macro_rules! string_newtype {
 /// (empty or only whitespace) is refused by every route the same way a
 /// parser refuses it, by making the header `Header::EmptyContent` instead.
 ///
-/// Used by [`non_empty_string_newtype!`] and by the parsed header values
+/// Used by [`crate::non_empty_string_newtype!`] and by the parsed header values
 /// (`ChatDate`, `TimeDurationValue`, `TimeStartValue`), which differ only in
 /// what `from_content` does with the text. Pass `render` to also emit
 /// `Display` and `WriteChat` from `as_str`, and `schema` to also emit a JSON
@@ -143,8 +143,7 @@ macro_rules! string_newtype {
 macro_rules! header_content_admission {
     ($name:ident $(, $extra:ident)*) => {
         impl $name {
-            /// Admits header content exactly as written, with no
-            /// normalization.
+            /// Admits header content, built as `from_content` builds it.
             ///
             /// # Errors
             ///
@@ -263,9 +262,14 @@ macro_rules! non_empty_string_newtype {
 
         impl $name {
             /// Builds the value from content the one emptiness decision
-            /// admitted, exactly as written.
+            /// admitted, exactly as written except that a line break inside
+            /// it (a continuation) is stored in the model's one convention,
+            /// LF ([`canonical_line_breaks`]($crate::model::canonical_line_breaks)),
+            /// so a transcript's model does not depend on its line endings.
             pub fn from_content(value: $crate::model::HeaderText<'_>) -> Self {
-                Self(::smol_str::SmolStr::from(value.as_str()))
+                Self(::smol_str::SmolStr::from(
+                    $crate::model::canonical_line_breaks(value.as_str()).as_ref(),
+                ))
             }
         }
     };
@@ -382,7 +386,7 @@ macro_rules! closed_vocabulary {
 /// - Newtype struct with `Arc<str>` for memory-efficient deduplication
 /// - `new(impl AsRef<str>)` that goes through the provided interner
 /// - `as_str()` method
-/// - All standard trait implementations (WriteChat, Display, Deref, AsRef, From)
+/// - All standard trait implementations (`WriteChat`, Display, Deref, `AsRef`, From)
 /// - Serialize, Deserialize for transparent JSON serialization
 ///
 /// # Example
@@ -491,15 +495,15 @@ macro_rules! interned_newtype {
 }
 
 /// The accessor set every `Vec`-backed collection newtype in the model owes a
-/// consumer: the non-shrinking half of [`collection_newtype_ops!`]
+/// consumer: the non-shrinking half of [`crate::collection_newtype_ops!`]
 /// (`as_slice`, `as_mut_slice`, `into_vec`), and nothing that can change the
 /// collection's length.
 ///
 /// A collection with a nonempty invariant (`ChatOptionFlags`) invokes only
 /// this half: every operation here keeps the length, or consumes the value,
 /// so none of them can empty it. Every other collection invokes
-/// [`collection_newtype_ops!`], which adds the shrinking half
-/// ([`collection_newtype_shrink_ops!`]).
+/// [`crate::collection_newtype_ops!`], which adds the shrinking half
+/// ([`crate::collection_newtype_shrink_ops!`]).
 ///
 /// `is_empty`/`len`/`iter` are deliberately NOT here: `Deref<Target = Vec<T>>`
 /// already supplies them, and emitting them would collide with the
@@ -534,7 +538,7 @@ macro_rules! collection_newtype_read_ops {
     };
 }
 
-/// The length-shrinking half of [`collection_newtype_ops!`]: `take` and
+/// The length-shrinking half of [`crate::collection_newtype_ops!`]: `take` and
 /// `retain`. Never invoked by a collection with a nonempty invariant.
 #[macro_export]
 macro_rules! collection_newtype_shrink_ops {
@@ -574,8 +578,8 @@ macro_rules! collection_newtype_shrink_ops {
 }
 
 /// The full accessor set for a `Vec`-backed collection newtype with no
-/// length invariant: [`collection_newtype_read_ops!`] and
-/// [`collection_newtype_shrink_ops!`].
+/// length invariant: [`crate::collection_newtype_read_ops!`] and
+/// [`crate::collection_newtype_shrink_ops!`].
 ///
 /// # Why this exists
 ///

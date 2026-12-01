@@ -14,10 +14,8 @@ impl Mismatch {
     fn sources(self) -> (String, String) {
         match self {
             Self::Mor => {
-                let source = include_str!(
-                    "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E705_2.cha"
-                )
-                .replace("*CHI:\tI want cookie .", "*CHI:\tI want cookie [= 🦀] .");
+                let source = include_str!("../../../../spec/rules/E705/one-mor-item-missing.cha")
+                    .replace("*CHI:\tI want cookie .", "*CHI:\tI want cookie [= 🦀] .");
                 let repaired =
                     source.replace("%mor:\tpro|I v|want .", "%mor:\tpro|I v|want n|cookie .");
                 assert_ne!(source, repaired);
@@ -58,6 +56,11 @@ fn hints(editor: &mut Editor, id: u64, range: Range) -> Vec<InlayHint> {
     result.unwrap_or_default()
 }
 
+/// Guards: MOR/GRA mismatch hints use their own UTF-16 anchor and half-open visible range through repair, restoration and close.
+/// Kind: journey
+/// Not a type: source-bound analysis supplies computed metadata for parsed input, while raw LSP ranges include empty, reversed and endpoint cases and wire serialization must preserve each actual anchor.
+/// State: isolated real servers cover cold admission of both authored mismatch families under LF, CRLF and CR, then edited and closed responses.
+/// Concurrency: [lsp-stdio-editor]
 #[test]
 fn inlay_hints_follow_their_own_visible_range_after_unsaved_edits() {
     let mut failures = Vec::new();
@@ -84,7 +87,7 @@ fn inlay_hints_follow_their_own_visible_range_after_unsaved_edits() {
                 "{init}"
             );
             editor.open(&source);
-            editor.diagnostics();
+            editor.diagnostics(1);
             for (index, (scope, range, expected)) in [
                 ("full document", full, 1),
                 ("own line", Range::new(line_start, next_line), 1),
@@ -109,11 +112,11 @@ fn inlay_hints_follow_their_own_visible_range_after_unsaved_edits() {
             }
             editor.send(json!({"jsonrpc":"2.0","method":"textDocument/didChange",
                 "params":{"textDocument":{"uri":URI,"version":2},"contentChanges":[{"text":repaired}]}}));
-            assert_eq!(editor.diagnostics(), json!([]));
+            assert_eq!(editor.diagnostics(2), json!([]));
             assert!(hints(&mut editor, 30, full).is_empty());
             editor.send(json!({"jsonrpc":"2.0","method":"textDocument/didChange",
                 "params":{"textDocument":{"uri":URI,"version":3},"contentChanges":[{"text":source}]}}));
-            editor.diagnostics();
+            editor.diagnostics(3);
             let restored = hints(&mut editor, 31, Range::new(anchor, next_line));
             if restored.len() != 1
                 || restored[0].position != anchor
@@ -123,10 +126,7 @@ fn inlay_hints_follow_their_own_visible_range_after_unsaved_edits() {
             }
             editor.close();
             assert!(hints(&mut editor, 32, full).is_empty());
-            editor.send(json!({"jsonrpc":"2.0","id":99,"method":"shutdown"}));
-            assert!(editor.response(99)["error"].is_null());
-            editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-            editor.expect_exit(0);
+            editor.shutdown(99).exit();
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

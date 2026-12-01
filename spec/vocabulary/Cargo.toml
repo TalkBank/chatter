@@ -30,21 +30,13 @@ serde = { version = "1.0", features = ["derive"] }
 # rules it runs under rather than naming them in a string both sides parse.
 talkbank-model = { path = "../../crates/talkbank-model", optional = true }
 thiserror = "2"
-# Enumerating the spec directory is shared too, not just the predicate that
-# decides which files count. Already in both workspaces' graphs, so it adds
-# no new crate to either.
-walkdir = "2.5"
-# The format's own reader, as of Phase 1b. This is the one exception to the
-# rule above it, and it is deliberate: the metadata IS TOML now, so a TOML
-# deserializer is not an incidental convenience but the thing that makes one
-# schema serve both workspaces. Both already declare `toml` at workspace level
+# The registry's own reader. This is the one exception to the rule above it,
+# and it is deliberate: the registry IS TOML, so a TOML deserializer is not an
+# incidental convenience but the thing that makes one schema serve both
+# workspaces. Both already declare `toml` at workspace level
 # and both resolve to the same 1.x, so no new crate enters either graph.
 # LITERAL for the reason stated at the top of this file.
 toml = "1"
 
-# TEST-ONLY. The manifest is JSON on the wire and its round-trip is the one
-# thing no type can assert, so the test that pins it needs a JSON codec. A
-# dev-dependency is not compiled by the main workspace's test graph, so the
-# dependency-light rule above is untouched.
-[dev-dependencies]
-serde_json = "1.0"
+[lints]
+workspace = true

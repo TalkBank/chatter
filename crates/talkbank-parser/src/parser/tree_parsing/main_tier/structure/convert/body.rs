@@ -16,169 +16,175 @@
 //! postcodes, and trailing bullet come from `extract_utterance_end`'s typed slots.
 //!
 //! CHAT reference anchors:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterance_Linkers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Language_Switching>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Terminators>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
-use crate::generated_traversal::{
-    AdmittedTierBodyChildren, AsRawNode, NoChild, RangeAdmittedChildren, Ranged, ReadableSlot,
-    SlotView, SourceBound, TierBodyNode,
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::generated_views::{
+    AsRawNode, ContentsNode, LangcodeNode, LinkersNode, Placement, Recovery, SourceBound,
+    SourceMember, TierBodyNode, UtteranceEndNode,
 };
-use crate::parser::typed_cst::{ExtractCanonical, ReportedCstFailure, report_admission};
+use crate::parser::tree_parsing::parser_helpers::surface_displaced_node;
+use crate::parser::typed_cst::{CstFailure, ReportedCstFailure, report_admission};
 
 use super::super::super::content::{
-    MainTierRegion, classify_main_tier_recovery, surface_main_tier_sink,
+    ContentsPlace, DisplacedStretches, Past, Place, SlotLayout, keep_displaced,
 };
 use super::super::contents::parse_main_tier_contents;
 use super::ending::{UtteranceEndTail, parse_utterance_end};
 use super::linkers::parse_linkers;
 use super::{TierBodyData, report_missing_child};
 use crate::parser::node_span::span_of;
+use talkbank_model::UtteranceContent;
 
-/// Parse the typed `tier_body` slots into the unified [`TierBodyData`].
-///
-/// The source-bound node owns the extraction, carrier coordinates, and text.
-/// Its children contain `linkers` (optional),
-/// `language_code` (the optional NESTED `[langcode, whitespaces]` group),
-/// `content_2` (the required `contents` block; field accessor `content()`),
-/// and `ending` (the required `utterance_end` block). The valid path emits no
-/// diagnostics; the remaining slot states reproduce the prior recovery behavior.
+/// Lower the placed head, contents and ending. Every direct ERROR shares the
+/// selected positions' source and can be kept at its existing model boundary.
 pub(super) fn parse_tier_body<'tree>(
     typed: SourceBound<'tree, '_, TierBodyNode<'tree>>,
+    mut displaced: DisplacedStretches,
     errors: &impl ErrorSink,
 ) -> Result<TierBodyData, ReportedCstFailure> {
+    const RULE: &str = "tier_body";
     let source = typed.source();
-    let associated = report_admission(
-        typed
-            .extract_canonical()
-            .and_then(|children| children.admit_ranges().map_err(Into::into)),
-        typed.raw_node(),
-        source,
-        errors,
-    )?;
-    let body = associated.children();
-    // Linkers (optional). The slot is `Positioned<Option<NodeSlot<LinkersNode>>>`
-    // (shape UNCHANGED from OLD: `linkers` is a single-symbol optional, no
-    // interstitial whitespace to widen it into a group). Exhaustive over the
-    // outer `Option` and the admitted inner slot: only `Present` contributes
-    // (decoded by the shared linker parser); every other state maps to an empty
-    // linker list, matching the pre-migration absent-linkers behavior with no new
-    // diagnostic.
-    let linkers = match body.linkers.slot.as_ref().map(ReadableSlot::view) {
-        Some(SlotView::Present(linkers_node)) => report_admission(
-            parse_linkers(*linkers_node, errors),
-            linkers_node.raw_node(),
-            source,
-            errors,
-        ),
-        Some(SlotView::Error(_)) | None => Ok(Vec::new()),
+    let view =
+        crate::generated_views::tier_body::SourceView::of(typed).map_err(crate::CstFailure::from);
+    let view = report_admission(view, typed.raw_node(), source, errors)?;
+    let fields = view.body();
+    let project = |member| match member {
+        SourceMember::Present(member) => Some(member),
+        SourceMember::Missing(_) | SourceMember::Absent => None,
     };
-
-    // Optional language-switch token (the `[- code]` precode), carrying its
-    // own source location (opening `[` at `.start`) for E758.
-    let language_code = parse_optional_langcode(&associated, errors);
-
-    // Compiled admission excludes MISSING contents. ERROR, absence and
-    // source-read refusal stay separate; only present contents are decoded.
-    let content = match body.content_2.slot.view() {
-        SlotView::Present(contents) => report_admission(
-            parse_main_tier_contents(*contents, errors),
-            contents.raw_node(),
-            source,
-            errors,
-        ),
-        // Invalid input can leave ERROR at this position. Surface the node (the whole-tree
-        // backstop also covers ERROR nodes) and yield empty content rather than
-        // fabricating model values.
-        SlotView::Error(node) => {
-            errors.report(classify_main_tier_recovery(
-                node.raw_node(),
-                source,
-                MainTierRegion::Body,
-            ));
-            Ok(Vec::new())
-        }
-        SlotView::Absent(NoChild) => Ok(Vec::new()),
+    let bound = || {
+        let kind_fault = CstFailure::DeterministicRuleMismatch { rule: RULE };
+        let linkers = project(fields.linkers())
+            .map(|node| node.typed::<LinkersNode>().ok_or(kind_fault))
+            .transpose()?;
+        let langcode = fields
+            .language_code()
+            .and_then(|group| project(group.langcode()))
+            .map(|node| node.typed::<LangcodeNode>().ok_or(kind_fault))
+            .transpose()?;
+        let contents = project(fields.content())
+            .map(|node| node.typed::<ContentsNode>().ok_or(kind_fault))
+            .transpose()?;
+        let ending = project(fields.ending())
+            .map(|node| node.typed::<UtteranceEndNode>().ok_or(kind_fault))
+            .transpose()?;
+        Ok::<_, CstFailure>((linkers, langcode, contents, ending))
     };
+    let (linked, language, contents, ending_node) =
+        report_admission(bound(), typed.raw_node(), source, errors)?;
+    let linkers_range = linked.map(|node| node.raw_node().byte_range());
+    let precode_range = language.map(|node| node.raw_node().byte_range());
+    let head = match (&linkers_range, &precode_range) {
+        (Some(linkers), Some(precode)) => Some(linkers.start..precode.end),
+        (Some(only), None) | (None, Some(only)) => Some(only.clone()),
+        (None, None) => None,
+    };
+    let contents_place = contents.map_or(ContentsPlace::Absent, |contents| {
+        ContentsPlace::At(contents.raw_node().byte_range())
+    });
+    let ending_node = ending_node.map(|ending| (ending, ending.raw_node()));
+    let tail_start = ending_node.map(|(_, node)| node.start_byte());
+    let layout = SlotLayout::new(head, contents_place, tail_start);
 
-    // Ending: the `utterance_end` block (terminator, postcodes, trailing bullet).
-    // Compiled admission excludes its own MISSING state; nested terminator
-    // recovery remains the responsibility of the ending parser and validation.
-    let ending = match body.ending.slot.view() {
-        SlotView::Present(ending) => report_admission(
-            parse_utterance_end(*ending, errors),
-            ending.raw_node(),
-            source,
-            errors,
-        ),
-        // A stray ERROR node landed at the `utterance_end` slot position. The
-        // previous tier-body walk surfaced such an ERROR via the shared
-        // word-error analyzer (and then re-found the real `utterance_end`); route
-        // it to the same analyzer here. No terminator is recovered; the whole-tree
-        // backstop covers the surviving ERROR / MISSING nodes. Malformed-only path.
-        SlotView::Error(error_node) => {
-            errors.report(classify_main_tier_recovery(
-                error_node.raw_node(),
-                source,
-                MainTierRegion::Body,
-            ));
-            Ok(UtteranceEndTail::default())
+    let linkers = linked
+        .map(|node| parse_linkers(node, errors))
+        .transpose()
+        .map(|linkers| linkers.unwrap_or_default());
+    let language_code = language.and_then(|node| decode_language_precode(node, errors));
+    let content = contents
+        .map(|node| parse_main_tier_contents(node, errors))
+        .transpose()
+        .map(|content| content.unwrap_or_default());
+    let mut direct_error = false;
+    for &(child, placement) in view.walk().children() {
+        match placement {
+            Placement::Listed(Recovery::Error) => {
+                direct_error = true;
+                let node = child.raw_node();
+                keep_displaced(
+                    node,
+                    layout.place_of(node.byte_range()),
+                    child.source(),
+                    errors,
+                    &mut displaced,
+                );
+            }
+            Placement::Listed(Recovery::Unexpected) => {
+                surface_displaced_node(child.language_node(), child.source(), RULE, errors);
+            }
+            Placement::Extra | Placement::Placed { .. } => {}
         }
-        // No usable `utterance_end` at this position: the old end-parser reported
-        // `MissingTerminator` "in tier_body" when no `utterance_end` child was
-        // found inside `tier_body`. A retained observation for a
-        // terminator-less-but-otherwise-well-formed line still yields a
-        // `Present` `utterance_end` (its OWN inner terminator slot is merely
-        // absent) rather than reaching this arm.
-        SlotView::Absent(NoChild) => {
-            report_missing_child(
-                typed.source_slice(),
-                errors,
-                ErrorCode::MissingTerminator,
-                "Missing terminator in tier_body",
-            );
+    }
+    let ending = match ending_node {
+        Some((ending, _)) => parse_utterance_end(ending, errors),
+        None => {
+            if !direct_error {
+                report_missing_child(
+                    typed.source_slice(),
+                    errors,
+                    ErrorCode::MissingTerminator,
+                    "Missing terminator in tier_body",
+                );
+            }
             Ok(UtteranceEndTail::default())
         }
     };
-
-    // Surface the carrier's own `unexpected` sink (R2).
-    //
-    // This is no longer the empty set it was assumed to be. A malformed
-    // fragment BETWEEN `contents` and `ending` (`*CHI:\thello [: world .`)
-    // parses as an ERROR that is a direct child of `tier_body`, filling no
-    // grammar position, so it arrives here rather than inside `contents`.
-    //
-    // It must be classified by the MAIN-TIER word classifier, not by the
-    // generic backstop. The two answer the same question at different
-    // resolutions: the region classifier can retain a narrower finding when
-    // native delimiter evidence proves it; otherwise E316 honestly reports
-    // unparsed content. It does not infer a replacement or marker identity
-    // merely from recovery text. Structured construct decoders own their
-    // specific diagnostics independently.
-    //
-    // Routing the sink to the backstop silently degraded six error codes to
-    // E316 with every gate green, because each of those codes still had a
-    // PASSING test: the same construct at utterance start takes a different
-    // route and was the only position any spec example covered. A node is not a
-    // different kind of problem because recovery placed it elsewhere, so the
-    // sink asks the classifier that matches the REGION.
-    surface_main_tier_sink(body, source, errors);
-
-    // Every selected sibling and displaced recovery is visited before a
-    // reported producer fault prevents construction of the tier body.
-    let language_code = match language_code {
-        ParsedLangcode::Parsed(precode) => Some(precode),
-        ParsedLangcode::Absent | ParsedLangcode::Malformed => None,
+    let ending_node = ending_node.map(|(_, node)| node);
+    let linkers = report_admission(linkers, typed.raw_node(), source, errors);
+    let content = report_admission(content, typed.raw_node(), source, errors);
+    let ending = report_admission(ending, typed.raw_node(), source, errors);
+    let mut linkers = linkers?;
+    let mut language_code = language_code;
+    // A stretch ahead of the linkers or the precode means a slot after it
+    // does not open the tier, so it is not a linker or a precode: with the
+    // stretch it is one unreadable run, from the stretch to the end of the
+    // last slot it precedes, kept first (`0 [- spa] .`). A slot that ends
+    // before the stretch still opens the tier and is kept.
+    let ahead = displaced.take_ahead();
+    let first_ahead = ahead.first().and_then(|first| first.location.span());
+    // The end of each head slot that follows the first stretch ahead.
+    let follows = |slot: &Option<std::ops::Range<usize>>| {
+        let first = first_ahead?;
+        slot.as_ref()
+            .filter(|slot| slot.start >= first.start())
+            .map(|slot| slot.end)
     };
-    let linkers = linkers?;
-    let content = content?;
+    let (linkers_end, precode_end) = (follows(&linkers_range), follows(&precode_range));
+    let run = first_ahead.and_then(|first| {
+        let end = linkers_end.max(precode_end)?;
+        let run = talkbank_model::Span::new(first.start(), end);
+        talkbank_model::UnreadableContent::new(run, source.get(run.to_range())?)
+    });
+    match run {
+        // The run holds every stretch ahead and the slots after them.
+        Some(run) => {
+            if linkers_end.is_some() {
+                linkers.clear();
+            }
+            if precode_end.is_some() {
+                language_code = None;
+            }
+            displaced.push(run, Place::BeforeContents);
+        }
+        // No head slot follows a stretch: the stretches simply come first.
+        None => {
+            for stretch in ahead {
+                displaced.push(stretch, Place::BeforeContents);
+            }
+        }
+    }
+    let (content, past) = displaced.around(content?, UtteranceContent::Unreadable);
+    let mut ending = ending?;
+    let unreadable_ending = unreadable_ending(past, ending_node.as_slice(), source, &mut ending);
     let UtteranceEndTail {
         terminator,
         postcodes,
         bullet,
-    } = ending?;
+    } = ending;
 
     Ok(TierBodyData {
         linkers,
@@ -187,49 +193,102 @@ pub(super) fn parse_tier_body<'tree>(
         terminator,
         postcodes,
         bullet,
+        unreadable_ending,
     })
+}
+
+/// The tier's unreadable ending: the bytes from the first stretch past
+/// the tier body's tail, or the first ERROR inside the nodes of its
+/// `ending` (the tier body's one `utterance_end`, or a flattened last tier's
+/// terminator, postcodes and bullet), to the last byte written on the line,
+/// kept as written. Every ending slot read at or after that start is taken
+/// out of `tail`, since the run holds its bytes; the stretches were each
+/// reported where they were classified.
+pub(in crate::parser) fn unreadable_ending(
+    past: Past,
+    ending: &[tree_sitter::Node<'_>],
+    source: &str,
+    tail: &mut UtteranceEndTail,
+) -> Option<talkbank_model::UnreadableContent> {
+    let past = past.into_stretches();
+    let spans = || past.iter().filter_map(|stretch| stretch.location.span());
+    // An unparsed bullet already keeps its own bytes, an ERROR in it too.
+    let bullet = tail
+        .bullet
+        .as_ref()
+        .and_then(|bullet| bullet.location().span());
+    let outside_bullet = |at: &usize| bullet.is_none_or(|span| !span.to_range().contains(at));
+    let start = spans()
+        .map(|span| span.start())
+        .chain(
+            ending
+                .iter()
+                .flat_map(|node| error_starts(*node))
+                .filter(outside_bullet),
+        )
+        .min()?;
+    let end = spans()
+        .map(|span| span.end())
+        .chain(ending.iter().map(tree_sitter::Node::end_byte))
+        .max()?;
+    let raw = source.get(start..end)?;
+    let text = raw.trim();
+    let start = start + (raw.len() - raw.trim_start().len());
+    let run = talkbank_model::UnreadableContent::new(
+        talkbank_model::Span::new(start, start + text.len()),
+        text,
+    )?;
+    // A slot is kept only if it ends before the run: one that reaches into
+    // it (a bullet whose tail the grammar could not read) has its bytes
+    // there. Located by its parser; an unlocated slot cannot be in the run.
+    let before =
+        |location: talkbank_model::Location| location.span().is_none_or(|span| span.end() <= start);
+    tail.terminator = tail
+        .terminator
+        .take()
+        .filter(|terminator| before(terminator.location()));
+    tail.postcodes.retain(|postcode| before(postcode.location));
+    tail.bullet = tail
+        .bullet
+        .take()
+        .filter(|bullet| before(bullet.location()));
+    Some(run)
+}
+
+/// Where each outermost ERROR inside `node` starts. Only subtrees whose
+/// `has_error` is set are entered.
+fn error_starts(node: tree_sitter::Node<'_>) -> Vec<usize> {
+    // The common case, an ending with no recovery in it, allocates nothing.
+    if !node.has_error() {
+        return Vec::new();
+    }
+    let mut pending = vec![node];
+    let mut starts = Vec::new();
+    while let Some(node) = pending.pop() {
+        if node.is_error() {
+            starts.push(node.start_byte());
+            continue;
+        }
+        let mut cursor = node.walk();
+        pending.extend(
+            node.children(&mut cursor)
+                .filter(tree_sitter::Node::has_error),
+        );
+    }
+    starts
 }
 
 /// The outcome of decoding a tier's optional `[- code]` precode. A parsed
 /// precode carries its code and its location together; a malformed one has
 /// already been reported at its token and yields no code. There is no state
 /// in which a code exists without the token that carried it.
-enum ParsedLangcode {
-    Absent,
-    Malformed,
-    Parsed(talkbank_model::model::LanguagePrecode),
-}
-
-/// Decode the generated optional precode group without detaching its source.
-/// Only actual optional absence is Absent. Recovered or malformed syntax
-/// yields no precode; unreadable source is a producer fault, not either case.
-fn parse_optional_langcode<'tree, 'source>(
-    body: &RangeAdmittedChildren<'tree, 'source, AdmittedTierBodyChildren<'tree, Ranged<'source>>>,
+/// Decode the `[- code]` token at its own admitted source location.
+pub(in crate::parser) fn decode_language_precode<'tree>(
+    token: SourceBound<'tree, '_, LangcodeNode<'tree>>,
     errors: &impl ErrorSink,
-) -> ParsedLangcode {
-    let group = match body.children().language_code.slot.as_ref() {
-        None => return ParsedLangcode::Absent,
-        Some(slot) => match slot.view() {
-            SlotView::Present(group) => group,
-            SlotView::Error(_) => return ParsedLangcode::Malformed,
-            SlotView::Absent(never) => match never {},
-        },
-    };
-    surface_main_tier_sink(group, body.parent().source(), errors);
-
-    // Only a `Present` langcode token proceeds to decode, matching the OLD
-    // `.ok()` collapse (which yielded `Some` for `Present` ONLY). Compiled
-    // admission excludes a MISSING langcode; Error/Absent still yield no code.
-    let token = match group.child_0.slot.view() {
-        SlotView::Present(langcode) => langcode,
-        SlotView::Error(_) => {
-            return ParsedLangcode::Malformed;
-        }
-        SlotView::Absent(never) => match never {},
-    };
-
+) -> Option<talkbank_model::model::LanguagePrecode> {
     // The `langcode` node spans the whole `[- code]` precode (opening `[` at
-    // `.start`); a parsed precode carries it for E758.
+    // `.start`); a parsed precode carries it for diagnostics.
     let node = token.raw_node();
     let span = span_of(node);
 
@@ -238,15 +297,14 @@ fn parse_optional_langcode<'tree, 'source>(
     // language code" diagnostic and no code, byte-identical to the prior
     // flag-then-check.
     if let Some(lc) = crate::tokens::parse_langcode_token(token.text()) {
-        return ParsedLangcode::Parsed(talkbank_model::model::LanguagePrecode::new(span, lc));
+        return Some(talkbank_model::model::LanguagePrecode::new(span, lc));
     }
 
     errors.report(ParseError::new(
         ErrorCode::StructuralOrderError,
-        Severity::Error,
-        DiagnosticLocation::new(span_of(node)),
+        DiagnosticLocation::new(span),
         ErrorContext::new(token.source(), span, ""),
         "Malformed language code".to_string(),
     ));
-    ParsedLangcode::Malformed
+    None
 }

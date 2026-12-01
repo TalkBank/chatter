@@ -1,537 +1,524 @@
-// Test code: the panic-family clippy lints are relaxed by policy
-// (assertions and fixture unwraps are the testing idiom); the
-// workspace [lints] table holds production code to deny.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented
-)]
+//! Real command admission, byte preservation and redaction publication contracts.
+//!
+//! The historical non-CHAT packet is retained verbatim. CHAT inputs use authored
+//! error fixtures and curated references, with explicit source-bound mutations.
 
-//! No command that rewrites a transcript may DROP part of it.
-//!
-//! These drive the real CLI subprocess, which is the boundary the defect lives
-//! at: every case below was found by running the shipped binary, and every one
-//! of them exited 0 with a success line while destroying data.
-//!
-//! Measured on 2026-08-27 against the 0.15.0 release binary and the 0.16.0
-//! candidate. `chatter to-json` already refused all three of the `normalize`
-//! inputs; the two commands read the same model and disagreed, which is what
-//! made this findable.
-//!
-//! What is deliberately NOT asserted here: that a rewrite is FAITHFUL, or that
-//! the file is VALID. `normalize` is entitled to canonicalise a transcript the
-//! validator rejects, and it legitimately changes whitespace in six files of
-//! the reference corpus. The claim is narrower and is the one that matters for
-//! a tool that writes over somebody's data: nothing disappears.
-
-use crate::common::{CliHarness, combined_output, write_fixture};
+use crate::common::{CliHarness, combined_output};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
 use talkbank_parser_tests::test_error::TestError;
 
-/// A minimal CHAT header used by the inline fixtures below.
-const HEADER: &str = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|2;||||Target_Child|||\n";
+const BASIC: &str = include_str!("../../../../corpus/reference/core/basic-conversation.cha");
+const MALFORMED_SCOPE: &str =
+    include_str!("../../../../spec/rules/E375/stray-brackets-around-a-word.cha");
 
-/// A file of ordinary prose is not CHAT, and `normalize` must not "canonicalise"
-/// it into nothing.
-///
-/// `chatter normalize notes.cha -o notes.cha` is the documented in-place idiom.
-/// On 2026-08-27 the candidate binary turned a 25-byte file into a ZERO-BYTE
-/// file, exited 0, and printed `✓ Normalized`. The 0.15.0 release refused it.
-/// This is the regression that made the whole class visible.
+enum Target<'a> {
+    Stdout,
+    File(&'a Path),
+}
+
+#[derive(Clone, Copy)]
+enum Backend {
+    TreeSitter,
+    Re2c,
+}
+
+enum Operation<'a> {
+    Format(Target<'a>),
+    RetagLanguage,
+    LanguageRuns,
+    Redact(Target<'a>),
+    Validate(Backend),
+}
+
+/// Written/read source bytes, their actual path and the isolated child adapter
+/// remain associated. Fixed operations cannot receive another source argument.
+struct SourceFixture<'harness, 'source> {
+    harness: &'harness CliHarness,
+    path: PathBuf,
+    source: Cow<'source, str>,
+}
+
+/// Completed native output stays borrowed to the exact source and harness.
+struct SourceObservation<'fixture> {
+    fixture: &'fixture SourceFixture<'fixture, 'fixture>,
+    process: Output,
+}
+
+impl SourceObservation<'_> {
+    fn assert_source_unchanged(&self) -> std::io::Result<()> {
+        assert_eq!(
+            std::fs::read(&self.fixture.path)?,
+            self.fixture.source.as_bytes()
+        );
+        Ok(())
+    }
+}
+
+impl<'harness, 'source> SourceFixture<'harness, 'source> {
+    fn write(
+        harness: &'harness CliHarness,
+        filename: &str,
+        source: impl Into<Cow<'source, str>>,
+    ) -> std::io::Result<Self> {
+        let source = source.into();
+        let path = harness.home_dir().join(filename);
+        std::fs::write(&path, source.as_bytes())?;
+        Ok(Self {
+            harness,
+            path,
+            source,
+        })
+    }
+
+    fn read(harness: &'harness CliHarness, path: PathBuf) -> std::io::Result<Self> {
+        let source = std::fs::read_to_string(&path)?;
+        Ok(Self {
+            harness,
+            path,
+            source: Cow::Owned(source),
+        })
+    }
+
+    fn observe(&self, operation: Operation<'_>) -> std::io::Result<SourceObservation<'_>> {
+        let mut command = self.harness.streaming_command();
+        match operation {
+            Operation::Format(target) => {
+                command.arg("format");
+                output_target(&mut command, target);
+            }
+            Operation::RetagLanguage => {
+                command.args([
+                    "experimental",
+                    "transform",
+                    "retag-language",
+                    "--apply",
+                    "--from",
+                    "eng",
+                    "--to",
+                    "spa",
+                ]);
+            }
+            Operation::LanguageRuns => {
+                command.args(["experimental", "transform", "language-runs", "--apply"]);
+            }
+            Operation::Redact(target) => {
+                command.args(["experimental", "transform", "redact"]);
+                output_target(&mut command, target);
+            }
+            Operation::Validate(backend) => {
+                let parser = match backend {
+                    Backend::TreeSitter => "tree-sitter",
+                    Backend::Re2c => "re2c",
+                };
+                command.args(["validate", "--parser", parser, "--quiet"]);
+            }
+        }
+        let process = command.arg(&self.path).output()?;
+        Ok(SourceObservation {
+            fixture: self,
+            process,
+        })
+    }
+}
+
+fn output_target(command: &mut Command, target: Target<'_>) {
+    match target {
+        Target::Stdout => {}
+        Target::File(path) => {
+            command.arg("--output").arg(path);
+        }
+    }
+}
+
+// Test concurrency chatter-rewrite-never-loses-content-tests-isolation: the fixture retains its
+// harness and source bytes through synchronous child completion. Each test owns its harness tree.
+// Deliberately shared case paths are overwritten only after prior completion and preservation
+// assertions. Child environment isolation leaves parent configuration unchanged.
+
+/// Guards: In place formatting refuses non CHAT and malformed GRA without modifying source
+/// Kind: contract
+/// Not a type: SourceFixture privately retains its actual written/read bytes path and isolated
+///   child adapter. Fixed closed operations receive no second source path. RedactionSource consumes
+///   its completed readable input into PreparedRedaction with the exact held source identity and
+///   SanitizedDocument. DistinctOutput admission consumes that owner and its write method accepts
+///   no independent bytes.  The original twenty-five-byte non-CHAT failure packet and authored E708
+///   grammar bytes must return status one with empty stdout and exact original file bytes when
+///   output targets that same input.
+/// State: One isolated child harness and two owned source files exercise real format admission and
+///   replacement intent. The historical raw packet is retained verbatim and the CHAT case is the
+///   authored generated error fixture.
+/// Concurrency: [chatter-rewrite-never-loses-content-tests-isolation]
 #[test]
 fn normalize_refuses_a_file_it_would_empty() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
-    let source = "notes about this session\n";
-    let path = write_fixture(harness.home_dir(), "prose.cha", source)?;
-
-    let output = harness.run_output(&["format", path.to_str().unwrap()])?;
-
-    assert!(
-        !output.status.success(),
-        "normalize must REFUSE a file whose model holds none of it; got exit 0 with:\n{}",
-        combined_output(&output)
-    );
-    let on_disk = std::fs::read_to_string(&path)?;
-    assert_eq!(
-        on_disk, source,
-        "a refused normalize must leave the source untouched"
-    );
-    Ok(())
-}
-
-/// A transcript missing its `@End` must not lose its last utterance.
-///
-/// A file truncated mid-transfer is exactly this shape, and it is the
-/// population least able to afford silent loss. `chatter validate` reports
-/// E502 on it; `normalize` never consulted that and wrote the short model.
-#[test]
-fn normalize_preserves_the_last_utterance_of_a_truncated_file() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let expected = format!("{HEADER}*CHI:\tone .\n*CHI:\ttwo .\n*CHI:\tthree .\n");
-    for source in [expected.as_str(), expected.trim_end_matches('\n')] {
-        let path = write_fixture(harness.home_dir(), "truncated.cha", source)?;
-        let output = harness.run_output(&["format", path.to_str().unwrap()])?;
-        assert!(
-            output.status.success(),
-            "complete terminal speech permits lossless normalization:\n{}",
-            combined_output(&output)
+    // Preserve the original 25-byte failure packet at the real file boundary.
+    for (filename, source) in [
+        ("prose.cha", "notes about this session\n"),
+        (
+            "gra.cha",
+            include_str!("../../../../spec/rules/E708/gra-item-without-index.cha"),
+        ),
+    ] {
+        let input = SourceFixture::write(&harness, filename, source)?;
+        let output = input.observe(Operation::Format(Target::File(&input.path)))?;
+        assert_eq!(
+            output.process.status.code(),
+            Some(1),
+            "{}",
+            combined_output(&output.process)
         );
-        assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+        assert!(output.process.stdout.is_empty());
+        output.assert_source_unchanged()?;
     }
     Ok(())
 }
 
-/// A malformed `%gra` tier must not be emptied.
-///
-/// The candidate wrote `%gra:\t` with the entire tier body deleted, exit 0, and
-/// the file it produced was one it then REFUSED to read again (E600). A tool
-/// whose output its own next run rejects has not normalized anything.
+/// Guards: A transcript truncated before its End header is refused by the formatter, which
+///   writes only a valid transcript, so no truncated output reaches stdout.
+/// Kind: journey
+/// Not a type: the formatter's input is a real file whose final-newline transport and missing End
+///   header are bytes, not types; the type fixes only that the writer needs a valid transcript.
+/// State: One isolated child harness writes both transports of the source-truncated four-turn basic
+///   reference. Real stdout, stderr and file readback show the refusal without modifying the input.
+/// Concurrency: [chatter-rewrite-never-loses-content-tests-isolation]
 #[test]
-fn normalize_refuses_to_empty_a_malformed_dependent_tier() -> Result<(), TestError> {
+fn normalize_refuses_a_truncated_file() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
-    let source = format!("{HEADER}*CHI:\thello world .\n%gra:\t|2|SUBJ 2|0|ROOT\n");
-    let path = write_fixture(harness.home_dir(), "gra.cha", &source)?;
-
-    let output = harness.run_output(&["format", path.to_str().unwrap()])?;
-
-    assert!(
-        !output.status.success(),
-        "normalize emptied a dependent tier and reported success:\n{}",
-        combined_output(&output)
-    );
+    let expected = BASIC.strip_suffix("@End\n").expect("authored end header");
+    for source in [expected, expected.trim_end_matches('\n')] {
+        let input = SourceFixture::write(&harness, "truncated.cha", source)?;
+        let output = input.observe(Operation::Format(Target::Stdout))?;
+        assert_eq!(
+            output.process.status.code(),
+            Some(1),
+            "{}",
+            combined_output(&output.process)
+        );
+        assert!(output.process.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.process.stderr).contains("E502"));
+        output.assert_source_unchanged()?;
+    }
     Ok(())
 }
 
-/// `debug retag-language` must not delete a region it could not parse.
-///
-/// This is the sharpest case, because the command takes DIRECTORIES, recurses,
-/// rewrites every match in place, and has no `--dry-run` and no backup. On
-/// 2026-08-27 it turned `hello [[[[ test ]]]] world .` into `world .`, exit 0,
-/// under a line reading `Retagged`. Its only warning said a parse diagnostic
-/// existed, not that content would be discarded.
+/// Guards: Both in place language editors refuse recovery and preserve every source byte
+/// Kind: contract
+/// Not a type: SourceFixture privately retains its actual written/read bytes path and isolated
+///   child adapter. Fixed closed operations receive no second source path. RedactionSource consumes
+///   its completed readable input into PreparedRedaction with the exact held source identity and
+///   SanitizedDocument. DistinctOutput admission consumes that owner and its write method accepts
+///   no independent bytes.  The actual E375 malformed scope plus one explicitly inserted
+///   English-tagged control utterance must refuse both current transform routes with status one and
+///   retain its entire source.
+/// State: One isolated child harness and one source fixture carry the explicit authored mutation
+///   across two real transform commands. Full byte readback follows each child completion.
+/// Concurrency: [chatter-rewrite-never-loses-content-tests-isolation]
 #[test]
 fn retag_language_refuses_a_file_it_cannot_reproduce() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
-    let source = "@UTF8\n@Begin\n@Languages:\tswe, sun\n@Participants:\tCHI Target_Child\n\
-                  @ID:\tswe|corpus|CHI|2;||||Target_Child|||\n\
-                  *CHI:\tankka@s:sun .\n*CHI:\thello [[[[ test ]]]] world .\n@End\n";
-    let path = write_fixture(harness.home_dir(), "mix.cha", source)?;
-
-    let output = harness.run_output(&[
-        "experimental",
-        "transform",
-        "retag-language",
-        "--apply",
-        "--from",
-        "sun",
-        "--to",
-        "fin",
-        path.to_str().unwrap(),
-    ])?;
-
-    let on_disk = std::fs::read_to_string(&path)?;
-    assert!(
-        on_disk.contains("hello") && on_disk.contains("test"),
-        "retag-language deleted transcript content it could not parse.\nexit: {:?}\noutput:\n{}\nfile now:\n{on_disk}",
-        output.status.code(),
-        combined_output(&output)
-    );
-    Ok(())
-}
-
-/// `debug fix-s` shares the rewriter, so it must share the refusal.
-///
-/// Reported as the same loss on the same fixture. Kept as its own case because
-/// "the other command happens to be fixed too" is the assumption that let this
-/// class spread to a third command in the first place.
-#[test]
-fn fix_s_refuses_a_file_it_cannot_reproduce() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let source = "@UTF8\n@Begin\n@Languages:\tswe, sun\n@Participants:\tCHI Target_Child\n\
-                  @ID:\tswe|corpus|CHI|2;||||Target_Child|||\n\
-                  *CHI:\tankka@s:sun .\n*CHI:\thello [[[[ test ]]]] world .\n@End\n";
-    let path = write_fixture(harness.home_dir(), "fixs.cha", source)?;
-
-    let output = harness.run_output(&[
-        "experimental",
-        "transform",
-        "language-runs",
-        "--apply",
-        path.to_str().unwrap(),
-    ])?;
-
-    let on_disk = std::fs::read_to_string(&path)?;
-    assert!(
-        on_disk.contains("hello") && on_disk.contains("test"),
-        "fix-s deleted transcript content it could not parse.\nexit: {:?}\noutput:\n{}\nfile now:\n{on_disk}",
-        output.status.code(),
-        combined_output(&output)
-    );
-    Ok(())
-}
-
-/// `debug sanitize` must refuse to write over its own input.
-///
-/// Sanitize is DELIBERATELY lossy: it strips contributor lexical content and
-/// keeps the structure. That is correct for what it is for, and it is exactly
-/// why it must never be aimed at the source. `run_sanitize` wrote to whatever
-/// `-o` named, with no check that the path differed from the input, so
-/// `chatter debug sanitize x.cha -o x.cha` replaced a protected-corpus original
-/// with its own redaction, unrecoverably, at exit 0.
-///
-/// This one is not a rewriter, which is the point: it EMITS to a destination,
-/// and the destination simply must not be the source.
-#[test]
-fn sanitize_refuses_to_overwrite_its_own_input() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let source = format!("{HEADER}*CHI:\thello world .\n@End\n");
-    let path = write_fixture(harness.home_dir(), "protected.cha", &source)?;
-
-    let output = harness.run_output(&[
-        "experimental",
-        "transform",
-        "redact",
-        path.to_str().unwrap(),
-        "-o",
-        path.to_str().unwrap(),
-    ])?;
-
-    let on_disk = std::fs::read_to_string(&path)?;
-    assert_eq!(
-        on_disk,
-        source,
-        "sanitize overwrote its own input with a redaction of itself.\nexit: {:?}\noutput:\n{}",
-        output.status.code(),
-        combined_output(&output)
-    );
-    assert!(
-        !output.status.success(),
-        "sanitize must REFUSE this, not silently succeed having written nothing:\n{}",
-        combined_output(&output)
-    );
-    Ok(())
-}
-
-/// File identity, not path spelling, owns the lossy-source refusal contract.
-#[test]
-fn sanitize_refuses_hard_link_to_input() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let source = include_str!("../../../../corpus/reference/core/basic-conversation.cha");
-    let input = write_fixture(harness.home_dir(), "source.cha", source)?;
-    let output = harness.home_dir().join("alias.cha");
-    std::fs::hard_link(&input, &output)?;
-    let result = harness.run_output(&[
-        "experimental",
-        "transform",
-        "redact",
-        input.to_str().unwrap(),
-        "-o",
-        output.to_str().unwrap(),
-    ])?;
-    assert_eq!(
-        std::fs::read(&input)?,
-        source.as_bytes(),
-        "source changed through its hard link"
-    );
-    assert_eq!(std::fs::read(&output)?, source.as_bytes());
-    assert!(!result.status.success(), "{}", combined_output(&result));
-    assert!(combined_output(&result).contains("own input"));
-    Ok(())
-}
-
-#[cfg(unix)]
-#[test]
-fn sanitize_refuses_symbolic_link_to_input() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let source = include_str!("../../../../corpus/reference/core/basic-conversation.cha");
-    let input = write_fixture(harness.home_dir(), "source.cha", source)?;
-    let output = harness.home_dir().join("alias.cha");
-    std::os::unix::fs::symlink(&input, &output)?;
-    let result = harness.run_output(&[
-        "experimental",
-        "transform",
-        "redact",
-        input.to_str().unwrap(),
-        "-o",
-        output.to_str().unwrap(),
-    ])?;
-    assert_eq!(std::fs::read(&input)?, source.as_bytes());
-    assert!(!result.status.success(), "{}", combined_output(&result));
-    assert!(combined_output(&result).contains("own input"));
-    Ok(())
-}
-
-/// Distinct existing destinations remain replaceable; fresh output and stdout
-/// must carry the same sanitizer result without changing the reference input.
-#[test]
-fn sanitize_writes_distinct_destinations_and_stdout() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let source = include_str!("../../../../corpus/reference/core/basic-conversation.cha");
-    let input = write_fixture(harness.home_dir(), "source.cha", source)?;
-    let stdout = harness.run_output(&[
-        "experimental",
-        "transform",
-        "redact",
-        input.to_str().unwrap(),
-    ])?;
-    assert!(stdout.status.success(), "{}", combined_output(&stdout));
-    assert!(!stdout.stdout.is_empty());
-    assert_ne!(stdout.stdout, source.as_bytes());
-    for exists in [false, true] {
-        let output = harness
-            .home_dir()
-            .join(if exists { "existing.cha" } else { "fresh.cha" });
-        if exists {
-            std::fs::write(&output, vec![b'x'; stdout.stdout.len() + 100])?;
-        }
-        let result = harness.run_output(&[
-            "experimental",
-            "transform",
-            "redact",
-            input.to_str().unwrap(),
-            "-o",
-            output.to_str().unwrap(),
-        ])?;
-        assert!(result.status.success(), "{}", combined_output(&result));
-        assert_eq!(std::fs::read(&output)?, stdout.stdout);
-        assert_eq!(std::fs::read(&input)?, source.as_bytes());
+    let (before, after) = MALFORMED_SCOPE
+        .split_once("*CHI:")
+        .expect("authored main tier");
+    let source = format!("{before}*CHI:\thello@s:eng .\n*CHI:{after}");
+    let input = SourceFixture::write(&harness, "malformed.cha", source)?;
+    for operation in [Operation::RetagLanguage, Operation::LanguageRuns] {
+        let output = input.observe(operation)?;
+        assert_eq!(
+            output.process.status.code(),
+            Some(1),
+            "{}",
+            combined_output(&output.process)
+        );
+        output.assert_source_unchanged()?;
     }
     Ok(())
 }
 
-/// Generated lexical placeholders must not turn valid reference input into
-/// digit-in-word errors. Exercise the public writer, both validation backends,
-/// and repeat sanitization rather than accepting a successful write alone.
+/// Guards: Redaction refuses direct hardlink and symlink source aliases without changing bytes
+/// Kind: contract
+/// Not a type: SourceFixture privately retains its actual written/read bytes path and isolated
+///   child adapter. Fixed closed operations receive no second source path. RedactionSource consumes
+///   its completed readable input into PreparedRedaction with the exact held source identity and
+///   SanitizedDocument. DistinctOutput admission consumes that owner and its write method accepts
+///   no independent bytes.  Native file identity must distinguish each direct hardlink and Unix
+///   symlink spelling of the source and report own-input refusal while every alias retains the
+///   authored bytes.
+/// State: One isolated child harness owns the basic reference copy and its actual hardlink plus
+///   Unix symlink. Real file identity and readback require these native resources after model
+///   admission.
+/// Concurrency: [chatter-rewrite-never-loses-content-tests-isolation]
+#[test]
+fn sanitize_refuses_to_overwrite_its_own_input() -> Result<(), TestError> {
+    enum Alias {
+        Direct,
+        HardLink,
+        #[cfg(unix)]
+        Symlink,
+    }
+    let harness = CliHarness::new()?;
+    let input = SourceFixture::write(&harness, "source.cha", BASIC)?;
+    for alias in [
+        Alias::Direct,
+        Alias::HardLink,
+        #[cfg(unix)]
+        Alias::Symlink,
+    ] {
+        let path = match alias {
+            Alias::Direct => Cow::Borrowed(input.path.as_path()),
+            Alias::HardLink => {
+                let path = harness.home_dir().join("hardlink.cha");
+                std::fs::hard_link(&input.path, &path)?;
+                Cow::Owned(path)
+            }
+            #[cfg(unix)]
+            Alias::Symlink => {
+                let path = harness.home_dir().join("symlink.cha");
+                std::os::unix::fs::symlink(&input.path, &path)?;
+                Cow::Owned(path)
+            }
+        };
+        let output = input.observe(Operation::Redact(Target::File(path.as_ref())))?;
+        assert_eq!(
+            output.process.status.code(),
+            Some(1),
+            "{}",
+            combined_output(&output.process)
+        );
+        assert!(combined_output(&output.process).contains("own input"));
+        output.assert_source_unchanged()?;
+        assert_eq!(std::fs::read(path.as_ref())?, BASIC.as_bytes());
+    }
+    Ok(())
+}
+
+/// Guards: Fresh and existing destinations preserve the exact redaction stdout bytes
+/// Kind: journey
+/// Not a type: SourceFixture privately retains its actual written/read bytes path and isolated
+///   child adapter. Fixed closed operations receive no second source path. RedactionSource consumes
+///   its completed readable input into PreparedRedaction with the exact held source identity and
+///   SanitizedDocument. DistinctOutput admission consumes that owner and its write method accepts
+///   no independent bytes.  Actual redaction output to stdout and fresh or longer existing files
+///   must agree byte-for-byte while the input remains untouched. Existing output must have no
+///   retained tail.
+/// State: One owned reference input and isolated child harness qualify three real output routes.
+///   The existing destination is deliberately longer than the completed stdout observation.
+/// Concurrency: [chatter-rewrite-never-loses-content-tests-isolation]
+#[test]
+fn sanitize_writes_distinct_destinations_and_stdout() -> Result<(), TestError> {
+    enum Destination {
+        Fresh,
+        Existing,
+    }
+    let harness = CliHarness::new()?;
+    let input = SourceFixture::write(&harness, "source.cha", BASIC)?;
+    let stdout = input.observe(Operation::Redact(Target::Stdout))?;
+    assert!(
+        stdout.process.status.success(),
+        "{}",
+        combined_output(&stdout.process)
+    );
+    assert!(!stdout.process.stdout.is_empty());
+    assert_ne!(stdout.process.stdout, BASIC.as_bytes());
+    for destination in [Destination::Fresh, Destination::Existing] {
+        let path = match destination {
+            Destination::Fresh => harness.home_dir().join("fresh.cha"),
+            Destination::Existing => {
+                let path = harness.home_dir().join("existing.cha");
+                std::fs::write(&path, vec![b'x'; stdout.process.stdout.len() + 100])?;
+                path
+            }
+        };
+        let output = input.observe(Operation::Redact(Target::File(&path)))?;
+        assert!(
+            output.process.status.success(),
+            "{}",
+            combined_output(&output.process)
+        );
+        assert_eq!(std::fs::read(path)?, stdout.process.stdout);
+        output.assert_source_unchanged()?;
+    }
+    Ok(())
+}
+
+/// Guards: Published redacted references validate through both peers and remain idempotent
+/// Kind: journey
+/// Not a type: SourceFixture privately retains its actual written/read bytes path and isolated
+///   child adapter. Fixed closed operations receive no second source path. RedactionSource consumes
+///   its completed readable input into PreparedRedaction with the exact held source identity and
+///   SanitizedDocument. DistinctOutput admission consumes that owner and its write method accepts
+///   no independent bytes.  Actual lexical MOR/GRA and WOR reference outputs must pass both native
+///   validation entry points and agree with repeated redaction of input and output.
+///   SanitizedDocument alone admits no full CHAT validity claim.
+/// State: Three authored reference copies and a separate output directory belong to one isolated
+///   harness. Actual output is read once into its source fixture. Native validation and repeated
+///   redaction children qualify the two grammars plus file/stdout serialization routes.
+/// Concurrency: [chatter-rewrite-never-loses-content-tests-isolation]
 #[test]
 fn sanitized_references_validate_and_remain_idempotent() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
-    // Preserve the basename for references with @Media. Sanitization retains
-    // that header, so changing the basename would correctly trigger E531.
-    let output_directory = harness.home_dir().join("sanitized");
-    std::fs::create_dir(&output_directory)?;
-    for (name, source) in [
+    let directory = harness.home_dir().join("sanitized");
+    std::fs::create_dir(&directory)?;
+    for (filename, source) in [
+        ("basic-conversation.cha", BASIC),
         (
-            "basic",
-            include_str!("../../../../corpus/reference/core/basic-conversation.cha"),
-        ),
-        (
-            "mor-gra",
+            "mor-gra.cha",
             include_str!("../../../../corpus/reference/tiers/mor-gra.cha"),
         ),
         (
-            "wor",
+            "wor.cha",
             include_str!("../../../../corpus/reference/tiers/wor.cha"),
         ),
     ] {
-        let input = write_fixture(harness.home_dir(), &format!("{name}.cha"), source)?;
-        let output = output_directory.join(format!("{name}.cha"));
-        let first = harness.run_output(&[
-            "experimental",
-            "transform",
-            "redact",
-            input.to_str().unwrap(),
-            "--output",
-            output.to_str().unwrap(),
-        ])?;
+        let input = SourceFixture::write(&harness, filename, source)?;
+        let path = directory.join(filename);
+        let first = input.observe(Operation::Redact(Target::File(&path)))?;
         assert!(
-            first.status.success(),
-            "{name}: {}",
-            combined_output(&first)
+            first.process.status.success(),
+            "{filename}: {}",
+            combined_output(&first.process)
         );
-        let sanitized = std::fs::read(&output)?;
-        for backend in ["tree-sitter", "re2c"] {
-            for path in [&input, &output] {
-                let validated = harness.run_output(&[
-                    "validate",
-                    path.to_str().unwrap(),
-                    "--parser",
-                    backend,
-                    "--quiet",
-                ])?;
+        let sanitized = SourceFixture::read(&harness, path)?;
+        for backend in [Backend::TreeSitter, Backend::Re2c] {
+            for fixture in [&input, &sanitized] {
+                let validated = fixture.observe(Operation::Validate(backend))?;
                 assert!(
-                    validated.status.success(),
-                    "{name}, {backend}, {}: {}",
-                    path.display(),
-                    combined_output(&validated)
+                    validated.process.status.success(),
+                    "{filename}: {}",
+                    combined_output(&validated.process)
                 );
             }
         }
-        for path in [&input, &output] {
-            let repeated = harness.run_output(&[
-                "experimental",
-                "transform",
-                "redact",
-                path.to_str().unwrap(),
-            ])?;
+        for fixture in [&input, &sanitized] {
+            let repeated = fixture.observe(Operation::Redact(Target::Stdout))?;
             assert!(
-                repeated.status.success(),
-                "{name}: {}",
-                combined_output(&repeated)
+                repeated.process.status.success(),
+                "{filename}: {}",
+                combined_output(&repeated.process)
             );
-            assert_eq!(
-                repeated.stdout, sanitized,
-                "{name}: deterministic and idempotent"
-            );
+            assert_eq!(repeated.process.stdout, sanitized.source.as_bytes());
         }
-        assert_eq!(std::fs::read(&input)?, source.as_bytes());
+        first.assert_source_unchanged()?;
     }
     Ok(())
 }
 
-/// The guard must not fire on the rewrites `normalize` is FOR.
-///
-/// Six reference-corpus files legitimately change under `normalize`, every one
-/// of them in whitespace only: a doubled space collapsed, a trailing space
-/// trimmed inside an `@ID`, `spa , eng` tightened, a space inserted before a
-/// terminator, and a wrapped `@Participants` header joined onto one line. A
-/// content-loss guard that refuses those has replaced a data-loss bug with a
-/// useless tool, so this case is as load-bearing as the refusals above.
+/// Guards: Formatting performs exact authored whitespace and continuation rewrites
+/// Kind: wire
+/// Not a type: SourceFixture privately retains its actual written/read bytes path and isolated
+///   child adapter. Fixed closed operations receive no second source path. RedactionSource consumes
+///   its completed readable input into PreparedRedaction with the exact held source identity and
+///   SanitizedDocument. DistinctOutput admission consumes that owner and its write method accepts
+///   no independent bytes.  A controlled doubled-space mutation and complete OSE Spanish-ID and
+///   wrapped-header references must produce independently specified canonical fragments, beyond
+///   merely returning success.
+/// State: One isolated harness writes four source fixtures from committed references or a
+///   source-anchored whitespace mutation. Real formatter stdout and source readback qualify their
+///   canonical spelling and input preservation.
+/// Concurrency: [chatter-rewrite-never-loses-content-tests-isolation]
 #[test]
 fn normalize_still_accepts_the_whitespace_rewrites_it_exists_for() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
-
-    // The real rewrites, taken from the six `corpus/reference` files that
-    // change under `normalize`. Two of these rows were empty strings skipped
-    // by an `if body.is_empty() { continue; }` when this test was written, so
-    // it claimed five normalizations and exercised one. A table with a runtime
-    // guard over unwritten rows reads as coverage that is not there.
-    let cases: [(&str, &str); 2] = [
+    let (before, after) = BASIC
+        .split_once("I want some cookies")
+        .expect("authored speech");
+    let doubled = format!("{before}I want  some cookies{after}");
+    for (filename, source, expected) in [
         (
-            "a doubled space collapsed",
-            "*CHI:\twe need to  do something .\n",
+            "doubled.cha",
+            doubled.as_str(),
+            "*CHI:\tI want some cookies .\n",
         ),
         (
-            "a space inserted before a terminator",
-            "*CHI:\tyeah sure &*INV:ah.\n",
+            "ose.cha",
+            include_str!(
+                "../../../../corpus/reference/edge-cases/other-spoken-event-no-terminator-space.cha"
+            ),
+            "*PAR:\tyeah sure &*INV:ah .\n",
         ),
-    ];
-    for (label, body) in cases {
-        let source = format!("{HEADER}{body}@End\n");
-        let path = write_fixture(harness.home_dir(), "ws.cha", &source)?;
-        let output = harness.run_output(&["format", path.to_str().unwrap()])?;
+        (
+            "spaced-id.cha",
+            include_str!("../../../../corpus/reference/languages/spa-conversation.cha"),
+            "@ID:\tspa, eng|corpus|CHI|",
+        ),
+        (
+            "wrapped.cha",
+            include_str!("../../../../corpus/reference/core/multiline-continuation.cha"),
+            "@Participants:\tCHI Child, MOT Mother, FAT Father\n",
+        ),
+    ] {
+        let input = SourceFixture::write(&harness, filename, source)?;
+        let output = input.observe(Operation::Format(Target::Stdout))?;
         assert!(
-            output.status.success(),
-            "normalize refused a legitimate whitespace rewrite ({label}):\n{}",
-            combined_output(&output)
+            output.process.status.success(),
+            "{filename}: {}",
+            combined_output(&output.process)
         );
+        let formatted = std::str::from_utf8(&output.process.stdout).expect("UTF-8 CHAT");
+        assert!(formatted.contains(expected), "{filename}: {formatted}");
+        output.assert_source_unchanged()?;
     }
-
-    // The `@ID` cases need their own header, since HEADER's own `@ID` is the
-    // line under test.
-    let spaced_id = "@UTF8\n@Begin\n@Languages:\tspa, eng\n@Participants:\tCHI Target_Child\n\
-                     @ID:\tspa , eng|corpus|CHI|2;08.20||||Target_Child|||\n*CHI:\thola .\n@End\n";
-    let path = write_fixture(harness.home_dir(), "spaced_id.cha", spaced_id)?;
-    let output = harness.run_output(&["format", path.to_str().unwrap()])?;
-    assert!(
-        output.status.success(),
-        "normalize refused `spa , eng` tightening to `spa, eng`:\n{}",
-        combined_output(&output)
-    );
-
-    // The wrapped-header join, which is why the guard asks for CONTAINMENT
-    // rather than equality: the continuation's text survives inside the joined
-    // line and must not read as a dropped line.
-    let wrapped = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child,\n\tMOT Mother\n\
-                   @ID:\teng|corpus|CHI|2;||||Target_Child|||\n\
-                   @ID:\teng|corpus|MOT|||||Mother|||\n*CHI:\thi .\n@End\n";
-    let path = write_fixture(harness.home_dir(), "wrapped.cha", wrapped)?;
-    let output = harness.run_output(&["format", path.to_str().unwrap()])?;
-    assert!(
-        output.status.success(),
-        "normalize refused a wrapped @Participants header, which it is supposed to join:\n{}",
-        combined_output(&output)
-    );
     Ok(())
 }
 
-/// Transform refusal happens before destination admission or stdout publication.
+/// Guards: Recovery refuses publication before any destination can be created or changed
+/// Kind: contract
+/// Not a type: SourceFixture retains actual source bytes path and isolated child adapter. Generic
+///   redaction admission carries its exact origin and actually computes SanitizedDocument. Only
+///   PreparedRedaction<FileOrigin> enters the native destination adapter. The seven-source matrix
+///   uses an in-memory SpecOrigin. This focused adapter contract pins real file decoding process
+///   status logging and both existing/absent destination effects after the type graph is
+///   established.
+/// State: One isolated child harness owns the authored E601 source and one output path. Three
+///   native commands qualify stdout refusal existing destination preservation and absent
+///   destination behavior. The separate seven-source contract uses typed in-memory origins with
+///   real grammar operations and no filesystem or child processes.
+/// Concurrency: [chatter-rewrite-never-loses-content-tests-isolation]
 #[test]
 fn sanitize_recovery_refusal_preserves_input_and_destination() -> Result<(), TestError> {
     enum Destination {
-        Stdout,
         Existing,
         Absent,
     }
-    let authored = include_str!(
-        "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E601_1.cha"
+    let authored = include_str!("../../../../spec/rules/E601/malformed-mor.cha");
+    let harness = CliHarness::new()?;
+    let input = SourceFixture::write(&harness, "input.cha", authored)?;
+    let stdout = input.observe(Operation::Redact(Target::Stdout))?;
+    assert_eq!(
+        stdout.process.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&stdout.process)
     );
-    let independent = authored.replace("%mor:\t|||", "%mor:\t|||\n%mor:\t|||");
-    let orphan = authored.replace("*CHI:\thello .\n", "");
-    let separated = authored.replace("%mor:", "@Comment:\tintervening\n%mor:");
-    let cases = [
-        (independent.as_str(), "partial source model"),
-        (orphan.as_str(), "partial source model"),
-        (separated.as_str(), "partial source model"),
-        (
-            include_str!(
-                "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E601_1.cha"
-            ),
-            "unparsed morphology",
-        ),
-        (
-            include_str!(
-                "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E506_3.cha"
-            ),
-            "unparsed participant header",
-        ),
-        (
-            include_str!(
-                "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E711_2.cha"
-            ),
-            "unparsed morphology",
-        ),
-        (
-            include_str!(
-                "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E708_1.cha"
-            ),
-            "unparsed grammar",
-        ),
-    ];
-    for (source, reason) in cases {
-        let harness = CliHarness::new()?;
-        let input = write_fixture(harness.home_dir(), "input.cha", source)?;
-        for destination in [
-            Destination::Stdout,
-            Destination::Existing,
-            Destination::Absent,
-        ] {
-            let path = harness.home_dir().join("output.cha");
-            let previous = b"previous reviewed output\n";
-            let mut args = vec![
-                "experimental",
-                "transform",
-                "redact",
-                input.to_str().unwrap(),
-            ];
-            match destination {
-                Destination::Stdout => {}
-                Destination::Existing => {
-                    std::fs::write(&path, previous)?;
-                    args.extend(["--output", path.to_str().unwrap()]);
-                }
-                Destination::Absent => {
-                    std::fs::remove_file(&path)?;
-                    args.extend(["--output", path.to_str().unwrap()]);
-                }
-            }
-            let output = harness.run_output(&args)?;
-            assert_eq!(
-                output.status.code(),
-                Some(1),
-                "{}",
-                combined_output(&output)
-            );
-            assert!(output.stdout.is_empty());
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(stderr.contains("sanitize failed"), "{stderr}");
-            assert!(stderr.contains(reason), "{stderr}");
-            assert_eq!(std::fs::read(&input)?, source.as_bytes());
-            match destination {
-                Destination::Existing => assert_eq!(std::fs::read(&path)?, previous),
-                Destination::Absent | Destination::Stdout => assert!(!path.exists()),
-            }
+    assert!(stdout.process.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&stdout.process.stderr)
+            .contains("parse errors and must be fixed first")
+    );
+    stdout.assert_source_unchanged()?;
+    for destination in [Destination::Existing, Destination::Absent] {
+        let path = harness.home_dir().join("output.cha");
+        let previous = b"previous reviewed output\n";
+        match destination {
+            Destination::Existing => std::fs::write(&path, previous)?,
+            Destination::Absent => std::fs::remove_file(&path)?,
+        }
+        let output = input.observe(Operation::Redact(Target::File(&path)))?;
+        assert_eq!(
+            output.process.status.code(),
+            Some(1),
+            "{}",
+            combined_output(&output.process)
+        );
+        assert!(output.process.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.process.stderr).contains("sanitize failed"));
+        output.assert_source_unchanged()?;
+        match destination {
+            Destination::Existing => assert_eq!(std::fs::read(&path)?, previous),
+            Destination::Absent => assert!(!path.exists()),
         }
     }
     Ok(())

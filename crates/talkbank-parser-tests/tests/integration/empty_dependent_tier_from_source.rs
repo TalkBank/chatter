@@ -28,7 +28,7 @@
 //! carry content" is a CHAT rule with a real alternative (accept it, as CLAN
 //! does), so the validator states it rather than the model forbidding it.
 
-use talkbank_model::{ErrorCode, Severity};
+use talkbank_model::ErrorCode;
 use talkbank_parser_tests::from_source::{Rules, SingleSpeaker, diagnostics_of};
 use talkbank_parser_tests::test_error::TestError;
 
@@ -39,19 +39,32 @@ fn empty_tier_report(name: &str) -> Result<talkbank_model::CompletedDiagnostics,
 }
 
 /// A user-defined tier is reported once, named with ONE `%` and its own `x`.
+/// Guards: empty xfoo emits one E756 with exactly its own namespace prefix
+/// Kind: boundary
+/// Not a type: CompletedDiagnostics rejects internal failures, while parsed fixtures state their
+///   own exact verdict and preserve explicit empty-content states. Rendered diagnostic naming must
+///   not manufacture a second x.
+/// State: none
+/// Concurrency: none
 #[test]
 fn the_report_names_the_tier_with_one_percent_prefix() -> Result<(), TestError> {
     let completed = empty_tier_report("xfoo")?;
     let reported = completed.diagnostics();
     assert_eq!(reported.len(), 1, "{reported:?}");
     assert_eq!(reported[0].code, ErrorCode::EmptyDependentTier);
-    assert_eq!(reported[0].severity, Severity::Error);
     assert!(reported[0].message.contains("%xfoo"));
     assert!(!reported[0].message.contains("%xxfoo"));
     Ok(())
 }
 
 /// A standard tier reports under the same code and reads naturally.
+/// Guards: empty standard eng emits E756 naming eng
+/// Kind: boundary
+/// Not a type: CompletedDiagnostics rejects internal failures, while parsed fixtures state their
+///   own exact verdict and preserve explicit empty-content states. Standard-tier absence follows
+///   the same semantic content requirement.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_standard_tier_reports_under_the_same_code() -> Result<(), TestError> {
     let completed = empty_tier_report("eng")?;
@@ -76,7 +89,8 @@ fn a_standard_tier_reports_under_the_same_code() -> Result<(), TestError> {
 struct TierRow {
     what: &'static str,
     line: &'static str,
-    /// The whole-file verdict; whitespace after the tab is also E758.
+    /// The whole-file verdict. Whitespace after the tab is extra whitespace,
+    /// trimmed (E758 retired 2026-11-18), so it adds no code of its own.
     codes: &'static [&'static str],
     declares_nothing: bool,
 }
@@ -91,13 +105,13 @@ const TIER_ROWS: &[TierRow] = &[
     TierRow {
         what: "a whitespace-only standard text tier declares nothing",
         line: "%eng:\t \t",
-        codes: &["E756", "E758"],
+        codes: &["E756"],
         declares_nothing: true,
     },
     TierRow {
         what: "a whitespace-only %x tier declares nothing, the case E756 was written for",
         line: "%xtst:\t \t",
-        codes: &["E756", "E758"],
+        codes: &["E756"],
         declares_nothing: true,
     },
     TierRow {
@@ -127,6 +141,14 @@ const TIER_ROWS: &[TierRow] = &[
 ];
 
 /// Every row's decision holds over the tier the parser builds from its line.
+/// Guards: standard user-defined whitespace and structured tiers preserve distinct emptiness
+///   decisions
+/// Kind: boundary
+/// Not a type: CompletedDiagnostics rejects internal failures, while parsed fixtures state their
+///   own exact verdict and preserve explicit empty-content states. Real tier bytes determine
+///   absence versus whitespace versus a terminator-only structured tier.
+/// State: none
+/// Concurrency: none
 #[test]
 fn every_emptiness_decision_holds_over_a_parsed_tier() -> Result<(), TestError> {
     let mut wrong = Vec::new();

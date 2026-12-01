@@ -16,7 +16,7 @@
  *   - Explicit whitespace, extras is empty; all whitespace is grammar-visible
  *
  * CHAT manual: https://talkbank.org/0info/manuals/CHAT.html
- * Grammar reference links use anchors in the format CHAT.html#Main_Line
+ * Grammar reference links use anchors in the format CHAT.html#Utterances
  *
  * @author Franklin Chen <franklinchen@franklinchen.com>
  * @license MIT
@@ -37,6 +37,11 @@ import {
   WORD_SEGMENT_FORBIDDEN_START_BASE,
   WORD_SEGMENT_FORBIDDEN_REST_BASE,
   WORD_SEGMENT_FORBIDDEN_COMMON,
+  COMPOUND_PART_FORBIDDEN_ALONE,
+  PHO_WORD_FORBIDDEN,
+  MOR_LEMMA_FORBIDDEN_REST,
+  MOR_LEMMA_FORBIDDEN_FIRST,
+  MOR_POS_SYMBOLS,
 } from './src/generated_symbol_sets.js';
 import { PHON_TIER_PREFIXES } from './src/generated_phon_tier_labels.js';
 
@@ -49,13 +54,32 @@ const EVENT_SEGMENT_FORBIDDEN = EVENT_SEGMENT_FORBIDDEN_BASE
   + EVENT_SEGMENT_FORBIDDEN_COMMON;
 
 // Shared regex for @ID pipe-delimited fields with leading/trailing whitespace trimming.
-// Matches non-empty content that doesn't start or end with whitespace.
-// Used by: id_corpus, id_group, id_education, id_custom_field, and id_age catch-all.
-const TRIMMED_PIPE_FIELD = /[^ \t\|\r\n]([^\|\r\n]*[^ \t\|\r\n])?/;
+// Matches non-empty content that doesn't start or end with whitespace, and
+// holds no tab anywhere: a tab marks only the start of a line (CLAN CHECK
+// 132), so a tab inside a field is unparsable.
+// Used by: id_corpus, id_group, id_education, id_custom_field, and the
+// id_age catch-all.
+const TRIMMED_PIPE_FIELD = /[^ \t\|\r\n]([^\t\|\r\n]*[^ \t\|\r\n])?/;
+
+// The same trimmed shape for a REQUIRED @ID field (speaker, role), which may
+// also be empty: an empty match is the blank field validation reports.
+const TRIMMED_REQUIRED_PIPE_FIELD = /([^ \t\|\r\n]([^\t\|\r\n]*[^ \t\|\r\n])?)?/;
+
+// The value of a one-option header (@Number, @Recording Quality,
+// @Transcription) as written: words separated by spaces or tabs, with no
+// leading or trailing whitespace. The grammar reads the whole value, and
+// the model decides whether it is a supported one (E537, E538, E539), so a
+// value of several words is an unsupported value, not unparsable text. The
+// re2c backend reads a value of several words the same way.
+const OPTION_VALUE = /[^\s]+([ \t]+[^\s]+)*/;
 
 // Timed pauses have the same spelling on main and phonological tiers.
 // Admit the colon only inside this complete token, never as an IPA character.
-const TIMED_PAUSE = /\(\d+(?::\d+)?\.\d*\)/;
+// Optional minutes and a colon, then seconds with a decimal point and optional
+// fractional digits (`(2.)`, `(0.5)`, `(1:05.15)`), or an empty seconds field
+// before fractional digits (`(.5)`, `(1:.5)`), which CLAN CHECK accepts and
+// reads unambiguously: a digit after the point keeps it apart from `(.)`.
+const TIMED_PAUSE = /\((?:\d+:)?(?:\d+\.\d*|\.\d+)\)/;
 
 // The same shape for a COMMA-delimited field: everything up to the delimiter,
 // interior spaces kept, edge whitespace excluded. Used by `media_filename`.
@@ -85,6 +109,40 @@ const WORD_SEGMENT_FORBIDDEN_REST = WORD_SEGMENT_FORBIDDEN_REST_BASE
   + WORD_SEGMENT_FORBIDDEN_COMMON;
 const WORD_SEGMENT_FIRST_RE = new RegExp(`[^${WORD_SEGMENT_FORBIDDEN_FIRST}]`);
 const WORD_SEGMENT_REST_RE = new RegExp(`[^${WORD_SEGMENT_FORBIDDEN_REST}]*`);
+
+// The text of a compound part, the word segment right after a compound `+`.
+// A part made only of COMPOUND_PART_FORBIDDEN_ALONE characters (`/`) is not
+// one: `+/.`, `+//.`, `+/?` and `+//?` are terminators, so `a+/` is a word
+// glued to the start of one, never the compound `a` + `/`. Those characters
+// may still begin a part that goes on to other text (`a+/b`). lexer.re's
+// `w_plus_text` is the re2c twin, built from the same registry class.
+const COMPOUND_PART_TEXT_RE = new RegExp(
+  `(?:[^${WORD_SEGMENT_FORBIDDEN_FIRST}${COMPOUND_PART_FORBIDDEN_ALONE}]`
+  + `|[${COMPOUND_PART_FORBIDDEN_ALONE}]+[^${WORD_SEGMENT_FORBIDDEN_REST}${COMPOUND_PART_FORBIDDEN_ALONE}])`
+  + `[^${WORD_SEGMENT_FORBIDDEN_REST}]*`,
+);
+
+// `item`s separated by whitespace, with trailing whitespace before what
+// follows: extra whitespace, trimmed, never content (ruling of 2026-11-18).
+// The trailing run sits after the repeat, so one token of lookahead after a
+// space decides between another item and whatever closes the list.
+// The separator before each further item is aliased to `separator`, so it
+// and the optional trailing padding (`whitespaces`) are different child
+// kinds; the token is the same `whitespaces` expression.
+const wsList = ($, item, separator) => seq(
+  item,
+  repeat(seq(alias($.whitespaces, separator), item)),
+  optional($.whitespaces),
+);
+
+// A `wsList` inside group delimiters, padded on both sides (`‹ a b ›`).
+const paddedWsList = ($, item, separator) => seq(optional($.whitespaces), wsList($, item, separator));
+
+// The close of a bracketed annotation: `]`, or spaces and `]`. Padding before
+// `]` is extra whitespace, trimmed, never an error (ruling of 2026-11-18). One
+// production for every bracketed annotation that may be padded, so they cannot
+// disagree; lexer.re's `bracket_close` is its re2c twin.
+const bracketClose = $ => choice($.right_bracket, $.padded_right_bracket);
 
 export default grammar({
   name: 'talkbank',
@@ -117,6 +175,9 @@ export default grammar({
     [$.quotation_with_optional_annotations],
     [$.base_annotations],
     [$.final_codes],
+    // A space after the last code is padding before a comma or the header's
+    // trailing space; the next token decides. Both have their own kinds.
+    [$.languages_contents],
   ],
 
   // The document entry mirrors the CHAT File Format section (#File_Format): an `@UTF8` marker,
@@ -217,19 +278,28 @@ export default grammar({
     // tabs are all named tokens.
     // ============================================================================
 
-    // Multi-line continuation: newline(s), a tab, and any incidental spaces
-    // left after that tab. Spaces only, never `\t`: a second tab is
-    // structural (`tier_sep` is colon plus tab), not incidental whitespace.
+    // Multi-line continuation: newline(s), a tab, and any extra spaces or
+    // tabs after that tab, which are trimmed like the extra whitespace after
+    // a separator (ruling of 2026-11-18).
     //
-    // NOTE: `whitespaces` (below) carries its own inline copy of the
-    // `[\r\n]+\t` half of this pattern. It tolerates the trailing space
-    // already, via the `' '` alternative in its `repeat1`, which is why only
-    // the three `$.continuation` rules ever showed this bug. Keep the two in
-    // step.
+    // NOTE: `whitespaces` (below) carries its own inline copy of this
+    // pattern, `(\r\n|[\r\n])\t[ \t]*`, so on the main tier and the `whitespaces`
+    // tiers (`%mor`, `%gra`, `%wor`) spaces and tabs after a continuation's
+    // tab are extra whitespace too. A tab anywhere else in `whitespaces`
+    // stays out: admitting one there (or in a second, tier-only whitespace
+    // token) moved Tree-sitter's recovery in over a hundred spec examples,
+    // so a mid-line tab is still recovery, which `stray_tab` names (E370)
+    // with the model's `TierWhitespace` diagnostic. Keep the two in step.
     //
     // Rationale and the adjudication that produced it:
     // crates/chatter/tests/dependent_tier_continuation_tests.rs
-    continuation: $ => /[\r\n]+\t[ ]*/,
+    //
+    // Exactly ONE line ending (LF, CRLF or lone CR) before the tab: a run
+    // of line breaks would swallow blank lines into a continuation, and a
+    // blank line is never part of CHAT (E747), whether or not a tab-led
+    // line follows it. The second break of `\n\n\t` is then a `newline`,
+    // and the blank line it ends is a `blank_line`.
+    continuation: $ => /(\r\n|[\r\n])\t[ \t]*/,
     // A single line break (LF, CRLF, or lone CR). Deliberately NOT `[\r\n]+`:
     // fusing consecutive newlines into one token erased blank lines, so they
     // could never be detected. With a single-break token, a blank line is a
@@ -250,14 +320,17 @@ export default grammar({
 
     // Matches all non-newline characters to end of line.
     // Used as a building block for free-text header values and catch-all content.
-    rest_of_line: $ => /[^\r\n]+/,
+    // Cannot start with a tab: a tab right after a separator or continuation
+    // is extra whitespace, owned by `sep_trailing_space` or `continuation`.
+    rest_of_line: $ => /[^\t\r\n][^\r\n]*/,
 
     // Text segment that doesn't contain bullet markers or newlines
     // Used in text_with_bullets for content between bullets
-    // Cannot START with a space: a space right after the tier separator is
-    // trailing separator whitespace (grabbed by `sep_trailing_space`, flagged
-    // E758), never content. Interior/trailing spaces within the text are fine.
-    text_segment: $ => /[^ \u0015\r\n][^\u0015\r\n]*/,
+    // Cannot START with a space or a tab: whitespace right after the tier
+    // separator (or a continuation) is extra whitespace, grabbed by
+    // `sep_trailing_space` (or `continuation`) and trimmed, never content.
+    // Interior/trailing spaces and tabs within the text are fine.
+    text_segment: $ => /[^ \t\u0015\r\n][^\u0015\r\n]*/,
 
     // Media bullet: \u0015START_END\u0015 or \u0015START_END-\u0015 (skip)
     //
@@ -421,8 +494,13 @@ export default grammar({
 
     // === CODE MARKERS ===
     // Named rules for semantic markers
-    plus: $ => '+',
     tilde: $ => '~',
+    // `_` joins the parts of one word (a linkage: `Santa_Claus`,
+    // `how_about`, `c_d`). It is never word text: a structural child of
+    // word_body, like `~`, so a consumer reads the parts instead of scanning
+    // text for `_`. A part that is empty or a mark is E233, reported by
+    // validation over the parsed structure.
+    underscore: $ => '_',
     syllable_pause: $ => '^',
     equals: $ => '=',
     dollar: $ => '$',
@@ -437,7 +515,8 @@ export default grammar({
     //
     // LINT NOTE (2026-03-24): `zero` at prec(3) shadows `sin_word` regex and `speaker` regex
     // at the DFA level. Both shadows are harmless:
-    //   - sin_word explicitly lists $.zero as an alternative, so the shadow is intentional
+    //   - sin_word explicitly lists $.zero as an alternative, so the shadow is intentional;
+    //     a sin word that only begins with `0` (`0GRAB`) has its own prec-3 token
     //   - speaker only appears after `*` in main_tier context; the parser rule structure
     //     disambiguates (zero never competes with speaker at the same parse position)
     zero: $ => token(prec(3, '0')),
@@ -500,7 +579,7 @@ export default grammar({
     // too: it has no supported model, so every @Thumbnail line is refused as
     // unsupported (E525), empty or not.
     //
-    // Reference: https://talkbank.org/0info/manuals/CHAT.html#File_Headers
+    // Reference: https://talkbank.org/0info/manuals/CHAT.html#Headers
     // ============================================================================
     header: $ => choice(
       $.languages_header,
@@ -562,7 +641,7 @@ export default grammar({
     // OPTIMIZATION: token('@Languages') reduces states; whitespace handled by header_sep
     languages_header: $ => seq(
       $.languages_prefix,
-      $.header_sep,
+      $.value_header_sep,
       $.languages_contents,
       $.newline
     ),
@@ -571,7 +650,7 @@ export default grammar({
     // OPTIMIZATION: token('@Participants') reduces states; whitespace handled by header_sep
     participants_header: $ => seq(
       $.participants_prefix,
-      $.header_sep,
+      $.value_header_sep,
       $.participants_contents,
       $.newline
     ),
@@ -580,7 +659,7 @@ export default grammar({
     // OPTIMIZATION: token('@ID') reduces states; whitespace handled by header_sep
     id_header: $ => seq(
       $.id_prefix,
-      $.header_sep,
+      $.value_header_sep,
       $.id_contents,
       $.newline
     ),
@@ -596,7 +675,7 @@ export default grammar({
       $.birth_of_prefix,
       optional($.header_gap),
       $.speaker,
-      $.header_sep,
+      $.value_header_sep,
       optional($.date_contents),  // Content optional: an empty header parses as EmptyContent and validation refuses it (E553)
       $.newline
     ),
@@ -618,22 +697,22 @@ export default grammar({
       $.l1_of_prefix,
       optional($.header_gap),
       $.speaker,
-      $.header_sep,
+      $.value_header_sep,
       optional($.language_code),  // Structured language code, not free_text; optional so an empty header is EmptyContent (E553)
       $.newline
     ),
 
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Media_Header
-    media_header: $ => seq($.media_prefix, $.header_sep, optional($.media_contents), $.newline),
+    media_header: $ => seq($.media_prefix, $.value_header_sep, optional($.media_contents), $.newline),
 
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Location_Header
     location_header: $ => seq($.location_prefix, $.header_sep, optional($.free_text), $.newline),
 
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Number_Header
-    number_header: $ => seq($.number_prefix, $.header_sep, optional($.number_option), $.newline),
+    number_header: $ => seq($.number_prefix, $.value_header_sep, optional($.number_option), $.newline),
 
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Recording_Quality_Header
-    recording_quality_header: $ => seq($.recording_quality_prefix, $.header_sep, optional($.recording_quality_option), $.newline),
+    recording_quality_header: $ => seq($.recording_quality_prefix, $.value_header_sep, optional($.recording_quality_option), $.newline),
 
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Room_Layout_Header
     room_layout_header: $ => seq($.room_layout_prefix, $.header_sep, optional($.free_text), $.newline),
@@ -642,16 +721,16 @@ export default grammar({
     tape_location_header: $ => seq($.tape_location_prefix, $.header_sep, optional($.free_text), $.newline),
 
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Time_Duration_Header
-    time_duration_header: $ => seq($.time_duration_prefix, $.header_sep, optional($.time_duration_contents), $.newline),
+    time_duration_header: $ => seq($.time_duration_prefix, $.value_header_sep, optional($.time_duration_contents), $.newline),
 
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Time_Start_Header
-    time_start_header: $ => seq($.time_start_prefix, $.header_sep, optional($.time_duration_contents), $.newline),
+    time_start_header: $ => seq($.time_start_prefix, $.value_header_sep, optional($.time_duration_contents), $.newline),
 
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Transcriber_Header
     transcriber_header: $ => seq($.transcriber_prefix, $.header_sep, optional($.free_text), $.newline),
 
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Transcription_Header
-    transcription_header: $ => seq($.transcription_prefix, $.header_sep, optional($.transcription_option), $.newline),
+    transcription_header: $ => seq($.transcription_prefix, $.value_header_sep, optional($.transcription_option), $.newline),
 
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Warning_Header
     warning_header: $ => seq($.warning_prefix, $.header_sep, optional($.free_text), $.newline),
@@ -672,7 +751,7 @@ export default grammar({
     comment_header: $ => seq($.comment_prefix, $.header_sep, optional($.text_with_bullets_and_pics), $.newline),
 
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Date_Header
-    date_header: $ => seq($.date_prefix, $.header_sep, optional($.date_contents), $.newline),
+    date_header: $ => seq($.date_prefix, $.value_header_sep, optional($.date_contents), $.newline),
 
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Eg_Header
     eg_header: $ => seq($.eg_prefix, optional(seq($.header_sep, optional($.free_text))), $.newline),
@@ -687,10 +766,10 @@ export default grammar({
     situation_header: $ => seq($.situation_prefix, $.header_sep, optional($.free_text), $.newline),
 
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Page_Header
-    page_header: $ => seq($.page_prefix, $.header_sep, optional($.page_number), $.newline),
+    page_header: $ => seq($.page_prefix, $.value_header_sep, optional($.page_number), $.newline),
 
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Options_Header
-    options_header: $ => seq($.options_prefix, $.header_sep, optional($.options_contents), $.newline),
+    options_header: $ => seq($.options_prefix, $.value_header_sep, optional($.options_contents), $.newline),
 
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Font_Header
     font_header: $ => seq($.font_prefix, $.header_sep, optional($.free_text), $.newline),
@@ -708,7 +787,7 @@ export default grammar({
     // Allows optional whitespace before commas: "cross, toyplay, SLI" or "long , interview , TD"
     types_header: $ => seq(
       $.types_prefix,
-      $.header_sep,
+      $.value_header_sep,
       optional(seq(  // Optional so an empty header parses as EmptyContent (E553)
         $.types_design,
         optional($.whitespaces), $.comma, optional($.whitespaces),
@@ -752,7 +831,7 @@ export default grammar({
     //   - Optional postcodes: [+ code] annotations
     //   - Optional media bullet: timestamp reference
     //
-    // Reference: https://talkbank.org/0info/manuals/CHAT.html#Main_Line
+    // Reference: https://talkbank.org/0info/manuals/CHAT.html#Utterances
     // ============================================================================
 
     utterance: $ => seq(
@@ -786,11 +865,24 @@ export default grammar({
           $.whitespaces
         )
       )),
-      repeat(seq(
-        choice($.wor_word_item, $.bullet, $.comma, $.tag_marker, $.vocative_marker),
-        $.whitespaces
+      // Items separated by `wor_item_separator`, then optional padding and
+      // the terminator. The tier ends in its terminator or, when it has none,
+      // in its last item with no space after it, or in trailing padding.
+      // `%wor` mirrors its main tier, so it has no terminator exactly when
+      // the main tier has none (a CA transcript). The separator alias keeps
+      // the whitespace before a further item apart from the padding before
+      // the end, so the next child's kind alone decides its position.
+      optional(choice(
+        seq(
+          choice($.wor_word_item, $.bullet, $.comma, $.tag_marker, $.vocative_marker),
+          repeat(seq(
+            alias($.whitespaces, $.wor_item_separator),
+            choice($.wor_word_item, $.bullet, $.comma, $.tag_marker, $.vocative_marker)
+          )),
+          optional(seq($.whitespaces, optional($.terminator)))
+        ),
+        $.terminator
       )),
-      optional($.terminator),
       $.newline
     ),
 
@@ -819,8 +911,9 @@ export default grammar({
       // Postcode annotations: [+ bch], [+ foo], etc.
       optional($.final_codes),
       // Optional media bullet, appears AFTER terminator in CHAT text.
-      // Uses the unified `bullet` rule (structured, not opaque).
-      optional(seq(optional($.whitespaces), $.bullet)),
+      // The alias carries the bullet-prefix role into the child kind.
+      // Trailing whitespace keeps its own ordinary kind.
+      optional(seq(optional(alias($.whitespaces, $.bullet_separator)), $.bullet)),
       optional($.whitespaces),  // Allow trailing whitespace before newline
       $.newline
     ),
@@ -1047,11 +1140,14 @@ export default grammar({
     // Postcode annotation: [+ code] - marks utterance properties
     // Example: [+ bch] for babbling, [+ trn] for translation
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Postcodes
+    // A postcode written with no code (`[+ ]`) is still a postcode, which
+    // lowering reports (E363), never unreadable text.
     postcode: $ => seq(
       token(prec(8, '[+')),
       $.space,
-      field('code', $.annotation_content),
-      $.right_bracket,
+      optional($.whitespaces),
+      optional(field('code', $.annotation_content)),
+      bracketClose($),
     ),
 
     // Freecode annotation: [^ code] - free-form code
@@ -1067,7 +1163,7 @@ export default grammar({
       token(prec(8, '[-')),
       $.space,
       field('code', $.language_code),
-      $.right_bracket,
+      bracketClose($),
     ),
 
     // Code-switch span: [@s] or [@s:lang], annotating a `<...>` scope.
@@ -1082,12 +1178,26 @@ export default grammar({
     // disjoint because that never appears inside brackets.
     code_switch_annotation: $ => seq(
       token(prec(8, '[@s')),
-      optional(seq($.colon, field('code', $.language_code))),
-      $.right_bracket,
+      choice(
+        bracketClose($),
+        seq($.colon, field('code', $.language_code), $.code_switch_close),
+      ),
     ),
 
-    // Free text content inside bracket annotations (postcode, freecode, etc.)
-    annotation_content: $ => /[^\]\r\n]+/,
+    // The close of an explicit code-switch span (`[@s:spa]`, `[@s:spa ]`):
+    // `]` after any padding, which is extra whitespace, trimmed, never an
+    // error (ruling of 2026-11-18). One token, not `bracketClose`'s choice
+    // of `]` and a padded `]`: with that choice, recovery closed an unclosed
+    // `[@s:spa .` with a MISSING `]` (E342) instead of keeping its ERROR
+    // (E316, E375's example). The bare form keeps `bracketClose`, which is
+    // what recovery uses to read `[@s:]` as `[@s` and a stray colon (E375).
+    // lexer.re's `bracket_close` closes both forms the same way.
+    code_switch_close: $ => token(/ *\]/),
+
+    // Free text content inside bracket annotations (postcode and the text
+    // annotations), trimmed: it neither starts nor ends with whitespace, so
+    // padding on either side of it is never content (ruling of 2026-11-18).
+    annotation_content: $ => /[^\] \t\r\n]([^\]\r\n]*[^\] \t\r\n])?/,
 
     // ============================================================================
     // OVERLAP POINTS (CA overlaps)
@@ -1158,7 +1268,7 @@ export default grammar({
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Pause_Marker
     // Coarsened to single atomic token, Rust parser dispatches on text content.
     // prec(10) ensures pause tokens beat standalone_word (prec 5) at the DFA level.
-    // Matches: (.) short, (..) medium, (...) long, (3.5) or (3:2.5) timed
+    // Matches: (.) short, (..) medium, (...) long, (3.5), (.5) or (3:2.5) timed
     pause_token: $ => token(prec(10, choice(
       '(.)',
       '(..)',
@@ -1339,14 +1449,40 @@ export default grammar({
       $.underline_end,
       $.syllable_pause,
       $.tilde,
-      '+',  // compound marker
+      $.underscore,
     ),
+
+    // A compound join: a run of `+` and the part it joins. The part may be
+    // any word item, but its text is a `compound_part_text`, so a part made
+    // only of `/` cannot be lexed after a `+` (see COMPOUND_PART_TEXT_RE). A
+    // run (`un++do`) is an empty part, which validation reports as E233. A
+    // run with no part ends the word (`_trailing_compound_markers`); a plain
+    // word_segment is never valid after a `+`.
+    _compound_join: $ => seq(
+      $._compound_markers,
+      choice(
+        alias($.compound_part_text, $.word_segment),
+        $.shortening,
+        $.stress_marker,
+        $._word_marker,
+      ),
+    ),
+
+    // One run of `+`, shared by a join and a word-final run, so the parser
+    // reads the whole run before the token after it decides which it is.
+    _compound_markers: $ => repeat1('+'),
+
+    compound_part_text: $ => token(prec(5, COMPOUND_PART_TEXT_RE)),
 
     word_body: $ => prec.right(choice(
       // Standard start: text, shortening, or stress, then optional continuation
       seq(
         choice($.word_segment, $.shortening, $.stress_marker),
-        repeat(choice($.word_segment, $.shortening, $.stress_marker, $._word_marker)),
+        repeat(choice($.word_segment, $.shortening, $.stress_marker, $._word_marker, $._compound_join)),
+        // `hey+`: a run with no part, only at the end of a word. The word
+        // is kept, and validation reports its missing final part as E233.
+        // The alias keeps this run apart from the `+` that begins a join.
+        optional(alias($._compound_markers, $.trailing_compound_markers)),
       ),
       // Marker-initial: ⌈hello⌉, °hello°, °↑hello°, °°hello°°, ^hello, one or more
       // structural markers MUST be followed by text content (prevents standalone
@@ -1368,9 +1504,16 @@ export default grammar({
           $.ca_delimiter,
           $.underline_begin,
           $.syllable_pause,
+          // `_Tramp`: a leading join keeps the word, and validation reports
+          // its empty first part (E233).
+          $.underscore,
         )),
         choice($.word_segment, $.shortening, $.stress_marker),
-        repeat(choice($.word_segment, $.shortening, $.stress_marker, $._word_marker)),
+        repeat(choice($.word_segment, $.shortening, $.stress_marker, $._word_marker, $._compound_join)),
+        // `hey+`: a run with no part, only at the end of a word. The word
+        // is kept, and validation reports its missing final part as E233.
+        // The alias keeps this run apart from the `+` that begins a join.
+        optional(alias($._compound_markers, $.trailing_compound_markers)),
       ),
     )),
 
@@ -1399,7 +1542,11 @@ export default grammar({
       WORD_SEGMENT_REST_RE,
     ))),
 
-    shortening: $ => seq('(', $.word_segment, ')'),
+    // A shortening's body is word text, and a `_` inside it is the same
+    // linkage join as anywhere else (`(a_b)c`), so the model reads every
+    // join from one item. A `_` at the body's edge (`(be_)cause`) or alone
+    // still parses; validation reports it (E233).
+    shortening: $ => seq('(', repeat1(choice($.word_segment, $.underscore)), ')'),
 
     stress_marker: $ => token(choice('\u02C8', '\u02CC')),  // ˈ primary, ˌ secondary
 
@@ -1500,8 +1647,9 @@ export default grammar({
     explanation_annotation: $ => seq(
       token(prec(8, '[=')),
       $.space,
+      optional($.whitespaces),
       field('text', $.annotation_content),
-      $.right_bracket,
+      bracketClose($),
     ),
 
     // Paralinguistic annotation: [=! text]
@@ -1509,8 +1657,9 @@ export default grammar({
     para_annotation: $ => seq(
       token(prec(8, '[=!')),
       $.space,
+      optional($.whitespaces),
       field('text', $.annotation_content),
-      $.right_bracket,
+      bracketClose($),
     ),
 
     // Alternative transcription: [=? text]
@@ -1518,8 +1667,9 @@ export default grammar({
     alt_annotation: $ => seq(
       token(prec(8, '[=?')),
       $.space,
+      optional($.whitespaces),
       field('text', $.annotation_content),
-      $.right_bracket,
+      bracketClose($),
     ),
 
     // Error marker annotation: [*] or [* code]
@@ -1530,6 +1680,12 @@ export default grammar({
     // Replacement annotation: [: replacement]
     // Example: wanna [: want to] - replacement for non-standard form
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Replacement_Scope
+    // Padding inside the brackets (`[: horse ]`) is extra whitespace:
+    // trimmed, never an error (ruling of 2026-11-18). The padding before `]`
+    // is one token with the bracket, `padded_right_bracket`, not an optional
+    // `whitespaces` before `right_bracket`: the optional node made recovery
+    // close an unclosed replacement (`hello [: world .`) with a MISSING `]`
+    // instead of keeping its established ERROR.
     replacement: $ => seq(
       $.left_bracket,
       $.colon,
@@ -1539,15 +1695,19 @@ export default grammar({
           $.standalone_word
         )
       ),
-      $.right_bracket
+      bracketClose($)
     ),
+
+    // Spaces and the closing bracket of a padded replacement, `  ]`.
+    padded_right_bracket: $ => token(/ +\]/),
 
     // Percent annotation: [% text]
     percent_annotation: $ => seq(
       token(prec(8, '[%')),
       $.space,
+      optional($.whitespaces),
       field('text', $.annotation_content),
-      $.right_bracket,
+      bracketClose($),
     ),
 
     // Nonword with optional annotations
@@ -1594,7 +1754,7 @@ export default grammar({
     //   - %eng, %gls: translations
     //   - %x*: user-defined tiers
     //
-    // Reference: https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers
+    // Reference: https://talkbank.org/0info/manuals/CHAT.html#DependentTiers
     // ============================================================================
     dependent_tier: $ => choice(
       $.mor_dependent_tier,
@@ -1625,7 +1785,7 @@ export default grammar({
       $.modsyl_dependent_tier, // %modsyl syllabified model phonology (Phon)
       $.phosyl_dependent_tier, // %phosyl syllabified actual phonology (Phon)
       $.phoaln_dependent_tier, // %phoaln phonological alignment (Phon)
-      $.xphoint_dependent_tier, // %xphoint per-phone time intervals (Phon)
+      $.phoint_dependent_tier, // %phoint per-phone time intervals (Phon)
       $.par_dependent_tier,    // %par paralinguistics
       $.spa_dependent_tier,    // %spa speech act
       $.unsupported_dependent_tier,  // catch-all for unknown %label tiers
@@ -1849,7 +2009,6 @@ export default grammar({
       $.newline
     ),
 
-    // Reference: https://talkbank.org/0info/manuals/CHAT.html#Definitions_Tier
     def_dependent_tier: $ => seq(
       $.def_tier_prefix,
       $.tier_sep,
@@ -1898,12 +2057,12 @@ export default grammar({
       optional($.text_with_bullets),
       $.newline
     ),
-    // %xphoint: per-phone time intervals. Captured as flat text_with_bullets
+    // %phoint: per-phone time intervals. Captured as flat text_with_bullets
     // (the 0x15 timing bullets and " / " group separators are parsed into the
-    // structured XphointTier model in the Rust dispatch, like the other Phon
+    // structured PhointTier model in the Rust dispatch, like the other Phon
     // tiers).
-    xphoint_dependent_tier: $ => seq(
-      $.xphoint_tier_prefix,
+    phoint_dependent_tier: $ => seq(
+      $.phoint_tier_prefix,
       $.tier_sep,
       // Optional body: see the note on `text_with_bullets`.
       optional($.text_with_bullets),
@@ -1992,6 +2151,9 @@ export default grammar({
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier
     // ============================================================================
 
+    // Separator aliases retain the following payload role in the CST, so
+    // repeated items, an optional terminator and trailing whitespace do not
+    // compete for the same child kind. Their whitespace token is unchanged.
     // Can have zero content with only terminator.
     // Terminator is optional - aligner validates matching with main tier.
     mor_contents: $ => seq(
@@ -1999,8 +2161,8 @@ export default grammar({
         // Pattern 1: Items with optional terminator
         seq(
           $.mor_content,                              // First item (required)
-          repeat(seq($.whitespaces, $.mor_content)),  // Additional items
-          optional(seq($.whitespaces, $.terminator))  // Optional terminator
+          repeat(seq(alias($.whitespaces, $.mor_item_separator), $.mor_content)), // Additional items
+          optional(seq(alias($.whitespaces, $.mor_terminator_separator), $.terminator)) // Optional terminator
         ),
         // Pattern 2: Just terminator (e.g., "%mor:\t.")
         $.terminator
@@ -2027,20 +2189,29 @@ export default grammar({
 
     // POS tag, allows colons for subcategories (pro:sub, v:aux, det:art, n:prop).
     // POS subcategories are fundamental in CHAT, CLAN's MOR generates them by default.
-    // Allows: Unicode letters, digits, colon (subcategory separator)
-    // Excludes: | - ~ + . ? ! # $ @ % = & , [ ] < > ( ) space
-    mor_pos: $ => /[^\.\?\!\|\+~\$#@%=&\[\]<>()\-,\s\r\n\u201C\u201D]+/,
+    // The class comes from the symbol registry (mor_pos_symbols):
+    // ASCII letters and digits and the colon, a positive class. It is shared
+    // with the re2c lexer and the model's PosCategory admission, which also
+    // requires a nonempty part on each side of every colon.
+    mor_pos: $ => new RegExp(`[${MOR_POS_SYMBOLS}]+`),
 
     // Lemma, opaque string, allows = (Estonian compound boundary), ! (Basque
     // derivational boundary), apostrophe, underscore, en-dash, colon, comma,
     // and all Unicode letters/digits.
     // First char excludes = & # ! to prevent legacy-format ambiguity.
     // Excludes: | (POS/lemma sep), - (feature sep), ~ (clitic), + . ? space, and CHAT markers
-    mor_lemma: $ => /[^\.\?\!\|\+~\$#@%=&\[\]<>()\-\s\r\n\u201C\u201D][^\.\?\|\+~\-\s\r\n]*/,
+    // The classes come from the symbol registry, shared with the re2c lexer
+    // and the model's MorStem admission.
+    mor_lemma: $ => new RegExp(
+      `[^${MOR_LEMMA_FORBIDDEN_FIRST}][^${MOR_LEMMA_FORBIDDEN_REST}]*`,
+    ),
 
     // Feature: -Value (commas allowed within value, e.g., -Int,Rel)
     mor_feature: $ => seq($.hyphen, $.mor_feature_value),
-    mor_feature_value: $ => /[^\.\?\|\+~\-\s\r\n]+/,
+    // A feature value holds what a lemma holds after its first character
+    // (the registry's lemma rest class); its key, equals sign and commas are
+    // the model's structure (MorFeatures::from_written).
+    mor_feature_value: $ => new RegExp(`[^${MOR_LEMMA_FORBIDDEN_REST}]+`),
 
     // ============================================================================
     // GRAMMATICAL RELATIONS (GRA) TIER
@@ -2093,15 +2264,9 @@ export default grammar({
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Sign_Tier
     // ============================================================================
 
-    pho_groups: $ => seq(
-      $.pho_group,
-      repeat(
-        seq(
-          $.whitespaces,
-          $.pho_group
-        )
-      )
-    ),
+    // Trailing whitespace before the newline is extra whitespace: trimmed,
+    // never content (ruling of 2026-11-18), as on %mor.
+    pho_groups: $ => wsList($, $.pho_group, $.pho_group_separator),
 
     // Enhanced PHO grouping support with proper delimiter handling
     pho_group: $ => choice(
@@ -2113,54 +2278,30 @@ export default grammar({
       )
     ),
 
-    // PHO grouped content with proper space handling between pho_words
-    pho_grouped_content: $ => seq(
-      $.pho_words,
-      repeat(
-        seq(
-          $.whitespaces,
-          $.pho_words
-        )
-      )
-    ),
+    // PHO grouped content: whitespace-separated pho_words. Padding just
+    // inside the delimiters (`‹ a b ›`) is extra whitespace: trimmed, never
+    // an error (ruling of 2026-11-18); see `paddedWsList`.
+    pho_grouped_content: $ => paddedWsList($, $.pho_words, $.pho_word_separator),
 
-    pho_words: $ => seq(
-      $.pho_word,
-      repeat(
-        seq(
-          $.plus,
-          $.pho_word
-        )
-      )
-    ),
+    // One whole source word; see pho_word for the compound marker.
+    pho_words: $ => $.pho_word,
 
-    // PHO_WORD = {PHONE}+ from Chat.flex
-    // PHONE = {IPA_PHON_ALLOWED} | {COVER_PHO_CHAR} | [\(\.\)\^\u0335]
-    // Simplified for common phonological symbols
-    // Split large Unicode range to exclude PHO grouping delimiters \u2039 (‹) and \u203A (›)
-    // Superscript one, two and three live in Latin-1 Supplement (\u00b9 \u00b2
-    // \u00b3), below the big range that starts at \u00e6, and are the only
-    // superscript forms those digits have; tone numbers are written with
-    // them, so they are admitted beside the \u2070-\u2079 digits the range
-    // already covers. The range's upper end is the last Modifier Tone
-    // Letter (\ua71f): \ua71e, the raised inverted exclamation mark, is
-    // attested as a diacritic on the preceding vowel (TalkBank/chatter#7),
-    // and its two block-mates \ua71d and \ua71f are admitted with it as the
-    // rest of the block already was.
-    pho_word: $ => token(choice(
-      TIMED_PAUSE,
-      /[a-zA-Z0-9\u0061-\u007a\u00b9\u00b2\u00b3\u00e6-\u2038\u203b-\ua71f\u0250-\u02af\u1d00-\u1dbf\u2016\u203f\u207f\u2197-\u2198\u2c71\u2e28-\u2e29CGVSX\(\.\)\^\u0335*]+/,
-    )),
+    // One phonological word: every whitespace-delimited token of a %pho or
+    // %mod body, outside the group delimiters ‹ › and the bullet delimiter
+    // U+0015. The token is exactly what the model's `PhoWord::new` admits,
+    // so the grammar decides only where a word ends, never what is inside
+    // it. The inside is judged after parsing, one word at a time, so one
+    // bad word leaves every other word and the rest of the utterance
+    // checked by Phon's D8 (rule 4.1, E773), which judges every %mod and
+    // %pho word, with or without companion tiers. A timed or untimed pause
+    // is such a token too. The characters no word can hold are the symbol
+    // registry's `pho_word_forbidden_symbols`, from which lexer.re's
+    // `pho_word_char` is generated too, so the two cannot disagree.
+    pho_word: $ => token(new RegExp(`[^${PHO_WORD_FORBIDDEN}]+`)),
 
-    sin_groups: $ => seq(
-      $.sin_group,
-      repeat(
-        seq(
-          $.whitespaces,
-          $.sin_group
-        )
-      )
-    ),
+    // Trailing whitespace before the newline is extra whitespace: trimmed,
+    // never content (ruling of 2026-11-18), as on %mor.
+    sin_groups: $ => wsList($, $.sin_group, $.sin_group_separator),
 
     // Enhanced SIN grouping support with proper delimiter handling
     // Uses Unicode brackets 〔...〕 for grouping as seen in examples
@@ -2173,23 +2314,25 @@ export default grammar({
       )
     ),
 
-    // SIN grouped content with proper space handling between sin_words
-    sin_grouped_content: $ => seq(
-      $.sin_word,
-      repeat(
-        seq(
-          $.whitespaces,
-          $.sin_word
-        )
-      )
-    ),
+    // SIN grouped content: whitespace-separated sin_words, with optional
+    // padding just inside the delimiters, trimmed (ruling of 2026-11-18);
+    // see pho_grouped_content.
+    sin_grouped_content: $ => paddedWsList($, $.sin_word, $.sin_word_separator),
 
     // SIN_WORD from ANTLR - handles gesture/sign notation
     // Based on examples: g:toy:dpoint, 0, b, c, d, etc.
     // Supports colon-separated structure and zero markers
     sin_word: $ => choice(
       $.zero,  // Zero marker for no gesture/sign
-      /[a-zA-Z0-9:_-]+/  // General sin word pattern including colon-separated structures
+      // General sin word pattern including colon-separated structures.
+      /[a-zA-Z0-9:_-]+/,
+      // A word beginning with `0` and more (`0GRAB`): the manual lets a %sin
+      // word be any alphanumeric characters and colons, and CLAN CHECK
+      // accepts it. `zero` has prec 3, so the general pattern above would
+      // lose its `0` to it; this token has the same precedence and wins by
+      // length. It begins with `0`, so in error recovery it can only
+      // compete where `zero` already does.
+      token(prec(3, /0[a-zA-Z0-9:_-]+/))
     ),
 
     // ============================================================================
@@ -2204,11 +2347,18 @@ export default grammar({
     languages_contents: $ => seq(
       $.language_code,
       repeat(seq(
-        optional($.whitespaces),   // Zero or more whitespace before comma
+        // Whitespace before a comma, tolerated; aliased so it cannot be
+        // mistaken for the header's trailing space.
+        optional(alias($.whitespaces, $.language_comma_padding)),
         $.comma,
         $.whitespaces,             // One or more whitespace after comma (required)
         $.language_code
-      ))
+      )),
+      // Trailing whitespace after the content is admitted here, and only on
+      // @Languages, @Media and @Options, whose content it is not part of;
+      // CHECK admits it too. Its own kind keeps the child list
+      // deterministic against the comma padding above.
+      optional(alias($.whitespaces, $.header_trailing_space))
     ),
 
     // Language codes like "eng", "fra", "deu", "zho", "ind", "jav" etc.
@@ -2220,20 +2370,25 @@ export default grammar({
     // mediaTypes: (MEDIA_TYPE COMMA_SPACE)* MEDIA_TYPE
     media_contents: $ => seq(
       $.media_filename,
-      // Whitespace before the comma is TOLERATED and excluded from the
-      // filename. `name , audio` is a typing accident, not a file called
-      // "name "; rejecting it produced the confusing E330 this rule was
-      // widened to fix, and folding the space into the filename would corrupt
-      // the value and break the E531 basename match.
+      // Whitespace before the comma is extra whitespace: trimmed, never an
+      // error (ruling of 2026-11-18, which retired E767), and never part of
+      // the filename. `name , audio` names the file "name".
       optional($.whitespaces),
       $.comma,
       $.whitespaces,
       $.media_type,
+      // Whitespace before the status comma is extra whitespace too: trimmed,
+      // never an error (ruling of 2026-11-18).
       optional(seq(
+        optional($.whitespaces),
         $.comma,
         $.whitespaces,
         $.media_status
-      ))
+      )),
+      // Trailing whitespace after the content is admitted here, and only on
+      // @Languages, @Media and @Options, whose content it is not part of;
+      // CHECK admits it too.
+      optional(alias($.whitespaces, $.header_trailing_space))
     ),
 
     // Media filename: quoted (URLs, or names containing commas) or bare.
@@ -2275,7 +2430,11 @@ export default grammar({
         $.comma,
         $.whitespaces,
         $.option_name
-      ))
+      )),
+      // Trailing whitespace after the content is admitted here, and only on
+      // @Languages, @Media and @Options, whose content it is not part of;
+      // CHECK admits it too.
+      optional(alias($.whitespaces, $.header_trailing_space))
     ),
 
     // Chat.flex: OPTION = "CA" | "NoAlign" | <generic>
@@ -2321,42 +2480,52 @@ export default grammar({
     ),
 
     // Identity fields: language, corpus, speaker - who is this participant?
-    // optional($.whitespaces) around optional fields so the grammar consumes
-    // leading/trailing spaces instead of including them in field text.
+    // optional($.whitespaces) around every field after the languages so the
+    // grammar consumes leading/trailing spaces instead of including them in
+    // field text: padding is extra whitespace, trimmed (ruling of
+    // 2026-11-18). The required speaker and role stay required tokens whose
+    // regex (`TRIMMED_REQUIRED_PIPE_FIELD`) cannot start or end with
+    // whitespace but may be empty, so a blank required field is an empty
+    // token that validation names (E511, E515). Making them optional instead
+    // changed the parse tables enough to move unrelated recovery (a `%mor`
+    // feature MISSING became a tier-wide ERROR), which is why they are not.
+    // Trailing padding belongs to a present field. With no field, all padding
+    // has one leading position, so the exact child body stays deterministic.
     _id_identity_fields: $ => seq(
       optional($.id_languages),
       $.pipe,
-      optional($.whitespaces), optional($.id_corpus), optional($.whitespaces),
+      optional($.whitespaces), optional(seq($.id_corpus, optional($.whitespaces))),
       $.pipe,
-      $.id_speaker,
+      optional($.whitespaces), $.id_speaker, optional($.whitespaces),
       $.pipe
     ),
 
     // Demographic fields: age, sex, group, SES - participant characteristics
     _id_demographic_fields: $ => seq(
-      optional($.whitespaces), optional($.id_age), optional($.whitespaces),
+      optional($.whitespaces), optional(seq($.id_age, optional($.whitespaces))),
       $.pipe,
-      optional($.whitespaces), optional($.id_sex), optional($.whitespaces),
+      optional($.whitespaces), optional(seq($.id_sex, optional($.whitespaces))),
       $.pipe,
-      optional($.whitespaces), optional($.id_group), optional($.whitespaces),
+      optional($.whitespaces), optional(seq($.id_group, optional($.whitespaces))),
       $.pipe,
-      optional($.whitespaces), optional($.id_ses), optional($.whitespaces),
+      optional($.whitespaces), optional(seq($.id_ses, optional($.whitespaces))),
       $.pipe
     ),
 
     // Role fields: role, education, custom - participation details
     _id_role_fields: $ => seq(
-      $.id_role,
+      optional($.whitespaces), $.id_role, optional($.whitespaces),
       $.pipe,
-      optional($.whitespaces), optional($.id_education), optional($.whitespaces),
+      optional($.whitespaces), optional(seq($.id_education, optional($.whitespaces))),
       $.pipe,
-      optional($.whitespaces), optional($.id_custom_field), optional($.whitespaces),
+      optional($.whitespaces), optional(seq($.id_custom_field, optional($.whitespaces))),
       $.pipe
     ),
 
     // ID lists accept compact as well as spaced commas, unlike @Languages.
-    // Retain empty comma segments and whitespace as structure; the model's
-    // established policy ignores empty segments and validates nonempty codes.
+    // Retain empty comma segments and whitespace as structure: an empty item
+    // (`eng,, zho`) is E510, reported by the model's `IdLanguageItems::admit`
+    // from the commas and codes in order (ruling of 2026-11-18).
     // No nullable fallback token: an omitted entire field is the outer Option.
     id_languages: $ => repeat1(choice($.id_language, $.comma, $.space, $.tab)),
     id_language: $ => choice(
@@ -2374,7 +2543,7 @@ export default grammar({
     //   - first char: non-space, non-tab, non-pipe, non-newline
     //   - optional middle + last: anything non-pipe/newline, ending non-space/tab
     id_corpus: $ => TRIMMED_PIPE_FIELD,
-    id_speaker: $ => /[^|\r\n]*/,         // Required, no trimming needed
+    id_speaker: $ => TRIMMED_REQUIRED_PIPE_FIELD,
     id_age: $ => choice(
       $.age_format,
       /[^ \t|\r\n]([^|\r\n]*[^ \t|\r\n])?/  // Trimming catch-all
@@ -2422,17 +2591,18 @@ export default grammar({
     // Role values are common English words (Child, Adult, Group, Text, etc.)
     // that would conflict as global tree-sitter keywords. Vocabulary is validated
     // in Rust via is_allowed_participant_role() (E532).
-    id_role: $ => /[^|\r\n]*/,            // Required, no trimming needed
+    id_role: $ => TRIMMED_REQUIRED_PIPE_FIELD,
     id_education: $ => TRIMMED_PIPE_FIELD,
     id_custom_field: $ => TRIMMED_PIPE_FIELD,
 
     // Participant entry: CODE Name Role
     // Example: CHI Child, MOT Mother
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Participants_Header
+    // The word separator alias distinguishes repeated pairs from trailing padding.
     participant: $ => seq(
       field('code', $.speaker), // 3-letter speaker code (CHI, MOT, FAT, etc.)
       repeat(seq(
-        $.whitespaces,
+        alias($.whitespaces, $.participant_word_separator),
         $.participant_word // Name and/or role words
       )),
       // May want to make strict.
@@ -2455,7 +2625,7 @@ export default grammar({
 
     // Chat.flex: RECORDING_OPTION = "1" | "2" | "3" | "4" | "5" | <generic>
     recording_quality_option: $ => choice('1', '2', '3', '4', '5', $.generic_recording_quality),
-    generic_recording_quality: $ => /[^\s\r\n\t]+/,
+    generic_recording_quality: $ => OPTION_VALUE,
 
     // Chat.flex: TRANSCRIPTION_OPTION = known values | <generic>
     transcription_option: $ => choice(
@@ -2468,34 +2638,62 @@ export default grammar({
       'anonymized',
       $.generic_transcription
     ),
-    generic_transcription: $ => /[^\s\r\n\t]+/,
+    generic_transcription: $ => OPTION_VALUE,
 
     // Chat.flex: NUMBER_OPTION = known values | <generic>
     number_option: $ => choice('1', '2', '3', '4', '5', 'more', 'audience', $.generic_number),
-    generic_number: $ => /[^\s\r\n\t]+/,
+    generic_number: $ => OPTION_VALUE,
 
     // Named whitespace token, required because `extras: []` means tree-sitter does NOT
     // skip whitespace automatically. All whitespace in CHAT must be grammar-visible so that
     // continuation lines (newline + tab for multi-line content) are handled correctly.
     // This token matches one or more spaces or continuation sequences.
     //
-    // The `/[\r\n]+\t/` here is a SECOND definition of the `continuation`
+    // The `/(\r\n|[\r\n])\t/` here is a SECOND definition of the `continuation`
     // token above; the two must stay in step. This copy needs no explicit
     // trailing-space handling because `repeat1` already admits `' '`, which
     // is why the tiers built on `whitespaces` (`%mor`, `%gra`, `%wor`) never
     // showed the leading-space bug that the `$.continuation` tiers did.
-    whitespaces: $ => token(repeat1(choice(' ', /[\r\n]+\t/))),
+    whitespaces: $ => token(repeat1(choice(' ', /(\r\n|[\r\n])\t[ \t]*/))),
 
-    // Trailing separator whitespace: any run of spaces after the required
-    // tab. It is NEVER content; a non-CA file with it present is E758, and
-    // roundtrip canonicalizes it away. `prec` lets it win the lexer over the
-    // interspersed `whitespaces` / word content at the post-tab position.
-    sep_trailing_space: $ => token(prec(2, / +/)),
+    // Extra separator whitespace: any run of spaces and tabs after the
+    // required tab. It is NEVER content and never an error (extra whitespace
+    // is trimmed, ruling of 2026-11-18); serialization writes the separator
+    // as a single tab. A run of spaces has `prec(2)` so it wins the lexer
+    // over the interspersed `whitespaces` / word content at the post-tab
+    // position. Each further tab is its own token with `prec(-1)`, BELOW the
+    // named `tab`: in error recovery every token is a candidate, and a
+    // high-precedence tab-matching token would capture a stray mid-line tab
+    // that recovery must keep as a `tab` (E370, CLAN CHECK 132). After the
+    // separator tab the named `tab` is not valid, so context-aware lexing
+    // still selects this one there. Content tokens (`text_segment`,
+    // `rest_of_line`) cannot start with a tab, so the tab belongs here.
+    // (Tried on 2026-11-18: one `/[ \t]+/` token at `prec(2)` changed the
+    // recovery of about 160 spec examples, so the split stays.)
+    sep_trailing_space: $ => repeat1(choice(token(prec(2, / +/)), token(prec(-1, '\t')))),
 
-    // Header and tier separators: ":" plus a single tab plus any illegal
-    // trailing spaces (E758). The trailing spaces are held as a distinct
-    // node so the validator can flag them and serialization can drop them.
+    // Header and tier separators: ":" plus a single tab plus any extra
+    // whitespace. The extra whitespace is held as a distinct node so the
+    // content starts after it and serialization can drop it.
     header_sep: $ => seq($.colon, $.tab, optional($.sep_trailing_space)),
+    // The separator of a header whose content is a value with its own
+    // grammar (a date, a code list, the participants, an `@ID`, the media,
+    // the options...). A continuation line is legal throughout CHAT, so the
+    // value may begin on one (`@ID:\t` then a line `\teng|...`); a
+    // continuation right after the separator is then extra whitespace before
+    // the value, never part of it, and serialization writes the value on the
+    // header's own line. Free-text headers keep the plain `header_sep`:
+    // their content (`free_text`) begins with the continuation and keeps it.
+    // (An alias to `header_sep` was tried: merging two shapes under one kind
+    // collapses the generated `header_sep` carrier to a single opaque slot.)
+    // re2c makes the same split (`LeadingContinuation` in its header line
+    // reader) and must stay in step with the headers listed here.
+    value_header_sep: $ => seq(
+      $.colon,
+      $.tab,
+      optional($.sep_trailing_space),
+      optional(alias($.continuation, $.value_lead))
+    ),
     tier_sep: $ => seq($.colon, $.tab, optional($.sep_trailing_space)),
     header_gap: $ => repeat1(choice($.space, $.tab)),
 
@@ -2571,14 +2769,12 @@ export default grammar({
     def_tier_prefix: $ => token('%def'),
     fac_tier_prefix: $ => token('%fac'),
     flo_tier_prefix: $ => token('%flo'),
-    // Phon project tiers: accept both the historical non-x names and the
-    // x-prefixed extension names Phon actually emits (%xmodsyl, ...). prec(2)
-    // outranks the generic x_dependent_tier regex (prec(1)) at equal length, so
-    // these route to their structured tier kinds instead of a generic %x tier.
-    modsyl_tier_prefix: $ => token(prec(2, choice(...PHON_TIER_PREFIXES.modsyl))),
-    phosyl_tier_prefix: $ => token(prec(2, choice(...PHON_TIER_PREFIXES.phosyl))),
-    phoaln_tier_prefix: $ => token(prec(2, choice(...PHON_TIER_PREFIXES.phoaln))),
-    xphoint_tier_prefix: $ => token(prec(2, choice(...PHON_TIER_PREFIXES.xphoint))),
+    // Canonical Phon names select structured payloads. The custom x namespace
+    // stays uninterpreted; exact tokens outrank the unsupported-tier fallback.
+    modsyl_tier_prefix: $ => token(prec(2, PHON_TIER_PREFIXES.modsyl)),
+    phosyl_tier_prefix: $ => token(prec(2, PHON_TIER_PREFIXES.phosyl)),
+    phoaln_tier_prefix: $ => token(prec(2, PHON_TIER_PREFIXES.phoaln)),
+    phoint_tier_prefix: $ => token(prec(2, PHON_TIER_PREFIXES.phoint)),
     par_tier_prefix: $ => token('%par'),
     spa_tier_prefix: $ => token('%spa'),
 

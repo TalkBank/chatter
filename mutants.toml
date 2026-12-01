@@ -15,7 +15,7 @@
 # are not proof that the excluded code is correct. See the testing chapter.
 
 # Generated code: investigate its producer and consumer contracts separately.
-exclude_globs = ["crates/talkbank-parser/src/generated_traversal.rs"]
+exclude_globs = ["crates/talkbank-parser/src/generated_views.rs"]
 
 # Context-dependent CA behavior needs whole-file controls with @Options: CA.
 # These exclusions do not establish that such controls cover every mutation.

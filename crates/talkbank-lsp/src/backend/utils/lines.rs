@@ -10,6 +10,17 @@ pub(crate) struct ProtocolLine<'a> {
 }
 
 impl<'a> ProtocolLine<'a> {
+    /// Project geometry admitted by the private source-coordinate owner.
+    pub(in crate::backend::utils) fn from_source_range(
+        source: &'a str,
+        range: std::ops::Range<usize>,
+    ) -> Self {
+        Self {
+            text: &source[range.clone()],
+            start: range.start,
+        }
+    }
+
     pub(crate) fn text(self) -> &'a str {
         self.text
     }
@@ -18,7 +29,7 @@ impl<'a> ProtocolLine<'a> {
         self.start
     }
 
-    pub(super) fn end(self) -> usize {
+    pub(in crate::backend::utils) fn end(self) -> usize {
         self.start + self.text.len()
     }
 }
@@ -74,7 +85,7 @@ impl<'a> Iterator for RemainingLines<'a> {
 }
 
 /// Every document has a first line, including the empty document.
-pub(super) fn split_lines(
+pub(crate) fn split_lines(
     text: &str,
 ) -> (ProtocolLine<'_>, impl Iterator<Item = ProtocolLine<'_>>) {
     let (first, remaining) = Remaining { text, start: 0 }.split();

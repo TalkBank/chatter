@@ -1,0 +1,17 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+@Comment:	A single speaker uses a compound, onomatopoeia and word lengthening.
+*MOT:	the toy+box fell .
+%mor:	det|the n|toybox v|fall-Past .
+%gra:	1|2|DET 2|3|NSUBJ 3|0|ROOT 4|3|PUNCT
+*MOT:	clack@o !
+%mor:	co|clack !
+%gra:	1|0|ROOT 2|1|PUNCT
+*MOT:	it rolled slo:wly .
+%mor:	pro|it v|roll-Past adv|slowly .
+%gra:	1|2|NSUBJ 2|0|ROOT 3|2|ADVMOD 4|2|PUNCT
+@End

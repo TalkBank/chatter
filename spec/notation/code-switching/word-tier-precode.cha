@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng, spa
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+@Media:	word-tier-precode, audio
+*CHI:	[- spa] yo quiero . 0_600
+%wor:	[- spa] yo 0_450 quiero 450_600 .
+@End

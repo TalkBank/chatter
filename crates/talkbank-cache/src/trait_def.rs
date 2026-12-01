@@ -3,7 +3,7 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 use talkbank_model::validation::AlignmentValidation;
 
@@ -43,7 +43,9 @@ pub enum CacheLookup<V> {
 }
 
 /// The content of a file as the cache keys it: a blake3 hash of the bytes
-/// the caller actually read. Made from those bytes, never from a second read
+/// the caller actually read.
+///
+/// Made from those bytes, never from a second read
 /// of the path, so a verdict is stored for the content that was validated
 /// even if the file changes in between.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -51,6 +53,7 @@ pub struct ContentHash(String);
 
 impl ContentHash {
     /// Hash the bytes that were read.
+    #[must_use]
     pub fn of(content: &[u8]) -> Self {
         Self(blake3::hash(content).to_hex().to_string())
     }
@@ -75,6 +78,10 @@ pub trait VerdictReader: Send + Sync {
     fn identity(&self) -> &crate::CacheIdentity;
 
     /// The cached validation verdict for this content.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError`] when the storage cannot be read.
     fn get(
         &self,
         path: &ResolvedPath,
@@ -83,6 +90,10 @@ pub trait VerdictReader: Send + Sync {
     ) -> Result<CacheLookup<CacheOutcome>, CacheError>;
 
     /// The cached roundtrip verdict for this content.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError`] when the storage cannot be read.
     fn get_roundtrip(
         &self,
         path: &ResolvedPath,
@@ -100,6 +111,10 @@ pub trait VerdictReader: Send + Sync {
 /// [`VerdictReader`], which has no way to write.
 pub trait ValidationCache: VerdictReader {
     /// Store a validation verdict for this content.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError`] when the storage refuses or fails the write.
     fn set(
         &self,
         path: &ResolvedPath,
@@ -109,6 +124,10 @@ pub trait ValidationCache: VerdictReader {
     ) -> Result<(), CacheError>;
 
     /// Store a roundtrip verdict for this content.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError`] when the storage refuses or fails the write.
     fn set_roundtrip(
         &self,
         path: &ResolvedPath,

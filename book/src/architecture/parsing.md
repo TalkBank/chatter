@@ -22,7 +22,8 @@ boundaries, not additional entry points a caller must assemble.
 ## Detailed admission contracts
 
 `ParseError::internal` constructs E001 producer-failure evidence; it must not
-classify a tool fault as invalid CHAT, even after presentation severity changes.
+classify a tool fault as invalid CHAT. Its severity, like every diagnostic's,
+is derived from its code (E001 is always an error).
 Diagnostic display maps own their text and keep the zero-byte origin implicit.
 Only post-origin breakpoints are stored; an empty table is an identity map,
 so no caller can omit a required origin sentinel. Display events consume source
@@ -88,15 +89,28 @@ an independently chosen source. Form-registry policy, opaque POS labels and
 source-read failures remain separate; admission does not certify a recovered
 word as valid. Repeated and undeclared form payloads remain verbatim with E203,
 not rewritten into a declared marker.
-The standalone-word root consumes `admit_ranges()` before decoding its five
-positions. The kind proof survives this transition, and present prefix/body/
-form/language/POS fields retain readable slices instead of five independent
-fallible reads. A range failure rejects the word with an internal diagnostic;
-it cannot turn an unreadable optional field into an omitted marker. Displaced
-recovery remains reported on failure and after successful field lowering.
-Word-body and shortening producers now consume that same transition. The six
-piece choices retain readable leaves; decoding no longer performs a fallible
-source read per piece. Lexical/nonempty admission and recovery remain separate.
+The standalone-word view selects the root's body, prefixes and suffixes from
+the same placed walk. Each selected token owns its checked spelling. Word
+admission then applies the model's lexical policy to those observed values.
+
+Tree-sitter retains the original word spelling as a borrowed nonempty
+slice. Lowering admits the existing word pieces by observing a nonempty
+text or shortening leaf. It no longer concatenates cleaned text and
+constructs a temporary word before replacing its contents. A recovered
+body with no pieces remains incomplete, while pieces with no qualifying
+text report E245. An admitted body is consumed into a word, folding its
+authored spelling only for a phonetic `@u` form.
+
+```mermaid
+flowchart TD
+    Pieces[Source-bound word pieces] --> Empty{Any pieces?}
+    Empty -->|No| Incomplete[Incomplete recovery]
+    Empty -->|Yes| Text{Nonempty text or shortening?}
+    Text -->|No| Rejected[E245 and rejected word]
+    Text -->|Yes| Admitted[Admitted word body]
+    Admitted --> Word[Consume pieces into Word]
+```
+
 The word/replacement, nonword and quotation annotation hosts, angle/phonology/
 sign groups, scoped lists, code-switch wrappers and tier bodies likewise admit
 their selected ranges at the producer. Kind and required-presence proofs survive;
@@ -110,13 +124,14 @@ These are selected-carrier transitions, not a whole-tree prepass or a claim of
 faster parsing; transient carrier layout and counted admission work are separate
 from throughput measurements.
 The language suffix is deliberately one immediate token, not a structured
-code-list CST. Its adapter takes only the source-bound `WordLangSuffixNode`;
-spelling admission retains that owner through atomic candidate conversion.
-Every authored component survives into registry validation or the conversion
-is refused with a diagnostic on that token. There is no candidate filtering
-or invented `und` fallback. Shortcut, explicit, mixed and ambiguous model/JSON
-forms are unchanged, including the existing interpretation of mixed separators;
-this admission change does not settle a new syntax or validity policy.
+code-list CST. Its adapter takes only the source-bound `WordLangSuffixNode`.
+Bare `@s` takes the shortcut route. Both parsers send the text after `@s:` to
+the model's explicit payload constructor. It admits the entire ordered list or
+refuses it. Tree-sitter anchors such a refusal to the producing token.
+Registry validation reads the admitted codes.
+The governing marker borrows the suffix or its enclosing span. The shortcut
+rule consumes the same utterance context for either spelling. An explicit
+marker checks all candidate codes into one collection of findings.
 Replacement extraction uses the same proof for its first and repeated word
 slots. No word-position counter is needed to describe an impossible
 composite Missing state. Zero-width words, unreadable source, delimiter recovery,
@@ -146,10 +161,12 @@ Each feature separately admits its hyphen/value positions. Lexical decoding
 therefore receives checked slices rather than performing fallible source reads.
 Displaced children are reported before each consuming transition, preserving
 their diagnostic order without cloning recovery. Range failure still propagates
-as internal failure to the item boundary. Missing POS/lemma, the pipe's local
-missing report, the hyphen's recovery-backstop policy and the feature value's
-shared Present/Missing empty-text refusal remain separate. This is neither a
-nonempty-token proof nor a whole-tree prepass. Delimiter checks and larger
+as internal failure to the item boundary. A Missing POS/lemma slot, the pipe's
+local missing report, the hyphen's recovery-backstop policy and the feature
+value's shared Present/Missing refusal remain separate. The POS and lemma
+texts are then admitted by the model (`PosCategory::new`, `MorStem::new`),
+which own emptiness and the registry's character classes, so the parser keeps
+no empty-text check of its own. This is not a whole-tree prepass. Delimiter checks and larger
 transient carriers are additional costs, not a parsing-speed claim.
 
 The low-level `@ID` header entrypoint likewise takes a
@@ -242,13 +259,26 @@ descendant is ERROR or MISSING. The typed `%mor` parser takes the proof, so a
 `Missing` or `Error` slot inside it is a producer fault
 (`CstFailure::RecoveryInsideHealthyTier`), never a CHAT diagnostic; the other
 tier parsers still take the bare node the proof wraps.
-The whole-tier reporter preserves concrete recovery diagnostics; if the native
-flag has no individually reportable ERROR/MISSING child, it reports E316 at the
-actual tier range. Thus a zero-width recovered GRA index cannot silently become
-a clean placeholder or a successful strict fragment. Root/body
+The whole-tier reporter takes the recovered tier's typed source. The node type
+supplies the diagnostic label, and reporting returns the same source for
+retention. The walk follows ERROR/MISSING summaries and skips clean sibling
+subtrees. Concrete findings take precedence. When the native summary yields
+no reportable child, E316 describes the actual tier range. A zero-width
+recovered GRA index therefore remains recovery at the fragment boundary. Root/body
 displacement order and lexical recovery remain explicit. Range failure refuses
-the owner as `CstFailure`/E001, not empty CHAT. Native APIs explicitly consume
-only the tier; document attachment consumes the shared `ParsedDependentTier`.
+the owner as `CstFailure`/E001, not empty CHAT. Native APIs and document
+attachment consume the same lowered tier.
+
+```mermaid
+flowchart LR
+    tier[Source-bound tier node] --> summary[Read the native recovery summary]
+    summary -->|Clean| healthy[Admit HealthyTier]
+    summary -->|Recovery| recovering[Retain the typed node in TierRecovery]
+    recovering --> walk[Report recovery using the node type's tier label]
+    walk --> retention[Retain the same tier bytes in their original slot]
+    healthy --> parse[Run the tier body parser]
+```
+
 String-based grammar-tier and relation fragment APIs are unchanged.
 Compiled-grammar admission narrows the tier-body and repeated relation
 carriers: composite `gra_contents` and `gra_relation` cannot be Missing.
@@ -259,10 +289,9 @@ relation accounting still comes from the same traversal and is not inferred
 from this composite-node proof.
 
 The low-level `%sin` entry carries source ownership through group choices,
-repeats, tokens and whole-group fallback. Its root reading derives separator
-metadata once and consumes selected range admission before lowering; document
-attachment consumes the shared `ParsedDependentTier` rather than re-extracting
-and independently pairing a separator. Groups, the flat/bracketed choice with
+repeats, tokens and whole-group fallback. Its root reading consumes selected
+range admission before lowering, and document attachment consumes the same
+lowered tier. Groups, the flat/bracketed choice with
 its inline sequence, and grouped contents with token repeats admit their whole
 selected carriers before decoding. Whole-group fallback receives that admitted
 group, whose retained parent supplies text; no unrelated group/context can be
@@ -322,19 +351,44 @@ and plain kind slots stay generic over their recovery payloads
 (`AnyKindSlot`); a placeholder there only refuses, so one body serves every
 reading.
 
-The fifteen simple text-like appliers retain their concrete `SourceBound`
-through dispatch rather than reducing it to a node and an independent source
-string. They consume the generated selected carrier's range admission before
-decoding any body. Their common optional-body reader accepts the whole
-`RangeAdmittedChildren`, so the parent and body cannot be paired independently.
-Its body projection is emitted beside each concrete applier, not maintained
-as a second tier catalogue. The same admission covers `%x` prefix/body fields
-and unsupported-tier anonymous bodies. It checks selected prefix, separator,
-newline, recovery and extra ranges as well as the body; no speed or peak-memory
-improvement follows from moving those checks. Kind/source/reconstruction failure
-refuses the owner as E001 before lexical decoding, never as empty CHAT content.
-Separator metadata is derived from the same selected carrier before consuming
-it, and displaced recovery is reported first. Optional absence, empty-content
+Dependent-tier dispatch matches the source-bound tier once. Each route uses
+one selected envelope for its body range and content. The `%mor`, `%gra`,
+`%pho`, `%mod` and `%sin` paths carry a clean native recovery decision into
+lowering. A recovered subtree is reported and its original line retained.
+The direct GRA CST entry point also accepts recovery-bearing input and
+observes its own root. `%wor` locates its nested body and carries the parent
+span through lowering or raw retention.
+
+The text paths keep the generated body kind, including picture references
+in `%com` and uninterpreted content in `%x` and unsupported tiers. The
+unsupported rule uses its broad carrier for boundary positions and anonymous
+body fragments. A present simple body yields a borrowed `NonEmptyStr`.
+Plain text and timing retain that body in the model. The Phon companion
+model borrows the exact line through section parsing and copies it if
+recovery retains the source. Each route constructs one entry with its
+optional original range before the utterance builder attaches it.
+
+```mermaid
+flowchart LR
+    native[Source-bound dependent tier] --> choice[Project the concrete tier once]
+    choice --> shared[Selected structured envelope]
+    shared --> health{Native recovery summary}
+    health -->|Clean| body[Lower the admitted body]
+    health -->|Recovered| raw[Report and retain the original tier]
+    body -->|Parsed body| entry[Produce a single located entry]
+    body -->|Rejected body| raw
+    raw --> entry
+    choice --> text[Selected text or Phon envelope]
+    text --> borrowed[Read bullet content or observe borrowed text]
+    borrowed --> entry
+    choice --> custom[Selected custom or unsupported envelope]
+    custom --> literal[Keep the original label and uninterpreted body]
+    literal --> entry
+    entry --> attach[Utterance builder attaches the entry]
+```
+
+The ordinary grammar supplies the separator and newline positions. Displaced
+recovery keeps its bound source and is reported first. Optional absence, empty-content
 validation, recovery-body diagnostic order and the existing timing/Phon content
 parsers keep their separate policies. These root transitions do not certify
 every parser field or prove CHAT validity.
@@ -352,19 +406,17 @@ certify valid recovery content or the spelling of a subsequently modified model.
 Re2c token exhaustion alone does not prove physical EOF: an early lexical stop
 leaves ending geometry unknown instead of inventing the unconsumed buffer end.
 
-The nine bullet-payload tier parsers likewise consume selected root range
-admission before lowering the body. Their common reader accepts a whole
-`RangeAdmittedChildren`, with the body projection emitted from the existing
-per-tier policy catalogue, including `%com`'s picture-capable carrier. The same
-selected extraction supplies separator metadata and displaced recovery before
-admission; document dispatch no longer repeats a broad extraction for the
-separator. `ParsedDependentTier` retains tier and separator until attachment,
-while the existing low-level public APIs explicitly request only the tier. These
-`api::tiers` entry points require a concrete `SourceBound` from the native parse
-owner, unlike `ChatParser`'s string-based content fragments. The existing
-dependent reference contract exercises both paths and compares actual models,
-source spans and diagnostics; a fragment adapter alone does not test the CST API.
-Optional
+The nine bullet-payload tiers likewise consume selected root range admission
+before lowering the body. One reader (`lower_document_bullet_tier`) accepts a
+whole `RangeAdmittedChildren`, with the body projection emitted from the
+existing per-tier policy catalogue, including `%com`'s picture-capable carrier.
+The same selected extraction supplies displaced recovery before admission.
+There is no public tier lowering over a CST node: the former `api::tiers`
+entry points took a `SourceBound`, which the public `parse_source`
+and the generated views hand out, and returned a tier no admission judged
+(`parse_com_tier` returned `Parsed` after reporting displaced recovery). Tier
+parsing is public only through `ChatParser`, whose one admission refuses a
+recovered tier. Optional
 empty bodies, malformed-body reporting, label policy and wire formats remain
 separate. The nested bullet/inline-picture parsers retain their existing
 source-bound reads; selected root admission is not a claim that every nested
@@ -448,6 +500,20 @@ Those implementation facts do not grant either parser ownership of the model
 or authority to define CHAT validity. Both can motivate shared-model changes,
 including explicit malformed or recovery states.
 
+Both backends locate a doubled interposed-word delimiter at the first colon.
+The re2c lexer keeps the rejected event's token range. A following interposed
+event, nonword event or pause receives its own admission. A following
+annotation may need the lost host, so that shape goes through the ordinary
+recovery path.
+
+```mermaid
+flowchart LR
+    tokens[Interposed prefix and adjacent extra colon] --> word[Admit the contiguous word]
+    word -->|word present, independent follower| reject[Report this colon and skip this event]
+    reject --> resume[Continue with the next item]
+    word -->|unreadable word or uncertain attachment| general[Ordinary main-tier recovery]
+```
+
 The finite reference workflow checks editor-facing source ownership after
 lowering: byte offsets at main/dependent-tier starts and interiors select the
 owning utterance, while headers, EOF and a turn's exclusive end do not select
@@ -460,6 +526,24 @@ exposes both declared speakers through `declared_speakers()`, but the speaker
 without an ID has no `id_metadata()`. The participant-map join contains only
 the materialized ID record. Diagnostics remain present; a UI may display the
 declaration without fabricating metadata or certifying the file as valid.
+
+### Flow-tier termination
+
+The free-text `%flo` reader and its consumers share one terminator spelling
+table. It determines the maximum suffix length, the typed token and its
+writer. After separating any final media bullet, the reader tries possible
+suffixes from longest to shortest and skips positions inside a UTF-8 scalar.
+The validator and redactor use the same observed terminator and bullet.
+
+```mermaid
+flowchart LR
+    body["Borrowed %flo body"] --> timing["Select optional final media bullet"]
+    timing --> suffix["Inspect bounded suffix starts"]
+    table["Closed terminator spellings"] --> suffix
+    suffix --> reading["FlowReading retains the token and bullet"]
+    reading --> validity["Validation reads the final and misplaced markers"]
+    reading --> redaction["Redaction preserves the final marker and timing"]
+```
 
 ## Tree-Sitter Parser
 
@@ -485,20 +569,20 @@ exhaustive coverage of all possible recovery trees.
 
 The `talkbank-parser` crate wraps the tree-sitter C parser and converts its concrete syntax tree (CST) into the `ChatFile` model.
 
-Full-file parsing is the canonical entry point. `TreeSitterParser` also
-provides fragment methods (`parse_word_fragment()`, `parse_main_tier_fragment()`,
-`parse_chat_file_fragment()`, etc.) for parsing isolated CHAT fragments
-directly.
+Full-file parsing is the canonical entry point. Isolated CHAT fragments are
+parsed through the shared `ChatParser` entry points (`parse_word`,
+`parse_main_tier`, `parse_dependent_tier`, and so on), which `TreeSitterParser`
+implements through `ParserBackend` like every backend.
 
 ### CST → AST Pipeline
 
 ```mermaid
 flowchart LR
-    chat["CHAT text\n(.cha file)"]
-    grammar["tree-sitter grammar\n(grammar.js → parser.c)"]
-    cst["CST associated with\nits original source bytes"]
-    walker["Source-bound typed traversal\nand Rust lowering"]
-    ast["Model, when buildable,\nand diagnostics"]
+    chat["CHAT text<br/>(.cha file)"]
+    grammar["tree-sitter grammar<br/>(grammar.js → parser.c)"]
+    cst["CST associated with<br/>its original source bytes"]
+    walker["Source-bound typed traversal<br/>and Rust lowering"]
+    ast["Model, when buildable,<br/>and diagnostics"]
 
     chat --> grammar --> cst --> walker --> ast
 ```
@@ -517,82 +601,83 @@ producer's source through lines and header dispatch without repeated
 root-membership searches. Header fragments use the same dispatcher with their
 already admitted wrapped-source slice.
 
-Source association is not a proof that all runtime ranges are readable. The
-incremental API still accepts a raw old tree, whose caller must apply every
-source edit before reuse. The finite-corpus boundary test deliberately reuses
-an unedited reference tree after deleting its input: parsing completes, but
-root admission rejects `InvalidRange`; a cold parse of the same empty input
-has a readable root. This is an API-contract violation, not a CHAT syntax rule.
-Keep range refusals until the producer models the edit/source relationship;
-neither a bound parent nor unreached fixture branches establishes that proof.
+Whole-file model lowering consumes an `ObservedFileSource`: its private
+constructor reports the shared lexical findings over the complete input, then
+binds the producing CST and that same diagnostic sink. Cold parsing, initial
+and subsequent editor revisions, source-retaining parsing and tier-replacement
+admission all cross this one boundary. Forbidden controls therefore remain
+visible even in free text or in a tier selected for removal, and each parse
+reports them once. Observation allows recovery; it does not certify validity.
+The raw CST-only API retains its separate structural contract.
+
+The generated `ParsedSource` owner also admits a fresh native parser session.
+It resets suspended work before associating the next input with a tree;
+otherwise native continuation could retain the previous input's prefix under
+the new source identity. Explicit incremental reuse through an edited old tree
+is preserved. The generated controlled entry distinguishes completion,
+interruption with a caller-owned reason, and native unavailability, resetting
+incomplete work before returning. Chatter's existing parser entrypoints use
+the run-to-completion policy; this update does not install an editor deadline
+or promise native parser termination.
+
+A tree is reused only by the owner that parsed it. `ParsedSource` and the
+editor's owning document are made only by the grammar's own parser, and an
+old tree reaches a parse only through the runtime's consuming edit
+transitions, which derive the edit from the two texts. No caller supplies a
+raw old tree or an edit, so a stale tree cannot be paired with new text; the
+boundary test that reused an unedited tree after deleting its input was
+deleted with the API it probed. Range refusals remain where the parser
+itself reports a range that is not a UTF-8 slice of its source.
 
 The editor uses `TreeSitterParser::parse_chat_file_revision` and its opaque
-`ParsedRevision` cache. Only the parser constructs that cache from the source
-it actually parsed. The next transition accepts new text and a previous
-revision, derives a UTF-8-safe edit from the retained baseline, edits a cloned
-tree, and parses it. The LSP owns no independent edit calculator and
-stores no separately replaceable source/tree pair. Detached trees remain
-available for structural queries but cannot be installed back into a revision.
-This closes stale pairing in the revision API, not the raw-tree compatibility
-APIs described above, and does not certify recovered CHAT as valid.
-New editor integrations should use the revision API. The raw CST, strict-model,
-and streaming incremental methods remain compatibility entry points whose
-callers must edit the old tree correctly; they do not accept a proof of that
-transition. Their continued availability prevents treating source-bound child
-range failures as impossible across the entire public parser API.
-The edit calculator counts shared complete Unicode scalar values, not shared
-bytes requiring later UTF-8 repair. Equal characters have equal byte widths;
-the resulting prefix is a boundary in both sources. The suffix is counted only
-within the remainder, so it cannot overlap the prefix. This removes intermediate
-split-code-point states without removing any CST recovery or range admission.
+`ParsedRevision`. A revision owns its text and the tree parsed from exactly
+that text (the generated runtime's `Document`). The next transition takes
+the new text and the previous revision by value: the runtime's verified
+kernel derives the edit between the two texts, the old tree is reparsed, and
+the owner of the new text comes back. When the native parser produces no
+tree, the call reports one internal diagnostic and returns a
+`RefusedRevision` holding the previous revision, unchanged, and the text.
+The LSP owns no edit calculator and stores no separately replaceable
+source/tree pair. `ParsedRevision::root_node` borrows the revision for
+structural queries. Structural CST queries remain distinct from model
+admission and do not certify recovered CHAT as valid.
+Utterance lowering consumes an ordered walk from its source-bound view. The
+walk selects the main tier and carries each dependent tier's source slice to
+the exhaustive `DependentTierChoice` decoder. Parse-health handling and tier
+dispatch keep the same source and placement evidence. User-defined `%x` tiers
+retain the observed label and uninterpreted body. Optional empty bodies and
+listed recovery remain visible through lowering.
 
-Utterance lowering also takes `SourceBound<UtteranceNode>` directly from the
-document projection. Its entry point accepts no independently chosen
-source string. Its generated dependent-tier repeat retains `SourceField`
-association until attachment admits the choice once as `SourceBound<Choice>`.
-Parse-health classification and exhaustive dependent-tier dispatch select from
-the generated `ChoiceBoundView`: each variant retains the same admitted range,
-so dispatch does not repeat range checks in every arm. This capability exists
-only for single-node choices; composite choices still require individual child
-admission. Concrete main/dependent-tier entry points retain this source-bound
-capability through their generated projections. Association alone does not
-prove recovery or decoding branches unreachable: kind, required-presence and
-range admission are separate proofs. Remaining recovery states stay distinct,
-with conservative parse-health taint preserved.
+Participant list and media header readers use the placed members of their
+rule views. The participant speaker and name/role words retain their own
+checked slices. A `MediaFilename` still passes its shared model constructor
+after the view selects its exact token. Listed recovery stays with the
+owning header and its source coordinates.
 
-User-defined `%x*` lowering keeps the admitted concrete tier and projects its
-optional body through associated slots. A present body retains its own range
-admission; its composite Missing state is excluded by exact-kind proof.
-Text comes from the resulting bound node,
-not a second node/source decoding attempt. Empty tiers remain in the model,
-and ERROR bodies and optional omission retain their existing policies.
-Prefix fields also consume generated range and required-presence admission.
+The filename check borrows an already canonical Unicode spelling. Identical
+names are checked together, with one normalized string shared for both sides
+when required. For different source spellings, the match carries each
+canonical name and its ASCII case result forward into the diagnostics.
 
-`@Participants` lowering keeps this association through contents, list groups,
-speaker codes, names and roles. Generated `SourceSlotView` keeps genuine
-Missing, Error and Absent outcomes distinct, with impossible payloads remaining
-uninhabited. Leaf reads admit their canonical byte ranges at the shared boundary;
-there is no independent source argument that can be paired with a participant
-node. This removes transitional decoding from that family, not recovery.
-`@Media` keeps the same association through its body, filename, media type
-and optional status group. Body extraction consumes the selected carrier through
-`admit_ranges()` before lowering: typed leaves retain checked slices and the
-payload reader can refuse only structural recovery, not source admission.
-No independent source argument or temporary payload strings are needed.
-This opt-in transition checks all selected ranges, even delimiters whose text
-lowering does not use. It trades larger transient carriers and eager checks for
-a single explicit producer-failure boundary; it is not a throughput claim.
-The two reference media headers admit four and seven ranges respectively. On
-the measured 64-bit build, their inline body carrier is 888 bytes versus 632
-before admission (960 bytes including its owner). These are transient layout
-figures, not peak-memory measurements or a reason to migrate every consumer.
-Missing/Error/Absent slots, displaced nodes, range refusals and the validated
-`MediaFilename` constructor remain. Header-level recovery still uses the shared
-diagnostic site. The thirteen scalar/text headers and the single-value
+```mermaid
+flowchart LR
+    Names["Media name and transcript name"] --> Exact{"Same spelling?"}
+    Exact -->|"Yes"| One["Check NFC once"]
+    Exact -->|"No"| Two["Borrow or normalize each spelling"]
+    Two --> Match{"Canonical names match with ASCII case folding?"}
+    Match -->|"No"| E531["Name mismatch"]
+    Match -->|"Yes"| Findings["Report case and normalization findings"]
+    One -->|"Decomposed"| Both["Report both original names as noncanonical"]
+```
+
+The thirteen scalar/text headers and the single-value
 `@Number`, `@Recording Quality` and `@Transcription` headers use the same
 source-associated reader. Their entry points cannot take an independently
 selected source, and model constructors receive borrowed checked payloads.
-`HeaderSite::bound` derives diagnostic identity from that same capability.
+`HeaderSite` keeps the rule's placed walk. Its source and listed recovery
+children come from that walk. When the body is empty, the same placements
+supply its separator. Qualified empty headers reuse their existing header
+view. The exact line text is prepared when a header is retained as unknown.
 The two-slot `@Birth of`, `@Birthplace of` and `@L1 of` headers do likewise:
 their participant slot requires generated `SpeakerNode` identity, and the
 admitted result distinguishes `SpeakerCode` from borrowed value text. A failed
@@ -601,616 +686,151 @@ has no callers and is removed. Comment headers retain association through body
 admission too; the bullet-text adapter receives that same source-bound node,
 with no separate source argument. `HeaderSite` has only the producer-bound constructor,
 so diagnostic sites cannot be built from independently paired nodes and input.
-Options enters through a source-bound envelope too; its internal option-flag
-decoder remains transitional. Source ownership does not by itself exclude
+Options lowers its placed flags from the source-bound header view. Source ownership does not by itself exclude
 recovery states or certify semantic validity of source-admitted values.
 
-### The generated typed traversal (`generated_traversal`)
+The `@Participants` and `@Languages` lowerers keep the generated
+`SourceBound` value until a declaration is admitted. Only a rejected
+outcome copies the original header bytes into an unreadable model.
+`@ID` uses the same source-bound text at its rejection edge, so it never
+indexes the transcript a second time for those bytes.
 
-The bridge between the tree-sitter CST and the typed model is a single
-generated module, `crates/talkbank-parser/src/generated_traversal.rs`,
-produced by the `tree-sitter-grammar-utils` generator (pinned by
-`tsgu-revision`) from one input, the grammar contract
-`grammar/src/grammar-contract.json`: the grammar's rule trees together with
-the facts Tree-sitter itself computed about them (hidden and inline symbols,
-supertypes, extras, node kinds). The pinned Tree-sitter build
-(`tree-sitter-revision`) writes the contract beside `parser.c`;
-`grammar.json` and `node-types.json` are not the generator's inputs. The
-[Grammar Workflow](../contributing/grammar-workflow.md) owns regeneration,
-which needs `TREE_SITTER_DIR` and `TSGU_DIR` naming clean checkouts at those
-two pinned revisions. The module contains one `extract_*` function per grammar
-rule, each returning a typed view of that rule's children, so consumer
-code dispatches on generated types rather than on `node.kind()` strings.
+The participant metadata reference declares participants and writes their IDs
+in different orders. It carries ages with years only, years and months, and
+all three components. Both parser models and the validating JSON import
+preserve the exact written age and distinguish an explicit zero month from
+an absent month or day.
 
-Every child position a grammar rule models is exposed as a `NodeSlot`
-with five states, of which each position's type admits only the ones that
-position can produce:
+```mermaid
+flowchart LR
+    View["Placed header walk"] --> Site["HeaderSite with source and placements"]
+    Site --> Complete{"CompleteBody admission"}
+    Complete -->|"Written body"| Value["Lower the located value"]
+    Complete -->|"Empty body"| Separator["Read the already placed separator"]
+    Separator --> Empty["Empty header"]
+    Complete -->|"Rejected body"| Recovery["Retain the original header line"]
+```
 
-| `NodeSlot` state | Meaning |
-|---|---|
-| `Present` | The expected node is there; a typed accessor is available |
-| `Missing` | Tree-sitter inserted a zero-width MISSING node during recovery |
-| `Error` | An ERROR subtree occupies the position |
-| `Unexpected` | A node of an unmodeled kind landed here |
-| `Absent` | A fixed position has no matching child; optional emptiness is `None` |
+### Source-bound deterministic views
 
-The generator names the position's kind in the slot's type. A `ChildSlot`
-(a child taken by kind) is never `Unexpected`; a `SeqSlot` (an inline
-sequence) is never `Missing` or `Unexpected`; a selected `ChoiceSlot` is never
-`Unexpected`; a `ClassifiedSlot` (a supertype rule's own node) is never
-`Absent`. A `ChoiceSlot` also names its `Missing` payload: the generator's
-`<Position>Missing` enum, one variant per kind of the choice's single-node
-alternatives (a composite alternative matches its own leading MISSING token
-at its first position), `Never` when every alternative is composite, or the
-raw node beside a raw partial alternative (none in this grammar). The enum
-still names nonterminal kinds, which tree-sitter never inserts MISSING (its
-runtime inserts only terminal leaves), but each such variant carries a
-`NarrowedMissing<K, _>`: under the broad proof that is the placeholder,
-under `KindAdmitted` it is the uninhabited `Never`. A consumer that extracts
-under the admitted proof can handle a nonterminal head with an empty
-match (`separator`, `long_feature` and `nonvocal` do). A consumer that only
-reports missing syntax needs no conversion of the missing head. A tree
-contradicting the proof never reaches such a
-consumer: extraction refuses it, and the refusal is reported once as a
-producer fault. A consumer that extracts broadly still receives the
-placeholder. A consumer that interprets the
-placeholder matches it by kind, exhaustively; one that only reports it reads
-its node. Neither re-reads a raw MISSING node. A MISSING node of a kind the
-choice does not name leaves the position `Absent` and reaches the
-displaced-node sink. The impossible states have the uninhabited `Never` as their
-payload, so an arm that reads a node out of one does not compile, and a
-match by value may omit it. Every generated accessor hands out a
-reference, and a match through a reference must still name every variant,
-so a consumer matches `slot.view()`, which copies the recovery states out
-by value and borrows only the present payload. The parser's shared verbs
-(`expect_present`, `expect_structure`, `expect_delimiter`, `present`) are
-generic over the slot's recovery payload types. Repeat elements and present
-optional elements use `SelectedKindSlot`, `SelectedChildSlot`,
-`SelectedSeqSlot` or `SelectedChoiceSlot`: their `Absent` payload is `Never`.
-Nested fixed positions retain their own slot types; no missing/error recovery
-is removed by selecting an outer element.
+`generated_views.rs` owns Tree-sitter's source association and rule views.
+`ParsedSource` retains the producing bytes and tree, exposes their root as a
+checked `SourceSlice`, and can release the tree for incremental editing only
+after active borrows end. Source slices come from the root or its native
+descendants. Native node IDs may be reused by incremental parses, so an API
+that accepted a raw node ID alongside a different parse could misattribute
+source ownership. Consumers can select by source coordinates through the
+owned tree, and `SourceSlice::typed` refines a selected node's concrete kind.
 
-This design makes recovery evidence explicit at modeled positions, but an
-exhaustive match alone cannot ensure that a consumer reports it. Consumers and
-the whole-tree backstop still own diagnostic emission. An uninhabited payload
-prevents lowering a node from that impossible state. The generic backstop uses
-E342 for MISSING placeholders and E316 for ERROR regions ("content could not be
-parsed"); context-specific lowering may supply a narrower diagnostic.
+```mermaid
+flowchart TD
+    input["CHAT bytes"] --> parse["ParsedSource"]
+    parse --> root["Checked root SourceSlice"]
+    root --> source["source_file view and outer siblings"]
+    source --> actual["Native full_document"]
+    source --> error["Native ERROR admitted as ErrorSource"]
+    actual --> canonical["Ordinary full_document view"]
+    error --> recovered["RecoveredView with placed surviving children"]
+    canonical --> lower["Shared document lowerer"]
+    recovered --> lower
+    source --> siblings["Report outer sibling recovery"]
+    lower --> lines["Line, header, utterance and dependent-tier views"]
+    lines --> model["Located CHAT model"]
+    lexer["re2c lexer and parser"] --> model
+    model --> validation["Alignment and semantic validation"]
+```
 
-That asymmetry matters when reading a diagnostic. E342 names a specific fact
-the parser knows. E316 names the absence of one, so an E316 on input a human
-can read is a standing invitation to ask whether the parser, rather than the
-file, is at fault. Generic rejection alone is not a specificity defect;
-a narrower diagnosis requires structural evidence. Generated traversal owns
-grammar structure; consumers must not invent a parallel kind catalogue or
-reconstruct CHAT structure from ERROR text prefixes. Recovery classifiers may
-use admitted lexical evidence under their explicit diagnostic policy, without
-treating readable recovery as a successfully parsed construct.
+The [grammar workflow](../contributing/grammar-workflow.md) describes the
+separate Tree-sitter and TSGU producer pins. At runtime, Chatter admits the
+generated tables against the linked language once. A rule view walks the
+native sibling list and retains its decisions in order. The selected positions
+offer `SourceMember::Present`, `Missing` and `Absent`. A native ERROR or a child
+that could not fill a position remains in the ordered walk as listed recovery.
+Grammar supertypes such as `HeaderChoice`, `DependentTierChoice`,
+`TerminatorChoice` and `BaseAnnotationChoice` give exhaustive bound alternatives
+over a selected child. Sequence and repeat alternatives retain their named
+view bodies.
 
-**What to write instead, when the question really is "which alternative is
-this node?"** A grammar rule whose alternatives are each a single named kind
-lowers to a `<Rule>Choice` enum, and the generator emits that enum's own
-classifier, `<Rule>Choice::from_node`. It returns `Option<Self>`: `None` says
-the node is not one of the alternatives, which is a fact about the input, not a
-default to paper over. Matching the result is exhaustive, so adding an
-alternative to the grammar breaks compilation at every site that decides on it,
-which a chain of `kind()` string comparisons never does.
+Parser lowering reads already checked slices. It preserves the actual span of
+words, bracketed material and ordered annotations, including the markers in a
+retrace chain. The Phon, sign, WOR, MOR and GRA lowerers retain their existing
+model admission edges. For example, a selected word and its timing bullet enter
+the WOR word builder together, and a decided terminator retains the location
+of its concrete token. Source-bound scalar and structured header readers
+carry the exact header line to their model or explicit refusal. The separate
+`CompleteBody` proof still protects headers that would otherwise present
+truncated content after native recovery.
 
-The classifier is emitted exactly when a kind can identify an alternative. A
-choice with a sequence, repeat or optional alternative is told apart by
-STRUCTURE, so it deliberately gets none: there, the shape is the question, and
-a kind-keyed answer would be a guess. When no classifier exists, extract the
-rule and match on the carrier rather than reaching for `kind()`.
+Repair and review use the same source producer. Their coordinate lookups
+descend through owned slices to the enclosing carrier. A checked view selects
+the repairable media filename or the structured field to inspect. The lookup
+keeps the original byte range, and the repair policy still decides whether that
+field warrants an edit.
 
-Bullet-capable free text follows that structural path: `BulletTextNode` retains
-the two grammar carriers, and lowering consumes their generated first/repeated
-choices and nested bullet/picture groups. The groups own trailing spaces;
-recovery positions and displaced sinks remain explicit. Structured timestamp
-parsing requires `SourceBound<BulletNode>` and derives start/end fields from its
-generated carrier, rather than accepting arbitrary nodes and looking up string
-field names.
-Checked child-field reads retain the producer-owned source association.
-The internal bullet-text sum type exposes only source-bound carrier conversions,
-not an independent raw-node classifier or raw projection. All nine bullet-text
-dependent-tier adapters preserve the dispatcher's binding, and their optional
-body slots retain source identity through generated projections. Present bodies
-and their selected fields undergo fallible range admission; composite MISSING is
-excluded by exact-kind proof. ERROR and absent optional bodies
-retain their separate diagnostic policies. Generated choice and nested-group
-projections carry source identity through the inner segment sink too; it owns
-no separately supplied source. Text, inline-picture and inline-bullet leaves
-accept admitted source-bound nodes. Picture delimiter/filename admission and
-the inline all-zero timestamp policy remain separate from source admission.
-The shared timestamp decoder also retains source ownership; this does not
-prove its lexical recovery guards redundant. Displaced children
-still use the shared recovery collector. Reference tests obtain carriers through
-the producer-bound descendant API rather than pairing raw nodes with text.
-
-Leading-zero timestamp diagnostics require an admitted `LeadingZeroTime`
-spelling and stream directly to the sink. Both numeric fields must first fit
-the timestamp representation; overflow takes precedence over spelling reports.
-The two-component case reports start before end, retaining the bullet's source
-span and numeric value. The E748 spec family and its corpus contract check
-that multiplicity, ordering and precedence; the observation snapshot alone
-records code sets and cannot establish diagnostic counts.
-
-The legacy single-utterance helper probes through an admitted wrapper and the
-checked parse producer, rather than calling tree-sitter directly and treating
-failure as fragment shape. Its private classified-input state retains either
-the complete document envelope or the exact input requiring scaffolding. A
-valid no-transcription document may contain no utterance; the helper then
-reports MissingMainTier without reclassifying the document as a fragment.
-
-Both backends' single-utterance APIs admit their parsed population through
-`SingleUtterance`. Zero or multiple utterances cannot produce this owner; its
-consuming projection releases the sole utterance without another count check.
-Headers and attached dependent tiers remain supported, including a complete
-document containing one utterance. A document containing several utterances is
-rejected instead of silently returning its first one. Use `parse_chat_file`
-when the caller needs a whole document. Cardinality admission does not certify
-CHAT validity or remove parser recovery diagnostics.
-
-The native word-body scanner admits `ClosedShortening` only after consuming an
-observed closing parenthesis and nonempty content. Its consuming projection
-constructs the body item without an end-of-input substitute for the delimiter.
-`WordBodyError` distinguishes unclosed shortenings from empty lexical segments;
-the rich-word grammar propagates either failure as rejection. This boundary
-proves delimiter presence and non-emptiness, not full CHAT validity.
-
-Inline pictures additionally admit their decoded text into a private nonempty
-filename value before conversion to an owned string. Its constructor checks both
-delimiters and the nonempty payload. Tests retain real picture nodes and exercise
-incompatible source and delimiter boundaries; those are API admission witnesses,
-not evidence that the grammar produces malformed picture tokens.
-
-Inline bullet times likewise pass a private admission value that excludes the
-all-zero pair. This is an inline-tier rule, not a time-ordering proof. Parse-backed
-tests produce separate trees for zero/positive timestamp combinations; source
-incompatibility is tested separately without treating it as malformed CHAT.
-
-The generated classifiers provide the alternative-selection API without a
-second handwritten kind catalogue, and are shared by consuming grammars.
-
-Recovery handling is two-layered by design: the per-position `NodeSlot`
-states cover every position the grammar models, and a whole-tree
-recovery backstop (see the recovery discussion below) surfaces recovery
-nodes that land where no grammar rule models a slot, such as top-level
-junk. The layers are complementary, and both are load-bearing: removing
-the backstop demonstrably regresses the CHECK-parity and
-recovery-is-not-validity test suites.
-
-Main-tier body sinks are owned by a sealed set of generated carriers. Their
-reporter derives the displaced nodes from the carrier and the diagnostic context
-from its owning rule's generated `NamedKind`; callers cannot supply a different
-sink, region or label. ERROR children use the shared body classifier, while other
-displaced nodes use the ordinary reporter. This does not prove node/source
-identity or remove recovery states. Raw slot-level errors still retain their
-explicit body-versus-outside-body policy.
-
-Annotated angle-bracket, phonology and sign groups belong to this sealed body-carrier set.
-Recovery can place malformed word material beside a group's contents slot;
-that material must remain rejected, without requiring a particular diagnostic.
-The E202 spec pairs a valid suffix with a one-character deletion inside a
-retraced group after multibyte text, exercising the normal document path.
-Parallel valid/deleted-suffix pairs exercise phonology and sign groups; their
-displaced word faults are rejected with generic E316. The parser does not
-rescan recovery text for a dangling @ or an unclosed replacement opener.
-E202 applies at the model-validation boundary; E311 has no live producer.
-
-Fragment-corpus tests also extract dependent tiers through model-owned spans
-and compare public full-line and content-only APIs against file parsing.
-Timing-tier payload states remain distinct during rebasing: their text and
-clock values are unchanged, but the source span in every state shifts with
-the owning fragment. Invalid E603/E756 fixtures cover unsupported and empty
-timing content without inventing model values.
-
-Linkers likewise use generated first/repeated groups and exhaustive concrete
-alternatives, not a second kind-name catalogue. A source-ordered accumulator
-keeps each token's kind and span together and reinserts displaced recovery in
-source order. Normal traversal appends directly; the recovery boundary uses the
-generated supertype classifier to retain any concrete linkers found in a sink.
-
-Main-tier speaker admission retains `SpeakerNode` until checked text decoding.
-Only that admission can construct the private nonempty speaker/span value, which
-conversion consumes after reporting the rest of the tier's diagnostics. Missing
-placeholders retain their MissingSpeaker diagnostic; unreadable source ranges
-reject with internal E001. The speaker is projected from the source-bound
-main tier, not paired with an independent input string.
-
-Unsupported and user-defined tier lowering consume generated range admission
-while retaining the dispatcher's concrete `SourceBound`. Prefix decoders read
-checked token slices instead of accepting independent nodes and text. The
-user-defined envelope excludes required Error/Absent prefix states; the
-unsupported-tier carrier retains its broader recovery policy. Lexical Missing,
-marker and nonempty-label policies remain. Unsupported bodies retain the generated
-`ReadableLeafSpan`: its parent, ordered fragment bounds and UTF-8 slices are
-checked together. Fragment reads are infallible; observed emptiness and recovery
-remain separate states. No failed slice becomes an empty tier. Parent source
-admission alone is not this child-range proof, and readable recovery is not
-validity.
-
-Prefix decoding retains kind-proven placeholders for star, speaker, colon and
-tab through the generated `SourceSlotView` projection. Speaker and colon
-diagnostics receive their respective typed nodes, rather than a raw-node
-projection. Required-presence admission excludes ERROR and absent prefix
-positions; lexical MISSING remains explicit. A present colon needs no width
-heuristic, and a typed Missing colon follows its own diagnostic branch.
-
-Malformed dependent-tier labels use a private nonempty admission value after
-the leading percent sign. Only colon, tab, space, carriage return and newline
-terminate a label; unknown labels remain unknown rather than matching a known
-prefix. This recovery classification does not certify CHAT validity. Both
-document and utterance recovery share its alignment-domain policy.
-
-The independent re2c text-tier path admits its source-located tokens before
-building recovered content. All-zero inline media bullets produce E360 at their
-lexer spans and are omitted, while surrounding tokens remain. Full-file text
-tiers and fragment entry points share this admission; fragment sinks rebase
-diagnostic locations through the admitted fragment source. This does not change
-main-tier bullet timing or establish complete backend parity.
-
-Top-level recovery binds its node to a producer-owned `SourceSlice`, deriving
-text and location from the same input. Binding refusal reports internal E001.
-Admitted recovery reaches structural delimiter evidence or generic rejection;
-no headers or tier labels are reconstructed from its text.
-Generic file-error analysis consumes that same binding instead of re-reading a
-raw node against a separately supplied string. Line-slot ERROR handling also
-binds before entering this analyzer; source-binding refusal is an internal error,
-not a diagnostic constructed from a mismatched source.
-Both routes share the same binding/refusal function. Its regression test uses
-real ERROR nodes from a retained spec fixture and a separately parsed identical
-source: the producing owner admits them, while the other owner must refuse.
-That is source-identity boundary evidence, not a production recovery-slot witness.
-
-Delimiter-specific diagnoses require grammar evidence. A wrapper proving
-readable text does not establish an unclosed construct, so no text classifier
-produces E312 or E313.
-
-No classifier infers an annotation from text prefixes or missing whitespace
-from the preceding character. Such malformed inputs are rejected by grammar
-recovery, with generic E316 where no structural evidence supports a narrower
-fault. Canonical valid controls
-remain clean; a diagnostic-specific state is not itself proof of parser
-structure.
-
-Non-ASCII speaker IDs remain invalid. Parsed speaker fields use the model's
-E307 assessment; a main-tier ERROR without an admitted speaker field receives
-E316 rather than reconstructing a speaker ID by splitting text. Supported
-ASCII forms remain unchanged.
-
-Recovery never reconstructs headers or dependent tiers by scanning an ERROR
-prefix. Unidentified top-level recovery conservatively taints the preceding
-utterance's dependent alignments; unidentified utterance recovery taints the
-main tier and dependent alignments. A typed dependent-tier choice can still
-narrow taint to its own domain. Recovery text is retained for diagnostics, not
-promoted into a fabricated header or reparsed to select an alignment domain.
-
-Postcodes retain opaque labels in `Postcode`; their text is not reparsed as
-quotation syntax during validation. Actual quotation delimiters, typed linkers
-and terminators have their own checks. A postcode whose label resembles a
-quotation marker cannot create a quotation-balance obligation.
-
-Bracket-to-word spacing validation projects each content item's following-word
-and closing-code evidence together with its enclosed sequence. One exhaustive
-mapping serves both top-level and bracketed content. A private code-end value
-exists only for a located closing code, so an unlocated constructed node is
-never tested for adjacency. Each
-recursive sequence starts with no predecessor: flattening an outer wrapper and
-its children would create false neighbors. E757 controls and single-space
-deletions cover annotated events, actions, quotations, retraces and phonology/sign
-groups; the diagnostic contract checks exact byte offsets and serialization
-back to the paired control. This is source-location evidence, not a replacement
-for the parser's tree/source ownership boundary.
-
-Replacement-word producers also retain the whole typed CST wrapper's span,
-including trailing scoped annotations. The shared spacing projection admits
-that wrapper's code end while retaining the spoken word's own start. Canonical
-replacement pairs exercise missing separators at either closing bracket and
-nested use.
-
-Wrapped-header selection starts at `ParsedSource::root()` and carries bound
-descendants through `SourceSlice::children`. Admission takes only the owning
-parsed wrapper and header ordinal, so it cannot pair a selected node with another
-wrapper's input mapping. Child traversal resets its cursor to the bound parent
-and avoids repeated root-wide lineage searches. Header-counting policy and
-complete-input checks remain separate from that source-ownership proof.
-The lookup result is a privately constructed `SelectedHeader`: generated
-header/pre-begin choices and anchor wrappers admit its kind, with the deliberate
-Thumbnail exclusion retained. The grammar's invisible supertypes do not add
-concrete wrapper nodes, so lookup traverses the real `line` wrapper but never
-tries to unwrap an abstract `header` or `pre_begin_header`. A selected header
-cannot be a generic ERROR node. MISSING placeholders and other lowering
-failures remain recovery states, not proof that the fragment is valid.
-The old handwritten header-kind predicates and their membership-only test are
-removed with their last consumer. Generated choices own subtype membership;
-reference/spec fragment tests continue to own behavior and recovery policy.
-
-User-defined dependent-tier taint routing reads the generated Present prefix
-slot, not a positional raw child. `%xmod` identifies the model-alignment domain;
-other labels and recovered prefixes do not identify one. Source-admission
-failure propagates as an internal fault rather than an unrecognized label. When
-attachment reports errors without a specific domain, all alignment dependents
-remain conservatively tainted.
-
-The module is regenerated whenever the grammar changes; the command and its
-preconditions are in [Grammar Workflow](../contributing/grammar-workflow.md).
-It is never edited by hand: generator defects are fixed in
-`tree-sitter-grammar-utils` and regenerated.
-
-The generated cursor owns its child slice and next-child frontier. Lookahead memoizes
-answers and construction uses the same typed decision functions, including
-choice selections that carry their selected terminal child. This removes the
-separately interpreted plan arena and its self-disagreement failures. Broad
-extraction returns a carrier directly; only compiled-grammar, source-range and
-kind/presence-proof admission can fail. A selected choice has an uninhabited `Unexpected`
-payload. Missing, Error, Absent and displaced-node recovery remain intact, as
-does Unexpected for supertype classification. These are producer-construction
-invariants, not inferences from corpus coverage; extraction does not certify
-CHAT validity. Real admission failures remain E001 internal failures, never
-missing-field or invalid-source diagnostics.
-
-The fold also retains selected presence for repeat elements and the `Some`
-payload of optional positions. Their extraction consumes a retained element,
-so it cannot yield `Absent`. Empty repeats and optional `None` remain valid
-outcomes. This does not narrow independent fixed positions or prove that a
-selected element is free of MISSING/ERROR recovery.
-
-Document, utterance, participant/language header and main-tier/body/ending
-reconstruction use compiled-language admission. Complete document and ERROR-root
-extraction share this contract; neither route may fabricate a complete document.
-The grammar crate compiles TSGU's generated C metadata bridge against its own
-parser header. A cached, fallible `CanonicalLanguage` capability verifies the
-generated narrowing requirements once; extraction checks actual language
-identity and retains the proof in the existing selection memo. There is no
-second parser, rematching pass or consumer assertion based on a kind name.
-Kind identity includes both the name and tree-sitter's named/anonymous flag.
-Consumers use the full identity for classification; `KIND.name()` is only a
-diagnostic label. Per-kind admission allows unrelated composite kinds to narrow
-even when the grammar contains aliases. Lexical kinds and contextual alias
-targets retain Missing; raw nonterminal extraction remains broad too.
-Compiled-language admission is not a blanket nonterminal non-missing proof:
-only a generated narrowed slot carrying
-that exact proof may omit its Missing arm. Carriers declare a kind-proof axis
-only when they actually reach such a slot; an `Admitted*` mirror name does
-not exist when there is no distinct narrowed reading.
-Error, Absent, displaced recovery and source-read failures remain independent.
-Raw extraction stays broad.
-The unsafe bridge boundary requires the reviewed Tree-sitter 0.27.1 engine,
-not merely ABI 15. TSGU's bounded actual-C metadata proofs support admission;
-they do not prove the whole engine, Rust lifetimes or Chatter's behavior.
-The producer revision in `tsgu-revision` owns both generated artifacts.
-A failed metadata admission is an internal tool failure, not invalid CHAT.
-A separate per-rule `RequiredRule<R>` capability admits the ordinary
-eligible flat header and dependent-tier envelopes, `main_tier`, and flat inner
-nodes: morphology features/clitics, grammatical relations, content wrappers,
-feature/event markers and separators.
-The MOR word and content parents also consume required-prefix evidence:
-`mor_pos pipe mor_lemma` before repeated features, and `mor_word` before repeated
-post-clitics. Their sealed descriptors use a separate native prefix predicate,
-checking every complete path into every selected reduction at every width.
-Suffix traversal cannot erase or reorder the visible required prefix under the
-reviewed engine premises. Repeated-item Error, lexical Missing, nonempty text,
-nested parsing and displaced sinks remain independent; the composite
-`mor_contents` body is not admitted by this fragment.
-Each rule owns a separate cached admission, including refusal; descriptor
-eligibility alone cannot narrow a consumer. The compiled predicate checks
-exact complete child words, including optional positions, or required prefixes
-over complete paths, against the owned
-grammar. A nonmissing-kind proof alone cannot
-provide this guarantee. Required extraction retains the presence proof in the
-existing carrier: fixed fields exclude Error and Absent; lexical Missing,
-optional recovery, source-read failures and unexpected sinks remain. Nested
-payloads without their own admitted rule and ERROR-root recovery retain broad
-presence. Text-bearing inner readers retain source-bound fields; only the two
-separator types expose geometry-only extraction without source decoding.
-The main-tier body is
-therefore read directly from its proven position, without a sink search or an
-invented empty body. Recovery outside that position remains diagnosed.
-Range-admitted `ReadableSlot::view` preserves source ownership and the same
-uninhabited states without rechecking leaf ranges. Nested terminator recovery
-and lexical prefix diagnostics remain unchanged. These proofs do not certify
-CHAT validity or qualify unreviewed runtime engines or Wasm.
-Selected kind choices retain Missing wherever their kind proof permits it,
-even though selection excludes absence.
-Document recovery ownership failures use E001 and cannot
-certify source invalidity. The low-level pre-begin/dependent-tier adapters accept
-the generated admitted choice types; their concrete header/tier policies remain
-unchanged. The generated broad/raw APIs remain available for other producers.
-
-Generator upgrades can flatten nested choices and normalize whitespace/field
-sequences into typed repeats without changing the grammar. Word pieces lower
-every flattened alternative exhaustively. ID decoding selects the concrete
-field alternative and ignores only structural whitespace; pseudonymization
-travels the same source-bound projections and refuses recovery before offering
-edits. Regenerate the conformance inventory alongside the traversal, then check
-reference parsing, backend equivalence, diagnostics and roundtrips. Do not
-hand-edit generated outputs or update observations merely to obtain a pass.
-
-Wrapper and supertype child positions use `KindSlot`: extraction matches the
-concrete kind before constructing `KindMissing<T>`. The kind-preserving
-`known_or_placeholder` projection therefore has no unclassified-placeholder
-case. Choice slots are kind-proven too: their `Missing` payload is the
-generated missing enum (above), so their consumers have no foreign-kind
-fallback either. Raw partial slots alone retain the fallible
-`typed_or_placeholder` projection. Generic conformance observes every
-`Missing` payload through `RecoveryNode`.
-
-Generic, word and dependent-tier recovery cross a shared `ReadableRecovery` admission
-boundary before examining text. The admitted value retains its node, source and
-checked slice together; the classifier consumes that value instead of accepting
-independent text. Its fields remain private and consumers cannot construct it
-without checked slicing. This proves range compatibility, not tree/source identity.
-Incompatible ranges retain each boundary's diagnostic family instead of
-panicking in tree-sitter's byte indexing.
-Dependent-tier classification derives both coordinates and text from that
-carrier; nonempty admitted text therefore needs no second positive-span check.
-Delimiter findings remain priority-sensitive: a leading space can bypass the
-first-character delimiter finding, so a later trim-based bracket fallback is
-not generally redundant.
-
-Empty-POS morphology findings retain both the recognized token and its relative
-byte range. Both dependent-tier analysis and whole-tree recovery use that same
-occurrence; searching for the token again could select an identical split tail
-that the classifier deliberately excluded. UTF-8 and Unicode whitespace retain
-byte-correct spans, and there is no invented whole-node fallback range.
-
-Language-list admission consumes the generated language-code slot through one
-policy for first and repeated entries. A position enum preserves their distinct
-diagnostic wording; only Present enters the fallible model constructor. Missing,
-ERROR and absence retain their recovery behavior. Sequence-level Missing is
-eliminated only through its generated uninhabited payload, not corpus absence.
-
-Word-language resolution keeps explicit, mixed and ambiguous candidate sets
-distinct. Each explicit resolution is consumed into an outcome carrying its
-registry diagnostics, using one shared transition over every candidate code.
-An ambiguous candidate is not exempt from ISO validation, and an unresolved
-shortcut never invents a fallback language.
-
-Participant-list slots use the same admission pattern, with a position type
-that carries the enclosing header only for the first slot. Absence there still
-reports an empty header; repeated-slot absence does not. Both positions share
-entry conversion and Missing reporting while preserving their ERROR wording.
-
-Scoped overlap indices are admitted as 1-9 at construction and JSON decoding;
-the schema carries the same bounds. Unindexed markers use `None`, never a
-numeric sentinel. Atomic token decoding distinguishes an absent index from a
-malformed one, so malformed content cannot become an accepted unindexed marker.
-The experimental backend carries the admitted index with its original lexer
-slice into model conversion. CA overlap-point indices retain their separate
-recovery representation and 2-9 validation policy.
-
-CA element and delimiter nodes retain their generated kinds into a private
-decoder trait. Each kind fixes its registry, diagnostic label and model output;
-callers cannot mix those policies. Source admission uses checked bounds and
-UTF-8 decoding before character classification. Missing placeholders remain
-rejected for whole-tree recovery reporting, and unknown symbols still diagnose
-TreeParsingError. Source compatibility is not proof of original-tree identity.
-
-Utterance construction and main-tier conversion consume the generated
-`SourceBound<MainTierNode>`. This replaces the handwritten `ReadableMainTier`
-range wrapper: the immutable parse owner and its field projections supply
-both node identity and checked text. Failed child-field admission reports
-an internal producer failure without constructing an utterance. Fragment
-conversion retains the same capability; fragment-owned context handles caller
-coordinates without an independent source argument to conversion. Inner word/content
-adapters have their own migration boundaries; this parent capability alone does
-not prove that every leaf API is source-bound.
-
-Speaker-prefix admission also consumes a `SourceBound<SpeakerNode>`, projected
-from that main tier's associated children. It cannot accept a separately chosen
-source string; even identical text from a different parse owner is not the same
-capability. Present text is range-checked at the generated leaf boundary before
-nonempty speaker admission. Lexical Missing retains its recovery handling;
-required-presence admission excludes Error/Absent at this prefix position.
-A failed source binding is not CHAT invalidity.
-
-Main-tier extraction consumes required-presence admission and projects its
-body directly from the generated required slot. There is no absent-body branch
-or search of displaced nodes for a substitute body. Reading that field remains
-fallible: source-range refusal is an internal producer failure, not a missing
-terminator. Body decoding consumes a bound `TierBodyNode` and derives its source
-and carrier range from that node. Direct ERROR children and the generated
-unexpected sink still supply recovery diagnostics, with duplicate reports
-suppressed; required presence does not certify the body as valid CHAT.
-
-The recursive contents/group cycle retains generated source association:
-body contents, first/repeated content choices, content-item choices, annotated
-angle groups, quotations, phonology groups, and sign groups all pass bound nodes
-or associated children into the same walker. Bound choice views preserve the
-admitted wrapper without another kind classification. Exact-kind admission
-excludes Missing for the narrowed composite group contents; mixed choices and
-lexical positions keep their own source-associated recovery policies.
-The utterance-body versus inside-brackets distinction still owns E759 behavior,
-and angle-edge whitespace still owns E750. Range refusals and recovery sinks
-remain visible.
-
-Only present `contents` choices become content leaves. Missing whitespace or
-overlap markers are reported as missing syntax, with no attempt to decode a
-present token from their empty text. The shared walker returns a producer
-failure for an absent required first selection or an unreadable selected
-range, rather than a successful partial vector. Its displaced-node sink is
-still surfaced on failure. The bracketed adapter reports that failure once
-and returns a rejected outcome; all four enclosure callers retain the
-rejection while reporting their remaining delimiters and displaced recovery.
-An absent required `content_item` selection is likewise a producer fault,
-not silent rejection. These policies do not change the separate separator
-placeholder policy described below.
-
-Standalone-word conversion also requires a producer-bound word. Base-content
-choice dispatch retains that association through annotated words and replacement
-sequences; fragment lowering never detaches its admitted word. The independent
-`%wor` route carries its bound tier through body, repeated item choices and word
-items to the same converter. No leaf reconstructs ownership from a detached node
-and arbitrary source. Word-level source text uses the admitted slice; missing and
-empty words retain their separate refusals. Document attachment still drops
-malformed `%wor` tiers, while the public bound-node adapter retains recovery
-handling because source ownership does not prove syntax validity.
-
-Word bodies retain ownership through both generated sequence shapes and
-every piece choice. Segments, stress, lengthening and shortening content consume
-admitted text; standalone and word-internal overlap markers share one source-bound
-decoder. Missing/error/absent positions and displaced children retain their
-existing recovery handling. Source admission does not prove nonempty lexical
-content or valid marker semantics, so those checks remain.
-
-Inline CA element and delimiter conversion likewise takes a source-bound
-token. Its private kind-to-registry association selects the correct model;
-callers cannot supply another source, decoder or label. Foreign tree membership
-is refused at source admission even when the two parses have identical bytes.
-Lexical and registry checks remain because source ownership is not validity.
-This does not assert that every low-level helper has migrated. Model constructors
-and mutable annotations are not globally restricted by this parser boundary.
-
-Utterance-level recovery consumes `ReadableRecovery` too, forwarding that
-admitted value directly into dependent-tier classification when appropriate.
-Unreadable input cannot select a tier: it reports internal failure and taints
-Main plus all alignment dependents. Valid-source recovery retains the existing
-label-based taint policy; boundary tests do not imply production slot witnesses.
-
-The generated repeat producer uses the shared memoized decision functions
-described above, not a retained plan arena or separate continuity checker.
-Selected elements exclude Absent; exact-kind proofs narrow only their named
-positions. Remaining recovery and element-owned extras stay explicit. Real
-grammar/source/presence admission faults propagate through E001, never as empty
-successful carriers.
-
-Word and main-tier fragment admission stores `SourceBound<GeneratedNode>` from
-`ParsedSource::bind_typed`. The binding's sealed wrapper trait prevents external
-adapters from claiming a mutable node identity. Lowering obtains both the node
-and source from that one value; there is no separate node field to pair with the
-wrong bound slice. Existing completeness, wrapper-offset and recovery policy
-checks remain independent and unchanged.
-
-Phonology fallback accepts `SourceBound<PhoGroupNode>` rather than an arbitrary
-raw node. Its retained text is already readable: nonempty group text becomes
-one fallback word, and empty text adds no item. Source-admission failure
-propagates before fallback rather than becoming an empty list. Boundary tests do not prove
-that a valid corpus fixture reaches fallback through production extraction;
-the recovery branches remain until the producer justifies narrowing them.
-
-**The staleness guard proves less than its name suggests.**
-`generated_traversal_is_current` recomputes the digest of
-`grammar-contract.json`, so it catches a forgotten regeneration after a
-grammar change and nothing else. It cannot see which generator produced the file, so a
-module emitted by an older backend passes indefinitely. The generator's name
-and version are stamped in the file's own header comment; read that when the
-question is which backend built it.
-
-The compiled conformance walk checks real CSTs from the reference corpus.
-Its slot-state census admits the complete reference and error populations
-before reporting; discovery, read or parse failures cannot silently shrink
-the measurement. Positions carry the generated carrier type and field name,
-so a nested group's `child_0` cannot merge with its outer carrier's `child_0`.
-A recovery observation is a reachability witness. A state absent from this
-finite population is not proof that the producer cannot emit it, and is not
-grounds for deleting its handling.
+Unreadable UTF-8 ranges and mismatches between the linked parser and generated
+views are producer failures. Chatter sends those through the internal-fault
+boundary. Recovered syntax stays in its available typed state, and validity
+still belongs to model validation. The currency test checks the generator stamp
+and contract digest. The reference agreement test checks native child
+placement. The authored example suite checks the two parsers' models and
+the downstream language path.
 
 ### Error Recovery
 
 Tree-sitter can recover from unexpected input using `ERROR` nodes and missing
 token placeholders. Rust lowering interprets that recovery evidence and
 reports diagnostics through `ErrorSink`; a whole-tree backstop also reports
-recovery regions. The sink is part of the Rust API, not tree-sitter's API.
+recovery regions. `DocumentRoot` supplies the original syntax tree and source
+together, so sibling recovery remains visible even when lowering selected a
+complete document. The backstop and local displaced-node handlers use the same
+`RecoverySubtree` walk.
+
+The pinned Tree-sitter engine includes inserted MISSING tokens in its error
+summary and propagates child recovery to their ancestors. The walk uses
+`has_error()` to skip clean subtrees before opening a child cursor. A subtree
+with recovery carries one of three states. Only an actual ERROR can be
+admitted as a document wrapper. A MISSING newline is checked at its insertion
+point. Its final-line exemption applies only at EOF. When a missing newline
+joins two utterances inside a recovered document, its syntax finding survives
+even if validation also reports the missing `@End`.
+
+```mermaid
+flowchart TD
+    root["Original syntax scope with its source"] --> recovery{"Tree-sitter recovery summary"}
+    recovery -->|Clean| skip["Skip subtree"]
+    recovery -->|Recovery| shape{"Admitted recovery shape"}
+    shape -->|Recovery in descendants| descend["Visit children in source order"]
+    shape -->|ERROR node| wrapper{"Accounts for the document?"}
+    wrapper -->|Yes| descend
+    wrapper -->|No| diagnose["Emit located syntax finding"]
+    shape -->|MISSING token| eof{"Omitted final newline?"}
+    eof -->|Yes| omit["No finding"]
+    eof -->|No| diagnose
+    descend --> recovery
+```
+
+Findings flow directly to the caller. Whole-document lowering excludes withheld
+subtrees by CST identity. When the syntax tree needs a backstop, the region
+sink retains a compact footprint of the diagnostics it forwards. It records
+nonempty spans for overlap checks and keeps zero-width findings by exact byte
+and diagnostic code. Ordinary lowering without syntax recovery forwards its
+findings without building a footprint.
+
+The backstop consumes the recorder before traversal. It seals the nonempty
+spans into a sorted union and uses binary search to find the first possible
+overlap. The backstop also checks for a prior zero-width finding at the
+candidate's starting byte with the same code. Findings emitted during the
+backstop cannot add coverage to its sealed input.
+
+```mermaid
+flowchart TD
+    lower["Region lowering"] --> diagnostics["Forward each original diagnostic"]
+    lower -->|"Syntax tree needs a backstop"| footprint["Collect span and insertion evidence"]
+    footprint -->|Consume recorder| sealed["Sorted interval union and exact insertion keys"]
+    sealed --> overlap{"Backstop finding covered?"}
+    overlap -->|Yes| skip["Keep the region finding"]
+    overlap -->|No| diagnostics
+```
 
 Recovery can retain useful surrounding structure, but does not guarantee a
 complete or valid model. Lowering may reject individual elements, and a
@@ -1228,21 +848,22 @@ This allows the parser to skip individual malformed elements while continuing to
 
 ## Parser Equivalence
 
-The reference corpus supports distinct regression checks. This check reports
-parse cleanliness separately for each `.cha` file; it does not compare backends:
+The reference journey checks clean parsing, complete validation and CHAT
+roundtrip semantics independently for each backend. It also checks valid JSON
+against the schema and reimports it through construction validation.
 
 ```bash
-cargo test -p talkbank-parser-tests --test integration reference_corpus_parses
+cargo test -p talkbank-parser-tests --test integration roundtrip_reference_corpus::
 ```
 
-Semantic equivalence on the reference corpus has its own test:
+The parity test compares the two backends' models of the same original source
+under LF, CRLF and CR:
 
 ```bash
 cargo test -p talkbank-parser-re2c --test integration equivalence_tests::equivalence_reference_corpus -- --exact
 ```
 
-Neither check alone establishes validation, roundtrip fidelity or completeness
-over all CHAT input. Error reporting has a separate
+Both checks exercise the authored reference population. Error reporting has a separate
 [backend compatibility mandate](parser-backends.md#backend-compatibility-mandate).
 
 ## TreeSitterParser API
@@ -1256,7 +877,7 @@ it. Its sink methods are generic, so the trait is not a `dyn` trait object.
 | --- | --- |
 | `parse_chat_file` | `ParseProduct::Built` retains a model and diagnostics; `Unbuildable` retains diagnostics without a model. `Built` is not a validity certificate. |
 | `parse_chat_file_streaming` | Returns a `ChatFile` and sends diagnostics to the caller's `ErrorSink`. “Streaming” describes diagnostic delivery, not streamed input or incremental parsing. |
-| `parse_source_incremental` | Returns a fallible source-and-CST owner, not a lowered `ChatFile`. A supplied old tree must already have the correct edits applied. |
+| `parse_source` | Returns a fallible source-and-CST owner, not a lowered `ChatFile`. |
 | Fragment methods | Return `ParseOutcome` and report diagnostics to a sink, with a caller-supplied byte origin for document coordinates. |
 
 Use the source-included recipes for
@@ -1271,16 +892,37 @@ caller to coordinate an independent old tree and source snapshot.
 Fragment parsing adds the caller's offset to model spans and
 diagnostic document locations. `FragmentSource` admits the complete input
 range before parsing and owns this translation for both backends. Admission
-checks `origin + input.len()` without overflowing; ranges beyond `u32::MAX`
-are rejected with E310 and an unknown location, since no representable
-location exists. Origins above `i32::MAX` remain supported: the existing
-signed edit-shift interface receives bounded positive steps, never a wrapped
-negative origin. A diagnostic's `ErrorContext` owns its own
+checks `origin + input.len()` without overflowing. Input lengths beyond
+`u32::MAX` are rejected with E310 and an unknown location. Document origins
+can exceed that parser input limit when their complete range fits `usize`.
+A diagnostic's `ErrorContext` owns its own
 source text, so its highlight remains relative to that text. Wrapper removal
 is a separate operation owned by `WrappedFragment`; it projects the synthetic
 source before applying any document origin.
 
 Three coordinate spaces meet in a wrapped parse, and two of them are typed.
+Wrapper construction admits a reusable `FragmentCoordinates` value from the
+caller source and its actual position in the synthetic source. The value
+retains both coordinate ranges, including the computed input endpoint.
+Retaining the producer endpoint adds one machine word to a live wrapper.
+Rebasing consumes a synthetic model through that retained map and checks its
+participating spans against the input. Producer-range arithmetic happens
+once at coordinate admission. Overflow is a `FragmentCoordinateError` from that
+edge. A rebasing failure describes an out-of-input model span.
+
+```mermaid
+flowchart TD
+    raw[Caller bytes and document origin] --> source[FragmentSource admission]
+    source --> wrapper[Assemble synthetic source]
+    wrapper --> coordinates[FragmentCoordinates admission]
+    coordinates --> retained[WrappedFragment retains both coordinate ranges]
+    retained --> parse[ParsedFragment and Synthetic model]
+    parse --> rebase[Check model spans with retained coordinates]
+    rebase --> model[Document-coordinate model]
+    rebase --> refused[OutsideInput refusal]
+    retained --> diagnostics[Clip diagnostic extents with the same coordinate map]
+```
+
 `FragmentSource` is the witness for the caller's DOCUMENT space (its input and
 admitted origin). `Synthetic<T>` is the witness for the wrapper's own space:
 every model or span lowered from a wrapper's parse is minted inside it
@@ -1309,8 +951,29 @@ its relative highlight do not. Rebasing a diagnostic cannot rewrite an
 independent context snapshot. Corpus fragment contracts check this public
 operation against parser-produced rebasing, including the inverse shift.
 
+The re2c text-tier APIs share source admission and rebasing. The return
+type selects its body grammar. `ComTier` uses the comment lexer condition,
+which recognizes inline pictures. The other typed text tiers use the
+ordinary text body grammar. The constructor receives the location derived
+from the admitted input and returns its model through the same rebasing
+edge. The phonology word API consumes a one-item result and moves its word
+into the rebasing step.
+
+```mermaid
+flowchart LR
+    input["Caller text and document origin"] --> source["Admit FragmentSource"]
+    type["Requested model tier type"] --> grammar["Select that tier's body grammar"]
+    source --> grammar
+    grammar -->|Readable content| model["Construct the typed tier with a local span"]
+    grammar -->|Rejected| findings["Report source-bound findings"]
+    model --> shifted["Rebase with the same admitted source"]
+```
+
 Word and main-tier fragments use the multi-root grammar directly, so there is
-no synthetic prefix to subtract. `MainTierFragment` admits a typed main-tier
+no synthetic prefix to subtract. They bind the parse owner's root and choose
+their typed child through the generated source-associated field. Reading the
+child admits its byte range without searching the tree for its identity again.
+`MainTierFragment` admits a typed main-tier
 node from a `ParsedFragment`, deriving the original input from the same owner
 that assembled and parsed the newline-extended source. Capacity admission
 precedes allocation; callers cannot supply an independent original input. The
@@ -1325,6 +988,17 @@ variant by variant into the choice value its kind names (a measured CHECK
 parity case, `*CHI:\t.`, depends on this). There is no unclassified
 placeholder: a MISSING node of a kind the choice does not name is not the
 choice's.
+
+```mermaid
+flowchart LR
+    input[Word or newline-completed main tier] --> parsed[ParsedSource owns the tree and input]
+    parsed --> root[Read the owning root]
+    root --> selected[Project the source-associated choice]
+    selected -->|Standalone word and clean syntax| word[Read the word range]
+    selected -->|Main tier covers the parse source| main[Read the main-tier range]
+    word --> wordmodel[Lower the admitted word]
+    main --> mainmodel[Lower and rebase the admitted tier]
+```
 
 Marked-token and typed-text decoding share checked node-text admission. Its
 typed result distinguishes a range outside the supplied source from a range
@@ -1366,8 +1040,28 @@ diagnostic. Speaker admission retains that evidence through conversion, so the
 fragment consumer needs no synthetic "failed to build" fallback. Recovery
 diagnostics still precede rejection, and successful models may still carry
 diagnostics; the result does not certify validity.
+
+A native main-tier prefix borrows the admitted speaker spelling and retains the
+colon's end for content coordinates. The completed tier interns the borrowed
+speaker directly. The extraction's parent also supplies Tree-sitter's recovery
+summary. A healthy parent skips the direct recovery walk. A damaged parent
+reports direct ERROR children in their actual sibling order, including errors
+which the visitor already listed as displaced. The owned carrier then lowers
+the body and reports displaced children outside the ERROR set.
+
+```mermaid
+flowchart TD
+    owner[Source-bound main-tier fields] --> prefix[Retain speaker slice and colon end]
+    prefix --> status{Tree-sitter marks parent affected}
+    status -->|Clear| body[Lower the retained body]
+    status -->|Affected| errors[Report direct ERROR nodes in sibling order]
+    errors --> body
+    body --> displaced[Report remaining displaced children]
+    displaced --> outcome[Intern the speaker and assemble the tier or release the refusal]
+```
+
 Header, utterance, participant-entry and dependent-tier adapters, including
-the standalone `parse_header` and `parse_tiers` entry points, use an
+the header and dependent-tier fragment entry points, use an
 owned `WrappedFragment`: its constructor records the actual input boundary as
 it assembles the source, and both the model projection and diagnostic sink use
 that boundary. Its diagnostic sink removes that prefix from both primary and
@@ -1422,9 +1116,8 @@ is moved into document coordinates. Wrapper allocation separately admits its
 complete synthetic source size, and trimming a caller newline cannot bypass
 admission of the original input range. Spans store
 `usize` offsets, so no producer narrows an offset; the admitted parser paths
-use no raw origin casts. The legacy
-`OffsetAdjustingErrorSink` is exported by the model crate for compatibility;
-the tree-sitter parser has no callers of it.
+use no raw origin casts. Wrapper-to-fragment translation belongs to the checked
+`FragmentSource` boundary; the obsolete offset-clipping sink is removed.
 
 ### Missing encoding declaration
 
@@ -1440,6 +1133,24 @@ model `Header`, its admitted source slice and its separator together in
 `LocatedHeader`. Lowering derives the original full-buffer
 source and lexer extent from that owner, without accepting a replacement source,
 so shared missing-header diagnostics derive a real EOF from the final header.
+
+The native model adapter consumes that header and each structured dependent
+tier with their existing payloads and coordinates. It moves linkers, the
+precode and the terminator into the new main tier. No copy separates those
+values from the line that admitted them. Both backends emit model lines into
+`DocumentLines`, which observes an options header when it is inserted. The
+parse funnel applies document omissions and releases a read-only file
+carrying the completed interpretation.
+
+```mermaid
+flowchart LR
+    native["Native AST lines with source evidence"] --> move["Consume headers and structured tiers"]
+    move --> lines["DocumentLines binds emitted options to line order"]
+    tree["Tree-sitter model line emission"] --> lines
+    lines --> finish["Parse funnel applies CA omission normalization and records findings"]
+    finish --> file["LenientChatFile with completed omission context"]
+```
+
 The cross-backend `missing_encoding_keeps_the_document_and_locates_the_single_refusal`
 test checks retained utterances, exact diagnostics, and EOF locations at zero,
 nonzero and maximum representable document origins.
@@ -1448,12 +1159,19 @@ Recovery-wrapper suppression requires a private `DocumentRecoveryWrapper`
 proof at the document position: every direct child must be a generated document
 construct or separately reported recovery. A recognizable header beside malformed
 raw tokens, or a stray header beside a complete document, cannot suppress E316.
+Admission records the first child whose native recovery summary is set, including
+children seen by the terminal-tier recognizer. The wrapper owns that observation,
+its source, and a cursor positioned at the child. Reporting starts with the
+already classified child and advances through the suffix. A wrapper with no
+nested recovery finishes without opening a second cursor over its children.
 
-`DocumentRoot` retains the parse owner and the selected document state. It
-derives the syntax root from that owner and a complete document's raw node from
-its generated typed wrapper; neither identity is stored a second time.
-Lowering finds a complete document even after a recovery sibling, while the
-diagnostic backstop covers the entire source. This prevents trailing text after
+`DocumentRoot` retains the parse owner and the selected document state. One
+source-bound child walk finds a complete document even after a recovery
+sibling. If the walk finds no complete document, its first admitted child
+supplies the recovery candidate. Lowering uses the already bound parent when
+the selected document has siblings. A complete document with no siblings
+lowers directly. The diagnostic backstop covers the entire source. This
+prevents trailing text after
 `@End` from validating clean and avoids missing-header cascades when a leading
 error precedes an otherwise complete document. Private fields prevent callers
 from combining a document with an unrelated diagnostic scope.
@@ -1467,19 +1185,90 @@ establish that outer-document boundary: their siblings remain covered by the
 whole-input backstop, so a lone End after a malformed Begin is not mislabeled
 as a duplicate. The E501 spec supplies both final-newline regression variants.
 
-Its input is `ParsedSource`, created by
-`TreeSitterParser::parse_source_incremental`. The generated owner retains the
-exact input supplied to tree-sitter and has no independent tree/string
-constructor. Document lowering consumes the classification and derives source
-and capacity from it; there is no separate source parameter. `into_tree`
-consumes the association for incremental editing, and reparsing produces a new
-association. This consuming raw-tree route is distinct from the revision API,
-which edits a cloned tree while retaining the previous revision's baseline.
+```mermaid
+flowchart TD
+    root[Read the source-bound syntax root] --> children[Walk its document candidates once]
+    children -->|Complete document is alone| direct[Lower the typed document directly]
+    children -->|Complete document has siblings| siblings[Keep the admitted parent for ordered sibling recovery]
+    children -->|No complete document| recover[Reuse the first admitted recovery candidate]
+    root --> syntax[Keep the full syntax scope for diagnostics]
+    syntax --> wrapper{Admit a document recovery wrapper}
+    wrapper -->|Scope refused| finding[Report the ERROR in its own right]
+    wrapper -->|One structural scope| saved[Retain the first nested recovery and its cursor]
+    saved --> report[Report the saved recovery and the suffix in source order]
+```
 
-Recovery text uses the generated `SourceSlice` boundary. Raw node binding
-checks both tree membership and canonical coordinates: a copied tree-sitter
-node can be edited without editing its tree. Foreign and independently edited
-nodes cannot yield a source slice. Required-slot `Absent` remains a legitimate
+The document walker uses the generated source-associated projections for
+encoding, Begin, End, preamble and ordinary lines. Each marker kind fixes
+the header it can emit. Each recovery field retains the producing tree and
+admits its readable range once. Document-level recovery can attach to an open
+utterance. Recovery inside a line reports its own finding through the shared
+range reader. Missing anchors continue to reach header validation.
+
+When input ends before `@End`, Tree-sitter can leave the final main tier's
+fields as siblings. The terminal recognizer consumes these fields in grammar
+order, retaining the precode, content, terminator, postcodes and media bullet
+from the original tree. It admits optional linkers and physical spacing in
+their own positions. The same decoders and main-tier assembly handle wrapped
+and flattened fields. An omitted terminator reaches ordinary validation,
+which has the transcript's `@Options` context.
+
+A displaced star at the beginning of the last line (a CHAT line, so with its
+continuations) can also identify
+an unparseable turn. Once complete terminal shapes have refused that line and
+the document has no `@End`, the parser reports one E321 over the line, without
+its line ending (`UnreadableLastLine`). A last line that the terminal shapes or
+the ordinary line repeat do read, but whose tree holds an ERROR node, is
+refused the same way before it is lowered: E321 is one rule over the last
+line, shared with re2c, not a consequence of which CST shape recovery chose. Earlier turns remain in the partial model. A complete tier appearing
+after a missing line break still reaches the separate E342 admission, even
+when the first tier and its neighbor share the last physical line.
+
+```mermaid
+flowchart LR
+    Slots[Source-bound terminal siblings] --> Shape{Recognize the complete grammar shape}
+    Shape -->|Complete| Semantic[Use the shared main-tier decoders and assembly]
+    Shape -->|Malformed last line, absent End| Rejected[Report one E321 over the rejected tier]
+    Shape -->|Other displaced nodes| Backstop[Report their own recovery findings]
+    Semantic --> Model[Retain the partial document]
+    Rejected --> Model
+    Model --> End[Validate the document trailer independently]
+```
+
+Each emitted header also contributes to the document's observed options.
+Direct lowering and lowering with a header-selected tier plan carry that
+observation with their completed lines. The finished document consumes it
+to apply CA parenthetical omission normalization when the option calls for
+it. Streaming and source-retaining file APIs share this transition.
+
+```mermaid
+flowchart TD
+    document["Source-associated document fields"] --> marker["Generated encoding, Begin or End slot"]
+    document --> item["Generated preamble or line slot"]
+    marker -->|Present| header["Emit the header fixed by the marker kind"]
+    item -->|Present header| header
+    header --> options["Observe document options while emitting headers"]
+    options --> complete["Finish the lines with their observed omission policy"]
+    marker -->|Error| range["Admit the recovery field's source range"]
+    marker -->|Absent| validate["Leave the anchor absent for validation"]
+    item -->|Error| range
+    range -->|Unreadable| fault["Report the producer failure"]
+    range -->|Readable| scope{"Recovery position"}
+    scope -->|Document| attach["Apply allowed document recovery and report findings"]
+    scope -->|Inside a line| own["Report the local finding"]
+```
+
+Its input is the root of a produced tree: a `ParsedSource`, created by
+`TreeSitterParser::parse_source`, or an editor revision's owning document.
+Either owner retains the exact input supplied to tree-sitter and has no
+independent tree/string constructor, and whole-file lowering reads both
+through one private trait, so there is one lowering path. Document lowering
+consumes the classification and derives source and capacity from it; there
+is no separate source parameter and no bare tree to extract.
+
+Recovery text uses the generated `SourceSlice` boundary. A slice is made
+only by descending from a produced tree's root, so it carries the admitted
+grammar and its checked text; no constructor binds a raw node to a text. Required-slot `Absent` remains a legitimate
 reconstruction result for incomplete ERROR nodes; lack of a corpus witness
 does not make it impossible. Standalone word and main-tier admission retain
 checked source slices as well, with word selection driven by the generated
@@ -1602,9 +1391,9 @@ same spec corpus, with and without terminal newlines, including documents
 that cannot supply an admissible utterance. These are coordinate and recovery
 contracts, not new claims about which whole-file validation rules should fire.
 
-Nested choices receive a generated `FromNodeKind` implementation when their leaf
-kind sets are disjoint. The generator retains each leaf's complete constructor
-path and refuses ambiguous or composite alternatives. Content recovery uses
+A grammar supertype is one generated enum of its concrete subtypes,
+classified with `typed`, by kind number. The same enum holds bare kind
+wrappers or source-bound ones. Content recovery uses
 this classifier; it maintains no parallel list of alternatives.
 Present content items retain their typed wrapper through dispatch, eliminating
 the raw-node conversion and impossible second kind refusal.
@@ -1613,17 +1402,65 @@ Syntax completeness does not establish semantic validity; shared validation
 still owns required headers and other CHAT rules. The LSP owns source-bound
 analysis snapshots rather than a second parser-level cache-admission API.
 
-At EOF, lowering binds a generated `MainTierNode` stranded outside its line
-wrapper to the original parse owner before reusing the normal utterance builder
-and parse-health transition.
-For the flattened simple terminal sequence without a final newline,
-`TerminalMainTier` pairs the generated grammar tokens with the original source
-range. Lowering binds the retained speaker, contents and terminator nodes to
-their original parse owner, then uses the ordinary contents and terminator
-decoders directly. It does not reparse a source fragment. The diagnostic backstop
-uses the same structural admission. The E502 example checks retained speech
-and diagnostics in both newline forms, including maximum representable source
-origins; leading and trailing recovery-region regressions remain separate.
+At EOF, the generated unexpected fields already belong to the producing tree.
+Lowering reads a stranded `MainTierNode` directly from its associated field.
+For a flattened terminal sequence, `FlattenedMainTier` admits the ranges of
+six grammar children and retains the speaker slice, contents, terminator and
+locations needed to construct the model. The backstop uses the same sequence
+classifier when deciding whether an ERROR accounts for the document. Its raw
+nodes provide structural evidence for that decision. Only the source-admitted
+fields can construct a tier.
+
+Each source-admitted EOF form feeds the ordinary utterance builder directly.
+Its local sink records
+recovery damage while forwarding each diagnostic. Main-tier recovery taints
+the main domain, while a damaged dependent tier can taint only its own
+alignment domain. Warning severity leaves the observed tier health clean.
+The E502 and E342 examples exercise the terminal paths with and without a
+final newline. The E502 coordinate contract also exercises the maximum
+representable source origin.
+
+```mermaid
+flowchart TD
+    fields["Generated source-associated unexpected fields"] --> shape{"Terminal shape"}
+    shape -->|Wrapped| wrapped["Read typed main-tier field"]
+    shape -->|Flattened| flat["Read six grammar fields and retain admitted slices"]
+    shape -->|Other| displaced["Surface displaced CST node"]
+    wrapped -->|Readable| builder["Ordinary utterance builder"]
+    flat -->|Readable| builder
+    wrapped -->|Unreadable| failure["Report producer fault"]
+    flat -->|Unreadable| failure
+    builder --> observe["Forward diagnostics and record severity"]
+    observe --> outcome["Utterance with completed parse health"]
+```
+
+### Document-level dependent tier recovery
+
+Tree-sitter can keep a concrete dependent tier inside an utterance and place
+the next malformed tier in a document-level ERROR. The line sink records the
+end of the native utterance and its output line position. Both the direct
+route and the route that waits for headers use that record. A route can
+remove a concrete `%wor` without moving the native endpoint used to attach
+the malformed `%mor` that follows it.
+
+A recognized recovery tier can contribute an entry only by consuming the
+adjacency check. A header closes the preceding utterance to attachment, and
+a gap in the source refuses the attachment. Either case still lets recovery
+mark the last utterance's dependent alignment as tainted. Its recorded line
+position supplies the destination directly. The selected route returns one
+utterance at that position and retains any deferred tiers bound to it.
+
+```mermaid
+flowchart TD
+    native["Native utterance extent and output line position"] --> tail["Open recovery tail"]
+    header["Later header"] --> closed["Closed tail with the same line position"]
+    tier["One source-admitted morphology or GRA recovery tier"] --> check{"Starts at the open source end?"}
+    tail --> check
+    closed --> check
+    check -->|Yes| attach["Retain tier and advance the endpoint"]
+    check -->|No| taint["Taint the last utterance's dependent alignment"]
+    attach --> taint
+```
 
 ### AST Structure
 
@@ -1632,14 +1469,14 @@ The resulting `ChatFile` AST has a recursive content structure:
 ```mermaid
 flowchart TD
     cf["ChatFile"]
-    hdr["Headers\n@Languages, @Participants,\n@ID, @Options"]
+    hdr["Headers<br/>@Languages, @Participants,<br/>@ID, @Options"]
     utts["Utterances[]"]
-    mt["MainTier\nspeaker + content"]
-    dt["DependentTiers[]\n%mor, %gra, %pho, %sin, %wor"]
+    mt["MainTier<br/>speaker + content"]
+    dt["DependentTiers[]<br/>%mor, %gra, %pho, %sin, %wor"]
     uc["UtteranceContent"]
     bi["BracketedItem"]
-    leaf["Leaves\nWord | ReplacedWord | Separator"]
-    group["Groups\nGroup | AnnotatedGroup |\nRetrace | PhoGroup | SinGroup | Quotation"]
+    leaf["Leaves<br/>Word | ReplacedWord | Separator"]
+    group["Groups<br/>Group | AnnotatedGroup |<br/>Retrace | PhoGroup | SinGroup | Quotation"]
 
     cf --> hdr & utts
     utts --> mt & dt
@@ -1651,21 +1488,37 @@ flowchart TD
 
 ## Parser String Handling
 
-The tree-sitter parser constructs owned model types (e.g., `MorWord`, `GrammaticalRelation`) directly from CST text. String-heavy types like `PosCategory` and `MorStem` use `Arc<str>` interning to avoid redundant allocations for repeated values. Short strings in model newtypes use `SmolStr` for inline storage; its capacity is an implementation detail, not a parser contract.
+The tree-sitter parser constructs owned model types (e.g., `MorWord`, `GrammaticalRelation`) directly from CST text. String-heavy types like `PosCategory` and `MorStem` are admitted by fallible constructors and use `Arc<str>` interning to avoid redundant allocations for repeated values. Short strings in model newtypes use `SmolStr` for inline storage; its capacity is an implementation detail, not a parser contract.
 
 
 ### Editor source revisions
 
-The LSP stores one `DocumentAnalysis` owning exact source bytes, a tree-sitter
-CST, the lowered model, and diagnostics. Its constructor is the only route to
-those artifacts. Reusing the CST first applies an `InputEdit` computed from its
-own prior source, so debounced intermediate edits cannot substitute the wrong
-baseline. Both the edit boundaries and tree-sitter columns use UTF-8 bytes;
-LSP wire positions remain UTF-16.
+The LSP stores one `DocumentAnalysis` per analysed revision, owning the
+lowered model, diagnostics and the revision's text-and-tree owner. The next
+revision's parse takes that owner from the superseded analysis and consumes
+it, so the edit is derived from the exact prior text and debounced
+intermediate edits cannot substitute the wrong baseline. The edit and its
+row-and-column points are computed by the generated runtime's verified
+kernel, in UTF-8 bytes; LSP wire positions remain UTF-16.
 
-Each changed analysis lowers the model and calls `ChatFile::validate_with_alignment`
-in full. Previous header errors or absolute AST spans are not copied into a new
-revision. This removes the independent cache maps and custom validation sequence
+An analysis is shared and immutable, so its revision sits in a slot with
+three states. Readers take a shared hold; the parse of the current revision
+takes the owner out of an earlier analysis only when no reader holds it, and
+otherwise parses afresh. An analysis whose owner was taken is not adopted
+again for a later revision with the same text.
+
+```mermaid
+flowchart TD
+    held["Held: text and tree, shared with readers"] -->|"current revision parses, no reader holds it"| taken["Taken: the next parse consumed it"]
+    held -->|"a reader still holds it"| cold["Next revision parses afresh"]
+    taken -->|"the parser refused the new text"| held
+    unproduced["Unproduced: the parser returned no tree"] --> cold
+```
+
+Each changed analysis lowers the model, admits it, aligns it and validates it
+in full. Native parse admission consumes the captured findings and carries
+the exact source boundary through alignment. Missing headers can point to the
+current revision's EOF. The new revision computes its own spans and findings. This removes the independent cache maps and custom validation sequence
 that missed deleted headers and file-level checks. Tree-sitter incrementality
 and whole-analysis reuse for identical source remain. More selective semantic
 reuse needs an explicit dependency and span-identity design plus measurements.

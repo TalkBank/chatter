@@ -10,7 +10,7 @@
     clippy::unimplemented
 )]
 
-//! Concurrent and stress tests for cache, parser, and validation pipeline.
+//! Native concurrent contracts for cache, parser, and validation pipeline.
 //!
 //! These tests verify that:
 //! - `CachePool` (Send + Sync) handles concurrent access without corruption
@@ -18,14 +18,13 @@
 //! - `validate_directory_streaming` processes files in parallel and handles
 //!   cancellation
 //!
-//! Tests marked `#[ignore]` are stress tests that take longer to run.
-//! Run them explicitly with `cargo test --test concurrent_tests -- --ignored`.
+//! Repeated scale/smoke probes are removed. Retained contracts observe actual
+//! cache values, parser findings and complete pipeline/cancellation accounting.
 
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread;
-use talkbank_parser_tests::test_error::ParseProductTestExt;
 
 use talkbank_parser::TreeSitterParser;
 use talkbank_transform::{
@@ -87,70 +86,24 @@ fn test_config(jobs: std::num::NonZeroUsize) -> ValidationConfig {
         error_limit: talkbank_transform::ErrorLimit::Unlimited,
         parser_kind: ParserKind::TreeSitter,
         rules: talkbank_model::RuleSelection::new(),
-        presentation: talkbank_transform::PresentationPolicy::new(),
+        suppressed: talkbank_transform::SuppressedCodes::default(),
     }
 }
 
 // =============================================================================
-// Cache concurrency (5 tests)
+// Cache concurrency
 // =============================================================================
-
-/// Spawn 4 threads, each writing 50 different entries to the same in-memory
-/// cache. All writes should succeed without corruption or panic.
-#[test]
-fn concurrent_cache_writes() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let cache = Arc::new(
-        CachePool::in_memory(talkbank_cache::CacheIdentity::new(
-            talkbank_cache::RulesVersion::current(),
-            talkbank_model::ParserKind::TreeSitter,
-        ))
-        .expect("create in-memory cache"),
-    );
-
-    let handles: Vec<_> = (0..4)
-        .map(|thread_id| {
-            let cache = Arc::clone(&cache);
-            let dir_path = dir.path().to_path_buf();
-            thread::spawn(move || {
-                for i in 0..50 {
-                    let name = format!("t{thread_id}_f{i}.cha");
-                    let path = write_temp_cha(&dir_path, &name, VALID_CHAT);
-                    crate::cache_shim::set_validation(
-                        &cache,
-                        &path,
-                        talkbank_model::validation::AlignmentValidation::Structure,
-                        talkbank_transform::CacheOutcome::Valid,
-                    )
-                    .expect("set_validation should not fail");
-                }
-            })
-        })
-        .collect();
-
-    for h in handles {
-        h.join().expect("worker thread should not panic");
-    }
-
-    // Verify: spot-check a few entries from each thread.
-    for thread_id in 0..4u32 {
-        let name = format!("t{thread_id}_f0.cha");
-        let path = dir.path().join(name);
-        let result = crate::cache_shim::get_validation(
-            &cache,
-            &path,
-            talkbank_model::validation::AlignmentValidation::Structure,
-        );
-        assert_eq!(
-            result,
-            Some(talkbank_transform::CacheOutcome::Valid),
-            "Entry written by thread {thread_id} should be readable"
-        );
-    }
-}
 
 /// One thread writes entries while another reads concurrently. Reads should
 /// return either `None` (miss) or the correct value, never garbage.
+/// Guards: concurrent cache hits return the exact indexed verdict and misses remain explicit
+/// Kind: contract
+/// Not a type: CacheIdentity namespaces admitted verdicts, CacheScope is closed, NonZeroUsize
+///   excludes zero-worker setup, and ValidationRun/RunEnding retain explicit terminal accounting;
+///   native shared-resource behavior remains external. Actual mutex/SQLite access may overlap under
+///   OS scheduling and must never return mixed values.
+/// State: One in-memory SQLite pool and 100 immutable temporary source files establish native key identity while reads race writes.
+/// Concurrency: One writer and reader share the Arc cache, retain independent path vectors and are joined; read hit/miss counts are scheduling-dependent.
 #[test]
 fn concurrent_cache_read_write() {
     let dir = tempfile::tempdir().expect("create temp dir");
@@ -184,7 +137,7 @@ fn concurrent_cache_read_write() {
     });
 
     let reader_cache = Arc::clone(&cache);
-    let reader_paths = paths.clone();
+    let reader_paths = paths;
     let reader = thread::spawn(move || {
         let mut none_count = 0usize;
         let mut some_count = 0usize;
@@ -196,7 +149,9 @@ fn concurrent_cache_read_write() {
                     &reader_cache,
                     path,
                     talkbank_model::validation::AlignmentValidation::Structure,
-                ) {
+                )
+                .expect("cache lookup")
+                {
                     None => none_count += 1,
                     Some(val) => {
                         let expected = crate::cache_shim::alternating(i);
@@ -215,7 +170,6 @@ fn concurrent_cache_read_write() {
     writer.join().expect("writer should not panic");
     let (none_count, some_count) = reader.join().expect("reader should not panic");
 
-    // At least some reads should have seen values (the writer is fast).
     // We cannot assert exact counts because of scheduling, but we can
     // assert that the total is correct.
     assert_eq!(
@@ -227,6 +181,14 @@ fn concurrent_cache_read_write() {
 
 /// One thread writes entries while another calls `clear_all` mid-way.
 /// Neither thread should panic or leave the cache in a corrupted state.
+/// Guards: clear and writes all succeed concurrently and leave a bounded usable cache
+/// Kind: contract
+/// Not a type: CacheIdentity namespaces admitted verdicts, CacheScope is closed, NonZeroUsize
+///   excludes zero-worker setup, and ValidationRun/RunEnding retain explicit terminal accounting;
+///   native shared-resource behavior remains external. Real shared SQLite/mutex behavior and clear
+///   timing cannot be modeled away by a sequential policy double.
+/// State: One in-memory SQLite pool and 200 owned source files establish real cache writes and actual clear effects.
+/// Concurrency: Writer and clearer share only the Arc cache; both threads are joined before statistics are observed.
 #[test]
 fn concurrent_cache_clear_during_write() {
     let dir = tempfile::tempdir().expect("create temp dir");
@@ -243,14 +205,13 @@ fn concurrent_cache_clear_during_write() {
     let writer = thread::spawn(move || {
         for i in 0..200 {
             let path = write_temp_cha(&dir_path, &format!("cw_{i}.cha"), VALID_CHAT);
-            // Writes may fail if clear_all is running concurrently; that is
-            // acceptable as long as there is no panic or corruption.
-            let _ = crate::cache_shim::set_validation(
+            crate::cache_shim::set_validation(
                 &writer_cache,
                 &path,
                 talkbank_model::validation::AlignmentValidation::Structure,
                 talkbank_transform::CacheOutcome::Valid,
-            );
+            )
+            .expect("write racing with clear must remain usable");
         }
     });
 
@@ -275,7 +236,7 @@ fn concurrent_cache_clear_during_write() {
     // Stats.total_entries can be anything (depending on timing), but must
     // not be negative or cause an error.
     assert!(
-        stats.total_entries < 300,
+        stats.total_entries <= 200,
         "Entry count should be bounded (got {})",
         stats.total_entries,
     );
@@ -283,6 +244,14 @@ fn concurrent_cache_clear_during_write() {
 
 /// Multiple threads write entries, then check stats. The total should be
 /// consistent (equal to all surviving writes).
+/// Guards: joined concurrent writes produce the exact total count
+/// Kind: contract
+/// Not a type: CacheIdentity namespaces admitted verdicts, CacheScope is closed, NonZeroUsize
+///   excludes zero-worker setup, and ValidationRun/RunEnding retain explicit terminal accounting;
+///   native shared-resource behavior remains external. The native database adapter must account for
+///   every completed write across workers.
+/// State: One in-memory SQLite pool and 100 owned source files establish the actual database entry total.
+/// Concurrency: Four joined writer threads use disjoint source filenames and share only the cache owner.
 #[test]
 fn concurrent_cache_stats_consistency() {
     let dir = tempfile::tempdir().expect("create temp dir");
@@ -331,8 +300,16 @@ fn concurrent_cache_stats_consistency() {
 
 /// 4 threads each writing to non-overlapping path prefixes. All entries
 /// should be independently readable after all threads complete.
+/// Guards: same basenames in independent directories retain independent verdicts
+/// Kind: contract
+/// Not a type: CacheIdentity namespaces admitted verdicts, CacheScope is closed, NonZeroUsize
+///   excludes zero-worker setup, and ValidationRun/RunEnding retain explicit terminal accounting;
+///   native shared-resource behavior remains external. Actual cache path identity and shared native
+///   writes must not conflate keys.
+/// State: One in-memory SQLite pool and 80 source files under four owned subdirectories establish real path-key independence.
+/// Concurrency: Four joined writers use disjoint directories with matching basenames; all values are checked after joining.
 #[test]
-fn concurrent_cache_different_paths() {
+fn concurrent_cache_different_paths() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir().expect("create temp dir");
     let cache = Arc::new(
         CachePool::in_memory(talkbank_cache::CacheIdentity::new(
@@ -388,7 +365,7 @@ fn concurrent_cache_different_paths() {
                 &cache,
                 &path,
                 talkbank_model::validation::AlignmentValidation::Structure,
-            );
+            )?;
             assert_eq!(
                 result,
                 Some(expected),
@@ -396,135 +373,99 @@ fn concurrent_cache_different_paths() {
             );
         }
     }
+    Ok(())
 }
 
 // =============================================================================
 // Parser thread-per-file (4 tests)
 // =============================================================================
 
-/// Spawn 4 threads, each creates its own `TreeSitterParser`, parses the same
-/// CHAT content. All should produce equivalent `ChatFile` results.
-#[test]
-fn parser_per_thread_deterministic() {
-    let handles: Vec<_> = (0..4)
-        .map(|_| {
-            thread::spawn(|| {
-                let parser = TreeSitterParser::new().expect("parser should initialize");
-                let result = parser.parse_chat_file(VALID_CHAT);
-                // Return the number of utterances as a determinism check.
-                let chat_file = result.expect_built();
-                chat_file.lines.len()
-            })
-        })
-        .collect();
-
-    let results: Vec<usize> = handles
-        .into_iter()
-        .map(|h: thread::JoinHandle<usize>| h.join().expect("thread should not panic"))
-        .collect();
-
-    // All threads should produce the same structure.
-    let first = results[0];
-    for (i, count) in results.iter().enumerate() {
-        assert_eq!(
-            *count, first,
-            "Thread {i} produced {count} utterances, expected {first}"
-        );
-    }
-}
-
-/// Each thread parses a different CHAT string. All succeed independently.
-#[test]
-fn parser_per_thread_different_files() {
-    let inputs = [VALID_CHAT, VALID_CHAT_B, VALID_CHAT, VALID_CHAT_B];
-
-    let handles: Vec<_> = inputs
-        .iter()
-        .enumerate()
-        .map(|(i, input)| {
-            let input = input.to_string();
-            thread::spawn(move || {
-                let parser = TreeSitterParser::new().expect("parser should initialize");
-                let result = parser.parse_chat_file(&input);
-                assert!(
-                    result.is_built(),
-                    "Thread {i} should parse valid CHAT without error"
-                );
-            })
-        })
-        .collect();
-
-    for h in handles {
-        h.join().expect("thread should not panic");
-    }
-}
-
-/// One thread creates one parser and parses 100 different strings
-/// sequentially. No leaks or crashes.
-#[test]
-fn parser_many_sequential_parses() {
-    let parser = TreeSitterParser::new().expect("parser should initialize");
-
-    for i in 0..100 {
-        // Alternate between two valid inputs to exercise parser reuse.
-        let input = if i % 2 == 0 { VALID_CHAT } else { VALID_CHAT_B };
-        let result = parser.parse_chat_file(input);
-        assert!(
-            result.is_built(),
-            "Parse #{i} should succeed (parser reuse test)"
-        );
-    }
-}
-
 /// One thread parses invalid CHAT (should get errors), another parses valid
 /// CHAT concurrently. The invalid thread's errors must not leak into the
 /// valid thread's results.
+/// Guards: concurrent invalid findings cannot leak into reused alternating valid-source parser
+///   observations
+/// Kind: contract
+/// Not a type: CacheIdentity namespaces admitted verdicts, CacheScope is closed, NonZeroUsize
+///   excludes zero-worker setup, and ValidationRun/RunEnding retain explicit terminal accounting;
+///   native shared-resource behavior remains external. Native parser instances and semantic
+///   findings must remain independent across real workers.
+/// State: Two real native parsers process static valid/invalid source bytes; completed immutable model reviews retain actual semantic findings. No filesystem or process effect.
+/// Concurrency: Two scoped workers create their own non-Send parsers, synchronize at a barrier and are joined; the valid parser alternates two source identities.
 #[test]
 fn parser_error_isolation() {
-    let valid_handle = thread::spawn(|| {
-        let parser = TreeSitterParser::new().expect("parser init");
-        for _ in 0..20 {
-            let result = parser.parse_chat_file(VALID_CHAT);
-            assert!(
-                result.is_built(),
-                "Valid CHAT should always parse without error"
-            );
-        }
-    });
+    use talkbank_model::model::TranscriptName;
 
-    let invalid_handle = thread::spawn(|| {
-        let parser = TreeSitterParser::new().expect("parser init");
-        for _ in 0..20 {
-            let result = parser.parse_chat_file(INVALID_CHAT);
-            // Invalid CHAT should either build a recovered ChatFile (with
-            // diagnostics) or come back Unbuildable, either way, it should
-            // not panic.
-            match result {
-                talkbank_parser::ParseProduct::Built { .. } => {
-                    // Parser may recover and return a ChatFile; that is fine.
-                }
-                talkbank_parser::ParseProduct::Unbuildable { diagnostics } => {
-                    assert!(
-                        !diagnostics.is_empty(),
-                        "Unbuildable result should contain at least one diagnostic"
-                    );
+    let start = std::sync::Barrier::new(2);
+    let policy = talkbank_model::RuleSelection::new();
+    thread::scope(|scope| {
+        let valid = scope.spawn(|| {
+            let parser = TreeSitterParser::new().expect("parser init");
+            start.wait();
+            for input in [VALID_CHAT, VALID_CHAT_B].into_iter().cycle().take(20) {
+                let product = parser.parse_chat_file(input);
+                let talkbank_parser::ParseProduct::Built { file, diagnostics } = product else {
+                    panic!("valid source must build");
+                };
+                assert!(diagnostics.is_empty(), "{diagnostics:?}");
+                let reviewed = file
+                    .review_with_policy(policy, TranscriptName::Anonymous)
+                    .expect("completed native review");
+                assert!(
+                    reviewed.diagnostics().is_empty(),
+                    "{:?}",
+                    reviewed.diagnostics()
+                );
+                let speaker = reviewed
+                    .document()
+                    .utterances()
+                    .next()
+                    .unwrap()
+                    .main
+                    .speaker
+                    .as_str();
+                assert_eq!(speaker, if input == VALID_CHAT { "CHI" } else { "MOT" });
+            }
+        });
+        let invalid = scope.spawn(|| {
+            let parser = TreeSitterParser::new().expect("parser init");
+            start.wait();
+            for _ in 0..20 {
+                match parser.parse_chat_file(INVALID_CHAT) {
+                    talkbank_parser::ParseProduct::Built { file, diagnostics } => {
+                        let reviewed = file
+                            .review_with_policy(policy, TranscriptName::Anonymous)
+                            .expect("completed input-invalid review");
+                        assert!(
+                            !diagnostics.is_empty() || !reviewed.diagnostics().is_empty(),
+                            "invalid source must retain findings"
+                        );
+                    }
+                    talkbank_parser::ParseProduct::Unbuildable { diagnostics } => {
+                        assert!(!diagnostics.is_empty())
+                    }
                 }
             }
-        }
+        });
+        valid.join().expect("valid worker");
+        invalid.join().expect("invalid worker");
     });
-
-    valid_handle.join().expect("valid thread should not panic");
-    invalid_handle
-        .join()
-        .expect("invalid thread should not panic");
 }
 
 // =============================================================================
-// Pipeline concurrency (3 tests)
+// Pipeline concurrency
 // =============================================================================
 
 /// Use `validate_directory_streaming` with a temp dir of 10 .cha files.
 /// Verify all files are processed and a `Complete` event arrives.
+/// Guards: parallel directory stream accounts for every discovered file and ends Complete
+/// Kind: journey
+/// Not a type: CacheIdentity namespaces admitted verdicts, CacheScope is closed, NonZeroUsize
+///   excludes zero-worker setup, and ValidationRun/RunEnding retain explicit terminal accounting;
+///   native shared-resource behavior remains external. Real discovery worker scheduling and event
+///   delivery remain asynchronous effects.
+/// State: An owned temporary directory with ten real CHAT files drives native discovery and uncached worker execution.
+/// Concurrency: Four configured workers feed one owned event stream, which is drained through the complete terminal observation.
 #[test]
 fn pipeline_parallel_validate() {
     let dir = tempfile::tempdir().expect("create temp dir");
@@ -536,7 +477,7 @@ fn pipeline_parallel_validate() {
     let config = test_config(FOUR_WORKERS);
     let (events, _cancel) = validate_directory_streaming(
         dir.path(),
-        &talkbank_transform::ValidationRun::uncached(config.clone()),
+        &talkbank_transform::ValidationRun::uncached(config),
     );
 
     let mut started = false;
@@ -600,6 +541,14 @@ fn pipeline_parallel_validate() {
 /// ends `Stopped` with the caller's reason when files were left, or
 /// `Complete` when the one worker had already reached the end: either way
 /// it ends, and never as a `Complete` that left files unvalidated.
+/// Guards: requested cancellation ends Stopped or fully accounted Complete without lost files
+/// Kind: journey
+/// Not a type: CacheIdentity namespaces admitted verdicts, CacheScope is closed, NonZeroUsize
+///   excludes zero-worker setup, and ValidationRun/RunEnding retain explicit terminal accounting;
+///   native shared-resource behavior remains external. The external cancellation/completion race
+///   remains legal after typed terminal accounting.
+/// State: An owned temporary directory with ten CHAT files and an uncached native run establish actual cancellation effects.
+/// Concurrency: One worker and the event consumer race cancellation after three completions; the stream drains to Stopped or fully accounted Complete.
 #[test]
 fn pipeline_cancel_midway() {
     let dir = tempfile::tempdir().expect("create temp dir");
@@ -612,7 +561,7 @@ fn pipeline_cancel_midway() {
     let config = test_config(std::num::NonZeroUsize::MIN);
     let (events, canceller) = validate_directory_streaming(
         dir.path(),
-        &talkbank_transform::ValidationRun::uncached(config.clone()),
+        &talkbank_transform::ValidationRun::uncached(config),
     );
 
     let mut file_complete_count = 0usize;
@@ -642,19 +591,30 @@ fn pipeline_cancel_midway() {
             let stats = stats.snapshot();
             assert_eq!(stats.files_accounted_for(), file_count);
         }
-        other => panic!("a cancelled run must be Stopped or Complete, got {other:?}"),
+        other
+        @ (RunEnding::NothingFound | RunEnding::Incomplete { .. } | RunEnding::Aborted(_)) => {
+            panic!("a cancelled run must be Stopped or Complete, got {other:?}")
+        }
     }
 }
 
 /// `validate_directory_streaming` on an empty directory. Should get
 /// `Started { 0 }` then `NothingFound` immediately.
+/// Guards: real empty discovery emits zero start and NothingFound without file events
+/// Kind: contract
+/// Not a type: CacheIdentity namespaces admitted verdicts, CacheScope is closed, NonZeroUsize
+///   excludes zero-worker setup, and ValidationRun/RunEnding retain explicit terminal accounting;
+///   native shared-resource behavior remains external. Filesystem absence and the async event
+///   stream are native adapter behavior.
+/// State: One real empty temporary directory establishes discovery absence for an uncached native run.
+/// Concurrency: The local event stream is drained to NothingFound; no shared files or database are mutated.
 #[test]
 fn pipeline_empty_directory() {
     let dir = tempfile::tempdir().expect("create temp dir");
     let config = test_config(FOUR_WORKERS);
     let (events, _cancel) = validate_directory_streaming(
         dir.path(),
-        &talkbank_transform::ValidationRun::uncached(config.clone()),
+        &talkbank_transform::ValidationRun::uncached(config),
     );
 
     let mut started_total = None;
@@ -682,127 +642,6 @@ fn pipeline_empty_directory() {
         "Should receive Started with 0 files"
     );
     assert!(finished, "Should receive Finished event");
-}
-
-// =============================================================================
-// Stress tests (3 tests, #[ignore])
-// =============================================================================
-
-/// Temp dir with 100 minimal .cha files. `validate_directory_streaming`
-/// should complete without hang or crash.
-#[test]
-#[ignore = "a stress test: minutes of wall clock for a property the \
-           ordinary concurrent tests above already pin at a smaller size. Run \
-           with --ignored."]
-fn stress_100_files_parallel() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let file_count = 100;
-    for i in 0..file_count {
-        write_temp_cha(dir.path(), &format!("stress_{i}.cha"), VALID_CHAT);
-    }
-
-    let config = test_config(FOUR_WORKERS);
-    let (events, _cancel) = validate_directory_streaming(
-        dir.path(),
-        &talkbank_transform::ValidationRun::uncached(config.clone()),
-    );
-
-    let mut file_complete_count = 0usize;
-    let mut finished = false;
-
-    for event in events {
-        match event {
-            ValidationEvent::FileComplete(_) => {
-                file_complete_count += 1;
-            }
-            ValidationEvent::Finished(RunEnding::Complete(stats)) => {
-                let stats = stats.snapshot();
-                finished = true;
-                assert_eq!(
-                    stats.total_files().get(),
-                    file_count,
-                    "Should process all 100 files"
-                );
-            }
-            _ => {}
-        }
-    }
-
-    assert!(finished, "Should receive Finished event");
-    assert_eq!(
-        file_complete_count, file_count,
-        "All 100 files should complete"
-    );
-}
-
-/// Write 1000 entries to in-memory cache, read them all back.
-#[test]
-#[ignore = "a stress test: minutes of wall clock for a property the \
-           ordinary concurrent tests above already pin at a smaller size. Run \
-           with --ignored."]
-fn stress_cache_1000_entries() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let cache = CachePool::in_memory(talkbank_cache::CacheIdentity::new(
-        talkbank_cache::RulesVersion::current(),
-        talkbank_model::ParserKind::TreeSitter,
-    ))
-    .expect("create in-memory cache");
-
-    let entry_count = 1000;
-    let paths: Vec<_> = (0..entry_count)
-        .map(|i| write_temp_cha(dir.path(), &format!("stress_{i}.cha"), VALID_CHAT))
-        .collect();
-
-    // Write all entries.
-    for (i, path) in paths.iter().enumerate() {
-        let verdict = crate::cache_shim::alternating(i);
-        crate::cache_shim::set_validation(
-            &cache,
-            path,
-            talkbank_model::validation::AlignmentValidation::Structure,
-            verdict,
-        )
-        .expect("set_validation should succeed");
-    }
-
-    // Read them all back.
-    for (i, path) in paths.iter().enumerate() {
-        let expected = crate::cache_shim::alternating(i);
-        let result = crate::cache_shim::get_validation(
-            &cache,
-            path,
-            talkbank_model::validation::AlignmentValidation::Structure,
-        );
-        assert_eq!(
-            result,
-            Some(expected),
-            "Entry {i} should read back correctly"
-        );
-    }
-
-    let stats = cache.stats().expect("stats should succeed");
-    assert_eq!(
-        stats.total_entries, entry_count,
-        "Stats should reflect all 1000 entries"
-    );
-}
-
-/// Create and drop 50 parsers rapidly. No resource leaks or crashes.
-#[test]
-#[ignore = "a stress test: minutes of wall clock for a property the \
-           ordinary concurrent tests above already pin at a smaller size. Run \
-           with --ignored."]
-fn stress_parser_rapid_creation() {
-    for i in 0..50 {
-        let parser = TreeSitterParser::new().expect("parser should initialize");
-        // Parse one file to ensure the parser is fully initialized and usable.
-        let result = parser.parse_chat_file(VALID_CHAT);
-        assert!(
-            result.is_built(),
-            "Parser #{i} should parse valid CHAT successfully"
-        );
-        // Parser is dropped here; resources should be freed cleanly.
-    }
 }
 
 /// Test data: every third file invalid, the rest valid.

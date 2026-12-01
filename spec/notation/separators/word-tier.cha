@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+@Media:	word-tier, audio
+*CHI:	Mommy , I want it ‡ okay . 0_400
+%wor:	Mommy 0_100 , I 100_200 want 200_300 it 300_350 ‡ okay 350_400 .
+@End

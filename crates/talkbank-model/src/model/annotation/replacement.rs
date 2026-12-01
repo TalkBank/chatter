@@ -69,6 +69,7 @@ impl ReplacementWords {
     }
 
     /// Borrow the words without permitting collection resizing.
+    #[must_use]
     pub fn as_slice(&self) -> &[Word] {
         &self.0
     }
@@ -79,6 +80,7 @@ impl ReplacementWords {
     }
 
     /// Consume the proof before resizing or filtering; rebuilding rechecks it.
+    #[must_use]
     pub fn into_vec(self) -> Vec<Word> {
         self.0
     }
@@ -151,22 +153,12 @@ impl crate::validation::Validate for ReplacementWords {
         errors: &impl crate::ErrorSink,
     ) {
         for replacement_word in &self.0 {
+            // The word's own validation measures its spoken material once
+            // and reports a word with none (E209); nothing here asks again.
             replacement_word.validate(context, errors);
 
-            if !crate::validation::word::structure::has_spoken_material(replacement_word) {
-                errors.report(
-                    crate::ParseError::at_location(
-                        crate::ErrorCode::EmptySpokenContent,
-                        crate::Severity::Error,
-                        replacement_word.location,
-                        "Replacement word is empty",
-                    )
-                    .with_suggestion("Remove empty word from replacement or fix parsing issue"),
-                );
-            }
-
             if let Some(error) = replacement_omission_diagnostic(
-                replacement_word.category.as_ref(),
+                replacement_word.category(),
                 replacement_word.location,
             ) {
                 errors.report(error);
@@ -176,7 +168,6 @@ impl crate::validation::Validate for ReplacementWords {
                 errors.report(
                     crate::ParseError::at_location(
                         crate::ErrorCode::ReplacementContainsUntranscribed,
-                        crate::Severity::Error,
                         replacement_word.location,
                         "Replacement word cannot be untranscribed (xxx, yyy, www)",
                     )
@@ -191,7 +182,9 @@ impl crate::validation::Validate for ReplacementWords {
 
 /// Diagnose an actual omission prefix in a replacement, even when its word
 /// body is incomplete and cannot be represented by a model `Word`.
+///
 /// Location chooses the diagnostic position, never whether the rule applies.
+#[must_use]
 pub fn replacement_omission_diagnostic(
     category: Option<&crate::model::WordCategory>,
     location: crate::Location,
@@ -200,17 +193,18 @@ pub fn replacement_omission_diagnostic(
         Some(crate::model::WordCategory::Omission) => Some(
             crate::ParseError::at_location(
                 crate::ErrorCode::ReplacementContainsOmission,
-                crate::Severity::Error,
                 location,
                 "Replacement word cannot be an omission (0-prefix)",
             )
             .with_suggestion("Remove the 0 prefix from replacement words"),
         ),
         None
-        | Some(crate::model::WordCategory::Nonword)
-        | Some(crate::model::WordCategory::CAOmission)
-        | Some(crate::model::WordCategory::PhonologicalFragment)
-        | Some(crate::model::WordCategory::Filler) => None,
+        | Some(
+            crate::model::WordCategory::Nonword
+            | crate::model::WordCategory::CAOmission
+            | crate::model::WordCategory::PhonologicalFragment
+            | crate::model::WordCategory::Filler,
+        ) => None,
     }
 }
 
@@ -222,7 +216,7 @@ pub fn replacement_omission_diagnostic(
 ///
 /// - [Replacement scope](https://talkbank.org/0info/manuals/CHAT.html#Replacement_Scope)
 #[derive(
-    Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift, Default,
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift, Default,
 )]
 #[serde(transparent)]
 #[schemars(transparent)]
@@ -232,12 +226,14 @@ crate::collection_newtype_ops!(ReplacedWordAnnotations, ContentAnnotation);
 
 impl ReplacedWordAnnotations {
     /// Wraps scoped annotations attached to a replaced word.
-    pub fn new(annotations: Vec<ContentAnnotation>) -> Self {
+    #[must_use]
+    pub const fn new(annotations: Vec<ContentAnnotation>) -> Self {
         Self(annotations)
     }
 
     /// Returns `true` when no scoped annotations are present.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
@@ -336,13 +332,13 @@ impl IntoIterator for ReplacedWordAnnotations {
 ///
 /// // Single word replacement
 /// let replacement = Replacement::from_word(
-///     Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::non_empty_literal!("dog")))
+///     Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!("dog")))
 /// );
 ///
 /// // Multi-word replacement
 /// let replacement = Replacement::new(talkbank_model::model::annotation::ReplacementWords::new(vec![
-///     Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::non_empty_literal!("went"))),
-///     Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::non_empty_literal!("home"))),
+///     Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!("went"))),
+///     Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!("home"))),
 /// ]).expect("nonempty words"));
 /// ```
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
@@ -358,7 +354,8 @@ impl Replacement {
     /// Builds replacement payload from one or more intended words.
     ///
     /// The argument already proves collection nonemptiness.
-    pub fn new(words: ReplacementWords) -> Self {
+    #[must_use]
+    pub const fn new(words: ReplacementWords) -> Self {
         Self { words }
     }
 
@@ -408,7 +405,7 @@ impl crate::validation::Validate for Replacement {
 ///
 /// - **word**: What was actually said
 /// - **replacement**: What should have been said (one or more words)
-/// - **scoped_annotations**: Optional error codes, explanations, etc.
+/// - **`scoped_annotations`**: Optional error codes, explanations, etc.
 ///
 /// # CHAT Manual Reference
 ///
@@ -424,15 +421,15 @@ impl crate::validation::Validate for Replacement {
 /// // Simple replacement
 /// let replaced = ReplacedWord::new(
 ///     Location::Unlocated,
-///     Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::non_empty_literal!("doggie"))),
-///     Replacement::from_word(Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::non_empty_literal!("dog"))))
+///     Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!("doggie"))),
+///     Replacement::from_word(Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!("dog"))))
 /// );
 ///
 /// // With error annotation
 /// let replaced = ReplacedWord::new(
 ///     Location::Unlocated,
-///     Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::non_empty_literal!("goed"))),
-///     Replacement::from_word(Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::non_empty_literal!("went"))))
+///     Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!("goed"))),
+///     Replacement::from_word(Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!("went"))))
 /// ).with_scoped_annotations(vec![
 ///     ContentAnnotation::Error(ScopedError { code: Some("grammar".into()) })
 /// ]);
@@ -482,6 +479,7 @@ impl ReplacedWord {
     }
 
     /// Replaces scoped annotations attached to this replaced word.
+    #[must_use]
     pub fn with_scoped_annotations(mut self, scoped: Vec<ContentAnnotation>) -> Self {
         self.scoped_annotations = scoped.into();
         self
@@ -510,11 +508,10 @@ impl crate::validation::Validate for ReplacedWord {
         self.word.validate(context, errors);
 
         // E387: Check if replacement is used with phonological fragment
-        if let Some(crate::model::WordCategory::PhonologicalFragment) = self.word.category {
+        if self.word.category() == Some(&crate::model::WordCategory::PhonologicalFragment) {
             errors.report(
                 crate::ParseError::at_location(
                     crate::ErrorCode::ReplacementOnFragment,
-                    crate::Severity::Error,
                     self.word.location,
                     "Replacement [: text] is not allowed for fragments",
                 )
@@ -525,11 +522,10 @@ impl crate::validation::Validate for ReplacedWord {
         }
 
         // E388: Check if replacement is used with nonword
-        if let Some(crate::model::WordCategory::Nonword) = self.word.category {
+        if self.word.category() == Some(&crate::model::WordCategory::Nonword) {
             errors.report(
                 crate::ParseError::at_location(
                     crate::ErrorCode::ReplacementOnNonword,
-                    crate::Severity::Error,
                     self.word.location,
                     "Replacement [: text] is not allowed for nonwords",
                 )
@@ -540,11 +536,10 @@ impl crate::validation::Validate for ReplacedWord {
         }
 
         // E389: Check if replacement is used with filler
-        if let Some(crate::model::WordCategory::Filler) = self.word.category {
+        if self.word.category() == Some(&crate::model::WordCategory::Filler) {
             errors.report(
                 crate::ParseError::at_location(
                     crate::ErrorCode::ReplacementOnFiller,
-                    crate::Severity::Error,
                     self.word.location,
                     "Replacement [: text] is not allowed for fillers",
                 )
@@ -576,11 +571,19 @@ mod tests {
     use crate::model::WordCategory;
     use crate::{DiagnosticLocation, ErrorCode, Location};
 
+    /// Guards: Only lexical omission category violates replacement policy even when unlocated.
+    /// Kind: policy
+    /// Not a type: Replacement omission diagnostics consume a typed category independent of
+    ///   optional source location. Five other optional categories must remain exempt while Omission
+    ///   yields its exact diagnostic code.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn replacement_omission_policy_depends_on_category_not_location() {
+    fn replacement_omission_policy_depends_on_category_not_location()
+    -> Result<(), Box<dyn std::error::Error>> {
         let error =
             replacement_omission_diagnostic(Some(&WordCategory::Omission), Location::Unlocated)
-                .expect("an unlocated omission still violates the replacement rule");
+                .ok_or("an unlocated omission still violates the replacement rule")?;
         assert_eq!(error.code, ErrorCode::ReplacementContainsOmission);
         assert_eq!(error.location, DiagnosticLocation::Unlocated);
         for category in [
@@ -594,5 +597,6 @@ mod tests {
                 replacement_omission_diagnostic(category.as_ref(), Location::Unlocated).is_none()
             );
         }
+        Ok(())
     }
 }

@@ -1,7 +1,7 @@
 //! Unified dependent-tier model used by utterance storage/serialization.
 //!
 //! CHAT reference anchors:
-//! - [Dependent tiers](https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers)
+//! - [Dependent tiers](https://talkbank.org/0info/manuals/CHAT.html#DependentTiers)
 //! - [Morphological tier](https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier)
 //! - [Grammatical relations tier](https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier)
 //! - [Word tier](https://talkbank.org/0info/manuals/CHAT.html#Word_Tier)
@@ -79,7 +79,7 @@ mod label_admission_tests;
 ///
 /// # References
 ///
-/// - [CHAT Manual: Dependent Tiers](https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers)
+/// - [CHAT Manual: Dependent Tiers](https://talkbank.org/0info/manuals/CHAT.html#DependentTiers)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
 #[serde(tag = "type", content = "data")]
 pub enum DependentTier {
@@ -89,31 +89,72 @@ pub enum DependentTier {
     Mor(MorTier),
 
     /// Unparsed morphology source. Preserves the tier slot but is always invalid.
-    UnparsedMor(super::UnparsedTier),
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
+    UnparsedMor(super::UnparsedStructuredTier<super::MorLine>),
 
     /// Unparsed grammar source, retained without inventing a dependency graph.
-    UnparsedGra(super::UnparsedTier),
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
+    UnparsedGra(super::UnparsedStructuredTier<super::GraLine>),
 
     /// Unparsed actual phonology source; retains identity without parsed items.
-    UnparsedPho(super::UnparsedTier),
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
+    UnparsedPho(super::UnparsedStructuredTier<super::PhoLine>),
 
     /// Unparsed model phonology source; retains identity without parsed items.
-    UnparsedMod(super::UnparsedTier),
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
+    UnparsedMod(super::UnparsedStructuredTier<super::ModLine>),
 
     /// Unparsed gesture/sign source; retains identity without parsed items.
-    UnparsedSin(super::UnparsedTier),
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
+    UnparsedSin(super::UnparsedStructuredTier<super::SinLine>),
 
     /// Unparsed word-timing source; retains identity without trusted timing items.
-    UnparsedWor(super::UnparsedTier),
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
+    UnparsedWor(super::UnparsedStructuredTier<super::WorLine>),
 
     /// Unparsed phone alignment source, retained without inventing alignment pairs.
-    UnparsedPhoaln(super::UnparsedTier),
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
+    UnparsedPhoaln(super::phon::RefusedPhonTier<super::phon::PhoalnRelation>),
+
+    /// Unparsed model syllabification, retained without inventing word boundaries.
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
+    UnparsedModsyl(super::phon::RefusedPhonTier<super::phon::ModsylRelation>),
+
+    /// Unparsed actual syllabification, retained without inventing word boundaries.
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
+    UnparsedPhosyl(super::phon::RefusedPhonTier<super::phon::PhosylRelation>),
 
     /// Unparsed phone interval source, retained without inventing intervals.
-    UnparsedXphoint(super::UnparsedTier),
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
+    UnparsedPhoint(super::phon::RefusedPhonTier<super::phon::PhointRelation>),
 
-    /// Rejected text source, preserved without silently deleting malformed tokens.
-    UnparsedText(super::UnparsedTextTier),
+    /// A free-text tier whose body could not be read: its label and the
+    /// location of its line, and no body text. Never a parsed text tier; a
+    /// document holding one is not error-free, so no writer receives it.
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
+    UnreadableText(super::UnreadableTextTier),
 
     /// Grammatical relations tier (%gra)
     /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier>
@@ -167,7 +208,6 @@ pub enum DependentTier {
     /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#Cohesion_Tier>
     Coh(TextTier),
     /// Definition tier (%def)
-    /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#Definitions_Tier>
     Def(TextTier),
     /// English translation tier (%eng)
     /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#English_Tier>
@@ -184,17 +224,17 @@ pub enum DependentTier {
     /// Syllabified model phonology tier (%modsyl), Phon project.
     /// Syllable-structured representation of the target/model pronunciation.
     /// Aligns content-based with `%mod`.
-    Modsyl(super::phon::SylTier),
+    Modsyl(super::phon::ModsylTier),
     /// Syllabified actual phonology tier (%phosyl), Phon project.
     /// Syllable-structured representation of the actual production.
     /// Aligns content-based with `%pho`.
-    Phosyl(super::phon::SylTier),
+    Phosyl(super::phon::PhosylTier),
     /// Phonological alignment tier (%phoaln), Phon project.
     /// Segmental alignment between target and actual IPA, word-by-word.
     Phoaln(super::phon::PhoalnTier),
-    /// Phone interval tier (%xphoint), Phon project.
+    /// Phone interval tier (%phoint), Phon project.
     /// Per-phone time intervals (`\u{0015}` bullets) segmenting each `%pho` word.
-    Xphoint(super::phon::XphointTier),
+    Phoint(super::phon::PhointTier),
     /// Gloss tier (%gls)
     /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#Gloss_Tier>
     Gls(TextTier),
@@ -232,9 +272,11 @@ pub enum DependentTier {
 /// %gls, %ort, %par, %tim.
 ///
 /// References:
-/// - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+/// - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 /// - <https://talkbank.org/0info/manuals/CHAT.html#Comment_Tier>
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(transparent)]
 pub struct TextTier {
     /// Plain text payload, absent when the tier declares nothing.
@@ -309,6 +351,7 @@ impl TextTier {
     /// unwrap, because "the text of this tier" genuinely is nothing. Callers
     /// that must distinguish "empty" from "absent" read [`Self::content`]
     /// directly; the validator is the one that cares.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         self.content.as_deref().unwrap_or("")
     }
@@ -328,7 +371,9 @@ impl std::fmt::Display for TextTier {
 /// beyond the standard CHAT dependent tier types.
 ///
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#User_Defined_Tiers>
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct UserDefinedDependentTier {
     /// The tier label including the 'x' prefix (e.g., "xmor" for %xmor).
     pub label: super::UserDefinedDependentTierLabel,
@@ -352,7 +397,9 @@ pub struct UserDefinedDependentTier {
 
 /// An observed unsupported tier, retained for diagnostics and serialization.
 /// Its recovery label is deliberately distinct from an admitted custom label.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct UnsupportedDependentTier {
     /// Observed label, without the percent sign.
     pub label: RecoveryText,
@@ -372,117 +419,127 @@ impl super::WriteChat for DependentTier {
     /// fixed `%tag:\t` prefix followed by raw payload text.
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         match self {
-            DependentTier::UnparsedText(t) => t.write_chat(w),
+            // No text is known for an unreadable body, so there is nothing to
+            // write (the utterance writer skips the whole line). A recovered
+            // model holding one does not reproduce its source, which is what
+            // the loss checks (`Rewrite`, the in-place editors' byte
+            // comparison) detect; no writer accepts such a model, because
+            // writers take an `ErrorFreeChatFile`.
+            Self::UnreadableText(_) => Ok(()),
             // Structured tiers, delegate to tier's WriteChat impl
-            DependentTier::Mor(t) => t.write_chat(w),
-            DependentTier::UnparsedMor(t)
-            | DependentTier::UnparsedGra(t)
-            | DependentTier::UnparsedPho(t)
-            | DependentTier::UnparsedMod(t)
-            | DependentTier::UnparsedSin(t)
-            | DependentTier::UnparsedWor(t)
-            | DependentTier::UnparsedPhoaln(t)
-            | DependentTier::UnparsedXphoint(t) => t.write_chat(w),
-            DependentTier::Gra(t) => t.write_chat(w),
-            DependentTier::Pho(t) => t.write_chat(w),
-            DependentTier::Mod(t) => t.write_chat(w),
-            DependentTier::Sin(t) => t.write_chat(w),
-            DependentTier::Act(t) => t.write_chat(w),
-            DependentTier::Cod(t) => t.write_chat(w),
+            Self::Mor(t) => t.write_chat(w),
+            Self::UnparsedMor(t) => t.write_chat(w),
+            Self::UnparsedGra(t) => t.write_chat(w),
+            Self::UnparsedPho(t) => t.write_chat(w),
+            Self::UnparsedMod(t) => t.write_chat(w),
+            Self::UnparsedSin(t) => t.write_chat(w),
+            Self::UnparsedWor(t) => t.write_chat(w),
+            Self::UnparsedModsyl(t) => t.write_chat(w),
+            Self::UnparsedPhosyl(t) => t.write_chat(w),
+            Self::UnparsedPhoaln(t) => t.write_chat(w),
+            Self::UnparsedPhoint(t) => t.write_chat(w),
+            Self::Gra(t) => t.write_chat(w),
+            Self::Pho(t) | Self::Mod(t) => {
+                w.write_char('%')?;
+                w.write_str(self.kind())?;
+                w.write_str(":\t")?;
+                t.write_content(w)
+            }
+            Self::Sin(t) => t.write_chat(w),
+            Self::Act(t) => t.write_chat(w),
+            Self::Cod(t) => t.write_chat(w),
 
             // Text tiers with structured content (have WriteChat impl)
-            DependentTier::Add(t) => t.write_chat(w),
-            DependentTier::Com(t) => t.write_chat(w),
-            DependentTier::Exp(t) => t.write_chat(w),
-            DependentTier::Gpx(t) => t.write_chat(w),
-            DependentTier::Int(t) => t.write_chat(w),
-            DependentTier::Sit(t) => t.write_chat(w),
-            DependentTier::Spa(t) => t.write_chat(w),
+            Self::Add(t) => t.write_chat(w),
+            Self::Com(t) => t.write_chat(w),
+            Self::Exp(t) => t.write_chat(w),
+            Self::Gpx(t) => t.write_chat(w),
+            Self::Int(t) => t.write_chat(w),
+            Self::Sit(t) => t.write_chat(w),
+            Self::Spa(t) => t.write_chat(w),
 
             // Simple text tiers (just string content)
-            DependentTier::Alt(s) => {
+            Self::Alt(s) => {
                 w.write_str("%alt:\t")?;
                 w.write_str(s.as_str())
             }
-            DependentTier::Coh(s) => {
+            Self::Coh(s) => {
                 w.write_str("%coh:\t")?;
                 w.write_str(s.as_str())
             }
-            DependentTier::Def(s) => {
+            Self::Def(s) => {
                 w.write_str("%def:\t")?;
                 w.write_str(s.as_str())
             }
-            DependentTier::Eng(s) => {
+            Self::Eng(s) => {
                 w.write_str("%eng:\t")?;
                 w.write_str(s.as_str())
             }
-            DependentTier::Err(s) => {
+            Self::Err(s) => {
                 w.write_str("%err:\t")?;
                 w.write_str(s.as_str())
             }
-            DependentTier::Fac(s) => {
+            Self::Fac(s) => {
                 w.write_str("%fac:\t")?;
                 w.write_str(s.as_str())
             }
-            DependentTier::Flo(s) => {
+            Self::Flo(s) => {
                 w.write_str("%flo:\t")?;
                 w.write_str(s.as_str())
             }
-            DependentTier::Modsyl(t) => t.write_chat(w),
-            DependentTier::Phosyl(t) => t.write_chat(w),
-            DependentTier::Phoaln(t) => t.write_chat(w),
-            DependentTier::Xphoint(t) => t.write_chat(w),
-            DependentTier::Gls(s) => {
+            // Each writes the prefix its relation names.
+            Self::Modsyl(t) => t.write_chat(w),
+            Self::Phosyl(t) => t.write_chat(w),
+            Self::Phoaln(t) => t.write_chat(w),
+            Self::Phoint(t) => t.write_chat(w),
+            Self::Gls(s) => {
                 w.write_str("%gls:\t")?;
                 w.write_str(s.as_str())
             }
-            DependentTier::Ort(s) => {
+            Self::Ort(s) => {
                 w.write_str("%ort:\t")?;
                 w.write_str(s.as_str())
             }
-            DependentTier::Par(s) => {
+            Self::Par(s) => {
                 w.write_str("%par:\t")?;
                 w.write_str(s.as_str())
             }
-            DependentTier::Tim(t) => {
+            Self::Tim(t) => {
                 w.write_str("%tim:\t")?;
                 w.write_str(t.as_str())
             }
 
             // Word timing tier, delegate to WriteChat
-            DependentTier::Wor(t) => t.write_chat(w),
+            Self::Wor(t) => t.write_chat(w),
 
             // User-defined tier (%xLABEL:\tcontent)
             // Label already includes 'x' prefix (e.g., "xmor" for %xmor)
-            DependentTier::UserDefined(tier) => match &tier.content {
-                Some(content) => {
+            Self::UserDefined(tier) => {
+                if let Some(content) = &tier.content {
                     w.write_str("%")?;
                     crate::model::WriteChat::write_chat(&tier.label, w)?;
                     w.write_str(":\t")?;
                     crate::model::WriteChat::write_chat(&content, w)
-                }
-                // An empty tier roundtrips as the bare line it came from.
-                None => {
+                } else {
                     w.write_str("%")?;
                     crate::model::WriteChat::write_chat(&tier.label, w)?;
                     w.write_str(":\t")
                 }
-            },
+            }
 
             // Unsupported/unknown tier, same serialization as UserDefined
-            DependentTier::Unsupported(tier) => match &tier.content {
-                Some(content) => {
+            Self::Unsupported(tier) => {
+                if let Some(content) = &tier.content {
                     w.write_str("%")?;
                     crate::model::WriteChat::write_chat(&tier.label, w)?;
                     w.write_str(":\t")?;
                     crate::model::WriteChat::write_chat(&content, w)
-                }
-                None => {
+                } else {
                     w.write_str("%")?;
                     crate::model::WriteChat::write_chat(&tier.label, w)?;
                     w.write_str(":\t")
                 }
-            },
+            }
         }
     }
 }

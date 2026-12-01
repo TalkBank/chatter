@@ -435,11 +435,7 @@ expression: snapshot
                   "type": "text"
                 }
               ],
-              "lang": {
-                "code": "eng",
-                "type": "explicit"
-              },
-              "raw_text": "cookies@s:eng",
+              "raw_text": "cookies",
               "type": "word"
             }
           ],

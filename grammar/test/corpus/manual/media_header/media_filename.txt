@@ -21,7 +21,7 @@ media_header: bare filename with a dot (attested: BA3 writes media stems verbati
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -30,19 +30,19 @@ media_header: bare filename with a dot (attested: BA3 writes media stems verbati
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -68,7 +68,7 @@ media_header: bare filename with a dot (attested: BA3 writes media stems verbati
     (line
       (media_header
         (media_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (media_contents
@@ -123,7 +123,7 @@ media_header: bare filename with CJK (attested: HK Cantonese corpus)
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -132,19 +132,19 @@ media_header: bare filename with CJK (attested: HK Cantonese corpus)
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -170,7 +170,7 @@ media_header: bare filename with CJK (attested: HK Cantonese corpus)
     (line
       (media_header
         (media_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (media_contents
@@ -225,7 +225,7 @@ media_header: bare filename with an interior space (attested: STD14_MAIN_Cat Ret
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -234,19 +234,19 @@ media_header: bare filename with an interior space (attested: STD14_MAIN_Cat Ret
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -272,7 +272,7 @@ media_header: bare filename with an interior space (attested: STD14_MAIN_Cat Ret
     (line
       (media_header
         (media_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (media_contents
@@ -327,7 +327,7 @@ media_header: bare filename with a close paren (attested: SD11__Srep_Mixed_Cloe_
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -336,19 +336,19 @@ media_header: bare filename with a close paren (attested: SD11__Srep_Mixed_Cloe_
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -374,7 +374,7 @@ media_header: bare filename with a close paren (attested: SD11__Srep_Mixed_Cloe_
     (line
       (media_header
         (media_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (media_contents
@@ -429,7 +429,7 @@ media_header: space before the comma is not part of the filename
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -438,19 +438,19 @@ media_header: space before the comma is not part of the filename
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -476,7 +476,7 @@ media_header: space before the comma is not part of the filename
     (line
       (media_header
         (media_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (media_contents
@@ -532,7 +532,7 @@ media_header: quoted URL keeps working
     (line
       (languages_header
         (languages_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (languages_contents
@@ -541,19 +541,19 @@ media_header: quoted URL keeps working
     (line
       (participants_header
         (participants_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (participants_contents
           (participant
             (speaker)
-            (whitespaces)
+            (participant_word_separator)
             (participant_word)))
         (newline)))
     (line
       (id_header
         (id_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (id_contents
@@ -579,7 +579,7 @@ media_header: quoted URL keeps working
     (line
       (media_header
         (media_prefix)
-        (header_sep
+        (value_header_sep
           (colon)
           (tab))
         (media_contents

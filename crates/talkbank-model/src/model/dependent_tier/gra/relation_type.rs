@@ -124,11 +124,13 @@ impl GrammaticalRelationType {
     }
 
     /// The canonical label for an explicitly constructed utterance root.
+    #[must_use]
     pub fn root() -> Self {
         Self(crate::model::pos_interner().intern("ROOT"))
     }
 
     /// Borrow the admitted label with its original case and subtype intact.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -196,6 +198,19 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
+    // Test concurrency gra-relation-type-isolation: tests retain their values and avoid resetting
+    // or counting the shared interner.
+
+    // Test state gra-relation-type-state: the synchronized relation-label interner supplies real
+    // simultaneous allocation identities. All JSON and labels are local.
+
+    /// Guards: Constructor and JSON refuse separators, controls and invalid label starts.
+    /// Kind: wire
+    /// Not a type: `GrammaticalRelationType` privately retains lexical admission and interned
+    ///   storage, with contextual vocabulary validation separate. Untrusted label bytes must be
+    ///   checked before lexical proof exists.
+    /// State: [gra-relation-type-state]
+    /// Concurrency: [gra-relation-type-isolation]
     #[test]
     fn relation_label_wire_refuses_non_tokens() {
         for text in [
@@ -220,8 +235,16 @@ mod tests {
         }
     }
 
+    /// Guards: Open relation labels retain case, subtype text and unknown heads through JSON.
+    /// Kind: wire
+    /// Not a type: `GrammaticalRelationType` privately retains lexical admission and interned
+    ///   storage, with contextual vocabulary validation separate. The lexical boundary must
+    ///   preserve actual input without inventing vocabulary validity.
+    /// State: [gra-relation-type-state]
+    /// Concurrency: [gra-relation-type-isolation]
     #[test]
-    fn lexical_admission_preserves_case_custom_subtypes_and_unknown_heads() {
+    fn lexical_admission_preserves_case_custom_subtypes_and_unknown_heads()
+    -> Result<(), Box<dyn std::error::Error>> {
         for text in [
             "ROOT",
             "root",
@@ -231,58 +254,80 @@ mod tests {
             "A--B",
             "CUSTOM42-",
         ] {
-            let label = GrammaticalRelationType::new(text).unwrap();
+            let label = GrammaticalRelationType::new(text)?;
             assert_eq!(label.as_str(), text);
+            assert_eq!(serde_json::to_value(&label)?, serde_json::json!(text));
             assert_eq!(
-                serde_json::to_value(&label).unwrap(),
-                serde_json::json!(text)
-            );
-            assert_eq!(
-                serde_json::from_value::<GrammaticalRelationType>(serde_json::json!(text)).unwrap(),
+                serde_json::from_value::<GrammaticalRelationType>(serde_json::json!(text))?,
                 label
             );
         }
         assert_eq!(
             GrammaticalRelationType::root(),
-            GrammaticalRelationType::new("ROOT").unwrap()
+            GrammaticalRelationType::new("ROOT")?
         );
+        Ok(())
     }
 
     /// Identical labels are interned to the same backing allocation.
     ///
     /// Pointer equality keeps hot-path comparisons cheap in parser/model code.
+    /// Guards: Repeated ROOT labels share the actual held allocation.
+    /// Kind: measurement
+    /// Not a type: `GrammaticalRelationType` privately retains lexical admission and interned
+    ///   storage, with contextual vocabulary validation separate. An Arc type cannot establish
+    ///   deduplication across separate admissions.
+    /// State: [gra-relation-type-state]
+    /// Concurrency: [gra-relation-type-isolation]
     #[test]
-    fn test_gra_type_interning() {
-        let root1 = GrammaticalRelationType::new("ROOT").unwrap();
-        let root2 = GrammaticalRelationType::new("ROOT").unwrap();
+    fn test_gra_type_interning() -> Result<(), Box<dyn std::error::Error>> {
+        let root1 = GrammaticalRelationType::new("ROOT")?;
+        let root2 = GrammaticalRelationType::new("ROOT")?;
 
         // Same Arc (pointer equality) - strings should be interned
         assert!(Arc::ptr_eq(&root1.0, &root2.0));
         assert_eq!(root1.as_str(), "ROOT");
         assert_eq!(root2.as_str(), "ROOT");
+        Ok(())
     }
 
     /// Distinct labels keep distinct interned allocations.
     ///
     /// This prevents accidental aliasing across unrelated dependency labels.
+    /// Guards: ROOT and NSUBJ retain distinct labels and allocations.
+    /// Kind: measurement
+    /// Not a type: `GrammaticalRelationType` privately retains lexical admission and interned
+    ///   storage, with contextual vocabulary validation separate. The interner must preserve actual
+    ///   key identity.
+    /// State: [gra-relation-type-state]
+    /// Concurrency: [gra-relation-type-isolation]
     #[test]
-    fn test_gra_type_different_values() {
-        let root = GrammaticalRelationType::new("ROOT").unwrap();
-        let subj = GrammaticalRelationType::new("NSUBJ").unwrap();
+    fn test_gra_type_different_values() -> Result<(), Box<dyn std::error::Error>> {
+        let root = GrammaticalRelationType::new("ROOT")?;
+        let subj = GrammaticalRelationType::new("NSUBJ")?;
 
         // Different values - different Arcs
         assert!(!Arc::ptr_eq(&root.0, &subj.0));
         assert_eq!(root.as_str(), "ROOT");
         assert_eq!(subj.as_str(), "NSUBJ");
+        Ok(())
     }
 
     /// Display output preserves the original relation label text.
     ///
     /// This is required for lossless `%gra` roundtripping.
+    /// Guards: OBJ displays with its exact authored label.
+    /// Kind: transcript
+    /// Not a type: `GrammaticalRelationType` privately retains lexical admission and interned
+    ///   storage, with contextual vocabulary validation separate. Private lexical admission cannot
+    ///   certify the formatter's output bytes.
+    /// State: [gra-relation-type-state]
+    /// Concurrency: [gra-relation-type-isolation]
     #[test]
-    fn test_gra_type_display() {
-        let rel = GrammaticalRelationType::new("OBJ").unwrap();
+    fn test_gra_type_display() -> Result<(), Box<dyn std::error::Error>> {
+        let rel = GrammaticalRelationType::new("OBJ")?;
         assert_eq!(rel.to_string(), "OBJ");
-        assert_eq!(format!("{}", rel), "OBJ");
+        assert_eq!(format!("{rel}"), "OBJ");
+        Ok(())
     }
 }

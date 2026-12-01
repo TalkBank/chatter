@@ -109,16 +109,18 @@ when their content and validation policy match.
 ## Suppressing Specific Errors
 
 Some corpora have known issues that should not block CI. Use `--suppress`
-to ignore specific error codes or named groups:
+to ignore specific error codes:
 
 ```bash
-chatter validate corpus/ --suppress E726,E727,E728 --tui-mode disable
+chatter validate corpus/ --suppress E726,E727 --tui-mode disable
 ```
 
-Or use the named group shorthand:
+`--suppress` takes individual codes only, so each check a run sets aside is
+named. There is no selector for a whole family of checks; the default is
+plain validation:
 
 ```bash
-chatter validate corpus/ --suppress xphon --tui-mode disable
+chatter validate corpus/ --tui-mode disable
 ```
 
 Suppressed errors do not appear in output and do not affect the exit code.

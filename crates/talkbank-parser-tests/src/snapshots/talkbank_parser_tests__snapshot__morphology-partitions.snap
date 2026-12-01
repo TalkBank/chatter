@@ -1,0 +1,379 @@
+---
+source: crates/talkbank-parser-tests/src/snapshot.rs
+expression: snapshot
+---
+{
+  "lines": [
+    {
+      "header": {
+        "type": "utf8"
+      },
+      "line_type": "header"
+    },
+    {
+      "header": {
+        "type": "begin"
+      },
+      "line_type": "header"
+    },
+    {
+      "header": {
+        "codes": [
+          "eng"
+        ],
+        "type": "languages"
+      },
+      "line_type": "header"
+    },
+    {
+      "header": {
+        "entries": [
+          {
+            "details": {
+              "name": null,
+              "role": "Target_Child",
+              "state": "complete"
+            },
+            "speaker_code": "CHI"
+          },
+          {
+            "details": {
+              "name": null,
+              "role": "Mother",
+              "state": "complete"
+            },
+            "speaker_code": "MOT"
+          }
+        ],
+        "type": "participants"
+      },
+      "line_type": "header"
+    },
+    {
+      "header": {
+        "corpus": "sample",
+        "language": [
+          "eng"
+        ],
+        "role": "Target_Child",
+        "speaker": "CHI",
+        "type": "id"
+      },
+      "line_type": "header"
+    },
+    {
+      "header": {
+        "corpus": "sample",
+        "language": [
+          "eng"
+        ],
+        "role": "Mother",
+        "speaker": "MOT",
+        "type": "id"
+      },
+      "line_type": "header"
+    },
+    {
+      "header": {
+        "content": {
+          "segments": [
+            {
+              "text": "Morphology preserves comma and tag positions for GRA, alongside restored and unknown words.",
+              "type": "text"
+            }
+          ]
+        },
+        "type": "comment"
+      },
+      "line_type": "header"
+    },
+    {
+      "dependent_tiers": [
+        {
+          "data": {
+            "items": [
+              {
+                "main": {
+                  "lemma": "see",
+                  "pos": "v"
+                }
+              },
+              {
+                "main": {
+                  "lemma": "cm",
+                  "pos": "cm"
+                }
+              },
+              {
+                "main": {
+                  "lemma": "here",
+                  "pos": "adv"
+                }
+              },
+              {
+                "main": {
+                  "lemma": "‡",
+                  "pos": "punct"
+                }
+              },
+              {
+                "main": {
+                  "lemma": "Mom",
+                  "pos": "n"
+                }
+              }
+            ],
+            "terminator": {
+              "type": "period"
+            },
+            "tier_type": "Mor"
+          },
+          "type": "Mor"
+        },
+        {
+          "data": {
+            "relations": [
+              {
+                "head": 0,
+                "index": 1,
+                "relation": "ROOT"
+              },
+              {
+                "head": 1,
+                "index": 2,
+                "relation": "PUNCT"
+              },
+              {
+                "head": 1,
+                "index": 3,
+                "relation": "ADVMOD"
+              },
+              {
+                "head": 1,
+                "index": 4,
+                "relation": "PUNCT"
+              },
+              {
+                "head": 1,
+                "index": 5,
+                "relation": "VOCATIVE"
+              },
+              {
+                "head": 1,
+                "index": 6,
+                "relation": "PUNCT"
+              }
+            ],
+            "tier_type": "Gra"
+          },
+          "type": "Gra"
+        }
+      ],
+      "line_type": "utterance",
+      "main": {
+        "content": {
+          "content": [
+            {
+              "cleaned_text": "see",
+              "content": [
+                {
+                  "content": "see",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "see",
+              "type": "word"
+            },
+            {
+              "kind": "comma",
+              "type": "separator"
+            },
+            {
+              "cleaned_text": "here",
+              "content": [
+                {
+                  "content": "here",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "here",
+              "type": "word"
+            },
+            {
+              "kind": "vocative",
+              "type": "separator"
+            },
+            {
+              "cleaned_text": "Mom",
+              "content": [
+                {
+                  "content": "Mom",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "Mom",
+              "type": "word"
+            }
+          ],
+          "terminator": {
+            "type": "period"
+          }
+        },
+        "speaker": "CHI"
+      }
+    },
+    {
+      "dependent_tiers": [
+        {
+          "data": {
+            "items": [
+              {
+                "main": {
+                  "lemma": "I",
+                  "pos": "pro"
+                }
+              },
+              {
+                "main": {
+                  "lemma": "want",
+                  "pos": "v"
+                }
+              },
+              {
+                "main": {
+                  "lemma": "this",
+                  "pos": "pro"
+                }
+              }
+            ],
+            "terminator": {
+              "type": "period"
+            },
+            "tier_type": "Mor"
+          },
+          "type": "Mor"
+        },
+        {
+          "data": {
+            "relations": [
+              {
+                "head": 2,
+                "index": 1,
+                "relation": "NSUBJ"
+              },
+              {
+                "head": 0,
+                "index": 2,
+                "relation": "ROOT"
+              },
+              {
+                "head": 2,
+                "index": 3,
+                "relation": "OBJ"
+              },
+              {
+                "head": 2,
+                "index": 4,
+                "relation": "PUNCT"
+              }
+            ],
+            "tier_type": "Gra"
+          },
+          "type": "Gra"
+        }
+      ],
+      "line_type": "utterance",
+      "main": {
+        "content": {
+          "content": [
+            {
+              "cleaned_text": "I",
+              "content": [
+                {
+                  "content": "I",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "I",
+              "type": "word"
+            },
+            {
+              "cleaned_text": "want",
+              "content": [
+                {
+                  "content": "wan",
+                  "type": "text"
+                },
+                {
+                  "content": [
+                    {
+                      "content": "t",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "shortening"
+                }
+              ],
+              "raw_text": "wan(t)",
+              "type": "word"
+            },
+            {
+              "cleaned_text": "this",
+              "content": [
+                {
+                  "content": "thi",
+                  "type": "text"
+                },
+                {
+                  "content": {},
+                  "type": "lengthening"
+                },
+                {
+                  "content": "s",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "thi:s",
+              "type": "word"
+            }
+          ],
+          "terminator": {
+            "type": "period"
+          }
+        },
+        "speaker": "CHI"
+      }
+    },
+    {
+      "line_type": "utterance",
+      "main": {
+        "content": {
+          "content": [
+            {
+              "cleaned_text": "xxx",
+              "content": [
+                {
+                  "content": "xxx",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "xxx",
+              "type": "word",
+              "untranscribed": "unintelligible"
+            }
+          ],
+          "terminator": {
+            "type": "period"
+          }
+        },
+        "speaker": "CHI"
+      }
+    },
+    {
+      "header": {
+        "type": "end"
+      },
+      "line_type": "header"
+    }
+  ]
+}

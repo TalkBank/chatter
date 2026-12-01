@@ -53,7 +53,11 @@ pub fn run_fix_s(paths: &[PathBuf], commit: Commit) -> crate::exit_codes::Comman
                 appended_language_codes += stats.appended_language_codes;
             }
             Ok(Committed::Unchanged) => {}
-            Err(error) => {
+            Err(TransformCommitError::Admission(error)) => {
+                eprintln!("ERROR: internal transform admission failed: {error}");
+                return Err(crate::exit_codes::ReportedFailure::Internal.into());
+            }
+            Err(TransformCommitError::Publication(error)) => {
                 refused_files += 1;
                 eprintln!("ERROR: cannot publish {display}: {error}");
             }

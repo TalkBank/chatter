@@ -256,6 +256,15 @@ mod tests {
     /// parallelism runs one worker, and otherwise the requested count or the
     /// reported parallelism is used as given. A requested zero is not a case
     /// here: the request is a `NonZeroUsize`.
+    /// Guards: Worker-count selection honors request then observed parallelism then the one-worker
+    ///   fallback.
+    /// Kind: boundary
+    /// Not a type: NonZeroUsize admits positive worker capacity and WorkQueue owns channel-backed
+    ///   item consumption. PoolOutcome retains spawn and unwind results independently of returned
+    ///   worker values. Pure injected eight-way and unavailable parallelism observations must
+    ///   produce exactly 3 8 and 1 workers.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn worker_count_is_the_request_or_the_parallelism_and_never_zero() {
         let eight = || Ok(NonZeroUsize::new(8).unwrap());
@@ -265,8 +274,24 @@ mod tests {
         assert_eq!(worker_count(None, unknown, None).get(), 1);
     }
 
+    // Test concurrency talkbank-transform-worker-pool-isolation: requested widths are explicit and
+    // joins finish every worker. Assertions ignore nondeterministic worker assignment while
+    // requiring exact aggregate delivery or fault evidence.
+
+    // Test state talkbank-transform-worker-pool-state: each case owns the real scoped thread pool
+    // and private work channel because scheduling unwind and stack allocation are the observed
+    // effects.
+
     /// Every item reaches exactly one worker, at width one and above, and
     /// each returned worker contributes one result.
+    /// Guards: Native worker queues deliver every input exactly once at widths one and three.
+    /// Kind: boundary
+    /// Not a type: NonZeroUsize admits positive worker capacity and WorkQueue owns channel-backed
+    ///   item consumption. The real scheduling boundary still determines delivery and unwind
+    ///   behavior. The actual thread/channel pool must return precisely integers 1 through 100
+    ///   without duplication or loss.
+    /// State: [talkbank-transform-worker-pool-state]
+    /// Concurrency: [talkbank-transform-worker-pool-isolation]
     #[test]
     fn every_item_is_taken_exactly_once_at_any_width() {
         for width in [1, 3] {
@@ -284,6 +309,14 @@ mod tests {
     /// A pool never starts more workers than it has items, so one file
     /// (each save under `chatter watch`) is one worker, not one per core;
     /// at least one runs even with nothing to take.
+    /// Guards: Worker startup respects available work while preserving the empty-iterator contract.
+    /// Kind: boundary
+    /// Not a type: NonZeroUsize admits positive worker capacity and WorkQueue owns channel-backed
+    ///   item consumption. The real scheduling boundary still determines delivery and unwind
+    ///   behavior. The real pool must produce 1 3 8 and 1 returned workers for the supplied one
+    ///   three twenty and zero item populations.
+    /// State: [talkbank-transform-worker-pool-state]
+    /// Concurrency: [talkbank-transform-worker-pool-isolation]
     #[test]
     fn a_pool_runs_no_more_workers_than_items() {
         let wide = NonZeroUsize::new(8);
@@ -313,6 +346,14 @@ mod tests {
 
     /// A worker that unwinds is counted, not re-raised; the others' results
     /// survive, and the items the unwound worker took are missing from them.
+    /// Guards: A worker unwind remains visible while surviving workers return.
+    /// Kind: boundary
+    /// Not a type: NonZeroUsize admits positive worker capacity and WorkQueue owns channel-backed
+    ///   item consumption. The real scheduling boundary still determines delivery and unwind
+    ///   behavior. The real item-seven panic must report one unwind and exclude its unfinished
+    ///   output from the returned values.
+    /// State: [talkbank-transform-worker-pool-state]
+    /// Concurrency: [talkbank-transform-worker-pool-isolation]
     #[test]
     fn an_unwinding_worker_is_counted_and_the_rest_return() {
         let run = fan_out(1..=50u32, NonZeroUsize::new(2), |queue| {
@@ -329,7 +370,9 @@ mod tests {
             PoolOutcome::SomeUnwound { unwound_workers } => {
                 assert_eq!(unwound_workers.get(), 1)
             }
-            other => panic!("expected one unwound worker, got {other:?}"),
+            other @ (PoolOutcome::AllReturned | PoolOutcome::CouldNotStart { .. }) => {
+                panic!("expected one unwound worker, got {other:?}")
+            }
         }
         let taken: Vec<u32> = run.results.into_iter().flatten().collect();
         assert!(!taken.contains(&7));
@@ -338,6 +381,13 @@ mod tests {
 
     /// Workers run on the large stack: a recursion needing about 6 MiB, which
     /// overflows a default 2 MiB thread, completes.
+    /// Guards: Pool workers provide enough stack for the supported deep processing path.
+    /// Kind: boundary
+    /// Not a type: NonZeroUsize admits positive worker capacity and WorkQueue owns channel-backed
+    ///   item consumption. The real scheduling boundary still determines delivery and unwind
+    ///   behavior. The real worker must finish 96 recursive 64-KiB frames and return normally.
+    /// State: [talkbank-transform-worker-pool-state]
+    /// Concurrency: [talkbank-transform-worker-pool-isolation]
     #[test]
     fn workers_run_on_the_large_stack() {
         fn deep(depth: u32) -> u64 {

@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, INV Investigator
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|INV|||||Investigator|||
+*CHI:	I see &*INV:0is &*INV:&-uh@i &*INV:&~hmm@s:spa$n.
+%mor:	pron|I-Prs-Nom-S1 verb|see-Fin-Ind-Pres .
+@End

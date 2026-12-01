@@ -82,16 +82,16 @@ expression: snapshot
     },
     {
       "header": {
-        "date": "03-MAR-1992",
-        "type": "date"
+        "filename": "phon-intervals",
+        "media_type": "audio",
+        "type": "media"
       },
       "line_type": "header"
     },
     {
       "header": {
-        "filename": "phon-intervals",
-        "media_type": "audio",
-        "type": "media"
+        "date": "03-MAR-1992",
+        "type": "date"
       },
       "line_type": "header"
     },
@@ -106,14 +106,12 @@ expression: snapshot
               "ðə",
               "slaɪði",
               "toʊvz"
-            ],
-            "tier_type": "Mod"
+            ]
           },
           "type": "Mod"
         },
         {
           "data": {
-            "tier_type": "Modsyl",
             "words": [
               "t:Ow:Oa:Nz:C",
               "b:Oɹ:Oɪ:Nl:Oɪ:Nɡ:C",
@@ -134,14 +132,12 @@ expression: snapshot
               "ðə",
               "slaɪði",
               "toʊvz"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         },
         {
           "data": {
-            "tier_type": "Phosyl",
             "words": [
               "t:Ow:Oʌ̾:Nz:C",
               "b:Oɹ:Oɪ:Nl:Oɪ:Nɡ:C",
@@ -604,7 +600,7 @@ expression: snapshot
               }
             ]
           },
-          "type": "Xphoint"
+          "type": "Phoint"
         }
       ],
       "line_type": "utterance",

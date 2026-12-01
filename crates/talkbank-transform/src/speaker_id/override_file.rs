@@ -24,7 +24,7 @@ use talkbank_model::{ParticipantRole, SpeakerCode};
 use crate::recorded_time::RecordedTime;
 
 use super::error::SpeakerIdError;
-use super::identify::DonorMatchReport;
+use super::identify::{AcceptedConfidence, ConfidenceMatch};
 use super::mapping::{MappingSpec, SpeakerAssignment};
 use super::provenance::{DecisionEngine, JudgmentProvenance};
 
@@ -32,8 +32,21 @@ use super::provenance::{DecisionEngine, JudgmentProvenance};
 /// files with any other value; there is no implicit version, no
 /// fallback, no auto-migration. See the format spec §6. Bumped from 1
 /// to 2 for the per-speaker `adult_roles` map (was `inserted_role`, a
-/// single shared field).
-pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+/// single shared field), and from 2 to 3 when every record came to state
+/// its `engine` (version 2 omitted it for deterministic decisions).
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+
+impl From<crate::decision_schema::DecisionReadError> for OverrideFileError {
+    fn from(error: crate::decision_schema::DecisionReadError) -> Self {
+        use crate::decision_schema::DecisionReadError;
+        match error {
+            DecisionReadError::UnsupportedSchemaVersion { found, supported } => {
+                Self::UnsupportedSchemaVersion { found, supported }
+            }
+            DecisionReadError::Toml(message) => Self::Toml(message),
+        }
+    }
+}
 
 /// Errors arising from override-file I/O or parsing.
 #[derive(Debug, thiserror::Error)]
@@ -95,8 +108,9 @@ pub struct InsertedRoleSpec {
     /// (e.g. `First_Investigator`), set only when two adults in the same
     /// judgment share `tag` and need the CHAT manual's `CHI1`/`CHI2`-style
     /// disambiguation. `None` for the ordinary single-adult-per-role case.
+    /// One `@Participants` word, admitted when the file is read (E554).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub specific_role: Option<String>,
+    pub specific_role: Option<talkbank_model::ParticipantName>,
 }
 
 impl InsertedRoleSpec {
@@ -119,7 +133,7 @@ impl MergeOverride {
     /// glue code.
     pub fn auto_decision(
         mapping: &MappingSpec,
-        report: &DonorMatchReport,
+        report: &ConfidenceMatch<AcceptedConfidence>,
         adult_roles: BTreeMap<String, InsertedRoleSpec>,
         operator: String,
         decided_at: RecordedTime,
@@ -193,10 +207,7 @@ impl MergeOverride {
                         SpeakerAssignment::Rename {
                             code: SpeakerCode::new(&role_spec.code),
                             role: ParticipantRole::new(&role_spec.tag),
-                            specific_role: role_spec
-                                .specific_role
-                                .as_deref()
-                                .map(talkbank_model::ParticipantName::new),
+                            specific_role: role_spec.specific_role.clone(),
                         }
                     }
                 };
@@ -278,9 +289,7 @@ pub struct MergeOverride {
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub flags: Vec<String>,
 
-    /// Which engine produced this decision. Absent in pre-provenance
-    /// files, which deserialize as `Deterministic`.
-    #[serde(default)]
+    /// Which engine produced this decision; always recorded explicitly.
     pub engine: DecisionEngine,
 
     /// LLM audit trail; present only for `engine = Llm` decisions.
@@ -313,6 +322,10 @@ impl Default for OverrideFile {
     }
 }
 
+impl crate::decision_schema::VersionedDecision for OverrideFile {
+    const SCHEMA_VERSION: u32 = CURRENT_SCHEMA_VERSION;
+}
+
 impl OverrideFile {
     /// Read a required decision source. Absence is an I/O failure, not an
     /// empty set of decisions; append workflows use [`Self::read_or_default`].
@@ -335,16 +348,12 @@ impl OverrideFile {
         Self::parse(&bytes)
     }
 
+    /// The one reader of override-file text: version envelope first, then
+    /// the body that version defines. Version 3 requires `engine` on every
+    /// record (and `merge_applicable` in recorded provenance); a version 2
+    /// file is refused for its version, by name, before its body is read.
     fn parse(bytes: &str) -> Result<Self, OverrideFileError> {
-        let file: OverrideFile =
-            toml::from_str(bytes).map_err(|e| OverrideFileError::Toml(e.to_string()))?;
-        if file.schema_version != CURRENT_SCHEMA_VERSION {
-            return Err(OverrideFileError::UnsupportedSchemaVersion {
-                found: Some(file.schema_version),
-                supported: CURRENT_SCHEMA_VERSION,
-            });
-        }
-        Ok(file)
+        Ok(crate::decision_schema::admit::<Self>(bytes)?.body()?)
     }
 
     /// Serialize completely into an exclusively owned sibling, then replace
@@ -408,6 +417,16 @@ mod tests {
     /// when absent (so pre-existing on-disk entries with just `code`/`tag`
     /// still parse once this field is added, since the schema bump in
     /// Task 8 covers the `adult_roles` shape, not this field).
+    ///
+    /// Guards: Optional specific-role labels retain their TOML absence and explicit value.
+    /// Kind: wire
+    /// Not a type: MergeOverride keeps explicit mode and typed role assignments; RecordedTime
+    ///   admits an offset-bearing fixed instant. Converting externally decoded role tables still
+    ///   has semantic choices beyond those admitted shapes. The raw role document without a label
+    ///   must decode to None and the supplied First_Investigator value must survive TOML
+    ///   serialization/admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn inserted_role_spec_specific_role_defaults_to_none_and_round_trips() {
         let without: InsertedRoleSpec = toml::from_str(
@@ -420,7 +439,9 @@ tag = "Investigator""#,
         let with = InsertedRoleSpec {
             code: "INV1".to_string(),
             tag: "Investigator".to_string(),
-            specific_role: Some("First_Investigator".to_string()),
+            specific_role: Some(talkbank_model::ParticipantName::literal(
+                "First_Investigator",
+            )),
         };
         let toml_str = toml::to_string(&with).expect("must serialize");
         let back: InsertedRoleSpec = toml::from_str(&toml_str).expect("must parse back");
@@ -430,6 +451,15 @@ tag = "Investigator""#,
     /// A `MergeOverride` with two Rename actions, each looked up in its
     /// own `adult_roles` entry, must produce a `MappingSpec` where each
     /// speaker gets its OWN code/role/specific_role, not one shared value.
+    ///
+    /// Guards: Each speaker consumes its own declared role when deriving a mapping.
+    /// Kind: policy
+    /// Not a type: MergeOverride keeps explicit mode and typed role assignments; RecordedTime
+    ///   admits an offset-bearing fixed instant. Converting externally decoded role tables still
+    ///   has semantic choices beyond those admitted shapes. The explicit PAR0/PAR1 role table must
+    ///   yield INV Investigator and FAT Father assignments without sharing a role.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn to_mapping_spec_applies_distinct_roles_per_speaker() {
         let mut mapping = BTreeMap::new();
@@ -459,7 +489,7 @@ tag = "Investigator""#,
             scores: BTreeMap::new(),
             margin: None,
             operator: "test".to_string(),
-            decided_at: RecordedTime::now(),
+            decided_at: "2026-01-15T17:30:00Z".parse().unwrap(),
             note: None,
             flags: Vec::new(),
             engine: DecisionEngine::Deterministic,

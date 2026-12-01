@@ -165,7 +165,7 @@ pub fn scan_session(
     // After the swap the original drop speaker takes the Rename action,
     // so it inherits the inserted role; key the suggested map by it.
     let mut suggested_adult_roles: BTreeMap<String, InsertedRoleSpec> = BTreeMap::new();
-    suggested_adult_roles.insert(drop_speaker.clone(), inserted_role_spec.clone());
+    suggested_adult_roles.insert(drop_speaker, inserted_role_spec.clone());
     Some(SanityScanFlag {
         anchor_mean_words: anchor_mean,
         inserted_mean_words: inserted_mean,
@@ -243,6 +243,14 @@ fn swapped_mapping(drop_speaker: &str, rename_speaker: &str) -> BTreeMap<String,
 mod tests {
     use super::SanityScanThreshold;
 
+    /// Guards: Invalid scan factors cannot enter through numeric or text admission.
+    /// Kind: boundary
+    /// Not a type: SanityScanThreshold has a private finite-positive payload and argument parsing
+    ///   consumes the same checked constructor before scanning. These controls establish numeric
+    ///   admission and display policy. NaN both infinities signed zeros negative one and malformed
+    ///   text must all refuse before any file operation.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn threshold_admission_rejects_nonfinite_and_nonpositive_values() {
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.0] {
@@ -252,6 +260,14 @@ mod tests {
         assert!("not-a-number".parse::<SanityScanThreshold>().is_err());
     }
 
+    /// Guards: Admitted positive factors retain exact values through display and parsing.
+    /// Kind: boundary
+    /// Not a type: SanityScanThreshold has a private finite-positive payload and argument parsing
+    ///   consumes the same checked constructor before scanning. These controls establish numeric
+    ///   admission and display policy. Minimum positive fractional ordinary maximum and default 1.5
+    ///   factors must preserve their supplied floating-point values.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn threshold_admission_preserves_positive_factors_and_default() {
         for value in [f64::MIN_POSITIVE, 0.5, 1.0, 1.5, 2.0, f64::MAX] {

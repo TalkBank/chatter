@@ -3,249 +3,197 @@
 //! These tests ensure fragment entrypoints for dependent tiers match the same
 //! parser's whole-file AST on real tiers drawn from the sacred reference corpus.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
+use super::observation::CleanFragment;
+use talkbank_model::ChatParser;
 use talkbank_model::ErrorCollector;
 use talkbank_model::ParseOutcome;
 use talkbank_model::model::{DependentTier, SemanticEq, WriteChat};
 use talkbank_parser::TreeSitterParser;
+use talkbank_parser_tests::chat_corpus::ChatCorpus;
 use talkbank_parser_tests::test_error::TestError;
-use walkdir::WalkDir;
 
-use super::parser_impl::parser_suite;
+mod tier_source {
+    use super::*;
 
-fn reference_root() -> PathBuf {
-    let mut full = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("crates/talkbank-parser-tests");
-    full.push("../../corpus/reference");
-    full
-}
+    type TypedParser = fn(&TreeSitterParser, &str, &ErrorCollector) -> ParseOutcome<DependentTier>;
 
-fn relative_display(path: &Path) -> String {
-    let root = reference_root();
-    path.strip_prefix(&root)
-        .unwrap_or(path)
-        .display()
-        .to_string()
-}
+    /// The expected native tier and its serialized whole/body views share one owner.
+    pub(super) struct TierSource<'tier> {
+        expected: &'tier DependentTier,
+        line: String,
+        content_start: usize,
+    }
 
-fn collect_reference_files() -> Result<Vec<PathBuf>, TestError> {
-    let mut files = Vec::new();
-    for entry in WalkDir::new(reference_root()) {
-        let entry = entry.map_err(|err| TestError::Failure(format!("walkdir failure: {err}")))?;
-        if entry.file_type().is_file() && entry.path().extension().is_some_and(|ext| ext == "cha") {
-            files.push(entry.into_path());
+    impl<'tier> TierSource<'tier> {
+        pub(super) fn admit(expected: &'tier DependentTier) -> Result<Self, TestError> {
+            let line = expected.to_chat_string();
+            let (prefix, _) = line.split_once('\t').ok_or_else(|| {
+                TestError::Failure(format!("dependent serializer omitted separator: {line:?}"))
+            })?;
+            let content_start = prefix.len() + 1;
+            Ok(Self {
+                expected,
+                line,
+                content_start,
+            })
+        }
+
+        pub(super) fn check(&self, parser: &TreeSitterParser) -> Result<(), TestError> {
+            let generic = CleanFragment::observe(&self.line, |source, errors| {
+                parser.parse_dependent_tier(source, 0, errors)
+            })?;
+            assert!(self.expected.semantic_eq(generic.value()), "{}", self.line);
+            if let Some(parse) = typed_parser(self.expected) {
+                let body = &self.line[self.content_start..];
+                let typed =
+                    CleanFragment::observe(body, |source, errors| parse(parser, source, errors))?;
+                assert!(self.expected.semantic_eq(typed.value()), "{}", self.line);
+            }
+            Ok(())
         }
     }
-    files.sort();
-    Ok(files)
-}
 
-fn collect_dependent_tiers(file: &talkbank_model::ChatFile) -> Vec<DependentTier> {
-    let mut tiers = Vec::new();
-    for utterance in file.utterances() {
-        tiers.extend(
-            utterance
-                .dependent_tiers
-                .iter()
-                .map(|entry| entry.tier.clone()),
-        );
+    fn typed_parser(tier: &DependentTier) -> Option<TypedParser> {
+        Some(match tier {
+            DependentTier::Mor(_) => |parser, content, errors| {
+                parser
+                    .parse_mor_tier(content, 0, errors)
+                    .map(DependentTier::Mor)
+            },
+            DependentTier::Gra(_) => |parser, content, errors| {
+                parser
+                    .parse_gra_tier(content, 0, errors)
+                    .map(DependentTier::Gra)
+            },
+            DependentTier::Pho(_) => |parser, content, errors| {
+                parser
+                    .parse_pho_tier(content, 0, errors)
+                    .map(DependentTier::Pho)
+            },
+            DependentTier::Mod(_) => return None,
+            DependentTier::Sin(_) => |parser, content, errors| {
+                parser
+                    .parse_sin_tier(content, 0, errors)
+                    .map(DependentTier::Sin)
+            },
+            DependentTier::Act(_) => |parser, content, errors| {
+                parser
+                    .parse_act_tier(content, 0, errors)
+                    .map(DependentTier::Act)
+            },
+            DependentTier::Cod(_) => |parser, content, errors| {
+                parser
+                    .parse_cod_tier(content, 0, errors)
+                    .map(DependentTier::Cod)
+            },
+            DependentTier::Add(_) => |parser, content, errors| {
+                parser
+                    .parse_add_tier(content, 0, errors)
+                    .map(DependentTier::Add)
+            },
+            DependentTier::Com(_) => |parser, content, errors| {
+                parser
+                    .parse_com_tier(content, 0, errors)
+                    .map(DependentTier::Com)
+            },
+            DependentTier::Exp(_) => |parser, content, errors| {
+                parser
+                    .parse_exp_tier(content, 0, errors)
+                    .map(DependentTier::Exp)
+            },
+            DependentTier::Gpx(_) => |parser, content, errors| {
+                parser
+                    .parse_gpx_tier(content, 0, errors)
+                    .map(DependentTier::Gpx)
+            },
+            DependentTier::Int(_) => |parser, content, errors| {
+                parser
+                    .parse_int_tier(content, 0, errors)
+                    .map(DependentTier::Int)
+            },
+            DependentTier::Sit(_) => |parser, content, errors| {
+                parser
+                    .parse_sit_tier(content, 0, errors)
+                    .map(DependentTier::Sit)
+            },
+            DependentTier::Spa(_) => |parser, content, errors| {
+                parser
+                    .parse_spa_tier(content, 0, errors)
+                    .map(DependentTier::Spa)
+            },
+            DependentTier::Wor(_) => |parser, content, errors| {
+                parser
+                    .parse_wor_tier(content, 0, errors)
+                    .map(DependentTier::Wor)
+            },
+            DependentTier::Alt(_)
+            | DependentTier::Coh(_)
+            | DependentTier::Def(_)
+            | DependentTier::Eng(_)
+            | DependentTier::Err(_)
+            | DependentTier::Fac(_)
+            | DependentTier::Flo(_)
+            | DependentTier::Gls(_)
+            | DependentTier::Ort(_)
+            | DependentTier::Par(_)
+            | DependentTier::Tim(_)
+            | DependentTier::Modsyl(_)
+            | DependentTier::Phosyl(_)
+            | DependentTier::Phoaln(_)
+            | DependentTier::UnparsedPho(_)
+            | DependentTier::UnparsedMod(_)
+            | DependentTier::UnparsedSin(_)
+            | DependentTier::UnparsedWor(_)
+            | DependentTier::UnparsedModsyl(_)
+            | DependentTier::UnparsedPhosyl(_)
+            | DependentTier::UnparsedPhoaln(_)
+            | DependentTier::Phoint(_)
+            | DependentTier::UnreadableText(_)
+            | DependentTier::UnparsedPhoint(_)
+            | DependentTier::UserDefined(_)
+            | DependentTier::UnparsedMor(_)
+            | DependentTier::UnparsedGra(_)
+            | DependentTier::Unsupported(_) => return None,
+        })
     }
-    tiers
 }
 
-fn tier_to_full_line(tier: &DependentTier) -> String {
-    tier.to_chat_string()
-}
-
-fn parse_specific_tier(
-    parser: &TreeSitterParser,
-    tier: &DependentTier,
-    content: &str,
-    errors: &ErrorCollector,
-) -> Option<ParseOutcome<DependentTier>> {
-    Some(match tier {
-        DependentTier::Mor(_) => parser
-            .parse_mor_tier_fragment(content, 0, errors)
-            .map(DependentTier::Mor),
-        DependentTier::Gra(_) => parser
-            .parse_gra_tier_fragment(content, 0, errors)
-            .map(DependentTier::Gra),
-        DependentTier::Pho(_) => parser
-            .parse_pho_tier_fragment(content, 0, errors)
-            .map(DependentTier::Pho),
-        DependentTier::Mod(_) => return None,
-        DependentTier::Sin(_) => parser
-            .parse_sin_tier_fragment(content, 0, errors)
-            .map(DependentTier::Sin),
-        DependentTier::Act(_) => parser
-            .parse_act_tier_fragment(content, 0, errors)
-            .map(DependentTier::Act),
-        DependentTier::Cod(_) => parser
-            .parse_cod_tier_fragment(content, 0, errors)
-            .map(DependentTier::Cod),
-        DependentTier::Add(_) => parser
-            .parse_add_tier_fragment(content, 0, errors)
-            .map(DependentTier::Add),
-        DependentTier::Com(_) => parser
-            .parse_com_tier_fragment(content, 0, errors)
-            .map(DependentTier::Com),
-        DependentTier::Exp(_) => parser
-            .parse_exp_tier_fragment(content, 0, errors)
-            .map(DependentTier::Exp),
-        DependentTier::Gpx(_) => parser
-            .parse_gpx_tier_fragment(content, 0, errors)
-            .map(DependentTier::Gpx),
-        DependentTier::Int(_) => parser
-            .parse_int_tier_fragment(content, 0, errors)
-            .map(DependentTier::Int),
-        DependentTier::Sit(_) => parser
-            .parse_sit_tier_fragment(content, 0, errors)
-            .map(DependentTier::Sit),
-        DependentTier::Spa(_) => parser
-            .parse_spa_tier_fragment(content, 0, errors)
-            .map(DependentTier::Spa),
-        DependentTier::Wor(_) => parser
-            .parse_wor_tier_fragment(content, 0, errors)
-            .map(DependentTier::Wor),
-        DependentTier::Alt(_)
-        | DependentTier::Coh(_)
-        | DependentTier::Def(_)
-        | DependentTier::Eng(_)
-        | DependentTier::Err(_)
-        | DependentTier::Fac(_)
-        | DependentTier::Flo(_)
-        | DependentTier::Gls(_)
-        | DependentTier::Ort(_)
-        | DependentTier::Par(_)
-        | DependentTier::Tim(_)
-        | DependentTier::Modsyl(_)
-        | DependentTier::Phosyl(_)
-        | DependentTier::Phoaln(_)
-        | DependentTier::UnparsedPho(_)
-        | DependentTier::UnparsedMod(_)
-        | DependentTier::UnparsedSin(_)
-        | DependentTier::UnparsedWor(_)
-        | DependentTier::UnparsedPhoaln(_)
-        | DependentTier::Xphoint(_)
-        | DependentTier::UnparsedText(_)
-        | DependentTier::UnparsedXphoint(_)
-        | DependentTier::UserDefined(_)
-        | DependentTier::UnparsedMor(_)
-        | DependentTier::UnparsedGra(_)
-        | DependentTier::Unsupported(_) => return None,
-    })
-}
-
+/// Guards: Dependent source tiers preserve structure through generic and typed parsers
+/// Kind: contract
+/// Not a type: ChatFixture retains its exact source and a shared CleanTreeSitterFixture, which
+///   privately admits zero native findings. Consumers borrow headers and tiers from that owner;
+///   CleanFragment admits each distinct fragment operation with its own complete findings.
+///   TierSource binds the selected native tier, its serialized whole line and admitted body offset;
+///   generic and typed parsing derive their input from this single owner. All actual reference
+///   dependent-tier representations must agree with their source-issued expected models across the
+///   distinct public entry points.
+/// State: Complete immutable reference snapshot and native parser. No temporary files or simulated
+///   ASTs are used; the actual native tier supplies its expected semantics.
+/// Concurrency: OnceLock shares read-only full-file admission; tier-source and fragment owners
+///   remain local to each test.
 #[test]
 fn reference_dependent_tiers_roundtrip_for_every_parser() -> Result<(), TestError> {
-    let files = collect_reference_files()?;
+    let corpus = ChatCorpus::reference()?;
+    let parser = TreeSitterParser::new()?;
 
-    for parser in parser_suite()? {
-        for path in &files {
-            let source = fs::read_to_string(path).map_err(|err| {
-                TestError::Failure(format!("failed to read {}: {err}", path.display()))
-            })?;
-
-            let file_errors = ErrorCollector::new();
-            let parsed_file = match parser.parse_chat_file_fragment(&source, 0, &file_errors) {
-                ParseOutcome::Parsed(file) => file,
-                ParseOutcome::Rejected => {
-                    return Err(TestError::Failure(format!(
-                        "[{}] rejected whole-file parse for {}",
-                        "tree-sitter",
-                        path.display()
-                    )));
-                }
-            };
-
-            if !file_errors.is_empty() {
-                return Err(TestError::Failure(format!(
-                    "[{}] whole-file parse errors for {}: {:?}",
-                    "tree-sitter",
-                    path.display(),
-                    file_errors.to_vec()
-                )));
-            }
-
-            for tier in collect_dependent_tiers(&parsed_file) {
-                let tier_line = tier_to_full_line(&tier);
-                let tier_errors = ErrorCollector::new();
-                let reparsed =
-                    match parser.parse_dependent_tier_fragment(&tier_line, 0, &tier_errors) {
-                        ParseOutcome::Parsed(tier) => tier,
-                        ParseOutcome::Rejected => {
-                            return Err(TestError::Failure(format!(
-                                "[{}] parse_dependent_tier rejected `{}` from {}",
-                                "tree-sitter",
-                                tier_line,
-                                relative_display(path)
-                            )));
-                        }
-                    };
-
-                if !tier_errors.is_empty() {
-                    return Err(TestError::Failure(format!(
-                        "[{}] parse_dependent_tier errors for `{}` from {}: {:?}",
-                        "tree-sitter",
-                        tier_line,
-                        relative_display(path),
-                        tier_errors.to_vec()
-                    )));
-                }
-
-                if !tier.semantic_eq(&reparsed) {
-                    return Err(TestError::Failure(format!(
-                        "[{}] parse_dependent_tier semantic mismatch for `{}` from {}",
-                        "tree-sitter",
-                        tier_line,
-                        relative_display(path)
-                    )));
-                }
-
-                let (_, content) = tier_line
-                    .split_once('\t')
-                    .unwrap_or_else(|| panic!("dependent tier missing tab separator: {tier_line}"));
-                let typed_errors = ErrorCollector::new();
-                if let Some(reparsed_typed) =
-                    parse_specific_tier(&parser, &tier, content, &typed_errors)
-                {
-                    let reparsed_typed = match reparsed_typed {
-                        ParseOutcome::Parsed(tier) => tier,
-                        ParseOutcome::Rejected => {
-                            return Err(TestError::Failure(format!(
-                                "[{}] typed parser rejected `{}` from {}",
-                                "tree-sitter",
-                                tier_line,
-                                relative_display(path)
-                            )));
-                        }
-                    };
-
-                    if !typed_errors.is_empty() {
-                        return Err(TestError::Failure(format!(
-                            "[{}] typed parser errors for `{}` from {}: {:?}",
-                            "tree-sitter",
-                            tier_line,
-                            relative_display(path),
-                            typed_errors.to_vec()
-                        )));
-                    }
-
-                    if !tier.semantic_eq(&reparsed_typed) {
-                        return Err(TestError::Failure(format!(
-                            "[{}] typed parser semantic mismatch for `{}` from {}",
-                            "tree-sitter",
-                            tier_line,
-                            relative_display(path)
-                        )));
-                    }
-                }
-            }
+    let mut tier_count = 0;
+    for fixture in corpus.fixtures() {
+        let path = fixture.path();
+        let parsed_file = fixture
+            .parsed_tree_sitter(&parser)
+            .expect("admitted reference");
+        for tier in parsed_file
+            .utterances()
+            .flat_map(|turn| &turn.dependent_tiers)
+            .map(|entry| &entry.tier)
+        {
+            tier_count += 1;
+            tier_source::TierSource::admit(tier)?
+                .check(&parser)
+                .map_err(|error| TestError::Failure(format!("{}: {error}", path.display())))?;
         }
     }
 
+    eprintln!("borrowed reference dependent tiers: {tier_count}");
     Ok(())
 }

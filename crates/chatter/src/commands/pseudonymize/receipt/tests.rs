@@ -8,10 +8,7 @@ use talkbank_parser::TreeSitterParser;
 use talkbank_transform::pseudonymize::NameMap;
 use tempfile::{NamedTempFile, TempPath};
 
-const SOURCE: &str =
-    include_str!("../../../../../../corpus/reference/word-features/pseudonymizer-source.cha");
-const EXPECTED: &str =
-    include_str!("../../../../../../corpus/reference/word-features/pseudonymizer-expected.cha");
+use crate::commands::pseudonymize::fixture::{EXPECTED, golden};
 
 fn vacant() -> TempPath {
     let path = tempfile::Builder::new()
@@ -33,6 +30,28 @@ fn names(parser: &TreeSitterParser) -> NameMap {
     NameMap::from_toml("version = 1\n[[transcripts]]\nkey = 'sample'\n[[transcripts.names]]\noriginal = 'Rose'\nreplacement = 'PersonA'\n", parser).unwrap()
 }
 
+// Test concurrency pseudonymize-receipt-isolation: each case owns its paths and SQLite
+// connections. Connections are closed before cleanup. Source and name-map owners remain alive
+// through borrowed rejection recording, with no global environment changes or shared databases.
+
+// Test state pseudonymize-receipt-state: immutable authored sources drive real parser and
+// validation admission. Every rejection or successful publication owns unique temporary SQLite and
+// output paths. Read-only SQLite connections qualify actual schema bindings durable status source
+// digests and absent output fields. The plan matrix covers four distinct native row encodings and
+// has no independently simulated environment failures.
+
+/// Guards: Refused source plans persist proposal provenance without recording applied edits
+/// Kind: contract
+/// Not a type: InputRejection privately binds an actual admission failure to its exact borrowed
+///   input and keeps diagnostic formatting value-free. RejectedDocument has private phase variants.
+///   Its sole input admission selects the map key and carries unmapped or actual source rejection
+///   evidence. Actual output-plan refusal supplies its own original source. Receipt recording
+///   consumes this owner without independent source reason or key arguments.  Actual SQLite row
+///   encoding must retain each canonical word MOR WOR and pronunciation refusal domain plus safe
+///   proposals while output coordinates and applied counts stay absent. These four sources exercise
+///   distinct native schema bindings after input and plan semantics are already admitted.
+/// State: [pseudonymize-receipt-state]
+/// Concurrency: [pseudonymize-receipt-isolation]
 #[tokio::test]
 async fn refused_canonical_plans_record_proposals_but_never_applied_edits() {
     let parser = TreeSitterParser::new().unwrap();
@@ -71,7 +90,7 @@ async fn refused_canonical_plans_record_proposals_but_never_applied_edits() {
             .unwrap();
         let rejected = input.prepare_output(&parser).unwrap_err();
         let receipt = vacant();
-        record_rejection(&receipt, "sample", RejectedDocument::Plan(&rejected))
+        record_rejection(&receipt, RejectedDocument::plan("sample", &rejected))
             .await
             .unwrap();
         let mut database = read(&receipt).await;
@@ -109,41 +128,51 @@ async fn refused_canonical_plans_record_proposals_but_never_applied_edits() {
     }
 }
 
+/// Guards: Receipt classification retains exact rejected source digests and clean output
+/// Kind: journey
+/// Not a type: InputRejection privately binds an actual admission failure to its exact borrowed
+///   input and keeps diagnostic formatting value-free. RejectedDocument has private phase variants.
+///   Its sole input admission selects the map key and carries unmapped or actual source rejection
+///   evidence. Actual output-plan refusal supplies its own original source. Receipt recording
+///   consumes this owner without independent source reason or key arguments.  Actual private SQLite
+///   bytes must distinguish unmapped input refused input and a clean zero-edit written result.
+///   Source hashes must equal the carried canonical input and the successful output must preserve
+///   its authored bytes.
+/// State: [pseudonymize-receipt-state]
+/// Concurrency: [pseudonymize-receipt-isolation]
 #[tokio::test]
 async fn unmapped_invalid_and_zero_findings_are_distinct_receipts() {
     const CLEAN: &str =
         include_str!("../../../../../../corpus/reference/languages/eng-conversation.cha");
-    const INVALID: &str = include_str!(
-        "../../../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E706_1.cha"
-    );
+    const INVALID: &str = include_str!("../../../../../../spec/rules/E706/one-mor-item-extra.cha");
     let parser = TreeSitterParser::new().unwrap();
     let map = names(&parser);
-    assert!(map.for_transcript("missing").is_none());
     let missing = vacant();
-    record_rejection(&missing, "missing", RejectedDocument::Unmapped(CLEAN))
-        .await
-        .unwrap();
+    let unmapped = RejectedDocument::admit(
+        &map,
+        "missing",
+        CLEAN,
+        TranscriptName::Anonymous,
+        RuleSelection::new(),
+        &parser,
+    )
+    .unwrap_err();
+    record_rejection(&missing, unmapped).await.unwrap();
     let invalid = vacant();
-    let reason = match map.for_transcript("sample").unwrap().admit_document(
+    let rejected = RejectedDocument::admit(
+        &map,
+        "sample",
         INVALID,
         TranscriptName::Anonymous,
         RuleSelection::new(),
         &parser,
-    ) {
-        Err(reason) => reason,
-        Ok(_) => panic!("alignment-invalid reference was admitted"),
-    };
-    record_rejection(
-        &invalid,
-        "sample",
-        RejectedDocument::Admission {
-            source: INVALID,
-            reason,
-        },
     )
-    .await
-    .unwrap();
-    for (path, expected) in [(&missing, "unmapped"), (&invalid, "input_refused")] {
+    .unwrap_err();
+    record_rejection(&invalid, rejected).await.unwrap();
+    for (path, expected, source) in [
+        (&missing, "unmapped", CLEAN),
+        (&invalid, "input_refused", INVALID),
+    ] {
         let mut database = read(path).await;
         let state: (String, Option<String>, i64) = sqlx::query_as(
             "SELECT status, output_blake3, applied_field_count FROM document_summary",
@@ -152,6 +181,11 @@ async fn unmapped_invalid_and_zero_findings_are_distinct_receipts() {
         .await
         .unwrap();
         assert_eq!(state, (expected.to_owned(), None, 0));
+        let digest: String = sqlx::query_scalar("SELECT source_blake3 FROM document")
+            .fetch_one(&mut database)
+            .await
+            .unwrap();
+        assert_eq!(digest, blake3::hash(source.as_bytes()).to_hex().as_str());
         database.close().await.unwrap();
     }
     let input = map
@@ -184,24 +218,34 @@ async fn unmapped_invalid_and_zero_findings_are_distinct_receipts() {
     database.close().await.unwrap();
 }
 
+// Test concurrency pseudonymize-receipt-isolation-2: golden computation is shared through
+// OnceLock. Every journey owns unique output and database cleanup guards and closes its read
+// connections before advancing publication or dropping those paths. No shared database or parent
+// environment mutation is used.
+
+// Test state pseudonymize-receipt-state-2: each journey uses the shared immutable admitted golden
+// proof and distinct owned output and SQLite paths. Real read-only SQLite connections qualify
+// committed visibility and status transitions. Real filesystem reads qualify output preservation
+// and Unix permission behavior. Native resources establish the coordinated adapter protocol rather
+// than a raw semantic decision matrix.
+
+/// Guards: Committed receipt rows precede output publication and retain applied edit provenance
+/// Kind: journey
+/// Not a type: The immutable fixture graph retains its NameMap, admitted source/CST/model and
+///   completed stable PseudonymizedDocument in distinct OnceLock owners with genuine static
+///   borrows. No raw model or independently paired source constructs the output. PendingOutput
+///   consumes into InstalledOutput and consuming synchronization alone constructs PublishedOutput.
+///   PreparedPublication retains its exact staged output and committed SQLite receipt.  Actual
+///   SQLite commit visibility exact fifteen edit rows report-only possessive content output digest
+///   publication status and Unix receipt permissions must match the authored source-bound output.
+/// State: [pseudonymize-receipt-state-2]
+/// Concurrency: [pseudonymize-receipt-isolation-2]
 #[tokio::test]
 async fn committed_evidence_precedes_publication_and_carries_actual_edits() {
-    let parser = TreeSitterParser::new().unwrap();
-    let map = names(&parser);
-    let input = map
-        .for_transcript("sample")
-        .unwrap()
-        .admit_document(
-            SOURCE,
-            TranscriptName::Anonymous,
-            RuleSelection::new(),
-            &parser,
-        )
-        .unwrap();
-    let document = input.prepare_output(&parser).unwrap();
+    let document = golden();
     let output = vacant();
     let receipt = vacant();
-    let prepared = PreparedPublication::prepare(&document, &output, &receipt, "sample")
+    let prepared = PreparedPublication::prepare(document, &output, &receipt, "sample")
         .await
         .unwrap();
     assert!(!output.exists());
@@ -257,31 +301,30 @@ async fn committed_evidence_precedes_publication_and_carries_actual_edits() {
     database.close().await.unwrap();
 }
 
+/// Guards: Receipt and output collisions preserve files and record publication failure
+/// Kind: contract
+/// Not a type: The immutable fixture graph retains its NameMap, admitted source/CST/model and
+///   completed stable PseudonymizedDocument in distinct OnceLock owners with genuine static
+///   borrows. No raw model or independently paired source constructs the output. PendingOutput
+///   consumes into InstalledOutput and consuming synchronization alone constructs PublishedOutput.
+///   PreparedPublication retains its exact staged output and committed SQLite receipt.  Actual
+///   database creation refuses alias and existing receipt paths. A destination created after
+///   committed preparation must preserve its bytes and durably record publication_failed.
+/// State: [pseudonymize-receipt-state-2]
+/// Concurrency: [pseudonymize-receipt-isolation-2]
 #[tokio::test]
 async fn existing_receipt_alias_and_publication_race_do_not_clobber() {
-    let parser = TreeSitterParser::new().unwrap();
-    let map = names(&parser);
-    let input = map
-        .for_transcript("sample")
-        .unwrap()
-        .admit_document(
-            SOURCE,
-            TranscriptName::Anonymous,
-            RuleSelection::new(),
-            &parser,
-        )
-        .unwrap();
-    let document = input.prepare_output(&parser).unwrap();
+    let document = golden();
     let output = vacant();
     assert!(matches!(
-        PreparedPublication::prepare(&document, &output, &output, "sample").await,
+        PreparedPublication::prepare(document, &output, &output, "sample").await,
         Err(ReceiptError::Destination)
     ));
     assert!(!output.exists());
     let existing = NamedTempFile::new().unwrap();
     std::fs::write(existing.path(), "protected receipt").unwrap();
     assert!(matches!(
-        PreparedPublication::prepare(&document, &output, existing.path(), "sample").await,
+        PreparedPublication::prepare(document, &output, existing.path(), "sample").await,
         Err(ReceiptError::Destination)
     ));
     assert_eq!(
@@ -289,7 +332,7 @@ async fn existing_receipt_alias_and_publication_race_do_not_clobber() {
         "protected receipt"
     );
     let receipt = vacant();
-    let prepared = PreparedPublication::prepare(&document, &output, &receipt, "sample")
+    let prepared = PreparedPublication::prepare(document, &output, &receipt, "sample")
         .await
         .unwrap();
     std::fs::write(&output, "protected output").unwrap();
@@ -310,25 +353,24 @@ async fn existing_receipt_alias_and_publication_race_do_not_clobber() {
     database.close().await.unwrap();
 }
 
+/// Guards: Abandoned committed preparation retains an honest prepared receipt
+/// Kind: contract
+/// Not a type: The immutable fixture graph retains its NameMap, admitted source/CST/model and
+///   completed stable PseudonymizedDocument in distinct OnceLock owners with genuine static
+///   borrows. No raw model or independently paired source constructs the output. PendingOutput
+///   consumes into InstalledOutput and consuming synchronization alone constructs PublishedOutput.
+///   PreparedPublication retains its exact staged output and committed SQLite receipt.  Dropping
+///   the combined owner must remove unpublished staging while actual SQLite readback preserves
+///   prepared status and the output path stays absent.
+/// State: [pseudonymize-receipt-state-2]
+/// Concurrency: [pseudonymize-receipt-isolation-2]
 #[tokio::test]
 async fn abandoning_prepared_output_retains_honest_receipt_without_output() {
-    let parser = TreeSitterParser::new().unwrap();
-    let map = names(&parser);
-    let input = map
-        .for_transcript("sample")
-        .unwrap()
-        .admit_document(
-            SOURCE,
-            TranscriptName::Anonymous,
-            RuleSelection::new(),
-            &parser,
-        )
-        .unwrap();
-    let document = input.prepare_output(&parser).unwrap();
+    let document = golden();
     let output = vacant();
     let receipt = vacant();
     drop(
-        PreparedPublication::prepare(&document, &output, &receipt, "sample")
+        PreparedPublication::prepare(document, &output, &receipt, "sample")
             .await
             .unwrap(),
     );

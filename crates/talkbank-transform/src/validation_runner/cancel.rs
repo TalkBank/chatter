@@ -183,8 +183,23 @@ impl ErrorBudget {
 mod tests {
     use super::*;
 
+    // Test concurrency validation-runner-cancel-isolation: the exercised ordering is synchronous
+    // and explicit. The thread-safe latch implementation is shared only within each local signal
+    // owner.
+
+    // Test state validation-runner-cancel-state: each control owns private cancellation channels
+    // and atomic latch state, with no filesystem or worker resources.
+
     /// The addition that reaches the limit latches it, once; a later caller
     /// cancel does not overwrite the reason; an unlimited budget never stops.
+    /// Guards: Error budget reaches its exact limit once and preserves the first reason.
+    /// Kind: boundary
+    /// Not a type: CancelSignal owns a latched closed reason and ErrorBudget receives an admitted
+    ///   ErrorLimit. Readers observe the retained reason instead of stealing a channel token.
+    ///   Spending two then one under limit three must latch ErrorLimit despite later user
+    ///   cancellation while Unlimited stays clear.
+    /// State: [validation-runner-cancel-state]
+    /// Concurrency: [validation-runner-cancel-isolation]
     #[test]
     fn the_budget_latches_its_limit_once() {
         let (canceller, rx) = cancel_channel();
@@ -206,6 +221,14 @@ mod tests {
 
     /// A caller's cancel is latched as `Requested` and read the same by
     /// every later reader; a dropped canceller is no request.
+    /// Guards: Repeated cancellation remains observable and sender loss alone leaves no request.
+    /// Kind: boundary
+    /// Not a type: CancelSignal owns a latched closed reason and ErrorBudget receives an admitted
+    ///   ErrorLimit. Readers observe the retained reason instead of stealing a channel token. Two
+    ///   real cancel sends must remain Requested across reads while dropping an unused sender
+    ///   yields None.
+    /// State: [validation-runner-cancel-state]
+    /// Concurrency: [validation-runner-cancel-isolation]
     #[test]
     fn a_requested_cancel_is_latched() {
         let (canceller, rx) = cancel_channel();

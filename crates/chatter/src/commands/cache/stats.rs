@@ -226,7 +226,7 @@ fn print_text(report: &Report<'_>) -> crate::exit_codes::CommandResult {
             format!("{:.1} MB", *size_bytes as f64 / 1024.0 / 1024.0),
             // For a person: local time with its zone abbreviation.
             modified
-                .to_zoned(jiff::tz::TimeZone::system())
+                .to_zoned_datetime(jiff::tz::TimeZone::system())
                 .strftime("%Y-%m-%d %H:%M:%S %Z")
                 .to_string(),
         ),
@@ -252,6 +252,16 @@ mod tests {
     /// and counts nothing. Removing a database consumes its open handle;
     /// fresh inspection admits the absent state, not a query through the
     /// old handle. Missing-file metadata is tested in the cache crate.
+    /// Guards: statistics JSON retains genuine absence older schema and current facts through
+    ///   actual database creation/removal
+    /// Kind: contract
+    /// Not a type: CacheOnDisk classifies absent/older/current database observations and Report
+    ///   exposes only fields established by that state. Native filesystem/SQLite schema
+    ///   observations and exact omitted/null wire fields remain external.
+    /// State: Owned in-memory database plus temporary on-disk absent/older/current database
+    ///   transitions establish actual inspection facts.
+    /// Concurrency: Unique temporary cache directories; every opened native pool is explicitly
+    ///   closed before removal.
     #[test]
     fn json_writes_absent_facts_as_null() {
         let json = |report: &Report<'_>| {

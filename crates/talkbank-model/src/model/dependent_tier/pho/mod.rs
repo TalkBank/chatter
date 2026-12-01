@@ -43,7 +43,7 @@
 //!
 //! # CHAT Manual Reference
 //!
-//! - [Phonology Tier](https://talkbank.org/0info/manuals/CHAT.html#Phonology)
+//! - [Phonology Tier](https://talkbank.org/0info/manuals/CHAT.html#Phonology_Tier)
 //! - [Model Tier](https://talkbank.org/0info/manuals/CHAT.html#Model_Phonology)
 //!
 //! # Examples
@@ -68,4 +68,4 @@ mod tests;
 pub use item::{PhoGroupWords, PhoItem};
 pub use tier::PhoTier;
 pub use tier_type::PhoTierType;
-pub use word::PhoWord;
+pub use word::{PhoWord, PhoWordError, PhoWordForbidden};

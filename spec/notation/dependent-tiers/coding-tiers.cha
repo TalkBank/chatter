@@ -1,0 +1,16 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*CHI:	this one .
+%cod:	codeA
+%err:	target lexical retrieval
+*CHI:	can I go ?
+%spa:	request
+%coh:	refers back to the ball
+*CHI:	here .
+%gpx:	reaches toward caregiver
+%def:	here=location
+@End

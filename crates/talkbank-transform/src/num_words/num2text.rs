@@ -280,12 +280,28 @@ fn try_expand_eng_decade(word: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// Guards: Alphabetic and mixed tokens retain their original spelling.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The concrete hello and abc123 bytes
+    ///   must remain unchanged under English expansion.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_non_digit_passthrough() {
         assert_eq!(expand_number("hello", "eng"), "hello");
         assert_eq!(expand_number("abc123", "eng"), "abc123");
     }
 
+    /// Guards: English cardinal anchors use authored dictionary spellings.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. One five ten and ninety-nine have
+    ///   specific lexical outputs independent of numeric admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_english_basic() {
         assert_eq!(expand_number("5", "eng"), "five");
@@ -294,6 +310,14 @@ mod tests {
         assert_eq!(expand_number("99", "eng"), "ninety-nine");
     }
 
+    /// Guards: English hundreds use the hundred composition unit.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The literal one-hundred input must
+    ///   retain its expected English scale word.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_english_hundreds() {
         let result = expand_number("100", "eng");
@@ -303,12 +327,28 @@ mod tests {
         );
     }
 
+    /// Guards: Spanish single digits use the selected language table.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The one and five cardinal anchors
+    ///   must render uno and cinco.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_spanish() {
         assert_eq!(expand_number("1", "spa"), "uno");
         assert_eq!(expand_number("5", "spa"), "cinco");
     }
 
+    /// Guards: Chinese dispatch selects simplified cardinal glyphs.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. Five forty-two and one thousand must
+    ///   reach the simplified Chinese renderer.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_chinese_simplified() {
         assert_eq!(expand_number("5", "zho"), "五");
@@ -316,12 +356,28 @@ mod tests {
         assert_eq!(expand_number("1000", "zho"), "一千");
     }
 
+    /// Guards: Japanese dispatch selects traditional scale glyphs.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. Five and ten thousand must use the
+    ///   selected Japanese rendering policy including traditional ten-thousand glyph.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_japanese() {
         assert_eq!(expand_number("5", "jpn"), "五");
         assert_eq!(expand_number("10000", "jpn"), "一萬"); // traditional
     }
 
+    /// Guards: Numeric dash groups become separated spoken values.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The raw twenty-one dash twenty-two
+    ///   input must emit a word separator.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_dash_separated() {
         // "21-22" → expand each part
@@ -329,6 +385,14 @@ mod tests {
         assert!(result.contains(' '), "expected space-separated: {result}");
     }
 
+    /// Guards: Numeric em-dash groups normalize before expansion.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The literal five em-dash six input
+    ///   must retain both expanded English numerals.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_em_dash_normalized() {
         // "5<em-dash>6"; the em-dash is functional test input, written as a
@@ -338,11 +402,27 @@ mod tests {
         assert!(result.contains("six"), "got: {result}");
     }
 
+    /// Guards: Unrecognized language selection preserves raw numeric source.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The external xxx language code must
+    ///   leave literal forty-two unchanged.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_unknown_language_passthrough() {
         assert_eq!(expand_number("42", "xxx"), "42");
     }
 
+    /// Guards: Bundled numeral dictionaries contain every promised table.
+    /// Kind: contract
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. Thirteen independent language table
+    ///   names must exist in the embedded dictionary artifact.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_num2lang_tables_loaded() {
         // Verify all 13 languages are present (12 original + Malayalam
@@ -365,6 +445,14 @@ mod tests {
     /// backend, so the Python expansion path returned the digit
     /// unchanged. Covered here at the Rust `NUM2LANG` layer so the
     /// digit is expanded before it ever reaches the validator.
+    /// Guards: Malayalam single-digit anchors retain authored script spellings.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. Zero one three and nine must render
+    ///   the exact supplied Malayalam dictionary glyph sequences.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn malayalam_single_digits_expand_to_script() {
         assert_eq!(expand_number("0", "mal"), "പൂജ്യം");
@@ -373,6 +461,14 @@ mod tests {
         assert_eq!(expand_number("9", "mal"), "ഒമ്പത്");
     }
 
+    /// Guards: Malayalam decade and hundred anchors retain their spellings.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. Ten twenty and one hundred must use
+    ///   the corresponding Malayalam dictionary entries.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn malayalam_anchor_decades_and_hundreds() {
         // Anchor entries the decompose path relies on for higher numbers.
@@ -381,6 +477,14 @@ mod tests {
         assert_eq!(expand_number("100", "mal"), "നൂറ്");
     }
 
+    /// Guards: Empty numeral source passes through without invented content.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The public English entry point must
+    ///   preserve a zero-length source token.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_empty_string() {
         assert_eq!(expand_number("", "eng"), "");
@@ -388,6 +492,14 @@ mod tests {
 
     // --- currency expansion ---
 
+    /// Guards: Dollar prefix expansion preserves words and removes digits.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The raw five-dollar token must emit
+    ///   both five and dollars without any ASCII numeral residue.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_dollar_prefix() {
         let result = expand_number("$5", "eng");
@@ -395,8 +507,17 @@ mod tests {
             result.contains("five") && result.contains("dollars"),
             "got: {result}"
         );
+        assert!(!result.chars().any(|c| c.is_ascii_digit()));
     }
 
+    /// Guards: Dollar prefix expansion composes hundred-scale currency.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The raw hundred-dollar input must
+    ///   retain both hundred and dollars.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_dollar_large() {
         let result = expand_number("$100", "eng");
@@ -406,17 +527,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_dollar_no_digits_in_output() {
-        // The key requirement: currency-prefixed numbers must not contain
-        // raw digits in the output (which would trigger E220).
-        let result = expand_number("$5", "eng");
-        assert!(
-            !result.chars().any(|c| c.is_ascii_digit()),
-            "output should not contain digits: {result}"
-        );
-    }
-
+    /// Guards: Euro prefix expansion preserves the selected amount and currency.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The prefix euro-fifty token must
+    ///   render both fifty and euros.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_euro_prefix() {
         let result = expand_number("€50", "eng");
@@ -426,6 +544,14 @@ mod tests {
         );
     }
 
+    /// Guards: Euro suffix expansion preserves the selected amount and currency.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The suffix fifty-euro token must
+    ///   render both fifty and euros.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_euro_suffix() {
         let result = expand_number("50€", "eng");
@@ -435,6 +561,14 @@ mod tests {
         );
     }
 
+    /// Guards: Pound prefix expansion retains English currency spelling.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The raw five-pound token must emit
+    ///   five and pounds.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_pound_prefix() {
         let result = expand_number("£5", "eng");
@@ -444,6 +578,14 @@ mod tests {
         );
     }
 
+    /// Guards: Yen prefix expansion selects Japanese amount composition.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The raw thousand-yen token must
+    ///   combine the Japanese thousand glyph and yen label.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_yen_prefix() {
         let result = expand_number("¥1000", "jpn");
@@ -453,6 +595,14 @@ mod tests {
         );
     }
 
+    /// Guards: Spanish currency expansion retains the currency suffix policy.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The raw thirteen-dollar token must
+    ///   remove its numeral bytes while preserving the dollars suffix.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_currency_spanish() {
         let result = expand_number("$13", "spa");
@@ -463,24 +613,56 @@ mod tests {
         );
     }
 
+    /// Guards: A bare currency symbol remains unchanged source.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The isolated dollar byte must
+    ///   survive because there is no admitted numeric amount.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_dollar_sign_alone_passthrough() {
         // "$" with no digits should pass through
         assert_eq!(expand_number("$", "eng"), "$");
     }
 
+    /// Guards: A currency prefix with alphabetic payload stays unchanged.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The raw dollar-abc token must
+    ///   survive whole-token numeric admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_dollar_non_digit_passthrough() {
         // "$abc" should pass through
         assert_eq!(expand_number("$abc", "eng"), "$abc");
     }
 
+    /// Guards: German cardinal anchors use their language dictionary.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. One and ten must render the authored
+    ///   eins and zehn spellings.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_german() {
         assert_eq!(expand_number("1", "deu"), "eins");
         assert_eq!(expand_number("10", "deu"), "zehn");
     }
 
+    /// Guards: French cardinal anchors use their language dictionary.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. One and five must render the
+    ///   authored un and cinq spellings.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_french() {
         assert_eq!(expand_number("1", "fra"), "un");
@@ -489,17 +671,41 @@ mod tests {
 
     // --- decomposition regression tests ---
 
+    /// Guards: English teens use whole-number lexical decomposition.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The raw twelve token must render
+    ///   twelve through the cardinal algorithm.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_twelve_not_onetwo() {
         // Previously broken: substring replacement produced "onetwo"
         assert_eq!(expand_number("12", "eng"), "twelve");
     }
 
+    /// Guards: Spanish teens retain whole-number dictionary spelling.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The raw thirteen token must render
+    ///   trece through Spanish cardinal selection.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_thirteen_spanish() {
         assert_eq!(expand_number("13", "spa"), "trece");
     }
 
+    /// Guards: English large cardinals use scale composition without digits.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The raw ten-thousand token must
+    ///   include thousand and eliminate all ASCII digits.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_large_number_english() {
         let result = expand_number("10000", "eng");
@@ -514,6 +720,14 @@ mod tests {
         );
     }
 
+    /// Guards: English mixed hundreds retain lower-place composition.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The raw two-hundred-fifty token must
+    ///   retain both its hundred and tens components.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_250_english() {
         let result = expand_number("250", "eng");
@@ -523,6 +737,14 @@ mod tests {
         );
     }
 
+    /// Guards: English multi-place composition removes every numeric source digit.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The raw twelve-hundred-thirty-four
+    ///   token must produce a fully spoken result.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_1234_english() {
         let result = expand_number("1234", "eng");
@@ -532,6 +754,14 @@ mod tests {
         );
     }
 
+    /// Guards: Spanish teen currency composes a spoken amount and currency.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The raw twelve-dollar token must
+    ///   remove its numeral substring and retain dollars.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_dollar_12_now_works() {
         // The original production failure: "$12" in Spanish
@@ -546,6 +776,14 @@ mod tests {
         );
     }
 
+    /// Guards: English large currency retains scale and currency words.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The raw ten-thousand-dollar token
+    ///   must combine thousand and dollars.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_dollar_10000_english() {
         let result = expand_number("$10000", "eng");
@@ -572,6 +810,14 @@ mod tests {
 
     proptest! {
         /// Non-digit strings always pass through unchanged.
+        /// Guards: Generated alphabetic tokens remain unchanged across supported languages.
+        /// Kind: policy
+        /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+        ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+        ///   establish the dictionary spelling or language policy. Generated ASCII letter strings
+        ///   and six selected language codes exercise whole-token nonnumeric preservation.
+        /// State: [proptest-owns-generated-values-state]
+        /// Concurrency: [property-invocation-owns-values-isolation]
         #[test]
         fn non_digit_passthrough(word in "[a-zA-Z]{1,8}", lang in known_lang()) {
             let result = expand_number(&word, lang);
@@ -580,6 +826,14 @@ mod tests {
 
         /// Idempotence: expand(expand(x)) == expand(x).
         /// Once expanded to words, re-expansion is a no-op (no digits).
+        /// Guards: Expanding an already spoken cardinal remains stable.
+        /// Kind: policy
+        /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+        ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+        ///   establish the dictionary spelling or language policy. Generated cardinals below one
+        ///   thousand across six languages must reach a fixed lexical result after one expansion.
+        /// State: [proptest-owns-generated-values-state]
+        /// Concurrency: [property-invocation-owns-values-isolation]
         #[test]
         fn expand_is_idempotent(n in 0..1000u32, lang in known_lang()) {
             let s = n.to_string();
@@ -592,6 +846,14 @@ mod tests {
         }
 
         /// Small numbers (1-9) in known languages produce non-digit output.
+        /// Guards: Supported positive single digits reach spoken output.
+        /// Kind: policy
+        /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+        ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+        ///   establish the dictionary spelling or language policy. Generated digits one through
+        ///   nine across six languages must yield content beyond ASCII numeric bytes.
+        /// State: [proptest-owns-generated-values-state]
+        /// Concurrency: [property-invocation-owns-values-isolation]
         #[test]
         fn single_digit_expanded(n in 1..10u32, lang in known_lang()) {
             let s = n.to_string();
@@ -602,15 +864,18 @@ mod tests {
             );
         }
 
-        /// Empty string always returns empty string.
-        #[test]
-        fn empty_passthrough(_lang in known_lang()) {
-            prop_assert_eq!(expand_number("", "eng"), "");
-        }
     }
 
     // ── Ordinal and decade expansion (English-only) ──────────────────
 
+    /// Guards: English ordinal dispatch preserves authored irregular forms.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. Thirteenth first twenty-first and
+    ///   third spellings remain externally chosen lexical policy.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn expand_number_handles_english_ordinals() {
         assert_eq!(expand_number("13th", "eng"), "thirteenth");
@@ -619,12 +884,28 @@ mod tests {
         assert_eq!(expand_number("3rd", "eng"), "third");
     }
 
+    /// Guards: English decade dispatch composes century and plural forms.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The raw nineteen-fifties and
+    ///   eighties tokens must render the authored spoken decades.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn expand_number_handles_english_decades() {
         assert_eq!(expand_number("1950s", "eng"), "nineteen fifties");
         assert_eq!(expand_number("80s", "eng"), "eighties");
     }
 
+    /// Guards: English ordinal suffixes stay literal under other languages.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The Spanish entry point must
+    ///   preserve raw thirteenth and nineteen-fifties source tokens.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn expand_number_leaves_non_english_ordinals_unchanged() {
         // Spanish ASR rarely emits suffix-form ordinals, but if one

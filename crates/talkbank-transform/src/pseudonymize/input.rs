@@ -3,10 +3,10 @@
 use std::fmt;
 
 use talkbank_model::model::TranscriptName;
-use talkbank_model::validation::{AlignmentValidation, ValidChatFile, ValidationPolicy};
+use talkbank_model::validation::ValidChatFile;
 use talkbank_model::{ErrorCollector, RuleSelection};
 use talkbank_parser::TreeSitterParser;
-use talkbank_parser::generated_traversal::ParsedSource;
+use talkbank_parser::generated_views::ParsedSource;
 
 use super::TranscriptNames;
 
@@ -41,6 +41,36 @@ pub enum InputRefusal {
     DiagnosticReview,
 }
 
+/// A failed admission retains its exact protected input without exposing it
+/// through formatting or error chains. Only admission can construct this owner.
+#[derive(thiserror::Error)]
+#[error("{reason}")]
+pub struct InputRejection<'source> {
+    input: &'source str,
+    reason: InputRefusal,
+}
+
+impl<'source> InputRejection<'source> {
+    /// Exact protected bytes, for an explicitly private evidence consumer.
+    pub fn input(&self) -> &'source str {
+        self.input
+    }
+
+    /// Value-free admission outcome, suitable for ordinary diagnostics.
+    pub fn reason(&self) -> InputRefusal {
+        self.reason
+    }
+}
+
+impl fmt::Debug for InputRejection<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("InputRejection")
+            .field("reason", &self.reason)
+            .finish_non_exhaustive()
+    }
+}
+
 impl TranscriptNames {
     /// Bind a private name selection to a source admitted for planning.
     ///
@@ -48,6 +78,9 @@ impl TranscriptNames {
     /// transcript name used for filename-dependent rules (or explicit anonymity)
     /// and optional rule selection. Warnings also refuse admission: the planner
     /// must not silently proceed past uncertain or unsupported input.
+    ///
+    /// Failure retains the exact input through InputRejection. Its Display, Debug
+    /// and error chain remain value-free.
     ///
     /// Detailed parser/validator diagnostics contain protected transcript text.
     /// They are retained only inside this call and never attached as an error
@@ -58,24 +91,34 @@ impl TranscriptNames {
         name: TranscriptName<'_>,
         rules: RuleSelection,
         parser: &TreeSitterParser,
-    ) -> Result<PseudonymizationInput<'source, 'map>, InputRefusal> {
-        let diagnostics = ErrorCollector::new();
-        let policy = ValidationPolicy::new(rules, AlignmentValidation::IncludeTierAlignment);
-        let (file, parsed) = parser.parse_chat_file_with_source(source, &diagnostics);
-        let parsed = parsed.ok_or(InputRefusal::Parsing)?;
-        if diagnostics.has_errors() {
-            return Err(InputRefusal::Parsing);
-        }
-        let document = file
-            .validate_with_policy(policy, &diagnostics, name)
-            .map_err(|_| InputRefusal::Validation)?;
-        if !diagnostics.is_empty() {
-            return Err(InputRefusal::DiagnosticReview);
-        }
-        Ok(PseudonymizationInput {
-            parsed,
-            document,
-            names: self,
+    ) -> Result<PseudonymizationInput<'source, 'map>, InputRejection<'source>> {
+        let admitted = (|| {
+            let diagnostics = ErrorCollector::new();
+            let policy = rules;
+            let (file, parsed) = parser.parse_chat_file_with_source(source, &diagnostics);
+            let parsed = parsed.ok_or(InputRefusal::Parsing)?;
+            if diagnostics.has_errors() {
+                return Err(InputRefusal::Parsing);
+            }
+            // No error was reported, so the parse recorded no recovery and
+            // its model may be taken for validation; a record would refuse.
+            let document = file
+                .into_editable()
+                .map_err(|_| InputRefusal::Parsing)?
+                .validate_construction(policy, &diagnostics, name)
+                .map_err(|_| InputRefusal::Validation)?;
+            if !diagnostics.is_empty() {
+                return Err(InputRefusal::DiagnosticReview);
+            }
+            Ok(PseudonymizationInput {
+                parsed,
+                document,
+                names: self,
+            })
+        })();
+        admitted.map_err(|reason| InputRejection {
+            input: source,
+            reason,
         })
     }
 }

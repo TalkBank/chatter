@@ -1,6 +1,7 @@
 //! Ordered annotation wrappers through canonical parsing and JSON conversion.
 #![allow(clippy::expect_used, clippy::panic)]
 
+use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::{
     Annotated, BracketedItem, ContentAnnotation, UtteranceContent, WriteChat,
 };
@@ -77,10 +78,15 @@ fn check_wrapper<T: WriteChat>(wrapper: &Annotated<T>, spelling: &str, source: &
     assert_eq!(wrapper.to_chat_string(), spelling);
 }
 
+/// Guards: multiple word annotations retain host order, source extent and JSON representation.
+/// Kind: wire
+/// Not a type: Annotation constructors preserve individual values, while the parser must associate several external annotations with the correct host and byte extent in order.
+/// State: [embedded-authored-chat]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_multiple_annotations_preserve_host_order_extent_and_wire() {
     use talkbank_model::model::{ChatFile, SemanticEq};
-    use talkbank_model::{ErrorCollector, ParseValidateOptions, RuleSelection, TranscriptName};
+    use talkbank_model::{RuleSelection, TranscriptName};
     use talkbank_parser::TreeSitterParser;
     use talkbank_parser_tests::test_error::strict_parse;
     use talkbank_transform::JsonLayout;
@@ -90,18 +96,14 @@ fn reference_multiple_annotations_preserve_host_order_extent_and_wire() {
         "/../../corpus/reference/annotation/scope-markers.cha"
     ));
     let parser = TreeSitterParser::new().expect("canonical grammar");
-    let mut file = strict_parse(parser.parse_chat_file(source)).expect("reference parses");
-    let errors = ErrorCollector::new();
-    file.validate_with_alignment_and_rules(
+    let file = strict_parse(parser.parse_chat_file(source)).expect("reference parses");
+    let file = file.align().observe_validation(
         RuleSelection::new(),
-        &errors,
+        &talkbank_model::NullErrorSink,
         TranscriptName::for_path(std::path::Path::new("scope-markers.cha")),
     );
-    assert!(
-        errors.is_empty(),
-        "legal annotation hosts: {:?}",
-        errors.to_vec()
-    );
+    let errors = file.validation_diagnostics();
+    assert!(errors.is_empty(), "legal annotation hosts: {:?}", errors);
 
     let controls = [Host::Quotation, Host::Event, Host::Action, Host::Retrace];
     let utterances: Vec<_> = file.utterances().collect();
@@ -120,16 +122,17 @@ fn reference_multiple_annotations_preserve_host_order_extent_and_wire() {
 
     let wire = talkbank_transform::chat_to_json(
         source,
-        ParseValidateOptions::default(),
+        TranscriptName::for_path(std::path::Path::new("scope-markers.cha")),
         JsonLayout::Compact,
     )
     .expect("validated JSON conversion");
-    let restored: ChatFile = serde_json::from_str(&wire).expect("typed wire roundtrip");
+    let restored: ChatFile =
+        talkbank_parser_tests::test_error::json_import(&wire).expect("typed wire roundtrip");
     assert!(
         file.semantic_eq(&restored),
         "JSON preserves annotation ownership and order"
     );
-    let rendered = file.to_chat();
+    let rendered = file.unvalidated_text().into_unvalidated_string();
     let reparsed = strict_parse(parser.parse_chat_file(&rendered)).expect("CHAT roundtrip");
     assert!(file.semantic_eq(&reparsed));
 }

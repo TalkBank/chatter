@@ -51,10 +51,17 @@ use crate::ffi;
 /// }
 /// # Ok::<(), send2clan::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns the [`Error`](crate::Error) the C library reports when it cannot
+/// determine the capabilities.
+// Reason: send2clan C library FFI; this crate's safe API wraps each call.
+#[allow(unsafe_code)]
 pub fn get_capabilities() -> Result<u32> {
     let mut caps: u32 = 0;
 
-    let result = unsafe { ffi::send2clan_get_capabilities(&mut caps) };
+    let result = unsafe { ffi::send2clan_get_capabilities(&raw mut caps) };
 
     if result == 0 {
         Ok(caps)

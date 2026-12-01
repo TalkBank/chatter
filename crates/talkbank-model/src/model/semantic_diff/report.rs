@@ -21,6 +21,7 @@ use crate::Location;
 ///
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
 #[derive(Debug, Clone)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct SemanticDiffReport {
     differences: Vec<SemanticDifference>,
     budget: ReportBudget,
@@ -37,7 +38,7 @@ enum ReportBudget {
 }
 
 impl ReportBudget {
-    fn remaining(slots: usize) -> Self {
+    const fn remaining(slots: usize) -> Self {
         match NonZeroUsize::new(slots) {
             Some(slots) => Self::Available(slots),
             None => Self::AtCapacity,
@@ -50,7 +51,8 @@ impl SemanticDiffReport {
     ///
     /// Truncation is intentional: it prevents runaway diff output on deeply
     /// divergent structures while still surfacing representative failures.
-    pub fn new(max_diffs: usize) -> Self {
+    #[must_use]
+    pub const fn new(max_diffs: usize) -> Self {
         Self {
             differences: Vec::new(),
             budget: ReportBudget::remaining(max_diffs),
@@ -62,7 +64,8 @@ impl SemanticDiffReport {
     /// This describes stored entries, not necessarily semantic equality: a
     /// zero-capacity report can be empty and truncated while differences exist.
     /// Equality requires both an empty report and `!self.is_truncated()`.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.differences.is_empty()
     }
 
@@ -70,13 +73,15 @@ impl SemanticDiffReport {
     ///
     /// A truncated report is still valid, but consumers should avoid assuming it
     /// enumerates every mismatch.
-    pub fn is_truncated(&self) -> bool {
+    #[must_use]
+    pub const fn is_truncated(&self) -> bool {
         matches!(self.budget, ReportBudget::Truncated)
     }
 
     /// Returns the collected differences.
     ///
     /// The slice is ordered by discovery order during semantic traversal.
+    #[must_use]
     pub fn differences(&self) -> &[SemanticDifference] {
         &self.differences
     }
@@ -113,7 +118,7 @@ impl SemanticDiffReport {
 
     /// Successful pushes conserve this sum. At capacity, all slots are stored
     /// entries; a refused push changes only the truncation state.
-    fn capacity(&self) -> usize {
+    const fn capacity(&self) -> usize {
         match self.budget {
             ReportBudget::Available(remaining) => self.differences.len() + remaining.get(),
             ReportBudget::AtCapacity | ReportBudget::Truncated => self.differences.len(),
@@ -139,6 +144,7 @@ impl SemanticDiffReport {
     ///
     /// This format is optimized for terminal output and CI logs where a compact
     /// but human-readable diff overview is needed.
+    #[must_use]
     pub fn render(&self) -> String {
         let mut out = String::new();
         out.push_str("Semantic Diff Report\n");

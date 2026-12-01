@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::Deserialize;
-use talkbank_model::{ChatParser, ErrorCollector, ParseOutcome, WordContent, WordText};
+use talkbank_model::{
+    ChatParser, ErrorCollector, ParseOutcome, Word, WordComposition, WordContent, WordParts,
+    WordText,
+};
 use talkbank_parser::TreeSitterParser;
 
 /// Admitted runtime map. No deserializer or mutable accessor bypasses admission.
@@ -132,12 +135,9 @@ impl TranscriptNames {
         }
         let mut by_name = BTreeMap::new();
         for name in names {
-            let original = plain_token(&name.original, parser)?;
+            let original = name_token(&name.original, parser)?;
             let replacement = plain_token(&name.replacement, parser)?;
-            if by_name
-                .insert(original.as_ref().to_owned(), replacement)
-                .is_some()
-            {
+            if by_name.insert(original, replacement).is_some() {
                 return Err(NameMapError::DuplicateName);
             }
         }
@@ -185,38 +185,63 @@ impl TranscriptNames {
     }
 }
 
-fn plain_token(input: &str, parser: &TreeSitterParser) -> Result<WordText, NameMapError> {
+/// `input` parsed as one clean word: no diagnostics and not untranscribed.
+fn clean_word(input: &str, parser: &TreeSitterParser) -> Result<Word, NameMapError> {
     let errors = ErrorCollector::new();
-    let parsed = ChatParser::parse_word(parser, input, 0, &errors);
-    let ParseOutcome::Parsed(word) = parsed else {
+    let ParseOutcome::Parsed(word) = ChatParser::parse_word(parser, input, 0, &errors) else {
         return Err(NameMapError::InvalidToken);
     };
     if !errors.is_empty() || word.untranscribed().is_some() {
         return Err(NameMapError::InvalidToken);
     }
-    let [part] = word.content().as_slice() else {
+    Ok(word)
+}
+
+/// Each part of `word` is exactly one plain text leaf, with its spelling.
+fn plain_parts<'word>(
+    word: &'word Word,
+) -> Result<(WordParts<'word>, Vec<&'word WordText>), NameMapError> {
+    let parts = word.parts().map_err(|_| NameMapError::InvalidToken)?;
+    let texts = parts
+        .iter()
+        .map(|(_, _, part)| {
+            let [WordContent::Text(text)] = part.items() else {
+                return Err(NameMapError::InvalidToken);
+            };
+            Ok(text)
+        })
+        .collect::<Result<_, _>>()?;
+    Ok((parts, texts))
+}
+
+/// A replacement: one plain token with no joins.
+fn plain_token(input: &str, parser: &TreeSitterParser) -> Result<WordText, NameMapError> {
+    let word = clean_word(input, parser)?;
+    let (parts, texts) = plain_parts(&word)?;
+    let (WordComposition::Simple, [text]) = (parts.composition(), texts.as_slice()) else {
         return Err(NameMapError::InvalidToken);
     };
-    match part {
-        WordContent::Text(text) => {
-            if text.as_ref() == input {
-                Ok(text.clone())
-            } else {
-                Err(NameMapError::InvalidToken)
-            }
+    if text.as_ref() != input {
+        return Err(NameMapError::InvalidToken);
+    }
+    Ok((*text).clone())
+}
+
+/// A name to replace: one plain token, or a linkage of plain parts
+/// (`Mary_Jane`), as the pseudonymizer decides a whole component whose
+/// spelling keeps the `_`. Returns the spelling it is matched by.
+fn name_token(input: &str, parser: &TreeSitterParser) -> Result<String, NameMapError> {
+    let word = clean_word(input, parser)?;
+    let (parts, _) = plain_parts(&word)?;
+    match parts.composition() {
+        WordComposition::Simple | WordComposition::Linkage if word.cleaned_text() == input => {
+            Ok(input.to_owned())
         }
-        WordContent::Phonetic(_)
-        | WordContent::Shortening(_)
-        | WordContent::OverlapPoint(_)
-        | WordContent::CAElement(_)
-        | WordContent::CADelimiter(_)
-        | WordContent::StressMarker(_)
-        | WordContent::Lengthening(_)
-        | WordContent::SyllablePause(_)
-        | WordContent::UnderlineBegin(_)
-        | WordContent::UnderlineEnd(_)
-        | WordContent::CompoundMarker(_)
-        | WordContent::CliticBoundary(_) => Err(NameMapError::InvalidToken),
+        WordComposition::Simple
+        | WordComposition::Linkage
+        | WordComposition::Compound
+        | WordComposition::Cliticized
+        | WordComposition::Mixed => Err(NameMapError::InvalidToken),
     }
 }
 

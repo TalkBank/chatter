@@ -382,6 +382,14 @@ mod tests {
     };
 
     /// The advertised command list should stay in sync with the enum.
+    /// Guards: Server initialization advertises the current supported command inventory.
+    /// Kind: boundary
+    /// Not a type: ExecuteCommandRequest admits external JSON arguments into closed document and
+    ///   CHAT-operation requests. URI and position decoding happens before command handlers can
+    ///   consume their typed payloads. The emitted command names must match the enum inventory
+    ///   length and include getSpeakers and scopedFind wire identifiers.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn advertised_commands_cover_every_variant() {
         let names = ExecuteCommandName::advertised_commands();
@@ -391,6 +399,14 @@ mod tests {
     }
 
     /// Decoding a dependency-graph request should default the cursor to line 0.
+    /// Guards: An omitted dependency-graph position uses the documented origin.
+    /// Kind: boundary
+    /// Not a type: ExecuteCommandRequest admits external JSON arguments into closed document and
+    ///   CHAT-operation requests. URI and position decoding happens before command handlers can
+    ///   consume their typed payloads. The actual showDependencyGraph URI-only argument list must
+    ///   decode to the requested URI and zero line/column.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn parse_dependency_graph_defaults_position() {
         let request = ExecuteCommandRequest::parse(ExecuteCommandParams {
@@ -412,6 +428,14 @@ mod tests {
     }
 
     /// Invalid supplied coordinates must not be coerced into a different cursor.
+    /// Guards: Malformed dependency-graph coordinates fail typed argument admission.
+    /// Kind: boundary
+    /// Not a type: ExecuteCommandRequest admits external JSON arguments into closed document and
+    ///   CHAT-operation requests. URI and position decoding happens before command handlers can
+    ///   consume their typed payloads. Negative oversized fractional incomplete and null position
+    ///   JSON must all retain ArgumentInvalid refusals.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn parse_dependency_graph_rejects_invalid_position() {
         for position in [
@@ -434,6 +458,14 @@ mod tests {
     }
 
     /// Decoding scoped-find should normalize the JSON payload into a typed request.
+    /// Guards: Scoped-find JSON preserves its requested query tier speakers and regex mode.
+    /// Kind: boundary
+    /// Not a type: ExecuteCommandRequest admits external JSON arguments into closed document and
+    ///   CHAT-operation requests. URI and position decoding happens before command handlers can
+    ///   consume their typed payloads. The actual URI hello mor CHI regex payload must decode into
+    ///   the exact typed CHAT-operation request.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn parse_scoped_find_payload() {
         let request = ExecuteCommandRequest::parse(ExecuteCommandParams {
@@ -462,6 +494,14 @@ mod tests {
     }
 
     /// Unknown commands should still surface a readable error string.
+    /// Guards: Unknown execute-command names retain their wire identifier in refusal.
+    /// Kind: boundary
+    /// Not a type: ExecuteCommandRequest admits external JSON arguments into closed document and
+    ///   CHAT-operation requests. URI and position decoding happens before command handlers can
+    ///   consume their typed payloads. The literal talkbank/notReal command must yield
+    ///   UnknownCommand carrying that exact name.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn parse_unknown_command_reports_error() {
         let error = ExecuteCommandRequest::parse(ExecuteCommandParams {

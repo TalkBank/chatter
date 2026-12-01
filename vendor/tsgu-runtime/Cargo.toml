@@ -1,0 +1,52 @@
+[package]
+name = "tsgu-runtime"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "The grammar-independent runtime of the typed views TSGU generates over the verified kernel"
+# Nothing is published before 2027: consumers vendor this crate (and
+# tsgu-kernel beside it) with `tree-sitter-grammar-utils vendor-runtime` and
+# depend on both by path. See the book's "Vendoring the runtime" section.
+publish = false
+
+# Standalone, like tsgu-kernel: not a member of the repository workspace, so
+# a vendored copy builds wherever a consumer puts it, inheriting nothing from
+# the consumer's workspace. A consumer that vendors it inside its own
+# workspace directory lists both vendored crates under `exclude`.
+[workspace]
+
+# The strict lint baseline (scripts/rust_strict_lints.toml) plus TSGU's own
+# `missing_docs` and `indexing_slicing`, declared here because this
+# workspace does not inherit the repository root's tables.
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+clone_on_ref_ptr = "deny"
+wildcard_enum_match_arm = "deny"
+redundant_clone = "deny"
+implicit_clone = "deny"
+unnecessary_to_owned = "deny"
+indexing_slicing = "warn"
+# Overruled by the house design rules (scripts/rust_strict_lints.toml
+# gives each reason): named Some/None matches and uninhabited marker enums.
+single_match_else = "allow"
+option_if_let_else = "allow"
+empty_enums = "allow"
+
+[dependencies]
+tree-sitter = "0.27.2"
+tsgu-kernel = { path = "../tsgu-kernel" }
+
+[lints]
+workspace = true

@@ -5,12 +5,10 @@ use serde_json::{Value, json};
 use super::Editor;
 
 const URI: &str = "file:///speaker-admission.cha";
-const COMPLETE: &str =
-    include_str!("../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E513_2.cha");
-const MISSING_ROLE: &str =
-    include_str!("../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E513_1.cha");
+const COMPLETE: &str = include_str!("../../../../spec/rules/E513/code-name-and-role.cha");
+const MISSING_ROLE: &str = include_str!("../../../../spec/rules/E513/a-code-with-no-role.cha");
 const REJECTED: &str =
-    include_str!("../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E506_3.cha");
+    include_str!("../../../../spec/rules/E506/doubled-comma-in-participants.cha");
 
 enum ExpectedDeclaration {
     Complete,
@@ -57,6 +55,11 @@ fn assert_declaration(response: Value, expected: ExpectedDeclaration) {
     }
 }
 
+/// Guards: speaker commands retain complete, missing-role, repeated, unparsed and absent declarations through unsaved damage, repair and reopen.
+/// Kind: journey
+/// Not a type: the source-bound command owner preserves provenance, while actual declaration policy, nullable wire fields and editor notification ordering still require execution.
+/// State: one isolated server for each LF/CRLF transport receives embedded E513/E506 specimens and explicit declaration mutations.
+/// Concurrency: [lsp-stdio-editor]
 #[test]
 fn speaker_declaration_damage_repair_and_reopen_use_current_buffer() {
     for newline in ["\n", "\r\n"] {
@@ -96,9 +99,6 @@ fn speaker_declaration_damage_repair_and_reopen_use_current_buffer() {
             speakers(&mut editor, 8),
             ExpectedDeclaration::Unavailable("unparsed"),
         );
-        editor.send(json!({"jsonrpc":"2.0","id":9,"method":"shutdown"}));
-        assert!(editor.response(9).get("error").is_none());
-        editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-        editor.expect_exit(0);
+        editor.shutdown(9).exit();
     }
 }

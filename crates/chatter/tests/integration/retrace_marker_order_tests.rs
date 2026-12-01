@@ -69,7 +69,8 @@ fn assert_main_tier_preserved(name: &str, words: &str) -> Result<(), TestError> 
         .arg("format")
         .arg(&path)
         .output()?;
-    let written = String::from_utf8_lossy(&output.stdout);
+    crate::common::assert_success(&output, "format source with retrace marker");
+    let written = std::str::from_utf8(&output.stdout).expect("formatter emits UTF-8");
     let main_tier = written
         .lines()
         .find(|line| line.starts_with("*CHI:"))
@@ -83,19 +84,34 @@ fn assert_main_tier_preserved(name: &str, words: &str) -> Result<(), TestError> 
     Ok(())
 }
 
-/// Assert `chatter validate`'s verdict on a one-utterance file of `words`.
+/// Assert the source policy verdict on a one-utterance file of `words`.
 ///
-/// Thin wrapper over the shared `common::assert_validation`, which owns the
-/// two-stream assertion and the `Verdict` type; this only supplies the file.
+/// Source-only policies consume one completed parser/validator observation.
+/// The separate formatting journeys retain actual saved-byte contracts.
 fn assert_validation(name: &str, words: &str, expected: Verdict) -> Result<(), TestError> {
-    crate::common::assert_validation(name, &chat_file(words), expected)
+    crate::common::assert_source_validation(name, &chat_file(words), expected)
 }
 
 // ---------------------------------------------------------------------------
 // Order across the marker must survive a write
 // ---------------------------------------------------------------------------
 
+// Test concurrency chatter-retrace-marker-order-tests-isolation: every invocation has a unique
+// temporary file path and local child output. The shared helper retains one admitted program and
+// distinct cache path keys.
+
+// Test state chatter-retrace-marker-order-tests-state: each journey needs one temporary CHAT
+// source and a real formatting child to compare the actual user-facing output bytes with authored
+// marker order.
+
 /// The dominant attested shape: an error code on the retraced material.
+/// Guards: Formatting preserves an error annotation before its retrace marker.
+/// Kind: journey
+/// Not a type: Parsed annotation order is carried in the model through serialization. Semantic
+///   equality cannot establish byte fidelity between distinct authored marker positions. Actual
+///   formatter stdout must retain dog error-code retrace dog ordering.
+/// State: [chatter-retrace-marker-order-tests-state]
+/// Concurrency: [chatter-retrace-marker-order-tests-isolation]
 #[test]
 fn an_error_code_before_the_marker_stays_before_it() -> Result<(), TestError> {
     assert_main_tier_preserved("error_before.cha", "dog [* p:w] [/] dog .")
@@ -103,6 +119,13 @@ fn an_error_code_before_the_marker_stays_before_it() -> Result<(), TestError> {
 
 /// The mirror image, which happens to be the form the writer already emits.
 /// Present so a fix that simply swapped the two orderings could not pass.
+/// Guards: Formatting preserves an error annotation after its retrace marker.
+/// Kind: journey
+/// Not a type: Parsed annotation order is carried in the model through serialization. Semantic
+///   equality cannot establish byte fidelity between distinct authored marker positions. Actual
+///   formatter stdout must retain dog retrace error-code dog ordering as the opposite control.
+/// State: [chatter-retrace-marker-order-tests-state]
+/// Concurrency: [chatter-retrace-marker-order-tests-isolation]
 #[test]
 fn an_error_code_after_the_marker_stays_after_it() -> Result<(), TestError> {
     assert_main_tier_preserved("error_after.cha", "dog [/] [* p:w] dog .")
@@ -110,6 +133,13 @@ fn an_error_code_after_the_marker_stays_after_it() -> Result<(), TestError> {
 
 /// A rare shape that does occur in real transcripts, kept as a fixture so
 /// real data has a named regression guard.
+/// Guards: Formatting preserves a percent comment before reformulation.
+/// Kind: journey
+/// Not a type: Parsed annotation order is carried in the model through serialization. Semantic
+///   equality cannot establish byte fidelity between distinct authored marker positions. Actual
+///   formatter stdout must retain the pause-comment marker order on the then and line.
+/// State: [chatter-retrace-marker-order-tests-state]
+/// Concurrency: [chatter-retrace-marker-order-tests-isolation]
 #[test]
 fn a_percent_comment_before_the_marker_stays_before_it() -> Result<(), TestError> {
     assert_main_tier_preserved("percent_before.cha", "then [% pause] [//] and .")
@@ -117,6 +147,13 @@ fn a_percent_comment_before_the_marker_stays_before_it() -> Result<(), TestError
 
 /// An overlap marker is a claim about WHICH stretch overlapped, so moving it
 /// across the retrace marker changes a timing assertion rather than a label.
+/// Guards: Formatting preserves overlap scope before reformulation.
+/// Kind: journey
+/// Not a type: Parsed annotation order is carried in the model through serialization. Semantic
+///   equality cannot establish byte fidelity between distinct authored marker positions. Actual
+///   formatter stdout must retain the overlap annotation before the retrace marker.
+/// State: [chatter-retrace-marker-order-tests-state]
+/// Concurrency: [chatter-retrace-marker-order-tests-isolation]
 #[test]
 fn an_overlap_marker_before_the_marker_stays_before_it() -> Result<(), TestError> {
     assert_main_tier_preserved("overlap_before.cha", "then [<] [//] and .")
@@ -124,6 +161,13 @@ fn an_overlap_marker_before_the_marker_stays_before_it() -> Result<(), TestError
 
 /// Group form, to pin that the rule is about the marker sequence and not about
 /// whether the retraced material was bracketed.
+/// Guards: Formatting preserves a group error annotation before retrace.
+/// Kind: journey
+/// Not a type: Parsed annotation order is carried in the model through serialization. Semantic
+///   equality cannot establish byte fidelity between distinct authored marker positions. Actual
+///   formatter stdout must retain the grouped dog error-code and retrace sequence.
+/// State: [chatter-retrace-marker-order-tests-state]
+/// Concurrency: [chatter-retrace-marker-order-tests-isolation]
 #[test]
 fn an_error_code_before_a_group_marker_stays_before_it() -> Result<(), TestError> {
     assert_main_tier_preserved("group_before.cha", "<the dog> [* s:r] [/] the dog .")
@@ -133,12 +177,13 @@ fn an_error_code_before_a_group_marker_stays_before_it() -> Result<(), TestError
 // The two shapes that are errors
 // ---------------------------------------------------------------------------
 
-/// Brian MacWhinney, 2026-08-07, asked about `на [//] [/] на`: "clearly a
-/// mistake ... It's an error." 105 occurrences in 46 corpus files.
-///
-/// Today chatter accepts this AND silently writes back `a [/] a .`, demoting a
-/// retracing-with-correction to a repetition, because the second marker
-/// overwrites the first in a field that holds only one.
+/// Adjacent markers do not create new material for a second retrace.
+/// Guards: Adjacent retraces cannot supply lexical material to each other.
+/// Kind: policy
+/// Not a type: CompletedDiagnostics retains the native parse and model review. The separate
+///   markers in `a [//] [/] a .` can both parse, but the second must produce RetraceWithNoMaterial.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_rejects_two_adjacent_retrace_markers() -> Result<(), TestError> {
     assert_validation(
@@ -148,9 +193,13 @@ fn validate_rejects_two_adjacent_retrace_markers() -> Result<(), TestError> {
     )
 }
 
-/// The bracketed spelling of the same error: a retrace whose content is
-/// another retrace ALONE, with no word of its own. Four occurrences corpus-wide
-/// (typed-AST scan, 2026-08-07).
+/// A group containing only a retrace supplies no new material.
+/// Guards: The outer marker refuses a group containing only retrace structure.
+/// Kind: policy
+/// Not a type: The grouped parse retains the inner retrace. The validator must distinguish its
+///   previously selected `a` from words of the outer group and report RetraceWithNoMaterial.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_rejects_a_retrace_wrapping_only_a_retrace() -> Result<(), TestError> {
     assert_validation(
@@ -160,24 +209,32 @@ fn validate_rejects_a_retrace_wrapping_only_a_retrace() -> Result<(), TestError>
     )
 }
 
-/// Brian MacWhinney, 2026-08-07, asked whether a retracing marker on a bare
-/// event means anything: **"No, not legal. You can't retrace a laugh."**
-///
-/// A marker retraces the WORDS to its left, and a laugh is not a word. This is
-/// the unbracketed spelling, taken from `dementia-data/English/WLS/02/02393.cha`.
+/// A retrace selects the words to its left. A bare laugh supplies none.
+/// Guards: A bare event cannot supply the words required by a retrace.
+/// Kind: policy
+/// Not a type: CompletedDiagnostics retains the one native parse and model review. Source-only
+///   policy cases consume that observation directly, while representative CLI contracts retain
+///   actual exit and stream wiring. The laughs event before reformulation must produce
+///   RetraceWithoutWords.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_rejects_a_retrace_over_a_bare_event() -> Result<(), TestError> {
     assert_validation(
         "bare_event.cha",
-        "&=laughs [//] water .",
+        "&=laughs [//] lemonade .",
         Verdict::Rejected(ErrorCode::RetraceWithoutWords),
     )
 }
 
-/// The bracketed spelling, which is the one that actually dominates: a
-/// vocalization repeated, with the group holding nothing but the event.
-/// Attested as `<&=sigh> [/] &=sigh`, `<&=eh> [/] <&=eh> [/] &=eh`, and
-/// `<&=ih> [/] &=ih`.
+/// Bracketing a vocalization does not make it a word.
+/// Guards: Grouping an event does not create lexical retrace material.
+/// Kind: policy
+/// Not a type: CompletedDiagnostics retains the one native parse and model review. Source-only
+///   policy cases consume that observation directly, while representative CLI contracts retain
+///   actual exit and stream wiring. The grouped sigh bytes must produce RetraceWithoutWords.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_rejects_a_retrace_over_a_grouped_event() -> Result<(), TestError> {
     assert_validation(
@@ -187,8 +244,15 @@ fn validate_rejects_a_retrace_over_a_grouped_event() -> Result<(), TestError> {
     )
 }
 
-/// A pause is not a word either, so padding the group with one does not rescue
-/// it. Attested verbatim as `<(.) &=laughs> [//]` in `slabank-data`.
+/// A pause beside a vocalization still supplies no word.
+/// Guards: Pause and event grouping remains wordless for retrace policy.
+/// Kind: policy
+/// Not a type: CompletedDiagnostics retains the one native parse and model review. Source-only
+///   policy cases consume that observation directly, while representative CLI contracts retain
+///   actual exit and stream wiring. The short pause plus laughs group must produce
+///   RetraceWithoutWords.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_rejects_a_retrace_over_a_pause_and_an_event() -> Result<(), TestError> {
     assert_validation(
@@ -206,6 +270,14 @@ fn validate_rejects_a_retrace_over_a_pause_and_an_event() -> Result<(), TestErro
 /// the bare event illegal: put the laugh inside material that has words, and
 /// retrace that. So the rule cannot be "the retraced material contains an
 /// event"; it has to be "the retraced material contains no word".
+/// Guards: Actual words admit retracing despite an event inside the group.
+/// Kind: policy
+/// Not a type: CompletedDiagnostics retains the one native parse and model review. Source-only
+///   policy cases consume that observation directly, while representative CLI contracts retain
+///   actual exit and stream wiring. The floor water group with laughs preserves lexical retrace
+///   material.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_accepts_a_retrace_over_a_group_of_words_containing_an_event() -> Result<(), TestError> {
     assert_validation(
@@ -218,6 +290,14 @@ fn validate_accepts_a_retrace_over_a_group_of_words_containing_an_event() -> Res
 /// 205 corpus sites wrap an annotated group or a quotation, which hold their
 /// words one level down. A rule testing for a DIRECT word child would reject
 /// every one of them.
+/// Guards: Nested annotated groups retain their lexical retrace material.
+/// Kind: policy
+/// Not a type: CompletedDiagnostics retains the one native parse and model review. Source-only
+///   policy cases consume that observation directly, while representative CLI contracts retain
+///   actual exit and stream wiring. The nested dog group with uncertainty must remain valid retrace
+///   input.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_accepts_a_retrace_whose_words_are_one_level_down() -> Result<(), TestError> {
     assert_validation(
@@ -231,6 +311,14 @@ fn validate_accepts_a_retrace_whose_words_are_one_level_down() -> Result<(), Tes
 /// disfluency, 11,159 occurrences, concentrated in the aphasia and fluency
 /// corpora whose subject this is. A rule reading "no `Retrace` inside a
 /// `Retrace`" would invalidate every one of them.
+/// Guards: An inner repetition retains words for an outer retrace.
+/// Kind: policy
+/// Not a type: CompletedDiagnostics retains the one native parse and model review. Source-only
+///   policy cases consume that observation directly, while representative CLI contracts retain
+///   actual exit and stream wiring. The repeated the piece source must remain legal inside the
+///   outer reformulation.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_accepts_a_retrace_over_words_that_were_repeated() -> Result<(), TestError> {
     assert_validation(
@@ -241,6 +329,14 @@ fn validate_accepts_a_retrace_over_words_that_were_repeated() -> Result<(), Test
 }
 
 /// The long stutter chains that dominate aphasia transcription.
+/// Guards: A chain of repeated words retains material for its outer reformulation.
+/// Kind: policy
+/// Not a type: CompletedDiagnostics retains the one native parse and model review. Source-only
+///   policy cases consume that observation directly, while representative CLI contracts retain
+///   actual exit and stream wiring. The four we repetitions followed by did exercise recursive
+///   retrace counting.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_accepts_a_long_stutter_chain() -> Result<(), TestError> {
     assert_validation(
@@ -252,6 +348,14 @@ fn validate_accepts_a_long_stutter_chain() -> Result<(), TestError> {
 
 /// Annotations after the marker are legal and common: 8,766 occurrences across
 /// ten annotation kinds.
+/// Guards: A following explanation annotation preserves legal retrace material.
+/// Kind: policy
+/// Not a type: CompletedDiagnostics retains the one native parse and model review. Source-only
+///   policy cases consume that observation directly, while representative CLI contracts retain
+///   actual exit and stream wiring. The a b group followed by retrace and gloss bytes must remain
+///   valid.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_accepts_an_annotation_after_the_marker() -> Result<(), TestError> {
     assert_validation(
@@ -263,6 +367,14 @@ fn validate_accepts_an_annotation_after_the_marker() -> Result<(), TestError> {
 
 /// A retrace over an annotated group, the bracketed form of the
 /// annotation-before-marker chain. 128 occurrences as `[/] { annotated-group }`.
+/// Guards: An annotated inner word group still supplies outer retrace material.
+/// Kind: policy
+/// Not a type: CompletedDiagnostics retains the one native parse and model review. Source-only
+///   policy cases consume that observation directly, while representative CLI contracts retain
+///   actual exit and stream wiring. The nested a b uncertainty group must remain a valid retrace
+///   target.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_accepts_a_retrace_over_an_annotated_group() -> Result<(), TestError> {
     assert_validation(
@@ -282,6 +394,14 @@ fn validate_accepts_a_retrace_over_an_annotated_group() -> Result<(), TestError>
 /// Found by a review agent reading the two leaf-sets against each other, not by
 /// any test: the same disagreement-between-twin-walkers that let
 /// `AnnotatedRetrace` bypass `detection.rs` when the variant was added.
+/// Guards: Phonetic grouping cannot legalize adjacent wordless retraces.
+/// Kind: policy
+/// Not a type: CompletedDiagnostics retains the one native parse and model review. Source-only
+///   policy cases consume that observation directly, while representative CLI contracts retain
+///   actual exit and stream wiring. The angle-quote a double-retrace source must report
+///   RetraceWithNoMaterial.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_rejects_a_marker_on_a_marker_inside_a_pho_group() -> Result<(), TestError> {
     assert_validation(

@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@Media:	marks-and-intra-word-pause-control, audio
+*CHI:	example . 0_170
+%pho:	ˈma+ta|ka‖dʌz‿ɪt⁀a^ˌba.na⁶
+%phoint:	m 0_10 a 10_20 t 20_30 a 30_40 k 40_50 a 50_60 d 60_70 ʌ 70_80 z 80_90 ɪ 90_100 t 100_110 a 110_120 ^ 120_130 b 130_140 a 140_150 n 150_160 a 160_170
+@End

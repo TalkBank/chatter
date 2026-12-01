@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	supplied-unintelligible-interval, audio
+*CHI:	one xxx two .
+%wor:	one 0_100 xxx 100_200 two 250_300 .
+@End

@@ -1,7 +1,7 @@
 //! Parser for structured `bullet` nodes in tier text.
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
-use crate::generated_traversal::{AsRawNode, BulletNode, SourceBound};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::generated_views::{AsRawNode, BulletNode, SourceBound};
 use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::media_bullet::parse_bullet_node;
 use talkbank_model::ParseOutcome;
@@ -51,7 +51,6 @@ pub(super) fn parse_inline_bullet<'tree>(
     let Some(times) = InlineBulletTimes::admit((start_ms, end_ms)) else {
         errors.report(ParseError::new(
             ErrorCode::InvalidMediaBullet,
-            Severity::Error,
             DiagnosticLocation::new(span_of(node)),
             ErrorContext::new(source, span_of(node), ""),
             "Invalid bullet: both start and end timestamps are 0",
@@ -67,8 +66,14 @@ mod tests {
     use super::*;
     use crate::TreeSitterParser;
     use crate::error::ErrorCollector;
-    use crate::generated_traversal::FromNodeKind;
 
+    /// Guards: Only a zero-zero inline interval receives invalid-bullet rejection at this boundary.
+    /// Kind: contract
+    /// Not a type: SourceBound and ReadableRecovery retain the exact producing tree and admitted
+    ///   source ranges before model lowering. Four source mutations of the authored E360 specimen
+    ///   distinguish zero-pair policy from reversed or positive intervals.
+    /// State: [native-tree-identity]
+    /// Concurrency: [native-tree-isolation]
     #[test]
     fn real_inline_bullets_preserve_the_zero_pair_policy() {
         let parser = TreeSitterParser::new().expect("grammar");
@@ -77,31 +82,22 @@ mod tests {
             // timestamp text underneath an already-produced tree.
             let fixture = include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../talkbank-parser-tests/tests/error_corpus/validation_errors/E360_4.cha"
+                "/../../spec/rules/E360/an-inline-dependent-tier-bullet-rejects-the-all-zero-pair.cha"
             ));
             let source = fixture.replace(
                 "\u{15}0_0\u{15}",
                 &format!("\u{15}{}_{}\u{15}", times.0, times.1),
             );
-            let parsed = parser
-                .parse_source_incremental(&source, None)
-                .expect("parse");
-            assert!(!parsed.root_node().has_error());
-            let mut pending = vec![parsed.root_node()];
+            let parsed = parser.parse_source(&source).expect("parse");
+            assert!(!parsed.root_node().node().has_error());
             let mut witnessed = 0;
-            while let Some(node) = pending.pop() {
-                let mut cursor = node.walk();
-                pending.extend(node.children(&mut cursor));
-                let Some(_) = BulletNode::from_node(node) else {
+            for region in parsed.root().expect("root").descendants() {
+                let region = region.expect("readable descendant");
+                let Some(bullet) = region.typed::<BulletNode>() else {
                     continue;
                 };
                 let errors = ErrorCollector::new();
-                let bound = parsed
-                    .bind(node)
-                    .expect("canonical bullet range")
-                    .typed::<BulletNode>()
-                    .expect("bullet kind");
-                let result = parse_inline_bullet(bound, &errors)
+                let result = parse_inline_bullet(bullet, &errors)
                     .expect("source-bound bullet producer")
                     .into_option();
                 let diagnostics = errors.into_vec();

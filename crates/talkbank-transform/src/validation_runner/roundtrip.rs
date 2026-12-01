@@ -1,8 +1,8 @@
 //! Shared roundtrip testing logic.
 //!
 //! The roundtrip test verifies serialization idempotency:
-//!   1. Parse original → serialize → text_A
-//!   2. Parse text_A → serialize → text_B
+//!   1. Validate original → serialize → text_A
+//!   2. Parse text_A → validate → serialize → text_B
 //!   3. If text_A == text_B, the roundtrip passes
 //!
 //! This approach is robust to tier materialization: since both passes go
@@ -11,13 +11,14 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use talkbank_model::{ChatFile, WriteChat};
-use talkbank_model::{CompletedDiagnostics, ErrorCollector, InternalFailure};
-
-use super::worker::ParserDispatch;
+use talkbank_model::validation::{FailureOutcome, ValidChatFile};
+use talkbank_model::{
+    BuiltParseRefusal, ChatWriter, DocumentParser, InternalFailure, NullErrorSink,
+    ParseDiagnosticRefusal, SourceParseAttempt, SourceParseRefusal, WriteChat,
+};
 
 /// Result of a roundtrip test on a single file.
 ///
@@ -36,7 +37,7 @@ pub enum RoundtripResult {
 /// Why a roundtrip failed.
 #[derive(Debug)]
 pub enum RoundtripFailure {
-    /// The parser rejected the first serialization; there is no second model.
+    /// The first serialization failed parse admission or model validation.
     Reparse {
         /// Findings refer to the serialized text, not the original input.
         diagnostics: Vec<talkbank_model::ParseError>,
@@ -79,41 +80,104 @@ impl RoundtripFailure {
     }
 }
 
-/// Run roundtrip test: serialize → re-parse → serialize → compare.
+/// Run roundtrip test: serialize → re-parse → validate → serialize → compare.
 ///
-/// Assumes validation already passed (caller checks for real errors first).
-/// The `chat_file` is the already-parsed result from validation.
+/// Takes the validity proof the runner just made, since only a valid
+/// transcript is written. The re-parse is validated under the same rules
+/// and name before its own serialization: the written form of a valid
+/// transcript must itself be valid, so a re-parse that fails validation is a
+/// roundtrip failure with its diagnostics.
 pub(super) fn run_roundtrip(
-    chat_file: &ChatFile,
-    parser: &ParserDispatch,
+    valid: &ValidChatFile,
+    parser: &impl DocumentParser,
 ) -> Result<RoundtripResult, InternalFailure> {
-    // Pass 1: serialize the already-parsed ChatFile
-    let serialized_a = chat_file.to_chat_string();
+    // Pass 1: serialize the valid transcript
+    let serialized_a = valid.to_chat_string();
 
-    // Pass 2: re-parse the serialized output (parse-only, skip validation,
-    // roundtrip checks serialization fidelity, not content validity)
-    let reparse_sink = ErrorCollector::new();
-    let reparsed = parser.parse_chat_file_streaming(&serialized_a, &reparse_sink);
-    let completed = CompletedDiagnostics::admit(reparse_sink.into_vec())?;
-    let reparsed = match reparsed {
-        talkbank_model::ParseOutcome::Parsed(file) => file,
-        talkbank_model::ParseOutcome::Rejected => {
-            return Ok(RoundtripResult::Failed(RoundtripFailure::Reparse {
-                diagnostics: completed.into_diagnostics(),
-            }));
+    let failed = |diagnostics| RoundtripResult::Failed(RoundtripFailure::Reparse { diagnostics });
+    let reparsed = match SourceParseAttempt::parse(parser, &serialized_a).admit() {
+        Ok(reparsed) => reparsed,
+        Err(SourceParseRefusal::Unbuildable(findings)) => {
+            return Ok(failed(findings.into_diagnostics()));
+        }
+        Err(SourceParseRefusal::Internal(failure))
+        | Err(SourceParseRefusal::Built(BuiltParseRefusal::Findings {
+            findings: ParseDiagnosticRefusal::Internal(failure),
+            ..
+        })) => return Err(failure),
+        Err(SourceParseRefusal::Built(BuiltParseRefusal::Findings {
+            findings: ParseDiagnosticRefusal::Errors(errors),
+            ..
+        })) => return Ok(failed(errors.into_diagnostics())),
+        Err(SourceParseRefusal::Built(BuiltParseRefusal::Unreported(refused))) => {
+            return Err(refused.into_internal_failure());
+        }
+    };
+    let validated =
+        reparsed
+            .align()
+            .observe_validation(valid.rules(), &NullErrorSink, valid.name());
+    let reparsed = match validated.into_validation_result() {
+        Ok(reparsed) => reparsed,
+        Err(rejected) => {
+            let (failure, mut warnings) = rejected.into_validation_failure();
+            return match failure.into_outcome() {
+                FailureOutcome::Invalid { failure, .. } => {
+                    warnings.extend(failure.into_diagnostics());
+                    Ok(failed(warnings))
+                }
+                FailureOutcome::Undetermined(failure) => Err(failure),
+            };
         }
     };
 
-    // Serialize again (pass 2 output)
-    let serialized_b = reparsed.to_chat_string();
+    // Successful roundtrips need only equality. Capture full text for a
+    // mismatch, when its diff is the output of the operation.
+    let mut expected = MatchingSerialization::Remaining(&serialized_a);
+    let compared = reparsed
+        .write_chat(&mut expected)
+        .and_then(|()| expected.finish());
+    match compared {
+        Ok(()) => Ok(RoundtripResult::Passed),
+        Err(SerializationDiverged) => {
+            let serialized_b = reparsed.to_chat_string();
+            Ok(RoundtripResult::Failed(RoundtripFailure::Mismatch {
+                diff: build_text_diff(&serialized_a, &serialized_b),
+            }))
+        }
+    }
+}
 
-    // Compare: is serialization idempotent?
-    if serialized_a == serialized_b {
-        Ok(RoundtripResult::Passed)
-    } else {
-        Ok(RoundtripResult::Failed(RoundtripFailure::Mismatch {
-            diff: build_text_diff(&serialized_a, &serialized_b),
-        }))
+/// The unwritten suffix of the first serialization. Each successful write
+/// advances the comparison by the exact appended UTF-8 bytes.
+enum MatchingSerialization<'source> {
+    Remaining(&'source str),
+    Diverged,
+}
+
+struct SerializationDiverged;
+
+impl ChatWriter for MatchingSerialization<'_> {
+    type Error = SerializationDiverged;
+
+    fn write_str(&mut self, text: &str) -> Result<(), Self::Error> {
+        if let Self::Remaining(remaining) = self
+            && let Some(suffix) = remaining.strip_prefix(text)
+        {
+            *self = Self::Remaining(suffix);
+            return Ok(());
+        }
+        *self = Self::Diverged;
+        Err(SerializationDiverged)
+    }
+}
+
+impl MatchingSerialization<'_> {
+    fn finish(self) -> Result<(), SerializationDiverged> {
+        match self {
+            Self::Remaining("") => Ok(()),
+            Self::Remaining(_) | Self::Diverged => Err(SerializationDiverged),
+        }
     }
 }
 
@@ -163,5 +227,96 @@ fn render_line(line: Option<&str>) -> String {
     match line {
         Some(text) => format!("{text:?}"),
         None => "<missing>".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RoundtripFailure, RoundtripResult, run_roundtrip};
+    use talkbank_model::{
+        ChatParser, DocumentParser, ErrorCode, ErrorSink, LenientChatFile, ParseError,
+        ParseOutcome, Span, model::TranscriptName,
+    };
+    use talkbank_parser::TreeSitterParser;
+
+    /// The producer built a usable-looking model and also reported damage.
+    struct DiagnosedReparse(TreeSitterParser);
+
+    impl DocumentParser for DiagnosedReparse {
+        fn parse_document(
+            &self,
+            source: &str,
+            errors: &impl ErrorSink,
+        ) -> ParseOutcome<LenientChatFile> {
+            let file = ChatParser::parse_chat_file(&self.0, source, 0, errors);
+            errors.report(ParseError::at_span(
+                ErrorCode::UnparsableUtterance,
+                Span::new(0, 1),
+                "producer reported a damaged roundtrip",
+            ));
+            file
+        }
+    }
+
+    /// Guards: A successfully built reparse with an intrinsic error cannot pass roundtrip.
+    /// Kind: boundary
+    /// Not a type: SourceParseAttempt retains a producer's model and findings and only admitted
+    ///   parses reach alignment. The producer may still build a clean-looking model and report
+    ///   an error. This double pairs that report with a reparse of the original authored bytes
+    ///   and checks that the roundtrip returns the original finding instead of serializing again.
+    /// State: A local parser reads one immutable authored conversation. The double adds one finding
+    ///   while producing its model. No cache, files, or subprocesses are used.
+    /// Concurrency: All parsers and sinks belong to the invocation.
+    #[test]
+    fn roundtrip_refuses_built_reparse_with_an_error() {
+        let source = include_str!("../../../../corpus/reference/core/basic-conversation.cha");
+        let valid =
+            crate::parse_valid(source, TranscriptName::Anonymous).expect("authored control");
+        let producer = DiagnosedReparse(TreeSitterParser::new().expect("pinned grammar"));
+        let result = run_roundtrip(&valid, &producer).expect("ordinary producer finding");
+        assert!(matches!(
+            result,
+            RoundtripResult::Failed(RoundtripFailure::Reparse { diagnostics })
+                if matches!(diagnostics.as_slice(), [finding]
+                    if finding.code == ErrorCode::UnparsableUtterance
+                        && finding.message == "producer reported a damaged roundtrip")
+        ));
+    }
+
+    struct AlteredReparse(TreeSitterParser);
+
+    impl DocumentParser for AlteredReparse {
+        fn parse_document(
+            &self,
+            source: &str,
+            errors: &impl ErrorSink,
+        ) -> ParseOutcome<LenientChatFile> {
+            let altered = source.replacen("chocolate", "vanilla", 1);
+            ChatParser::parse_chat_file(&self.0, &altered, 0, errors)
+        }
+    }
+
+    /// Guards: A valid reparse whose serialized text changes still yields the exact roundtrip diff.
+    /// Kind: boundary
+    /// Not a type: Parse and validation proofs admit both output models. MatchingSerialization
+    ///   consumes the actual writer chunks; those chunks can still differ. The scripted producer
+    ///   changes one word in an authored conversation to another valid word so the runner must
+    ///   report which line changed after successful reparse admission.
+    /// State: A local native parser and an immutable authored conversation, with a value-only
+    ///   producer double. No cache or filesystem operations.
+    /// Concurrency: The producer, writer and input are private to this invocation.
+    #[test]
+    fn a_changed_valid_reparse_still_produces_the_line_diff() {
+        let source = include_str!("../../../../corpus/reference/core/basic-conversation.cha");
+        let valid =
+            crate::parse_valid(source, TranscriptName::Anonymous).expect("authored control");
+        let producer = AlteredReparse(TreeSitterParser::new().expect("pinned grammar"));
+        let result = run_roundtrip(&valid, &producer).expect("completed reparse");
+        assert!(matches!(
+            result,
+            RoundtripResult::Failed(RoundtripFailure::Mismatch { diff })
+                if diff.contains("the chocolate ones !")
+                    && diff.contains("the vanilla ones !")
+        ));
     }
 }

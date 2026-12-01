@@ -1,0 +1,12 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Child
+@ID:	eng|corpus|CHI|3;00.||||Child|||
+@Comment:	Authored witness of whitespace just inside an angle group: extra whitespace, trimmed.
+@Comment:	Constructs: group_with_annotations
+*CHI:	< dog> [/] dog .
+*CHI:	<the cat > [?] sat .
+*CHI:	<   big   dog   > [!] ran .
+*CHI:	< < dog > [!] cat > [/] dog .
+@End

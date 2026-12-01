@@ -1,57 +1,109 @@
 //! Owned validation evidence. Mutable models and accepted models have distinct APIs.
 
+use super::shared::{SharedValidChatFile, SharedValidationFailure};
 use crate::model::{OwnedTranscriptName, TranscriptName};
-use crate::{
-    ChatFile, CompletedDiagnostics, ErrorCollector, ErrorSink, ParseError, RuleSelection, WriteChat,
+use crate::{ChatFile, ErrorCollector, ErrorSink, ParseError, RuleSelection, WriteChat};
+
+mod failure;
+mod json_export;
+mod json_import;
+mod json_wire;
+mod repair;
+mod timing;
+use failure::ValidationFailureEvidence;
+pub(super) use failure::ValidationFailureReason;
+pub use failure::{
+    ClassifiedFailure, FailureOutcome, FailureVerdict, InvalidModel, ValidationFailure,
+};
+pub use json_import::JsonImportRefusal;
+pub use repair::{PlannedChatRepair, RejectedChatFile};
+pub use timing::{
+    MediaTimingObligation, PendingTimingChatFile, TimingRegenerationEdit, TimingRegenerationFailure,
 };
 
-/// Whether validation also computes and checks dependent-tier alignments.
+/// How much of the model a REPORT checks: with or without dependent-tier
+/// alignment.
+///
+/// A report's coverage, never a proof's. Every validity proof
+/// ([`ValidChatFile`]) comes from an aligned file
+/// (`AlignedChatFile::validate`), so it always covers alignment; this value
+/// only says what a diagnostics report (`chatter validate --skip-alignment`,
+/// `ChatFile::report`) ran.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AlignmentValidation {
-    /// Check model rules without computing tier alignment.
+    /// Check model rules without computing tier alignment: a partial report.
     Structure,
-    /// Also compute and check tier alignments.
+    /// Also compute and check tier alignments: the complete check.
     IncludeTierAlignment,
 }
 
-/// The exact rule selection and alignment coverage of a validation attempt.
-/// Warnings are retained; any error rejects the document.
+/// The exact rule selection and alignment coverage of a diagnostics report.
+///
+/// What a report ran, not what a proof certifies: a proof records only its
+/// [`RuleSelection`], because its alignment coverage is always complete.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ValidationPolicy {
+pub struct ReportCoverage {
     rules: RuleSelection,
     alignment: AlignmentValidation,
 }
 
-impl ValidationPolicy {
+impl ReportCoverage {
     /// Select rules and alignment coverage explicitly.
-    pub fn new(rules: RuleSelection, alignment: AlignmentValidation) -> Self {
+    #[must_use]
+    pub const fn new(rules: RuleSelection, alignment: AlignmentValidation) -> Self {
         Self { rules, alignment }
     }
 
-    /// Rules actually run by this policy.
-    pub fn rules(&self) -> RuleSelection {
+    /// The complete check as a report: default rules, alignment included.
+    #[must_use]
+    pub const fn complete() -> Self {
+        Self::new(
+            RuleSelection::new(),
+            AlignmentValidation::IncludeTierAlignment,
+        )
+    }
+
+    /// Rules actually run by this report.
+    #[must_use]
+    pub const fn rules(&self) -> RuleSelection {
         self.rules
     }
 
-    /// Alignment coverage actually run by this policy.
-    pub fn alignment(&self) -> AlignmentValidation {
+    /// Alignment coverage actually run by this report.
+    #[must_use]
+    pub const fn alignment(&self) -> AlignmentValidation {
         self.alignment
     }
 }
 
-/// Immutable model accepted by the recorded validation policy.
+/// Immutable model accepted by complete validation under the recorded rule
+/// selection, alignment included.
 ///
-/// This proves model validation, not that a source recording agrees with its
-/// transcription. Source parsing diagnostics must be handled before this boundary.
+/// Made only by validating an [`AlignedChatFile`], so every utterance of a
+/// valid file has its alignments computed and checked; read them through
+/// [`Self::aligned_utterances`], which needs no `Option`. This proves model
+/// validation, not that a source recording agrees with its transcription. Source parsing diagnostics must be handled before this boundary.
 /// It cannot be deserialized or constructed from a raw model. Editing consumes
 /// the proof through [`Self::into_unchecked`]. Serialization preserves the existing
 /// CHAT/JSON representation without serializing the evidence as transcript content.
 ///
-/// ```compile_fail,E0594
+/// Guards: validated model access remains immutable.
+/// Kind: contract
+/// Not a type: this compiler control pins the public capability because the downstream assignment must stay rejected when validation-record representations change.
+/// State: an isolated caller is compiled with a typed model parameter or literal JSON, without runtime effects.
+/// Concurrency: none, the compiler checks one caller.
+///
+/// ```compile_fail,E0596
 /// # fn edit(file: &mut talkbank_model::validation::ValidChatFile) {
-/// file.document().lines = Vec::new().into();
+/// *file.document().lines_mut() = Vec::new().into();
 /// # }
 /// ```
+///
+/// Guards: validation authority cannot enter through JSON deserialization.
+/// Kind: contract
+/// Not a type: this compiler control pins the public capability because the downstream serde caller must stay rejected across public trait changes.
+/// State: an isolated caller is compiled with a typed model parameter or literal JSON, without runtime effects.
+/// Concurrency: none, the compiler checks one caller.
 ///
 /// ```compile_fail,E0277
 /// # use talkbank_model::validation::ValidChatFile;
@@ -60,139 +112,128 @@ impl ValidationPolicy {
 #[derive(Debug, Clone)]
 pub struct ValidChatFile {
     document: ChatFile,
-    policy: ValidationPolicy,
+    rules: RuleSelection,
     name: OwnedTranscriptName,
     diagnostics: Vec<ParseError>,
 }
 
 impl ValidChatFile {
+    /// Transfer the model and its complete admission record to a shared owner.
+    /// Cloning the resulting proof retains the same payload, rules, name and
+    /// diagnostics without repeating validation or copying their contents.
+    #[must_use]
+    pub fn into_shared(self) -> SharedValidChatFile {
+        super::shared::SharedValidationRecord::new(
+            self.document,
+            self.rules,
+            self.name,
+            self.diagnostics,
+            super::shared::AcceptedValidation::new(),
+        )
+    }
+
     /// Borrow the accepted payload without mutation authority.
-    pub fn document(&self) -> &ChatFile {
+    #[must_use]
+    pub const fn document(&self) -> &ChatFile {
         &self.document
     }
 
-    /// Discard validity evidence before editing or transforming the payload.
-    pub fn into_unchecked(self) -> ChatFile {
-        let mut document = self.document;
-        for line in &mut document.lines {
-            if let crate::model::Line::Utterance(utterance) = line {
-                utterance.forget_construction_admission();
-            }
-        }
-        document
+    /// Transfer the payload to an edit that owns its final evidence withdrawal.
+    pub(crate) fn into_document_for_edit(self) -> ChatFile {
+        self.document
     }
 
-    /// The policy under which this payload was accepted.
-    pub fn policy(&self) -> ValidationPolicy {
-        self.policy
+    /// Consume the proof before editing this transcript. The edit is the
+    /// input of the transitions that complete one (its own `admit`, or a
+    /// consuming transform such as media/timing reconciliation), and it
+    /// carries no parse warnings, since this owner holds none.
+    #[must_use]
+    pub fn into_editable(self) -> crate::ChatFileEdit {
+        crate::ChatFileEdit::new(self.into_document_for_edit(), Vec::new())
+    }
+
+    /// Release unrestricted ownership after withdrawing source parse health,
+    /// alignment metadata and diagnostics.
+    #[must_use]
+    pub fn into_unchecked(self) -> ChatFile {
+        self.document.into_unadmitted()
+    }
+
+    /// The rules under which this payload was accepted. Alignment was
+    /// always checked.
+    #[must_use]
+    pub const fn rules(&self) -> RuleSelection {
+        self.rules
     }
 
     /// The name used for filename-dependent checks, or explicit anonymity.
+    #[must_use]
     pub fn name(&self) -> TranscriptName<'_> {
         self.name.borrow()
     }
 
     /// Diagnostics retained from the successful attempt (warnings only).
+    #[must_use]
     pub fn diagnostics(&self) -> &[ParseError] {
         &self.diagnostics
     }
+
+    /// Every utterance in file order, each with the alignments validation
+    /// checked: no `Option`, since a valid file was aligned before it was
+    /// validated.
+    pub fn aligned_utterances(&self) -> impl Iterator<Item = AlignedUtterance<'_>> {
+        self.document.utterances().map(AlignedUtterance::new)
+    }
 }
 
+impl std::borrow::Borrow<ChatFile> for ValidChatFile {
+    fn borrow(&self) -> &ChatFile {
+        self.document()
+    }
+}
+
+/// Read access to the validated model, wherever a reader takes a
+/// [`ChatFile`]. Read-only: editing consumes the proof
+/// ([`ValidChatFile::into_editable`], or [`ValidChatFile::into_unchecked`]
+/// for a raw model).
+impl std::ops::Deref for ValidChatFile {
+    type Target = ChatFile;
+
+    fn deref(&self) -> &ChatFile {
+        self.document()
+    }
+}
+
+/// The canonical CHAT writer. A valid transcript is the only whole-file value
+/// it accepts: a bare [`ChatFile`] (a recovered parse, a draft, an edit in
+/// progress) claims nothing and writes nothing.
 impl WriteChat for ValidChatFile {
     fn write_chat<W: crate::model::ChatWriter>(&self, writer: &mut W) -> Result<(), W::Error> {
-        self.document.write_chat(writer)
+        self.document.write_lines(writer)
+    }
+}
+
+/// The public JSON schema describes valid transcripts: it is generated from
+/// this type. Its shape is the model's own (a valid file serializes as its
+/// document), with every recovery-only variant omitted, since validation
+/// always refuses them (`#[schemars(skip)]` on each).
+impl schemars::JsonSchema for ValidChatFile {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        <json_export::ChatJson<'_> as schemars::JsonSchema>::schema_name()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        "talkbank_model::validation::ValidChatFile".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        <json_export::ChatJson<'_> as schemars::JsonSchema>::json_schema(generator)
     }
 }
 
 impl serde::Serialize for ValidChatFile {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.document.serialize(serializer)
-    }
-}
-
-/// An outstanding linked-media requirement, issued only by regeneration
-/// validation. This is not document validity or output permission.
-///
-/// It is discharged only through the [`PendingTimingChatFile`] that carries
-/// it, against the document that payload holds and hands back: the
-/// obligation alone has no discharge, so its verdict cannot concern a
-/// document other than the one a consumer goes on to admit.
-///
-/// ```compile_fail,E0599
-/// # fn judge(
-/// #     pending: &talkbank_model::validation::PendingTimingChatFile,
-/// #     other: &talkbank_model::ChatFile,
-/// # ) {
-/// let _ = pending.obligation().clone().discharge(other);
-/// # }
-/// ```
-#[derive(Debug, Clone)]
-pub struct MediaTimingObligation {
-    header_location: crate::Location,
-}
-
-impl MediaTimingObligation {
-    /// The retained declaration that still requires actual timing evidence.
-    pub fn header_location(&self) -> crate::Location {
-        self.header_location
-    }
-}
-
-/// Retained structure accepted for timing regeneration, not complete CHAT.
-/// It cannot be serialized as an accepted document or converted to ValidChatFile.
-///
-/// ```compile_fail,E0599
-/// # fn certify(pending: talkbank_model::validation::PendingTimingChatFile) {
-/// let _ = pending.into_valid_file();
-/// # }
-/// ```
-#[derive(Debug)]
-pub struct PendingTimingChatFile {
-    document: ChatFile,
-    obligation: MediaTimingObligation,
-    diagnostics: Vec<ParseError>,
-}
-
-impl PendingTimingChatFile {
-    /// Inspect the retained working structure without asserting validity.
-    pub fn document(&self) -> &ChatFile {
-        &self.document
-    }
-    /// Mutate the working document, for instance to write regenerated timing
-    /// into it, while the obligation stays attached to this same document.
-    pub fn document_mut(&mut self) -> &mut ChatFile {
-        &mut self.document
-    }
-    /// Outstanding requirement associated with this payload.
-    pub fn obligation(&self) -> &MediaTimingObligation {
-        &self.obligation
-    }
-    /// Warnings from retained-structure admission, not filtered errors.
-    pub fn diagnostics(&self) -> &[ParseError] {
-        &self.diagnostics
-    }
-    /// Discharge the obligation against this payload's document, through the
-    /// very check that issued it (E544's): it is discharged exactly when that
-    /// check no longer applies, because the document now carries timing
-    /// evidence or no longer declares linked media without a status. The
-    /// document judged is the document handed back, so the verdict always
-    /// concerns the document a consumer goes on to admit. It does not prove
-    /// that document derives from the original: [`Self::document_mut`]
-    /// permits any edit, a whole replacement included.
-    ///
-    /// The retained-structure warnings ([`Self::diagnostics`]) are dropped on
-    /// success: complete admission of the returned document produces its own.
-    ///
-    /// # Errors
-    /// Hands the payload back, unchanged and boxed (it holds a whole
-    /// document), while E544 would still fire. Complete admission of the
-    /// returned document still re-runs every rule; this is the obligation's
-    /// own verdict, not output permission.
-    pub fn discharge(self) -> Result<ChatFile, Box<Self>> {
-        match self.document.untimed_media_declaration() {
-            None => Ok(self.document),
-            Some(_) => Err(Box::new(self)),
-        }
+        json_export::ChatJson::from_valid(self).serialize(serializer)
     }
 }
 
@@ -211,99 +252,7 @@ enum AdmissionPhase {
     RegeneratingTiming,
 }
 
-/// Rejected model and its evidence, retained for inspection or repair.
-#[derive(Debug)]
-pub struct ValidationFailure {
-    document: Box<ChatFile>,
-    diagnostics: Vec<ParseError>,
-    policy: ValidationPolicy,
-    name: OwnedTranscriptName,
-    reason: ValidationFailureReason,
-}
-
-/// Why no accepted-model evidence could be issued. Internal failure takes
-/// precedence over input findings and does not assert invalid CHAT.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ValidationFailureReason {
-    InternalFailure,
-    IncompleteParse,
-    Invalidity,
-}
-
-impl ValidationFailure {
-    /// Inspect the original rejected model.
-    pub fn document(&self) -> &ChatFile {
-        &self.document
-    }
-
-    /// Recover ownership of the rejected model for repair.
-    pub fn into_unchecked(self) -> ChatFile {
-        *self.document
-    }
-
-    /// Recover the rejected model together with the diagnostics that rejected
-    /// it, both moved rather than copied, for a repair that must keep the
-    /// evidence bound to what it removes. A tool failure is not evidence
-    /// about the model, so it is handed back unchanged as `Err`.
-    pub fn into_rejection(self) -> Result<(ChatFile, Vec<ParseError>), Self> {
-        match self.reason {
-            ValidationFailureReason::InternalFailure => Err(self),
-            ValidationFailureReason::IncompleteParse | ValidationFailureReason::Invalidity => {
-                Ok((*self.document, self.diagnostics))
-            }
-        }
-    }
-
-    /// All diagnostics, including warnings, emitted during the attempt.
-    pub fn diagnostics(&self) -> &[ParseError] {
-        &self.diagnostics
-    }
-
-    /// Rule selection and alignment coverage of the failed attempt.
-    pub fn policy(&self) -> ValidationPolicy {
-        self.policy
-    }
-
-    /// Name against which the model was checked.
-    pub fn name(&self) -> TranscriptName<'_> {
-        self.name.borrow()
-    }
-
-    /// Whether unknown or recovered tier provenance prevented full checking.
-    pub fn has_incomplete_parse(&self) -> bool {
-        self.reason == ValidationFailureReason::IncompleteParse
-    }
-
-    /// Whether the tool failed instead of completing a validity determination.
-    pub fn has_internal_failure(&self) -> bool {
-        self.reason == ValidationFailureReason::InternalFailure
-    }
-}
-
-impl std::fmt::Display for ValidationFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.reason {
-            ValidationFailureReason::InternalFailure => {
-                write!(f, "internal tool failure; CHAT validity was not determined")?;
-            }
-            ValidationFailureReason::IncompleteParse => {
-                write!(
-                    f,
-                    "model validation incomplete: unknown or recovered parse provenance"
-                )?;
-            }
-            ValidationFailureReason::Invalidity => write!(f, "model validation failed")?,
-        }
-        for diagnostic in &self.diagnostics {
-            write!(f, "\n  {} {}", diagnostic.code.as_str(), diagnostic.message)?;
-        }
-        Ok(())
-    }
-}
-
-impl std::error::Error for ValidationFailure {}
-
-/// Record each diagnostic before forwarding it to the caller's presentation sink.
+/// Forward a borrowed observation, then move the diagnostic into its owning record.
 struct RecordingSink<'a, S> {
     collected: &'a ErrorCollector,
     target: &'a S,
@@ -311,157 +260,375 @@ struct RecordingSink<'a, S> {
 
 impl<S: ErrorSink> ErrorSink for RecordingSink<'_, S> {
     fn report(&self, diagnostic: ParseError) {
-        self.collected.report(diagnostic.clone());
-        self.target.report(diagnostic);
+        self.target.report_ref(&diagnostic);
+        self.collected.report(diagnostic);
+    }
+}
+
+/// Completed validation retains its model, findings, identity and actual timing result.
+struct ValidationRecord {
+    document: ChatFile,
+    diagnostics: Vec<ParseError>,
+    rules: RuleSelection,
+    name: OwnedTranscriptName,
+    pending: Option<crate::Location>,
+}
+
+impl ValidationRecord {
+    /// The complete proof, for a phase that leaves no timing obligation.
+    fn into_valid(self) -> ValidChatFile {
+        ValidChatFile {
+            document: self.document,
+            rules: self.rules,
+            name: self.name,
+            diagnostics: self.diagnostics,
+        }
+    }
+}
+
+/// Construction input whose actual lines have passed the recovery check.
+/// There is no mutable document access between that check and alignment.
+struct AdmittedConstruction {
+    document: ChatFile,
+}
+
+/// Readable structure whose construction provenance is ready for validation.
+struct PreparedConstruction(AdmittedConstruction);
+
+/// Preserve the rejected input and its first unreadable line together.
+struct UnreadableConstruction {
+    document: ChatFile,
+    recovered: crate::RecoveredContent,
+}
+
+impl UnreadableConstruction {
+    fn into_failure(
+        self,
+        rules: RuleSelection,
+        errors: &impl ErrorSink,
+        name: TranscriptName<'_>,
+    ) -> ValidationFailure {
+        let diagnostic = self.recovered.unparsed_line_diagnostic();
+        errors.report_ref(&diagnostic);
+        ValidationFailure::new(
+            self.document,
+            ValidationFailureEvidence::missing_parse(diagnostic),
+            rules,
+            name,
+        )
+    }
+}
+
+impl AdmittedConstruction {
+    fn admit(document: ChatFile) -> Result<Self, UnreadableConstruction> {
+        match crate::parser_api::first_recovery(&document) {
+            Some(recovered) => Err(UnreadableConstruction {
+                document,
+                recovered,
+            }),
+            None => Ok(Self { document }),
+        }
+    }
+
+    /// Only enrich runtime provenance here. The admitted lines stay intact.
+    fn prepare_authored(mut self) -> PreparedConstruction {
+        for line in self.document.lines_mut() {
+            if let crate::Line::Utterance(utterance) = line {
+                utterance.prepare_construction_validation();
+            }
+        }
+        PreparedConstruction(self)
+    }
+
+    fn prepare_edit(edited: crate::EditedChatFile) -> PreparedConstruction {
+        let mut document = edited.into_document_for_validation();
+        for line in document.lines_mut() {
+            if let crate::Line::Utterance(utterance) = line {
+                utterance.prepare_completed_edit_validation();
+            }
+        }
+        PreparedConstruction(Self { document })
+    }
+
+    fn align_retained(self) -> AlignedChatFile {
+        AlignedChatFile::align(self.document)
+    }
+}
+
+impl PreparedConstruction {
+    /// The one preparation of a raw model for validation, shared by
+    /// [`ChatFile::validate_construction`] and
+    /// [`ChatFile::validate_for_timing_regeneration`]: construction admission
+    /// (no line that did not parse), then construction provenance for every
+    /// utterance whose provenance is unknown. A refusal is reported under
+    /// `rules` and withdraws whatever it granted.
+    fn of_raw(
+        document: ChatFile,
+        rules: RuleSelection,
+        errors: &impl ErrorSink,
+        name: TranscriptName<'_>,
+    ) -> Result<Self, ValidationFailure> {
+        AdmittedConstruction::admit(document)
+            .map(AdmittedConstruction::prepare_authored)
+            .map_err(|refused| Self::withdraw_failure(refused.into_failure(rules, errors, name)))
+    }
+
+    fn validate(
+        self,
+        rules: RuleSelection,
+        errors: &impl ErrorSink,
+        name: TranscriptName<'_>,
+    ) -> Result<ValidChatFile, ValidationFailure> {
+        self.0
+            .align_retained()
+            .validate(rules, errors, name)
+            .map_err(Self::withdraw_failure)
+    }
+
+    fn validate_regenerating(
+        self,
+        errors: &impl ErrorSink,
+        name: TranscriptName<'_>,
+    ) -> Result<TimingRegenerationAdmission, ValidationFailure> {
+        self.0
+            .align_retained()
+            .validate_regenerating(errors, name)
+            .map_err(Self::withdraw_failure)
+    }
+
+    fn withdraw_failure(mut failure: ValidationFailure) -> ValidationFailure {
+        for line in failure.document.lines_mut() {
+            if let crate::Line::Utterance(utterance) = line {
+                utterance.withdraw_construction_runtime();
+            }
+        }
+        failure
     }
 }
 
 impl ChatFile {
-    /// Validate an explicitly assembled typed document without reparsing CHAT.
+    /// Validate an explicitly assembled typed document without reparsing CHAT:
+    /// construction admission, alignment, then complete validation under
+    /// `rules`.
     ///
-    /// This certifies only the supplied structure under `policy`, never its
-    /// completeness relative to original source text. Recorded parser recovery
-    /// still rejects; it is not erased by this operation. Unknown utterances are
-    /// checked as new constructions, including alignment when selected. Only
-    /// success returns construction admission, inside an immutable proof.
-    /// Failure returns the payload without newly granted runtime authority.
-    pub fn validate_construction_with_policy(
-        mut self,
-        policy: ValidationPolicy,
+    /// The one route from a raw model to a [`ValidChatFile`]. It certifies
+    /// only the supplied structure, never its completeness relative to
+    /// original source text. A model holding a line that did not parse (a
+    /// recovery node) is refused before alignment, whether or not anything
+    /// reported it, and recorded parser recovery inside a line still rejects.
+    /// Unknown utterances are checked as new constructions. Only success
+    /// returns construction admission, inside an immutable proof. Failure
+    /// returns the payload without newly granted runtime authority.
+    pub fn validate_construction(
+        self,
+        rules: RuleSelection,
         errors: &impl ErrorSink,
         name: TranscriptName<'_>,
     ) -> Result<ValidChatFile, ValidationFailure> {
-        for line in &mut self.lines {
-            if let crate::model::Line::Utterance(utterance) = line {
-                utterance.prepare_construction_validation();
-            }
-        }
-        self.validate_with_policy(policy, errors, name)
-            .map_err(|mut failure| {
-                for line in &mut failure.document.lines {
-                    if let crate::model::Line::Utterance(utterance) = line {
-                        utterance.forget_construction_admission();
-                    }
-                }
-                failure
-            })
+        PreparedConstruction::of_raw(self, rules, errors, name)?.validate(rules, errors, name)
     }
 
-    /// Validate with default model rules, accepting warnings and rejecting errors.
-    pub fn validate_into(
-        self,
+    pub(crate) fn validate_edited_construction(
+        edited: crate::EditedChatFile,
+        rules: RuleSelection,
         errors: &impl ErrorSink,
         name: TranscriptName<'_>,
     ) -> Result<ValidChatFile, ValidationFailure> {
-        self.validate_with_policy(
-            ValidationPolicy::new(RuleSelection::new(), AlignmentValidation::Structure),
-            errors,
-            name,
-        )
+        AdmittedConstruction::prepare_edit(edited).validate(rules, errors, name)
     }
 
-    /// Consume a mutable model and retain a proof only if the selected checks pass.
-    /// The internal collector owns the verdict: even a sink that discards errors
-    /// cannot change rejection into success. Unknown/recovered tier provenance
-    /// also rejects, because validation may have skipped checks on those tiers.
-    pub fn validate_with_policy(
-        self,
-        policy: ValidationPolicy,
+    pub(crate) fn validate_edited_timing_regeneration(
+        edited: crate::EditedChatFile,
         errors: &impl ErrorSink,
         name: TranscriptName<'_>,
-    ) -> Result<ValidChatFile, ValidationFailure> {
-        let (document, diagnostics, _) =
-            self.validate_owned(policy, errors, name, AdmissionPhase::Complete)?;
-        Ok(ValidChatFile {
-            document,
-            policy,
-            name: name.to_owned_name(),
-            diagnostics,
-        })
+    ) -> Result<TimingRegenerationAdmission, ValidationFailure> {
+        AdmittedConstruction::prepare_edit(edited).validate_regenerating(errors, name)
     }
 
     /// Admit retained structure for a timing-producing operation, without
     /// treating an outstanding linked-media requirement as complete validity.
-    /// All default structure, alignment, provenance and internal-failure checks
-    /// remain mandatory. Source-dependent eligibility belongs to the parser's
-    /// source-bound removal plan, not to this generic model operation.
+    /// Recovery refusal, alignment and all default structure, provenance and
+    /// internal-failure checks remain mandatory. Source-dependent eligibility
+    /// belongs to the parser's source-bound removal plan, not to this generic
+    /// model operation.
+    ///
+    /// Provenance is admitted exactly as [`Self::validate_construction`]
+    /// admits it: an utterance with unknown provenance (one released by
+    /// `into_unchecked`, or assembled by hand) is checked as a new
+    /// construction, parser provenance is kept, and a recorded parser
+    /// recovery still refuses, since no withdrawal removes one.
+    /// Failure withdraws the construction authority it granted.
+    /// [`InvalidModel::into_timing_regeneration`] is the consuming
+    /// route that never releases the model.
+    #[deprecated(note = "a refused model: `ValidationFailure::classify`, then \
+                `ClassifiedFailure::Invalid(model) => model.into_timing_regeneration(..)`; \
+                kept until downstream adopts that route")]
     pub fn validate_for_timing_regeneration(
         self,
         errors: &impl ErrorSink,
         name: TranscriptName<'_>,
     ) -> Result<TimingRegenerationAdmission, ValidationFailure> {
-        let policy = ValidationPolicy::new(
+        PreparedConstruction::of_raw(self, RuleSelection::new(), errors, name)?
+            .validate_regenerating(errors, name)
+    }
+}
+
+/// A model in the alignment phase: admitted (by a parse or as a
+/// construction), with every utterance's intrinsic alignments computed and
+/// each mismatch recorded in its alignment set, awaiting validation.
+///
+/// Made only by aligning an admitted model ([`crate::ErrorFreeChatFile::align`],
+/// or construction admission inside [`ChatFile::validate_construction`]), and
+/// the only thing that validates into a [`ValidChatFile`]. Alignment is total:
+/// a mismatch is a finding for validation to report, never a refusal.
+///
+/// It holds each utterance's Phon findings from the one Phon admission the
+/// alignment ran, for validation to report with that utterance; the document
+/// is private, so nothing can edit it between the two.
+#[derive(Debug)]
+pub struct AlignedChatFile {
+    document: ChatFile,
+    utterances: crate::model::AlignedUtterances,
+    end: crate::model::DocumentEnd,
+}
+
+impl AlignedChatFile {
+    /// Compute every utterance's alignments. Total.
+    pub(crate) fn align(document: ChatFile) -> Self {
+        Self::align_with_end(document, crate::model::DocumentEnd::Detached)
+    }
+
+    pub(crate) fn align_with_end(mut document: ChatFile, end: crate::model::DocumentEnd) -> Self {
+        let utterances = crate::model::align_for_admission(&mut document);
+        Self {
+            document,
+            utterances,
+            end,
+        }
+    }
+
+    /// The aligned model, read-only.
+    #[must_use]
+    pub const fn document(&self) -> &ChatFile {
+        &self.document
+    }
+
+    /// Validate under `rules`, accepting warnings and rejecting errors. The
+    /// internal collector owns the verdict: even a sink that discards errors
+    /// cannot change rejection into success. Unknown or recovered tier
+    /// provenance also rejects, because validation may have skipped checks on
+    /// those tiers.
+    pub(crate) fn validate(
+        self,
+        rules: RuleSelection,
+        errors: &impl ErrorSink,
+        name: TranscriptName<'_>,
+    ) -> Result<ValidChatFile, ValidationFailure> {
+        self.validate_owned(rules, errors, name, AdmissionPhase::Complete)
+            .map(ValidationRecord::into_valid)
+    }
+
+    /// Validate for timing regeneration: complete default rules, with an
+    /// untimed linked-media declaration kept as an obligation.
+    fn validate_regenerating(
+        self,
+        errors: &impl ErrorSink,
+        name: TranscriptName<'_>,
+    ) -> Result<TimingRegenerationAdmission, ValidationFailure> {
+        let record = self.validate_owned(
             RuleSelection::new(),
-            AlignmentValidation::IncludeTierAlignment,
-        );
-        let (document, diagnostics, pending) =
-            self.validate_owned(policy, errors, name, AdmissionPhase::RegeneratingTiming)?;
-        Ok(match pending {
-            Some(header_location) => TimingRegenerationAdmission::Pending(PendingTimingChatFile {
-                document,
-                diagnostics,
-                obligation: MediaTimingObligation { header_location },
-            }),
-            None => TimingRegenerationAdmission::Ready(ValidChatFile {
-                document,
-                diagnostics,
-                policy,
-                name: name.to_owned_name(),
-            }),
+            errors,
+            name,
+            AdmissionPhase::RegeneratingTiming,
+        )?;
+        Ok(match record.pending {
+            Some(header_location) => {
+                TimingRegenerationAdmission::Pending(PendingTimingChatFile::new(
+                    record.document,
+                    header_location,
+                    record.diagnostics,
+                    record.name,
+                ))
+            }
+            None => TimingRegenerationAdmission::Ready(record.into_valid()),
         })
     }
 
     fn validate_owned(
-        mut self,
-        policy: ValidationPolicy,
+        self,
+        rules: RuleSelection,
         errors: &impl ErrorSink,
         name: TranscriptName<'_>,
         phase: AdmissionPhase,
-    ) -> Result<(ChatFile, Vec<ParseError>, Option<crate::Location>), ValidationFailure> {
+    ) -> Result<ValidationRecord, ValidationFailure> {
+        let Self {
+            document,
+            utterances,
+            end,
+        } = self;
         let collected = ErrorCollector::new();
         let sink = RecordingSink {
             collected: &collected,
             target: errors,
         };
-        let incomplete_parse = self
-            .utterances()
-            .any(|u| !u.parse_health().permits_validation());
+        let coverage = utterances.coverage();
+        end.admit_text(&document, &sink);
         let pending = match phase {
             AdmissionPhase::Complete => {
-                self.validate_at(policy, &sink, name);
+                document.validate_complete(utterances, rules, &sink, name, end);
                 None
             }
-            AdmissionPhase::RegeneratingTiming => self.validate_regenerating_timing(&sink, name),
-        };
-        let has_errors = collected.has_errors();
-        let (diagnostics, reason) = match CompletedDiagnostics::admit(collected.into_vec()) {
-            Err(failure) => (
-                failure.into_diagnostics(),
-                Some(ValidationFailureReason::InternalFailure),
-            ),
-            Ok(completed) => {
-                let reason = if incomplete_parse {
-                    Some(ValidationFailureReason::IncompleteParse)
-                } else if has_errors {
-                    Some(ValidationFailureReason::Invalidity)
-                } else {
-                    None
-                };
-                (completed.into_diagnostics(), reason)
+            AdmissionPhase::RegeneratingTiming => {
+                document.validate_regenerating_timing(utterances, &sink, name, end)
             }
         };
-        let name = name.to_owned_name();
-        if let Some(reason) = reason {
-            Err(ValidationFailure {
-                document: Box::new(self),
-                diagnostics,
-                policy,
-                name,
-                reason,
-            })
-        } else {
-            Ok((self, diagnostics, pending))
+        match ValidationFailureEvidence::admit(collected.into_vec(), coverage) {
+            Ok(diagnostics) => Ok(ValidationRecord {
+                document,
+                diagnostics: diagnostics.into_diagnostics(),
+                rules,
+                name: name.to_owned_name(),
+                pending,
+            }),
+            Err(evidence) => Err(ValidationFailure::new(document, evidence, rules, name)),
         }
+    }
+}
+
+impl std::borrow::Borrow<ChatFile> for AlignedChatFile {
+    fn borrow(&self) -> &ChatFile {
+        self.document()
+    }
+}
+
+/// One utterance of a [`ValidChatFile`] with the alignments its validation
+/// checked. Made only by [`ValidChatFile::aligned_utterances`].
+#[derive(Debug, Clone, Copy)]
+pub struct AlignedUtterance<'file> {
+    utterance: &'file crate::Utterance,
+}
+
+impl<'file> AlignedUtterance<'file> {
+    const fn new(utterance: &'file crate::Utterance) -> Self {
+        Self { utterance }
+    }
+
+    /// The utterance.
+    #[must_use]
+    pub const fn utterance(self) -> &'file crate::Utterance {
+        self.utterance
+    }
+
+    /// The utterance's alignments, as the alignment phase computed them.
+    #[must_use]
+    pub fn alignments(self) -> std::borrow::Cow<'file, crate::model::AlignmentSet> {
+        self.utterance.aligned_alignments()
+    }
+}
+
+impl std::borrow::Borrow<ChatFile> for ValidationFailure {
+    fn borrow(&self) -> &ChatFile {
+        self.document()
     }
 }
 
@@ -470,13 +637,22 @@ mod tests {
     use crate::model::TranscriptName;
     use crate::{ChatFile, NullErrorSink};
 
-    /// Discarding diagnostics must not turn invalid input into a validity proof.
+    /// Guards: A caller that discards diagnostics still cannot obtain a validity proof for invalid input.
+    /// Kind: boundary
+    /// Not a type: Raw constructors and JSON can still supply an empty line sequence, so model-only admission must actually emit its missing-header findings when the presentation sink discards them.
+    /// State: An empty raw model and a diagnostic-discarding sink, both local values.
+    /// Concurrency: No shared resources or mutation outside the consumed model.
     #[test]
-    fn discarded_errors_cannot_authorize_valid_output() {
-        let result = ChatFile::new(vec![]).validate_into(&NullErrorSink, TranscriptName::Anonymous);
+    fn discarded_errors_cannot_authorize_valid_output() -> Result<(), Box<dyn std::error::Error>> {
+        let result = ChatFile::new(vec![]).validate_construction(
+            crate::RuleSelection::new(),
+            &NullErrorSink,
+            TranscriptName::Anonymous,
+        );
         assert!(result.is_err());
-        let rejected = result.unwrap_err();
-        assert!(!rejected.diagnostics().is_empty());
-        assert!(rejected.into_unchecked().lines.is_empty());
+        let rejected = result.err().ok_or("expected an error, found a success")?;
+        assert_ne!(rejected.diagnostics(), []);
+        assert!(rejected.document().lines().is_empty());
+        Ok(())
     }
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 // Consume the same admitted character classes as the grammar and model.
-const path = require('node:path');
-const { loadRegistry, writeGenerated } = require('./registry.js');
+const { emitGenerated } = require('./generated_output.js');
+const { loadRegistry } = require('./registry.js');
 
 // Unicode escapes avoid giving punctuation a second meaning in re2c syntax.
 // loadRegistry has already admitted every member as a single Unicode scalar.
@@ -27,15 +27,24 @@ function main() {
     `scope_label_char = [${scalars(c.scoped_marker_label_symbols)}];`,
     `ws_first = [^${scalars(c.word_segment_forbidden_start_symbols, wordCommon, ['0'])}];`,
     `ws_rest = [^${scalars(c.word_segment_forbidden_rest_symbols, wordCommon)}];`,
+    `cp_alone = [${scalars(c.compound_part_forbidden_alone_symbols)}];`,
+    `pho_word_char = [^${scalars(c.pho_word_forbidden_symbols, ['\0'])}];`,
+    // The %mor classes hold NUL and the C0 controls themselves, so nothing is
+    // added here: the lexer and the model refuse exactly the same set.
+    `mor_lemma_first = [^${scalars(c.mor_lemma_forbidden_first_symbols)}];`,
+    `mor_lemma_rest = [^${scalars(c.mor_lemma_forbidden_rest_symbols)}];`,
+    // Positive: the part-of-speech characters and the separator.
+    `mor_pos_char = [${scalars(c.mor_pos_symbols)}];`,
     `ev_char = [^${scalars(c.event_segment_forbidden_symbols, eventCommon)}];`,
     `w_ca_elem = [${scalars(c.word_attached_symbols)}];`,
     `w_ca_delim = [${scalars(c.paired_stretch_symbols)}];`,
   ];
-  writeGenerated(repoRoot,
-    path.join(repoRoot, 'crates/talkbank-parser-re2c/src/generated_symbol_sets.re'),
-    '// Generated from spec/symbols/symbol_registry.json. Do not edit.\n'
-      + '// Regenerate with just symbols-gen, then regenerate the native lexer.\n'
-      + definitions.join('\n') + '\n');
+  const content = '// Generated from spec/symbols/symbol_registry.json. Do not edit.\n'
+    + '// Regenerate with just symbols-gen, then regenerate the native lexer.\n'
+    + definitions.join('\n') + '\n';
+  emitGenerated(repoRoot, process.argv.slice(2), [
+    ['crates/talkbank-parser-re2c/src/generated_symbol_sets.re', content],
+  ]);
 }
 
 main();

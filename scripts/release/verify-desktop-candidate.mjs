@@ -1,8 +1,8 @@
 // Boundary validation before a draft can reach cargo-dist's announcement.
 import { readFileSync } from 'node:fs';
 import { CompleteUpdaterPlatforms } from './updater-platforms.mjs';
-import { admitInstallerCompatibility, installerPairs, ReleaseTag,
-  requireVerifiedInstallerAliases, isMainModule } from './cli-installer-compatibility.mjs';
+import { admitInstallerInputs, cliInstallers, ReleaseTag,
+  requirePresentInstallerInputs, isMainModule } from './cli-installers.mjs';
 
 const installers = [
   'Chatter-macos-apple-silicon.dmg', 'Chatter-macos-intel.dmg',
@@ -49,19 +49,19 @@ function admitDesktopDraft(release, manifest, identity, repo) {
 // A fully uploaded draft is the strict recovery/publication boundary.
 export function verifyCandidate(release, manifest, tag, repo) {
   const assets = admitDesktopDraft(release, manifest, new ReleaseTag(tag), repo);
-  for (const pair of installerPairs) {
-    for (const name of [pair.current, pair.legacy]) {
-      if (!assets.has(name)) throw new Error(`missing CLI installer: ${name}`);
-    }
+  for (const name of cliInstallers) {
+    if (!assets.has(name)) throw new Error(`missing CLI installer: ${name}`);
   }
 }
 
 // Current installers remain built announcement inputs, not fictional uploaded
-// assets. Only byte-verified aliases may discharge this distinct prerequisite.
+// assets. The prerequisite is their presence for this release (both canonical
+// files, non-empty), which is all the evidence proves; their bytes are not
+// compared with anything here.
 export function verifyPreAnnouncementCandidate(release, manifest, tag, repo, installerEvidence) {
   const identity = new ReleaseTag(tag);
   const assets = admitDesktopDraft(release, manifest, identity, repo);
-  requireVerifiedInstallerAliases(installerEvidence, identity, assets);
+  requirePresentInstallerInputs(installerEvidence, identity, assets);
 }
 
 // Shipping policy, independent of the untrusted producer inventory. Keep target
@@ -84,12 +84,12 @@ class CompleteReleaseInventory {
 Object.freeze(CompleteReleaseInventory.prototype);
 
 // A recovery must account for the producer's whole CLI/LSP population, not
-// merely the installer aliases. This certifies inventory, not build provenance
+// merely the installer inputs. This certifies inventory, not build provenance
 // or the cryptographic checks performed by the artifact producer.
 export function verifyCompleteCandidate(release, manifest, tag, repo, plan) {
   const identity = new ReleaseTag(tag);
-  const compatibility = admitInstallerCompatibility(plan);
-  compatibility.tag.assertSame(identity);
+  const inputs = admitInstallerInputs(plan);
+  inputs.tag.assertSame(identity);
   // The producer list is input, not proof of completeness. A plan that omits
   // the LSP and its artifacts must not mint CompleteReleaseInventory.
   const products = plan.releases;
@@ -104,10 +104,8 @@ export function verifyCompleteCandidate(release, manifest, tag, repo, plan) {
     }
   }
   const assets = admitDesktopDraft(release, manifest, identity, repo);
-  for (const pair of installerPairs) {
-    for (const name of [pair.current, pair.legacy]) {
-      if (!assets.has(name)) throw new Error(`missing CLI installer: ${name}`);
-    }
+  for (const name of cliInstallers) {
+    if (!assets.has(name)) throw new Error(`missing CLI installer: ${name}`);
   }
   if (!plan.artifacts || typeof plan.artifacts !== 'object' || Array.isArray(plan.artifacts)
       || !Object.keys(plan.artifacts).length) throw new Error('missing producer artifact inventory');
@@ -133,28 +131,34 @@ export function verifyCompleteCandidate(release, manifest, tag, repo, plan) {
       const artifact = plan.artifacts[name];
       if (artifact.kind !== 'executable-zip') continue;
       const targets = artifact.target_triples;
-      if (!Array.isArray(targets) || targets.length === 0
-          || new Set(targets).size !== targets.length) {
+      if (!Array.isArray(targets) || targets.length === 0) {
         throw new Error(`invalid product executable targets: ${name}`);
       }
+      const programs = Array.isArray(artifact.assets)
+        ? artifact.assets.filter(asset => asset?.kind === 'executable')
+        : [];
+      const [program] = programs;
+      if (programs.length !== 1 || program.name !== executable) {
+        throw new Error(`wrong product executable inventory for ${product.app_name}: ${name}`);
+      }
       for (const target of targets) {
-        if (!requiredCliTargets.has(target)) {
-          throw new Error(`unsupported product executable target: ${target}`);
+        const expectedPath = target === 'x86_64-pc-windows-msvc' ? `${executable}.exe` : executable;
+        if (program.path !== expectedPath) {
+          throw new Error(`wrong product executable path for ${product.app_name}: ${target}`);
         }
-        if (!Array.isArray(artifact.assets)
-            || !artifact.assets.some(asset => asset?.kind === 'executable'
-              && (asset.name === executable || asset.name === `${executable}.exe`))) {
-          throw new Error(`missing product executable for ${product.app_name}: ${target}`);
+        // A claimed target is consumed. A duplicate declaration (including
+        // another reference to the same archive) cannot establish coverage.
+        if (!missingTargets.delete(target)) {
+          throw new Error(`unsupported or already claimed product executable target: ${target}`);
         }
-        missingTargets.delete(target);
       }
     }
     if (missingTargets.size) {
       throw new Error(`missing product executable targets for ${product.app_name}: ${[...missingTargets].join(', ')}`);
     }
   }
-  for (const pair of installerPairs) {
-    if (!Object.hasOwn(plan.artifacts, pair.current)) throw new Error('producer inventory omits a current installer');
+  for (const name of cliInstallers) {
+    if (!Object.hasOwn(plan.artifacts, name)) throw new Error('producer inventory omits a current installer');
   }
   return new CompleteReleaseInventory(completeInventoryKey, identity);
 }
@@ -169,7 +173,7 @@ if (isMainModule(import.meta.url)) {
   } else if (args[0] === 'pre-announcement') {
     const [, release, manifest, tag, repo, installers, plan] = args;
     if (args.length !== 7) throw new Error('expected pre-announcement metadata, updater, identity and installer evidence');
-    const evidence = admitInstallerCompatibility(JSON.parse(readFileSync(plan, 'utf8'))).verify(installers);
+    const evidence = admitInstallerInputs(JSON.parse(readFileSync(plan, 'utf8'))).present(installers);
     verifyPreAnnouncementCandidate(JSON.parse(readFileSync(release, 'utf8')),
       JSON.parse(readFileSync(manifest, 'utf8')), tag, repo, evidence);
   } else {

@@ -20,7 +20,28 @@ fn timing(word: &talkbank_model::model::Word) -> Option<MediaTiming> {
     word.inline_bullet.as_ref().map(|bullet| bullet.timing)
 }
 
-fn parsed_filler_fixture(main_filler: &str, wor_token: &str) -> talkbank_model::model::ChatFile {
+/// The tier-pair count errors full validation, alignment included, reports
+/// for `file`: what these regressions pin, without the rest of validation.
+fn alignment_errors(
+    mut file: talkbank_model::model::LenientChatFile,
+) -> Vec<talkbank_model::ParseError> {
+    let errors = ErrorCollector::new();
+    file.report(
+        talkbank_model::validation::ReportCoverage::complete(),
+        &errors,
+        talkbank_model::model::TranscriptName::Anonymous,
+    );
+    errors
+        .into_vec()
+        .into_iter()
+        .filter(|error| MAIN_TIER_COUNT_CODES.contains(&error.code))
+        .collect()
+}
+
+fn parsed_filler_fixture(
+    main_filler: &str,
+    wor_token: &str,
+) -> talkbank_model::model::LenientChatFile {
     let bullet1 = "\u{0015}0_120\u{0015}";
     let bullet2 = "\u{0015}120_260\u{0015}";
     let input = format!(
@@ -39,7 +60,7 @@ fn parsed_filler_fixture(main_filler: &str, wor_token: &str) -> talkbank_model::
     file
 }
 
-fn parsed_ocsc_4009_fixture() -> talkbank_model::model::ChatFile {
+fn parsed_ocsc_4009_fixture() -> talkbank_model::model::LenientChatFile {
     let input = concat!(
         "@UTF8\n",
         "@Begin\n",
@@ -63,7 +84,7 @@ fn parsed_ocsc_4009_fixture() -> talkbank_model::model::ChatFile {
     file
 }
 
-fn parsed_ocsc_4016_fixture() -> talkbank_model::model::ChatFile {
+fn parsed_ocsc_4016_fixture() -> talkbank_model::model::LenientChatFile {
     let input = concat!(
         "@UTF8\n",
         "@Begin\n",
@@ -87,7 +108,7 @@ fn parsed_ocsc_4016_fixture() -> talkbank_model::model::ChatFile {
     file
 }
 
-fn parsed_ocsc_4016_timed_filler_fixture() -> talkbank_model::model::ChatFile {
+fn parsed_ocsc_4016_timed_filler_fixture() -> talkbank_model::model::LenientChatFile {
     let input = concat!(
         "@UTF8\n",
         "@Begin\n",
@@ -111,7 +132,7 @@ fn parsed_ocsc_4016_timed_filler_fixture() -> talkbank_model::model::ChatFile {
     file
 }
 
-fn parsed_ocsc_4016_omitted_filler_fixture() -> talkbank_model::model::ChatFile {
+fn parsed_ocsc_4016_omitted_filler_fixture() -> talkbank_model::model::LenientChatFile {
     let input = concat!(
         "@UTF8\n",
         "@Begin\n",
@@ -135,7 +156,7 @@ fn parsed_ocsc_4016_omitted_filler_fixture() -> talkbank_model::model::ChatFile 
     file
 }
 
-fn parsed_ocsc_4016_replacement_fixture() -> talkbank_model::model::ChatFile {
+fn parsed_ocsc_4016_replacement_fixture() -> talkbank_model::model::LenientChatFile {
     let input = concat!(
         "@UTF8\n",
         "@Begin\n",
@@ -159,7 +180,7 @@ fn parsed_ocsc_4016_replacement_fixture() -> talkbank_model::model::ChatFile {
     file
 }
 
-fn parsed_ocsc_4016_standalone_xxx_fixture() -> talkbank_model::model::ChatFile {
+fn parsed_ocsc_4016_standalone_xxx_fixture() -> talkbank_model::model::LenientChatFile {
     let input = concat!(
         "@UTF8\n",
         "@Begin\n",
@@ -183,7 +204,7 @@ fn parsed_ocsc_4016_standalone_xxx_fixture() -> talkbank_model::model::ChatFile 
     file
 }
 
-fn parsed_ocsc_4016_standalone_nonword_fixture() -> talkbank_model::model::ChatFile {
+fn parsed_ocsc_4016_standalone_nonword_fixture() -> talkbank_model::model::LenientChatFile {
     let input = concat!(
         "@UTF8\n",
         "@Begin\n",
@@ -207,7 +228,7 @@ fn parsed_ocsc_4016_standalone_nonword_fixture() -> talkbank_model::model::ChatF
     file
 }
 
-fn parsed_ocsc_4026_fixture() -> talkbank_model::model::ChatFile {
+fn parsed_ocsc_4026_fixture() -> talkbank_model::model::LenientChatFile {
     let input = concat!(
         "@UTF8\n",
         "@Begin\n",
@@ -231,6 +252,13 @@ fn parsed_ocsc_4026_fixture() -> talkbank_model::model::ChatFile {
     file
 }
 
+/// Guards: Word-tier filler parsing retains its lexical category and timing.
+/// Kind: boundary
+/// Not a type: Parsed word categories and carried source timing distinguish lexical kinds before
+///   the consuming validation pass computes alignment. The raw ampersand-minus-dt token must
+///   preserve raw and cleaned forms and its original zero-to-one-hundred-twenty timing.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn parsed_wor_filler_keeps_category_and_timing() {
     let file = parsed_filler_fixture("&-dt", "&-dt");
@@ -248,12 +276,19 @@ fn parsed_wor_filler_keeps_category_and_timing() {
     assert_eq!(words.len(), 2);
     assert_eq!(words[0].raw_text(), "&-dt");
     assert_eq!(words[0].cleaned_text(), "dt");
-    assert_eq!(words[0].category, Some(WordCategory::Filler));
+    assert_eq!(words[0].category(), Some(&WordCategory::Filler));
     assert_eq!(timing(words[0]), Some(MediaTiming::new(0, 120)));
 }
 
+/// Guards: Timed filler alignment accepts both marked and cleaned word-tier spellings.
+/// Kind: boundary
+/// Not a type: Parsed word categories and carried source timing distinguish lexical kinds before
+///   the consuming validation pass computes alignment. Four literal filler pairings including
+///   compound you-know must avoid main-to-word count findings.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
-fn validate_alignments_accepts_timed_filler_wor_tokens() {
+fn alignment_validation_accepts_timed_filler_wor_tokens() {
     for (main_filler, wor_token) in [
         ("&-dt", "&-dt"),
         ("&-dt", "dt"),
@@ -261,7 +296,7 @@ fn validate_alignments_accepts_timed_filler_wor_tokens() {
         ("&-you_know", "you_know"),
     ] {
         let file = parsed_filler_fixture(main_filler, wor_token);
-        let errors = file.validate_alignments();
+        let errors = alignment_errors(file);
 
         assert!(
             errors.is_empty(),
@@ -270,8 +305,16 @@ fn validate_alignments_accepts_timed_filler_wor_tokens() {
     }
 }
 
+/// Guards: Retraced phonological fragments retain their original timing evidence.
+/// Kind: boundary
+/// Not a type: Parsed word categories and carried source timing distinguish lexical kinds before
+///   the consuming validation pass computes alignment. The concrete ss fragment must keep category
+///   and timing three-hundred-twenty-one-thousand-one-hundred-forty-eight through
+///   three-hundred-twenty-one-thousand-three-hundred-sixty-eight before validation.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
-fn validate_alignments_accepts_ocsc_4009_fragment_timing() {
+fn alignment_validation_accepts_ocsc_4009_fragment_timing() {
     let file = parsed_ocsc_4009_fixture();
     let utterance = file
         .utterances()
@@ -283,10 +326,13 @@ fn validate_alignments_accepts_ocsc_4009_fragment_timing() {
     let words: Vec<_> = wor.words().collect();
 
     assert_eq!(words[1].raw_text(), "&+ss");
-    assert_eq!(words[1].category, Some(WordCategory::PhonologicalFragment));
+    assert_eq!(
+        words[1].category(),
+        Some(&WordCategory::PhonologicalFragment)
+    );
     assert_eq!(timing(words[1]), Some(MediaTiming::new(321148, 321368)));
 
-    let errors = file.validate_alignments();
+    let errors = alignment_errors(file);
     assert!(
         errors.is_empty(),
         "Expected exact OCSC 4009 fragment timing case to align cleanly, got: {errors:#?}"
@@ -299,19 +345,34 @@ fn validate_alignments_accepts_ocsc_4009_fragment_timing() {
 /// count mismatch validation has been removed (2026-04) because `%wor` is a
 /// timing-annotation tier with no downstream positional indexing. The file
 /// must now validate cleanly regardless of the count difference.
+/// Guards: Omitted standalone fragments avoid word-count validation cascades.
+/// Kind: boundary
+/// Not a type: Parsed word categories and carried source timing distinguish lexical kinds before
+///   the consuming validation pass computes alignment. The authored what-is-this fragment and
+///   retrace source must retain the selected omission policy despite different MOR and WOR token
+///   sets.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
-fn validate_alignments_accepts_ocsc_4016_fragment_omissions_from_wor_no_count_validation() {
+fn alignment_validation_accepts_ocsc_4016_fragment_omissions_from_wor_no_count_validation() {
     let file = parsed_ocsc_4016_fixture();
-    let errors = file.validate_alignments();
+    let errors = alignment_errors(file);
 
     assert!(
         errors.is_empty(),
-        "Expected OCSC 4016 legacy fragment omission case to accept without count validation, got: {errors:#?}"
+        "Expected OCSC 4016 fragment omission case to accept without count validation, got: {errors:#?}"
     );
 }
 
+/// Guards: Timed fillers and retraced fragments coexist in word alignment.
+/// Kind: boundary
+/// Not a type: Parsed word categories and carried source timing distinguish lexical kinds before
+///   the consuming validation pass computes alignment. The exact um and th source fixture must
+///   retain its cleaned filler and original fragment with no selected count findings.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
-fn validate_alignments_accepts_ocsc_4016_timed_filler_and_retraced_fragment() {
+fn alignment_validation_accepts_ocsc_4016_timed_filler_and_retraced_fragment() {
     let file = parsed_ocsc_4016_timed_filler_fixture();
     let utterance = file
         .utterances()
@@ -325,7 +386,7 @@ fn validate_alignments_accepts_ocsc_4016_timed_filler_and_retraced_fragment() {
     assert_eq!(words[0].cleaned_text(), "um");
     assert_eq!(words[2].raw_text(), "&+th");
 
-    let errors = file.validate_alignments();
+    let errors = alignment_errors(file);
     assert!(
         errors.is_empty(),
         "Expected exact OCSC 4016 timed-filler case to align cleanly, got: {errors:#?}"
@@ -335,10 +396,17 @@ fn validate_alignments_accepts_ocsc_4016_timed_filler_and_retraced_fragment() {
 /// OCSC 4016 omitted-filler: `&-mm` is a filler included in `TierDomain::Wor`,
 /// but the `%wor` tier omits it. With `%wor` count validation removed (2026-04),
 /// the mismatch no longer produces an error.
+/// Guards: Omitted fillers avoid inappropriate word-count findings.
+/// Kind: boundary
+/// Not a type: Parsed word categories and carried source timing distinguish lexical kinds before
+///   the consuming validation pass computes alignment. The raw mm filler before bananas-are-good
+///   must remain valid under the current word-tier count policy.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
-fn validate_alignments_accepts_ocsc_4016_omitted_filler_from_wor_no_count_validation() {
+fn alignment_validation_accepts_ocsc_4016_omitted_filler_from_wor_no_count_validation() {
     let file = parsed_ocsc_4016_omitted_filler_fixture();
-    let errors = file.validate_alignments();
+    let errors = alignment_errors(file);
 
     assert!(
         errors.is_empty(),
@@ -346,10 +414,17 @@ fn validate_alignments_accepts_ocsc_4016_omitted_filler_from_wor_no_count_valida
     );
 }
 
+/// Guards: Replacement annotations preserve original surface alignment policy.
+/// Kind: boundary
+/// Not a type: Parsed word categories and carried source timing distinguish lexical kinds before
+///   the consuming validation pass computes alignment. The raw dis replacement-this source must
+///   align using its original word-tier surface form.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
-fn validate_alignments_accepts_ocsc_4016_original_surface_replacement_word_on_wor() {
+fn alignment_validation_accepts_ocsc_4016_original_surface_replacement_word_on_wor() {
     let file = parsed_ocsc_4016_replacement_fixture();
-    let errors = file.validate_alignments();
+    let errors = alignment_errors(file);
 
     assert!(
         errors.is_empty(),
@@ -362,10 +437,17 @@ fn validate_alignments_accepts_ocsc_4016_original_surface_replacement_word_on_wo
 /// sequence to align), so the main Wor count is 1 and the `%wor` count is 1.
 /// Both the count match and the removed `%wor` validation mean this case now
 /// produces no errors.
+/// Guards: Standalone untranscribed source may omit a word-tier slot.
+/// Kind: boundary
+/// Not a type: Parsed word categories and carried source timing distinguish lexical kinds before
+///   the consuming validation pass computes alignment. The raw xxx-snack example must avoid a count
+///   error when WOR contains only the spoken snack token.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
-fn validate_alignments_accepts_ocsc_4016_standalone_xxx_without_wor_slot() {
+fn alignment_validation_accepts_ocsc_4016_standalone_xxx_without_wor_slot() {
     let file = parsed_ocsc_4016_standalone_xxx_fixture();
-    let errors = file.validate_alignments();
+    let errors = alignment_errors(file);
 
     assert!(
         errors.is_empty(),
@@ -378,10 +460,18 @@ fn validate_alignments_accepts_ocsc_4016_standalone_xxx_without_wor_slot() {
 /// main Wor count is 3 while the `%wor` count is 2, a legitimate count mismatch.
 /// However, `%wor` count validation has been removed (2026-04); the mismatch no
 /// longer produces an error.
+/// Guards: Standalone nonwords may be omitted from supplied word tiers.
+/// Kind: boundary
+/// Not a type: Parsed word categories and carried source timing distinguish lexical kinds before
+///   the consuming validation pass computes alignment. The literal ampersand-tilde-um before a-boat
+///   must avoid selected count findings when WOR omits the nonword.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
-fn validate_alignments_accepts_ocsc_4016_standalone_nonword_omitted_from_wor_no_count_validation() {
+fn alignment_validation_accepts_ocsc_4016_standalone_nonword_omitted_from_wor_no_count_validation()
+{
     let file = parsed_ocsc_4016_standalone_nonword_fixture();
-    let errors = file.validate_alignments();
+    let errors = alignment_errors(file);
 
     assert!(
         errors.is_empty(),
@@ -389,8 +479,15 @@ fn validate_alignments_accepts_ocsc_4016_standalone_nonword_omitted_from_wor_no_
     );
 }
 
+/// Guards: Supplied spoken word-tier tokens retain category-aware alignment policy.
+/// Kind: boundary
+/// Not a type: Parsed word categories and carried source timing distinguish lexical kinds before
+///   the consuming validation pass computes alignment. Five raw fragment nonword and untranscribed
+///   forms must avoid count findings when explicitly supplied on WOR.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
-fn validate_alignments_accepts_standalone_spoken_tokens_on_wor() {
+fn alignment_validation_accepts_standalone_spoken_tokens_on_wor() {
     for (main_token, wor_token) in [
         ("&+ih", "&+ih"),
         ("&~um", "&~um"),
@@ -399,7 +496,7 @@ fn validate_alignments_accepts_standalone_spoken_tokens_on_wor() {
         ("www", "www"),
     ] {
         let file = parsed_filler_fixture(main_token, wor_token);
-        let errors = file.validate_alignments();
+        let errors = alignment_errors(file);
 
         assert!(
             errors.is_empty(),
@@ -408,8 +505,16 @@ fn validate_alignments_accepts_standalone_spoken_tokens_on_wor() {
     }
 }
 
+/// Guards: A retraced xxx written on the word tier is read as the stretch it is, with its
+///   original timing, among fourteen words, and the pair aligns with no count finding.
+/// Kind: boundary
+/// Not a type: The stretch item and the word item are different variants, so no word list holds
+///   the xxx. Only parsing this source shows the tenth written token becomes the one stretch and
+///   keeps its nine-hundred-forty-four-thousand interval before alignment.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
-fn validate_alignments_accepts_ocsc_4026_retraced_xxx_timing() {
+fn alignment_validation_accepts_ocsc_4026_retraced_xxx_timing() {
     let file = parsed_ocsc_4026_fixture();
     let utterance = file
         .utterances()
@@ -418,13 +523,14 @@ fn validate_alignments_accepts_ocsc_4026_retraced_xxx_timing() {
     let wor = utterance
         .wor_tier()
         .expect("fixture should contain a %wor tier");
-    let words: Vec<_> = wor.words().collect();
+    assert_eq!(wor.word_count(), 14);
+    let stretches: Vec<_> = wor
+        .untranscribed_stretches()
+        .map(|bullet| bullet.map(|bullet| bullet.timing))
+        .collect();
+    assert_eq!(stretches, [Some(MediaTiming::new(944122, 944463))]);
 
-    assert_eq!(words[9].raw_text(), "xxx");
-    assert!(words[9].untranscribed().is_some());
-    assert_eq!(timing(words[9]), Some(MediaTiming::new(944122, 944463)));
-
-    let errors = file.validate_alignments();
+    let errors = alignment_errors(file);
     assert!(
         errors.is_empty(),
         "Expected exact OCSC 4026 retraced-xxx timing case to align cleanly, got: {errors:#?}"
@@ -434,6 +540,13 @@ fn validate_alignments_accepts_ocsc_4026_retraced_xxx_timing() {
 /// Fragments (`&+`) are excluded from `%wor` even inside retraced groups.
 /// `%wor` includes all spoken content (retrace context included), but
 /// fragments and nonwords are excluded regardless of retrace ancestry.
+/// Guards: Generated word tiers exclude retraced phonological fragments.
+/// Kind: boundary
+/// Not a type: Parsed word categories and carried source timing distinguish lexical kinds before
+///   the consuming validation pass computes alignment. The concrete retraced ss example must
+///   generate exactly one one play ground as its surface word sequence.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn generate_wor_tier_from_ocsc_4009_excludes_retraced_fragment() {
     let file = parsed_ocsc_4009_fixture();
@@ -454,6 +567,13 @@ fn generate_wor_tier_from_ocsc_4009_excludes_retraced_fragment() {
 
 /// Fragments (`&+`) are excluded from `%wor`. The fixture contains `&+ih`
 /// and `&+th`, both are excluded. Only regular words remain.
+/// Guards: Generated word tiers exclude standalone fragment tokens.
+/// Kind: boundary
+/// Not a type: Parsed word categories and carried source timing distinguish lexical kinds before
+///   the consuming validation pass computes alignment. The concrete ih and th example must generate
+///   the six expected original spoken surface words.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn generate_wor_tier_from_ocsc_4016_excludes_standalone_fragments() {
     let file = parsed_ocsc_4016_fixture();
@@ -472,6 +592,13 @@ fn generate_wor_tier_from_ocsc_4016_excludes_standalone_fragments() {
     assert_eq!(words, vec!["the", "what", "what's", "letter", "is", "this"]);
 }
 
+/// Guards: Generated word tiers retain original replacement surfaces.
+/// Kind: boundary
+/// Not a type: Parsed word categories and carried source timing distinguish lexical kinds before
+///   the consuming validation pass computes alignment. The raw dis replacement-this example must
+///   generate whats-is-dis using the original source word.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn generate_wor_tier_from_ocsc_4016_uses_original_surface_words() {
     let file = parsed_ocsc_4016_replacement_fixture();
@@ -491,6 +618,13 @@ fn generate_wor_tier_from_ocsc_4016_uses_original_surface_words() {
 
 /// `xxx` is untranscribed, no phoneme sequence to align. `generate_wor_tier`
 /// now excludes it. Main tier `xxx snack .` → %wor contains only `snack`.
+/// Guards: Generated word tiers exclude standalone untranscribed tokens.
+/// Kind: boundary
+/// Not a type: Parsed word categories and carried source timing distinguish lexical kinds before
+///   the consuming validation pass computes alignment. The raw xxx-snack input must generate
+///   exactly the single spoken snack word.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn generate_wor_tier_from_ocsc_4016_excludes_standalone_xxx() {
     let file = parsed_ocsc_4016_standalone_xxx_fixture();
@@ -511,6 +645,13 @@ fn generate_wor_tier_from_ocsc_4016_excludes_standalone_xxx() {
 
 /// Nonwords (`&~`) are excluded from `%wor`. The fixture contains `&~um`,
 /// it is excluded. Only regular words remain.
+/// Guards: Generated word tiers exclude standalone marked nonwords.
+/// Kind: boundary
+/// Not a type: Parsed word categories and carried source timing distinguish lexical kinds before
+///   the consuming validation pass computes alignment. The raw ampersand-tilde-um a-boat input must
+///   generate exactly a and boat.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn generate_wor_tier_from_ocsc_4016_excludes_standalone_nonword() {
     let file = parsed_ocsc_4016_standalone_nonword_fixture();
@@ -528,3 +669,19 @@ fn generate_wor_tier_from_ocsc_4016_excludes_standalone_nonword() {
     // Nonword "um" (&~um) excluded; "a" and "boat" remain.
     assert_eq!(words, vec!["a", "boat"]);
 }
+
+/// The count checks of the five tier pairs the removed
+/// `ChatFile::validate_alignments` gate ran (main tier to `%mor`, `%mor` to
+/// `%gra`, main tier to `%pho`, `%mod` and `%sin`), as full validation
+/// reports them.
+const MAIN_TIER_COUNT_CODES: [talkbank_model::ErrorCode; 9] = [
+    talkbank_model::ErrorCode::MorCountMismatchTooFew,
+    talkbank_model::ErrorCode::MorCountMismatchTooMany,
+    talkbank_model::ErrorCode::MorGraCountMismatch,
+    talkbank_model::ErrorCode::PhoCountMismatchTooFew,
+    talkbank_model::ErrorCode::PhoCountMismatchTooMany,
+    talkbank_model::ErrorCode::ModCountMismatchTooFew,
+    talkbank_model::ErrorCode::ModCountMismatchTooMany,
+    talkbank_model::ErrorCode::SinCountMismatchTooFew,
+    talkbank_model::ErrorCode::SinCountMismatchTooMany,
+];

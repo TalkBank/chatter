@@ -9,6 +9,15 @@ const SOURCE: &str =
     include_str!("../../../../corpus/reference/content/postcodes-and-freecodes.cha");
 const URI: &str = "file:///completion-edits.cha";
 
+/// Guards: Unfinished source prefixes receive complete edits that produce valid current CHAT.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual LF
+///   CRLF CR star and percent drafts must get exact CHI/COM replacement ranges and clear
+///   diagnostics after application while unknown indented and prose drafts get no suggestion.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn unfinished_speaker_and_tier_prefixes_offer_complete_edits() {
     let mut editor = Editor::start();
@@ -60,7 +69,7 @@ fn unfinished_speaker_and_tier_prefixes_offer_complete_edits() {
             } else {
                 "comment"
             };
-            let mut completed = source.clone();
+            let mut completed = source;
             completed.replace_range(
                 start..start + draft.len(),
                 &format!("{}{body}", edit.new_text),
@@ -112,10 +121,7 @@ fn unfinished_speaker_and_tier_prefixes_offer_complete_edits() {
             "params":{"textDocument":{"uri":URI}}}));
         id += 1;
     }
-    editor.send(json!({"jsonrpc":"2.0","id":id,"method":"shutdown"}));
-    assert!(editor.response(id)["error"].is_null());
-    editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-    editor.expect_exit(0);
+    editor.shutdown(id).exit();
 }
 
 fn postcode_edit(editor: &mut Editor, id: u64, source: &str) -> TextEdit {
@@ -149,6 +155,15 @@ fn postcode_edit(editor: &mut Editor, id: u64, source: &str) -> TextEdit {
     edit
 }
 
+// Test concurrency lsp-stdio-editor: each Editor owns its child process, pipes and ordered
+// response journal; cases use independent resources and wait for versioned effects before
+// teardown.
+
+/// Guards: completion edits use the current CRLF buffer and UTF-16 geometry, then apply and format the resulting source.
+/// Kind: journey
+/// Not a type: the revision/CST owner prevents mixed sources, while actual JSON-RPC edits, client-applied ranges and CRLF normalization still require the real protocol.
+/// State: one isolated server and an embedded reference with an explicit non-BMP annotation exercise unsaved and applied revisions.
+/// Concurrency: [lsp-stdio-editor]
 #[test]
 fn completion_edits_follow_current_buffer_over_stdio() {
     let mut editor = Editor::start();
@@ -223,8 +238,5 @@ fn completion_edits_follow_current_buffer_over_stdio() {
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].new_text, expected.replace("\r\n", "\n"));
 
-    editor.send(json!({"jsonrpc":"2.0","id":6,"method":"shutdown"}));
-    assert!(editor.response(6)["error"].is_null());
-    editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-    editor.expect_exit(0);
+    editor.shutdown(6).exit();
 }

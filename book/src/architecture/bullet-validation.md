@@ -55,6 +55,14 @@ content), or an actual `%wor` word bullet supplies timing evidence. A `%wor`
 tier containing only untimed words does not. Timing presence does not depend
 on lexical alignment or matching word counts.
 
+One observation serves all three media-linkage rules. It looks for the first
+parsed main-tier bullet in document order, including nested content, and
+consults `%wor` only if the main tiers supply no parsed timing. The observation
+also distinguishes an absent bullet from rejected main-tier source. A rejected
+bullet retains source evidence. E544 requires an absent timing surface.
+Regeneration planning borrows the same first parsed evidence from the exact
+transcript.
+
 - E752: timing exists but no `@Media` header declares the indexed media.
 - E552: `@Media` says `unlinked` but timing exists, including `%wor`-only timing.
 - E544: an expected recording is declared without a status qualifier, but
@@ -67,64 +75,83 @@ None of these checks opens audio to certify recording length or acoustic
 placement. Validation reports faults; it does not manufacture durations or
 normalize overlapping words.
 
+```mermaid
+flowchart TD
+    headers[Observe the located media declarations] --> policy[Select applicable media rules]
+    main[Observe the main tiers for the first parsed bullet] --> evidence[Retain main-tier timing, word timing, rejection or absence]
+    main -->|No parsed main-tier timing| wor[Look up the first parsed word bullet]
+    wor --> evidence
+    policy --> assess[Admit the media timing outcome]
+    evidence --> assess
+    assess -->|Required timing is absent| phase[Report E544 or return a regeneration obligation]
+    assess -->|Parsed timing contradicts an unlinked declaration| e552[Report E552]
+    assess -->|Parsed timing has no media declaration| e752[Report E752]
+```
+
 ## Which bullet does each check use?
 
 The global E362 sequence consists only of explicit utterance-final bullets,
 in document order. Untimed utterances are skipped; the comparison is between
 successive entries in that selected sequence, even if another utterance lies
-between them.
+between them. The validator streams this sequence and retains the preceding
+selected bullet, including after a backward start, so later violations are
+still reported against their immediate predecessors.
 
-The temporal E701/E704 sequence instead uses `Utterance::media_bullet()`.
-For each utterance it prefers the explicit final bullet; if none exists, it
-uses the first top-level `InternalBullet`. This fallback does not recursively
-collect nested bullets and does not use `%wor`. Each speaker's successive
-entries are compared independently, including across intervening speakers.
+The temporal E701/E704 sequence uses `Utterance::media_bullet()`. It first
+selects the written bullet state. An occupied terminal slot takes priority,
+including when parsing rejected its contents. With an empty terminal slot,
+the selection uses the first top-level `InternalBullet`. Only a parsed
+selection contributes numeric timing. Each speaker's successive entries
+are compared independently, including across intervening speakers.
 
 Media-linkage checks use a broader timing-evidence view, including nested
-main-tier and word-tier timing. Do not substitute any one of these collections
-for another merely because each contains bullets.
+main-tier and word-tier timing. Each view retains its own selection rule.
 
-The following flow separates the document-order and speaker-order checks.
-The owners are `model/file/chat_file/validate.rs`,
-`model/file/utterance/accessors.rs`, `validation/bullet.rs` and
-`validation/temporal.rs` in `talkbank-model`.
+One pass over the utterances handles document and speaker order. The owners
+are `model/file/chat_file/validate.rs`, `model/file/utterance/accessors.rs`,
+`validation/bullet.rs` and `validation/temporal.rs` in `talkbank-model`.
 
 ```mermaid
 flowchart TD
-    F["ChatFile::run_validation_checks"] -->|"explicit final bullets"| G["check_bullet_monotonicity"]
-    G -->|"a start decreases in document order"| E362["E362"]
-    F -->|"validate_temporal_constraints"| C["collect_bullets: Utterance::media_bullet"]
-    C -->|"per-speaker prior start"| S["validate_global_timeline"]
-    C -->|"per-speaker prior end"| O["validate_speaker_timelines"]
-    S -->|"current start is earlier"| E701["E701"]
-    O -->|"prior end minus current start exceeds 500 ms"| E704["E704"]
+    F["Observe the utterance once"] --> P["Admit speaker, position and selected interval together"]
+    P -->|"parsed terminal"| G["Replace the preceding terminal interval"]
+    G --> C["Replace the speaker's preceding interval"]
+    C -->|"the terminal start decreased"| E362["Report E362"]
+    P -->|"parsed internal"| C
+    P -->|"absent or rejected"| N["Skip timing comparisons"]
+    C -->|"a previous interval exists"| pair["Compare both relationships using that pair"]
+    pair -->|"current start is earlier"| E701["Retain backward-start finding"]
+    pair -->|"prior end minus current start exceeds 500 ms"| E704["Retain overlap finding"]
+    E701 --> report["After media and language checks, report E701 then E704"]
+    E704 --> report
 ```
 
-Despite its historical name, `validate_global_timeline` implements the
-**per-speaker E701** check, not global E362. Each temporal pass updates its
-speaker state after every selected bullet, including when it reports an
-error. Neither temporal pass short-circuits the other. E362, E701 and E704
-can therefore coexist on one input.
+The scan retains one previous terminal interval for the document and one
+previous selected interval per speaker. Each selected bullet advances its
+applicable sequence even if a comparison reports a violation. The retained
+speaker findings borrow the measured intervals and report in utterance order
+within each diagnostic code. E362, E701 and E704 can coexist on one input.
 
 Every selected interval participates, including utterances containing only
 `www`, `xxx` or `yyy`. `@Options: CA` does not bypass these checks.
 The separate lexical-content predicate is not a timing exemption.
 
-## E704 has two independent producers
+## E704 is the timed self-overlap check
 
 Timed self-overlap compares the current selected bullet's start against the
 same speaker's previous selected bullet's end. More than 500 ms reports E704;
-exactly 500 ms does not. This is a comparison with the most recent selected
+exactly 500 ms does not. The E704 examples have equal starts and differ by
+one millisecond in the first interval's end. E701's authored predecessor
+example also witnesses that a reported interval advances its sequences,
+including over the next untimed turn. This is a comparison with the most recent selected
 interval, not every earlier interval or a maximum-end envelope.
 
-A separate cross-utterance marker check also reports E704: adjacent utterances
-have the same speaker, the first has a paired top overlap region and the
-second has a paired bottom region. An ordinary same-speaker continuation
-without that bottom region is not enough. This path needs no bullet and has
-no millisecond tolerance. See the E704 spec's paired marker controls.
-
-The diagnostic code alone therefore does not identify which relationship
-failed. Read its message and source location before proposing a correction.
+Until 2026-11-19 a second, marker producer also reported E704 (adjacent
+same-speaker utterances, a paired top region then a paired bottom region).
+That case now belongs to the file's overlap relation, which reports a
+speaker answering their own top as W347 (E347 when indexed); see
+[Overlap Pairing](overlap-pairing.md). E704 therefore always names the
+timing relationship.
 
 ## CHECK comparison: use the retained contract
 
@@ -157,7 +184,7 @@ identical diagnostic counts, or an implementation fault in another validator.
 1. Identify the surface: final main-tier interval, fallback internal interval,
    word interval, or overlap-marker relationship.
 2. Read the diagnostic message. E362 covers both individual intervals and
-   global start order; E704 covers timing and marker relationships.
+   global start order; E704 covers the timing relationship.
 3. Compare against the appropriate predecessor and source span, not merely
    the preceding printed line.
 4. Review the recording and transcription intent before editing. Do not sort

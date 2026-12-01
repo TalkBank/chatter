@@ -4,7 +4,7 @@
 
 use crate::cli::{
     CheckCommands, Commands, ConvertCommands, ExperimentalCommands, Flag, InspectCommands,
-    NormalizeCheckArgs, ReviewCommands, SpeakerCommands, ToJsonCheckArgs,
+    ReviewCommands, SpeakerCommands,
 };
 
 use super::cache::run_cache_command;
@@ -70,7 +70,7 @@ pub fn dispatch_command(command: Commands) -> crate::exit_codes::CommandResult {
             let cache =
                 super::validate_parallel::CachePolicy::for_run(&presentation, cache_refresh)
                     .map_err(conflict)?;
-            let suppress = super::error_codes::SuppressedCodes::of(&suppress);
+            let suppress = talkbank_transform::SuppressedCodes::of(&suppress);
             run_validate_command(
                 paths,
                 ValidateDirectoryOptions {
@@ -103,11 +103,7 @@ pub fn dispatch_command(command: Commands) -> crate::exit_codes::CommandResult {
             watch_files(&path, parser.into(), alignment, clear)?;
         }
         // Utilities.
-        Commands::Format {
-            input,
-            output,
-            checks: NormalizeCheckArgs(level),
-        } => normalize_chat(&input, output.as_ref(), level)?,
+        Commands::Format { input, output } => normalize_chat(&input, output.as_ref())?,
         Commands::Fix {
             paths,
             mode: Flag(mode),
@@ -168,11 +164,8 @@ fn run_convert(command: ConvertCommands) -> crate::exit_codes::CommandResult {
             refresh: Flag(refresh),
             orphans: Flag(orphans),
             jobs,
-            checks: ToJsonCheckArgs(chat),
-            schema: Flag(schema),
         } => {
             // Every flag arrived as the value it selects.
-            let checks = super::json::ToJsonChecks { chat, schema };
             let target = super::json::ToJsonTarget::resolve(
                 super::json::InputKind::of(&input),
                 output,
@@ -189,7 +182,7 @@ fn run_convert(command: ConvertCommands) -> crate::exit_codes::CommandResult {
             })?;
             match target {
                 super::json::ToJsonTarget::File { output } => {
-                    chat_to_json(&input, output.as_ref(), layout, checks)?
+                    chat_to_json(&input, output.as_ref(), layout)?
                 }
                 super::json::ToJsonTarget::Directory {
                     output_dir,
@@ -200,7 +193,6 @@ fn run_convert(command: ConvertCommands) -> crate::exit_codes::CommandResult {
                     &input,
                     &output_dir,
                     layout,
-                    checks,
                     refresh,
                     orphans,
                     jobs,

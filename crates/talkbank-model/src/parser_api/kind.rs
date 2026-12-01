@@ -14,10 +14,11 @@ pub enum ParserKind {
 
 impl ParserKind {
     /// Label used for cache keys (must be stable across runs).
-    pub fn cache_label(self) -> &'static str {
+    #[must_use]
+    pub const fn cache_label(self) -> &'static str {
         match self {
-            ParserKind::TreeSitter => "tree-sitter",
-            ParserKind::Re2c => "re2c",
+            Self::TreeSitter => "tree-sitter",
+            Self::Re2c => "re2c",
         }
     }
 }

@@ -94,7 +94,8 @@ impl HttpProviderConfig {
     /// Build a config for `endpoint` + `model`, filling the timeout and retry
     /// budget from the named defaults and leaving the API key unset. Callers
     /// that need auth or non-default timing set those fields afterward.
-    pub fn new(endpoint: EndpointUrl, model: ModelId) -> Self {
+    #[must_use]
+    pub const fn new(endpoint: EndpointUrl, model: ModelId) -> Self {
         Self {
             endpoint,
             model,
@@ -109,7 +110,9 @@ impl HttpProviderConfig {
 // Provider
 // ---------------------------------------------------------------------------
 
-/// An OpenAI-compatible HTTP judgment provider. Holds the config and a
+/// An OpenAI-compatible HTTP judgment provider.
+///
+/// Holds the config and a
 /// prebuilt ureq [`Agent`] (a cheap-to-clone connection pool) so repeated
 /// calls reuse connections. The optional [`ResponseCache`] is wrapped in an
 /// `Arc` so the provider (and every clone of it) shares one cache handle
@@ -128,6 +131,7 @@ pub struct HttpJudgmentProvider {
 impl HttpJudgmentProvider {
     /// Build a provider from `config` with no response cache: every call is
     /// a live HTTP request.
+    #[must_use]
     pub fn new(config: HttpProviderConfig) -> Self {
         Self {
             agent: build_agent(&config),
@@ -237,8 +241,12 @@ fn compute_cache_key(endpoint: &EndpointUrl, body: &str) -> String {
     hasher
         .finalize()
         .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            use std::fmt::Write as _;
+            // Writing to a String cannot fail.
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 /// Outcome of a single HTTP attempt, used by the retry loop.
@@ -294,39 +302,58 @@ impl JudgmentProvider for HttpJudgmentProvider {
             return parse_completion(&cached_body);
         }
 
-        // 4. Attempt with retries. The loop runs 1 + max_retries times in the
-        //    worst case (one initial attempt plus the retry budget).
-        let mut last_error = String::new();
-        for _ in 0..=self.config.max_retries.0 {
-            match self.attempt(&url, &body) {
-                AttemptOutcome::Body(text) => {
-                    // 4b. Write-through before parsing: a cache-write failure
-                    //     is surfaced loudly (never a silent bypass) even
-                    //     though a good response was in hand.
-                    if let Some((cache, key)) = &cache_entry {
-                        cache
-                            .put(key, text.clone())
-                            .map_err(|e| JudgmentError::Provider(format!("cache: {e}")))?;
-                    }
-                    return parse_completion(&text);
-                }
-                AttemptOutcome::FatalStatus(msg) => {
-                    // 4xx: do not retry.
-                    return Err(JudgmentError::Provider(msg));
-                }
-                AttemptOutcome::RetryableError(msg) => {
-                    // Remember the latest reason and loop to retry (if budget
-                    // remains); when the budget is exhausted this becomes the
-                    // returned error.
-                    last_error = msg;
-                }
-            }
+        let text = attempt_with_retries(self.config.max_retries, || self.attempt(&url, &body))?;
+        // Publish a successful transport body before parsing, preserving the
+        // existing fail-closed cache-write contract.
+        if let Some((cache, key)) = cache_entry {
+            cache
+                .put(&key, text.clone())
+                .map_err(|e| JudgmentError::Provider(format!("cache: {e}")))?;
         }
+        parse_completion(&text)
+    }
+}
 
-        Err(JudgmentError::Provider(format!(
-            "request failed after {} attempt(s): {last_error}",
-            self.config.max_retries.0 + 1
-        )))
+/// Remaining retry authority. A failed attempt consumes this state before a
+/// successor can authorize another attempt. The total uses u64 so every u32
+/// `RetryCount`, including its maximum, has a representable attempt count.
+struct RetryBudget {
+    remaining: u32,
+    total: u64,
+}
+
+impl RetryBudget {
+    fn new(count: RetryCount) -> Self {
+        Self {
+            remaining: count.0,
+            total: u64::from(count.0) + 1,
+        }
+    }
+
+    fn retry(self, reason: &str) -> Result<Self, JudgmentError> {
+        let remaining = self.remaining.checked_sub(1).ok_or_else(|| {
+            JudgmentError::Provider(format!(
+                "request failed after {} attempt(s): {reason}",
+                self.total
+            ))
+        })?;
+        Ok(Self { remaining, ..self })
+    }
+}
+
+/// Drive classified attempts. HTTP status/body observation belongs to the
+/// adapter; retry decisions consume only these closed outcomes.
+fn attempt_with_retries(
+    count: RetryCount,
+    mut attempt: impl FnMut() -> AttemptOutcome,
+) -> Result<String, JudgmentError> {
+    let mut budget = RetryBudget::new(count);
+    loop {
+        match attempt() {
+            AttemptOutcome::Body(body) => return Ok(body),
+            AttemptOutcome::FatalStatus(reason) => return Err(JudgmentError::Provider(reason)),
+            AttemptOutcome::RetryableError(reason) => budget = budget.retry(&reason)?,
+        }
     }
 }
 
@@ -350,7 +377,7 @@ fn parse_completion(text: &str) -> Result<HolisticJudgment, JudgmentError> {
 
 /// Map a transport-neutral [`Role`] to its OpenAI wire string. Exhaustive on
 /// purpose: a new `Role` variant must be handled here, not silently defaulted.
-fn wire_role(role: Role) -> &'static str {
+const fn wire_role(role: Role) -> &'static str {
     match role {
         Role::System => WIRE_ROLE_SYSTEM,
         Role::User => WIRE_ROLE_USER,
@@ -416,4 +443,116 @@ struct Choice {
 struct ChoiceMessage {
     /// The holistic JSON the model produced.
     content: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Finite admitted script of already classified adapter observations.
+    /// Exhaustion fails at the effect edge, exposing an unauthorized retry.
+    struct ScriptedAttempts<const N: usize> {
+        outcomes: std::array::IntoIter<AttemptOutcome, N>,
+    }
+
+    impl<const N: usize> ScriptedAttempts<N> {
+        fn new(outcomes: [AttemptOutcome; N]) -> Self {
+            Self {
+                outcomes: outcomes.into_iter(),
+            }
+        }
+        fn run(&mut self, budget: RetryCount) -> Result<String, JudgmentError> {
+            // An exhausted script is a fatal attempt, so a test that drives
+            // more attempts than it scripted fails on the reported reason.
+            attempt_with_retries(budget, || {
+                self.outcomes.next().unwrap_or_else(|| {
+                    AttemptOutcome::FatalStatus("attempt script exhausted".into())
+                })
+            })
+        }
+    }
+
+    // Test concurrency talkbank-llm-http-provider-isolation: none. Every script and decoder input
+    // is local immutable data or exclusively owned iteration state.
+
+    // Test state talkbank-llm-http-provider-state: none. Retry cases consume an owned finite
+    // ScriptedAttempts double; decoder cases admit literal response bytes without HTTP files or
+    // credentials.
+
+    /// Guards: Retryable failures consume exactly the granted retry budget and preserve the last
+    ///   reason.
+    /// Kind: policy
+    /// Not a type: The private `RetryBudget` consumes retry authority on each failure and
+    ///   `AttemptOutcome` closes the adapter decision set. `ScriptedAttempts` owns a finite sequence of
+    ///   admitted effects; response bytes still cross serde admission. Three classified failures
+    ///   must exhaust two retries and report failure 2 with the exact total attempt count.
+    /// State: [talkbank-llm-http-provider-state]
+    /// Concurrency: [talkbank-llm-http-provider-isolation]
+    #[test]
+    fn retries_then_fails_on_persistent_5xx() -> Result<(), Box<dyn std::error::Error>> {
+        let mut attempts = ScriptedAttempts::new(std::array::from_fn::<_, 3, _>(|index| {
+            AttemptOutcome::RetryableError(format!("failure {index}"))
+        }));
+        let error = attempts
+            .run(RetryCount(2))
+            .err()
+            .ok_or("budget exhausted")?;
+        assert!(
+            matches!(error, JudgmentError::Provider(reason) if reason == "request failed after 3 attempt(s): failure 2")
+        );
+        assert_eq!(attempts.outcomes.len(), 0);
+        Ok(())
+    }
+
+    /// Guards: A fatal classified failure immediately terminates retry execution.
+    /// Kind: policy
+    /// Not a type: The private `RetryBudget` consumes retry authority on each failure and
+    ///   `AttemptOutcome` closes the adapter decision set. `ScriptedAttempts` owns a finite sequence of
+    ///   admitted effects; response bytes still cross serde admission. The exact fatal reason must
+    ///   return while the next scripted successful body remains unconsumed.
+    /// State: [talkbank-llm-http-provider-state]
+    /// Concurrency: [talkbank-llm-http-provider-isolation]
+    #[test]
+    fn client_error_4xx_is_not_retried() {
+        let mut attempts = ScriptedAttempts::new([
+            AttemptOutcome::FatalStatus("HTTP 400".into()),
+            AttemptOutcome::Body("must remain unused".into()),
+        ]);
+        assert!(
+            matches!(attempts.run(RetryCount(3)), Err(JudgmentError::Provider(reason)) if reason == "HTTP 400")
+        );
+        assert_eq!(attempts.outcomes.len(), 1);
+    }
+
+    /// Guards: Malformed judgment JSON is distinguished from an invalid completion envelope.
+    /// Kind: wire
+    /// Not a type: The private `RetryBudget` consumes retry authority on each failure and
+    ///   `AttemptOutcome` closes the adapter decision set. `ScriptedAttempts` owns a finite sequence of
+    ///   admitted effects; response bytes still cross serde admission. The supplied valid envelope
+    ///   containing the raw string not json must yield `MalformedResponse` after envelope admission.
+    /// State: [talkbank-llm-http-provider-state]
+    /// Concurrency: [talkbank-llm-http-provider-isolation]
+    #[test]
+    fn malformed_content_is_malformed_response() {
+        let body = r#"{"choices":[{"message":{"content":"not json"}}]}"#;
+        assert!(matches!(
+            parse_completion(body),
+            Err(JudgmentError::MalformedResponse(_))
+        ));
+    }
+
+    /// Guards: A valid empty completion envelope retains its explicit provider refusal.
+    /// Kind: wire
+    /// Not a type: The private `RetryBudget` consumes retry authority on each failure and
+    ///   `AttemptOutcome` closes the adapter decision set. `ScriptedAttempts` owns a finite sequence of
+    ///   admitted effects; response bytes still cross serde admission. The supplied choices-empty
+    ///   JSON bytes must produce the exact no-choices reason.
+    /// State: [talkbank-llm-http-provider-state]
+    /// Concurrency: [talkbank-llm-http-provider-isolation]
+    #[test]
+    fn empty_choices_is_provider_error() {
+        assert!(
+            matches!(parse_completion(r#"{"choices":[]}"#), Err(JudgmentError::Provider(reason)) if reason == "no choices in response")
+        );
+    }
 }

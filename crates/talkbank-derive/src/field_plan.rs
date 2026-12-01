@@ -86,7 +86,7 @@ pub(crate) struct FieldPlan {
 }
 
 impl FieldPlan {
-    pub(crate) fn included(&self) -> bool {
+    pub(crate) const fn included(&self) -> bool {
         matches!(self.participation, Participation::Include)
     }
 
@@ -109,6 +109,22 @@ pub(crate) enum Shape {
     Named,
     Tuple,
     Unit,
+}
+
+/// The three useful pattern capabilities. Only the diff's left pattern
+/// binds diagnostic context, including a context field skipped by equality.
+#[derive(Clone, Copy)]
+pub(crate) enum PatternUse {
+    Left,
+    Right,
+    LeftWithContext,
+}
+
+/// Struct members and matched enum bindings use different field expressions.
+#[derive(Clone, Copy)]
+pub(crate) enum FieldAccess {
+    Member,
+    Binding,
 }
 
 /// The actual selected field and its normalization, issued together.
@@ -184,15 +200,18 @@ impl FieldsPlan {
     }
 
     /// Bind only semantic/shift participants, plus the selected left context when requested.
-    pub(crate) fn pattern(&self, variant: &Ident, right: bool, with_context: bool) -> TokenStream {
+    pub(crate) fn pattern(&self, variant: &Ident, usage: PatternUse) -> TokenStream {
         let bindings = self.fields.iter().map(|field| {
-            let ident = if right { &field.right } else { &field.left };
-            let context = with_context
-                && !right
-                && self
-                    .context
-                    .as_ref()
-                    .is_some_and(|span| span.member == field.member);
+            let (ident, context) = match usage {
+                PatternUse::Left => (&field.left, false),
+                PatternUse::Right => (&field.right, false),
+                PatternUse::LeftWithContext => (
+                    &field.left,
+                    self.context
+                        .as_ref()
+                        .is_some_and(|span| span.member == field.member),
+                ),
+            };
             let binding = if field.included() || context {
                 quote! { #ident }
             } else {
@@ -221,16 +240,15 @@ impl FieldsPlan {
         }
     }
 
-    pub(crate) fn span_expr(&self, bound: bool) -> TokenStream {
+    pub(crate) fn span_expr(&self, access: FieldAccess) -> TokenStream {
         let Some(context) = &self.context else {
             return quote! { crate::Location::Unlocated };
         };
         let member = &context.member;
         let binding = &context.binding;
-        let value = if bound {
-            quote! { *#binding }
-        } else {
-            quote! { self.#member }
+        let value = match access {
+            FieldAccess::Binding => quote! { *#binding },
+            FieldAccess::Member => quote! { self.#member },
         };
         match context.kind {
             crate::helpers::SpanFieldKind::Span => quote! { crate::Location::Located(#value) },
@@ -311,18 +329,30 @@ mod tests {
     use super::*;
 
     // Boundary parsing contracts: unsupported input must not acquire a plan.
-    fn rejects<K: DeriveKind>(source: &str) {
-        let syntax = syn::parse_str(source).expect("valid Rust derive input");
+    fn rejects<K: DeriveKind>(source: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let syntax = syn::parse_str(source)
+            .map_err(|error| format!("valid Rust derive input: {error:?}"))?;
         assert!(InputPlan::<K>::admit(syntax).is_err(), "{source}");
+        Ok(())
     }
 
-    fn accepts<K: DeriveKind>(source: &str) {
-        let syntax = syn::parse_str(source).expect("valid Rust derive input");
+    fn accepts<K: DeriveKind>(source: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let syntax = syn::parse_str(source)
+            .map_err(|error| format!("valid Rust derive input: {error:?}"))?;
         assert!(InputPlan::<K>::admit(syntax).is_ok(), "{source}");
+        Ok(())
     }
 
+    /// Guards: Semantic plans refuse malformed metadata misplaced skips and unions.
+    /// Kind: boundary
+    /// Not a type: `InputPlan` privately admits a derive-kind-specific field graph before emitters
+    ///   can consume it. Raw Rust attribute token streams can violate the admission grammar before
+    ///   a Semantic plan exists.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn semantic_metadata_rejects_malformed_duplicate_and_misplaced_annotations() {
+    fn semantic_metadata_rejects_malformed_duplicate_and_misplaced_annotations()
+    -> Result<(), Box<dyn std::error::Error>> {
         for args in [
             "(skp)",
             "",
@@ -332,17 +362,26 @@ mod tests {
             "(skip = true)",
             "(skip,)",
         ] {
-            rejects::<Semantic>(&format!("struct S {{ #[semantic_eq{args}] value: u32 }}"));
-            rejects::<Semantic>(&format!("struct S(#[semantic_eq{args}] u32);"));
+            rejects::<Semantic>(&format!("struct S {{ #[semantic_eq{args}] value: u32 }}"))?;
+            rejects::<Semantic>(&format!("struct S(#[semantic_eq{args}] u32);"))?;
         }
-        rejects::<Semantic>("struct S { #[semantic_eq(skip)] #[semantic_eq(skip)] value: u32 }");
-        rejects::<Semantic>("#[semantic_eq(skip)] struct S;");
-        rejects::<Semantic>("enum S { #[semantic_eq(skip)] V }");
-        rejects::<Semantic>("union S { value: u32 }");
+        rejects::<Semantic>("struct S { #[semantic_eq(skip)] #[semantic_eq(skip)] value: u32 }")?;
+        rejects::<Semantic>("#[semantic_eq(skip)] struct S;")?;
+        rejects::<Semantic>("enum S { #[semantic_eq(skip)] V }")?;
+        rejects::<Semantic>("union S { value: u32 }")?;
+        Ok(())
     }
 
+    /// Guards: Shift plans refuse malformed metadata misplaced skips and unions.
+    /// Kind: boundary
+    /// Not a type: `InputPlan` privately admits a derive-kind-specific field graph before emitters
+    ///   can consume it. Independent span-shift attribute token streams must fail before a Shift
+    ///   plan reaches emission.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn shift_metadata_rejects_malformed_duplicate_and_misplaced_annotations() {
+    fn shift_metadata_rejects_malformed_duplicate_and_misplaced_annotations()
+    -> Result<(), Box<dyn std::error::Error>> {
         for args in [
             "(skp)",
             "",
@@ -352,26 +391,36 @@ mod tests {
             "(skip = true)",
             "(skip,)",
         ] {
-            rejects::<Shift>(&format!("struct S {{ #[span_shift{args}] value: u32 }}"));
-            rejects::<Shift>(&format!("enum S {{ V(#[span_shift{args}] u32) }}"));
+            rejects::<Shift>(&format!("struct S {{ #[span_shift{args}] value: u32 }}"))?;
+            rejects::<Shift>(&format!("enum S {{ V(#[span_shift{args}] u32) }}"))?;
         }
-        rejects::<Shift>("struct S { #[span_shift(skip)] #[span_shift(skip)] value: u32 }");
-        rejects::<Shift>("#[span_shift(skip)] struct S;");
-        rejects::<Shift>("enum S { #[span_shift(skip)] V }");
-        rejects::<Shift>("union S { value: u32 }");
+        rejects::<Shift>("struct S { #[span_shift(skip)] #[span_shift(skip)] value: u32 }")?;
+        rejects::<Shift>("#[span_shift(skip)] struct S;")?;
+        rejects::<Shift>("enum S { #[span_shift(skip)] V }")?;
+        rejects::<Shift>("union S { value: u32 }")?;
+        Ok(())
     }
 
+    /// Guards: Each derive admits its own field policy while preserving other attributes.
+    /// Kind: boundary
+    /// Not a type: `InputPlan` privately admits a derive-kind-specific field graph before emitters
+    ///   can consume it. Raw named tuple unit and keyword field syntax requires correct ownership
+    ///   of semantic versus shift annotations.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn each_plan_admits_only_its_own_policy_without_reinterpreting_other_attributes() {
-        accepts::<Semantic>("struct S { #[semantic_eq(skip)] #[span_shift(skip)] value: u32 }");
-        accepts::<Shift>("struct S { #[semantic_eq(skip)] #[span_shift(skip)] value: u32 }");
-        accepts::<Semantic>("struct S;");
-        accepts::<Shift>("struct S;");
+    fn each_plan_admits_only_its_own_policy_without_reinterpreting_other_attributes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        accepts::<Semantic>("struct S { #[semantic_eq(skip)] #[span_shift(skip)] value: u32 }")?;
+        accepts::<Shift>("struct S { #[semantic_eq(skip)] #[span_shift(skip)] value: u32 }")?;
+        accepts::<Semantic>("struct S;")?;
+        accepts::<Shift>("struct S;")?;
         accepts::<Semantic>(
             "enum S { V(#[semantic_eq(skip)] u32), N { #[semantic_eq(skip)] r#type: u32 } }",
-        );
+        )?;
         accepts::<Shift>(
             "enum S { V(#[span_shift(skip)] u32), N { #[span_shift(skip)] r#type: u32 } }",
-        );
+        )?;
+        Ok(())
     }
 }

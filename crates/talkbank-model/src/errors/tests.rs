@@ -3,110 +3,121 @@
 
 use super::*;
 use miette::Diagnostic;
-use std::num::NonZeroUsize;
 
+// Test state diagnostic-sinks-local: raw diagnostics and synchronized collector and counter
+// adapters are local; channel cases use their own sender and receiver pairs, including a
+// deliberately closed receiver, and miette cases use the real in-memory formatter.
+
+// Test concurrency diagnostic-sinks-owned: each collector and channel belongs to its test, senders
+// close before draining, and no test sets global miette configuration.
+
+// Test state error-pages-tracked: reads, never writes, the repository's tracked `docs/errors/`
+// directory, located from this crate's manifest; no other file is touched.
+
+// Test concurrency error-pages-read-only: concurrent tests may read the same tracked pages; none
+// writes them.
+
+/// Guards: Replacing raw context updates the source exposed to miette.
+/// Kind: boundary
+/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
+///   admits their actual ranges. External mutation invalidates earlier render observations.
+/// State: [diagnostic-sinks-local]
+/// Concurrency: [diagnostic-sinks-owned]
 #[test]
-fn mutable_error_context_is_the_raw_render_source() {
+fn mutable_error_context_is_the_raw_render_source() -> Result<(), Box<dyn std::error::Error>> {
     let mut error = ParseError::new(
         ErrorCode::MissingNode,
-        Severity::Error,
         DiagnosticLocation::from_offsets(0, 3),
-        ErrorContext::new("old\n", crate::Span::new(0, 3), "old")
-            .with_line_offset(NonZeroUsize::new(2).expect("positive line")),
+        ErrorContext::new("old\n", crate::Span::new(0, 3), "old"),
         "context boundary",
     );
     let span = miette::SourceSpan::from((0, 3));
     {
-        let source = error.source_code().expect("initial context");
-        let contents = source.read_span(&span, 0, 0).expect("initial span");
+        let source = error.source_code().ok_or("initial context")?;
+        let contents = source
+            .read_span(&span, 0, 0)
+            .map_err(|error| format!("initial span: {error:?}"))?;
         assert!(contents.data().starts_with(b"old"));
-        assert_eq!(contents.line(), 1);
+        assert_eq!(contents.line(), 0);
     }
-    let context = error.context.as_mut().expect("mutable context");
+    let context = error.context.as_mut().ok_or("mutable context")?;
     context.source_text = "new\n".to_owned();
-    context.line_offset = NonZeroUsize::new(17);
     {
-        let source = error.source_code().expect("updated context");
-        let contents = source.read_span(&span, 0, 0).expect("updated span");
+        let source = error.source_code().ok_or("updated context")?;
+        let contents = source
+            .read_span(&span, 0, 0)
+            .map_err(|error| format!("updated span: {error:?}"))?;
         assert!(contents.data().starts_with(b"new"));
-        assert_eq!(contents.line(), 16);
+        assert_eq!(contents.line(), 0);
     }
     error.context = None;
     assert!(error.source_code().is_none());
     error.context = Some(ErrorContext::new("end\n", crate::Span::new(0, 3), "end"));
-    let source = error.source_code().expect("replacement context");
-    let contents = source.read_span(&span, 0, 0).expect("replacement span");
+    let source = error.source_code().ok_or("replacement context")?;
+    let contents = source
+        .read_span(&span, 0, 0)
+        .map_err(|error| format!("replacement span: {error:?}"))?;
     assert!(contents.data().starts_with(b"end"));
     assert_eq!(contents.line(), 0);
+    Ok(())
 }
 
+/// Every diagnostic's link opens a page that exists.
+/// Guards: For every live code, `documentation_url` is
+///   `DOCUMENTATION_BASE` plus a path naming a tracked page under
+///   `docs/errors/`, so no diagnostic prints a dead link.
+/// Kind: contract
+/// Not a type: The URL is text served by an outside host from files in the
+///   repository; whether a page exists for each code is a fact about tracked
+///   files, which no Rust type can see. Moving or deleting `docs/errors/`
+///   without moving the base is the drift this catches. (It replaced three
+///   tests that only restated the URL string, which had pointed at a host
+///   answering 404.)
+/// State: [error-pages-tracked]
+/// Concurrency: [error-pages-read-only]
 #[test]
-fn raw_context_line_offset_overflow_is_refused() {
-    let error = ParseError::new(
-        ErrorCode::MissingNode,
-        Severity::Error,
-        DiagnosticLocation::from_offsets(4, 5),
-        ErrorContext::new("a\nb\nc\n", crate::Span::new(4, 5), "c")
-            .with_line_offset(NonZeroUsize::MAX),
-        "line offset boundary",
+fn every_documentation_url_names_a_tracked_error_page() -> Result<(), String> {
+    let pages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/errors");
+    let repository_base = concat!(
+        env!("CARGO_PKG_REPOSITORY"),
+        "/blob/v",
+        env!("CARGO_PKG_VERSION"),
+        "/"
     );
-    assert!(
-        error
-            .source_code()
-            .expect("context")
-            .read_span(&miette::SourceSpan::from((4, 1)), 0, 0)
-            .is_err()
-    );
-}
-
-#[test]
-fn raw_context_render_line_extent_is_checked() {
-    for source in ["a\nb", "a\nb\n"] {
-        let error = ParseError::new(
-            ErrorCode::MissingNode,
-            Severity::Error,
-            DiagnosticLocation::from_offsets(0, 1),
-            ErrorContext::new(source, crate::Span::new(0, 1), "a")
-                .with_line_offset(NonZeroUsize::MAX),
-            "render extent boundary",
-        );
-        let mut rendered = String::new();
-        assert!(
-            miette::NarratableReportHandler::new()
-                .render_report(&mut rendered, &error)
-                .is_err()
-        );
+    for code in ErrorCode::iter() {
+        let url = code.documentation_url();
+        let page = url
+            .strip_prefix(ErrorCode::DOCUMENTATION_BASE)
+            .ok_or_else(|| format!("{code}: {url} is not under the documentation base"))?;
+        let path = ErrorCode::DOCUMENTATION_BASE
+            .strip_prefix(repository_base)
+            .ok_or_else(|| "the documentation base is not a repository path".to_owned())?;
+        if path != "docs/errors/" {
+            return Err(format!(
+                "the documentation base names {path}, not docs/errors/"
+            ));
+        }
+        if !pages.join(page).is_file() {
+            return Err(format!(
+                "{code} links to {url}, but docs/errors/{page} does not exist"
+            ));
+        }
     }
-    for source in ["a", "a\n"] {
-        let error = ParseError::new(
-            ErrorCode::MissingNode,
-            Severity::Error,
-            DiagnosticLocation::from_offsets(0, 1),
-            ErrorContext::new(source, crate::Span::new(0, 1), "a")
-                .with_line_offset(NonZeroUsize::MAX),
-            "last representable line",
-        );
-        let mut rendered = String::new();
-        miette::NarratableReportHandler::new()
-            .render_report(&mut rendered, &error)
-            .expect("one representable line");
-        assert!(rendered.contains(&usize::MAX.to_string()));
-    }
-}
-
-/// Tests error code documentation url.
-#[test]
-fn test_error_code_documentation_url() {
-    let code = ErrorCode::InternalError;
-    assert_eq!(code.documentation_url(), "https://talkbank.org/errors/E001");
+    Ok(())
 }
 
 /// Tests error json serialization.
+/// Guards: Error JSON retains the code, message and suggestion fields, writes the derived
+///   severity, and reading ignores a stored severity in favor of the code's.
+/// Kind: wire
+/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
+///   admits their actual ranges. The serializer must preserve these actual bytes and keys.
+/// State: [diagnostic-sinks-local]
+/// Concurrency: [diagnostic-sinks-owned]
 #[test]
 fn test_error_json_serialization() -> Result<(), String> {
     let error = ParseError::new(
         ErrorCode::InternalError,
-        Severity::Error,
         DiagnosticLocation::from_offsets(0, 4),
         ErrorContext::new("*CHI:\thello", crate::Span::new(0, 4), "*CHI"),
         "Invalid speaker name",
@@ -116,75 +127,35 @@ fn test_error_json_serialization() -> Result<(), String> {
     let json = serde_json::to_string_pretty(&error)
         .map_err(|err| format!("Failed to serialize ParseError: {err}"))?;
     assert!(json.contains("E001"));
+    assert!(json.contains(r#""severity": "error""#), "{json}");
     assert!(json.contains("Invalid speaker name"));
     assert!(json.contains("suggestion"));
+    // Reading ignores a stored severity and derives it from the code again.
+    let stale = json.replace(r#""severity": "error""#, r#""severity": "warning""#);
+    let read: ParseError =
+        serde_json::from_str(&stale).map_err(|err| format!("Failed to read ParseError: {err}"))?;
+    assert_eq!(read, error);
+    assert_eq!(read.severity(), Severity::Error);
     Ok(())
 }
 
 /// Tests parse error at span constructor.
+/// Guards: Span-only construction retains geometry with absent context.
+/// Kind: contract
+/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
+///   admits their actual ranges. The raw constructor adapter must preserve the supplied finding
+///   data.
+/// State: [diagnostic-sinks-local]
+/// Concurrency: [diagnostic-sinks-owned]
 #[test]
-fn test_parse_error_at_span_constructor() {
+fn test_parse_error_at_span_constructor() -> Result<(), Box<dyn std::error::Error>> {
     let span = Span::new(2, 5);
-    let error = ParseError::at_span(
-        ErrorCode::InternalError,
-        Severity::Error,
-        span,
-        "span-only error",
-    );
+    let error = ParseError::at_span(ErrorCode::InternalError, span, "span-only error");
 
-    assert_eq!(error.location.span().expect("located diagnostic"), span);
+    assert_eq!(error.location.span().ok_or("located diagnostic")?, span);
     assert_eq!(error.context, None);
     assert_eq!(error.message, "span-only error");
-}
-
-/// Tests parse error from source span constructor.
-#[test]
-fn test_parse_error_from_source_span_constructor() -> Result<(), String> {
-    let span = Span::new(1, 4);
-    let error = ParseError::from_source_span(
-        ErrorCode::InternalError,
-        Severity::Error,
-        span,
-        "*CHI:\thello",
-        "CHI",
-        "source-backed error",
-    );
-
-    assert_eq!(error.location.span().expect("located diagnostic"), span);
-    assert_eq!(error.message, "source-backed error");
-    let context = error
-        .context
-        .as_ref()
-        .ok_or_else(|| "context should be present".to_string())?;
-    assert_eq!(context.span, span);
-    assert_eq!(context.found, "CHI");
     Ok(())
-}
-
-/// Tests parse errors separation.
-#[test]
-fn test_parse_errors_separation() {
-    let mut errors = ParseErrors::new();
-
-    errors.push(ParseError::new(
-        ErrorCode::InternalError,
-        Severity::Error,
-        DiagnosticLocation::from_offsets(0, 4),
-        ErrorContext::new("line 1", crate::Span::new(0, 4), "text"),
-        "Error message",
-    ));
-
-    errors.push(ParseError::new(
-        ErrorCode::SpeakerNotFoundInParticipants,
-        Severity::Warning,
-        DiagnosticLocation::from_offsets(5, 9),
-        ErrorContext::new("line 2", crate::Span::new(0, 4), "text"),
-        "Warning message",
-    ));
-
-    let (errs, warns) = errors.errors_and_warnings();
-    assert_eq!(errs.len(), 1);
-    assert_eq!(warns.len(), 1);
 }
 
 // =========================================================================
@@ -199,24 +170,27 @@ fn test_parse_errors_separation() {
 fn make_test_error(code: ErrorCode) -> ParseError {
     ParseError::new(
         code,
-        Severity::Error,
         DiagnosticLocation::from_offsets(0, 4),
         ErrorContext::new("test", crate::Span::new(0, 4), "test"),
-        format!("Test error {}", code),
+        format!("Test error {code}"),
     )
 }
 
 /// Tests parse tracker counting for errors and warnings.
+/// Guards: The real tracker counts error and warning reports independently.
+/// Kind: contract
+/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
+///   admits their actual ranges. Atomic storage cannot establish the adapter's severity routing.
+/// State: [diagnostic-sinks-local]
+/// Concurrency: [diagnostic-sinks-owned]
 #[test]
 fn test_parse_tracker_counts_severities() {
     let tracker = ParseTracker::new();
     assert!(!tracker.has_error());
-    assert!(!tracker.has_warning());
 
     tracker.report(make_test_error(ErrorCode::InternalError));
     tracker.report(ParseError::new(
-        ErrorCode::SpeakerNotFoundInParticipants,
-        Severity::Warning,
+        ErrorCode::MediaFilenameCaseDiffers,
         DiagnosticLocation::from_offsets(0, 4),
         ErrorContext::new("test", crate::Span::new(0, 4), "test"),
         "Warning",
@@ -225,10 +199,16 @@ fn test_parse_tracker_counts_severities() {
     assert_eq!(tracker.error_count(), 1);
     assert_eq!(tracker.warning_count(), 1);
     assert!(tracker.has_error());
-    assert!(tracker.has_warning());
 }
 
 /// Tests the canonical in-memory error collector.
+/// Guards: A local collector retains ordered E001/E002 delivery through consumption.
+/// Kind: contract
+/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
+///   admits their actual ranges. The real `ErrorSink` adapter must preserve emitted values and their
+///   order.
+/// State: [diagnostic-sinks-local]
+/// Concurrency: [diagnostic-sinks-owned]
 #[test]
 fn test_error_collector_basic() {
     let sink = ErrorCollector::new();
@@ -249,6 +229,12 @@ fn test_error_collector_basic() {
 }
 
 /// Tests collector severity inspection.
+/// Guards: Warning-only delivery stays nonblocking until an error is reported.
+/// Kind: policy
+/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
+///   admits their actual ranges. Severity-based blocking remains a policy over observed reports.
+/// State: [diagnostic-sinks-local]
+/// Concurrency: [diagnostic-sinks-owned]
 #[test]
 fn test_error_collector_has_errors() {
     let sink = ErrorCollector::new();
@@ -256,8 +242,7 @@ fn test_error_collector_has_errors() {
 
     // Add a warning
     sink.report(ParseError::new(
-        ErrorCode::SpeakerNotFoundInParticipants,
-        Severity::Warning,
+        ErrorCode::MediaFilenameCaseDiffers,
         DiagnosticLocation::from_offsets(0, 4),
         ErrorContext::new("test", crate::Span::new(0, 4), "test"),
         "Warning",
@@ -270,6 +255,12 @@ fn test_error_collector_has_errors() {
 }
 
 /// Tests collector batch reporting.
+/// Guards: Batch reporting retains all three emitted findings.
+/// Kind: contract
+/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
+///   admits their actual ranges. The trait adapter must actually deliver each supplied value.
+/// State: [diagnostic-sinks-local]
+/// Concurrency: [diagnostic-sinks-owned]
 #[test]
 fn test_error_collector_report_all() {
     let sink = ErrorCollector::new();
@@ -284,6 +275,12 @@ fn test_error_collector_report_all() {
 }
 
 /// Tests collector cloning without consuming stored diagnostics.
+/// Guards: An observed copy remains independent while later reports extend the collector.
+/// Kind: contract
+/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
+///   admits their actual ranges. The real mutable sink can change after its earlier snapshot.
+/// State: [diagnostic-sinks-local]
+/// Concurrency: [diagnostic-sinks-owned]
 #[test]
 fn test_error_collector_to_vec() {
     let sink = ErrorCollector::new();
@@ -299,19 +296,14 @@ fn test_error_collector_to_vec() {
     assert_eq!(errors2.len(), 2);
 }
 
-/// Tests collecting a single diagnostic with the canonical collector name.
-#[test]
-fn test_error_collector_collects_single_error() {
-    let sink = ErrorCollector::new();
-    sink.report(make_test_error(ErrorCode::InternalError));
-
-    let errors = sink.into_vec();
-    assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].code.as_str(), "E001");
-}
-
 /// Tests channel error sink.
 #[cfg(feature = "channels")]
+/// Guards: A channel delivers both diagnostic codes in order before sender closure.
+/// Kind: contract
+/// Not a type: Raw ParseError contexts remain mutable observations while source-backed presentation
+///   admits their actual ranges. Receiver delivery is an external effect beyond payload ownership.
+/// State: [diagnostic-sinks-local]
+/// Concurrency: [diagnostic-sinks-owned]
 #[test]
 fn test_channel_error_sink() {
     let (tx, rx) = crossbeam_channel::bounded(10);
@@ -333,6 +325,12 @@ fn test_channel_error_sink() {
 
 /// Tests channel error sink handles closed receiver.
 #[cfg(feature = "channels")]
+/// Guards: Reporting to a dropped receiver completes without panic.
+/// Kind: contract
+/// Not a type: Raw ParseError contexts remain mutable observations while source-backed presentation
+///   admits their actual ranges. The receiver can disappear dynamically after sender construction.
+/// State: [diagnostic-sinks-local]
+/// Concurrency: [diagnostic-sinks-owned]
 #[test]
 fn test_channel_error_sink_handles_closed_receiver() {
     let (tx, rx) = crossbeam_channel::bounded(10);
@@ -345,6 +343,13 @@ fn test_channel_error_sink_handles_closed_receiver() {
 }
 
 /// Tests error sink reference impl.
+/// Guards: Dynamic `ErrorSink` reference dispatch reaches its actual collector.
+/// Kind: contract
+/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
+///   admits their actual ranges. Trait-object dispatch still requires the correct forwarding
+///   effect.
+/// State: [diagnostic-sinks-local]
+/// Concurrency: [diagnostic-sinks-owned]
 #[test]
 fn test_error_sink_reference_impl() {
     let sink = ErrorCollector::new();
@@ -354,88 +359,16 @@ fn test_error_sink_reference_impl() {
     assert_eq!(sink.len(), 1);
 }
 
-/// Tests line offset adjustment in labels.
+/// Tests miette output uses source line numbers.
+/// Guards: Miette reports the finding on the source's third line.
+/// Kind: transcript
+/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
+///   admits their actual ranges. The real report formatter must consume the supplied source offset
+///   correctly.
+/// State: [diagnostic-sinks-local]
+/// Concurrency: [diagnostic-sinks-owned]
 #[test]
-fn test_line_offset_adjustment_in_labels() -> Result<(), String> {
-    // Create an error at line 481 (simulating a deep line in a file)
-    let context_text = "*PAR:\tno que no no me sa:<le> [>] .";
-    let line_number = 481;
-
-    // Span relative to context_text (error is at the '<' character, position 26)
-    let span_in_context = Span::new(26, 27);
-
-    // Create location with line/column
-    let location = DiagnosticLocation::known_at(
-        crate::Span::new(22542, 22543),
-        crate::LineColumn::one_based(line_number, 27).expect("one-based position"),
-    );
-
-    // Create context with line_offset
-    let context = ErrorContext::new(context_text, span_in_context, "<")
-        .with_line_offset(NonZeroUsize::new(line_number).expect("positive line"));
-
-    let error = ParseError::new(
-        ErrorCode::MissingNode,
-        Severity::Error,
-        location,
-        context,
-        "Test error at line 481",
-    );
-
-    // Get the miette labels, spans are relative to source_text with NO adjustment.
-    // ErrorContext handles line numbering natively in read_span.
-    let labels = error
-        .labels()
-        .ok_or_else(|| "Expected labels".to_string())?;
-    let label_vec: Vec<_> = labels.collect();
-
-    assert_eq!(label_vec.len(), 1);
-    let primary_label = &label_vec[0];
-
-    // Span stays as-is: (26, 27), no offset adjustment
-    assert_eq!(primary_label.offset(), 26);
-    assert_eq!(primary_label.len(), 1);
-    Ok(())
-}
-
-/// Tests line offset no adjustment for line 1.
-#[test]
-fn test_line_offset_no_adjustment_for_line_1() -> Result<(), String> {
-    // Create an error at line 1 (no adjustment needed)
-    let context_text = "*PAR:\thello";
-    let span_in_context = Span::new(6, 11);
-
-    let location = DiagnosticLocation::known_at(
-        crate::Span::new(6, 11),
-        crate::LineColumn::one_based(1, 7).expect("one-based position"),
-    );
-    let context = ErrorContext::new(context_text, span_in_context, "hello")
-        .with_line_offset(NonZeroUsize::MIN);
-
-    let error = ParseError::new(
-        ErrorCode::InternalError,
-        Severity::Error,
-        location,
-        context,
-        "Test error at line 1",
-    );
-
-    let labels = error
-        .labels()
-        .ok_or_else(|| "Expected labels".to_string())?;
-    let label_vec: Vec<_> = labels.collect();
-
-    // No adjustment for line 1
-    assert_eq!(label_vec.len(), 1);
-    let primary_label = &label_vec[0];
-    assert_eq!(primary_label.offset(), 6);
-    assert_eq!(primary_label.len(), 5);
-    Ok(())
-}
-
-/// Tests miette output uses line offset.
-#[test]
-fn test_miette_output_uses_line_offset() -> Result<(), String> {
+fn test_miette_output_uses_source_line() -> Result<(), String> {
     let source = "alpha\nbeta\ngamma error\ndelta\n";
     let error_start = source
         .find("error")
@@ -444,7 +377,6 @@ fn test_miette_output_uses_line_offset() -> Result<(), String> {
 
     let errors = vec![ParseError::new(
         ErrorCode::UnknownError,
-        Severity::Error,
         DiagnosticLocation::from_offsets(error_start, error_end),
         ErrorContext::new("", Span::new(0, 0), ""),
         "Test error".to_string(),
@@ -455,43 +387,12 @@ fn test_miette_output_uses_line_offset() -> Result<(), String> {
     let output = format!("{:?}", miette::Report::new(errors[0].clone()));
     assert!(
         output.contains("input:3:") || output.contains("line 3"),
-        "Miette output should reference line 3, got:\n{}",
-        output
+        "Miette output should reference line 3, got:\n{output}"
     );
 
     assert!(
         !(output.contains("input:1:") || output.contains("line 1")),
-        "Miette output incorrectly references line 1 instead of line 3:\n{}",
-        output
+        "Miette output incorrectly references line 1 instead of line 3:\n{output}"
     );
     Ok(())
-}
-
-#[test]
-fn error_context_line_offset_wire_admission() {
-    let context = ErrorContext::new("x", Span::new(0, 1), "x");
-    let absent = serde_json::to_value(&context).expect("context wire");
-    assert!(absent.get("line_offset").is_none());
-    assert_eq!(
-        serde_json::from_value::<ErrorContext>(absent.clone()).expect("absent offset"),
-        context
-    );
-    for line in [1, 17, usize::MAX] {
-        let mut wire = absent.clone();
-        wire["line_offset"] = serde_json::json!(line);
-        let admitted: ErrorContext = serde_json::from_value(wire.clone()).expect("positive offset");
-        assert_eq!(admitted.line_offset.map(NonZeroUsize::get), Some(line));
-        assert_eq!(serde_json::to_value(admitted).expect("roundtrip"), wire);
-    }
-    for invalid in [
-        serde_json::json!(0),
-        serde_json::json!(-1),
-        serde_json::json!(1.5),
-    ] {
-        let mut wire = absent.clone();
-        wire["line_offset"] = invalid;
-        assert!(serde_json::from_value::<ErrorContext>(wire).is_err());
-    }
-    let schema = serde_json::to_value(schemars::schema_for!(ErrorContext)).expect("schema");
-    assert_eq!(schema["properties"]["line_offset"]["minimum"], 1);
 }

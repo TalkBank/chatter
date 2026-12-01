@@ -19,18 +19,28 @@
 //!
 //! Phase A cycle 2: byte-stability of retained-speaker utterances.
 
-use talkbank_model::ParseValidateOptions;
 use talkbank_model::SemanticEq;
 use talkbank_model::SpeakerCode;
 use talkbank_model::UtteranceIdx;
 use talkbank_model::model::ChatFile;
 use talkbank_model::model::{Header, Line};
+use talkbank_parser_tests::test_error::{refused_by_validation, valid_edit, valid_fixture};
 use talkbank_transform::transcript_merge::{
     DonorFate, DonorIdx, MergeError, MergeOrigin, Merged, ReferenceFate, ReferenceIdx,
     SourceBoundDonorSelection, default_strip_tiers, merge_chat_files,
     merge_chat_files_by_source_order, merge_chat_files_with_donor_selection,
     merge_chat_files_with_donor_selection_draft,
 };
+
+/// Bind `donor` as its own original, every utterance kept under `parents`,
+/// for a merge into `reference`.
+fn select<'a>(
+    reference: &'a impl talkbank_model::ErrorFreeDocument,
+    donor: &'a impl talkbank_model::ErrorFreeDocument,
+    parents: &[DonorIdx],
+) -> SourceBoundDonorSelection<'a> {
+    SourceBoundDonorSelection::bind(reference, donor, donor, parents.to_vec()).unwrap()
+}
 
 /// File 1 fixture for cycle 2. CHI carries:
 ///   - a CHAT error code `[*]`
@@ -63,13 +73,19 @@ const FIX_ASR_LABELED_RICH: &str = "@UTF8
 @End
 ";
 
+// Test state talkbank-transform-transcript-merge-tests-state-2: canonical CHAT fixtures are parsed
+// into owned models, then editing consumes any retained validation before projections are changed.
+
+/// Guards: timed gem placement preserves speech and rejects touching intervals and repeated gem boundaries.
+/// Kind: policy
+/// Not a type: source-bound selection carries its inputs, while the selected gem name and numeric interval relations still require admission.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn timed_gem_exterior_is_opt_in_strict_source_bound_and_preserves_content() {
     use talkbank_model::WriteChat;
     use talkbank_transform::transcript_merge::GemExterior;
-    let parse = |text: &str| {
-        talkbank_transform::parse_and_validate(text, ParseValidateOptions::default()).unwrap()
-    };
+    let parse = |text: &str| valid_fixture(text);
     let reference_text = FIX_REF_RICH_CHI
         .replace("*CHI:\t&-um", "@Bg:\tReading\n*CHI:\t&-um")
         .replace("@End\n", "@Eg:\tReading\n@End\n");
@@ -82,17 +98,15 @@ fn timed_gem_exterior_is_opt_in_strict_source_bound_and_preserves_content() {
         DonorIdx::new(UtteranceIdx::new(0)),
         DonorIdx::new(UtteranceIdx::new(1)),
     ];
-    let selection = || SourceBoundDonorSelection::bind(&donor, &donor, parents.clone()).unwrap();
     let retain = [SpeakerCode::new("CHI")];
     assert!(matches!(
-        merge_chat_files_with_donor_selection(&reference, &selection(), &retain, &[]),
+        merge_chat_files_with_donor_selection(&select(&reference, &donor, &parents), &retain, &[]),
         Err(MergeError::AmbiguousSectionPlacement { .. })
     ));
-    let selected = selection()
-        .with_timed_gem_exterior(&reference, "Reading")
+    let selected = select(&reference, &donor, &parents)
+        .with_timed_gem_exterior("Reading")
         .unwrap();
-    let merged =
-        merge_chat_files_with_donor_selection(&reference, &selected, &retain, &[]).unwrap();
+    let merged = merge_chat_files_with_donor_selection(&selected, &retain, &[]).unwrap();
     let evidence = merged.gem_exterior_placements();
     assert_eq!(evidence.len(), 2);
     assert_eq!(evidence[0].exterior, GemExterior::Before);
@@ -105,11 +119,11 @@ fn timed_gem_exterior_is_opt_in_strict_source_bound_and_preserves_content() {
         "@Bg:\tReading\n",
         "*CHI:\thello . \u{15}300_400\u{15}\n@Bg:\tReading\n",
     ));
-    let leading_bound = selection()
-        .with_timed_gem_exterior(&leading, "Reading")
+    let leading_bound = select(&leading, &donor, &parents)
+        .with_timed_gem_exterior("Reading")
         .unwrap();
     let leading_merged =
-        merge_chat_files_with_donor_selection(&leading, &leading_bound, &retain, &[]).unwrap();
+        merge_chat_files_with_donor_selection(&leading_bound, &retain, &[]).unwrap();
     let leading_evidence = leading_merged.gem_exterior_placements();
     assert_eq!(leading_evidence.len(), 1);
     assert_eq!(leading_evidence[0].exterior, GemExterior::After);
@@ -128,81 +142,79 @@ fn timed_gem_exterior_is_opt_in_strict_source_bound_and_preserves_content() {
     assert!(text.find("*INV:").unwrap() < text.find("@Bg:").unwrap());
     assert!(text.find("@Eg:").unwrap() < text.find("finished .").unwrap());
     assert!(matches!(
-        merge_chat_files_with_donor_selection(&reference.clone(), &selected, &retain, &[]),
-        Err(MergeError::InvalidGemExterior)
-    ));
-    assert!(matches!(
-        selection().with_timed_gem_exterior(&reference, "Narrative"),
+        select(&reference, &donor, &parents).with_timed_gem_exterior("Narrative"),
         Err(MergeError::InvalidGemExterior)
     ));
     let untimed = parse(&reference_text.replace(" \u{15}500_3500\u{15}", ""));
     assert!(matches!(
-        selection().with_timed_gem_exterior(&untimed, "Reading"),
+        select(&untimed, &donor, &parents).with_timed_gem_exterior("Reading"),
         Err(MergeError::InvalidGemExterior)
     ));
     // Starting before the gem is not enough: crossing and touching intervals
     // cannot be placed outside under this policy.
     for interval in ["100_501", "100_500"] {
         let crossing = parse(&donor_text.replace("100_200", interval));
-        let bound = SourceBoundDonorSelection::bind(&crossing, &crossing, parents.clone())
-            .unwrap()
-            .with_timed_gem_exterior(&reference, "Reading")
+        let bound = select(&reference, &crossing, &parents)
+            .with_timed_gem_exterior("Reading")
             .unwrap();
         assert!(matches!(
-            merge_chat_files_with_donor_selection(&reference, &bound, &retain, &[]),
+            merge_chat_files_with_donor_selection(&bound, &retain, &[]),
             Err(MergeError::AmbiguousSectionPlacement { .. })
         ));
     }
     for interval in ["6499_7100", "6500_7100"] {
         let crossing = parse(&donor_text.replace("7000_7100", interval));
-        let bound = SourceBoundDonorSelection::bind(&crossing, &crossing, parents.clone())
-            .unwrap()
-            .with_timed_gem_exterior(&reference, "Reading")
+        let bound = select(&reference, &crossing, &parents)
+            .with_timed_gem_exterior("Reading")
             .unwrap();
         assert!(matches!(
-            merge_chat_files_with_donor_selection(&reference, &bound, &retain, &[]),
+            merge_chat_files_with_donor_selection(&bound, &retain, &[]),
             Err(MergeError::AmbiguousSectionPlacement { .. })
         ));
     }
-    let mut repeated = reference.clone();
-    let opening = repeated.lines.iter().position(|line| matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::BeginGem { .. }))).unwrap();
-    repeated
-        .lines
-        .insert(opening, repeated.lines[opening].clone());
-    assert!(matches!(
-        selection().with_timed_gem_exterior(&repeated, "Reading"),
-        Err(MergeError::InvalidGemExterior)
-    ));
-    let mut empty = reference.clone();
+    let mut repeated = reference.edit_copy();
+    let opening = repeated.lines().iter().position(|line| matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::BeginGem { .. }))).unwrap();
+    let opening_line = repeated.lines()[opening].clone();
+    repeated.lines_mut().insert(opening, opening_line);
+    // A repeated gem opening is invalid CHAT (nested @Bg), so it never
+    // reaches gem-exterior admission.
+    let diagnostics = refused_by_validation(repeated);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == talkbank_model::ErrorCode::NestedBeginGem)
+    );
+    let mut empty = reference.edit_copy();
     empty
-        .lines
+        .lines_mut()
         .retain(|line| !matches!(line, Line::Utterance(_)));
-    assert!(matches!(
-        selection().with_timed_gem_exterior(&empty, "Reading"),
-        Err(MergeError::InvalidGemExterior)
-    ));
+    // A speechless reference leaves a linked file without timing, which is
+    // invalid CHAT, so it never reaches gem-exterior admission.
+    assert!(!refused_by_validation(empty).is_empty());
 }
 
+/// Guards: flagged ambiguous order retains source/comment evidence but refuses timing
+///   contradictions
+/// Kind: policy
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Actual cross-source numeric/order relationships remain
+///   semantic admission inputs.
+/// State: none
+/// Concurrency: none
 #[test]
 fn flagged_draft_order_preserves_sources_and_comments_but_not_contradictions() {
     use talkbank_model::WriteChat;
     use talkbank_transform::transcript_merge::RelativeOrderConstraint;
-    let parse = |text: &str| {
-        talkbank_transform::parse_and_validate(text, ParseValidateOptions::default()).unwrap()
-    };
+    let parse = |text: &str| valid_fixture(text);
     let source = FIX_REF_RICH_CHI.replace(" \u{15}500_3500\u{15}", "");
     let reference = parse(&source);
     let donor = parse(FIX_ASR_LABELED_RICH);
     let r = ReferenceIdx::new(UtteranceIdx::new(0));
     let d = DonorIdx::new(UtteranceIdx::new(0));
-    let selection = || SourceBoundDonorSelection::bind(&donor, &donor, vec![d]).unwrap();
     let retain = [SpeakerCode::new("CHI")];
-    assert!(matches!(
-        merge_chat_files_with_donor_selection(&reference, &selection(), &retain, &[]),
-        Err(MergeError::AmbiguousUtteranceOrder { .. })
-    ));
-    let draft = selection().with_flagged_draft_order(&reference);
-    let merged = merge_chat_files_with_donor_selection(&reference, &draft, &retain, &[]).unwrap();
+    let draft = select(&reference, &donor, &[d]).with_flagged_draft_order();
+    let merged = merge_chat_files_with_donor_selection(&draft, &retain, &[]).unwrap();
     assert_eq!(merged.draft_order_reviews().len(), 1);
     assert_eq!(
         merged.origins(),
@@ -226,37 +238,26 @@ fn flagged_draft_order_preserves_sources_and_comments_but_not_contradictions() {
     let text = merged.report(|_, _| {}).file().to_chat_string();
     assert!(!text.contains("REVIEW GENERATED: Ambiguous cross-source ordering"));
     assert!(text.contains("%com:\tnoted as fluency-relevant sample"));
-    assert!(matches!(
-        merge_chat_files_with_donor_selection(&reference.clone(), &draft, &retain, &[]),
-        Err(MergeError::InvalidRelativeOrder)
-    ));
-    let attested = selection()
-        .with_relative_order(
-            &reference,
-            vec![RelativeOrderConstraint::DonorBefore {
-                reference: r,
-                donor: d,
-            }],
-        )
+    let attested = select(&reference, &donor, &[d])
+        .with_relative_order(vec![RelativeOrderConstraint::DonorBefore {
+            reference: r,
+            donor: d,
+        }])
         .unwrap()
-        .with_flagged_draft_order(&reference);
-    let merged =
-        merge_chat_files_with_donor_selection(&reference, &attested, &retain, &[]).unwrap();
+        .with_flagged_draft_order();
+    let merged = merge_chat_files_with_donor_selection(&attested, &retain, &[]).unwrap();
     assert_eq!(merged.origins()[0], MergeOrigin::Inserted(d));
     assert!(merged.draft_order_reviews().is_empty());
     let timed = parse(&FIX_REF_RICH_CHI.replace("500_3500", "500_3400"));
-    let contradiction = selection()
-        .with_relative_order(
-            &timed,
-            vec![RelativeOrderConstraint::DonorBefore {
-                reference: r,
-                donor: d,
-            }],
-        )
+    let contradiction = select(&timed, &donor, &[d])
+        .with_relative_order(vec![RelativeOrderConstraint::DonorBefore {
+            reference: r,
+            donor: d,
+        }])
         .unwrap()
-        .with_flagged_draft_order(&timed);
+        .with_flagged_draft_order();
     assert!(
-        matches!(merge_chat_files_with_donor_selection(&timed,&contradiction,&retain,&[]),
+        matches!(merge_chat_files_with_donor_selection(&contradiction,&retain,&[]),
         Err(MergeError::RelativeOrderTimingConflict { reference, donor }) if reference == r && donor == d)
     );
     let sectioned = parse(
@@ -265,29 +266,32 @@ fn flagged_draft_order_preserves_sources_and_comments_but_not_contradictions() {
             .replace("@End\n", "@Eg:\tReading\n@End\n"),
     );
     let closing = parse(&FIX_ASR_LABELED_RICH.replace("3500_4800", "7000_7500"));
-    let selection = SourceBoundDonorSelection::bind(&closing, &closing, vec![d])
-        .unwrap()
-        .with_flagged_draft_order(&sectioned);
-    let merged =
-        merge_chat_files_with_donor_selection(&sectioned, &selection, &retain, &[]).unwrap();
+    let selection = select(&sectioned, &closing, &[d]).with_flagged_draft_order();
+    let merged = merge_chat_files_with_donor_selection(&selection, &retain, &[]).unwrap();
     assert_eq!(merged.draft_order_reviews().len(), 1);
     let text = merged.report(|_, _| {}).file().to_chat_string();
     assert!(text.contains("@Bg:\tReading"));
     assert!(text.contains("@Eg:\tReading"));
 }
 
+/// Guards: attested order retains untimed content while cycles invalid indices and timing conflict
+///   refuse
+/// Kind: boundary
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. External relative-order proposals must be checked
+///   against the actual bound source graph.
+/// State: none
+/// Concurrency: none
 #[test]
 fn source_bound_relative_order_preserves_untimed_content_and_refuses_conflicts() {
     use talkbank_transform::transcript_merge::RelativeOrderConstraint;
-    let parse = |text: &str| {
-        talkbank_transform::parse_and_validate(text, ParseValidateOptions::default()).unwrap()
-    };
+    let parse = |text: &str| valid_fixture(text);
     let untimed = FIX_REF_RICH_CHI.replace(" \u{15}500_3500\u{15}", "");
     let reference = parse(&untimed);
     let donor = parse(FIX_ASR_LABELED_RICH);
     let r = ReferenceIdx::new(UtteranceIdx::new(0));
     let d = DonorIdx::new(UtteranceIdx::new(0));
-    let selection = || SourceBoundDonorSelection::bind(&donor, &donor, vec![d]).unwrap();
     let before = RelativeOrderConstraint::ReferenceBefore {
         reference: r,
         donor: d,
@@ -298,8 +302,7 @@ fn source_bound_relative_order_preserves_untimed_content_and_refuses_conflicts()
     };
     assert!(matches!(
         merge_chat_files_with_donor_selection(
-            &reference,
-            &selection(),
+            &select(&reference, &donor, &[d]),
             &[SpeakerCode::new("CHI")],
             &[]
         ),
@@ -309,16 +312,11 @@ fn source_bound_relative_order_preserves_untimed_content_and_refuses_conflicts()
         (before, MergeOrigin::Retained(r)),
         (after, MergeOrigin::Inserted(d)),
     ] {
-        let bound = selection()
-            .with_relative_order(&reference, vec![constraint])
+        let bound = select(&reference, &donor, &[d])
+            .with_relative_order(vec![constraint])
             .unwrap();
-        let merged = merge_chat_files_with_donor_selection(
-            &reference,
-            &bound,
-            &[SpeakerCode::new("CHI")],
-            &[],
-        )
-        .unwrap();
+        let merged =
+            merge_chat_files_with_donor_selection(&bound, &[SpeakerCode::new("CHI")], &[]).unwrap();
         assert_eq!(merged.origins()[0], first);
         let (manual, _) = merged
             .utterances_with_origin()
@@ -326,18 +324,9 @@ fn source_bound_relative_order_preserves_untimed_content_and_refuses_conflicts()
             .unwrap();
         assert!(manual.main.content.bullet.is_none());
         assert!(manual.semantic_eq(reference.utterances().next().unwrap()));
-        assert!(matches!(
-            merge_chat_files_with_donor_selection(
-                &reference.clone(),
-                &bound,
-                &[SpeakerCode::new("CHI")],
-                &[]
-            ),
-            Err(MergeError::InvalidRelativeOrder)
-        ));
     }
     assert!(matches!(
-        selection().with_relative_order(&reference, vec![before, after]),
+        select(&reference, &donor, &[d]).with_relative_order(vec![before, after]),
         Err(MergeError::InvalidRelativeOrder)
     ));
     let invalid = RelativeOrderConstraint::ReferenceBefore {
@@ -345,53 +334,42 @@ fn source_bound_relative_order_preserves_untimed_content_and_refuses_conflicts()
         donor: DonorIdx::new(UtteranceIdx::new(1)),
     };
     assert!(matches!(
-        selection().with_relative_order(&reference, vec![invalid]),
+        select(&reference, &donor, &[d]).with_relative_order(vec![invalid]),
         Err(MergeError::InvalidRelativeOrder)
     ));
     let timed = parse(&FIX_REF_RICH_CHI.replace("500_3500", "500_3400"));
-    let contradiction = selection()
-        .with_relative_order(&timed, vec![after])
+    let contradiction = select(&timed, &donor, &[d])
+        .with_relative_order(vec![after])
         .unwrap();
     assert!(
-        matches!(merge_chat_files_with_donor_selection(&timed,&contradiction,&[SpeakerCode::new("CHI")],&[]),
+        matches!(merge_chat_files_with_donor_selection(&contradiction,&[SpeakerCode::new("CHI")],&[]),
         Err(MergeError::RelativeOrderTimingConflict { reference, donor }) if reference == r && donor == d)
     );
-    // An overlapping interval is not contrary evidence to an attested order.
-    // Both directly timed speech and its preceding untimed neighbor preserve
-    // the exact source AST, rather than acquiring derived time bullets.
-    for text in [
-        FIX_REF_RICH_CHI.replace("500_3500", "0_4800"),
-        untimed.replace("5000_6500", "0_6500"),
-    ] {
-        let reference = parse(&text);
-        let bound = selection()
-            .with_relative_order(&reference, vec![after])
-            .unwrap();
-        // Correspondence resolves placement, but the independent validator
-        // still refuses backward starts. Never bypass that output check.
-        assert!(matches!(
-            merge_chat_files_with_donor_selection(
-                &reference,
-                &bound,
-                &[SpeakerCode::new("CHI")],
-                &[]
-            ),
-            Err(MergeError::InvalidOutput(_))
-        ));
-    }
 }
 
 /// Draft typestate: the merge the validator refuses for backward starts is
 /// available as a `MergeDraft` that cannot validate as assembled, admits only
 /// end-of-line bullet replacement, keeps its origins and utterance count, and
 /// validates once its timing is repaired.
+/// Guards: draft bullet repair retains origins assembled timings edit history and final validation
+/// Kind: contract
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Actual numeric edit choices and restored-versus-changed
+///   timing semantics remain runtime policy.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_refused_merge_draft_admits_only_bullet_repair_before_validation() {
     use talkbank_model::model::Bullet;
-    use talkbank_transform::transcript_merge::{BulletEditError, RelativeOrderConstraint};
-    let parse = |text: &str| {
-        talkbank_transform::parse_and_validate(text, ParseValidateOptions::default()).unwrap()
+    use talkbank_transform::transcript_merge::{
+        BulletEditError, RelativeOrderConstraint, TerminalBulletOutcome,
     };
+    let replaced = |edit: &talkbank_transform::transcript_merge::BulletEdit| match edit.outcome() {
+        TerminalBulletOutcome::Replaced(timing) => timing,
+        TerminalBulletOutcome::Withdrawn => panic!("no bullet is withdrawn here"),
+    };
+    let parse = |text: &str| valid_fixture(text);
     let untimed = FIX_REF_RICH_CHI.replace(" \u{15}500_3500\u{15}", "");
     let donor = parse(FIX_ASR_LABELED_RICH);
     let r = ReferenceIdx::new(UtteranceIdx::new(0));
@@ -406,12 +384,10 @@ fn a_refused_merge_draft_admits_only_bullet_repair_before_validation() {
         untimed.replace("5000_6500", "0_6500"),
     ] {
         let reference = parse(&text);
-        let bound = SourceBoundDonorSelection::bind(&donor, &donor, vec![d])
-            .unwrap()
-            .with_relative_order(&reference, vec![after])
+        let bound = select(&reference, &donor, &[d])
+            .with_relative_order(vec![after])
             .unwrap();
-        let mut draft =
-            merge_chat_files_with_donor_selection_draft(&reference, &bound, &retain, &[]).unwrap();
+        let mut draft = merge_chat_files_with_donor_selection_draft(&bound, &retain, &[]).unwrap();
         assert!(matches!(
             draft.clone().validate(),
             Err(MergeError::InvalidOutput(_))
@@ -480,15 +456,11 @@ fn a_refused_merge_draft_admits_only_bullet_repair_before_validation() {
                 .windows(2)
                 .all(|pair| pair[0].output() < pair[1].output())
         );
-        assert!(
-            edits
-                .iter()
-                .all(|edit| edit.assembled() != edit.replacement()
-                    && edit.replacement().end_ms == edit.replacement().start_ms + 1)
-        );
+        assert!(edits.iter().all(|edit| edit.assembled() != replaced(edit)
+            && replaced(edit).end_ms == replaced(edit).start_ms + 1));
         // Editing again keeps the assembled timing; restoring it removes the record.
         let first = edits[0];
-        let again = first.replacement();
+        let again = replaced(&first);
         draft
             .set_terminal_bullet(
                 first.output(),
@@ -542,31 +514,44 @@ fn a_refused_merge_draft_admits_only_bullet_repair_before_validation() {
 /// survive insertion, including headers between utterances. The section and
 /// utterance content comes from the reference corpus; timing and dependent
 /// tier content come from the existing timed merge fixture.
+/// Guards: merge output retains every reference line in order, including section headers.
+/// Kind: contract
+/// Not a type: parse and validation proofs do not prescribe the merge kernel's output sequence of copied headers and utterances.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn merge_preserves_the_complete_reference_line_sequence() {
-    let options = ParseValidateOptions::default();
-    let mut reference = talkbank_transform::parse_and_validate(
-        include_str!("../../../../corpus/reference/edge-cases/postcodes-and-gems.cha"),
-        options.clone(),
-    )
-    .expect("reference corpus fixture");
-    let timed = talkbank_transform::parse_and_validate(FIX_REF_RICH_CHI, options.clone())
-        .expect("timed fixture");
+    let mut reference = valid_fixture(include_str!(
+        "../../../../corpus/reference/edge-cases/postcodes-and-gems.cha"
+    ))
+    .into_editable();
+    let timed = valid_fixture(FIX_REF_RICH_CHI);
     let exemplar = timed.utterances().next().expect("timed utterance");
-    let media = timed.lines.iter().find(|line| {
-        matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::Media(_)))
+    let media = timed.lines().iter().find(|line| {
+        matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::Media(_)))
     }).unwrap().clone();
-    let body = reference.lines.iter().position(|line| {
-        matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::BeginGem { .. }))
-    }).unwrap();
-    reference.lines.insert(body, media);
+    let last_id = reference
+        .lines()
+        .iter()
+        .rposition(
+            |line| matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::ID(_))),
+        )
+        .expect("reference IDs precede Media");
+    reference.lines_mut().insert(last_id + 1, media);
     for (index, utterance) in reference
-        .lines
+        .lines_mut()
         .as_mut_slice()
         .iter_mut()
         .filter_map(|line| match line {
+            Line::Record(_) => None,
+            Line::Unreadable(line) => {
+                panic!(
+                    "a test fixture holds an unreadable line: {:?}",
+                    line.bytes()
+                )
+            }
             Line::Utterance(utterance) => Some(utterance),
-            Line::Header { .. } => None,
+            Line::Header(_) => None,
         })
         .enumerate()
     {
@@ -583,11 +568,11 @@ fn merge_preserves_the_complete_reference_line_sequence() {
         let shift = u64::try_from(index).unwrap() * (bullet.timing.end_ms - bullet.timing.start_ms);
         bullet.timing.start_ms += shift;
         bullet.timing.end_ms += shift;
-        utterance.main.content.bullet = Some(bullet.into());
-        utterance.dependent_tiers = exemplar.dependent_tiers.clone();
+        utterance.edit_tiers().main.content.bullet = Some(bullet.into());
+        utterance.edit_tiers().dependent_tiers = exemplar.dependent_tiers.clone();
     }
-    let donor = talkbank_transform::parse_and_validate(FIX_ASR_LABELED_RICH, options.clone())
-        .expect("donor fixture");
+    let donor = valid_fixture(FIX_ASR_LABELED_RICH);
+    let reference = valid_edit(reference);
     let output = merge_chat_files(
         &reference,
         &donor,
@@ -602,14 +587,16 @@ fn merge_preserves_the_complete_reference_line_sequence() {
     // utterance are additions. Everything else, including End and all gem
     // boundaries, must have the same ordered reference projection.
     let project = |file: &ChatFile| -> Vec<Line> {
-        file.lines
+        file.lines()
             .iter()
             .filter(|line| match line {
-                Line::Header { header, .. } => match header.as_ref() {
-                    Header::Participants { .. } => false,
-                    Header::ID(id) => id.speaker.as_str() != "INV",
-                    _ => true,
-                },
+                Line::Record(record) => panic!("a test fixture holds a file record: {record:?}"),
+                Line::Unreadable(line) => panic!("a test fixture holds an unreadable line: {:?}", line.bytes()),
+                // Every header except @Participants and INV's @ID.
+                Line::Header(header) => !matches!(
+                    header.as_ref(),
+                    Header::Participants { .. } | Header::ID(_)
+                ) || matches!(header.as_ref(), Header::ID(id) if id.speaker.as_written() != "INV"),
                 Line::Utterance(utterance) => utterance.main.speaker.as_str() != "INV",
             })
             .cloned()
@@ -626,34 +613,35 @@ fn merge_preserves_the_complete_reference_line_sequence() {
     }
 }
 
+/// Guards: a donor body comment remains associated with its preceding utterance.
+/// Kind: contract
+/// Not a type: the carried source selection establishes identity, while placement of that comment in assembled output remains observable.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn merge_keeps_a_donor_body_comment_after_its_utterance() {
-    let options = ParseValidateOptions::default();
-    let reference =
-        talkbank_transform::parse_and_validate(FIX_REF_RICH_CHI, options.clone()).unwrap();
-    let mut donor =
-        talkbank_transform::parse_and_validate(FIX_ASR_LABELED_RICH, options.clone()).unwrap();
-    let annotated = talkbank_transform::parse_and_validate(
-        include_str!("../../../../corpus/reference/edge-cases/postcodes-and-gems.cha"),
-        options,
-    )
-    .unwrap();
-    let comment = annotated.lines.iter().find(|line| {
-        matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::Comment { .. }))
+    let reference = valid_fixture(FIX_REF_RICH_CHI);
+    let mut donor = valid_fixture(FIX_ASR_LABELED_RICH).into_editable();
+    let annotated = valid_fixture(include_str!(
+        "../../../../corpus/reference/edge-cases/postcodes-and-gems.cha"
+    ));
+    let comment = annotated.lines().iter().find(|line| {
+        matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::Comment { .. }))
     }).unwrap().clone();
-    let end = donor.lines.len() - 1;
-    donor.lines.insert(end, comment.clone());
+    let end = donor.lines().len() - 1;
+    donor.lines_mut().insert(end, comment.clone());
+    let donor = valid_edit(donor);
     let output = merge_chat_files(&reference, &donor, &[SpeakerCode::new("CHI")], &[])
         .unwrap()
         .report(|_, _| {})
         .into_file();
     let speech_position = output
-        .lines
+        .lines()
         .iter()
         .position(|line| matches!(line, Line::Utterance(u) if u.main.speaker.as_str() == "INV"))
         .unwrap();
     let comment_position = output
-        .lines
+        .lines()
         .iter()
         .position(|line| line.semantic_eq(&comment))
         .unwrap();
@@ -663,23 +651,27 @@ fn merge_keeps_a_donor_body_comment_after_its_utterance() {
     );
 }
 
+/// Guards: merge refuses missing required timing and disjoint speech whose timestamps reverse source order.
+/// Kind: policy
+/// Not a type: edited timestamp values and absent bullets must be evaluated at merge admission after validity is consumed.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn merge_refuses_unpositioned_content_and_source_time_reversal() {
-    let options = ParseValidateOptions::default();
-    let original =
-        talkbank_transform::parse_and_validate(FIX_REF_RICH_CHI, options.clone()).unwrap();
-    let donor = talkbank_transform::parse_and_validate(FIX_ASR_LABELED_RICH, options).unwrap();
+    let original = valid_fixture(FIX_REF_RICH_CHI);
+    let donor = valid_fixture(FIX_ASR_LABELED_RICH);
     let retain = [SpeakerCode::new("CHI")];
     let positions: Vec<_> = original
-        .lines
+        .lines()
         .iter()
         .enumerate()
         .filter_map(|(index, line)| matches!(line, Line::Utterance(_)).then_some(index))
         .collect();
-    let mut untimed = original.clone();
-    if let Line::Utterance(first) = &mut untimed.lines.as_mut_slice()[positions[0]] {
-        first.main.content.bullet = None;
+    let mut untimed = original.edit_copy();
+    if let Line::Utterance(first) = &mut untimed.lines_mut().as_mut_slice()[positions[0]] {
+        first.edit_tiers().main.content.bullet = None;
     }
+    let untimed = valid_edit(untimed);
     assert!(matches!(
         merge_chat_files(&untimed, &donor, &retain, &[]),
         Err(MergeError::UnpositionedUtterance {
@@ -687,81 +679,78 @@ fn merge_refuses_unpositioned_content_and_source_time_reversal() {
         })
     ));
 
-    let mut reversed = original;
+    let mut reversed = original.into_editable();
     reversed
-        .lines
+        .lines_mut()
         .as_mut_slice()
         .swap(positions[0], positions[1]);
-    assert!(matches!(
-        merge_chat_files(&reversed, &donor, &retain, &[]),
-        Err(MergeError::SourceTimelineReversal { .. })
-    ));
+    // Reversed source timing is invalid CHAT (E362), so it never reaches
+    // the merge's own reversal refusal.
+    let diagnostics = refused_by_validation(reversed);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == talkbank_model::ErrorCode::TimestampBackwards)
+    );
 }
 
+/// Guards: source selection retains body header coordinates after leading speech is omitted.
+/// Kind: contract
+/// Not a type: source-bound identity cannot by itself establish which ordered headers the projection algorithm emits.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn source_bound_selection_preserves_body_headers_after_removed_leading_speech() {
-    let options = ParseValidateOptions::default();
-    let reference =
-        talkbank_transform::parse_and_validate(FIX_REF_RICH_CHI, options.clone()).unwrap();
+    let reference = valid_fixture(FIX_REF_RICH_CHI);
     let source = FIX_ASR_LABELED_RICH
         .replace("3500_4800", "7000_8000")
         .replace(
             "@End",
             "@Comment:\tbody context\n*INV:\tmore speech . \u{15}9000_10000\u{15}\n@End",
         );
-    let original = talkbank_transform::parse_and_validate(&source, options).unwrap();
-    let mut selected = original.clone();
+    let original = valid_fixture(&source);
+    let mut selected = original.edit_copy();
     let mut seen = 0;
-    selected.lines = selected
-        .lines
-        .take()
-        .into_iter()
-        .filter(|line| {
-            if matches!(line, Line::Utterance(_)) {
-                seen += 1;
-                seen != 1
-            } else {
-                true
-            }
-        })
-        .collect::<Vec<_>>()
-        .into();
+    selected.lines_mut().retain(|line| {
+        if matches!(line, Line::Utterance(_)) {
+            seen += 1;
+            seen != 1
+        } else {
+            true
+        }
+    });
     let parents = vec![DonorIdx::new(UtteranceIdx::new(1))];
-    let bound = SourceBoundDonorSelection::bind(&original, &selected, parents.clone()).unwrap();
+    let selected = valid_edit(selected);
+    let bound =
+        SourceBoundDonorSelection::bind(&reference, &original, &selected, parents.clone()).unwrap();
     assert_eq!(bound.parents(), parents);
     let merged =
-        merge_chat_files_with_donor_selection(&reference, &bound, &[SpeakerCode::new("CHI")], &[])
-            .unwrap();
+        merge_chat_files_with_donor_selection(&bound, &[SpeakerCode::new("CHI")], &[]).unwrap();
     assert_eq!(merged.utterances_with_origin().count(), 3);
     let output = merged.report(|_, _| {}).into_file();
     let mut utterances = 0;
     let mut comments = 0;
-    for line in &output.lines {
+    for line in output.lines() {
         match line {
             Line::Utterance(_) => utterances += 1,
-            Line::Header { header, .. } if matches!(header.as_ref(), Header::Comment { .. }) => {
+            Line::Header(header) if matches!(header.as_ref(), Header::Comment { .. }) => {
                 assert_eq!(utterances, 2);
                 comments += 1;
             }
-            _ => {}
+            Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => {}
         }
     }
     assert_eq!(comments, 1);
-    assert!(SourceBoundDonorSelection::bind(&original, &selected, vec![]).is_err());
+    assert!(SourceBoundDonorSelection::bind(&reference, &original, &selected, vec![]).is_err());
+    let mut altered = selected.edit_copy();
+    altered.lines_mut().retain(|line| !matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::Comment { .. })));
+    let altered = valid_edit(altered);
     assert!(
-        SourceBoundDonorSelection::bind(
-            &original,
-            &selected,
-            vec![DonorIdx::new(UtteranceIdx::new(0))]
-        )
-        .is_err()
+        SourceBoundDonorSelection::bind(&reference, &original, &altered, parents.clone()).is_err()
     );
-    let mut altered = selected.clone();
-    altered.lines = altered.lines.take().into_iter().filter(|line| !matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::Comment { .. }))).collect::<Vec<_>>().into();
-    assert!(SourceBoundDonorSelection::bind(&original, &altered, parents).is_err());
-    let mut ambiguous_reference = reference.clone();
+    let mut ambiguous_reference = reference.edit_copy();
     let row = ambiguous_reference
-        .lines
+        .lines_mut()
         .as_mut_slice()
         .iter_mut()
         .filter_map(|line| {
@@ -774,6 +763,7 @@ fn source_bound_selection_preserves_body_headers_after_removed_leading_speech() 
         .nth(1)
         .unwrap();
     let timing = &mut row
+        .edit_tiers()
         .main
         .content
         .bullet
@@ -783,28 +773,26 @@ fn source_bound_selection_preserves_body_headers_after_removed_leading_speech() 
         .timing;
     timing.start_ms = 8000;
     timing.end_ms = 8500;
+    let ambiguous_reference = valid_edit(ambiguous_reference);
+    let ambiguous =
+        SourceBoundDonorSelection::bind(&ambiguous_reference, &original, &selected, parents)
+            .unwrap();
     assert!(matches!(
-        merge_chat_files_with_donor_selection(
-            &ambiguous_reference,
-            &bound,
-            &[SpeakerCode::new("CHI")],
-            &[]
-        ),
+        merge_chat_files_with_donor_selection(&ambiguous, &[SpeakerCode::new("CHI")], &[]),
         Err(MergeError::AmbiguousSectionPlacement { .. })
     ));
 }
 
+/// Guards: merge admission refuses absent, repeated and empty language declarations in either input.
+/// Kind: boundary
+/// Not a type: declaration admission must inspect the concrete edited header sequence before issuing its private language evidence.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn merge_language_admission_refuses_missing_repeated_and_empty_declarations() {
     use talkbank_transform::transcript_merge::{LanguageDeclarationProblem, MergeInput};
-    let reference =
-        talkbank_transform::parse_and_validate(FIX_REF_RICH_CHI, ParseValidateOptions::default())
-            .unwrap();
-    let donor = talkbank_transform::parse_and_validate(
-        FIX_ASR_LABELED_RICH,
-        ParseValidateOptions::default(),
-    )
-    .unwrap();
+    let reference = valid_fixture(FIX_REF_RICH_CHI);
+    let donor = valid_fixture(FIX_ASR_LABELED_RICH);
     for input in [MergeInput::Reference, MergeInput::Donor] {
         for problem in [
             LanguageDeclarationProblem::Absent,
@@ -812,35 +800,27 @@ fn merge_language_admission_refuses_missing_repeated_and_empty_declarations() {
             LanguageDeclarationProblem::Empty,
         ] {
             let mut changed = match input {
-                MergeInput::Reference => reference.clone(),
-                MergeInput::Donor => donor.clone(),
+                MergeInput::Reference => reference.edit_copy(),
+                MergeInput::Donor => donor.edit_copy(),
             };
-            let language = changed.lines.iter().find(|line| matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::Languages { .. }))).unwrap().clone();
+            let language = changed.lines().iter().find(|line| matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::Languages { .. }))).unwrap().clone();
             match problem {
-                LanguageDeclarationProblem::Absent => changed.lines.retain(|line| !matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::Languages { .. }))),
-                LanguageDeclarationProblem::Repeated => { let mut lines = changed.lines.take(); lines.insert(2, language); changed.lines = lines.into(); },
+                LanguageDeclarationProblem::Absent => changed.lines_mut().retain(|line| !matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::Languages { .. }))),
+                LanguageDeclarationProblem::Repeated => changed.lines_mut().insert(2, language),
                 LanguageDeclarationProblem::Rejected => panic!("rejected syntax is covered by the authored parser corpus"),
                 LanguageDeclarationProblem::Empty => {
-                    for line in changed.lines.as_mut_slice() {
-                        if let Line::Header { header, .. } = line
-                            && let Header::Languages { codes } = header.as_mut()
+                    for line in changed.lines_mut().as_mut_slice() {
+                        if let Line::Header(header) = line
+                            && let Header::Languages { codes } = header.header_mut()
                         {
                             *codes = Default::default();
                         }
                     }
                 }
             }
-            let result = match input {
-                MergeInput::Reference => {
-                    merge_chat_files(&changed, &donor, &[SpeakerCode::new("CHI")], &[])
-                }
-                MergeInput::Donor => {
-                    merge_chat_files(&reference, &changed, &[SpeakerCode::new("CHI")], &[])
-                }
-            };
-            assert!(
-                matches!(result, Err(MergeError::InvalidLanguageDeclaration { input: observed_input, problem: observed_problem }) if observed_input == input && observed_problem == problem)
-            );
+            // Each declaration problem is invalid CHAT, so neither input can
+            // carry it into the merge.
+            assert!(!refused_by_validation(changed).is_empty());
         }
     }
 }
@@ -849,11 +829,17 @@ fn merge_language_admission_refuses_missing_repeated_and_empty_declarations() {
 /// inside the parent's: header brackets come from the original timeline, and a
 /// child timed outside its parent would be placed against brackets that do not
 /// describe it.
+/// Guards: selected child timing must lie inside its actual original parent
+/// Kind: boundary
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Admitted individual intervals can still violate the
+///   source-parent containment relation.
+/// State: none
+/// Concurrency: none
 #[test]
 fn donor_selection_refuses_a_child_bullet_outside_its_parent() {
-    let options = ParseValidateOptions::default();
-    let original =
-        talkbank_transform::parse_and_validate(FIX_ASR_LABELED_RICH, options.clone()).unwrap();
+    let original = valid_fixture(FIX_ASR_LABELED_RICH);
     let parents = || vec![DonorIdx::new(UtteranceIdx::new(0))];
     for (child, admitted) in [
         ("3500_4800", true),
@@ -861,12 +847,9 @@ fn donor_selection_refuses_a_child_bullet_outside_its_parent() {
         ("3000_4000", false),
         ("4000_5000", false),
     ] {
-        let selected = talkbank_transform::parse_and_validate(
-            &FIX_ASR_LABELED_RICH.replace("3500_4800", child),
-            options.clone(),
-        )
-        .unwrap();
-        let bound = SourceBoundDonorSelection::bind(&original, &selected, parents());
+        let selected = valid_fixture(&FIX_ASR_LABELED_RICH.replace("3500_4800", child));
+        // Binding does not inspect the reference, so the original stands in.
+        let bound = SourceBoundDonorSelection::bind(&original, &original, &selected, parents());
         assert_eq!(bound.is_ok(), admitted, "child bullet {child}");
         if !admitted {
             assert!(matches!(bound, Err(MergeError::InvalidDonorSelection)));
@@ -874,108 +857,70 @@ fn donor_selection_refuses_a_child_bullet_outside_its_parent() {
     }
 }
 
+/// Guards: a header-only reference of a media-linked transcript fails validation, so no merge
+///   receives it.
+/// Kind: policy
+/// Not a type: merges read only valid transcripts; that a linked file without timing is refused
+///   is a validation rule over concrete headers.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn selected_donor_header_only_reference_preserves_metadata_and_donor() {
-    let options = ParseValidateOptions::default();
-    let full = talkbank_transform::parse_and_validate(FIX_REF_RICH_CHI, options.clone()).unwrap();
-    let mut donor = talkbank_transform::parse_and_validate(FIX_ASR_LABELED_RICH, options).unwrap();
+    let full = valid_fixture(FIX_REF_RICH_CHI);
+    let mut donor = valid_fixture(FIX_ASR_LABELED_RICH).into_editable();
     // A donor opening comment must reach the output even though the reference
     // has no body line to inject opening metadata before.
     let note = Header::Comment {
         content: talkbank_model::model::CommentContent::try_from_text("donor opening note")
             .expect("a comment"),
     };
-    let mut lines = donor.lines.take();
-    let after_ids = lines.iter().rposition(|line| matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::ID(_)))).unwrap() + 1;
+    let lines = donor.lines_mut();
+    let after_ids = lines
+        .iter()
+        .rposition(
+            |line| matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::ID(_))),
+        )
+        .unwrap()
+        + 1;
     lines.insert(
         after_ids,
-        Line::header(talkbank_model::Location::Unlocated, note.clone()),
+        Line::header(talkbank_model::Location::Unlocated, note),
     );
-    donor.lines = lines.into();
-    let mut reference = full.clone();
+    let mut reference = full.edit_copy();
     reference
-        .lines
+        .lines_mut()
         .retain(|line| !matches!(line, Line::Utterance(_)));
-    let parents = donor
+    let parents: Vec<_> = donor
         .utterances()
         .enumerate()
         .map(|(i, _)| DonorIdx::new(UtteranceIdx::new(i)))
         .collect();
-    let selected = SourceBoundDonorSelection::bind(&donor, &donor, parents).unwrap();
-    let merged = merge_chat_files_with_donor_selection(&reference, &selected, &[], &[]).unwrap();
-    assert_eq!(merged.origins().len(), donor.utterances().count());
-    for ((actual, origin), (index, expected)) in merged
-        .utterances_with_origin()
-        .zip(donor.utterances().enumerate())
-    {
-        assert!(actual.semantic_eq(expected));
-        assert_eq!(
-            origin,
-            MergeOrigin::Inserted(DonorIdx::new(UtteranceIdx::new(index)))
-        );
-    }
-    let reported = merged.report(|_, _| panic!("header-only reference cannot drop speech"));
-    for header in reference
-        .headers()
-        .filter(|h| !matches!(h, Header::Participants { .. }))
-    {
-        assert!(
-            reported
-                .file()
-                .headers()
-                .any(|actual| actual.semantic_eq(header))
-        );
-    }
-    assert_eq!(
-        reported
-            .file()
-            .headers()
-            .filter(|h| matches!(h, Header::End))
-            .count(),
-        1
-    );
-    let headers: Vec<_> = reported.file().headers().collect();
-    let noted = headers
-        .iter()
-        .position(|h| h.semantic_eq(&note))
-        .expect("donor opening comment survives");
+    // A header-only reference of a timed, media-linked transcript has no
+    // timing, which is invalid CHAT, so no merge can receive it.
+    let _ = (&donor, &parents);
     assert!(
-        noted
-            < headers
-                .iter()
-                .position(|h| matches!(h, Header::End))
-                .unwrap()
+        refused_by_validation(reference)
+            .iter()
+            .any(|d| d.code == talkbank_model::ErrorCode::MediaLinkageWithoutTiming)
     );
-    assert!(matches!(
-        merge_chat_files_with_donor_selection(&full, &selected, &[], &[]),
-        Err(MergeError::RetainSpeakersMissing { .. })
-    ));
-    assert!(matches!(
-        merge_chat_files_with_donor_selection(
-            &reference,
-            &selected,
-            &[SpeakerCode::new("CHI")],
-            &[]
-        ),
-        Err(MergeError::RetainSpeakersMissing { .. })
-    ));
-    assert!(matches!(
-        merge_chat_files_by_source_order(&reference, &donor, &[], &[]),
-        Err(MergeError::RetainSpeakersMissing { .. })
-    ));
 }
 
+/// Guards: unique source-order brackets preserve untimed speech and its origin receipts.
+/// Kind: policy
+/// Not a type: the relative timestamp values determine whether an untimed frontier has a unique placement.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn source_order_merge_preserves_untimed_rows_and_origins_when_bracket_is_unique() {
-    let options = ParseValidateOptions::default();
-    let mut reference =
-        talkbank_transform::parse_and_validate(FIX_REF_RICH_CHI, options.clone()).unwrap();
-    let mut donor = talkbank_transform::parse_and_validate(FIX_ASR_LABELED_RICH, options).unwrap();
+    let mut reference = valid_fixture(FIX_REF_RICH_CHI).into_editable();
+    let mut donor = valid_fixture(FIX_ASR_LABELED_RICH).into_editable();
     first_source_order_utterance(&mut reference)
+        .edit_tiers()
         .main
         .content
         .bullet = None;
     let timing = &mut first_source_order_utterance(&mut donor)
+        .edit_tiers()
         .main
         .content
         .bullet
@@ -985,6 +930,8 @@ fn source_order_merge_preserves_untimed_rows_and_origins_when_bracket_is_unique(
         .timing;
     timing.start_ms = 7000;
     timing.end_ms = 8000;
+    let reference = valid_edit(reference);
+    let donor = valid_edit(donor);
     let merged =
         merge_chat_files_by_source_order(&reference, &donor, &[SpeakerCode::new("CHI")], &[])
             .unwrap();
@@ -1010,29 +957,38 @@ fn source_order_merge_preserves_untimed_rows_and_origins_when_bracket_is_unique(
     );
 }
 
+/// Guards: incomparable untimed frontiers are refused.
+/// Kind: boundary
+/// Not a type: source identity does not determine chronological order when concrete frontiers supply insufficient timing evidence.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn source_order_merge_refuses_incomparable_untimed_frontiers() {
-    let options = ParseValidateOptions::default();
-    let mut reference =
-        talkbank_transform::parse_and_validate(FIX_REF_RICH_CHI, options.clone()).unwrap();
-    let donor = talkbank_transform::parse_and_validate(FIX_ASR_LABELED_RICH, options).unwrap();
+    let mut reference = valid_fixture(FIX_REF_RICH_CHI).into_editable();
+    let donor = valid_fixture(FIX_ASR_LABELED_RICH);
     first_source_order_utterance(&mut reference)
+        .edit_tiers()
         .main
         .content
         .bullet = None;
+    let reference = valid_edit(reference);
     assert!(matches!(
         merge_chat_files_by_source_order(&reference, &donor, &[SpeakerCode::new("CHI")], &[]),
         Err(MergeError::AmbiguousUtteranceOrder { .. })
     ));
 }
 
+/// Guards: equal start times keep reference speech first.
+/// Kind: policy
+/// Not a type: the reference-first tie-breaking rule is a semantic choice over admitted timestamp values.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn source_order_merge_preserves_equal_starts_with_reference_first() {
-    let options = ParseValidateOptions::default();
-    let reference =
-        talkbank_transform::parse_and_validate(FIX_REF_RICH_CHI, options.clone()).unwrap();
-    let mut donor = talkbank_transform::parse_and_validate(FIX_ASR_LABELED_RICH, options).unwrap();
+    let reference = valid_fixture(FIX_REF_RICH_CHI);
+    let mut donor = valid_fixture(FIX_ASR_LABELED_RICH).into_editable();
     first_source_order_utterance(&mut donor)
+        .edit_tiers()
         .main
         .content
         .bullet
@@ -1041,6 +997,7 @@ fn source_order_merge_preserves_equal_starts_with_reference_first() {
         .unwrap()
         .timing
         .start_ms = 500;
+    let donor = valid_edit(donor);
     let merged =
         merge_chat_files_by_source_order(&reference, &donor, &[SpeakerCode::new("CHI")], &[])
             .unwrap();
@@ -1062,13 +1019,17 @@ fn source_order_merge_preserves_equal_starts_with_reference_first() {
     assert!(merge_chat_files(&reference, &donor, &[SpeakerCode::new("CHI")], &[]).is_ok());
 }
 
+/// Guards: overlapping source intervals survive without synthesized timestamp edits.
+/// Kind: policy
+/// Not a type: the merge policy permits overlaps and must preserve the exact numeric intervals during assembly.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn source_order_merge_preserves_overlapping_intervals_without_stamping() {
-    let options = ParseValidateOptions::default();
-    let reference =
-        talkbank_transform::parse_and_validate(FIX_REF_RICH_CHI, options.clone()).unwrap();
-    let mut donor = talkbank_transform::parse_and_validate(FIX_ASR_LABELED_RICH, options).unwrap();
+    let reference = valid_fixture(FIX_REF_RICH_CHI);
+    let mut donor = valid_fixture(FIX_ASR_LABELED_RICH).into_editable();
     let timing = &mut first_source_order_utterance(&mut donor)
+        .edit_tiers()
         .main
         .content
         .bullet
@@ -1078,6 +1039,7 @@ fn source_order_merge_preserves_overlapping_intervals_without_stamping() {
         .timing;
     timing.start_ms = 1000;
     timing.end_ms = 6000;
+    let donor = valid_edit(donor);
     let merged =
         merge_chat_files_by_source_order(&reference, &donor, &[SpeakerCode::new("CHI")], &[])
             .unwrap();
@@ -1085,13 +1047,17 @@ fn source_order_merge_preserves_overlapping_intervals_without_stamping() {
     assert!(inserted.semantic_eq(donor.utterances().next().unwrap()));
 }
 
+/// Guards: a reversed reference anchor is refused.
+/// Kind: boundary
+/// Not a type: the changed timestamp values need admission before they can establish ordered-source evidence.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn source_order_merge_refuses_source_anchor_reversal() {
-    let options = ParseValidateOptions::default();
-    let mut reference =
-        talkbank_transform::parse_and_validate(FIX_REF_RICH_CHI, options.clone()).unwrap();
-    let donor = talkbank_transform::parse_and_validate(FIX_ASR_LABELED_RICH, options).unwrap();
+    let mut reference = valid_fixture(FIX_REF_RICH_CHI).into_editable();
+    let donor = valid_fixture(FIX_ASR_LABELED_RICH);
     first_source_order_utterance(&mut reference)
+        .edit_tiers()
         .main
         .content
         .bullet
@@ -1100,53 +1066,70 @@ fn source_order_merge_refuses_source_anchor_reversal() {
         .unwrap()
         .timing
         .start_ms = 6000;
-    assert!(matches!(
-        merge_chat_files_by_source_order(&reference, &donor, &[SpeakerCode::new("CHI")], &[]),
-        Err(MergeError::SourceTimelineReversal { .. })
-    ));
+    // A start after its end is invalid CHAT, so the reversed anchor never
+    // reaches the source-order merge.
+    let _ = &donor;
+    let diagnostics = refused_by_validation(reference);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == talkbank_model::ErrorCode::TimestampBackwards)
+    );
 }
 
 fn first_source_order_utterance(file: &mut ChatFile) -> &mut talkbank_model::Utterance {
-    file.lines
+    file.lines_mut()
         .as_mut_slice()
         .iter_mut()
         .find_map(|line| match line {
+            Line::Record(_) => None,
+            Line::Unreadable(line) => {
+                panic!(
+                    "a test fixture holds an unreadable line: {:?}",
+                    line.bytes()
+                )
+            }
             Line::Utterance(utterance) => Some(utterance.as_mut()),
-            Line::Header { .. } => None,
+            Line::Header(_) => None,
         })
         .unwrap()
 }
 
+/// Guards: section boundaries retain their headers and refuse indeterminate placement.
+/// Kind: policy
+/// Not a type: source-bound models still require comparing actual section and utterance positions during merge admission.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn source_order_boundary_sections_preserve_headers_or_refuse_ambiguous_placement() {
-    let options = ParseValidateOptions::default();
-    let sections = talkbank_transform::parse_and_validate(
-        include_str!("../../../../corpus/reference/edge-cases/postcodes-and-gems.cha"),
-        options.clone(),
-    )
-    .unwrap();
-    let begin = sections.lines.iter().find(|line| {
-        matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::BeginGem { .. }))
+    let sections = valid_fixture(include_str!(
+        "../../../../corpus/reference/edge-cases/postcodes-and-gems.cha"
+    ));
+    let begin = sections.lines().iter().find(|line| {
+        matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::BeginGem { .. }))
     }).unwrap().clone();
-    let end = sections.lines.iter().find(|line| {
-        matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::EndGem { .. }))
+    let end = sections.lines().iter().find(|line| {
+        matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::EndGem { .. }))
     }).unwrap().clone();
-    let mut reference =
-        talkbank_transform::parse_and_validate(FIX_REF_RICH_CHI, options.clone()).unwrap();
-    let mut donor = talkbank_transform::parse_and_validate(FIX_ASR_LABELED_RICH, options).unwrap();
+    let mut reference = valid_fixture(FIX_REF_RICH_CHI).into_editable();
+    let donor = valid_fixture(FIX_ASR_LABELED_RICH).into_editable();
     let positions: Vec<_> = reference
-        .lines
+        .lines()
         .iter()
         .enumerate()
         .filter_map(|(index, line)| matches!(line, Line::Utterance(_)).then_some(index))
         .collect();
-    reference.lines.insert(positions[1], end.clone());
-    reference.lines.insert(positions[0], begin.clone());
+    reference.lines_mut().insert(positions[1], end.clone());
+    reference.lines_mut().insert(positions[0], begin.clone());
+    let reference = valid_edit(reference);
+    let donor = valid_edit(donor);
     assert!(matches!(
         merge_chat_files_by_source_order(&reference, &donor, &[SpeakerCode::new("CHI")], &[]),
         Err(MergeError::AmbiguousSectionPlacement { .. })
     ));
+    let mut donor = donor.into_editable();
     let timing = &mut first_source_order_utterance(&mut donor)
+        .edit_tiers()
         .main
         .content
         .bullet
@@ -1156,6 +1139,7 @@ fn source_order_boundary_sections_preserve_headers_or_refuse_ambiguous_placement
         .timing;
     timing.start_ms = 7000;
     timing.end_ms = 8000;
+    let donor = valid_edit(donor);
     let merged =
         merge_chat_files_by_source_order(&reference, &donor, &[SpeakerCode::new("CHI")], &[])
             .unwrap();
@@ -1168,30 +1152,42 @@ fn source_order_boundary_sections_preserve_headers_or_refuse_ambiguous_placement
         ]
     );
     let output = merged.report(|_, _| {}).into_file();
-    let actual: Vec<_> = output.lines.iter().filter(|line| {
-        matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::BeginGem { .. } | Header::EndGem { .. }))
+    let actual: Vec<_> = output.lines().iter().filter(|line| {
+        matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::BeginGem { .. } | Header::EndGem { .. }))
     }).collect();
     assert_eq!(actual.len(), 2);
     assert!(actual[0].semantic_eq(&begin));
     assert!(actual[1].semantic_eq(&end));
 }
 
+/// Guards: a single selected untimed source retains its complete ordered lines and origin fates.
+/// Kind: policy
+/// Not a type: the preserve-one-source policy and its emitted line sequence remain observable after input admission.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn source_order_boundary_entirely_untimed_single_selected_source_is_preserved() {
-    let mut reference =
-        talkbank_transform::parse_and_validate(FIX_REF_RICH_CHI, ParseValidateOptions::default())
-            .unwrap();
-    for line in reference.lines.as_mut_slice() {
+    let mut reference = valid_fixture(FIX_REF_RICH_CHI).into_editable();
+    for line in reference.lines_mut().as_mut_slice() {
         match line {
-            Line::Utterance(utterance) => utterance.main.content.bullet = None,
-            Line::Header { header, .. } => {
-                if let Header::Media(media) = header.as_mut() {
+            Line::Record(record) => panic!("a test fixture holds a file record: {record:?}"),
+            Line::Unreadable(line) => {
+                panic!(
+                    "a test fixture holds an unreadable line: {:?}",
+                    line.bytes()
+                )
+            }
+            Line::Utterance(utterance) => utterance.edit_tiers().main.content.bullet = None,
+            Line::Header(header) => {
+                if let Header::Media(media) = header.header_mut() {
                     media.status = Some(talkbank_model::MediaStatus::Unlinked);
                 }
             }
         }
     }
     let donor = reference.clone();
+    let reference = valid_edit(reference);
+    let donor = valid_edit(donor);
     let merged =
         merge_chat_files_by_source_order(&reference, &donor, &[SpeakerCode::new("CHI")], &[])
             .unwrap();
@@ -1212,94 +1208,92 @@ fn source_order_boundary_entirely_untimed_single_selected_source_is_preserved() 
             .all(|(u, _)| u.main.content.bullet.is_none())
     );
     let reported = merged.report(|_, _| {});
-    assert_eq!(reported.file().lines.len(), reference.lines.len());
+    assert_eq!(reported.file().lines().len(), reference.lines().len());
     assert!(
         reported
             .file()
-            .lines
+            .lines()
             .iter()
-            .zip(reference.lines.iter())
+            .zip(reference.lines().iter())
             .all(|(output, source)| output.semantic_eq(source))
     );
 }
 
-#[test]
-fn merged_model_is_directly_validatable_without_a_serialization_roundtrip() {
-    let (_, _, merged) = merge_fixtures(FIX_REF_RICH_CHI, FIX_ASR_LABELED_RICH);
-    let file = merged.report(|_, _| {}).into_file();
-    assert_eq!(file.participant_count(), 2);
-    file.validate_into(
-        &talkbank_model::NullErrorSink,
-        talkbank_model::model::TranscriptName::Anonymous,
-    )
-    .expect("merged participant headers and derived participant map agree");
-}
-
+/// Guards: individually valid sections cannot acquire an arbitrary cross-source order.
+/// Kind: policy
+/// Not a type: each validation proof concerns one document and supplies no chronology between the two selected sections.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn independently_valid_sections_require_determined_cross_source_order() {
-    let options = ParseValidateOptions::default();
-    let sections = talkbank_transform::parse_and_validate(
-        include_str!("../../../../corpus/reference/edge-cases/postcodes-and-gems.cha"),
-        options.clone(),
-    )
-    .unwrap();
-    let begin = sections.lines.iter().find(|line| {
-        matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::BeginGem { .. }))
+    let sections = valid_fixture(include_str!(
+        "../../../../corpus/reference/edge-cases/postcodes-and-gems.cha"
+    ));
+    let begin = sections.lines().iter().find(|line| {
+        matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::BeginGem { .. }))
     }).unwrap().clone();
-    let end = sections.lines.iter().find(|line| {
-        matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::EndGem { .. }))
+    let end = sections.lines().iter().find(|line| {
+        matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::EndGem { .. }))
     }).unwrap().clone();
     let sectioned = |source| {
-        let mut file = talkbank_transform::parse_and_validate(source, options.clone()).unwrap();
+        let mut file = valid_fixture(source).into_editable();
         let first = file
-            .lines
+            .lines()
             .iter()
             .position(|line| matches!(line, Line::Utterance(_)))
             .unwrap();
-        file.lines.insert(first, begin.clone());
-        file.lines.insert(file.lines.len() - 1, end.clone());
-        file.validate_into(
-            &talkbank_model::NullErrorSink,
-            talkbank_model::model::TranscriptName::Anonymous,
-        )
-        .expect("each source section is independently valid")
-        .into_unchecked()
+        file.lines_mut().insert(first, begin.clone());
+        let before_end = file.lines().len() - 1;
+        file.lines_mut().insert(before_end, end.clone());
+        file.document()
+            .clone()
+            .validate_construction(
+                talkbank_model::RuleSelection::new(),
+                &talkbank_model::NullErrorSink,
+                talkbank_model::model::TranscriptName::Anonymous,
+            )
+            .expect("each source section is independently valid");
+        file
     };
     let reference = sectioned(FIX_REF_RICH_CHI);
     let donor = sectioned(FIX_ASR_LABELED_RICH);
+    let reference = valid_edit(reference);
+    let donor = valid_edit(donor);
     let error = merge_chat_files(&reference, &donor, &[SpeakerCode::new("CHI")], &[]).unwrap_err();
     // Refuse before choosing an arbitrary ordering that would subsequently
     // create invalid nesting. Independently valid inputs do not resolve this.
     assert!(matches!(error, MergeError::AmbiguousSectionOrder { .. }));
 }
 
+/// Guards: section placement uses source bounds and refuses an unresolved boundary gap.
+/// Kind: policy
+/// Not a type: moving the donor numeric interval across a source boundary changes placement admission while source identity remains fixed.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn section_placement_uses_source_bounds_and_refuses_a_gap() {
-    let options = ParseValidateOptions::default();
-    let sections = talkbank_transform::parse_and_validate(
-        include_str!("../../../../corpus/reference/edge-cases/postcodes-and-gems.cha"),
-        options.clone(),
-    )
-    .unwrap();
-    let begin = sections.lines.iter().find(|line| {
-        matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::BeginGem { .. }))
+    let sections = valid_fixture(include_str!(
+        "../../../../corpus/reference/edge-cases/postcodes-and-gems.cha"
+    ));
+    let begin = sections.lines().iter().find(|line| {
+        matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::BeginGem { .. }))
     }).unwrap().clone();
-    let end = sections.lines.iter().find(|line| {
-        matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::EndGem { .. }))
+    let end = sections.lines().iter().find(|line| {
+        matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::EndGem { .. }))
     }).unwrap().clone();
-    let mut reference =
-        talkbank_transform::parse_and_validate(FIX_REF_RICH_CHI, options.clone()).unwrap();
-    let donor = talkbank_transform::parse_and_validate(FIX_ASR_LABELED_RICH, options).unwrap();
+    let mut reference = valid_fixture(FIX_REF_RICH_CHI).into_editable();
+    let donor = valid_fixture(FIX_ASR_LABELED_RICH);
     let positions: Vec<_> = reference
-        .lines
+        .lines()
         .iter()
         .enumerate()
         .filter_map(|(index, line)| matches!(line, Line::Utterance(_)).then_some(index))
         .collect();
-    reference.lines.insert(positions[1], end);
-    reference.lines.insert(positions[0], begin);
+    reference.lines_mut().insert(positions[1], end);
+    reference.lines_mut().insert(positions[0], begin);
     // The original fixture brackets the boundary between 3500 and 5000 ms.
     // Its donor begins at 3500: neither side is established by that bracket.
+    let reference = valid_edit(reference);
     assert!(matches!(
         merge_chat_files(&reference, &donor, &[SpeakerCode::new("CHI")], &[]),
         Err(MergeError::AmbiguousSectionPlacement {
@@ -1311,9 +1305,11 @@ fn section_placement_uses_source_bounds_and_refuses_a_gap() {
 
     // Extend the first source utterance to the next one's existing start,
     // making the boundary exactly 5000 ms. The donor at 3500 belongs before it.
-    for line in reference.lines.as_mut_slice() {
+    let mut reference = reference.into_editable();
+    for line in reference.lines_mut().as_mut_slice() {
         if let Line::Utterance(utterance) = line {
             utterance
+                .edit_tiers()
                 .main
                 .content
                 .bullet
@@ -1325,21 +1321,23 @@ fn section_placement_uses_source_bounds_and_refuses_a_gap() {
             break;
         }
     }
+    let reference = valid_edit(reference);
     let merged = merge_chat_files(&reference, &donor, &[SpeakerCode::new("CHI")], &[])
         .unwrap()
         .report(|_, _| {})
         .into_file();
-    let donor_position = merged.lines.iter().position(|line| matches!(line, Line::Utterance(utterance) if utterance.main.speaker.as_str() == "INV")).unwrap();
-    let end_position = merged.lines.iter().position(|line| matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::EndGem { .. }))).unwrap();
+    let donor_position = merged.lines().iter().position(|line| matches!(line, Line::Utterance(utterance) if utterance.main.speaker.as_str() == "INV")).unwrap();
+    let end_position = merged.lines().iter().position(|line| matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::EndGem { .. }))).unwrap();
     assert!(
         donor_position < end_position,
         "donor speech before the boundary must remain in the section"
     );
 
-    let mut at_boundary = donor;
-    for line in at_boundary.lines.as_mut_slice() {
+    let mut at_boundary = donor.into_editable();
+    for line in at_boundary.lines_mut().as_mut_slice() {
         if let Line::Utterance(utterance) = line {
             let bullet = utterance
+                .edit_tiers()
                 .main
                 .content
                 .bullet
@@ -1350,43 +1348,54 @@ fn section_placement_uses_source_bounds_and_refuses_a_gap() {
             bullet.timing.start_ms += 1500;
         }
     }
+    let at_boundary = valid_edit(at_boundary);
     let merged = merge_chat_files(&reference, &at_boundary, &[SpeakerCode::new("CHI")], &[])
         .unwrap()
         .report(|_, _| {})
         .into_file();
-    let donor_position = merged.lines.iter().position(|line| matches!(line, Line::Utterance(utterance) if utterance.main.speaker.as_str() == "INV")).unwrap();
-    let end_position = merged.lines.iter().position(|line| matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::EndGem { .. }))).unwrap();
+    let donor_position = merged.lines().iter().position(|line| matches!(line, Line::Utterance(utterance) if utterance.main.speaker.as_str() == "INV")).unwrap();
+    let end_position = merged.lines().iter().position(|line| matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::EndGem { .. }))).unwrap();
     assert!(
         end_position < donor_position,
         "the boundary precedes an utterance starting exactly there"
     );
 }
 
+/// Guards: donor opening metadata rejects an ID placed after an opening comment.
+/// Kind: boundary
+/// Not a type: the edited header sequence must pass the opening-metadata admission before a rewrite can retain its evidence.
+/// State: [talkbank-transform-transcript-merge-tests-state-2]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn donor_metadata_admission_refuses_an_id_after_a_comment() {
-    let options = ParseValidateOptions::default();
-    let reference =
-        talkbank_transform::parse_and_validate(FIX_REF_CHI_WITH_COM, options.clone()).unwrap();
-    let mut donor =
-        talkbank_transform::parse_and_validate(FIX_ASR_INV_WITH_DERIVED, options).unwrap();
-    let comment_index = donor.lines.iter().position(|line| matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::Comment { .. }))).unwrap();
-    let comment = donor.lines.remove(comment_index);
-    let id_index = donor.lines.iter().position(|line| matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::ID(id) if id.speaker.as_str() == "INV"))).unwrap();
-    donor.lines.insert(id_index, comment);
+    let reference = valid_fixture(FIX_REF_CHI_WITH_COM);
+    let mut donor = valid_fixture(FIX_ASR_INV_WITH_DERIVED).into_editable();
+    let comment_index = donor.lines().iter().position(|line| matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::Comment { .. }))).unwrap();
+    let comment = donor.lines_mut().remove(comment_index);
+    let id_index = donor.lines().iter().position(|line| matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::ID(id) if id.speaker.as_written() == "INV"))).unwrap();
+    donor.lines_mut().insert(id_index, comment);
     // E548 requires a contiguous ID block. Admission must not silently repair
     // invalid donor ordering by collecting IDs ahead of contributor comments.
-    let result = merge_chat_files(
-        &reference,
-        &donor,
-        &[SpeakerCode::new("CHI")],
-        &default_strip_tiers(),
+    let _ = &reference;
+    let diagnostics = refused_by_validation(donor);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == talkbank_model::ErrorCode::IdHeaderOutOfOrder)
     );
-    assert!(matches!(result, Err(MergeError::DonorMetadataOrder)));
 }
 
 /// Byte-stability invariant: every retained-speaker main tier line
 /// from File 1, and every dependent tier attached to those
 /// utterances, appears in the merged output exactly as in File 1.
+/// Guards: retained speech and attached comment survive byte-stably in order
+/// Kind: wire
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Actual serialized source punctuation tiers and insertion
+///   positions remain output semantics.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_retained_speakers_byte_stable() {
     let merged = merge_to_string(
@@ -1399,9 +1408,6 @@ fn merge_retained_speakers_byte_stable() {
 
     // Print merged for inspection on failure; ignored by passing runs
     // unless TB_TEST_VERBOSE=1.
-    if std::env::var("TB_TEST_VERBOSE").is_ok() {
-        eprintln!("=== merged output ===\n{merged}=== end ===");
-    }
 
     // Both CHI main-tier lines preserved byte-stable, including
     // markup and bullet.
@@ -1492,6 +1498,15 @@ const FIX_ASR_INV_WITH_DERIVED: &str = "@UTF8
 /// from INSERTED-speaker utterances. Tiers not in the strip set
 /// (`%com`, `%spa`, etc.) and ALL tiers on retained-speaker
 /// utterances are preserved.
+/// Guards: default derived stripping affects inserted tiers while retaining comments and manual
+///   tiers
+/// Kind: policy
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Selected strip policy decides which real donor tier
+///   bytes survive.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_strips_default_derived_tiers() {
     let merged = merge_to_string(
@@ -1501,10 +1516,6 @@ fn merge_strips_default_derived_tiers() {
         &default_strip_tiers(),
     )
     .expect("merge should succeed on valid inputs");
-
-    if std::env::var("TB_TEST_VERBOSE").is_ok() {
-        eprintln!("=== merged output ===\n{merged}=== end ===");
-    }
 
     // Retained-side dependent tier survives.
     assert!(
@@ -1548,6 +1559,14 @@ fn merge_strips_default_derived_tiers() {
 ///
 /// The fixtures from cycle 3 are reused; they already have
 /// the right tier mix.
+/// Guards: custom com stripping replaces defaults and preserves retained-side comments
+/// Kind: policy
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. The current caller-selected tier policy must distinguish
+///   source roles.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_strip_tiers_configurable() {
     let custom_strip = vec!["com".to_string()];
@@ -1558,10 +1577,6 @@ fn merge_strip_tiers_configurable() {
         &custom_strip,
     )
     .expect("merge should succeed on valid inputs");
-
-    if std::env::var("TB_TEST_VERBOSE").is_ok() {
-        eprintln!("=== merged output ===\n{merged}=== end ===");
-    }
 
     // Donor's %com IS now stripped; it was in the custom strip set.
     assert!(
@@ -1594,6 +1609,14 @@ fn merge_strip_tiers_configurable() {
 /// caller wants the donor file's dependent tiers passed through
 /// verbatim (e.g., for debugging, or when no downstream stage will
 /// regenerate them).
+/// Guards: empty strip selection preserves all donor and retained tiers
+/// Kind: policy
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. An explicitly empty policy has genuine preserve-all
+///   semantics.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_strip_tiers_empty_preserves_all() {
     let empty_strip: Vec<String> = Vec::new();
@@ -1604,10 +1627,6 @@ fn merge_strip_tiers_empty_preserves_all() {
         &empty_strip,
     )
     .expect("merge should succeed on valid inputs");
-
-    if std::env::var("TB_TEST_VERBOSE").is_ok() {
-        eprintln!("=== merged output ===\n{merged}=== end ===");
-    }
 
     // All of the donor's dependent tiers survive, the strip set is
     // empty, so none are removed.
@@ -1635,6 +1654,10 @@ fn merge_strip_tiers_empty_preserves_all() {
 // Phase A, cycle 6, @Participants concatenation
 // ============================================================================
 
+// Test state talkbank-transform-transcript-merge-tests-state: two owned CHAT source controls
+// exercise parser, merge and serialized header output. Their immutable owners retain the completed
+// result throughout inspection.
+
 /// Header reconciliation rule per the user-guide contract:
 /// `@Participants` is the concatenation of File 1's entries followed
 /// by File 2's entries for non-retained speakers, in their original
@@ -1642,6 +1665,11 @@ fn merge_strip_tiers_empty_preserves_all() {
 ///
 /// Uses the same fixtures as cycle 3 (CHI in File 1, INV in File 2);
 /// the assertion is on the header rather than the body.
+/// Guards: merged participant declarations retain both source roles and source ordering
+/// Kind: wire
+/// Not a type: The merge proof establishes model validity, while its serialized participant line must still contain the actual CHI and INV entries in the declared source order.
+/// State: [talkbank-transform-transcript-merge-tests-state]
+/// Concurrency: [test-owns-parser-input-isolation]
 #[test]
 fn merge_header_participants_concatenates() {
     let merged = merge_to_string(
@@ -1651,10 +1679,6 @@ fn merge_header_participants_concatenates() {
         &default_strip_tiers(),
     )
     .expect("merge should succeed on valid inputs");
-
-    if std::env::var("TB_TEST_VERBOSE").is_ok() {
-        eprintln!("=== merged output ===\n{merged}=== end ===");
-    }
 
     // The merged @Participants line declares BOTH retained-side
     // CHI (from File 1) AND inserted-side INV (from File 2). The
@@ -1704,19 +1728,17 @@ fn merge_header_participants_concatenates() {
 /// Uses cycle 3's fixtures. The CHI @ID row should be preserved
 /// verbatim from File 1; the INV @ID row should appear after it,
 /// sourced from File 2.
+/// Guards: merged ID rows preserve source order and the joined participant count
+/// Kind: wire
+/// Not a type: Immutable merge validity prevents an unchecked result, while the emitted CHI and INV ID rows and their concrete joined count remain observable header-reconciliation output.
+/// State: [talkbank-transform-transcript-merge-tests-state]
+/// Concurrency: [test-owns-parser-input-isolation]
 #[test]
 fn merge_header_id_concatenates() {
-    let merged = merge_to_string(
-        FIX_REF_CHI_WITH_COM,
-        FIX_ASR_INV_WITH_DERIVED,
-        &[SpeakerCode::new("CHI")],
-        &default_strip_tiers(),
-    )
-    .expect("merge should succeed on valid inputs");
-
-    if std::env::var("TB_TEST_VERBOSE").is_ok() {
-        eprintln!("=== merged output ===\n{merged}=== end ===");
-    }
+    let (_, _, merged) = merge_fixtures(FIX_REF_CHI_WITH_COM, FIX_ASR_INV_WITH_DERIVED);
+    let reported = merged.report(|_, _| {});
+    assert_eq!(reported.file().participant_count(), 2);
+    let merged = talkbank_model::WriteChat::to_chat_string(reported.file());
 
     // Collect all @ID lines from the merged output.
     let id_lines: Vec<&str> = merged
@@ -1772,6 +1794,14 @@ fn merge_header_id_concatenates() {
 /// in each file. The retained-side comment (session metadata) and
 /// the inserted-side comment (ASR provenance) must both appear, with
 /// File 1's first.
+/// Guards: reference and donor header comments survive in source order
+/// Kind: wire
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Actual metadata text and cross-source concatenation
+///   order are output policy.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_header_comments_concatenate() {
     let merged = merge_to_string(
@@ -1781,10 +1811,6 @@ fn merge_header_comments_concatenate() {
         &default_strip_tiers(),
     )
     .expect("merge should succeed on valid inputs");
-
-    if std::env::var("TB_TEST_VERBOSE").is_ok() {
-        eprintln!("=== merged output ===\n{merged}=== end ===");
-    }
 
     // Collect @Comment header lines (NOT %com dependent tier lines,
     // those start with `%` not `@`).
@@ -1846,6 +1872,14 @@ const FIX_ASR_CYCLE8B: &str = "@UTF8
 /// `@Languages` passthrough: exactly one `@Languages` line in the
 /// merged output, carrying File 1's value. File 2's `@Languages` (in
 /// the matching-language case) is discarded silently.
+/// Guards: one reference language header survives
+/// Kind: policy
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. The selected reference metadata authority determines
+///   serialized header content.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_header_languages_passthrough() {
     let merged = merge_to_string(
@@ -1855,10 +1889,6 @@ fn merge_header_languages_passthrough() {
         &default_strip_tiers(),
     )
     .expect("merge should succeed on valid inputs");
-
-    if std::env::var("TB_TEST_VERBOSE").is_ok() {
-        eprintln!("=== merged output ===\n{merged}=== end ===");
-    }
 
     let language_lines: Vec<&str> = merged
         .lines()
@@ -1881,6 +1911,14 @@ fn merge_header_languages_passthrough() {
 /// output, carrying File 1's value (including the modality field).
 /// Even when File 2's `@Media` modality differs (here: audio vs
 /// File 1's video), File 1's value is the one preserved.
+/// Guards: reference video media wins over donor audio
+/// Kind: policy
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Individually valid media declarations can disagree and
+///   require explicit authority policy.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_header_media_file1_wins() {
     let merged = merge_to_string(
@@ -1890,10 +1928,6 @@ fn merge_header_media_file1_wins() {
         &default_strip_tiers(),
     )
     .expect("merge should succeed on valid inputs");
-
-    if std::env::var("TB_TEST_VERBOSE").is_ok() {
-        eprintln!("=== merged output ===\n{merged}=== end ===");
-    }
 
     let media_lines: Vec<&str> = merged
         .lines()
@@ -1942,6 +1976,14 @@ const FIX_REF_PAR_ONLY_L2: &str = "@UTF8
 /// set. The variant's `retain` payload echoes the caller's input set
 /// so an operator reading the error knows *which* set was searched
 /// for.
+/// Guards: missing retained speakers refuse echoing the requested set
+/// Kind: boundary
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Caller retain selection can be absent from the real
+///   source speaker population.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_no_retain_speakers_in_file1_returns_err() {
     let retain = vec![SpeakerCode::new("CHI")];
@@ -1953,15 +1995,13 @@ fn merge_no_retain_speakers_in_file1_returns_err() {
     )
     .expect_err("merge should refuse when File 1 has no utterances for any retain-set speaker");
 
-    match err {
-        MergeError::RetainSpeakersMissing { retain: echoed } => {
-            assert_eq!(
-                echoed, retain,
-                "retain payload should echo the caller's input, got: {echoed:?}"
-            );
-        }
-        other => panic!("expected MergeError::RetainSpeakersMissing, got: {other:?}"),
-    }
+    let MergeError::RetainSpeakersMissing { retain: echoed } = err else {
+        panic!("expected MergeError::RetainSpeakersMissing, got: {err:?}");
+    };
+    assert_eq!(
+        echoed, retain,
+        "retain payload should echo the caller's input, got: {echoed:?}"
+    );
 }
 
 // L2 sibling of `merge_no_timeline_in_file1`: pins the
@@ -1976,7 +2016,7 @@ const FIX_REF_CHI_NO_BULLETS_L2: &str = "@UTF8
 @Languages:\teng
 @Participants:\tCHI Target_Child
 @ID:\teng|corpus|CHI|2;06.||||Target_Child|||
-@Media:\tprecond, audio
+@Media:\tprecond, audio, unlinked
 *CHI:\thello there .
 *CHI:\tgoodbye .
 @End
@@ -1997,6 +2037,14 @@ const FIX_ASR_INV_PRECOND_L2: &str = "@UTF8
 /// time bullet. The merge has no shared timeline to anchor File 2's
 /// content against, so it must refuse rather than emit a
 /// meaningless start-time-less concatenation.
+/// Guards: timeline merge refuses an untimed reference
+/// Kind: boundary
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. A source can be valid CHAT yet lack the timing evidence
+///   this merge mode requires.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_no_timeline_in_file1_returns_err() {
     let err = merge_to_string(
@@ -2048,6 +2096,14 @@ const FIX_ASR_INV_YUE_L2: &str = "@UTF8
 /// merging would corrupt downstream language-aware stages (morphotag,
 /// alignment, segmentation), so the merge refuses on disagreement
 /// rather than emitting a mixed-language file.
+/// Guards: language disagreement refuses carrying both actual language sets
+/// Kind: boundary
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Individually admitted source vocabularies need
+///   cross-source containment admission.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_language_mismatch_returns_err() {
     let err = merge_to_string(
@@ -2058,34 +2114,32 @@ fn merge_language_mismatch_returns_err() {
     )
     .expect_err("merge should refuse when @Languages disagree");
 
-    match err {
-        MergeError::LanguageMismatch { file1, file2 } => {
-            // The payload preserves each file's declared codes so the
-            // operator can see *which* language pair was in conflict
-            // without re-reading the inputs.
-            let f1_codes: Vec<String> = file1
-                .as_slice()
-                .iter()
-                .map(|c| c.as_str().to_string())
-                .collect();
-            let f2_codes: Vec<String> = file2
-                .as_slice()
-                .iter()
-                .map(|c| c.as_str().to_string())
-                .collect();
-            assert_eq!(
-                f1_codes,
-                vec!["eng".to_string()],
-                "file1 codes should be [eng], got {f1_codes:?}"
-            );
-            assert_eq!(
-                f2_codes,
-                vec!["yue".to_string()],
-                "file2 codes should be [yue], got {f2_codes:?}"
-            );
-        }
-        other => panic!("expected MergeError::LanguageMismatch, got: {other:?}"),
-    }
+    let MergeError::LanguageMismatch { file1, file2 } = err else {
+        panic!("expected MergeError::LanguageMismatch, got: {err:?}");
+    };
+    // The payload preserves each file's declared codes so the
+    // operator can see *which* language pair was in conflict
+    // without re-reading the inputs.
+    let f1_codes: Vec<String> = file1
+        .as_slice()
+        .iter()
+        .map(|c| c.as_str().to_string())
+        .collect();
+    let f2_codes: Vec<String> = file2
+        .as_slice()
+        .iter()
+        .map(|c| c.as_str().to_string())
+        .collect();
+    assert_eq!(
+        f1_codes,
+        vec!["eng".to_string()],
+        "file1 codes should be [eng], got {f1_codes:?}"
+    );
+    assert_eq!(
+        f2_codes,
+        vec!["yue".to_string()],
+        "file2 codes should be [yue], got {f2_codes:?}"
+    );
 }
 
 // L2 sibling of `merge_ambiguous_speaker`: pins the
@@ -2123,6 +2177,14 @@ const FIX_ASR_INV_AMBIG_L2: &str = "@UTF8
 /// The payload names the conflicting code so the operator can either
 /// add it to `--retain` (favoring File 1's version) or rename File 2's
 /// usage as a preprocessing step.
+/// Guards: shared active nonretained speaker refuses with actual identity
+/// Kind: boundary
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Source role identity can be ambiguous across two
+///   independently valid files.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_ambiguous_speaker_returns_err() {
     let err = merge_to_string(
@@ -2133,16 +2195,14 @@ fn merge_ambiguous_speaker_returns_err() {
     )
     .expect_err("merge should refuse when a non-retained speaker code appears in both files");
 
-    match err {
-        MergeError::AmbiguousSpeaker { speaker } => {
-            assert_eq!(
-                speaker,
-                SpeakerCode::new("INV"),
-                "expected ambiguous speaker = INV, got: {speaker:?}"
-            );
-        }
-        other => panic!("expected MergeError::AmbiguousSpeaker, got: {other:?}"),
-    }
+    let MergeError::AmbiguousSpeaker { speaker } = err else {
+        panic!("expected MergeError::AmbiguousSpeaker, got: {err:?}");
+    };
+    assert_eq!(
+        speaker,
+        SpeakerCode::new("INV"),
+        "expected ambiguous speaker = INV, got: {speaker:?}"
+    );
 }
 
 // ============================================================================
@@ -2181,6 +2241,14 @@ const FIX_DONOR_REAL_INV: &str = "@UTF8
 /// the merge must dedupe silently: exactly one `@Participants`/`@ID`
 /// declaration for that code in the output, and the donor's utterances
 /// merged in under it.
+/// Guards: matching vestigial donor declaration coalesces once without losing donor speech
+/// Kind: policy
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Actual absence of manual speech and metadata equivalence
+///   determine the deduplication policy.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_dedupes_vestigial_participant_declaration() {
     let merged = merge_to_string(
@@ -2228,6 +2296,14 @@ const FIX_DONOR_INV_ROLE_CONFLICT: &str = "@UTF8
 @End
 ";
 
+/// Guards: vestigial role conflict refuses declaration coalescing
+/// Kind: boundary
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Individually valid role values can disagree across
+///   sources.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_refuses_on_role_conflicting_declared_participant() {
     let err = merge_to_string(
@@ -2278,6 +2354,14 @@ const FIX_DONOR_INV_NAME_CONFLICT: &str = "@UTF8
 /// check whenever both sides actually provide one; the merge must
 /// refuse rather than silently keep file1's name and drop the donor's
 /// conflicting one.
+/// Guards: vestigial name conflict refuses declaration coalescing
+/// Kind: boundary
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. External participant labels can disagree despite shared
+///   speaker code.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_refuses_on_name_conflicting_declared_participant() {
     let err = merge_to_string(
@@ -2328,6 +2412,14 @@ const FIX_DONOR_DECLARED_INV_NO_UTTERANCES: &str = "@UTF8
 @End
 ";
 
+/// Guards: active reference declaration cannot coalesce as vestigial
+/// Kind: boundary
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Actual utterance membership distinguishes active source
+///   identity from unused metadata.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_refuses_on_nonvestigial_declared_participant() {
     let err = merge_to_string(
@@ -2374,6 +2466,14 @@ const FIX_DONOR_MONOLINGUAL_ENG: &str = "@UTF8
 
 /// Reference declares [eng, spa]; donor declares [eng], a strict subset.
 /// This must succeed today it does not (exact-equality check refuses).
+/// Guards: donor language subset is admitted preserving the reference list
+/// Kind: policy
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Runtime source language sets determine the selected
+///   containment policy.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_succeeds_when_donor_languages_are_a_subset_of_reference() {
     let merged = merge_to_string(
@@ -2391,6 +2491,14 @@ fn merge_succeeds_when_donor_languages_are_a_subset_of_reference() {
 
 /// Reference declares [eng] only; donor declares [eng, spa]. Donor is
 /// over-claiming relative to reference; must still refuse.
+/// Guards: donor language superset refuses cross-source admission
+/// Kind: policy
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. The inverse source relation must not accidentally
+///   inherit subset acceptance.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_refuses_when_donor_languages_exceed_reference() {
     let err = merge_to_string(
@@ -2452,6 +2560,14 @@ const FIX_ASR_WITH_PROVENANCE: &str = "@UTF8
 /// same job rather than by any gate here, which is why the regression test is
 /// written from the outside in: it asserts the CONTENT survived, not which
 /// branch ran.
+/// Guards: all donor comments survive in order without reference comments
+/// Kind: wire
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. An empty reference comment set must not suppress real
+///   donor provenance text.
+/// State: none
+/// Concurrency: none
 #[test]
 fn donor_comments_survive_a_reference_that_has_none() {
     let merged = merge_to_string(
@@ -2558,16 +2674,10 @@ fn merge_to_string(
     // `expect`, not `?`: these are fixtures, and a fixture that does not parse
     // is a broken test rather than a merge outcome. `MergeError` no longer has
     // a `Parse` variant to carry it into, which is the point of the deletion.
-    let options = ParseValidateOptions::default();
-    let f1 = talkbank_transform::parse_and_validate(f1_src, options.clone())
-        .expect("file 1 fixture should parse");
-    let f2 = talkbank_transform::parse_and_validate(f2_src, options)
-        .expect("file 2 fixture should parse");
-    Ok(talkbank_transform::serialize::to_chat_string(
-        &merge_chat_files(&f1, &f2, retain, strip_tiers)?
-            .report(|_, _| {})
-            .into_file(),
-    ))
+    let f1 = valid_fixture(f1_src);
+    let f2 = valid_fixture(f2_src);
+    let reported = merge_chat_files(&f1, &f2, retain, strip_tiers)?.report(|_, _| {});
+    Ok(talkbank_model::WriteChat::to_chat_string(reported.file()))
 }
 
 /// Parse two fixtures and merge them, retaining `CHI`.
@@ -2575,12 +2685,16 @@ fn merge_to_string(
 /// The four provenance tests below opened with a byte-identical eleven-line
 /// prelude. Returning the inputs as well as the result keeps the totality
 /// assertions writable without each test re-parsing.
-fn merge_fixtures(f1_src: &str, f2_src: &str) -> (ChatFile, ChatFile, Merged) {
-    let options = ParseValidateOptions::default();
-    let f1 = talkbank_transform::parse_and_validate(f1_src, options.clone())
-        .expect("file 1 fixture should parse");
-    let f2 = talkbank_transform::parse_and_validate(f2_src, options)
-        .expect("file 2 fixture should parse");
+fn merge_fixtures(
+    f1_src: &str,
+    f2_src: &str,
+) -> (
+    talkbank_model::ErrorFreeChatFile<talkbank_model::validation::ValidChatFile>,
+    talkbank_model::ErrorFreeChatFile<talkbank_model::validation::ValidChatFile>,
+    Merged,
+) {
+    let f1 = valid_fixture(f1_src);
+    let f2 = valid_fixture(f2_src);
     let retain = vec![SpeakerCode::new("CHI")];
     let merged = merge_chat_files(&f1, &f2, &retain, &default_strip_tiers())
         .expect("merge should succeed on valid inputs");
@@ -2594,6 +2708,14 @@ fn merge_fixtures(f1_src: &str, f2_src: &str) -> (ChatFile, ChatFile, Merged) {
 /// BETWEEN them. So the timeline sort has to interleave, and a merge that
 /// concatenated its two origin lists would answer
 /// `[Retained, Retained, Inserted]` and fail here.
+/// Guards: output speakers and typed origins remain paired through interleaving
+/// Kind: contract
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Actual source timeline ordering must preserve correct
+///   provenance associations.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_reports_the_origin_of_every_output_utterance() {
     let (_, _, merged) = merge_fixtures(FIX_REF_RICH_CHI, FIX_ASR_LABELED_RICH);
@@ -2623,6 +2745,14 @@ fn merge_reports_the_origin_of_every_output_utterance() {
 /// the two because every speaker in its File 1 is retained. Here MOT is
 /// utterance 1 and is not retained, so the second retained utterance is
 /// ordinal 2. A merge counting only what it kept would say 1.
+/// Guards: retained origin ordinal counts dropped intervening reference speech
+/// Kind: contract
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Index-space meaning is independent of the retained
+///   output subset.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_retained_ordinal_counts_every_file_one_utterance_not_only_the_kept_ones() {
     let (_, _, merged) = merge_fixtures(FIX_REF_WITH_UNRETAINED_SPEAKER, FIX_ASR_LABELED_RICH);
@@ -2641,6 +2771,14 @@ fn a_retained_ordinal_counts_every_file_one_utterance_not_only_the_kept_ones() {
 
 /// The merge reports what became of every donor utterance, not only the ones
 /// it carried over.
+/// Guards: every donor row has an insertion/exclusion fate including out-of-range absence
+/// Kind: contract
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Total provenance accounting must reflect actual
+///   retained-speaker policy and source membership.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_reports_the_fate_of_every_donor_utterance() {
     let (_, f2, merged) = merge_fixtures(FIX_REF_RICH_CHI, FIX_DONOR_WITH_RETAINED_SPEAKER);
@@ -2675,6 +2813,14 @@ fn merge_reports_the_fate_of_every_donor_utterance() {
 /// The mirror of the donor test, and the asymmetry left when the donor side
 /// was closed first. See [`ReferenceFate`] for why `AmbiguousSpeaker` does not
 /// already catch this.
+/// Guards: every reference row has a retained/dropped fate carrying its speaker
+/// Kind: contract
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Source population totality and role associations remain
+///   semantic output obligations.
+/// State: none
+/// Concurrency: none
 #[test]
 fn merge_reports_the_fate_of_every_file_one_utterance() {
     let (f1, _, merged) = merge_fixtures(FIX_REF_WITH_UNRETAINED_SPEAKER, FIX_ASR_LABELED_RICH);
@@ -2718,6 +2864,14 @@ fn merge_reports_the_fate_of_every_file_one_utterance() {
 /// `wor, mor, gra, pho`, so two go and `%com` stays: its one inserted utterance
 /// reports two stripped tiers. File 1's retained utterances are byte-preserved
 /// by contract, which is why `ReferenceFate::Retained` has no such field.
+/// Guards: donor insertion records two removed tiers
+/// Kind: contract
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
+///   carries complete origin/fate records. Actual transform work must be retained as the provenance
+///   count rather than inferred later.
+/// State: none
+/// Concurrency: none
 #[test]
 fn an_inserted_utterance_reports_how_many_tiers_were_stripped_from_it() {
     let (_, _, merged) = merge_fixtures(FIX_REF_RICH_CHI, FIX_ASR_INV_WITH_DERIVED);

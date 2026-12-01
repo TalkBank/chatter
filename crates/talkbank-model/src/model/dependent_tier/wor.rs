@@ -3,13 +3,15 @@
 //! The %wor tier provides word-level timing information. It is a **flat** list
 //! of items, primarily words, each optionally paired with a timing bullet,
 //! plus untimed tag-marker separators (comma `,`, tag `„`, vocative `‡`).
+//! A written `xxx`, `yyy` or `www` is its own item kind: the optional slot
+//! of an untranscribed stretch, never a word.
 //! Unlike the main tier, %wor never contains groups, annotations, replacements,
 //! or events.
 //!
 //! # Format
 //!
 //! ```text
-//! %wor: [- lang]? (word •start_end•? | separator)* terminator
+//! %wor: [- lang]? (word •start_end•? | (xxx|yyy|www) •start_end•? | separator)* terminator
 //! ```
 //!
 //! # Examples
@@ -29,14 +31,71 @@
 //!
 //! - [CHAT Manual: Word Tier](https://talkbank.org/0info/manuals/CHAT.html#Word_Tier)
 
-use crate::model::content::word::Word;
-use crate::model::{Bullet, LanguageCode, Terminator};
+use crate::model::content::word::{UntranscribedStretch, Word};
+use crate::model::{Bullet, LanguageCode, Separator, Terminator, UntranscribedStatus};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::ops::Deref;
 use talkbank_derive::{SemanticEq, SpanShift};
 
-/// A single item in a %wor tier: either a timed word or an untimed
-/// tag-marker separator.
+/// The three standalone separator glyphs admitted on a word timing tier.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
+pub enum WorSeparator {
+    /// Comma.
+    #[serde(rename = ",")]
+    Comma,
+    /// Tag satellite marker.
+    #[serde(rename = "„")]
+    Tag,
+    /// Vocative marker.
+    #[serde(rename = "‡")]
+    Vocative,
+}
+
+impl WorSeparator {
+    /// Observe a timing-tier separator and its original main-tier location.
+    pub(crate) const fn from_main(separator: &Separator) -> Option<(Self, crate::Location)> {
+        match *separator {
+            Separator::Comma { location } => Some((Self::Comma, location)),
+            Separator::Tag { location } => Some((Self::Tag, location)),
+            Separator::Vocative { location } => Some((Self::Vocative, location)),
+            Separator::Semicolon { .. }
+            | Separator::Colon { .. }
+            | Separator::CaContinuation { .. }
+            | Separator::UnmarkedEnding { .. }
+            | Separator::Uptake { .. }
+            | Separator::CaNoBreak { .. }
+            | Separator::CaTechnicalBreak { .. }
+            | Separator::RisingToHigh { .. }
+            | Separator::RisingToMid { .. }
+            | Separator::Level { .. }
+            | Separator::FallingToMid { .. }
+            | Separator::FallingToLow { .. } => None,
+        }
+    }
+
+    /// The canonical glyph written in CHAT and JSON.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Comma => ",",
+            Self::Tag => "„",
+            Self::Vocative => "‡",
+        }
+    }
+}
+
+/// A single item in a %wor tier: a timed word, the optional slot of an
+/// untranscribed stretch (`xxx`, `yyy` or `www`), or an untimed tag-marker
+/// separator.
+///
+/// A written `xxx`, `yyy` or `www` is never [`WorItem::Word`]: a [`WorWord`] is made only by
+/// [`WorItem::from_word`], which both parsers, JSON import,
+/// [`WorTier::from_words`] and generation use, so a consumer matching on
+/// this enum meets the stretch as its own variant and cannot read it as a
+/// word.
 ///
 /// Tag-marker separators (comma `,`, tag `„`, vocative `‡`) appear in %wor
 /// between timed words. They correspond to `cm|cm`, `end|end`, and `beg|beg`
@@ -62,13 +121,13 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// explicitly named correspondence policy. It cannot change silently.
 ///
 /// **What matters**: The `inline_bullet` field on each word, which contains
-/// the actual timing data (start_ms, end_ms). This is parsed, stored, and
+/// the actual timing data (`start_ms`, `end_ms`). This is parsed, stored, and
 /// used for all timing-related operations.
 ///
 /// # Reference
 ///
 /// - [Word tier](https://talkbank.org/0info/manuals/CHAT.html#Word_Tier)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema, SemanticEq, SpanShift)]
 #[serde(tag = "kind")]
 pub enum WorItem {
     /// A word with optional timing bullet.
@@ -77,13 +136,28 @@ pub enum WorItem {
     /// and optional lexical corroboration. They never replace main-tier lexical
     /// identity. Timing data remains in `Word.inline_bullet`.
     #[serde(rename = "word")]
-    Word(Box<Word>),
+    Word(WorWord),
+
+    /// A written `xxx`, `yyy` or `www`: the slot of an untranscribed
+    /// stretch of the main tier. The stretch's `kind()` says which.
+    ///
+    /// The slot is optional: a tier may omit it, and most do. When present
+    /// it binds to the main tier's marker of the same kind at that position, and its bullet
+    /// (the word's `inline_bullet`) is the time of that stretch, measured or
+    /// estimated. It is not a word: [`WorTier::words`] and
+    /// [`WorTier::word_count`] never include it, and its time is read only
+    /// through this variant or [`WorTier::untranscribed_stretches`]. The
+    /// item keeps the marker as written, with any form or language marker
+    /// and part-of-speech tag, so it writes back unchanged.
+    #[serde(rename = "untranscribed")]
+    Untranscribed(UntranscribedStretch<Box<Word>>),
 
     /// An untimed tag-marker separator (`,`, `„`, or `‡`).
     #[serde(rename = "separator")]
     Separator {
-        /// The separator text (e.g. ",", "„", "‡").
-        text: String,
+        /// The admitted separator glyph.
+        #[serde(rename = "text")]
+        marker: WorSeparator,
 
         /// Source span for error reporting.
         #[serde(skip, default = "crate::Location::unlocated")]
@@ -92,17 +166,172 @@ pub enum WorItem {
     },
 }
 
+/// A lexical word of a `%wor` tier: any written word that is not the slot
+/// of an untranscribed stretch.
+///
+/// Read the word through `Deref` (`item_word.cleaned_text()`,
+/// `item_word.inline_bullet`), or take it with [`Self::into_word`]. There
+/// is no public constructor and no mutable access: the only way to make
+/// one is [`WorItem::from_word`], which sends an `xxx`, `yyy` or `www` to
+/// [`WorItem::Untranscribed`] instead, and a tier's words are changed
+/// through [`WorTier::rewrite_words`], which admits each result again.
+///
+/// ```compile_fail,E0423
+/// use talkbank_model::dependent_tier::WorWord;
+/// use talkbank_model::model::Word;
+/// fn forge(word: Word) -> WorWord {
+///     WorWord(Box::new(word))
+/// }
+/// ```
+#[derive(Clone, Debug, PartialEq, Serialize, SemanticEq, SpanShift)]
+#[serde(transparent)]
+pub struct WorWord(Box<Word>);
+
+/// On the wire a `%wor` word is the word: the schema names no second type.
+impl JsonSchema for WorWord {
+    fn inline_schema() -> bool {
+        Word::inline_schema()
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        Word::schema_name()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        Word::schema_id()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        Word::json_schema(generator)
+    }
+}
+
+impl WorWord {
+    /// Take the word out of the tier item.
+    #[must_use]
+    pub fn into_word(self) -> Word {
+        *self.0
+    }
+}
+
+impl Deref for WorWord {
+    type Target = Word;
+
+    fn deref(&self) -> &Word {
+        &self.0
+    }
+}
+
+/// The JSON shape of an item before admission. A `word` entry is admitted
+/// as whichever item its word is, so an export written before the stretch
+/// item existed, which holds `xxx`, `yyy` or `www` as a word, reads as the
+/// stretch. `unintelligible` is the name one development build wrote for
+/// the stretch entry and reads the same.
+#[derive(Deserialize)]
+#[serde(tag = "kind")]
+enum WorItemWire {
+    #[serde(rename = "word")]
+    Word(Box<Word>),
+    #[serde(rename = "untranscribed", alias = "unintelligible")]
+    Untranscribed(Box<Word>),
+    #[serde(rename = "separator")]
+    Separator {
+        #[serde(rename = "text")]
+        marker: WorSeparator,
+    },
+}
+
+/// An `untranscribed` entry whose word is not `xxx`, `yyy` or `www`.
+#[derive(Debug, thiserror::Error)]
+#[error("a %wor `untranscribed` item must hold `xxx`, `yyy` or `www`, found `{found}`")]
+pub struct NotAnUntranscribedStretch {
+    found: String,
+}
+
+/// Every imported item passes [`WorItem::from_word`]'s admission.
+impl<'de> Deserialize<'de> for WorItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::try_from(WorItemWire::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
+impl TryFrom<WorItemWire> for WorItem {
+    type Error = NotAnUntranscribedStretch;
+
+    fn try_from(wire: WorItemWire) -> Result<Self, Self::Error> {
+        match wire {
+            WorItemWire::Word(word) => Ok(Self::admit(word)),
+            WorItemWire::Untranscribed(word) => match Self::admit(word) {
+                Self::Word(word) => Err(NotAnUntranscribedStretch {
+                    found: word.raw_text(),
+                }),
+                stretch @ (Self::Untranscribed(_) | Self::Separator { .. }) => Ok(stretch),
+            },
+            WorItemWire::Separator { marker } => Ok(Self::Separator {
+                marker,
+                location: crate::Location::Unlocated,
+            }),
+        }
+    }
+}
+
 impl WorItem {
+    /// Admit one written `%wor` word as the item it is.
+    ///
+    /// The one decision, for both parsers, JSON and generated tiers, of
+    /// whether a written word is a lexical word or the slot of an
+    /// untranscribed stretch. It asks [`UntranscribedStretch::admit`], the
+    /// same test the main tier's membership policy uses, so the two tiers
+    /// cannot disagree: `xxx`, `yyy`, `www`, `xxx@s:spa` and `yyy$n` are
+    /// stretches on both. Either item keeps the
+    /// whole word as written.
+    #[must_use]
+    pub fn from_word(word: Word) -> Self {
+        Self::admit(Box::new(word))
+    }
+
+    fn admit(word: Box<Word>) -> Self {
+        match UntranscribedStretch::admit(word) {
+            Ok(stretch) => Self::Untranscribed(stretch),
+            Err(word) => Self::Word(WorWord(word)),
+        }
+    }
+
     /// Returns a reference to the inner `Word` if this is a `WorItem::Word`.
     ///
     /// This helper is used by `%wor` alignment code to skip untimed separators
-    /// without cloning item payloads.
+    /// and untranscribed stretches without cloning item payloads.
+    #[must_use]
     pub fn as_word(&self) -> Option<&Word> {
         match self {
-            WorItem::Word(w) => Some(w.as_ref()),
-            WorItem::Separator { .. } => None,
+            Self::Word(word) => Some(word),
+            Self::Untranscribed(_) | Self::Separator { .. } => None,
         }
     }
+
+    /// The word this item wrote, lexical or a marker; a separator wrote none.
+    fn written_word(&self) -> Option<&Word> {
+        match self {
+            Self::Word(word) => Some(word),
+            Self::Untranscribed(stretch) => Some(stretch.word()),
+            Self::Separator { .. } => None,
+        }
+    }
+
+    /// The bullet this item records, whichever kind of slot holds it.
+    fn bullet(&self) -> Option<&Bullet> {
+        self.written_word()?.inline_bullet.as_ref()
+    }
+}
+
+/// One slot-bearing item of a written `%wor` tier, as placement reads it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum WorRecordedSlot<'tier> {
+    /// A lexical word and its optional bullet.
+    Word(&'tier Word),
+    /// A written marker, which kind it is, and the time recorded for its
+    /// stretch.
+    Untranscribed(UntranscribedStatus, Option<&'tier Bullet>),
 }
 
 /// Flat %wor tier: a list of `WorItem`s (words and separators) with a terminator.
@@ -110,6 +339,8 @@ impl WorItem {
 /// Words carry `inline_bullet` set to a `Bullet` if an inline bullet followed
 /// them in the source, or `None` if not. `%wor` has no tier-level bullet:
 /// timing belongs to individual word entries.
+/// A written `xxx`, `yyy` or `www` is [`WorItem::Untranscribed`], holding the time of that
+/// stretch; it is not a word and is not counted for alignment.
 /// Separators are always untimed and not counted for alignment.
 ///
 /// This model is intentionally simple. Unlike the main tier, %wor tiers
@@ -158,7 +389,8 @@ pub struct WorTier {
     /// Optional language code (e.g., `[- spa]`)
     pub language_code: Option<LanguageCode>,
 
-    /// Flat list of items: words with timing and untimed tag-marker separators.
+    /// Flat list of items: words with timing, untranscribed stretches and
+    /// untimed tag-marker separators.
     pub items: Vec<WorItem>,
 
     /// Terminator punctuation (`.`, `?`, `!`, etc.)
@@ -175,7 +407,7 @@ pub struct WorTier {
 /// This state is deliberately independent of main-tier correspondence. Equal
 /// word counts do not create timing evidence, and count drift does not erase a
 /// bullet that is physically present in CHAT.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorTimingEvidence<'tier> {
     /// No word-level bullet is present.
     Absent,
@@ -184,14 +416,15 @@ pub enum WorTimingEvidence<'tier> {
 }
 
 /// First recorded timing bullet found on a typed `%wor` tier.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordedWorTiming<'tier> {
     bullet: &'tier Bullet,
 }
 
 impl<'tier> RecordedWorTiming<'tier> {
     /// Bullet that supplies the timing observation.
-    pub fn bullet(self) -> &'tier Bullet {
+    #[must_use]
+    pub const fn bullet(self) -> &'tier Bullet {
         self.bullet
     }
 }
@@ -217,11 +450,26 @@ impl WorTier {
     pub fn from_words(location: impl Into<crate::Location>, words: Vec<Word>) -> Self {
         Self::new(
             location,
-            words
-                .into_iter()
-                .map(|w| WorItem::Word(Box::new(w)))
-                .collect(),
+            words.into_iter().map(WorItem::from_word).collect(),
         )
+    }
+
+    /// Replace every lexical word with what `rewrite` returns for it, in
+    /// tier order, leaving untranscribed stretches and separators as
+    /// written.
+    ///
+    /// This is the one way to change a tier's words in place. Each result
+    /// is admitted again through [`WorItem::from_word`], so a rewrite that
+    /// spells `xxx`, `yyy` or `www` yields a stretch item, never a word
+    /// holding one.
+    pub fn rewrite_words(&mut self, mut rewrite: impl FnMut(Word) -> Word) {
+        self.items = std::mem::take(&mut self.items)
+            .into_iter()
+            .map(|item| match item {
+                WorItem::Word(word) => WorItem::from_word(rewrite(word.into_word())),
+                WorItem::Untranscribed(_) | WorItem::Separator { .. } => item,
+            })
+            .collect();
     }
 
     /// Iterate over only the `Word` items (skipping separators).
@@ -235,32 +483,58 @@ impl WorTier {
         self.items.iter().filter_map(WorItem::as_word)
     }
 
-    /// Reject each recorded word bullet whose end is at or before its start (`E362`).
+    /// The time recorded for each written `xxx`, `yyy` or `www`, in tier
+    /// order: `None` for a slot written without a bullet. Match
+    /// [`WorItem::Untranscribed`] for the stretch's kind and written word.
+    ///
+    /// These are times of untranscribed stretches, never of words; no
+    /// stretch appears in [`Self::words`] or [`Self::word_count`].
+    pub fn untranscribed_stretches(&self) -> impl Iterator<Item = Option<&Bullet>> {
+        self.items.iter().filter_map(|item| match item {
+            WorItem::Untranscribed(stretch) => Some(stretch.bullet()),
+            WorItem::Word(_) | WorItem::Separator { .. } => None,
+        })
+    }
+
+    /// Every slot-bearing item in tier order, for positional placement.
+    pub(crate) fn recorded_slots(&self) -> impl Iterator<Item = WorRecordedSlot<'_>> {
+        self.items.iter().filter_map(|item| match item {
+            WorItem::Word(word) => Some(WorRecordedSlot::Word(word)),
+            WorItem::Untranscribed(stretch) => Some(WorRecordedSlot::Untranscribed(
+                stretch.kind(),
+                stretch.bullet(),
+            )),
+            WorItem::Separator { .. } => None,
+        })
+    }
+
+    /// Reject each recorded bullet, on a word or on an unintelligible
+    /// stretch, whose end is at or before its start (`E362`).
     /// Overlapping and out-of-order word bullets are legal, and
     /// untimed words remain legitimate partial alignment.
     pub(crate) fn validate_word_intervals(&self, errors: &impl crate::ErrorSink) {
-        for bullet in self.words().filter_map(|word| word.inline_bullet.as_ref()) {
+        for bullet in self.items.iter().filter_map(WorItem::bullet) {
             crate::validation::check_word_interval(bullet, errors);
         }
     }
 
-    /// Count of words only (excludes separators). Used for alignment.
+    /// Count of words only (excludes separators and unintelligible
+    /// stretches). Used for alignment.
     ///
-    /// This mirrors `words().count()` and intentionally ignores tag-marker
-    /// separators that are not part of main-tier slot alignment.
+    /// This is `words().count()`: a written `xxx`, `yyy` or `www` is no
+    /// word, timed or not.
+    #[must_use]
     pub fn word_count(&self) -> usize {
-        self.items
-            .iter()
-            .filter(|item| matches!(item, WorItem::Word(_)))
-            .count()
+        self.words().count()
     }
 
     /// Return whether this tier contains an actual recorded timing bullet.
     ///
     /// The operation inspects the typed tier directly. It never substitutes a
     /// word-count relationship for timing evidence.
+    #[must_use]
     pub fn timing_evidence(&self) -> WorTimingEvidence<'_> {
-        match self.words().find_map(|word| word.inline_bullet.as_ref()) {
+        match self.items.iter().find_map(WorItem::bullet) {
             Some(bullet) => WorTimingEvidence::Recorded(RecordedWorTiming { bullet }),
             None => WorTimingEvidence::Absent,
         }
@@ -270,7 +544,8 @@ impl WorTier {
     ///
     /// The terminator is optional so callers can represent partial `%wor`
     /// payloads during intermediate processing.
-    pub fn with_terminator(mut self, terminator: Option<Terminator>) -> Self {
+    #[must_use]
+    pub const fn with_terminator(mut self, terminator: Option<Terminator>) -> Self {
         self.terminator = terminator;
         self
     }
@@ -279,6 +554,7 @@ impl WorTier {
     ///
     /// Language tags affect serialization only; timing data still comes from
     /// per-word inline bullets.
+    #[must_use]
     pub fn with_language_code(mut self, language_code: Option<LanguageCode>) -> Self {
         self.language_code = language_code;
         self
@@ -307,18 +583,18 @@ impl crate::model::WriteChat for WorTier {
                 w.write_char(' ')?;
             }
             match item {
-                WorItem::Word(word) => {
-                    // Generation already constructs canonical display words.
-                    // A parsed tier can retain shortening, compound and marker
-                    // structure; serializing it must not flatten that evidence.
-                    word.write_chat(w)?;
-                    if let Some(ref bullet) = word.inline_bullet {
-                        w.write_char(' ')?;
-                        bullet.write_chat(w)?;
-                    }
-                }
-                WorItem::Separator { text, .. } => {
-                    w.write_str(text)?;
+                WorItem::Separator { marker, .. } => w.write_str(marker.as_str())?,
+                WorItem::Word(_) | WorItem::Untranscribed(_) => {}
+            }
+            if let Some(word) = item.written_word() {
+                // Generation already constructs canonical display words.
+                // A parsed tier can retain shortening, compound and marker
+                // structure; serializing it must not flatten that evidence.
+                // A written marker is kept whole too, so it writes the same way.
+                word.write_chat(w)?;
+                if let Some(ref bullet) = word.inline_bullet {
+                    w.write_char(' ')?;
+                    bullet.write_chat(w)?;
                 }
             }
         }

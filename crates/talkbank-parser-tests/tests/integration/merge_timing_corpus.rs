@@ -1,46 +1,61 @@
 //! Public timing-edit transitions over admitted canonical merge inputs.
 
 use super::*;
+use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::Bullet;
 use talkbank_transform::transcript_merge::{
-    BulletEditError, MergeDraft, merge_chat_files_with_donor_selection_draft,
+    BulletEdit, BulletEditError, MergeDraft, TerminalBulletOutcome,
+    merge_chat_files_with_donor_selection_draft,
 };
 
-fn reference(path: &str) -> ChatFile {
+/// The timing a replacement record holds; a withdrawal here is a test failure.
+fn replaced(edit: &BulletEdit) -> talkbank_model::model::MediaTiming {
+    match edit.outcome() {
+        TerminalBulletOutcome::Replaced(timing) => timing,
+        TerminalBulletOutcome::Withdrawn => panic!("expected a replacement, found a withdrawal"),
+    }
+}
+
+fn reference(path: &str) -> ErrorFreeChatFile<talkbank_model::validation::ValidChatFile> {
     let path = talkbank_parser_tests::repo_paths::workspace_root().join(path);
     let source = std::fs::read_to_string(&path).expect("canonical reference");
     let parser = TreeSitterParser::new().expect("parser");
     strict_parse(parser.parse_chat_file(&source))
         .expect("reference parses")
-        .validate_with_policy(
-            ValidationPolicy::new(
-                RuleSelection::new(),
-                AlignmentValidation::IncludeTierAlignment,
-            ),
+        .align()
+        .validated(
+            RuleSelection::new(),
             &NullErrorSink,
             TranscriptName::for_path(&path),
         )
         .expect("reference validates")
-        .into_unchecked()
 }
 
-fn draft(source: &ChatFile) -> MergeDraft {
+fn draft(source: &impl talkbank_model::ErrorFreeDocument) -> MergeDraft {
     let parents = source
+        .document()
         .utterances()
         .enumerate()
         .map(|(i, _)| DonorIdx::new(UtteranceIdx::new(i)))
         .collect();
-    let selection = SourceBoundDonorSelection::bind(source, source, parents)
+    let selection = SourceBoundDonorSelection::bind(source, source, source, parents)
         .expect("identity source selection");
     merge_chat_files_with_donor_selection_draft(
-        source,
         &selection,
-        &source.unique_utterance_speakers(),
+        &source.document().unique_utterance_speakers(),
         &[],
     )
     .expect("retained speech draft")
 }
 
+// Test state talkbank-parser-tests-merge-timing-corpus-state: canonical timed and untimed CHAT
+// files are read to supply the original intervals and speech. Each test owns its parser and draft.
+
+/// Guards: timing edits retain assembled and latest intervals, restore original values, and leave the source untouched.
+/// Kind: contract
+/// Not a type: MergeDraft restricts edits to timing, while numeric replacement, restoration and failed-index transactionality remain admission behavior.
+/// State: [talkbank-parser-tests-merge-timing-corpus-state]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_merge_timing_edits_preserve_original_and_latest_evidence() {
     let source = reference("corpus/reference/content/media-bullets.cha");
@@ -88,20 +103,20 @@ fn reference_merge_timing_edits_preserve_original_and_latest_evidence() {
         assert_eq!(record.output(), i);
         assert_eq!(record.assembled(), originals[i].timing);
     }
-    assert_eq!(records[0].replacement(), latest.timing);
-    assert_eq!(
-        records[1].replacement().end_ms,
-        originals[1].timing.end_ms + 10
-    );
+    assert_eq!(replaced(records[0]), latest.timing);
+    assert_eq!(replaced(records[1]).end_ms, originals[1].timing.end_ms + 10);
     assert_eq!(edited.origins(), origins);
 
     // Refusal is transactional even after successful edits.
-    let edited_before = edited.file().to_chat_string();
+    let edited_before = edited.file().unvalidated_text().into_unvalidated_string();
     assert_eq!(
         edited.set_terminal_bullet(usize::MAX, latest),
         Err(BulletEditError::NoSuchUtterance { output: usize::MAX })
     );
-    assert_eq!(edited.file().to_chat_string(), edited_before);
+    assert_eq!(
+        edited.file().unvalidated_text().into_unvalidated_string(),
+        edited_before
+    );
     assert_eq!(edited.bullet_edits().count(), 2);
 
     edited
@@ -118,7 +133,7 @@ fn reference_merge_timing_edits_preserve_original_and_latest_evidence() {
     assert_eq!(accepted.bullet_edits().len(), 1);
     assert_eq!(accepted.bullet_edits()[0].assembled(), originals[1].timing);
     assert_eq!(
-        accepted.bullet_edits()[0].replacement().end_ms,
+        replaced(&accepted.bullet_edits()[0]).end_ms,
         originals[1].timing.end_ms + 10
     );
     let reported = accepted.report(|_, _| panic!("retain-all drops no speech"));
@@ -127,7 +142,7 @@ fn reference_merge_timing_edits_preserve_original_and_latest_evidence() {
     let mut restored = draft(&source);
     // Merge assembly preserves opening comments from both sources. Editing
     // must restore that assembled draft, not pretend merging is idempotent.
-    let assembled_before = restored.file().to_chat_string();
+    let assembled_before = restored.file().unvalidated_text().into_unvalidated_string();
     restored
         .set_terminal_bullet(
             0,
@@ -142,10 +157,18 @@ fn reference_merge_timing_edits_preserve_original_and_latest_evidence() {
         .set_terminal_bullet(0, originals[0].clone())
         .expect("restore");
     assert_eq!(restored.bullet_edits().count(), 0);
-    assert_eq!(restored.file().to_chat_string(), assembled_before);
+    assert_eq!(
+        restored.file().unvalidated_text().into_unvalidated_string(),
+        assembled_before
+    );
     assert_eq!(source.to_chat_string(), before, "source is never rewritten");
 }
 
+/// Guards: an attempted timing replacement on untimed speech preserves the draft and its origin receipts.
+/// Kind: boundary
+/// Not a type: the supplied output ordinal and the source's absent terminal bullet must be evaluated before a timing edit is admitted.
+/// State: [talkbank-parser-tests-merge-timing-corpus-state]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_merge_timing_refusal_preserves_untimed_speech() {
     let source = reference("corpus/reference/core/basic-conversation.cha");
@@ -163,16 +186,100 @@ fn reference_merge_timing_refusal_preserves_untimed_speech() {
         .expect("valid reference timing");
     let mut edited = draft(&source);
     let assembled = edited.file().clone();
-    let before = edited.file().to_chat_string();
+    let before = edited.file().unvalidated_text().into_unvalidated_string();
     let origins = edited.origins().to_vec();
     assert_eq!(
         edited.set_terminal_bullet(0, replacement),
         Err(BulletEditError::NoTerminalBullet { output: 0 })
     );
-    assert_eq!(edited.file().to_chat_string(), before);
+    assert_eq!(
+        edited.file().unvalidated_text().into_unvalidated_string(),
+        before
+    );
     assert_eq!(edited.origins(), origins);
     assert_eq!(edited.bullet_edits().count(), 0);
     let accepted = edited.validate().expect("refusal preserves validity");
     let reported = accepted.report(|_, _| panic!("no speech dropped"));
     assert!(reported.file().semantic_eq(&assembled));
+}
+
+/// Guards: withdrawing a final bullet (requested downstream for a bullet past
+/// the measured media end) removes only the timing, keeps the line and its
+/// words, records the assembled timing as `Withdrawn` through validation, and
+/// refuses a second withdrawal or a later replacement of the absent bullet.
+/// Kind: contract
+/// Not a type: `TerminalBulletOutcome` makes the withdrawn state a named variant
+///   and `MergeDraft` restricts edits to the terminal bullet, but which output
+///   ordinal holds a bullet, and that the record keeps the first assembled
+///   timing across a replacement then a withdrawal, are runtime facts of the
+///   draft.
+/// State: [talkbank-parser-tests-merge-timing-corpus-state]
+/// Concurrency: [immutable-input-owned-models]
+#[test]
+fn reference_merge_withdrawal_keeps_the_line_and_records_assembled_timing() {
+    let source = reference("corpus/reference/content/media-bullets.cha");
+    let mut edited = draft(&source);
+    let origins = edited.origins().to_vec();
+    let last = edited.utterances_with_origin().count() - 1;
+    let main_before = |draft: &MergeDraft| {
+        let utterance = draft.file().utterances().nth(last).expect("final turn");
+        (
+            utterance.main.speaker.clone(),
+            utterance.main.content.content.clone(),
+            utterance.main.content.terminator.clone(),
+        )
+    };
+    let words = main_before(&edited);
+    let assembled = edited
+        .file()
+        .utterances()
+        .nth(last)
+        .and_then(|u| u.main.content.bullet.clone())
+        .expect("timed final turn")
+        .into_parsed()
+        .expect("valid reference timing")
+        .timing;
+
+    // Replace first, then withdraw: the record keeps the assembled timing.
+    edited
+        .set_terminal_bullet(
+            last,
+            Bullet::new(
+                talkbank_model::Location::Unlocated,
+                assembled.start_ms,
+                assembled.end_ms + 10,
+            ),
+        )
+        .expect("replace");
+    edited.withdraw_terminal_bullet(last).expect("withdraw");
+    let final_turn = edited.file().utterances().nth(last).expect("final turn");
+    assert!(final_turn.main.content.bullet.is_none());
+    assert_eq!(main_before(&edited), words, "line and words stay");
+    let records: Vec<BulletEdit> = edited.bullet_edits().copied().collect();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].output(), last);
+    assert_eq!(records[0].assembled(), assembled);
+    assert_eq!(records[0].outcome(), TerminalBulletOutcome::Withdrawn);
+
+    // The bullet is gone: neither edit can reach it again, and the refusal
+    // leaves the record as it was.
+    assert_eq!(
+        edited.withdraw_terminal_bullet(last),
+        Err(BulletEditError::NoTerminalBullet { output: last })
+    );
+    assert_eq!(
+        edited.set_terminal_bullet(last, Bullet::new(talkbank_model::Location::Unlocated, 0, 1)),
+        Err(BulletEditError::NoTerminalBullet { output: last })
+    );
+    assert_eq!(
+        edited.withdraw_terminal_bullet(usize::MAX),
+        Err(BulletEditError::NoSuchUtterance { output: usize::MAX })
+    );
+    assert_eq!(edited.bullet_edits().copied().collect::<Vec<_>>(), records);
+    assert_eq!(edited.origins(), origins);
+
+    let accepted = edited.validate().expect("an untimed final turn validates");
+    assert_eq!(accepted.bullet_edits(), records.as_slice());
+    let reported = accepted.report(|_, _| panic!("retain-all drops no speech"));
+    assert_eq!(reported.file().utterances().count(), origins.len());
 }

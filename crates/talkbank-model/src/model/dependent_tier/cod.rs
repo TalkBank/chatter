@@ -1,101 +1,38 @@
-//! Coding tier (%cod) for CHAT transcripts.
+//! Coding-tier syntax and admission for research-specific codes.
 //!
-//! The %cod tier provides flexible coding categories for research-specific annotation.
-//! Codes can apply to entire utterances or to specific words using word indices.
-//!
-//! # Word Index Format
-//!
-//! Word indices indicate which words the code applies to:
-//! - **`<1>`**: Word 1
-//! - **`<1+2>`**: Words 1 and 2 combined
-//! - **`<1,3>`**: Words 1 and 3 (non-contiguous)
-//! - **`<1-3>`**: Words 1 through 3 (range)
-//! - **`<1-3,5>`**: Words 1-3 and 5
-//!
-//! # Format
-//!
-//! ```text
-//! %cod:\t[<index>] code_value [<index>] code_value ...
-//! ```
-//!
-//! Or for utterance-level coding:
-//! ```text
-//! %cod:\tcode_value
-//! ```
-//!
-//! # CHAT Manual Reference
-//!
-//! - [Coding Tier](https://talkbank.org/0info/manuals/CHAT.html#Coding)
-//!
-//! # Examples
-//!
-//! ```text
-//! *CHI: the big dog barked .
-//! %cod: <1+2> DET+ADJ <3> ANIMAL <4> VERB
-//!
-//! *MOT: that's right !
-//! %cod: POSITIVE_FEEDBACK
-//! ```
+//! Reference: <https://talkbank.org/0info/manuals/CHAT.html#Coding_Tier>
 
-use super::{BulletContent, WriteChat};
+use super::coding_parts::coding_items;
+use super::{BulletContent, CodingItem, WriteChat};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talkbank_derive::{SemanticEq, SpanShift};
 
-/// Coding tier (%cod).
+/// The CHAT coding tier (`%cod`).
 ///
-/// General-purpose coding tier for research-specific annotation schemes.
-/// Codes can target specific words using indices or apply to the whole utterance.
-/// May contain inline media bullets.
-///
-/// # Word Indexing
-///
-/// Codes can be associated with specific words using angle-bracket indices:
-/// - `<1>` - Single word (word 1)
-/// - `<1+2>` - Adjacent words combined
-/// - `<1,3>` - Multiple non-contiguous words
-/// - `<1-3>` - Word range
-///
-/// Word indices refer to positions in the main tier (excluding retraces/events).
-///
-/// # Common Uses
-///
-/// - Semantic role labeling
-/// - Thematic coding
-/// - Discourse function coding
-/// - Error type classification
-/// - Custom research categories
-/// - Lexical category annotations
-///
-/// # CHAT Manual Reference
-///
-/// - [Coding Categories](https://talkbank.org/0info/manuals/CHAT.html#Coding)
-///
-/// # Examples
+/// The coding view exposes dollar-prefixed tokens and preserves literal text,
+/// media bullets and physical-line continuations. A selector such as `<w4>`
+/// remains in the text; interpretation of codes and selectors belongs to
+/// the research project that supplied them.
 ///
 /// ```
-/// use talkbank_model::Location;
-/// use talkbank_model::model::{CodTier, BulletContent};
+/// use talkbank_model::{Location, model::{CodTier, CodingItem}};
 ///
-/// // Word-specific coding
-/// let cod = CodTier::new(Location::Unlocated, BulletContent::from_text("<1> DETERMINER <2> NOUN"));
-///
-/// // Utterance-level coding
-/// let cod2 = CodTier::from_text(Location::Unlocated, "QUESTION_TAG");
+/// let tier = CodTier::from_text(Location::Unlocated, "<w4> $LEX $MLU=6")?;
+/// for item in tier.items() {
+///     if let CodingItem::Code(code) = item {
+///         println!("{}", code.as_str());
+///     }
+/// }
+/// # Ok::<(), talkbank_model::model::InvalidBulletText>(())
 /// ```
-///
-/// **CHAT format:**
-/// ```text
-/// *CHI: I want cookie .
-/// %cod: <1> PRONOUN <2> MODAL <3> FOOD_ITEM
-///
-/// *MOT: good job !
-/// %cod: PRAISE
-/// ```
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[talkbank_derive::chat_model(construct("Coding_Tier", "cod_dependent_tier"))]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct CodTier {
     /// Coding content with optional word indices and inline bullets.
-    pub content: BulletContent,
+    content: BulletContent,
 
     /// Source span for error reporting (not serialized to JSON)
     #[serde(skip, default = "crate::Location::unlocated")]
@@ -115,22 +52,38 @@ impl CodTier {
     /// Convenience constructor for simple `%cod` text payloads.
     ///
     /// Use [`Self::new`] when callers already have parsed [`BulletContent`].
+    ///
+    /// # Errors
+    /// Returns [`super::InvalidBulletText`] for CR, LF or a media delimiter;
+    /// use explicit continuation, bullet or picture segments.
     pub fn from_text(
         location: impl Into<crate::Location>,
         text: impl Into<smol_str::SmolStr>,
-    ) -> Self {
-        Self {
-            content: BulletContent::from_text(text),
-            location: location.into(),
-        }
+    ) -> Result<Self, super::InvalidBulletText> {
+        BulletContent::from_text(text).map(|content| Self::new(location, content))
+    }
+
+    /// The coding sequence in written order, read from the body on each
+    /// call.
+    pub fn items(&self) -> impl Iterator<Item = CodingItem<'_>> {
+        coding_items(&self.content)
+    }
+
+    /// Borrow the underlying bullet-aware body for shared inline validation
+    /// and serialization.
+    #[must_use]
+    pub const fn content(&self) -> &BulletContent {
+        &self.content
     }
 
     /// Returns `true` when no serializable coding payload is present.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.content.is_empty()
+        self.content().is_empty()
     }
 
     /// Allocating helper that writes `%cod:\t...` into a `String`.
+    #[must_use]
     pub fn to_chat(&self) -> String {
         crate::model::ChatString::render(|w| self.write_chat(w))
     }
@@ -140,34 +93,6 @@ impl WriteChat for CodTier {
     /// Serializes one full `%cod` line.
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         w.write_str("%cod:\t")?;
-        self.content.write_chat(w)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Ensures plain coding text round-trips to `%cod` format.
-    #[test]
-    fn test_cod_tier_simple() {
-        let tier = CodTier::from_text(crate::Location::Unlocated, "general coding");
-        assert_eq!(tier.to_chat(), "%cod:\tgeneral coding");
-        assert!(!tier.is_empty());
-    }
-
-    /// Ensures indexed coding syntax is preserved verbatim.
-    #[test]
-    fn test_cod_tier_with_indices() {
-        let tier = CodTier::from_text(crate::Location::Unlocated, "<1> atul");
-        assert_eq!(tier.to_chat(), "%cod:\t<1> atul");
-        assert!(!tier.is_empty());
-    }
-
-    /// Empty text produces an empty payload according to `is_empty`.
-    #[test]
-    fn test_cod_tier_empty() {
-        let tier = CodTier::from_text(crate::Location::Unlocated, "");
-        assert!(tier.is_empty());
+        self.content().write_chat(w)
     }
 }

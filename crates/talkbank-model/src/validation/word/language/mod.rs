@@ -13,12 +13,9 @@ mod governing;
 mod helpers;
 mod resolve;
 
-#[cfg(test)]
-mod tests;
-
 pub(crate) use digits::check_word_digits_multi;
 pub(crate) use governing::GoverningMarker;
 pub use governing::{GoverningMark, GoverningMarkKind};
 pub(crate) use helpers::mixed_language_allows_prefix_marker;
 pub use resolve::{LanguageResolution, LanguageResolutionOutcome};
-pub(crate) use resolve::{resolve_marker_at, resolve_without_marker};
+pub(crate) use resolve::{LanguageResolutionScope, ShortcutObservation};

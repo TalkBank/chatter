@@ -19,7 +19,9 @@ Language Server Protocol. It uses tree-sitter for incremental parsing and the
 - **Completion**: speaker codes, header keywords, and coding symbols
 - **Code actions**: quick fixes for auto-fixable validation errors
 - **Semantic highlighting**: tree-sitter-query-driven token coloring (`src/highlight.rs` + `queries/highlights.scm`, exposed via `semantic_tokens.rs`)
-- **Document formatting**: canonical CHAT normalization
+- **Document formatting**: canonical CHAT normalization, for a document whose
+  parse reports no error (a document with parse errors is refused, so no
+  replacement text is built from a recovered model)
 - **Go to definition / references**: navigate speaker and tier relationships
 
 ## Editor Integration

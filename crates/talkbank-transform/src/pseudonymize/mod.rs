@@ -42,7 +42,7 @@ pub use free_text::{
 pub use header_fields::{
     HeaderFieldLocation, HeaderFieldRefusal, HeaderFieldReview, HeaderNameField,
 };
-pub use input::{InputRefusal, PseudonymizationInput};
+pub use input::{InputRefusal, InputRejection, PseudonymizationInput};
 pub use lexical_source::{LexicalEdit, LexicalSourceRefusal};
 pub use morphology::{
     LemmaFinding, LemmaFindingKind, LemmaLocation, LemmaPart, LemmaSource, MorphologyOutcome,

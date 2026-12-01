@@ -1,54 +1,36 @@
 ---
 name: regen-spec-artifacts
-description: Regenerate generated tests, fixtures and registries after touching spec/constructs/ or spec/errors/ (adding a construct, an error-code spec, or editing spec examples). Use after ANY spec change.
+description: Regenerate the artifacts derived from spec/ (the error-code registry sources and published error documentation) after touching spec/rules/, spec/notation/ or spec/gallery/ (adding a rule page, an example, or editing a claim table). Use after ANY spec change.
 allowed-tools: Bash, Read, Edit, Write, Grep, Glob
 ---
 
+**Last modified:** [Git history](https://github.com/TalkBank/chatter/commits/main/.claude/skills/regen-spec-artifacts/SKILL.md)
+
 # Spec Artifact Regeneration
 
-Specs are the source of truth; tests, fixtures and registries are GENERATED
-from them and are never hand-written. Error-code tests flow ONLY through
-`spec/errors/E###_*.md`.
+The example specification is authored: each rule page `spec/rules/<CODE>/`,
+notation family `spec/notation/<family>/` and gallery entry holds a
+`README.md` claim table and standalone `.cha` files. Nothing generates tests
+from it; the example harness reads the files directly. What is generated from
+`spec/` is listed in the artifact registry, `spec/tools/src/artifacts.rs`.
 
 ## After any spec change
 
 ```bash
 just spec-gen      # rewrite every committed artifact from the specs
 just spec-check    # or ask whether the committed copies are current
+just examples      # every claim holds on both parsers
 ```
 
-That is the whole regeneration step. It covers all four committed artifacts:
+`spec-gen` writes the model's generated error sources
+(`crates/talkbank-model/src/errors/`, named files only) and the published
+error documentation (`docs/errors/`). With CLAN available, also run
+`just examples-check` (needs `CHATTER_CLAN_RUN`), which judges every example
+Chatter accepts through CLAN CHECK and reads `spec/check-divergences.toml`.
 
-| Artifact | Committed at |
-|---|---|
-| tree-sitter corpus tests | `grammar/test/corpus/generated/` |
-| Rust test bodies | `crates/talkbank-parser-tests/tests/integration/generated/` |
-| validation fixtures + `manifest.json` | `crates/talkbank-parser-tests/tests/error_corpus/validation_errors/` |
-| `DiagnosticKind` registry | `crates/talkbank-model/src/errors/generated_diagnostic_kind.rs` |
-
-Then:
-
-```bash
-timeout 600 cargo test -p talkbank-parser -p talkbank-parser-tests
-```
-
-If the grammar also changed, the grammar-change skill's sequence runs FIRST:
-generate before testing anything.
-
-## Things that used to need care and no longer do
-
-- **There is no output path to pass, and no stray tree to check for.** Every
-  destination is a constant in `spec/tools/src/artifacts.rs`. This step
-  previously carried a warning that a defaulted `--output-dir` could create a
-  root-level generated tree, which a contributor had to catch by reading
-  `git status`. The registry made that unrepresentable rather than warned about.
-- **You do not have to know which generator your change affects.** One command
-  rebuilds everything, and the artifacts are byte-deterministic, so an
-  unaffected one produces no diff.
-- **You do not have to remember to run it.** The
-  `every_generated_artifact_is_current` gate fails if a committed artifact
-  disagrees with the specs. `just spec-check` is the same check, without
-  waiting for the test binary.
+If the grammar also changed, the grammar-change skill's sequence runs FIRST.
+Grammar shape lives only in the hand-maintained cases under
+`grammar/test/corpus/manual/`.
 
 ## Not part of `spec-gen`
 
@@ -57,11 +39,10 @@ generate before testing anything.
 
 ## Where the rest lives
 
-- Spec-file format, what every field does, what checks what:
+- The example and claim format, what checks what:
   `book/src/architecture/spec-system.md`.
-- The procedure, including the layer-migration checklist and auditing E316
-  catch-alls: `book/src/contributing/spec-workflow.md`.
+- The procedure: `book/src/contributing/spec-workflow.md`.
 - Live state, derived rather than written down: `just spec-status`.
 
 Reference corpus files must be valid CHAT (roundtrip gate); invalid examples
-belong in `spec/errors/`.
+belong in `spec/rules/<CODE>/`.

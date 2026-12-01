@@ -1,76 +1,34 @@
 //! `%pho`/`%mod` tier model and container types.
 //!
 //! CHAT reference anchors:
-//! - [Phonology tier](https://talkbank.org/0info/manuals/CHAT.html#Phonology)
+//! - [Phonology tier](https://talkbank.org/0info/manuals/CHAT.html#Phonology_Tier)
 //! - [Model phonology](https://talkbank.org/0info/manuals/CHAT.html#Model_Phonology)
 
-use super::{PhoItem, PhoTierType, PhoWord, WriteChat};
+use super::{PhoItem, WriteChat};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::ops::Deref;
 use talkbank_derive::{SemanticEq, SpanShift};
 
-/// Phonological transcription tier (%pho, %mod, or %upho).
+/// Content and source location of a `%pho` or `%mod` tier.
 ///
-/// Contains phonetic transcription of how words are pronounced, using notation
-/// systems like IPA (International Phonetic Alphabet) or UNIBET. Tokens align
-/// 1-to-1 with alignable main tier content.
-///
-/// # Alignment
-///
-/// Phonological tokens align with main tier words:
-/// - One token per word (excluding retraces, pauses, events)
-/// - Terminator gets its own token (typically `.`)
-/// - Token order matches main tier word order
-///
-/// # Notation Systems
-///
-/// Common phonetic notation systems:
-/// - **IPA**: International Phonetic Alphabet (Unicode)
-/// - **UNIBET**: ASCII-based phonetic notation
-/// - **X-SAMPA**: Extended SAMPA ASCII notation
-/// - **Custom**: Researcher-defined systems for %upho
-///
-/// # %pho vs %mod
-///
-/// - **%pho**: What was actually said (observed pronunciation)
-/// - **%mod**: What should have been said (target/standard pronunciation)
-///
-/// Use %mod when the speaker's pronunciation differs from the standard form,
-/// such as in child language acquisition or speech disorders.
-///
-/// # CHAT Manual Reference
-///
-/// - [Phonology Tier](https://talkbank.org/0info/manuals/CHAT.html#Phonology)
-/// - [Model Phonology](https://talkbank.org/0info/manuals/CHAT.html#Model_Phonology)
-///
-/// # Examples
+/// The enclosing [`DependentTier`](crate::DependentTier) variant owns identity.
+/// This body cannot choose a CHAT prefix or an alignment diagnostic family.
+/// Main-to-phonology membership is defined by the shared Pho positional domain;
+/// companion reconstruction uses the separate admitted Phon source projection.
 ///
 /// ```
-/// use talkbank_model::Location;
-/// use talkbank_model::model::{PhoItem, PhoTier, PhoTierType, PhoWord};
-///
-/// // Child says "fwi" for "three"
-/// let pho = PhoTier::new_pho(Location::Unlocated, vec![PhoItem::Word(PhoWord::new("fwi"))]);
-/// let mod_tier = PhoTier::new_mod(Location::Unlocated, vec![PhoItem::Word(PhoWord::new("θri"))]);
-///
-/// // Should align 1-to-1
-/// assert_eq!(pho.len(), mod_tier.len());
+/// use talkbank_model::{DependentTier, Location, PhoItem, PhoTier, PhoWord, WriteChat};
+/// let word = PhoWord::new(Location::Unlocated, "fwi").expect("one phonological word");
+/// let body = PhoTier::new(Location::Unlocated, vec![PhoItem::Word(word)]);
+/// let tier = DependentTier::Pho(body);
+/// assert_eq!(tier.to_chat_string(), "%pho:\tfwi");
 /// ```
-///
-/// **CHAT format:**
-/// ```text
-/// *CHI: three .
-/// %pho: fwi .
-/// %mod: θri .
-/// ```
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
+#[serde(deny_unknown_fields)]
 pub struct PhoTier {
-    /// Type of phonological tier.
-    ///
-    /// Determines whether this is %pho, %mod, or %upho.
-    pub tier_type: PhoTierType,
-
     /// Phonological content items aligned with main tier.
     ///
     /// Each item (word or group) aligns with alignable main tier content.
@@ -84,73 +42,30 @@ pub struct PhoTier {
 }
 
 impl PhoTier {
-    /// Constructs a phonology tier from parsed items and explicit tier type.
-    pub fn new(
-        location: impl Into<crate::Location>,
-        tier_type: PhoTierType,
-        items: Vec<PhoItem>,
-    ) -> Self {
+    /// Constructs a body; wrap it in `DependentTier::Pho` or `::Mod` for identity.
+    pub fn new(location: impl Into<crate::Location>, items: Vec<PhoItem>) -> Self {
         Self {
-            tier_type,
             items: items.into(),
             location: location.into(),
         }
-    }
-
-    /// Legacy convenience constructor from plain token text.
-    ///
-    /// Each token becomes `PhoItem::Word`. Prefer [`Self::new`] when callers
-    /// already parsed groups or other structured `%pho/%mod` forms.
-    pub fn from_tokens(
-        location: impl Into<crate::Location>,
-        tier_type: PhoTierType,
-        tokens: Vec<String>,
-    ) -> Self {
-        let items: Vec<PhoItem> = tokens
-            .into_iter()
-            .map(|text| PhoItem::Word(PhoWord::new(text)))
-            .collect();
-        Self {
-            tier_type,
-            items: items.into(),
-            location: location.into(),
-        }
-    }
-
-    /// Construct `%pho` tier (observed pronunciation).
-    pub fn new_pho(location: impl Into<crate::Location>, items: Vec<PhoItem>) -> Self {
-        Self::new(location, PhoTierType::Pho, items)
-    }
-
-    /// Construct `%mod` tier (target/model pronunciation).
-    pub fn new_mod(location: impl Into<crate::Location>, items: Vec<PhoItem>) -> Self {
-        Self::new(location, PhoTierType::Mod, items)
-    }
-
-    /// Returns `true` if this tier serializes as `%pho`.
-    pub fn is_pho(&self) -> bool {
-        self.tier_type == PhoTierType::Pho
-    }
-
-    /// Returns `true` if this tier serializes as `%mod`.
-    pub fn is_mod(&self) -> bool {
-        self.tier_type == PhoTierType::Mod
     }
 
     /// Number of alignment slots represented in this tier.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
     /// Returns `true` when the tier carries no items.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 
     /// Write tier content only (items), without the tier prefix (%pho:\t).
     ///
     /// This is used for roundtrip testing against golden data that contains
-    /// content-only, and for the TreeSitterParser API which expects content-only input.
+    /// content-only, and for the `TreeSitterParser` API which expects content-only input.
     pub fn write_content<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         for (i, item) in self.items.iter().enumerate() {
             if i > 0 {
@@ -161,33 +76,10 @@ impl PhoTier {
         Ok(())
     }
 
-    /// Allocating helper that writes the full tier line into a `String`.
-    pub fn to_chat(&self) -> String {
-        use super::WriteChat;
-        crate::model::ChatString::render(|w| self.write_chat(w))
-    }
-
     /// Allocating helper that writes content-only payload into a `String`.
+    #[must_use]
     pub fn to_content(&self) -> String {
         crate::model::ChatString::render(|w| self.write_content(w))
-    }
-}
-
-impl WriteChat for PhoTier {
-    /// Serializes one full `%pho`, `%mod`, or `%upho` tier line.
-    fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
-        // Write tier type prefix using PhoTierType's WriteChat impl
-        self.tier_type.write_chat(w)?;
-        w.write_str(":\t")?;
-
-        // Write space-separated items
-        for (i, item) in self.items.iter().enumerate() {
-            if i > 0 {
-                w.write_char(' ')?;
-            }
-            item.write_chat(w)?;
-        }
-        Ok(())
     }
 }
 
@@ -195,8 +87,10 @@ impl WriteChat for PhoTier {
 ///
 /// # Reference
 ///
-/// - [Phonology tier](https://talkbank.org/0info/manuals/CHAT.html#Phonology)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+/// - [Phonology tier](https://talkbank.org/0info/manuals/CHAT.html#Phonology_Tier)
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(transparent)]
 #[schemars(transparent)]
 pub struct PhoItems(Vec<PhoItem>);
@@ -205,12 +99,12 @@ crate::collection_newtype_ops!(PhoItems, PhoItem);
 
 impl PhoItems {
     /// Wraps ordered `%pho/%mod` items without reinterpreting alignment.
-    pub fn new(items: Vec<PhoItem>) -> Self {
+    pub const fn new(items: Vec<PhoItem>) -> Self {
         Self(items)
     }
 
     /// Returns `true` when this item list is empty.
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
@@ -228,15 +122,5 @@ impl From<Vec<PhoItem>> for PhoItems {
     /// Wraps a raw item vector as `PhoItems`.
     fn from(items: Vec<PhoItem>) -> Self {
         Self(items)
-    }
-}
-
-impl crate::validation::Validate for PhoItems {
-    /// Placeholder for future tier-level item constraints beyond parser guarantees.
-    fn validate(
-        &self,
-        _context: &crate::validation::ValidationContext,
-        _errors: &impl crate::ErrorSink,
-    ) {
     }
 }

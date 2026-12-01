@@ -24,7 +24,7 @@ use crate::protocol::commands::{
 };
 use crate::validation::{initialize_cache, initialize_cache_at};
 use talkbank_transform::validation_runner::{ValidationConfig, ValidationRun};
-use talkbank_transform::{CacheIdentity, UnifiedCache};
+use talkbank_transform::{CacheIdentity, CachePool};
 
 /// Shared state: ownership of the pending or running validation, and the
 /// on-disk validation cache pools opened so far this app session.
@@ -61,7 +61,7 @@ pub struct ValidationState {
     /// Explicit cache root for test isolation; `None` uses the platform
     /// default (or `TALKBANK_CHAT_CACHE_DIR`). See [`Self::new_at`].
     cache_dir: Option<PathBuf>,
-    caches: DashMap<CacheIdentity, Arc<UnifiedCache>>,
+    caches: DashMap<CacheIdentity, Arc<CachePool>>,
 }
 
 impl ValidationState {
@@ -94,7 +94,7 @@ impl ValidationState {
     pub fn cache_for_config(
         &self,
         config: &ValidationConfig,
-    ) -> Result<Arc<UnifiedCache>, talkbank_transform::CacheError> {
+    ) -> Result<Arc<CachePool>, talkbank_transform::CacheError> {
         let identity = config.cache_identity();
         if let Some(existing) = self.caches.get(&identity) {
             return Ok(Arc::clone(existing.value()));

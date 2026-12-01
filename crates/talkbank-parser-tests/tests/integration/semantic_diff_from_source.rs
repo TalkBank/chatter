@@ -28,14 +28,14 @@
 //! SURVIVES a type change, and says which category: behaviour of a derive over
 //! a real model, which no signature describes.
 
-use talkbank_model::model::ChatFile;
+use talkbank_model::model::ReadOnlyChatFile;
 use talkbank_model::{
     SemanticDiff, SemanticDiffContext, SemanticDiffReport, SemanticEq, SemanticPath,
 };
 use talkbank_parser_tests::from_source::SingleSpeaker;
 use talkbank_parser_tests::test_error::TestError;
 
-fn report(left: &ChatFile, right: &ChatFile, max: usize) -> SemanticDiffReport {
+fn report(left: &ReadOnlyChatFile, right: &ReadOnlyChatFile, max: usize) -> SemanticDiffReport {
     let mut report = SemanticDiffReport::new(max);
     let mut path = SemanticPath::new();
     let mut ctx = SemanticDiffContext::new();
@@ -44,6 +44,14 @@ fn report(left: &ChatFile, right: &ChatFile, max: usize) -> SemanticDiffReport {
 }
 
 /// Two parses of the same text are equal and report no difference.
+/// Guards: two independent parses of identical text are semantically equal with no diff
+/// Kind: boundary
+/// Not a type: SingleSpeaker admits the exact parse and expected validation verdict from one
+///   source; consuming withdrawal deliberately supplies uncomputed method input rather than warmed
+///   caches. SemanticPath and bounded SemanticDiffReport own path and truncation state. Independent
+///   parse results exercise derived equality/report behavior, so the second parse is intentional.
+/// State: none
+/// Concurrency: none
 #[test]
 fn the_same_text_reports_no_difference() -> Result<(), TestError> {
     let a = SingleSpeaker::english("*CHI:\thello world .").parsed(&[])?;
@@ -54,6 +62,14 @@ fn the_same_text_reports_no_difference() -> Result<(), TestError> {
 }
 
 /// One changed text element is one located difference rendering both words.
+/// Guards: one word edit yields exactly one structural path and both spellings
+/// Kind: boundary
+/// Not a type: SingleSpeaker admits the exact parse and expected validation verdict from one
+///   source; consuming withdrawal deliberately supplies uncomputed method input rather than warmed
+///   caches. SemanticPath and bounded SemanticDiffReport own path and truncation state. Derived
+///   diagnostic projection must not duplicate a cached display field.
+/// State: none
+/// Concurrency: none
 #[test]
 fn one_changed_word_is_one_located_structural_difference() -> Result<(), TestError> {
     let a = SingleSpeaker::english("*CHI:\thello world .").parsed(&[])?;
@@ -63,7 +79,7 @@ fn one_changed_word_is_one_located_structural_difference() -> Result<(), TestErr
     let differences = report.differences();
     assert_eq!(differences.len(), 1, "{differences:?}");
     for difference in differences {
-        let path = difference.path.to_string();
+        let path = difference.path.clone();
         assert!(
             path.contains(".main.content.content["),
             "every difference sits inside the main tier's content: {path}"
@@ -76,6 +92,14 @@ fn one_changed_word_is_one_located_structural_difference() -> Result<(), TestErr
 
 /// The report's cap stops the walk: with a limit of one, two changed words
 /// yield one recorded difference and a truncated report.
+/// Guards: cap one records one difference and truncates while full report yields two
+/// Kind: boundary
+/// Not a type: SingleSpeaker admits the exact parse and expected validation verdict from one
+///   source; consuming withdrawal deliberately supplies uncomputed method input rather than warmed
+///   caches. SemanticPath and bounded SemanticDiffReport own path and truncation state. Bounded
+///   traversal semantics require distinct capped and complete observations.
+/// State: none
+/// Concurrency: none
 #[test]
 fn the_cap_truncates_the_walk() -> Result<(), TestError> {
     let a = SingleSpeaker::english("*CHI:\thello world .\n*CHI:\tbye now .").parsed(&[])?;

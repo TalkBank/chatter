@@ -14,7 +14,7 @@ registry.
 | `%mor` → `%gra` | Mor chunks, including clitics and a present terminator, not just Mor items |
 | Main tier → `%pho` / `%mod` | Phonological positions, including pauses and atomic phonological groups |
 | Main tier → `%sin` | Sign-domain positions and grouping |
-| Phon tier → tier | Derived syllabification and alignment views; one-sided pauses advance source tiers independently |
+| Phon tier → tier | Derived syllabification and alignment views; `%phoaln` pairs `%mod` and `%pho` by position, a pause on both or on neither (rule 2.8) |
 | Main tier with `%wor` | Separate timing-sidecar projection, not structural count validity |
 
 The [Alignment chapter](../../book/src/architecture/alignment.md) owns the
@@ -32,8 +32,8 @@ extraction do not own an independent Wor implementation.
 
 Counts alone are insufficient to choose source indices. Mor items, Mor chunks,
 main-tier domain positions and Phon source-tier positions are distinct spaces.
-Use the model's derived pairs and typed indices; never assume the same raw
-index addresses both source tiers after a one-sided pause.
+Use the model's derived pairs and typed indices; never convert a `%mod`
+index into a `%pho` index, even where D5 pairs them by position.
 
 ## Parse health and recomputation
 
@@ -77,6 +77,6 @@ when optional alignment processing is not requested.
    generation and affected behavioral checks.
 
 Code identifiers, descriptions and implementation status belong to
-`spec/codes/error-codes.toml`; examples and claims belong to `spec/errors/`.
+`spec/codes/error-codes.toml`; examples and claims belong to `spec/rules/<CODE>/`.
 Use the generated error reference instead of a second hard-coded code table.
 A finite passing matrix is not complete alignment or recovery coverage.

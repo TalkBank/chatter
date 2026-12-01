@@ -20,7 +20,7 @@
 // see `talkbank-parser-tests/src/content_catch_alls.rs`.
 #![deny(clippy::wildcard_enum_match_arm)]
 
-use crate::alignment::helpers::{ContentItem, TierDomain, counts_for_tier, walk_content};
+use crate::alignment::helpers::{ContentItem, TierDomain, TierWord, walk_content};
 use crate::model::{OverlapIndex, OverlapPointKind, UtteranceContent, Word, WordContent};
 
 /// A single paired overlap region within an utterance, matched by index.
@@ -54,7 +54,8 @@ pub enum OverlapRegionKind {
 
 impl OverlapRegion {
     /// Whether both begin and end markers are present (well-paired).
-    pub fn is_well_paired(&self) -> bool {
+    #[must_use]
+    pub const fn is_well_paired(&self) -> bool {
         match (self.begin_at_word, self.end_at_word) {
             (Some(b), Some(e)) => b <= e,
             _ => false,
@@ -62,7 +63,8 @@ impl OverlapRegion {
     }
 
     /// Whether the opening marker is present (possibly without closing).
-    pub fn has_begin(&self) -> bool {
+    #[must_use]
+    pub const fn has_begin(&self) -> bool {
         self.begin_at_word.is_some()
     }
 }
@@ -82,12 +84,14 @@ pub struct OverlapMarkerInfo {
 
 impl OverlapMarkerInfo {
     /// Whether this utterance contains any CA overlap markers.
-    pub fn has_any_markers(&self) -> bool {
+    #[must_use]
+    pub const fn has_any_markers(&self) -> bool {
         !self.regions.is_empty()
     }
 
     /// Whether this utterance has any ⌊ (bottom overlap begin), indicating it
     /// overlaps with a preceding speaker's ⌈-marked region.
+    #[must_use]
     pub fn has_bottom_overlap(&self) -> bool {
         self.regions
             .iter()
@@ -95,6 +99,7 @@ impl OverlapMarkerInfo {
     }
 
     /// Whether this utterance has any ⌈ (top overlap begin).
+    #[must_use]
     pub fn has_top_overlap(&self) -> bool {
         self.regions
             .iter()
@@ -107,6 +112,7 @@ impl OverlapMarkerInfo {
     /// A value of 0.6 means the earliest overlap begins 60% through the utterance.
     ///
     /// Works with unpaired ⌈ (onset-only marking is a legitimate CA practice).
+    #[must_use]
     pub fn top_onset_fraction(&self) -> Option<f64> {
         let first_top = self
             .regions
@@ -123,6 +129,7 @@ impl OverlapMarkerInfo {
     /// bullet timing.
     ///
     /// Linearly interpolates: `start + fraction * (end - start)`.
+    #[must_use]
     pub fn estimate_onset_ms(&self, utt_start_ms: u64, utt_end_ms: u64) -> Option<u64> {
         let fraction = self.top_onset_fraction()?;
         let duration = utt_end_ms.saturating_sub(utt_start_ms);
@@ -152,6 +159,7 @@ impl OverlapMarkerInfo {
 ///
 /// Handles markers at all three content levels: `UtteranceContent`,
 /// `BracketedItem`, and `WordContent`.
+#[must_use]
 pub fn extract_overlap_info(content: &[UtteranceContent]) -> OverlapMarkerInfo {
     let mut markers: Vec<MarkerOccurrence> = Vec::new();
     let mut word_count: usize = 0;
@@ -175,6 +183,7 @@ pub fn extract_overlap_info(content: &[UtteranceContent]) -> OverlapMarkerInfo {
         | ContentItem::Action(_)
         | ContentItem::OtherSpokenEvent(_)
         | ContentItem::OrphanAnnotation(_)
+        | ContentItem::Unreadable(_)
         | ContentItem::Freecode(_)
         | ContentItem::InternalBullet(_)
         | ContentItem::LongFeatureBegin(_)
@@ -300,7 +309,7 @@ fn pair_markers(mut markers: Vec<MarkerOccurrence>) -> Vec<OverlapRegion> {
 /// the word is counted; closing markers (⌉⌋) are recorded after.
 fn scan_word(word: &Word, word_count: &mut usize, markers: &mut Vec<MarkerOccurrence>) {
     // Opening markers (⌈⌊) record position BEFORE the word.
-    for wc in word.content().iter() {
+    for wc in word.content() {
         if let WordContent::OverlapPoint(marker) = wc
             && matches!(
                 marker.kind,
@@ -311,12 +320,12 @@ fn scan_word(word: &Word, word_count: &mut usize, markers: &mut Vec<MarkerOccurr
         }
     }
 
-    if counts_for_tier(word, TierDomain::Wor) {
+    if TierWord::admit(word, TierDomain::Wor).is_some() {
         *word_count += 1;
     }
 
     // Closing markers (⌉⌋) record position AFTER the word.
-    for wc in word.content().iter() {
+    for wc in word.content() {
         if let WordContent::OverlapPoint(marker) = wc
             && matches!(
                 marker.kind,
@@ -339,8 +348,14 @@ mod tests {
     //! estimate on an info value, not the extraction, and holds no span.
     use super::*;
 
+    /// Guards: A six-tenths word onset interpolates within the supplied interval.
+    /// Kind: policy
+    /// Not a type: `OverlapMarkerInfo` is a measured value whose word offsets feed arithmetic. The
+    ///   integer interpolation policy maps ten words and the 12660 to 15585 interval to 14415.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn test_estimate_onset_ms() {
+    fn test_estimate_onset_ms() -> Result<(), Box<dyn std::error::Error>> {
         let info = OverlapMarkerInfo {
             total_words: 10,
             regions: vec![OverlapRegion {
@@ -350,7 +365,10 @@ mod tests {
                 end_at_word: Some(10),
             }],
         };
-        let onset = info.estimate_onset_ms(12660, 15585).unwrap();
+        let onset = info
+            .estimate_onset_ms(12660, 15585)
+            .ok_or("`estimate_onset_ms` was None")?;
         assert_eq!(onset, 14415);
+        Ok(())
     }
 }

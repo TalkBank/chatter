@@ -99,15 +99,12 @@ pub struct SpliceEdit {
     recovery_safety: RecoverySafety,
 }
 
-/// Whether an edit requires clean parser provenance or is itself the exact
-/// mechanical repair for syntax recovery at its site.
+/// Whether an edit requires clean parser provenance or carries the catalog's
+/// proof that it targets a verified token of a recovery-free header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RecoverySafety {
     /// Never write into an utterance whose parsed model needed recovery.
     RequiresClean,
-    /// The catalog edit removes the syntax defect that caused recovery; the
-    /// caller must still reparse and verify the result after splicing.
-    RepairsTaintingSyntax,
     /// The catalog admitted a specific token from a recovery-free typed header.
     VerifiedHeaderToken,
 }
@@ -138,22 +135,6 @@ impl SpliceEdit {
         }
     }
 
-    /// Build a catalog-owned edit that repairs the syntax recovery at its own
-    /// site. Crate-private so external callers cannot forge this proof state
-    /// merely by attaching a diagnostic label.
-    pub(crate) fn new_recovery_repair(
-        target: EditTarget,
-        replacement: Replacement,
-        diagnostic: ErrorCode,
-    ) -> Self {
-        Self {
-            target,
-            replacement,
-            provenance: EditProvenance::Diagnostic(diagnostic),
-            recovery_safety: RecoverySafety::RepairsTaintingSyntax,
-        }
-    }
-
     /// Parser-recovery admission state carried with this edit.
     pub(crate) fn recovery_safety(&self) -> RecoverySafety {
         self.recovery_safety
@@ -176,6 +157,12 @@ impl SpliceEdit {
         &self.replacement
     }
 
+    /// Consume this proposal and transfer its replacement string to the editor.
+    #[must_use]
+    pub fn into_replacement_text(self) -> String {
+        self.replacement.0
+    }
+
     /// What produced this edit.
     pub fn provenance(&self) -> &EditProvenance {
         &self.provenance
@@ -183,7 +170,7 @@ impl SpliceEdit {
 }
 
 /// Why a set of edits could not be applied.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum SpliceError {
     /// A `Replace` span had zero width. Use
     /// `EditTarget::InsertAt` to insert instead, so there is exactly one way
@@ -281,122 +268,90 @@ mod tests {
         )
     }
 
-    /// The core invariant: every byte outside a spliced span survives verbatim.
+    /// Guards: admitted splices preserve the concrete untouched bytes and requested replacements in source order.
+    /// Kind: contract
+    /// Not a type: the source-bound mapping rules out forged geometry after admission, while concatenation still must produce the five exact byte strings for deletion-free replacement, reverse input order, an empty edit set, prepend and adjacency.
+    /// State: two immutable byte fixtures and local edit values exercise the production mapper and assembler without parsing or resources.
+    /// Concurrency: none, every output and edit list belongs to one row.
     #[test]
     fn untouched_regions_are_byte_identical() -> Result<(), SpliceError> {
-        let source = TWO_XX_SOURCE;
-        // Replace only the FIRST xx (bytes 6..8).
-        let out = apply_edits(source, &[edit(6, 8, "xxx")])?;
-        assert_eq!(out, "*CHI:\txxx and xx .\n");
+        for (source, edits, expected) in [
+            (
+                TWO_XX_SOURCE,
+                vec![edit(6, 8, "xxx")],
+                "*CHI:\txxx and xx .\n",
+            ),
+            (
+                TWO_XX_SOURCE,
+                vec![edit(13, 15, "xxx"), edit(6, 8, "xxx")],
+                "*CHI:\txxx and xxx .\n",
+            ),
+            (SOURCE, vec![], SOURCE),
+            (SOURCE, vec![insert(0, "@UTF8\n")], "@UTF8\n*CHI:\txx .\n"),
+            (
+                SOURCE,
+                vec![edit(2, 4, "AA"), edit(4, 6, "BB")],
+                "*CAABBxx .\n",
+            ),
+        ] {
+            assert_eq!(apply_edits(source, &edits)?, expected);
+        }
         Ok(())
     }
 
-    #[test]
-    fn multiple_edits_apply_left_to_right_without_offset_drift() -> Result<(), SpliceError> {
-        let source = TWO_XX_SOURCE;
-        let out = apply_edits(source, &[edit(13, 15, "xxx"), edit(6, 8, "xxx")])?;
-        assert_eq!(out, "*CHI:\txxx and xxx .\n");
-        Ok(())
-    }
-
+    /// Guards: raw splice proposals refuse overlapping targets, UTF-8 interior offsets, out-of-bounds positions and empty replacement extents with their exact evidence.
+    /// Kind: boundary
+    /// Not a type: public proposals intentionally accept external integer offsets before source admission, so the seven malformed byte-coordinate combinations still require the production admitting constructor's runtime verdict.
+    /// State: immutable ASCII and UTF-8 byte fixtures with local proposal and expected-error values, without parsing or resources.
+    /// Concurrency: none, each row independently admits its source and proposals.
     #[test]
     fn overlapping_edits_are_rejected_loudly() {
-        let source = SOURCE;
-        let result = apply_edits(source, &[edit(6, 8, "xxx"), edit(7, 9, "yyy")]);
-        assert!(
-            matches!(result, Err(SpliceError::Overlap { .. })),
-            "got {result:?}"
-        );
-    }
-
-    #[test]
-    fn non_char_boundary_is_rejected_instead_of_panicking() {
-        // "é" is two bytes at 6..8; 7 is inside it.
-        let source = ACCENTED_SOURCE;
-        let result = apply_edits(source, &[edit(7, 8, "x")]);
-        assert!(
-            matches!(result, Err(SpliceError::NotCharBoundary { .. })),
-            "got {result:?}"
-        );
-    }
-
-    #[test]
-    fn out_of_bounds_span_is_rejected() {
-        let result = apply_edits(SOURCE, &[edit(100, 102, "xxx")]);
-        assert!(
-            matches!(result, Err(SpliceError::OutOfBounds { .. })),
-            "got {result:?}"
-        );
-    }
-
-    #[test]
-    fn empty_edit_set_returns_source_unchanged() -> Result<(), SpliceError> {
-        let source = SOURCE;
-        assert_eq!(apply_edits(source, &[])?, source);
-        Ok(())
-    }
-
-    /// A zero-width span that is not the dummy span (e.g. 5..5) must not be
-    /// silently treated as an insertion: `InsertAt` is the only spelling for
-    /// that, so this is rejected instead of guessed at.
-    #[test]
-    fn empty_replace_range_is_rejected() {
-        let result = apply_edits(SOURCE, &[edit(5, 5, "x")]);
-        assert!(
-            matches!(result, Err(SpliceError::EmptyReplaceRange { .. })),
-            "got {result:?}"
-        );
-    }
-
-    /// The concrete case this fix exists for: E503's repair inserts
-    /// "@UTF8\n" at the very start of a file, offset 0, which the old
-    /// span-only interface could never represent because offset 0 collided
-    /// with the dummy sentinel.
-    #[test]
-    fn insert_at_zero_prepends_and_preserves_rest() -> Result<(), SpliceError> {
-        let source = SOURCE;
-        let out = apply_edits(source, &[insert(0, "@UTF8\n")])?;
-        assert_eq!(out, "@UTF8\n*CHI:\txx .\n");
-        Ok(())
-    }
-
-    #[test]
-    fn two_insertions_at_the_same_offset_are_rejected() {
-        let source = SOURCE;
-        let result = apply_edits(source, &[insert(6, "a"), insert(6, "b")]);
-        assert!(
-            matches!(result, Err(SpliceError::Overlap { .. })),
-            "got {result:?}"
-        );
-    }
-
-    /// One edit's end exactly equal to the next edit's start is not an
-    /// overlap: the strict `<` check must let this pair through.
-    #[test]
-    fn adjacent_replaces_both_apply() -> Result<(), SpliceError> {
-        let source = SOURCE;
-        let out = apply_edits(source, &[edit(2, 4, "AA"), edit(4, 6, "BB")])?;
-        assert_eq!(out, "*CAABBxx .\n");
-        Ok(())
-    }
-
-    #[test]
-    fn insert_at_out_of_bounds_is_rejected() {
-        let result = apply_edits(SOURCE, &[insert(100, "x")]);
-        assert!(
-            matches!(result, Err(SpliceError::OutOfBounds { .. })),
-            "got {result:?}"
-        );
-    }
-
-    #[test]
-    fn insert_at_non_char_boundary_is_rejected() {
-        // "é" is two bytes at 6..8; 7 is inside it.
-        let source = ACCENTED_SOURCE;
-        let result = apply_edits(source, &[insert(7, "x")]);
-        assert!(
-            matches!(result, Err(SpliceError::NotCharBoundary { .. })),
-            "got {result:?}"
-        );
+        let overlap = || SpliceError::Overlap {
+            earlier: EditProvenance::Transform(TransformName::new("test")),
+            later: EditProvenance::Transform(TransformName::new("test")),
+        };
+        for (source, edits, expected) in [
+            (
+                SOURCE,
+                vec![edit(6, 8, "xxx"), edit(7, 9, "yyy")],
+                overlap(),
+            ),
+            (
+                ACCENTED_SOURCE,
+                vec![edit(7, 8, "x")],
+                SpliceError::NotCharBoundary { offset: 7 },
+            ),
+            (
+                SOURCE,
+                vec![edit(100, 102, "xxx")],
+                SpliceError::OutOfBounds {
+                    span: Span::new(100, 102),
+                    len: SOURCE.len(),
+                },
+            ),
+            (
+                SOURCE,
+                vec![edit(5, 5, "x")],
+                SpliceError::EmptyReplaceRange {
+                    span: Span::new(5, 5),
+                },
+            ),
+            (SOURCE, vec![insert(6, "a"), insert(6, "b")], overlap()),
+            (
+                SOURCE,
+                vec![insert(100, "x")],
+                SpliceError::OutOfBounds {
+                    span: Span::at(100),
+                    len: SOURCE.len(),
+                },
+            ),
+            (
+                ACCENTED_SOURCE,
+                vec![insert(7, "x")],
+                SpliceError::NotCharBoundary { offset: 7 },
+            ),
+        ] {
+            assert_eq!(apply_edits(source, &edits).unwrap_err(), expected);
+        }
     }
 }

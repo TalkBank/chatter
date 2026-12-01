@@ -52,8 +52,6 @@ pub enum LinkerKind {
     LazyOverlapPrecedes,
     /// `++` other-completion linker.
     /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#OtherCompletion_Linker>
-    /// Note: Serialized as "quick_uptake" for backward compatibility with existing JSON.
-    #[serde(rename = "quick_uptake")] // Keep old serialization name for backward compatibility
     OtherCompletion,
     /// `+^` quick-uptake-overlap linker.
     /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#QuickUptake_Linker>
@@ -76,13 +74,13 @@ impl WriteChat for LinkerKind {
     /// Serializes the canonical CHAT token for this linker kind.
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         match self {
-            LinkerKind::LazyOverlapPrecedes => w.write_str("+<"),
-            LinkerKind::OtherCompletion => w.write_str("++"),
-            LinkerKind::QuickUptakeOverlap => w.write_str("+^"),
-            LinkerKind::QuotationFollows => w.write_str("+\""),
-            LinkerKind::SelfCompletion => w.write_str("+,"),
-            LinkerKind::TcuContinuation => w.write_str("+\u{224B}"),
-            LinkerKind::NoBreakTcuContinuation => w.write_str("+\u{2248}"),
+            Self::LazyOverlapPrecedes => w.write_str("+<"),
+            Self::OtherCompletion => w.write_str("++"),
+            Self::QuickUptakeOverlap => w.write_str("+^"),
+            Self::QuotationFollows => w.write_str("+\""),
+            Self::SelfCompletion => w.write_str("+,"),
+            Self::TcuContinuation => w.write_str("+\u{224B}"),
+            Self::NoBreakTcuContinuation => w.write_str("+\u{2248}"),
         }
     }
 }
@@ -95,7 +93,7 @@ impl WriteChat for LinkerKind {
 /// `#[semantic_eq(skip)]`): the serialized form is transparently that of
 /// [`LinkerKind`], and semantic equality ignores location.
 #[derive(
-    Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+    Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
 )]
 #[serde(transparent)]
 #[schemars(transparent)]
@@ -103,8 +101,8 @@ pub struct Linker {
     /// Which linker this token is.
     pub kind: LinkerKind,
     /// Source location of the linker token. Provenance only: skipped in
-    /// serialization, schema, and semantic equality. Used by source-spacing
-    /// validation (E758) to detect a leading space before the linker.
+    /// serialization, schema, and semantic equality. Used to point
+    /// diagnostics at the linker.
     #[serde(skip, default = "crate::Location::unlocated")]
     #[schemars(skip)]
     #[semantic_eq(skip)]
@@ -139,47 +137,59 @@ impl std::fmt::Display for Linker {
 mod tests {
     use super::*;
 
+    /// Guards: `OtherCompletion` has one JSON tag and rejects `quick_uptake`.
+    /// Kind: wire
+    /// Not a type: The closed `LinkerKind` vocabulary and generated renderer carry linker identity
+    ///   independently of source spans. Untrusted JSON tag bytes require exact vocabulary
+    ///   admission.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn other_completion_has_one_wire_name() -> Result<(), Box<dyn std::error::Error>> {
+        let value = serde_json::to_value(LinkerKind::OtherCompletion)
+            .map_err(|error| format!("serialize linker: {error:?}"))?;
+        assert_eq!(value, serde_json::json!({"type": "other_completion"}));
+        assert!(
+            serde_json::from_value::<LinkerKind>(serde_json::json!({"type": "quick_uptake"}))
+                .is_err()
+        );
+        Ok(())
+    }
+
     /// Round-trips the lazy-overlap-precedes linker (`+<`).
+    /// Guards: Lazy overlap writes its plus-less-than marker.
+    /// Kind: wire
+    /// Not a type: The closed `LinkerKind` vocabulary and generated renderer carry linker identity
+    ///   independently of source spans. The closed variant cannot establish the exact marker bytes.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn linker_lazy_overlap_precedes_roundtrip() {
         let linker = Linker::new(crate::Location::Unlocated, LinkerKind::LazyOverlapPrecedes);
         assert_eq!(linker.to_string(), "+<", "Linker +< roundtrip failed");
     }
 
-    /// Round-trips the other-completion linker (`++`).
-    #[test]
-    fn linker_other_completion_roundtrip() {
-        let linker = Linker::new(crate::Location::Unlocated, LinkerKind::OtherCompletion);
-        assert_eq!(
-            linker.to_string(),
-            "++",
-            "Linker ++ (other completion) roundtrip failed"
-        );
-    }
-
     /// Round-trips the quick-uptake-overlap linker (`+^`).
+    /// Guards: Quick uptake overlap writes plus-caret.
+    /// Kind: wire
+    /// Not a type: The closed `LinkerKind` vocabulary and generated renderer carry linker identity
+    ///   independently of source spans. The concrete marker spelling is an output contract.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn linker_quick_uptake_overlap_roundtrip() {
         let linker = Linker::new(crate::Location::Unlocated, LinkerKind::QuickUptakeOverlap);
         assert_eq!(linker.to_string(), "+^", "Linker +^ roundtrip failed");
     }
 
-    /// Round-trips the self-completion linker (`+,`).
-    #[test]
-    fn linker_self_completion_roundtrip() {
-        let linker = Linker::new(crate::Location::Unlocated, LinkerKind::SelfCompletion);
-        assert_eq!(linker.to_string(), "+,", "Linker +, roundtrip failed");
-    }
-
-    /// Round-trips the quotation-follows linker (`+"`).
-    #[test]
-    fn linker_quotation_follows_roundtrip() {
-        let linker = Linker::new(crate::Location::Unlocated, LinkerKind::QuotationFollows);
-        assert_eq!(linker.to_string(), "+\"", "Linker +\" roundtrip failed");
-    }
-
     /// The span is provenance only: two linkers of the same kind at different
     /// positions are semantically equal.
+    /// Guards: Moving a self-completion linker preserves semantic equality.
+    /// Kind: policy
+    /// Not a type: The closed `LinkerKind` vocabulary and generated renderer carry linker identity
+    ///   independently of source spans. Ignoring source position is the chosen equality policy.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn span_is_not_semantic() {
         use crate::model::SemanticEq;

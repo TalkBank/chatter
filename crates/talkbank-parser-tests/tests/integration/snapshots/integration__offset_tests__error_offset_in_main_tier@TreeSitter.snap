@@ -8,7 +8,6 @@ expression: "(main, error_vec)"
     [
         ParseError {
             code: UnparsableContent,
-            severity: Error,
             location: Known {
                 span: Span {
                     start: 511,
@@ -23,18 +22,13 @@ expression: "(main, error_vec)"
                         start: 11,
                         end: 14,
                     },
-                    expected: [],
                     found: " } ",
-                    line_offset: None,
                 },
             ),
             labels: [],
             message: "Unparsable content in parse tree: ' } '",
             suggestion: Some(
                 "Check CHAT format specification for valid syntax in this context",
-            ),
-            help_url: Some(
-                "https://talkbank.org/errors/E316",
             ),
         },
     ],

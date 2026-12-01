@@ -11,11 +11,10 @@
 *SPK:	⌈2 one ⌉2 ⌈2 two ⌉2 . 0_1000
 *LSN:	⌊2 yes ⌋2 ⌊2 right ⌋2 . 100_400
 *OBS:	⌊2 agreed ⌋2 .
-*LSN:	⌊2 indeed ⌋2 . 700_900
 @Comment:	A later top reuses the index; subsequent bottoms answer this turn.
 *SPK:	⌈2 three ⌉2 . 1000_2000
 *LSN:	⌊2 okay ⌋2 . 1000_2000
-@Comment:	Different speakers and indices do not supply vacant siblings for repeated responses.
+@Comment:	Each index answers its own top; a speaker answers one onset once.
 *OBS:	⌈3 four ⌉3 ⌈2 five ⌉2 .
-*SPK:	⌊3 yes ⌋3 ⌊3 indeed ⌋3 ⌊2 good ⌋2 .
+*SPK:	⌊3 yes ⌋3 ⌊2 good ⌋2 .
 @End

@@ -24,10 +24,13 @@ impl TryFrom<WordWire> for Word {
 
     fn try_from(wire: WordWire) -> Result<Self, Self::Error> {
         let suffix = WordSuffix::from_markers(wire.form_type, wire.lang)?;
-        let mut word = Self::from_content(crate::Location::Unlocated, wire.content);
+        let mut word = Self::from_decoded_parts(
+            crate::Location::Unlocated,
+            wire.content,
+            wire.category,
+            suffix,
+        );
         word.word_id = wire.word_id;
-        word.category = wire.category;
-        word.suffix = suffix;
         word.part_of_speech = wire.part_of_speech;
         word.inline_bullet = wire.inline_bullet;
         Ok(word)

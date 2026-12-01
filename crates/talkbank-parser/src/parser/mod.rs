@@ -16,9 +16,9 @@
 //! - Report recoverable errors through sinks instead of dropping them.
 //!
 //! CHAT reference anchors:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 pub mod chat_file_parser;
 pub mod document_root;
@@ -45,4 +45,4 @@ pub(crate) mod typed_cst;
 
 /// Re-export the main parser type, initialization error, and the strict
 /// whole-file parse product type.
-pub use chat_file_parser::{ParseProduct, ParserInitError, TreeSitterParser};
+pub use chat_file_parser::{ParseProduct, ParserInitError, ParserSeed, TreeSitterParser};

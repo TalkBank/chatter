@@ -27,6 +27,26 @@ For a transcript `session01.cha`:
 A remote URL in `@Media` is exempt: it points at media elsewhere, so there is
 no local file name to compare.
 
+## Why the names must agree
+
+This is TalkBank policy, and CLAN CHECK enforces it as error 157 ("Media file
+name has to match datafile name"). A transcript and its recording share one
+name, apart from the extension, for three reasons:
+
+- **The collections are organized by name.** The media hierarchy mirrors the
+  transcript hierarchy, so a recording is found from its transcript's place
+  and name alone, without a lookup table that could fall out of step.
+- **Tools write and read the name.** CLAN's `medialine` writes the `@Media`
+  line from the transcript's file name, CLAN plays a recording by the
+  `@Media` name, and batchalign3 looks for media under the transcript's own
+  name. These agree only because the two names are equal.
+- **Collections are checked in both directions.** Every transcript must have
+  its recording and every recording its transcript; pairing them by name is
+  what makes that check possible.
+
+So a rename is never of one file: rename the transcript and its recording
+together, and change the `@Media` name to match.
+
 ## Why "the same" means exactly the same
 
 Filesystems disagree about when two names are the same file:

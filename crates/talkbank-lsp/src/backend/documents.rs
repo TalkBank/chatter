@@ -6,18 +6,15 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tower_lsp::lsp_types::*;
 
+mod analysis;
+pub(crate) use analysis::{AnalyzedRevision, SyntaxView};
+
 mod revision;
 pub(crate) use revision::{
-    CurrentDocumentRevision, DocumentRevision, RevisionResponse, content_modified,
+    CurrentDocumentRevision, DocumentRevision, OpenDocument, RevisionResponse, content_modified,
 };
 
 const DEBOUNCE_MS: u64 = 250;
-
-/// One editor revision. Arc identity also distinguishes close/reopen cycles.
-pub(crate) struct OpenDocument {
-    pub(crate) source: Arc<str>,
-    pub(crate) version: i32,
-}
 
 /// A lost synchronization state carries no source that features could consume.
 pub(crate) enum DocumentSession {
@@ -35,7 +32,7 @@ impl DocumentSession {
 
     fn version(&self) -> i32 {
         match self {
-            Self::Synchronized(document) => document.version,
+            Self::Synchronized(document) => document.version(),
             Self::AwaitingReplacement { version } => *version,
         }
     }
@@ -44,10 +41,11 @@ impl DocumentSession {
     /// earlier full replacement in this batch. No partial batch is published.
     fn revised(
         &self,
+        uri: &Url,
         version: i32,
         changes: Vec<TextDocumentContentChangeEvent>,
     ) -> Result<OpenDocument, DocumentChangeError> {
-        let mut source = self.current().map(|document| document.source.to_string());
+        let mut source = self.current().map(|document| document.source().to_owned());
         for change in changes {
             if let Some(range) = change.range {
                 let source = source
@@ -58,12 +56,13 @@ impl DocumentSession {
                 source = Some(change.text);
             }
         }
-        Ok(OpenDocument {
-            source: source
+        Ok(OpenDocument::new(
+            uri.clone(),
+            source
                 .ok_or(DocumentChangeError::ReplacementRequired)?
                 .into(),
             version,
-        })
+        ))
     }
 }
 
@@ -108,25 +107,19 @@ impl<'source, 'replacement> AdmittedDocumentEdit<'source, 'replacement> {
     }
 }
 
-pub(super) fn get_document_text(backend: &Backend, uri: &Url) -> Option<String> {
-    backend
-        .documents
-        .get(uri)
-        .and_then(|entry| entry.current().map(|document| document.source.to_string()))
-}
-
 pub(super) async fn handle_did_open(backend: &Backend, params: DidOpenTextDocumentParams) {
     let uri = params.text_document.uri;
-    let document = Arc::new(OpenDocument {
-        source: params.text_document.text.into(),
-        version: params.text_document.version,
-    });
+    let document = Arc::new(OpenDocument::new(
+        uri.clone(),
+        params.text_document.text.into(),
+        params.text_document.version,
+    ));
     backend.pending_validations.remove(&uri);
     backend.documents.insert(
         uri.clone(),
         DocumentSession::Synchronized(Arc::clone(&document)),
     );
-    diagnostics::validate_and_publish(backend, uri, document).await;
+    diagnostics::validate_and_publish(backend, document).await;
 }
 
 pub(super) async fn handle_did_change(backend: &Backend, params: DidChangeTextDocumentParams) {
@@ -139,7 +132,7 @@ pub(super) async fn handle_did_change(backend: &Backend, params: DidChangeTextDo
         if version <= current.version() {
             return;
         }
-        match current.revised(version, params.content_changes) {
+        match current.revised(&uri, version, params.content_changes) {
             Ok(document) => {
                 let document = Arc::new(document);
                 *current = DocumentSession::Synchronized(Arc::clone(&document));
@@ -178,7 +171,7 @@ pub(super) async fn handle_did_change(backend: &Backend, params: DidChangeTextDo
             .get(&uri)
             .is_some_and(|id| *id == validation_id);
         if latest {
-            diagnostics::validate_and_publish(&backend, uri, document).await;
+            diagnostics::validate_and_publish(&backend, document).await;
         }
     });
 }
@@ -192,7 +185,7 @@ pub(super) async fn handle_did_save(backend: &Backend, params: DidSaveTextDocume
     if let Some(document) = document {
         // An identical-source analysis is reused by the publisher. An older
         // revision's cache can never suppress validation of the saved source.
-        diagnostics::validate_and_publish(backend, uri, document).await;
+        diagnostics::validate_and_publish(backend, document).await;
     }
 }
 

@@ -4,117 +4,110 @@ use talkbank_model::RuleSelection;
 use talkbank_model::model::{FileStem, TranscriptName};
 use talkbank_parser::TreeSitterParser;
 
+// Test concurrency runtime-tools-mutation-candidates-isolation: local seeds/candidates/parsers;
+// child outputs are awaited and no canonical sources are written.
+
+// Test state runtime-tools-mutation-candidates-state: compiled-in canonical source/control bytes
+// for pure candidate contracts; the CLI journey alone reads canonical paths and runs actual child
+// processes.
+
+/// Guards: all canonical terminators produce exact reversible source deletions
+/// Kind: contract
+/// Not a type: AdmittedSeed binds validated source, transcript name, rules and computed model;
+///   deletion candidates borrow exact source ranges and remain explicitly unreviewed proposals.
+///   Native terminal locations and byte slicing must retain independent authored spellings.
+/// State: [runtime-tools-mutation-candidates-state]
+/// Concurrency: [runtime-tools-mutation-candidates-isolation]
 #[test]
 fn canonical_terminators_delete_only_their_source_bytes() -> anyhow::Result<()> {
     let parser = TreeSitterParser::new()?;
-    for (source, expected) in [
-        (
-            include_str!("../../../corpus/reference/content/terminators-standard.cha"),
-            vec![".", "?", "!", "."],
-        ),
+    let standard = include_str!("../../../corpus/reference/content/terminators-standard.cha");
+    assert_eq!(
+        standard,
+        include_str!("../../rules/E305/admitted-standard-terminator-reference.cha")
+    );
+    let promoted = [
+        include_str!("../../rules/E305/delete-only-turn-1-s-terminator.cha"),
+        include_str!("../../rules/E305/delete-only-turn-2-s-terminator.cha"),
+        include_str!("../../rules/E305/delete-only-turn-3-s-terminator.cha"),
+        include_str!("../../rules/E305/delete-only-turn-4-s-terminator.cha"),
+    ];
+    for (source, expected, promoted) in [
+        (standard, &[".", "?", "!", "."][..], Some(promoted)),
         (
             include_str!("../../../corpus/reference/content/terminators-continuation.cha"),
-            vec!["+...", "+/.", ".", "+//.", "+."],
+            &["+...", "+/.", ".", "+//.", "+."][..],
+            None,
         ),
         (
             include_str!("../../../corpus/reference/content/terminators-quote-and-special.cha"),
-            vec!["+\"/.", ".", "+\"."],
+            &["+\"/.", ".", "+\"."][..],
+            None,
         ),
     ] {
-        let name = TranscriptName::Named(FileStem::from_stem("terminators").expect("a stem"));
-        let rules = RuleSelection::new();
-        let seed = AdmittedSeed::admit(&parser, source, name, rules)?;
-        assert_eq!(seed.name(), name);
-        assert_eq!(seed.rules(), rules);
-        assert_eq!(seed.source(), source);
+        let seed = AdmittedSeed::admit(
+            &parser,
+            source,
+            TranscriptName::Anonymous,
+            RuleSelection::new(),
+        )?;
         let candidates = seed.terminator_deletions().collect::<Result<Vec<_>, _>>()?;
         assert_eq!(candidates.len(), expected.len());
-        for (candidate, removed) in candidates.iter().zip(expected) {
-            assert_eq!(candidate.removed(), removed);
-            let range = candidate.range();
-            let mut restored = candidate.render();
-            restored.insert_str(range.start, removed);
-            assert_eq!(restored, source);
+        for (index, (candidate, removed)) in candidates.iter().zip(expected).enumerate() {
+            assert_eq!(candidate.removed(), *removed);
+            let mut rendered = candidate.render();
+            if let Some(promoted) = promoted {
+                assert_eq!(promoted.get(index), Some(&rendered.as_str()));
+            }
+            rendered.insert_str(candidate.range().start, removed);
+            assert_eq!(rendered, source);
         }
     }
     Ok(())
 }
 
-#[test]
-fn standard_terminator_deletions_match_promoted_specs() -> anyhow::Result<()> {
-    let parser = TreeSitterParser::new()?;
-    let source = include_str!("../../../corpus/reference/content/terminators-standard.cha");
-    assert_eq!(
-        source,
-        include_str!(
-            "../../../crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E305_standard_terminator_deletions_1.cha"
-        )
-    );
-    let seed = AdmittedSeed::admit(
-        &parser,
-        source,
-        TranscriptName::Anonymous,
-        RuleSelection::new(),
-    )?;
-    let candidates = seed.terminator_deletions().collect::<Result<Vec<_>, _>>()?;
-    let promoted = [
-        include_str!(
-            "../../../crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E305_standard_terminator_deletions_2.cha"
-        ),
-        include_str!(
-            "../../../crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E305_standard_terminator_deletions_3.cha"
-        ),
-        include_str!(
-            "../../../crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E305_standard_terminator_deletions_4.cha"
-        ),
-        include_str!(
-            "../../../crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E305_standard_terminator_deletions_5.cha"
-        ),
-    ];
-    assert_eq!(candidates.len(), promoted.len());
-    for ((candidate, promoted), removed) in
-        candidates.iter().zip(promoted).zip([".", "?", "!", "."])
-    {
-        assert_eq!(candidate.removed(), removed);
-        assert_eq!(candidate.render(), promoted);
-        let mut restored = candidate.render();
-        restored.insert_str(candidate.range().start, removed);
-        assert_eq!(restored, source);
-    }
-    Ok(())
-}
-
+/// Guards: parse failure and filename-policy invalidity refuse seed capability distinctly
+/// Kind: boundary
+/// Not a type: AdmittedSeed binds validated source, transcript name, rules and computed model;
+///   deletion candidates borrow exact source ranges and remain explicitly unreviewed proposals. Raw
+///   source/name inputs can fail different admission phases.
+/// State: [runtime-tools-mutation-candidates-state]
+/// Concurrency: [runtime-tools-mutation-candidates-isolation]
 #[test]
 fn malformed_and_semantically_invalid_seeds_are_refused() -> anyhow::Result<()> {
     let parser = TreeSitterParser::new()?;
-    let malformed = include_str!(
-        "../../../crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E316_speaker_colon_2.cha"
-    );
+    let malformed =
+        include_str!("../../rules/E316/delete-only-the-colon-while-retaining-the-required-tab.cha");
     assert!(matches!(
         AdmittedSeed::admit(&parser, malformed, TranscriptName::Anonymous, RuleSelection::new()),
         Err(SeedRejection::Parse(diagnostics)) if !diagnostics.is_empty()
     ));
-    let media = include_str!(
-        "../../../crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E531_2.cha"
-    );
+    let media = include_str!("../../rules/E531/other_sample.cha");
     AdmittedSeed::admit(
         &parser,
         media,
-        TranscriptName::Named(FileStem::from_stem("media_sample").expect("a stem")),
+        TranscriptName::Named(FileStem::from_stem("media_sample")?),
         RuleSelection::new(),
     )?;
     assert!(matches!(
-        AdmittedSeed::admit(&parser, media, TranscriptName::Named(FileStem::from_stem("other_sample").expect("a stem")), RuleSelection::new()),
+        AdmittedSeed::admit(&parser, media, TranscriptName::Named(FileStem::from_stem("other_sample")?), RuleSelection::new()),
         Err(SeedRejection::Validation(diagnostics)) if diagnostics.iter().any(|error| error.code.to_string() == "E531")
     ));
     Ok(())
 }
 
+/// Guards: legal absent CA terminator yields no invented deletion
+/// Kind: policy
+/// Not a type: AdmittedSeed binds validated source, transcript name, rules and computed model;
+///   deletion candidates borrow exact source ranges and remain explicitly unreviewed proposals.
+///   Real source absence must not fabricate candidate extent under either current policy.
+/// State: [runtime-tools-mutation-candidates-state]
+/// Concurrency: [runtime-tools-mutation-candidates-isolation]
 #[test]
 fn ca_absent_terminator_admits_no_deletion_under_either_policy() -> anyhow::Result<()> {
     let parser = TreeSitterParser::new()?;
     let source = include_str!(
-        "../../../crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E305_3.cha"
+        "../../rules/E305/conversation-analysis-mode-waives-the-terminator-requirement.cha"
     );
     for rules in [
         RuleSelection::new(),
@@ -123,7 +116,9 @@ fn ca_absent_terminator_admits_no_deletion_under_either_policy() -> anyhow::Resu
         let seed = AdmittedSeed::admit(
             &parser,
             source,
-            TranscriptName::Named(FileStem::from_stem("E305_3").expect("a stem")),
+            TranscriptName::Named(FileStem::from_stem(
+                "conversation-analysis-mode-waives-the-terminator-requirement",
+            )?),
             rules,
         )?;
         assert_eq!(seed.rules(), rules);
@@ -132,13 +127,22 @@ fn ca_absent_terminator_admits_no_deletion_under_either_policy() -> anyhow::Resu
     Ok(())
 }
 
+/// Guards: CA completion admits default candidate but strict rule rejects its seed
+/// Kind: policy
+/// Not a type: AdmittedSeed binds validated source, transcript name, rules and computed model;
+///   deletion candidates borrow exact source ranges and remain explicitly unreviewed proposals.
+///   Different rule selections establish different real source-validity scopes.
+/// State: [runtime-tools-mutation-candidates-state]
+/// Concurrency: [runtime-tools-mutation-candidates-isolation]
 #[test]
 fn ca_other_completion_requires_selected_strict_linker_rule() -> anyhow::Result<()> {
     let parser = TreeSitterParser::new()?;
     let source = include_str!(
-        "../../../crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E354_4.cha"
+        "../../rules/E354/ca-terminator-exemption-does-not-invent-trailing-off-evidenc.cha"
     );
-    let name = TranscriptName::Named(FileStem::from_stem("E354_4").expect("a stem"));
+    let name = TranscriptName::Named(FileStem::from_stem(
+        "ca-terminator-exemption-does-not-invent-trailing-off-evidenc",
+    )?);
     let seed = AdmittedSeed::admit(&parser, source, name, RuleSelection::new())?;
     let candidates = seed.terminator_deletions().collect::<Result<Vec<_>, _>>()?;
     assert_eq!(candidates.len(), 1);
@@ -154,16 +158,25 @@ fn ca_other_completion_requires_selected_strict_linker_rule() -> anyhow::Result<
     Ok(())
 }
 
+/// Guards: valid strict completion yields both exact reversible terminator deletions
+/// Kind: contract
+/// Not a type: AdmittedSeed binds validated source, transcript name, rules and computed model;
+///   deletion candidates borrow exact source ranges and remain explicitly unreviewed proposals.
+///   Actual source terminator boundaries determine the two candidate edits.
+/// State: [runtime-tools-mutation-candidates-state]
+/// Concurrency: [runtime-tools-mutation-candidates-isolation]
 #[test]
 fn strict_valid_other_completion_has_two_complete_deletions() -> anyhow::Result<()> {
     let parser = TreeSitterParser::new()?;
     let source = include_str!(
-        "../../../crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E354_2.cha"
+        "../../rules/E354/other-completion-follows-an-explicitly-trailing-off-turn.cha"
     );
     let seed = AdmittedSeed::admit(
         &parser,
         source,
-        TranscriptName::Named(FileStem::from_stem("E354_2").expect("a stem")),
+        TranscriptName::Named(FileStem::from_stem(
+            "other-completion-follows-an-explicitly-trailing-off-turn",
+        )?),
         RuleSelection::new().with_strict_linkers(),
     )?;
     let candidates = seed.terminator_deletions().collect::<Result<Vec<_>, _>>()?;
@@ -183,6 +196,13 @@ fn strict_valid_other_completion_has_two_complete_deletions() -> anyhow::Result<
     Ok(())
 }
 
+/// Guards: timed deletion candidates preserve every neighboring byte and match promoted specs
+/// Kind: wire
+/// Not a type: AdmittedSeed binds validated source, transcript name, rules and computed model;
+///   deletion candidates borrow exact source ranges and remain explicitly unreviewed proposals.
+///   Byte-level removal must not absorb media or dependent source payloads.
+/// State: [runtime-tools-mutation-candidates-state]
+/// Concurrency: [runtime-tools-mutation-candidates-isolation]
 #[test]
 fn timed_seed_keeps_bullets_pictures_and_dependent_tiers_intact() -> anyhow::Result<()> {
     let parser = TreeSitterParser::new()?;
@@ -190,28 +210,29 @@ fn timed_seed_keeps_bullets_pictures_and_dependent_tiers_intact() -> anyhow::Res
     let seed = AdmittedSeed::admit(
         &parser,
         source,
-        TranscriptName::Named(FileStem::from_stem("media-bullets").expect("a stem")),
+        TranscriptName::Named(FileStem::from_stem("media-bullets")?),
         RuleSelection::new(),
     )?;
     let candidates = seed.terminator_deletions().collect::<Result<Vec<_>, _>>()?;
     assert_eq!(candidates.len(), 2);
     let promoted = [
-        include_str!(
-            "../../../crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E305_timed_terminators_2.cha"
-        ),
-        include_str!(
-            "../../../crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E305_timed_terminators_3.cha"
-        ),
+        include_str!("../../rules/E305/delete-only-the-first-period.cha"),
+        include_str!("../../rules/E305/delete-only-the-second-question-mark.cha"),
     ];
+    // Each promoted example's `@Media` names its own file (E531), so the
+    // comparisons set that one line aside; every other byte must agree.
+    fn without_media(text: &str) -> String {
+        text.split_inclusive('\n')
+            .filter(|line| !line.starts_with("@Media:\t"))
+            .collect()
+    }
     assert_eq!(
-        source,
-        include_str!(
-            "../../../crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E305_timed_terminators_1.cha"
-        )
+        without_media(source),
+        without_media(include_str!("../../rules/E305/timed-reference-control.cha"))
     );
     for ((candidate, removed), promoted) in candidates.iter().zip([".", "?"]).zip(promoted) {
         assert_eq!(candidate.removed(), removed);
-        assert_eq!(candidate.render(), promoted);
+        assert_eq!(without_media(&candidate.render()), without_media(promoted));
         let mut restored = candidate.render();
         restored.insert_str(candidate.range().start, removed);
         assert_eq!(restored, source);
@@ -219,12 +240,17 @@ fn timed_seed_keeps_bullets_pictures_and_dependent_tiers_intact() -> anyhow::Res
     Ok(())
 }
 
+/// Guards: candidate CLI retains seed/name/rules while invalid seeds publish no stdout
+/// Kind: journey
+/// Not a type: AdmittedSeed binds validated source, transcript name, rules and computed model;
+///   deletion candidates borrow exact source ranges and remain explicitly unreviewed proposals.
+///   Actual child protocol and runtime admission must never promote proposals into diagnostic
+///   claims.
+/// State: [runtime-tools-mutation-candidates-state]
+/// Concurrency: [runtime-tools-mutation-candidates-isolation]
 #[test]
 fn cli_retains_seed_provenance_and_refuses_invalid_input_without_output() -> anyhow::Result<()> {
-    let root = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .as_path()
-        .to_owned();
+    let root = generators::repo_paths::RepoRoot::resolve(None)?;
     let input = root.join("corpus/reference/content/terminators-standard.cha");
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_mutation_candidates"))
         .arg(&input)
@@ -248,15 +274,17 @@ fn cli_retains_seed_provenance_and_refuses_invalid_input_without_output() -> any
         assert!(candidate.get("expected_error").is_none());
     }
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_mutation_candidates"))
-        .arg(root.join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E316_speaker_colon_2.cha"))
+        .arg(
+            root.join("spec/rules/E316/delete-only-the-colon-while-retaining-the-required-tab.cha"),
+        )
         .output()?;
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("seed parsing was not diagnostic-free")
     );
-    let ca_other_completion =
-        root.join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E354_4.cha");
+    let ca_other_completion = root
+        .join("spec/rules/E354/ca-terminator-exemption-does-not-invent-trailing-off-evidenc.cha");
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_mutation_candidates"))
         .arg(&ca_other_completion)
         .output()?;

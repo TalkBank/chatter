@@ -1,46 +1,33 @@
-//! `%pho` hover resolver, shows phonological transcription with aligned main-tier word.
-//!
-//! Resolves the `%pho` item under the cursor and looks up the corresponding
-//! main-tier word via `AlignmentSet.pho` to display both the phonological form
-//! and the orthographic word it annotates.
+//! Dependent hover retains selected membership and its canonical source payload.
 
-use super::helpers::{
-    find_pho_item_index_at_offset, find_source_index_for_target, position_to_offset,
-};
-use crate::alignment::finders::get_alignable_content_by_index;
-use crate::alignment::formatters::{format_content_item, format_pho_item};
+use crate::alignment::formatters::format_pho_item;
 use crate::alignment::types::AlignmentHoverInfo;
-use talkbank_model::model::Utterance;
-use tower_lsp::lsp_types::Position;
+use crate::alignment::view::{
+    ModelPhonology, NativeUtteranceView, Phonology, TierDomain, TierView,
+};
+use talkbank_model::model::{PhoItem, WriteChat};
 
-/// Build hover info for a `%pho` item under the cursor.
 pub fn find_pho_tier_hover_info(
-    utterance: &Utterance,
-    tree: &tree_sitter::Tree,
-    position: Position,
-    document: &str,
+    source_view: &NativeUtteranceView<'_>,
 ) -> Option<AlignmentHoverInfo> {
-    // Get pho tier and alignment
-    let pho_tier = utterance.pho()?;
-    let pho_alignment = utterance.alignments.as_ref()?.pho.as_ref()?;
+    find_phonology::<Phonology>(source_view)
+}
 
-    let offset = position_to_offset(document, position);
-    let pho_idx = find_pho_item_index_at_offset(tree, pho_tier.location.span()?, offset)?;
+pub fn find_mod_tier_hover_info(
+    source_view: &NativeUtteranceView<'_>,
+) -> Option<AlignmentHoverInfo> {
+    find_phonology::<ModelPhonology>(source_view)
+}
 
-    // Get the pho token
-    let pho_token = pho_tier.items.get(pho_idx)?;
-
-    // Build hover info
-    let mut info =
-        AlignmentHoverInfo::new("Phonological Transcription", format_pho_item(pho_token));
-
-    // Look up alignment to main tier
-    if let Some(main_idx) = find_source_index_for_target(&pho_alignment.pairs, pho_idx)
-        && let Some(main_content) =
-            get_alignable_content_by_index(&utterance.main.content.content, main_idx)
-    {
-        info.aligned_to_main = Some(format_content_item(main_content));
-    }
-
+fn find_phonology<D: TierDomain<Item = PhoItem>>(
+    source_view: &NativeUtteranceView<'_>,
+) -> Option<AlignmentHoverInfo> {
+    let view = TierView::<D, _>::new(source_view)?;
+    let selected = view.at_target()?;
+    let mut info = AlignmentHoverInfo::new(
+        "Phonological Transcription",
+        format_pho_item(selected.item()),
+    );
+    info.aligned_to_main = selected.source().map(|source| source.to_chat_string());
     Some(info)
 }

@@ -28,9 +28,9 @@
 //!
 //! # References
 //!
-//! - [Main Tier](https://talkbank.org/0info/manuals/CHAT.html#Main_Tier)
+//! - [Main Tier](https://talkbank.org/0info/manuals/CHAT.html#Utterances)
 //! - [Group](https://talkbank.org/0info/manuals/CHAT.html#Group)
-//! - [Scoped Symbols](https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols)
+//! - [Scoped Symbols](https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes)
 //! - [Error Coding](https://talkbank.org/0info/manuals/CHAT.html#Error_Coding)
 
 mod types;

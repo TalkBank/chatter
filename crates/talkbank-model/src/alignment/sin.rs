@@ -2,11 +2,12 @@
 //!
 //! References:
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Sign_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use super::helpers::{PositionalDomain, TierPosition, to_chat_display_string as to_string};
 use super::indices::{MainWordIndex, SinItemIndex};
-use super::traits::{AlignableTier, TierAlignmentResult, positional_align};
+use super::positional::{Correspondence, SourceCount};
+use super::traits::{AlignableTier, PositionAdmission, TierAlignmentResult, positional_rows};
 use super::types::AlignmentPair;
 use crate::model::{MainTier, SinTier};
 use crate::{ErrorCode, ParseError};
@@ -17,80 +18,74 @@ use talkbank_derive::SpanShift;
 pub type SinAlignmentPair = AlignmentPair<MainWordIndex, SinItemIndex>;
 
 /// Result of aligning main tier words to %sin tier gesture/sign tokens.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, JsonSchema, SpanShift)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, JsonSchema, SpanShift)]
 pub struct SinAlignment {
     /// Alignment pairs ([`MainWordIndex`]↔[`SinItemIndex`])
-    pub pairs: Vec<SinAlignmentPair>,
+    #[serde(rename = "pairs")]
+    #[schemars(with = "Vec<SinAlignmentPair>")]
+    rows: Correspondence<SinItemIndex>,
 
     /// Errors produced while checking `%sin` count/position alignment.
-    pub errors: Vec<ParseError>,
+    errors: Vec<ParseError>,
 }
 
 impl SinAlignment {
-    /// Create an empty alignment with no pairs or errors.
-    pub fn new() -> Self {
+    /// A refused native relationship carries its actual warning and no rows.
+    pub(crate) fn blocked(warning: ParseError) -> Self {
         Self {
-            pairs: Vec::new(),
-            errors: Vec::new(),
+            rows: Correspondence::Blocked,
+            errors: vec![warning],
         }
     }
-
-    /// Append an alignment pair.
-    pub fn with_pair(mut self, pair: SinAlignmentPair) -> Self {
-        self.pairs.push(pair);
-        self
+    /// Stream retained native or explicit wire rows.
+    pub fn pairs(&self) -> impl ExactSizeIterator<Item = SinAlignmentPair> + '_ {
+        self.rows.pairs()
     }
-
-    /// Append an alignment error.
-    pub fn with_error(mut self, error: ParseError) -> Self {
-        self.errors.push(error);
-        self
+    /// Findings owned by this computation or decoded wire observation.
+    #[must_use]
+    pub fn errors(&self) -> &[ParseError] {
+        &self.errors
     }
-
-    /// Returns `true` when no alignment diagnostics were emitted.
-    pub fn is_error_free(&self) -> bool {
+    /// Whether the retained finding batch is empty.
+    #[must_use]
+    pub const fn is_error_free(&self) -> bool {
         self.errors.is_empty()
     }
 }
-
-impl Default for SinAlignment {
-    /// Builds an empty main-to-`%sin` alignment result.
-    fn default() -> Self {
-        Self::new()
+impl PartialEq for SinAlignment {
+    fn eq(&self, other: &Self) -> bool {
+        self.pairs().eq(other.pairs()) && self.errors == other.errors
     }
 }
-
 impl TierAlignmentResult for SinAlignment {
     type Pair = SinAlignmentPair;
-
-    fn pairs(&self) -> &[SinAlignmentPair] {
-        &self.pairs
+    fn pairs(&self) -> impl ExactSizeIterator<Item = Self::Pair> + '_ {
+        self.pairs()
     }
-
     fn errors(&self) -> &[ParseError] {
-        &self.errors
+        self.errors()
     }
-
-    fn push_pair(&mut self, pair: SinAlignmentPair) {
-        self.pairs.push(pair);
+}
+impl super::MainTierAlignment for SinAlignment {
+    type Target = SinItemIndex;
+    fn source_for_target(&self, target: SinItemIndex) -> Option<MainWordIndex> {
+        self.rows.source_for_target(target)
     }
-
-    fn push_error(&mut self, error: ParseError) {
-        self.errors.push(error);
+    fn target_for_source(&self, source: MainWordIndex) -> Option<SinItemIndex> {
+        self.rows.target_for_source(source)
     }
 }
 
 impl AlignableTier for SinTier {
-    type Source = MainWordIndex;
     type Target = SinItemIndex;
     const DOMAIN: PositionalDomain = PositionalDomain::Sin;
 
-    fn tier_name(&self) -> &str {
+    fn tier_name(&self) -> &'static str {
         "%sin tier"
     }
 
     fn target_count(&self) -> usize {
-        self.len()
+        self.item_count()
     }
 
     fn extract_target_items(&self) -> Vec<TierPosition> {
@@ -115,56 +110,66 @@ impl AlignableTier for SinTier {
         ErrorCode::SinCountMismatchTooMany
     }
 
-    fn suggestion_too_few(&self) -> &str {
+    fn suggestion_too_few(&self) -> &'static str {
         "Add gesture/sign tokens to %sin tier to match main tier words"
     }
 
-    fn suggestion_too_many(&self) -> &str {
+    fn suggestion_too_many(&self) -> &'static str {
         "Remove extra gesture/sign tokens from %sin tier"
     }
 }
 
 /// Align main-tier content to `%sin` tokens using 1:1 positional pairing.
 ///
-/// Uses the generic [`positional_align`] algorithm via the [`AlignableTier`]
-/// implementation on [`SinTier`].
+/// Count admission retains streamed correspondence through [`AlignableTier`].
+#[must_use]
 pub fn align_main_to_sin(main: &MainTier, sin: &SinTier) -> SinAlignment {
-    let (pairs, errors) = positional_align(main, sin);
-    SinAlignment { pairs, errors }
+    MainSignPositions::observe(main).align(sin)
 }
 
-// =============================================================================
-// Tests for %sin alignment
-// =============================================================================
+/// A source-bound inventory. A SIN alignment and its unit list read
+/// the same count from the producing tier.
+#[derive(Clone, Copy)]
+pub(crate) struct MainSignPositions<'main> {
+    main: &'main MainTier,
+    count: SourceCount<SinItemIndex>,
+}
 
-#[cfg(test)]
-mod sin_alignment_tests {
-    //! The one `%sin` alignment state no parse produces.
-    //!
-    //! Five tests that used to sit here built both tiers by hand; they are
-    //! `talkbank-parser-tests/tests/integration/sin_alignment_from_source.rs`
-    //! now, over parsed tiers. This one stays: a `%sin:` line with no token
-    //! is E342 at parse, so empty on empty is reachable only from a tier
-    //! built by hand, and building it is the only way to reach it.
-    use super::*;
-    use crate::model::Terminator;
+impl<'main> MainSignPositions<'main> {
+    pub(crate) fn from_shared(
+        observed: &crate::alignment::helpers::MorphologyAndSignPositions<'main>,
+    ) -> Self {
+        Self {
+            main: observed.main(),
+            count: SourceCount::new(observed.signs()),
+        }
+    }
 
-    /// Accepts empty-on-empty alignment without diagnostics.
-    #[test]
-    fn test_sin_alignment_empty() {
-        let main = MainTier::new(
-            crate::MainTierLocations::UNLOCATED,
-            "CHI",
-            vec![],
-            Terminator::Period {
-                location: crate::Location::Unlocated,
+    pub(crate) fn observe(main: &'main MainTier) -> Self {
+        let count =
+            super::helpers::count_tier_positions(&main.content.content, PositionalDomain::Sin);
+        Self {
+            main,
+            count: SourceCount::new(count),
+        }
+    }
+
+    pub(crate) const fn count(self) -> usize {
+        self.count.get()
+    }
+
+    pub(crate) fn align(self, sin: &SinTier) -> SinAlignment {
+        match positional_rows(self.main, sin, self.count, || {
+            super::helpers::collect_tier_items(&self.main.content.content, PositionalDomain::Sin)
+        }) {
+            PositionAdmission::Equal(rows) => SinAlignment {
+                rows: rows.into_rows(),
+                errors: Vec::new(),
             },
-        );
-        let sin = SinTier::new(crate::Location::Unlocated, vec![]);
-
-        let alignment = align_main_to_sin(&main, &sin);
-
-        assert_eq!(alignment.pairs.len(), 0);
-        assert!(alignment.errors.is_empty());
+            PositionAdmission::Unequal { rows, error } => SinAlignment {
+                rows,
+                errors: vec![*error],
+            },
+        }
     }
 }

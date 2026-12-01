@@ -16,7 +16,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Bullets>
 
 use super::empty::{BlankContent, HeaderContent, HeaderText};
-use crate::model::{BulletContent, ChatWriter};
+use crate::model::{BulletContent, ChatWriter, InvalidBulletText};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talkbank_derive::{SemanticEq, SpanShift};
@@ -34,24 +34,42 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// # use talkbank_model::model::{BulletContent, CommentContent};
 /// let forged = CommentContent(BulletContent::empty());
 /// ```
-#[derive(Clone, Debug, PartialEq, Deserialize, SemanticEq, SpanShift)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, SemanticEq, SpanShift)]
 #[serde(try_from = "BulletContent")]
 pub struct CommentContent(BulletContent);
 
+/// A plain-text comment must be nonblank and contain no structural CHAT bytes.
+///
+/// These are distinct admission failures; multiline comments and media use
+/// explicit segments through [`CommentContent::try_from_bullets`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum CommentTextError {
+    /// No visible header content was supplied.
+    #[error(transparent)]
+    Blank(#[from] BlankContent),
+    /// A line break or media delimiter must be represented structurally.
+    #[error(transparent)]
+    Text(#[from] InvalidBulletText),
+}
+
 impl CommentContent {
     /// A plain-text comment from content the one emptiness decision
-    /// admitted, kept exactly as written.
-    pub fn from_content(text: HeaderText<'_>) -> Self {
-        Self(BulletContent::from_text(text.as_str()))
+    /// admitted, kept exactly as written after plain-text admission.
+    ///
+    /// # Errors
+    /// Returns [`InvalidBulletText`] for CR, LF or a media delimiter. Nonblank
+    /// header content alone is not proof that it can be emitted as plain text.
+    pub fn from_content(text: HeaderText<'_>) -> Result<Self, InvalidBulletText> {
+        BulletContent::from_text(text.as_str()).map(Self)
     }
 
-    /// Admits plain text as a comment, refusing blank text.
+    /// Admits plain text as a comment, refusing blank or structural content.
     ///
     /// # Errors
     ///
-    /// [`BlankContent`] when `text` is empty or only whitespace.
-    pub fn try_from_text(text: impl AsRef<str>) -> Result<Self, BlankContent> {
-        HeaderContent::admit(text.as_ref()).map(Self::from_content)
+    /// Returns [`CommentTextError`] for blank text, CR, LF or a media delimiter.
+    pub fn try_from_text(text: impl AsRef<str>) -> Result<Self, CommentTextError> {
+        Ok(Self::from_content(HeaderContent::admit(text.as_ref())?)?)
     }
 
     /// Admits bullet content as a comment when its CHAT form carries a
@@ -77,7 +95,8 @@ impl CommentContent {
     }
 
     /// The bullet content.
-    pub fn as_bullet_content(&self) -> &BulletContent {
+    #[must_use]
+    pub const fn as_bullet_content(&self) -> &BulletContent {
         &self.0
     }
 
@@ -133,24 +152,39 @@ mod tests {
     use crate::model::{BulletContentSegment, Header};
 
     /// Content admitted exactly when what it writes classifies as text.
+    /// Guards: Comment admission agrees with projected text for bullets pictures and continuations.
+    /// Kind: boundary
+    /// Not a type: `CommentContent` consumes bullet segments only after their serialized projection
+    ///   contains actual header content. Independent segment populations may project to blank or
+    ///   content before checked comment construction.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn comment_content_admits_exactly_what_writes_text() {
+    fn comment_content_admits_exactly_what_writes_text() -> Result<(), Box<dyn std::error::Error>> {
         let admitted = [
-            BulletContent::from_text("x"),
+            BulletContent::from_text("x")
+                .map_err(|error| format!("physical-line text: {error:?}"))?,
             BulletContent::new(vec![BulletContentSegment::bullet(0, 10)]),
-            BulletContent::new(vec![BulletContentSegment::picture("a.jpg")]),
+            BulletContent::new(vec![
+                BulletContentSegment::picture("a.jpg")
+                    .map_err(|error| format!("picture filename: {error:?}"))?,
+            ]),
             BulletContent::new(vec![
                 BulletContentSegment::continuation(),
-                BulletContentSegment::text("late"),
+                BulletContentSegment::text("late")
+                    .map_err(|error| format!("physical-line text: {error:?}"))?,
             ]),
         ];
         let refused = [
             BulletContent::empty(),
-            BulletContent::from_text(""),
-            BulletContent::from_text(" \t"),
+            BulletContent::from_text("")
+                .map_err(|error| format!("physical-line text: {error:?}"))?,
+            BulletContent::from_text(" \t")
+                .map_err(|error| format!("physical-line text: {error:?}"))?,
             BulletContent::new(vec![BulletContentSegment::continuation()]),
             BulletContent::new(vec![
-                BulletContentSegment::text("   "),
+                BulletContentSegment::text("   ")
+                    .map_err(|error| format!("physical-line text: {error:?}"))?,
                 BulletContentSegment::continuation(),
             ]),
         ];
@@ -178,13 +212,25 @@ mod tests {
                 "{written:?}"
             );
         }
-        assert_eq!(CommentContent::try_from_text(" "), Err(BlankContent));
+        assert_eq!(
+            CommentContent::try_from_text(" "),
+            Err(CommentTextError::Blank(BlankContent)),
+        );
+        Ok(())
     }
 
     /// JSON refuses a blank comment, which would write `@Comment:` and a tab
     /// and reparse as the empty header; a comment with content roundtrips.
+    /// Guards: Comment JSON refuses blank projections and preserves admitted text.
+    /// Kind: wire
+    /// Not a type: `CommentContent` consumes bullet segments only after their serialized projection
+    ///   contains actual header content. External empty space-only and continuation-only segment
+    ///   lists must fail recursive header admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn comment_json_refuses_blank_content_and_roundtrips() {
+    fn comment_json_refuses_blank_content_and_roundtrips() -> Result<(), Box<dyn std::error::Error>>
+    {
         for wire in [
             r#"{"type":"comment","content":{"segments":[]}}"#,
             r#"{"type":"comment","content":{"segments":[{"type":"text","text":"  "}]}}"#,
@@ -193,17 +239,20 @@ mod tests {
             assert!(serde_json::from_str::<Header>(wire).is_err(), "{wire}");
         }
         let header = Header::Comment {
-            content: CommentContent::try_from_text("see 0_10").expect("content"),
+            content: CommentContent::try_from_text("see 0_10")
+                .map_err(|error| format!("content: {error:?}"))?,
         };
-        let wire = serde_json::to_string(&header).expect("serialize");
+        let wire =
+            serde_json::to_string(&header).map_err(|error| format!("serialize: {error:?}"))?;
         assert_eq!(
             wire,
             r#"{"type":"comment","content":{"segments":[{"type":"text","text":"see 0_10"}]}}"#
         );
         assert_eq!(
-            serde_json::from_str::<Header>(&wire).expect("admit"),
+            serde_json::from_str::<Header>(&wire).map_err(|error| format!("admit: {error:?}"))?,
             header
         );
         assert_eq!(header.to_chat(), "@Comment:\tsee 0_10");
+        Ok(())
     }
 }

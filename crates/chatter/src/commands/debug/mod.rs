@@ -8,17 +8,16 @@ mod report;
 mod retag_language;
 mod sanitize;
 
-pub use fix_s::*;
-pub use join_retrace::*;
-pub use linker::*;
-pub use overlap::*;
+pub(super) use fix_s::run_fix_s;
+pub(super) use join_retrace::run_join_retrace;
+pub(super) use linker::run_linker_audit;
+pub(super) use overlap::run_overlap_audit;
 pub use report::AuditError;
-pub use retag_language::*;
-pub use sanitize::*;
+pub(super) use retag_language::run_retag_language;
+pub(super) use sanitize::run_sanitize;
 
-use super::publication::{PublicationError, SourceSnapshot};
+use super::publication::{PublicationError, RepairOrigin, SourceSnapshot};
 use std::path::{Path, PathBuf};
-use talkbank_model::WriteChat;
 
 pub(super) fn pct(n: usize, total: usize) -> String {
     if total == 0 {
@@ -79,8 +78,7 @@ pub(super) fn transcripts_and_parser(
 /// unedited model is the only point where faithfulness is a clean question with
 /// a byte-exact answer.
 pub(super) struct InPlace {
-    source: SourceSnapshot,
-    file: talkbank_model::model::ChatFile,
+    file: talkbank_transform::source_edit::SourceBoundEdit<'static, RepairOrigin>,
 }
 
 /// Whether [`InPlace::commit`] should actually touch the file.
@@ -110,6 +108,15 @@ pub(super) enum Committed {
     Unchanged,
 }
 
+/// Edit admission and filesystem publication have distinct failure policies.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum TransformCommitError {
+    #[error(transparent)]
+    Admission(#[from] talkbank_model::RefusedChatEdit),
+    #[error(transparent)]
+    Publication(#[from] PublicationError),
+}
+
 impl InPlace {
     /// Read and parse `path` for editing, or report why it cannot be edited.
     ///
@@ -124,8 +131,8 @@ impl InPlace {
                 return None;
             }
         };
-        let file = parse_or_report(parser, &path, source.text())?;
-        if !reproduces(&file, source.text()) {
+        let file = parse_error_free_or_report(parser, &path, source.text())?;
+        let Ok(file) = source.start_repair(file) else {
             eprintln!(
                 "ERROR: refusing to rewrite {}: parsing it does not reproduce it byte for byte,\n\
                  \x20      so an in-place edit would also write whatever the parse dropped.\n\
@@ -134,33 +141,36 @@ impl InPlace {
                 path.display()
             );
             return None;
-        }
-        Some(Self { source, file })
+        };
+        Some(Self { file })
     }
 
     /// The model, for the caller's edit.
     ///
-    /// A borrow rather than an `edit(FnOnce)` wrapper: the wrapper gated
-    /// nothing, marked nothing dirty and enforced no ordering (`commit`
-    /// consumes `self` whether or not it ran), so all three callers paid a
-    /// closure to reach a field. What enforces the sequence is that `open` is
-    /// the only constructor and `commit` the only writer.
-    pub(super) fn model_mut(&mut self) -> &mut talkbank_model::model::ChatFile {
-        &mut self.file
+    /// The pending edit owns mutable access. Completion consumes it through
+    /// recovery admission and rendering before creating publication authority.
+    pub(super) fn model_mut(&mut self) -> &mut talkbank_model::ChatFileEdit {
+        self.file.model_mut()
     }
 
-    /// Serialize the edited model over the source file.
+    /// Write the source bytes plus the edit over the source file.
     ///
-    /// An unchanged model never reaches staging. Changed models retain their
-    /// source identity through the shared staged publication boundary.
-    pub(super) fn commit(self, mode: Commit) -> Result<Committed, PublicationError> {
-        if reproduces(&self.file, self.source.text()) {
+    /// A repair claims no validity: every untouched line is copied from the
+    /// source byte for byte, only the edited lines are rendered, and the
+    /// diagnostics the edited file still has are reported (to stderr), not
+    /// made a reason to refuse the repair. An unchanged file never reaches
+    /// staging. Changed files retain their source identity through the
+    /// shared staged publication boundary.
+    pub(super) fn commit(self, mode: Commit) -> Result<Committed, TransformCommitError> {
+        let (source, text, model) = SourceSnapshot::finish_repair(self.file.finish()?);
+        report_remaining(source.path(), model);
+        if text == source.text() {
             return Ok(Committed::Unchanged);
         }
         match mode {
             Commit::DryRun => Ok(Committed::WouldWrite),
             Commit::Write => {
-                super::publication::publish_transform(self)?;
+                super::publication::publish_transform(PreparedTransform { source, text })?;
                 Ok(Committed::Wrote)
             }
         }
@@ -168,84 +178,103 @@ impl InPlace {
 
     /// The path being edited, for a caller's own reporting.
     pub(super) fn path(&self) -> &Path {
-        self.source.path()
-    }
-
-    /// Transfer the admitted model and its source to the publication owner.
-    pub(super) fn into_parts(self) -> (SourceSnapshot, talkbank_model::model::ChatFile) {
-        (self.source, self.file)
+        self.file.origin().path()
     }
 }
 
-/// Whether serializing `file` reproduces `source` byte for byte.
-///
-/// Streams the comparison instead of building a second copy of the file. The
-/// straightforward `file.to_chat_string() == source` allocated a whole extra
-/// copy per file, in commands that recurse into directories, and on the passing
-/// path that copy is byte-identical to the `source` the caller already holds.
-/// This also stops at the FIRST differing byte, where the allocating form
-/// serialized the whole model before noticing.
-fn reproduces(file: &talkbank_model::model::ChatFile, source: &str) -> bool {
-    /// A `fmt::Write` sink that consumes `rest` as the serializer produces it.
-    struct CompareTo<'a> {
-        rest: &'a str,
+/// Report the errors an edited file still has. A repair fixes one defect and
+/// writes even when others remain; the person running it is told which.
+fn report_remaining(path: &Path, mut edited: talkbank_model::ChatFile) {
+    let errors = talkbank_model::ErrorCollector::new();
+    edited.report(
+        talkbank_model::validation::ReportCoverage::complete(),
+        &errors,
+        talkbank_model::model::TranscriptName::for_path(path),
+    );
+    let remaining: Vec<_> = errors
+        .into_vec()
+        .into_iter()
+        .filter(|error| error.is_error())
+        .collect();
+    if !remaining.is_empty() {
+        eprintln!(
+            "WARNING: {} still has {} error(s) after this repair: {}",
+            path.display(),
+            remaining.len(),
+            talkbank_model::ParseErrors::from(remaining)
+        );
     }
-    impl std::fmt::Write for CompareTo<'_> {
-        fn write_str(&mut self, s: &str) -> std::fmt::Result {
-            match self.rest.strip_prefix(s) {
-                Some(rest) => {
-                    self.rest = rest;
-                    Ok(())
-                }
-                // Aborts the walk. `write_chat` propagates the error, so the
-                // serializer stops at the first divergence.
-                None => Err(std::fmt::Error),
-            }
-        }
-    }
-
-    let mut sink = CompareTo { rest: source };
-    file.write_chat(&mut sink).is_ok() && sink.rest.is_empty()
 }
 
-/// Parse `source` (already read from `path`) and report, rather than abort,
-/// on failure.
+/// Completed edit bytes tied to the source snapshot selected before mutation.
+/// Only edit admission and serialization in `InPlace::commit` construct this.
+pub(super) struct PreparedTransform {
+    source: SourceSnapshot,
+    text: String,
+}
+
+impl PreparedTransform {
+    pub(super) fn into_parts(self) -> (SourceSnapshot, String) {
+        (self.source, self.text)
+    }
+}
+
+/// Parse `source` (already read from `path`) for an in-place edit, and
+/// report, rather than abort, on failure.
 ///
-/// A multi-file command must not let one unparsable file kill the whole
-/// run: that was the `fix-s`/`join-retrace` defect (`die()` on the first
-/// bad file aborted every remaining path argument). A
-/// [`talkbank_parser::ParseProduct::Built`] hands back its `ChatFile`
-/// unconditionally, since a document that needed recovery is invalid but
-/// not empty; its diagnostics are reported as a warning rather than
-/// dropped. A [`talkbank_parser::ParseProduct::Unbuildable`] is reported
-/// as an error and this returns `None`, so the caller can `continue` to
-/// the next file.
-pub(super) fn parse_or_report(
+/// A multi-file command must not let one bad file kill the whole run: that
+/// was the `fix-s`/`join-retrace` defect (`die()` on the first bad file
+/// aborted every remaining path argument). So this returns `None` after
+/// reporting, and the caller `continue`s to the next file.
+///
+/// An in-place edit writes its model over the source, so the model must be
+/// error-free: a file whose parse reported an error is refused, with its
+/// diagnostics, and left untouched (a recovered model is not the file: an
+/// unreadable tier keeps no text). Warnings are reported and the edit goes on.
+fn parse_error_free_or_report(
     parser: &talkbank_parser::TreeSitterParser,
     path: &Path,
     source: &str,
-) -> Option<talkbank_model::model::ChatFile> {
-    match parser.parse_chat_file(source) {
-        talkbank_parser::ParseProduct::Built { file, diagnostics } => {
-            if !diagnostics.is_empty() {
+) -> Option<talkbank_model::ErrorFreeChatFile> {
+    match talkbank_model::ErrorFreeChatFile::admit(parser.parse_chat_file(source)) {
+        Ok(file) => {
+            if !file.warnings().is_empty() {
                 // Reports what was OBSERVED and stops there: what happens next
                 // differs by caller, so each caller says its own outcome.
                 eprintln!(
                     "WARNING: {} parse diagnostic(s) for {}: {}",
-                    diagnostics.len(),
+                    file.warnings().len(),
                     path.display(),
-                    talkbank_model::ParseErrors::from(diagnostics)
+                    talkbank_model::ParseErrors::from(file.warnings().to_vec())
                 );
             }
             Some(file)
         }
-        talkbank_parser::ParseProduct::Unbuildable { diagnostics } => {
+        Err(refusal) => {
             eprintln!(
-                "ERROR: parse failed for {}: {}",
+                "ERROR: refusing to rewrite {}: it has parse errors and must be fixed first: {}",
                 path.display(),
-                talkbank_model::ParseErrors::from(diagnostics)
+                talkbank_model::ParseErrors::from(refusal.diagnostics().to_vec())
             );
             None
         }
     }
+}
+
+/// Parse an audit input, which must be error-free: an audit counts what a
+/// file contains, and a recovered model does not say that.
+///
+/// # Errors
+/// [`AuditError::ParseErrors`] with the parse diagnostics.
+pub(super) fn parse_audit_input(
+    parser: &talkbank_parser::TreeSitterParser,
+    path: &Path,
+    source: &str,
+) -> Result<talkbank_model::ErrorFreeChatFile, AuditError> {
+    talkbank_model::ErrorFreeChatFile::admit(parser.parse_chat_file(source)).map_err(|refusal| {
+        AuditError::ParseErrors {
+            path: path.to_owned(),
+            diagnostics: talkbank_model::ParseErrors::from(refusal.diagnostics().to_vec()),
+        }
+    })
 }

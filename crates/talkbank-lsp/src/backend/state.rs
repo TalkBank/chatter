@@ -3,9 +3,9 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use dashmap::DashMap;
 use std::sync::atomic::AtomicU64;
@@ -95,7 +95,7 @@ impl Backend {
         let Some(analysis) = self.analyses.get(uri) else {
             return ParseState::Absent;
         };
-        if analysis.for_source(&source.source).is_some() && analysis.is_parsed() {
+        if analysis.for_source(source.source()).is_some() && analysis.is_parsed() {
             ParseState::Clean
         } else {
             ParseState::PendingOrRecovered

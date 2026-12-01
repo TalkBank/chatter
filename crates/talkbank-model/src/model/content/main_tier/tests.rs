@@ -33,24 +33,31 @@ use crate::model::{
 };
 
 /// Generates wor tier produces flat words with timing.
+/// Guards: Flat WOR generation copies word-level timing and preserves untimed words.
+/// Kind: contract
+/// Not a type: The raw in-memory main tier owns consumer-supplied word bullets before generating a
+///   WOR projection. Forced-alignment consumers can supply inline bullets that main-tier CHAT
+///   parsing never produces.
+/// State: none
+/// Concurrency: none
 #[test]
 fn generate_wor_tier_produces_flat_words_with_timing() -> Result<(), String> {
     let mut timed = Word::new(
         crate::Location::Unlocated,
-        crate::WordText::from(crate::non_empty_literal!("hello")),
+        crate::WordText::from(crate::word_text!("hello")),
     );
     timed.inline_bullet = Some(Bullet::new(crate::Location::Unlocated, 100, 200));
     let plain = Word::new(
         crate::Location::Unlocated,
-        crate::WordText::from(crate::non_empty_literal!("world")),
+        crate::WordText::from(crate::word_text!("world")),
     );
 
     let main = MainTier::new(
         crate::MainTierLocations::UNLOCATED,
         "CHI",
         vec![
-            UtteranceContent::Word(Box::new(timed.clone())),
-            UtteranceContent::Word(Box::new(plain.clone())),
+            UtteranceContent::Word(Box::new(timed)),
+            UtteranceContent::Word(Box::new(plain)),
         ],
         Terminator::Period {
             location: crate::Location::Unlocated,
@@ -76,17 +83,24 @@ fn generate_wor_tier_produces_flat_words_with_timing() -> Result<(), String> {
 }
 
 /// Generates wor tier extracts words from groups.
+/// Guards: Grouped WOR generation preserves nested word-level timing.
+/// Kind: contract
+/// Not a type: The raw in-memory main tier owns consumer-supplied word bullets before generating a
+///   WOR projection. An in-memory group containing a timed hello must flatten without losing its
+///   50-to-150 interval.
+/// State: none
+/// Concurrency: none
 #[test]
 fn generate_wor_tier_extracts_words_from_groups() -> Result<(), String> {
     let mut timed = Word::new(
         crate::Location::Unlocated,
-        crate::WordText::from(crate::non_empty_literal!("hello")),
+        crate::WordText::from(crate::word_text!("hello")),
     );
     timed.inline_bullet = Some(Bullet::new(crate::Location::Unlocated, 50, 150));
 
     let group = Group::new(
         crate::Location::Unlocated,
-        BracketedContent::new(vec![BracketedItem::Word(Box::new(timed.clone()))]),
+        BracketedContent::new(vec![BracketedItem::Word(Box::new(timed))]),
     );
 
     let main = MainTier::new(

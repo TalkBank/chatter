@@ -50,7 +50,7 @@ impl Ethnicity {
     }
 
     /// Returns the canonical text representation.
-    fn as_str(&self) -> &str {
+    const fn as_str(&self) -> &str {
         match self {
             Self::White => "White",
             Self::Black => "Black",
@@ -93,7 +93,7 @@ impl SesCode {
     }
 
     /// Returns the canonical text representation.
-    fn as_str(&self) -> &str {
+    const fn as_str(&self) -> &str {
         match self {
             Self::UC => "UC",
             Self::MC => "MC",
@@ -132,6 +132,7 @@ impl SesValue {
     /// comma-separated, e.g. `White UC` or `White,MC`), and falls back to
     /// `Unsupported` for anything else. The input is trimmed before
     /// classification so callers need not pre-trim.
+    #[must_use]
     pub fn from_text(value: &str) -> Self {
         let trimmed = value.trim();
         if trimmed.is_empty() {
@@ -182,6 +183,7 @@ impl SesValue {
     }
 
     /// Returns the original text representation for serialization.
+    #[must_use]
     pub fn as_str(&self) -> String {
         match self {
             Self::EthOnly(eth) => eth.as_str().to_string(),
@@ -243,6 +245,13 @@ impl From<&str> for SesValue {
 mod tests {
     use super::*;
 
+    /// Guards: UC, MC, WC and LI select their corresponding SES-only variants.
+    /// Kind: boundary
+    /// Not a type: Closed SES and ethnicity variants separate recognized values, combined values
+    ///   and retained unsupported text. Raw string admission must choose the specified vocabulary
+    ///   member.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn parse_ses_code() {
         assert!(matches!(
@@ -263,6 +272,13 @@ mod tests {
         ));
     }
 
+    /// Guards: Each named ethnicity selects its corresponding ethnicity-only variant.
+    /// Kind: boundary
+    /// Not a type: Closed SES and ethnicity variants separate recognized values, combined values
+    ///   and retained unsupported text. The closed enum prevents invented variants after admission,
+    ///   while raw spellings still need classification.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn parse_ethnicity() {
         assert!(matches!(
@@ -299,19 +315,36 @@ mod tests {
         ));
     }
 
+    /// Guards: White UC selects a combined White and UC value.
+    /// Kind: boundary
+    /// Not a type: Closed SES and ethnicity variants separate recognized values, combined values
+    ///   and retained unsupported text. The outside space-separated token pair requires semantic
+    ///   component assignment.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn parse_combined_space() {
+    fn parse_combined_space() -> Result<(), Box<dyn std::error::Error>> {
         match SesValue::from_text("White UC") {
             SesValue::Combined { eth, ses } => {
                 assert_eq!(eth, Ethnicity::White);
                 assert_eq!(ses, SesCode::UC);
             }
-            other => panic!("expected Combined, got {:?}", other),
+            other @ (SesValue::EthOnly(_) | SesValue::SesOnly(_) | SesValue::Unsupported(_)) => {
+                return Err(format!("expected Combined, got {other:?}").into());
+            }
         }
+        Ok(())
     }
 
+    /// Guards: Comma-separated ethnicity and SES inputs preserve both specified components.
+    /// Kind: boundary
+    /// Not a type: Closed SES and ethnicity variants separate recognized values, combined values
+    ///   and retained unsupported text. Correct delimiter handling and component classification
+    ///   remain raw-input computations.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn parse_combined_comma() {
+    fn parse_combined_comma() -> Result<(), Box<dyn std::error::Error>> {
         // Real corpus data uses comma-separated format.
         for (input, expected_eth, expected_ses) in [
             ("White,MC", Ethnicity::White, SesCode::MC),
@@ -325,11 +358,22 @@ mod tests {
                     assert_eq!(eth, expected_eth, "ethnicity mismatch for {input}");
                     assert_eq!(ses, expected_ses, "ses code mismatch for {input}");
                 }
-                other => panic!("expected Combined for {input}, got {other:?}"),
+                other
+                @ (SesValue::EthOnly(_) | SesValue::SesOnly(_) | SesValue::Unsupported(_)) => {
+                    return Err(format!("expected Combined for {input}, got {other:?}").into());
+                }
             }
         }
+        Ok(())
     }
 
+    /// Guards: rich retains an unsupported SES classification.
+    /// Kind: boundary
+    /// Not a type: Closed SES and ethnicity variants separate recognized values, combined values
+    ///   and retained unsupported text. Unrecognized outside text must remain explicit instead of
+    ///   selecting a plausible category.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn parse_unsupported() {
         assert!(matches!(
@@ -338,6 +382,13 @@ mod tests {
         ));
     }
 
+    /// Guards: Canonical SES forms and unsupported text retain their serialized spelling.
+    /// Kind: wire
+    /// Not a type: Closed SES and ethnicity variants separate recognized values, combined values
+    ///   and retained unsupported text. Closed variants cannot prove the exact output of the public
+    ///   textual representation.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn roundtrip() {
         // Exact roundtrip for canonical formats.
@@ -347,6 +398,13 @@ mod tests {
         }
     }
 
+    /// Guards: White UC serializes canonically as White,UC.
+    /// Kind: policy
+    /// Not a type: Closed SES and ethnicity variants separate recognized values, combined values
+    ///   and retained unsupported text. Normalization of an admitted alternate separator is an
+    ///   intentional output choice.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn space_normalized_to_comma() {
         // Space-separated combined values are accepted but normalized to comma on output.

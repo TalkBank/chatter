@@ -19,10 +19,17 @@ pub enum DateDigitProblem {
     Width,
     /// The right width, but not only ASCII digits.
     NonDigit,
+    /// The component's digits followed by spaces or tabs: whitespace after
+    /// the value, which CHAT does not trim here.
+    TrailingWhitespace,
 }
 
 impl<const WIDTH: usize> DateDigits<WIDTH> {
     fn parse(text: &str) -> Result<Self, DateDigitProblem> {
+        let value = text.trim_end_matches([' ', '\t']);
+        if value.len() != text.len() && Self::parse(value).is_ok() {
+            return Err(DateDigitProblem::TrailingWhitespace);
+        }
         let bytes: [u8; WIDTH] = text
             .as_bytes()
             .try_into()
@@ -37,7 +44,7 @@ impl<const WIDTH: usize> DateDigits<WIDTH> {
 
 impl DateDigits<2> {
     /// Two admitted decimal digits fit in u8 without parsing or narrowing.
-    fn day(self) -> u8 {
+    const fn day(self) -> u8 {
         self.0[0] * 10 + self.0[1]
     }
 }
@@ -116,7 +123,8 @@ impl Month {
     }
 
     /// Returns the canonical three-letter uppercase abbreviation.
-    pub fn as_str(self) -> &'static str {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Jan => "JAN",
             Self::Feb => "FEB",
@@ -189,21 +197,25 @@ pub struct CheckedChatDate {
 
 impl CheckedChatDate {
     /// Admitted day of month, in 1-31.
-    pub fn day(&self) -> u8 {
+    #[must_use]
+    pub const fn day(&self) -> u8 {
         self.day
     }
 
     /// Admitted uppercase month abbreviation.
-    pub fn month(&self) -> Month {
+    #[must_use]
+    pub const fn month(&self) -> Month {
         self.month
     }
 
     /// Admitted four-digit year, in 0-9999.
-    pub fn year(&self) -> u16 {
+    #[must_use]
+    pub const fn year(&self) -> u16 {
         self.year
     }
 
     /// Original spelling admitted with these components.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         self.raw.as_str()
     }
@@ -300,6 +312,7 @@ pub enum DateRefusal<'a> {
 
 impl InvalidChatDate {
     /// The text as written.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         self.raw.as_str()
     }
@@ -334,6 +347,7 @@ impl ChatDate {
     /// Returns `Valid` for well-formed dates, `Unsupported` with the reason
     /// otherwise. The argument is the proof that the one emptiness decision
     /// found content.
+    #[must_use]
     pub fn from_content(value: HeaderText<'_>) -> Self {
         let text = value.as_str();
         let unsupported = |problem| {
@@ -373,6 +387,7 @@ impl ChatDate {
     /// Returns the date as a string.
     ///
     /// Returns the original text for both valid and unsupported dates.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             Self::Valid(date) => date.as_str(),
@@ -381,7 +396,8 @@ impl ChatDate {
     }
 
     /// The model's refusal of this date, when it is not `DD-MMM-YYYY`.
-    pub fn invalidity(&self) -> Option<&InvalidChatDate> {
+    #[must_use]
+    pub const fn invalidity(&self) -> Option<&InvalidChatDate> {
         match self {
             Self::Valid(_) => None,
             Self::Unsupported(invalid) => Some(invalid),
@@ -406,14 +422,22 @@ mod tests {
     use super::{ChatDate, DateDigitProblem, DateRefusal, DayProblem, Month, MonthProblem};
     use crate::model::BlankContent;
 
+    /// Guards: Date admission checks format while retaining impossible calendar dates and year
+    ///   zero.
+    /// Kind: wire
+    /// Not a type: `ChatDate` retains checked format components or explicit refusal evidence with
+    ///   original nonblank text. Raw 31-FEB-0000 leap-day and year-9999 strings exercise the
+    ///   existing format-only policy and JSON rendering.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn checked_date_preserves_format_only_admission() {
+    fn checked_date_preserves_format_only_admission() -> Result<(), Box<dyn std::error::Error>> {
         // Pin the existing policy: no calendar validation is introduced by the
         // checked payload, including for year zero and impossible month days.
         for text in ["31-FEB-0000", "29-FEB-2023", "01-JAN-9999"] {
-            let date = ChatDate::try_new(text).expect("nonblank");
+            let date = ChatDate::try_new(text).map_err(|error| format!("nonblank: {error:?}"))?;
             let ChatDate::Valid(checked) = &date else {
-                panic!("format admitted")
+                return Err("format admitted".into());
             };
             assert_eq!(checked.as_str(), text);
             assert_eq!(
@@ -425,41 +449,50 @@ mod tests {
                 ),
                 text
             );
-            assert_eq!(serde_json::to_string(&date).unwrap(), format!("\"{text}\""));
+            assert_eq!(serde_json::to_string(&date)?, format!("\"{text}\""));
             assert_eq!(
-                serde_json::from_str::<ChatDate>(&format!("\"{text}\"")).unwrap(),
+                serde_json::from_str::<ChatDate>(&format!("\"{text}\""))?,
                 date
             );
         }
         let Ok(ChatDate::Valid(date)) = ChatDate::try_new("31-FEB-0000") else {
-            panic!("format admitted")
+            return Err("format admitted".into());
         };
         assert_eq!((date.day(), date.month(), date.year()), (31, Month::Feb, 0));
         assert_eq!(ChatDate::try_new(""), Err(BlankContent));
         assert_eq!(ChatDate::try_new("  "), Err(BlankContent));
         assert!(serde_json::from_str::<ChatDate>("\"\"").is_err());
         assert!(serde_json::from_str::<ChatDate>("\" \"").is_err());
+        Ok(())
     }
 
     /// The model's refusal names every wrong component, with its text, so
     /// the validator only renders it.
+    /// Guards: Invalid date evidence names each independently malformed component in order.
+    /// Kind: boundary
+    /// Not a type: `ChatDate` retains checked format components or explicit refusal evidence with
+    ///   original nonblank text. Raw shape lowercase month wrong widths unknown month and nondigit
+    ///   years require precise retained refusals.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn invalid_date_refusal_names_each_wrong_component() {
-        let refusals = |text: &str| {
-            let date = ChatDate::try_new(text).expect("nonblank");
+    fn invalid_date_refusal_names_each_wrong_component() -> Result<(), Box<dyn std::error::Error>> {
+        let refusals = |text: &str| -> Result<_, Box<dyn std::error::Error>> {
+            let date = ChatDate::try_new(text).map_err(|error| format!("nonblank: {error:?}"))?;
             assert_eq!(date.as_str(), text);
-            date.invalidity()
-                .expect("unsupported")
+            Ok(date
+                .invalidity()
+                .ok_or("unsupported")?
                 .refusals()
                 .map(|refusal| format!("{refusal:?}"))
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>())
         };
         assert_eq!(
-            refusals("01-JAN-2024-extra"),
+            refusals("01-JAN-2024-extra")?,
             [format!("{:?}", DateRefusal::Shape("01-JAN-2024-extra"))]
         );
         assert_eq!(
-            refusals("00-jan-24"),
+            refusals("00-jan-24")?,
             [
                 format!("{:?}", DateRefusal::Day("00", DayProblem::OutOfRange)),
                 format!(
@@ -470,7 +503,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            refusals("1-XYZ-20a4"),
+            refusals("1-XYZ-20a4")?,
             [
                 format!(
                     "{:?}",
@@ -484,7 +517,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            refusals("32-JANUARY-2024"),
+            refusals("32-JANUARY-2024")?,
             [
                 format!("{:?}", DateRefusal::Day("32", DayProblem::OutOfRange)),
                 format!(
@@ -495,9 +528,10 @@ mod tests {
         );
         assert!(
             ChatDate::try_new("01-JAN-2024")
-                .expect("nonblank")
+                .map_err(|error| format!("nonblank: {error:?}"))?
                 .invalidity()
                 .is_none()
         );
+        Ok(())
     }
 }

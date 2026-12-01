@@ -48,11 +48,8 @@ pub(super) fn expand(n: u64, table: &BTreeMap<String, String>) -> Option<String>
         (table.get(&hundreds.to_string())?.clone(), n % 100)
     } else {
         let scale = Scale::admit(n, table)?;
-        let multiplier = expand(n / scale.divisor.get(), table)?;
-        (
-            format!("{multiplier} {}", scale.unit),
-            n % scale.divisor.get(),
-        )
+        let multiplier = expand(n / scale.divisor, table)?;
+        (format!("{multiplier} {}", scale.unit), n % scale.divisor)
     };
     if remainder == 0 {
         Some(head)

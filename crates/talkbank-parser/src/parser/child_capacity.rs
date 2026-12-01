@@ -26,14 +26,17 @@ impl ChildCapacity {
         Self(node.child_count() / 2)
     }
 
+    /// Convert an estimate to a collection hint, if the platform can hold it.
+    pub(crate) fn estimate(self) -> usize {
+        usize::try_from(self.0).unwrap_or_default()
+    }
+
     /// Create an empty vector, reserving the estimate when it fits `usize`.
     pub(crate) fn into_vec<T>(self) -> Vec<T> {
         let mut values = Vec::new();
-        if let Ok(capacity) = usize::try_from(self.0) {
-            // Capacity is only a performance hint. Allocation failure must not
-            // turn otherwise recoverable parsing into a panic or abort.
-            let _ = values.try_reserve_exact(capacity);
-        }
+        // Capacity is only a performance hint. Allocation failure must not
+        // turn otherwise recoverable parsing into a panic or abort.
+        let _ = values.try_reserve_exact(self.estimate());
         values
     }
 }

@@ -18,141 +18,108 @@ just spec-status      # what state the spec system is in, derived from the gates
 ```
 
 Run it before you start, so you know what "unchanged" looks like, and again at
-the end. A change that moves the "deferred" or "failing" counts in the
-wrong direction is worth a second look.
-
-Before treating deferred examples as implementation work, inspect their live
-claim review with `cargo run --manifest-path spec/Cargo.toml --bin spec_status -- --deferred`.
-This command exits nonzero and identifies the affected example if a claim is
-contradicted or a deferred code is already emitted, using the test gate's admission.
-Legal controls and subsumption claims remain regression obligations, not a request
-to recreate a diagnostic that no longer applies. Resolve contradicted claims from policy and
-source evidence; do not flip registry status merely to reduce the deferred count.
-
-## Adding a construct spec
-
-A construct spec is a VALID fragment plus the tree it must parse to.
-
-**1. Write the file** under the right `spec/constructs/` subdirectory
-(`header/`, `main_tier/`, `tiers/`, `utterance/`, `word/`):
-
-````markdown
-# my_example
-
-Description of what this example demonstrates.
-
-## Input
-
-```utterance
-*CHI:	hello world .
-```
-
-## Expected CST
-
-```cst
-(utterance
-  (main_tier
-    ...))
-```
-
-## Metadata
-
-- **Level**: utterance
-- **Category**: main_tier
-````
-
-The fence label (`utterance` here) names a template in `spec/tools/templates/`
-that wraps the fragment into a full CHAT file. If no template matches, create
-one; the generator fails rather than guessing.
-
-**2. Inspect the real CST, then review the expectation:**
+the end. It counts the rule pages by their code's registry status and names
+the gates; whether each example's claim holds is the example harness's answer:
 
 ```bash
-(cd grammar && tree-sitter parse /path/to/wrapped-example.cha)
+just examples   # every rule, notation and gallery example, on both parsers
 ```
 
-Parse the complete wrapped document, using the matching template's scaffolding.
-Review the relevant subtree against the intended construct before recording its
-structure without byte positions or field labels. Do not bless an unexpected
-tree simply because the current parser produced it. The `...` above is an
-illustrative placeholder, not a complete expected tree.
+Do not flip a code's registry status merely to move a count. A code the
+registry calls `not_implemented` that some held claim shows firing fails the
+error-code demonstration gate until its status is corrected.
 
-For fragment specs, the generator currently derives the full-document CST from
-its own parse; it does not compare that tree with the authored fragment's
-`Expected CST`. Review that correspondence explicitly. Generated test success
-alone does not close it; see [Spec System](../architecture/spec-system.md#construct-specs-specconstructs).
+## Markdown tooling ownership
 
-**3. Regenerate and verify** (see "Regenerating" below).
+The independent spec workspace owns Comrak and Markdown admission. The canonical
+`just spec-gen` and `just spec-check` routes consume standalone CHAT files and
+their Markdown claim tables under `spec/rules/`, `spec/notation/` and
+`spec/gallery/`. Error documentation is rendered from each rule page, its
+files and the code's registry facts.
 
-## Adding an error spec
+Dependency updates qualify the generator library contracts, generated-artifact
+currency and the main workspace's resulting dependency graph. The CST replacement
+journey exercises a real isolated Markdown file. Its retained exclusive block
+loan carries the selected AST node through consuming replacement and releases
+before serialization.
 
-An error spec documents a diagnostic rule through examples and claims. Examples
-may violate the rule, be legal with respect to that rule, or be rejected by a
-reviewed alternative diagnostic. A `legal` claim does not promise that the
-entire transcript is valid.
+## Adding a notation example
 
-**1. Write the file** in `spec/errors/`, named `E###_<slug>.md`. Everything
-declared goes in `+++` TOML frontmatter; the prose goes in the body.
+A notation example shows one valid CHAT construct and what it means. It is a
+complete standalone CHAT file in a `spec/notation/<construct>/` directory,
+listed in that directory's `README.md` with the claim `nothing`, exactly as a
+rule's control is (see the next section for the table's form). The page says,
+in plain words, how to write the construct, what it means, and where the CHAT
+manual describes it.
 
-````markdown
-+++
-code = 'E301'
-name = 'Empty speaker code'
+**1. Write the file.** Keep it minimal: the headers it needs and the
+utterances that show the construct. Where the construct's meaning shows
+through alignment, add a `%mor` tier (or `%pho`, `%wor`), so the example
+fails if a parser counts a word it should not, or misses one it should.
+Follow the current `%mor` conventions in the existing examples.
 
-[[example]]
-source = 'E3xx_main_tier_errors/E301_empty_speaker.cha'
-level = 'utterance'
-claim = 'violates'
-chat = '''
-@UTF8
-@Begin
-@Languages:	eng
-@Participants:	CHI Target_Child
-@ID:	eng|corpus|CHI|||||Target_Child|||
-*:	hello .
-@End
-'''
-+++
+**2. Hold it to CLAN CHECK.** Run the newest CHECK on it. If CHECK rejects
+it, fix the example, or record the divergence in
+`spec/check-divergences.toml` with the ruling that decides it.
 
-## Description
+**3. Pin the tree shape** if the construct reaches a Tree-sitter node kind
+or field no case under `grammar/test/corpus/manual/` shows yet: add a case
+there with the reviewed tree (`tree-sitter parse` output without positions).
 
-Empty speaker code.
-````
+**4. Verify** with `just examples` and `just examples-check`.
 
-A misspelled or unrecognised key is a LOAD ERROR, so you find out from
-`just spec-check` rather than from a field that silently did nothing.
+## Adding an error example
 
-**Four things decide whether your spec asserts anything**, and each is easy to
-get wrong. They are covered in full in
+A rule is documented by its directory, `spec/rules/<CODE>/`: a `README.md`
+and the standalone CHAT files it lists. Examples may violate the rule, be
+valid controls, or be rejected by a reviewed other diagnostic; the claim says
+which. A `nothing` claim means Chatter reports no diagnostic of any severity
+for that file.
+
+**1. Write the file**, a complete standalone CHAT file, in the rule's
+directory, named for what it shows (`two-form-markers-on-one-word.cha`). A
+mistake's repair sits beside it, or in `fixed/` under the same name.
+
+**2. Claim it** with a row of the page's table, whose header is exactly
+`File | What it shows | Must report`:
+
+```markdown
+| File | What it shows | Must report |
+| --- | --- | --- |
+| `two-form-markers-on-one-word.cha` | Two form markers on one word | E203 line 6 |
+| `one-form-marker-before-a-part-of-speech.cha` | One form marker before a part of speech | nothing |
+```
+
+The last cell is `nothing`, or the decided diagnostics separated by `;`, each
+`E### line N` or `E### end of file`. A person writes every claim; no tool
+writes one. A row without a file, or a `.cha` file without a row, refuses the
+page. The claim rules are covered in full in
 [Spec System](../architecture/spec-system.md); in short:
 
-- **`claim` is the field that asserts, and it is REQUIRED.** `violates` (the
-  spec's code must appear), `legal` (it must not), or `subsumed_by <code(s)>`
-  (the targets appear and the spec's code does not). Extra emitted codes still
-  pass; the exact per-stage sets are the snapshot's business.
-- **There is no `layer` field.** Which stage catches a rule is observed, not
-  declared: every example is a fixture whose runner checks both stages, and
-  the per-stage record lives in the observation snapshot.
-- **`status` and `kind` are NOT yours to declare.** They are facts about the
-  CODE, and they live in `spec/codes/error-codes.toml`, one entry per code.
-  A spec naming a code that file does not declare does not
-  load, and `status = 'not_implemented'` THERE still defers every example of
-  that code and `#[ignore]`s its generated tests. Writing either key in a spec
-  file is a load error naming the key.
-  The separate deferred-spec regression check still verifies explicit `legal`
-  and `subsumed_by` claims against the live parser and validator. Deferring
-  implementation of a code does not excuse a stale claim about accepted input
-  or the alternative diagnostic that rejects it. Planned `violates` examples
-  remain deferred; satisfying a subsumption claim does not implement the
-  deferred code or change its registry status. There is no default for
-  `status`: an invented answer to "is this rule live" is the kind of wrong
-  value nothing notices, and a per-file copy of a per-code fact is the kind that
-  several files could disagree about.
-- **`source`'s stem names the transcript**, which is what rules about the
-  file's own name (E531) compare against.
+- **The claim is checked on both parsers, by verdict on re2c.** Every claimed
+  code must be reported at its claimed place on Tree-sitter; further
+  diagnostics at a claimed place are tolerated, and a diagnostic anywhere else
+  fails the example. re2c needs some error anywhere in a file claimed invalid
+  (identical codes and places across backends are a non-goal), no error in a
+  file claimed valid, and nothing at all under a `nothing` claim.
+- **`status` and `kind` are NOT the page's to declare.** They are facts about
+  the CODE and live in `spec/codes/error-codes.toml`, one entry per code. A
+  rule directory named for an unregistered code is refused. So is the rule's
+  rule profile: a code registered with `rules = "strict_linkers"` runs its
+  examples as `chatter validate --strict-linkers` would.
+- **The file's own name is its transcript name**, which rules about the
+  file's name (E531) compare against. Where the name under test cannot be a
+  tracked file name, `transcript-names.toml` in the directory gives it.
+- **An example a parser does not yet satisfy** is listed in
+  `spec/known-failures.toml` with the reason and an owner; a listed example
+  that passes fails the run until its entry is removed.
 
-**Write the failing case first.** A new error spec should fail before the rule
-exists; that is what proves the fixture actually triggers it.
+Then run `just examples`, and `just examples-check` to hold every example the
+page calls valid against the newest CLAN CHECK. Adding or editing an example
+recompiles nothing.
+
+**Write the failing case first.** A new example should fail before the rule
+exists; that is what proves the file actually triggers it.
 
 **A brand-new code is bootstrapped before its consumers compile.** Add the
 registry entry, spec and rule, then run `just regen`. Its source-only bootstrap
@@ -217,8 +184,8 @@ than assuming the batch was atomic or automatically deleting them. The legacy
 
 For promotion, retain the valid control, describe the precise mutation and its
 source relationship, justify a claim from the specification or a recorded
-ruling, then add the reviewed example to `spec/errors/` and regenerate through
-the normal owner. Review observations separately from expectations. A changed
+ruling, then add the reviewed example file and its claim row to the rule's
+`spec/rules/<CODE>/` directory. Review observations separately from expectations. A changed
 parser output is evidence to adjudicate, not permission to rewrite the claim.
 
 ### Generate owned artifacts
@@ -231,9 +198,7 @@ just spec-check    # or ask whether the committed copies are current
 ```
 
 It first generates model sources without linking the model, then builds the
-runtime generator against those sources. Runtime generation starts with the
-observation snapshot, since the tree-sitter corpus derives its membership from
-it. The runtime writer refuses stale bootstrap inputs rather than rewriting
+runtime generator against those sources. The runtime writer refuses stale bootstrap inputs rather than rewriting
 source code already compiled into its process. The generated artifact
 table included in the
 [spec-system chapter](../architecture/spec-system.md) is the live list. There is nothing to choose and no path to type:
@@ -257,6 +222,7 @@ examples outside generated destinations.
 
 ```bash
 just spec-status                                  # the derived summary
+just examples                                     # every example's claim, both parsers
 cargo test --manifest-path spec/Cargo.toml --workspace   # every spec-side gate
 just test                                         # the main workspace
 ```
@@ -279,9 +245,9 @@ just form-markers-gen   # spec/form_markers/form_marker_registry.json
 ```mermaid
 flowchart TD
     registry["Edit the registry JSON"]
-    gen["Run its generator\n(loading validates; there is no separate check step)"]
+    gen["Run its generator<br/>(loading validates; there is no separate check step)"]
     fmt["Generator runs rustfmt on Rust output"]
-    gate["Drift gate compares committed output\nagainst what the generator produces"]
+    gate["Drift gate compares committed output<br/>against what the generator produces"]
 
     registry --> gen --> fmt --> gate
 ```
@@ -302,8 +268,8 @@ cannot do:
   but each claim needs a rule or reviewed ruling. If the intended claim fails,
   investigate the implementation or fixture; do not relabel it `legal` or
   `subsumed_by` just to make it pass.
-- **Flipping `status` to `implemented` without regenerating.** The fixture
-  manifest still carries the old status, so the runner keeps skipping what you
-  just enabled.
+- **Flipping `status` to `implemented` without regenerating.** The `ErrorCode`
+  enum and the published pages are generated from the registry, so they keep
+  the old status until `just spec-gen` runs.
 - **Regenerating reflexively.** Regeneration is for artifacts that genuinely
   changed, not a substitute for deciding what the change needs.

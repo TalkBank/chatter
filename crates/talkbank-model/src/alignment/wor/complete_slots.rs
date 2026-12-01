@@ -30,21 +30,25 @@ pub struct CompleteWorTimingSlots<'main> {
 
 impl<'main> CompleteWorTimingSlots<'main> {
     /// The first positive source-word timing, without an empty alternative.
-    pub fn first(&self) -> &CompleteWorTimingSlot<'main> {
+    #[must_use]
+    pub const fn first(&self) -> &CompleteWorTimingSlot<'main> {
         &self.first
     }
 
     /// The remaining source-word slots; a singleton has an empty tail.
+    #[must_use]
     pub fn following(&self) -> &[CompleteWorTimingSlot<'main>] {
         &self.following
     }
 
     /// Number of source words carrying complete positive timing.
-    pub fn len(&self) -> usize {
+    #[must_use]
+    pub const fn len(&self) -> usize {
         1 + self.following.len()
     }
 
     /// Complete timing always retains at least one source word.
+    #[must_use]
     pub const fn is_empty(&self) -> bool {
         false
     }

@@ -1,5 +1,5 @@
-//! The generated artifacts that need production model diagnostics or the
-//! combined artifact registry, and therefore cannot live in `spec/tools`.
+//! The generated artifacts that need the combined artifact registry, and
+//! therefore cannot live in `spec/tools`.
 //!
 //! This is the second half of the registry whose first half is
 //! [`generators::artifacts::ARTIFACTS`]. The split is not organisational: it is
@@ -9,53 +9,31 @@
 //! extraction; production model conversion and diagnostic observation live here.
 //!
 //! That criterion said "needs the live `ErrorCode` enum" until R1's review,
-//! and by then it was false of everything left in the crate: the snapshot
-//! needs the PARSER, and the book table needs nothing at all. The true
-//! statement was written thirty lines below the false one, which is the
-//! correction-appended-under-a-stale-claim shape this workspace forbids.
+//! and by then it was false of everything left in the crate. The observation
+//! snapshot, which ran the parser over every old spec page, was retired with
+//! those pages on 2026-11-25: the rule pages' claim tables, checked by the
+//! example harness, are the one record of what fires on each example. What
+//! is left needs no parser and no model, only the registry below.
 //!
 //! `spec_gen` runs both halves, so a contributor sees one command and one list.
 
-use std::path::Path;
-
 use anyhow::Result;
-use generators::artifacts::{Artifact, GeneratedFiles, Ownership};
+use generators::artifacts::{Artifact, ArtifactSources, GeneratedFiles, Ownership};
 
-/// The observation snapshot, which precedes its derived corpus artifacts.
-///
-/// R3 of the spec-system redesign: for every spec example, what the current
-/// binary actually emits, by stage, and whether the parsed model serializes
-/// back byte-exact. A diff is adjudicated, never silently regenerated.
-///
-/// Its own slice rather than a row below, because [`after_bootstrap`] yields it first:
-/// since R4, the tree-sitter corpus DERIVES its membership from this file, so
-/// generating in declaration order would read a stale snapshot on any
-/// behaviour change and need a second run to converge. The registry is a DAG
-/// and the iteration order is its topological sort.
-pub static SNAPSHOT_ARTIFACT: &[Artifact] = &[Artifact {
-    what: "example-diagnostics observation snapshot",
-    root: "spec/observations",
-    ownership: Ownership::WholeDirectory,
-    build: crate::observations::build_snapshot,
-}];
-
-/// Artifacts that must run AFTER the pure half, and the one that runs the
-/// parser.
+/// Artifacts that must run AFTER the pure half.
 ///
 /// The `DiagnosticKind` registry LEFT this list under R1. It read
 /// `ErrorCode::iter()` only to join the enum's vocabulary against the specs';
 /// with both generated from one registry there is nothing to join, so it is a
 /// pure TOML-to-Rust transform and lives in the other half.
 ///
-/// Neither survivor is here for the same reason. `build_snapshot` runs the
-/// tree-sitter parser, which is the crate boundary. `build_book_artifact_table`
-/// needs no parser and no model: it is here because it iterates [`all`], so it
-/// must be downstream of everything it describes. Two reasons, stated, rather
-/// than one criterion that covers neither.
+/// `build_book_artifact_table` needs no parser and no model: it is here
+/// because it iterates [`all`], so it must be downstream of everything it
+/// describes.
 pub static RUNTIME_ARTIFACTS: &[Artifact] = &[Artifact {
     what: "the book's artifact table",
     root: "book/src/architecture/generated",
-    ownership: Ownership::NamedFiles { retired: &[] },
+    ownership: Ownership::NamedFiles,
     build: build_book_artifact_table,
 }];
 
@@ -72,7 +50,7 @@ const BOOK_TABLE_FILE: &str = "spec-artifacts.md";
 /// exists to remove, so the registry generates it and the currency gate keeps
 /// it true. The row for this file is in the table, which is correct: a reader
 /// should be able to see that the page is derived.
-fn build_book_artifact_table(_repo_root: &Path) -> Result<GeneratedFiles> {
+fn build_book_artifact_table(_sources: &ArtifactSources<'_>) -> Result<GeneratedFiles> {
     // Built line by line rather than from one continued literal: a trailing
     // backslash keeps the SOURCE indentation, which put nine spaces in front of
     // every header row and rendered the table as an indented code block.
@@ -87,7 +65,7 @@ fn build_book_artifact_table(_repo_root: &Path) -> Result<GeneratedFiles> {
             Ownership::WholeDirectory => {
                 "the whole directory; unchanged files retained, obsolete files pruned"
             }
-            Ownership::NamedFiles { .. } => "only the files it produces",
+            Ownership::NamedFiles => "only the files it produces",
         };
         table.push_str(&format!(
             "| {} | `{}/` | {} |
@@ -117,10 +95,8 @@ pub fn all() -> impl Iterator<Item = &'static Artifact> {
 
 /// Artifacts safe to write after compiling against current bootstrap sources.
 pub fn after_bootstrap() -> impl Iterator<Item = &'static Artifact> {
-    // Topological order, not declaration order: the snapshot first, because
-    // the tree-sitter corpus in the generators half reads it as an input.
-    SNAPSHOT_ARTIFACT
+    // Topological order: the book table describes every other artifact.
+    generators::artifacts::ARTIFACTS
         .iter()
-        .chain(generators::artifacts::ARTIFACTS.iter())
         .chain(RUNTIME_ARTIFACTS.iter())
 }

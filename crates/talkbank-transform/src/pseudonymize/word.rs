@@ -1,8 +1,10 @@
 //! Internal selective word rewrite. No whole-document output authority lives here.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use talkbank_model::model::content::word::LexicalContribution;
+use talkbank_model::model::{Join, WordParts};
 use talkbank_model::{Word, WordContent, WordText};
 
 use super::{NameDecision, TranscriptNames};
@@ -18,12 +20,75 @@ pub enum WordRefusal {
     SourceCorrespondence,
     /// Corroborated word spellings have different lexical component structure.
     ComponentCorrespondence,
+    /// A part of the word holds no lexical material (validation reports
+    /// E233), so its name components cannot be read.
+    EmptyPart,
 }
 
 enum RewriteSafety {
     Ordinary,
     Repeated,
     Phonetic,
+}
+
+impl RewriteSafety {
+    /// Whether `word` may be rewritten as orthography: phonetic material
+    /// refuses it, and so does repeated material, phonetic winning.
+    fn of(word: &Word) -> Self {
+        let mut safety = Self::Ordinary;
+        for part in word.lexical_parts() {
+            if matches!(part.content(), WordContent::Phonetic(_)) {
+                return Self::Phonetic;
+            }
+            if matches!(part.contribution(), LexicalContribution::Repeated(_)) {
+                safety = Self::Repeated;
+            }
+        }
+        safety
+    }
+}
+
+/// One name component of a word: consecutive parts a linkage joins
+/// (`Mary_Jane` is one component), between compound or clitic joins
+/// (`ice+cream` is two). A name map decides each component as a whole.
+struct NameComponent<'word> {
+    /// The items the component covers, joins between its parts included.
+    range: Range<usize>,
+    /// Its spelling as written: the parts' spellings, a linkage's `_` kept,
+    /// borrowed from the word for a single part. None when a part holds only
+    /// repeated material (`&-↫w-w-w↫`), which spells nothing and so names
+    /// no one.
+    spelling: Option<Cow<'word, str>>,
+}
+
+/// The name components of a word's parts, in order. A component of one part
+/// borrows that part's spelling; only a linkage of several parts allocates.
+fn name_components<'word>(parts: &WordParts<'word>) -> Vec<NameComponent<'word>> {
+    let mut components: Vec<NameComponent<'word>> = Vec::new();
+    for (_, join, part) in parts.iter() {
+        let spelling = part.spelling_of_word();
+        match (join, components.last_mut()) {
+            (Some(Join::Linkage), Some(component)) => {
+                component.range.end = part.item_range().end;
+                component.spelling = match (component.spelling.take(), spelling) {
+                    (Some(head), Some(tail)) => {
+                        let mut joined = head.into_owned();
+                        joined.push(Join::Linkage.as_char());
+                        joined.push_str(&tail);
+                        Some(Cow::Owned(joined))
+                    }
+                    (None, _) | (_, None) => None,
+                };
+            }
+            (None | Some(Join::Compound | Join::Clitic), _) | (Some(Join::Linkage), None) => {
+                components.push(NameComponent {
+                    range: part.item_range(),
+                    spelling,
+                });
+            }
+        }
+    }
+    components
 }
 
 /// Sensitive decisions used by both rewrite planning and private receipts.
@@ -46,15 +111,18 @@ pub enum ComponentDecision {
     },
 }
 
-struct ComponentPlan {
+struct ComponentPlan<'word> {
     range: Range<usize>,
+    /// The component's spelling, kept so a projection compares against it
+    /// instead of reading the source's parts again.
+    spelling: Option<Cow<'word, str>>,
     decision: ComponentDecision,
 }
 
 /// Decisions bound to one immutable word; apply accepts no substitute word.
 pub(super) struct WordPlan<'word> {
     original: &'word Word,
-    components: Vec<ComponentPlan>,
+    components: Vec<ComponentPlan<'word>>,
 }
 
 impl<'word> WordPlan<'word> {
@@ -66,82 +134,51 @@ impl<'word> WordPlan<'word> {
         original: &'word Word,
         names: &TranscriptNames,
     ) -> Result<Self, WordRefusal> {
-        Self::assess_with(original, |text| Ok(decide(text, names)))
+        Self::assess_with(original, |text| {
+            Ok(text.map_or(ComponentDecision::Keep, |text| decide(text, names)))
+        })
     }
 
     /// Carry decisions into an aligned word without consulting the name map.
-    /// Cleaned-text agreement alone does not establish compound boundaries.
+    /// Cleaned-text agreement alone does not establish compound boundaries:
+    /// each target component must spell the source component it inherits from.
     pub(super) fn project_onto<'target>(
         &self,
         target: &'target Word,
     ) -> Result<WordPlan<'target>, WordRefusal> {
-        let mut components = self.components.iter();
+        let mut sources = self.components.iter();
         let projected = WordPlan::assess_with(target, |text| {
-            let source = components
-                .next()
-                .ok_or(WordRefusal::ComponentCorrespondence)?;
-            let expected: String = self
-                .original
-                .lexical_parts()
-                .skip(source.range.start)
-                .take(source.range.len())
-                .filter_map(|part| match part.contribution() {
-                    LexicalContribution::Spoken(text) => Some(text),
-                    LexicalContribution::Repeated(_) | LexicalContribution::Structural => None,
-                })
-                .collect();
-            if text != expected {
+            let source = sources.next().ok_or(WordRefusal::ComponentCorrespondence)?;
+            if text != source.spelling.as_deref() {
                 return Err(WordRefusal::ComponentCorrespondence);
             }
             Ok(source.decision.clone())
         })?;
-        if components.next().is_some() {
+        if sources.next().is_some() {
             return Err(WordRefusal::ComponentCorrespondence);
         }
         Ok(projected)
     }
 
+    /// Decide each name component of `original`, read from its parts.
     fn assess_with(
         original: &'word Word,
-        mut decision: impl FnMut(String) -> Result<ComponentDecision, WordRefusal>,
+        mut decision: impl FnMut(Option<&str>) -> Result<ComponentDecision, WordRefusal>,
     ) -> Result<Self, WordRefusal> {
+        let parts = original.parts().map_err(|_| WordRefusal::EmptyPart)?;
         let mut components = Vec::new();
-        let mut start = 0;
-        let mut text = String::new();
-        let mut safety = RewriteSafety::Ordinary;
-        for (index, part) in original.lexical_parts().enumerate() {
-            if matches!(part.content(), WordContent::Phonetic(_)) {
-                safety = RewriteSafety::Phonetic;
-            }
-            match part.contribution() {
-                LexicalContribution::Spoken(piece) => text.push_str(piece),
-                LexicalContribution::Repeated(_) => {
-                    if matches!(safety, RewriteSafety::Ordinary) {
-                        safety = RewriteSafety::Repeated;
-                    }
-                }
-                LexicalContribution::Structural => {}
-            }
-            if matches!(
-                part.content(),
-                WordContent::CompoundMarker(_) | WordContent::CliticBoundary(_)
-            ) {
-                components.push(ComponentPlan {
-                    range: start..index,
-                    decision: decision(std::mem::take(&mut text))?,
-                });
-                start = index + 1;
-            }
+        for component in name_components(&parts) {
+            components.push(ComponentPlan {
+                range: component.range,
+                decision: decision(component.spelling.as_deref())?,
+                spelling: component.spelling,
+            });
         }
-        components.push(ComponentPlan {
-            range: start..original.content().len(),
-            decision: decision(text)?,
-        });
         if components
             .iter()
             .any(|part| matches!(part.decision, ComponentDecision::Replace { .. }))
         {
-            match safety {
+            match RewriteSafety::of(original) {
                 RewriteSafety::Ordinary => {}
                 RewriteSafety::Repeated => return Err(WordRefusal::RepeatedMaterial),
                 RewriteSafety::Phonetic => return Err(WordRefusal::PhoneticMaterial),
@@ -162,7 +199,7 @@ impl<'word> WordPlan<'word> {
     /// into a whole-component replacement range.
     pub(super) fn source_edits<'input>(
         &self,
-        parsed: &'input talkbank_parser::generated_traversal::ParsedSource<'_>,
+        parsed: &'input talkbank_parser::generated_views::ParsedSource<'_>,
     ) -> Result<Vec<super::LexicalEdit<'input>>, WordRefusal> {
         if !self
             .decisions()
@@ -195,6 +232,9 @@ impl<'word> WordPlan<'word> {
 
     /// Derive changed content from the admitted decisions. The original remains
     /// untouched; callers still owe source association and cross-tier agreement.
+    /// The leaves are admitted as written ([`talkbank_model::WordContents::as_written`]),
+    /// so the result is the word the rewritten text reads back as and no
+    /// split run can be refused.
     pub(super) fn apply(&self) -> Word {
         if !self
             .decisions()
@@ -219,7 +259,12 @@ impl<'word> WordPlan<'word> {
                     let mut pending = Some(replacement);
                     for leaf in leaves {
                         match leaf {
-                            WordContent::Text(_) | WordContent::Shortening(_) => {
+                            // A linkage `_` is spelling inside the replaced
+                            // name (`Mary_Jane`), and a shortening is part
+                            // of it (`parc(e)`), so they go with the text.
+                            WordContent::Text(_)
+                            | WordContent::Shortening(_)
+                            | WordContent::LinkageMarker(_) => {
                                 if let Some(text) = pending.take() {
                                     content.push(WordContent::Text(text.clone()));
                                 }
@@ -241,16 +286,22 @@ impl<'word> WordPlan<'word> {
             }
             cursor = component.range.end;
         }
-        self.original.clone().with_content(content)
+        self.original
+            .clone()
+            .with_content(talkbank_model::WordContents::as_written(content))
     }
 }
 
-fn decide(original: String, names: &TranscriptNames) -> ComponentDecision {
-    match names.decide(&original) {
+/// The map's decision for one spelled component. The spelling is copied
+/// only for a match, which a receipt must name.
+fn decide(original: &str, names: &TranscriptNames) -> ComponentDecision {
+    match names.decide(original) {
         NameDecision::Keep => ComponentDecision::Keep,
-        NameDecision::CaseNearMiss => ComponentDecision::CaseNearMiss { original },
+        NameDecision::CaseNearMiss => ComponentDecision::CaseNearMiss {
+            original: original.to_owned(),
+        },
         NameDecision::Replace(replacement) => ComponentDecision::Replace {
-            original,
+            original: original.to_owned(),
             replacement: replacement.clone(),
         },
     }

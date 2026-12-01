@@ -86,8 +86,21 @@ struct SourceFile {
     /// all the way to the key; a first pass moved it one struct and left
     /// `TestFn` converting back, which is the same door one room along.
     path: RelPath,
-    original: String,
+    original: std::rc::Rc<str>,
     blanked: String,
+}
+
+impl SourceFile {
+    /// Observe once so raw and blanked views always belong to the same source.
+    fn observe(path: RelPath, original: impl Into<std::rc::Rc<str>>) -> Self {
+        let original = original.into();
+        let blanked = blank_literals(&original);
+        Self {
+            path,
+            original,
+            blanked,
+        }
+    }
 }
 
 impl Scanned {
@@ -113,7 +126,7 @@ impl Resolved {
     fn vacuous(&self) -> Vec<TestFn> {
         let mut found = Vec::new();
         for file in &self.files {
-            for test in tests_in(&file.path, &file.original, &file.blanked) {
+            for test in tests_in(file) {
                 if can_fail(test.shape_blanked.as_blanked()) {
                     continue;
                 }
@@ -130,27 +143,6 @@ impl Resolved {
         found
     }
 }
-
-/// Tests that cannot fail, reviewed and deliberately kept.
-///
-/// A path set rather than a count, for the reason
-/// [`crate::content_catch_alls::UNPROTECTED`] gives at length: a scalar lets a
-/// fix in one place free a slot somewhere else and the total never moves.
-/// Checked in BOTH directions, so an unlisted vacuous test fails AND a listed
-/// entry that no longer exists fails, and the list can only shrink.
-///
-/// Each entry states which of the categories in the repo's testing doctrine it
-/// survives under; the same sentence is in the test's own docstring.
-pub const ACCEPTED_VACUOUS: &[&str] = &[
-    // Wire format, documentation sense: the assertion is that the book's
-    // published example still COMPILES against the current public API.
-    "crates/talkbank-transform/tests/integration/book_library_usage_examples.rs::book_custom_error_handling",
-    // Manual investigation, the category `gate.rs` already grants to the
-    // `#[ignore]`d divergence tools: a live Apple Events round-trip that blocks
-    // on macOS automation consent and cannot assert, because whether CLAN is
-    // installed is a property of the machine.
-    "crates/send2clan/src/tests.rs::test_is_clan_available",
-];
 
 /// A test's signature and body AS WRITTEN, whitespace-normalised.
 ///
@@ -389,7 +381,9 @@ fn generic_helper_call(tokens: proc_macro2::TokenStream, helper: &str) -> bool {
                     return true;
                 }
             }
-            _ => {}
+            proc_macro2::TokenTree::Ident(_)
+            | proc_macro2::TokenTree::Punct(_)
+            | proc_macro2::TokenTree::Literal(_) => {}
         }
     }
     false
@@ -419,7 +413,12 @@ fn asserting_helpers(blanked: &str, into: &mut Vec<String>) {
 }
 
 /// Every `#[test]` in `blanked`, with its signature and body.
-fn tests_in(path: &RelPath, original: &str, blanked: &str) -> Vec<TestFn> {
+fn tests_in(file: &SourceFile) -> Vec<TestFn> {
+    let SourceFile {
+        path,
+        original,
+        blanked,
+    } = file;
     let mut found = Vec::new();
     let mut search = 0usize;
     while let Some(offset) = blanked[search..].find("#[test]") {
@@ -455,9 +454,7 @@ fn tests_in(path: &RelPath, original: &str, blanked: &str) -> Vec<TestFn> {
             // reader will open.
             line: original[..attr].matches('\n').count() + 1,
             name,
-            shape: WrittenShape(normalise(
-                original.get(shape_start..end).unwrap_or_default(),
-            )),
+            shape: WrittenShape(normalise(&original[shape_start..end])),
             shape_blanked: BlankedShape(normalise(&blanked[shape_start..end])),
         });
         search = end;
@@ -491,14 +488,9 @@ fn sources(tree: &ReadTree) -> Scanned {
         if as_str.contains("/generated/") || as_str.contains("/target/") {
             continue;
         }
-        match tree.read_to_string(&path) {
+        match tree.read_text(&path) {
             Ok(text) => {
-                let blanked = blank_literals(&text);
-                files.push(SourceFile {
-                    path,
-                    original: text,
-                    blanked,
-                });
+                files.push(SourceFile::observe(path, text));
             }
             Err(err) => unreadable.push(err),
         }
@@ -506,8 +498,7 @@ fn sources(tree: &ReadTree) -> Scanned {
     Scanned { files, unreadable }
 }
 
-/// No test in the tree is unable to fail, except those [`ACCEPTED_VACUOUS`]
-/// names.
+/// Every runtime test must be capable of observing a failure.
 pub struct VacuousTestGate;
 
 impl Gate for VacuousTestGate {
@@ -524,34 +515,15 @@ impl Gate for VacuousTestGate {
             .iter()
             .map(|t| format!("{}::{}", t.path, t.name))
             .collect();
-        let unlisted: Vec<&String> = keys
-            .iter()
-            .filter(|k| !ACCEPTED_VACUOUS.contains(&k.as_str()))
-            .collect();
-        let stale: Vec<&&str> = ACCEPTED_VACUOUS
-            .iter()
-            .filter(|accepted| !keys.iter().any(|k| k == *accepted))
-            .collect();
-
         let sections = report([
             listing(
-                "tests that cannot fail and are not accepted (delete them, or \
-                 add them to ACCEPTED_VACUOUS with the category they survive under):",
-                &unlisted,
-            ),
-            listing(
-                "ACCEPTED_VACUOUS entries that no longer exist (delete the entry \
-                 in the commit that cleaned them):",
-                &stale,
+                "tests that cannot fail (remove the runtime test or give it an actual observable contract):",
+                &keys,
             ),
             listing("unreadable:", unreadable),
         ]);
-
         if sections.is_empty() {
-            tree.clean(format!(
-                "{} test(s) cannot fail, all accepted",
-                ACCEPTED_VACUOUS.len()
-            ))
+            tree.clean("every discovered runtime test can fail")
         } else {
             Outcome::failed(sections)
         }
@@ -698,7 +670,7 @@ impl Gate for DuplicateTestGate {
         let mut by_shape: BTreeMap<WrittenShape, Vec<String>> = BTreeMap::new();
         let mut total = 0usize;
         for file in files {
-            for test in tests_in(&file.path, &file.original, &file.blanked) {
+            for test in tests_in(file) {
                 total += 1;
                 by_shape
                     .entry(test.shape.clone())

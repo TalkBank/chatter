@@ -1,20 +1,21 @@
-//! Main-tier to `%mor` alignment.
+//! Main-tier to `%mor` alignment retains completed counts and immutable rows.
 //!
 //! References:
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use super::format::format_positional_mismatch;
-use super::helpers::{
-    MorAlignableWordCount, MorItemCount, PositionalDomain, TierPosition, collect_tier_items,
-    count_tier_positions, to_chat_display_string as to_string,
-};
+use super::helpers::{MorAlignableWordCount, MorItemCount};
 use super::indices::{MainWordIndex, MorItemIndex};
+use super::positional::Correspondence;
 use super::types::AlignmentPair;
-use crate::model::{MainTier, MorTier, WriteChat};
-use crate::{ErrorCode, ParseError, Severity};
+use crate::ParseError;
 use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use talkbank_derive::SpanShift;
+
+mod compute;
+pub(crate) use compute::MainMorphologyPositions;
+pub use compute::align_main_to_mor;
 
 /// Typed pair for the main↔`%mor` alignment.
 ///
@@ -26,230 +27,105 @@ use talkbank_derive::SpanShift;
 pub type MorAlignmentPair = AlignmentPair<MainWordIndex, MorItemIndex>;
 
 /// Result of aligning main tier words to %mor tier morphological items.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, JsonSchema, SpanShift)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, SpanShift)]
 pub struct MorAlignment {
     /// Alignment pairs
     /// ([`MainWordIndex`]↔[`MorItemIndex`](crate::alignment::indices::MorItemIndex)).
     ///
     /// Indices are positions in the alignable content sequence.
     /// `None` in either position indicates a placeholder due to misalignment.
-    pub pairs: Vec<MorAlignmentPair>,
+    #[serde(rename = "pairs")]
+    #[schemars(with = "Vec<MorAlignmentPair>")]
+    rows: Correspondence<MorItemIndex>,
 
     /// Errors produced while checking `%mor` alignment invariants.
     ///
     /// Includes count mismatches and terminator value mismatches.
-    pub errors: Vec<ParseError>,
+    errors: Vec<ParseError>,
+}
+
+/// Populated main-word and MOR-item counts from the retained rows.
+/// Imported observations establish counts without granting native provenance.
+#[derive(Clone, Copy, Debug)]
+pub struct MorCardinality {
+    main_words: MorAlignableWordCount,
+    mor_items: MorItemCount,
+}
+impl MorCardinality {
+    /// Number of populated main-tier positions.
+    #[must_use]
+    pub const fn main_words(self) -> usize {
+        self.main_words.get()
+    }
+    /// Number of populated MOR-item positions, before chunk expansion.
+    #[must_use]
+    pub const fn mor_items(self) -> usize {
+        self.mor_items.get()
+    }
 }
 
 impl MorAlignment {
-    /// Create an empty alignment with no pairs or diagnostics.
-    ///
-    /// Useful as a neutral accumulator in builder-style alignment assembly.
-    pub fn new() -> Self {
+    /// A parse-blocked relationship retains its finding without invented rows.
+    pub(crate) fn blocked(error: ParseError) -> Self {
         Self {
-            pairs: Vec::new(),
-            errors: Vec::new(),
+            rows: Correspondence::Blocked,
+            errors: vec![error],
         }
     }
 
-    /// Append one index-pair mapping to the alignment result.
-    pub fn with_pair(mut self, pair: MorAlignmentPair) -> Self {
-        self.pairs.push(pair);
-        self
+    /// Stream retained rows in their actual order.
+    pub fn pairs(&self) -> impl ExactSizeIterator<Item = MorAlignmentPair> + '_ {
+        self.rows.pairs()
     }
 
-    /// Append one diagnostic to the alignment result.
-    pub fn with_error(mut self, error: ParseError) -> Self {
-        self.errors.push(error);
-        self
+    /// Read an ordinal row without constructing a vector or traversing a prefix.
+    #[must_use]
+    pub fn pair_at(&self, ordinal: usize) -> Option<MorAlignmentPair> {
+        self.rows.pair_at(ordinal)
     }
 
-    /// Return `true` when the alignment contains no diagnostics.
-    ///
-    /// Callers typically use this as a fast pass/fail check after alignment.
-    pub fn is_error_free(&self) -> bool {
+    /// Read completed populated-side counts in constant time.
+    #[must_use]
+    pub fn cardinality(&self) -> MorCardinality {
+        let counts = self.rows.cardinality();
+        MorCardinality {
+            main_words: MorAlignableWordCount::new(counts.main_positions()),
+            mor_items: MorItemCount::new(counts.tier_items()),
+        }
+    }
+
+    /// Findings owned by the actual producer or decoded wire observation.
+    #[must_use]
+    pub fn errors(&self) -> &[ParseError] {
+        &self.errors
+    }
+    /// Whether the retained diagnostic batch is empty.
+    #[must_use]
+    pub const fn is_error_free(&self) -> bool {
         self.errors.is_empty()
     }
 }
 
-impl Default for MorAlignment {
-    /// Builds an empty main-to-`%mor` alignment result.
-    fn default() -> Self {
-        Self::new()
+impl PartialEq for MorAlignment {
+    fn eq(&self, other: &Self) -> bool {
+        self.pairs().eq(other.pairs()) && self.errors == other.errors
     }
 }
-
 impl super::traits::TierAlignmentResult for MorAlignment {
     type Pair = MorAlignmentPair;
-
-    fn pairs(&self) -> &[MorAlignmentPair] {
-        &self.pairs
+    fn pairs(&self) -> impl ExactSizeIterator<Item = Self::Pair> + '_ {
+        self.pairs()
     }
-
     fn errors(&self) -> &[ParseError] {
-        &self.errors
-    }
-
-    fn push_pair(&mut self, pair: MorAlignmentPair) {
-        self.pairs.push(pair);
-    }
-
-    fn push_error(&mut self, error: ParseError) {
-        self.errors.push(error);
+        self.errors()
     }
 }
-
-/// Align main tier to %mor tier.
-///
-/// Validates 1-1 alignment between main tier alignable words and %mor items,
-/// including terminator presence and value matching.
-/// The result includes placeholder pairs (`None` on one side) when lengths
-/// differ so UI tools can still render positional mismatch tables.
-pub fn align_main_to_mor(main: &MainTier, mor: &MorTier) -> MorAlignment {
-    let mut alignment = MorAlignment::new();
-
-    // Main-tier absence is permitted in CA mode; MOR always owns a terminator.
-    // Only two present, unequal spellings admit this diagnostic and its preview.
-    if let Some(mismatch) = TerminatorMismatch::between(main, mor) {
-        alignment = alignment.with_error(mismatch.into_error());
+impl super::MainTierAlignment for MorAlignment {
+    type Target = MorItemIndex;
+    fn source_for_target(&self, target: MorItemIndex) -> Option<MainWordIndex> {
+        self.rows.source_for_target(target)
     }
-
-    // Extract alignable content indices from main tier
-    let alignable_count = MorAlignableWordCount::new(count_tier_positions(
-        &main.content.content,
-        PositionalDomain::Mor,
-    ));
-
-    append_position_alignment(
-        &mut alignment,
-        main,
-        mor,
-        alignable_count,
-        MorItemCount::new(mor.items.len()),
-    );
-    alignment
-}
-
-/// Keep expected main-tier positions distinct from observed morphology items.
-/// A missing tier is not admitted here: the caller must supply an actual tier.
-fn append_position_alignment(
-    alignment: &mut MorAlignment,
-    main: &MainTier,
-    mor: &MorTier,
-    expected: MorAlignableWordCount,
-    observed: MorItemCount,
-) {
-    // Terminator is now a separate field, not counted in items
-    let expected_mor_count = expected.get();
-
-    let mor_count = observed.get();
-
-    // Preserve the common prefix and represent excess positions on either side.
-    for i in 0..expected_mor_count.max(mor_count) {
-        alignment.pairs.push(AlignmentPair::new(
-            (i < expected_mor_count).then(|| MainWordIndex::new(i)),
-            (i < mor_count).then(|| MorItemIndex::new(i)),
-        ));
-    }
-
-    let (code, suggestion) = match expected_mor_count.cmp(&mor_count) {
-        std::cmp::Ordering::Equal => return,
-        std::cmp::Ordering::Greater => (
-            ErrorCode::MorCountMismatchTooFew,
-            "Each alignable word in main tier must have corresponding %mor item",
-        ),
-        std::cmp::Ordering::Less => (
-            ErrorCode::MorCountMismatchTooMany,
-            "Remove extra %mor items or add corresponding words to main tier",
-        ),
-    };
-    let main_items = collect_tier_items(&main.content.content, PositionalDomain::Mor);
-    let mor_items: Vec<TierPosition> = mor
-        .items
-        .iter()
-        .map(|item| TierPosition {
-            text: to_string(item),
-            description: None,
-        })
-        .collect();
-
-    let detailed_message =
-        format_positional_mismatch("Main tier", "%mor tier", &main_items, &mor_items);
-
-    let error = ParseError::at_location(code, Severity::Error, main.location, detailed_message)
-        .with_label_at(main.location, "Main tier")
-        .with_label_at(mor.location, "%mor tier")
-        .with_suggestion(suggestion);
-
-    alignment.errors.push(error);
-}
-
-/// Present, unequal terminators bound to the tiers that produced them.
-/// Lexical positions and terminator spellings remain separate through rendering.
-struct TerminatorMismatch<'a> {
-    main: &'a MainTier,
-    mor: &'a MorTier,
-    main_spelling: String,
-    mor_spelling: String,
-}
-
-impl<'a> TerminatorMismatch<'a> {
-    fn between(main: &'a MainTier, mor: &'a MorTier) -> Option<Self> {
-        let main_spelling = main.content.terminator.as_ref()?.to_chat_string();
-        let mor_spelling = mor.terminator.to_chat_string();
-        (main_spelling != mor_spelling).then_some(Self {
-            main,
-            mor,
-            main_spelling,
-            mor_spelling,
-        })
-    }
-
-    fn into_error(self) -> ParseError {
-        let suggestion = format!(
-            "The %mor tier terminator must match the main tier terminator exactly\n\nAlignment preview:\n{}",
-            self.preview(),
-        );
-        ParseError::at_location(
-            ErrorCode::MorTerminatorValueMismatch,
-            Severity::Error,
-            self.mor.location,
-            format!(
-                "Main tier terminator \"{}\" does not match %mor terminator \"{}\"",
-                self.main_spelling, self.mor_spelling,
-            ),
-        )
-        .with_suggestion(suggestion)
-        .with_label_at(self.main.location, "Main tier")
-        .with_label_at(self.mor.location, "%mor tier")
-    }
-
-    fn preview(&self) -> String {
-        let main_items = collect_tier_items(&self.main.content.content, PositionalDomain::Mor);
-        let mut out = String::from("Alignment (index: main | mor)\n");
-        for idx in 0..main_items.len().max(self.mor.items.len()) {
-            let index = idx.to_string();
-            for _ in index.len()..3 {
-                out.push(' ');
-            }
-            out.push_str(&index);
-            out.push_str(": ");
-            out.push_str(match main_items.get(idx) {
-                Some(item) => &item.text,
-                None => "<none>",
-            });
-            out.push_str(" | ");
-            match self.mor.items.get(idx) {
-                Some(item) => out.push_str(&to_string(item)),
-                None => out.push_str("<none>"),
-            }
-            out.push('\n');
-        }
-        out.push_str("end: ");
-        out.push_str(&self.main_spelling);
-        out.push_str(" | ");
-        out.push_str(&self.mor_spelling);
-        out.push('\n');
-        out
+    fn target_for_source(&self, source: MainWordIndex) -> Option<MorItemIndex> {
+        self.rows.target_for_source(source)
     }
 }

@@ -125,42 +125,70 @@ impl CacheStorage {
 mod tests {
     use super::*;
 
+    // Test concurrency talkbank-cache-types-isolation: owned temporary paths isolate filesystem
+    // transitions and are retained through the final observation.
+
+    // Test state talkbank-cache-types-state: each contract owns a temporary directory and any
+    // created database child because actual metadata reads establish presence and size.
+
     /// The read boundary: a missing file is `Missing`, an existing empty
     /// file is `Present` with size zero.
+    /// Guards: Database metadata distinguishes an absent path from a present zero-byte file.
+    /// Kind: boundary
+    /// Not a type: `DatabaseFile` and `StorageStats` explicitly distinguish missing storage from
+    ///   present storage and retain observed size only with presence. Directory ownership cannot
+    ///   fix later filesystem contents. The actual owned child must first report Missing and then
+    ///   Present with size zero after writing an empty file.
+    /// State: [talkbank-cache-types-state]
+    /// Concurrency: [talkbank-cache-types-isolation]
     #[test]
-    fn read_tells_a_missing_file_from_an_empty_one() {
-        let dir = tempfile::tempdir().expect("temp dir");
+    fn read_tells_a_missing_file_from_an_empty_one() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir().map_err(|error| format!("temp dir: {error:?}"))?;
         let path = dir.path().join("cache.db");
         assert_eq!(
-            DatabaseFile::read(&path).expect("missing file is not an error"),
+            DatabaseFile::read(&path)
+                .map_err(|error| format!("missing file is not an error: {error:?}"))?,
             DatabaseFile::Missing
         );
 
-        std::fs::write(&path, b"").expect("create empty file");
+        std::fs::write(&path, b"").map_err(|error| format!("create empty file: {error:?}"))?;
         assert!(
             matches!(
-                DatabaseFile::read(&path).expect("read empty file"),
+                DatabaseFile::read(&path).map_err(|error| format!("read empty file: {error:?}"))?,
                 DatabaseFile::Present { size_bytes: 0, .. }
             ),
             "an empty file is present with size zero"
         );
+        Ok(())
     }
 
     /// A directory cache whose database file is gone reports its directory
     /// with the file `Missing`, never an empty file. Read off the storage
     /// alone, with no pool open: a pool does not promise to reuse its open
     /// connection, and a new one recreates the file empty.
+    /// Guards: Directory cache statistics retain explicit missing-database state.
+    /// Kind: boundary
+    /// Not a type: `DatabaseFile` and `StorageStats` explicitly distinguish missing storage from
+    ///   present storage and retain observed size only with presence. Directory ownership cannot
+    ///   fix later filesystem contents. The actual empty owned cache directory must retain its path
+    ///   and `DatabaseFile` Missing in its storage statistics.
+    /// State: [talkbank-cache-types-state]
+    /// Concurrency: [talkbank-cache-types-isolation]
     #[test]
-    fn a_directory_whose_database_is_gone_reports_it_missing() {
-        let dir = tempfile::tempdir().expect("temp dir");
+    fn a_directory_whose_database_is_gone_reports_it_missing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir().map_err(|error| format!("temp dir: {error:?}"))?;
         let storage = CacheStorage::Directory(dir.path().to_path_buf());
         assert_eq!(
-            storage.stats().expect("storage facts"),
+            storage
+                .stats()
+                .map_err(|error| format!("storage facts: {error:?}"))?,
             StorageStats::Directory {
                 cache_dir: dir.path().to_path_buf(),
                 database: DatabaseFile::Missing,
             }
         );
+        Ok(())
     }
 }
 
@@ -174,7 +202,11 @@ pub struct CacheIdentity {
 
 impl CacheIdentity {
     /// Bind a rule generation to the parser that will produce its verdicts.
-    pub fn new(rules_version: crate::RulesVersion, parser: talkbank_model::ParserKind) -> Self {
+    #[must_use]
+    pub const fn new(
+        rules_version: crate::RulesVersion,
+        parser: talkbank_model::ParserKind,
+    ) -> Self {
         Self {
             rules_version,
             parser,
@@ -182,22 +214,24 @@ impl CacheIdentity {
     }
 
     /// Build/rule generation used for compatibility and retention.
-    pub fn rules_version(&self) -> &crate::RulesVersion {
+    #[must_use]
+    pub const fn rules_version(&self) -> &crate::RulesVersion {
         &self.rules_version
     }
 
     /// Parser namespace carried by every validation and roundtrip lookup.
-    pub fn parser(&self) -> talkbank_model::ParserKind {
+    #[must_use]
+    pub const fn parser(&self) -> talkbank_model::ParserKind {
         self.parser
     }
 
     /// The key namespace of this identity's validation rows.
-    pub(crate) fn validation_namespace(&self) -> crate::cache_utils::KeyNamespace {
+    pub(crate) const fn validation_namespace(&self) -> crate::cache_utils::KeyNamespace {
         crate::cache_utils::KeyNamespace::Validation(self.parser)
     }
 
     /// The key namespace of this identity's roundtrip rows.
-    pub(crate) fn roundtrip_namespace(&self) -> crate::cache_utils::KeyNamespace {
+    pub(crate) const fn roundtrip_namespace(&self) -> crate::cache_utils::KeyNamespace {
         crate::cache_utils::KeyNamespace::Roundtrip(self.parser)
     }
 }

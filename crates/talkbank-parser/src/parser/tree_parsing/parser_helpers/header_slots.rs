@@ -3,17 +3,15 @@
 //! special header families, the pre-`@Begin` headers and `@Media` had each
 //! written for themselves.
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
-use crate::generated_traversal::{
-    AsRawNode, BirthOfHeaderNode, BirthplaceOfHeaderNode, FromNodeKind, HeaderSepNode,
-    KindAdmitted, L1OfHeaderNode, NamedKind, NarrowedMissing, Never, NodeSlot, ReadableSlot,
-    SourceBindingError, SourceBound, SourceBoundKind, SourceField, SourceRecovery, SourceSlotView,
-    extract_birth_of_header, extract_birthplace_of_header, extract_l1_of_header,
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::generated_views::{
+    AsRawNode, Generated, HeaderSepNode, KindNode, Placement, RuleOf, SourceBindingError,
+    SourceBound, SourceMember, SourceSlice, SourceWalk, ValueHeaderSepNode,
 };
 use crate::model::{Header, HeaderContent, HeaderText, RecoveryText, WrittenSeparator};
 use crate::parser::node_span::span_of;
+use crate::parser::typed_cst::BoundKind;
 use crate::parser::typed_cst::CstFailure;
-use crate::parser::typed_cst::{AnyKindSlot, AnySelectedKindSlot};
 use talkbank_model::ParseOutcome;
 use tree_sitter::Node;
 
@@ -100,8 +98,16 @@ impl<'src> HeaderLine<'src> {
 #[cfg(test)]
 mod unknown_header_admission_tests {
     use super::*;
-    use crate::generated_traversal::{FromNodeKind, LanguagesHeaderNode};
+    use crate::generated_views::LanguagesHeaderNode;
 
+    /// Guards: Header recovery retains original text while foreign source reads fail explicitly.
+    /// Kind: contract
+    /// Not a type: HeaderSite and CompleteBody retain the selected source-bound header across
+    ///   content and recovery transitions. A parsed Languages header must preserve exact
+    ///   unknown-header text after site release and reject an empty replacement source.
+    /// State: A real reference CST supplies Languages nodes. Independent empty source is a
+    ///   deliberate raw-boundary misuse witness and cannot be created from the bound reader.
+    /// Concurrency: Each test owns its parsed source and diagnostic collector.
     #[test]
     fn unknown_header_retains_admitted_text_and_refuses_unreadable_source() {
         let source = include_str!(concat!(
@@ -109,18 +115,17 @@ mod unknown_header_admission_tests {
             "/../../corpus/reference/tiers/mor-gra.cha"
         ));
         let parser = crate::TreeSitterParser::new().expect("grammar");
-        let parsed = parser
-            .parse_source_incremental(source, None)
-            .expect("reference");
-        let mut pending = vec![parsed.root_node()];
+        let parsed = parser.parse_source(source).expect("reference");
         let mut witnessed = 0;
-        while let Some(node) = pending.pop() {
-            let mut cursor = node.walk();
-            pending.extend(node.children(&mut cursor));
-            let Some(header) = LanguagesHeaderNode::from_node(node) else {
+        for region in parsed.root().expect("root").descendants() {
+            let region = region.expect("readable descendant");
+            let node = region.raw_node();
+            let Some(header) = region.typed::<LanguagesHeaderNode>() else {
                 continue;
             };
-            let site = HeaderSite::bound(parsed.bind_typed(header).expect("owner"));
+            let view = crate::generated_views::languages_header::SourceView::of(header)
+                .expect("reference header view");
+            let site = HeaderSite::from_walk(view.walk());
             let observed =
                 unknown_header_from_node(node, source, "boundary control", None).expect("readable");
             assert_eq!(site.unknown("boundary control", None), observed);
@@ -130,7 +135,7 @@ mod unknown_header_admission_tests {
             };
             let errors = crate::error::ErrorCollector::new();
             let refused = {
-                let selected = HeaderSite::bound(parsed.bind_typed(header).expect("owner"));
+                let selected = HeaderSite::from_walk(view.walk());
                 words.refuse(&selected, "payload", &errors)
             };
             // Reporting selected the source already. Recovery needs neither
@@ -153,51 +158,58 @@ mod unknown_header_admission_tests {
     }
 }
 
-/// A header node under parse, carried once: the node every recovery
-/// diagnostic and every `Header::Unknown` points at, the kind the generator
-/// named it, and the document text. Built from the typed node, so the node
-/// kind and source are one admitted value and cannot disagree. Until 2026-09-09 every
-/// verb took them as three separate arguments beside the errors sink, which
-/// put two of the verbs past clippy's argument limit and let a caller pair a
-/// node with another header's kind.
-pub(crate) struct HeaderSite<'tree, 'src> {
-    actual: Node<'tree>,
+/// A placed header owns its diagnostic site and reads its separator from the
+/// same walk. All slices come from the view's admitted source.
+pub(crate) struct HeaderSite<'view, 'tree, 'src> {
+    /// The header node, with its source.
+    header: SourceSlice<'tree, 'src>,
+    /// Every child of the header with its placement, from the header's walk.
+    children: &'view [(SourceSlice<'tree, 'src>, Placement)],
     kind: &'static str,
-    input: &'src str,
-    line: HeaderLine<'src>,
 }
 
-impl<'tree, 'src> HeaderSite<'tree, 'src> {
-    /// Retain a producer-bound header's own node, kind and source together.
-    pub(crate) fn bound<T: SourceBoundKind<'tree> + NamedKind>(
-        typed: SourceBound<'tree, 'src, T>,
+impl<'view, 'tree, 'src> HeaderSite<'view, 'tree, 'src> {
+    /// Retain the completed header walk for body admission.
+    ///
+    /// The kind is the walked rule's own, read from the walk's type, so a
+    /// site cannot be labelled as another header's.
+    pub(crate) fn from_walk<const KIND: usize>(
+        walk: &'view SourceWalk<'tree, 'src, RuleOf<Generated, KIND>>,
     ) -> Self {
         Self {
-            actual: typed.raw_node(),
-            kind: T::KIND.name(),
-            input: typed.source(),
-            line: HeaderLine::of(typed.text()),
+            header: walk.source(),
+            children: walk.children(),
+            kind: KindNode::<'tree, Generated, KIND>::KIND.name,
         }
     }
 
     /// The header node itself.
     pub(crate) fn actual(&self) -> Node<'tree> {
-        self.actual
+        self.header.raw_node()
     }
 
-    /// The header node type's own `KIND`.
+    /// The kind of the native header described by the view.
     pub(crate) fn kind(&self) -> &'static str {
         self.kind
     }
 
     /// The document text.
     pub(crate) fn input(&self) -> &'src str {
-        self.input
+        self.header.source()
+    }
+
+    /// Report siblings that the same header view listed as recovery.
+    pub(crate) fn surface_displaced(&self, errors: &impl ErrorSink) {
+        super::error_checking::surface_listed_children(self.children, self.kind(), errors);
+    }
+
+    fn line(&self) -> HeaderLine<'src> {
+        HeaderLine::of(self.header.text())
     }
 
     /// The `Header::Unknown` recovery for this header, with `reason`.
     pub(crate) fn unknown(&self, reason: impl Into<String>, suggested_fix: Option<&str>) -> Header {
-        unknown_header_from_line(self.line, reason, suggested_fix)
+        unknown_header_from_line(self.line(), reason, suggested_fix)
     }
 
     /// Refuse content the header's own reader found malformed: report it
@@ -206,8 +218,7 @@ impl<'tree, 'src> HeaderSite<'tree, 'src> {
     pub(crate) fn refuse_content(&self, reason: &str, errors: &impl ErrorSink) -> Header {
         errors.report(ParseError::at_span(
             ErrorCode::UnparsableContent,
-            Severity::Error,
-            span_of(self.actual),
+            span_of(self.actual()),
             reason,
         ));
         self.unknown(reason, None)
@@ -217,18 +228,32 @@ impl<'tree, 'src> HeaderSite<'tree, 'src> {
     /// the separator node's own text, admitted by the model. A colon whose
     /// tab is a recovery placeholder (zero-width, E303) is no written
     /// separator.
-    pub(crate) fn written_separator(&self) -> Result<Option<WrittenSeparator>, CstFailure> {
-        Ok(match find_header_separator(self.actual) {
-            Some(separator) => {
-                let raw = separator.raw_node();
-                let text = self
-                    .input
-                    .get(raw.byte_range())
-                    .ok_or(SourceBindingError::InvalidRange)?;
-                WrittenSeparator::admit(text)
+    fn written_separator(&self) -> Result<Option<WrittenSeparator>, CstFailure> {
+        for &(child, placement) in self.children {
+            if !matches!(placement, Placement::Placed { .. }) || child.raw_node().is_missing() {
+                continue;
             }
-            None => None,
-        })
+            if let Some(separator) = child.typed::<HeaderSepNode>() {
+                return Ok(WrittenSeparator::admit(separator.text()));
+            }
+            let Some(value_separator) = child.typed::<ValueHeaderSepNode>() else {
+                continue;
+            };
+            let view = crate::generated_views::value_header_sep::SourceView::of(value_separator)?;
+            let whole = child.raw_node().byte_range();
+            let end = match view.body().part3() {
+                SourceMember::Present(lead) | SourceMember::Missing(lead) => {
+                    lead.raw_node().start_byte()
+                }
+                SourceMember::Absent => whole.end,
+            };
+            let text = child
+                .source()
+                .get(whole.start..end)
+                .ok_or(SourceBindingError::InvalidRange)?;
+            return Ok(WrittenSeparator::admit(text));
+        }
+        Ok(None)
     }
 
     /// What a header with nothing after its separator is, once it is known
@@ -261,7 +286,7 @@ impl<'tree, 'src> HeaderSite<'tree, 'src> {
     /// ERROR between a participant and the colon, inside the separator, or
     /// after a gem's bare marker drops text just the same. Every header
     /// family's content reaches the model through this one check
-    /// ([`read_body`], [`read_empty_body`], a gem's bare form and the `@Types`
+    /// ([`read_view_body`], [`read_empty_body`], a gem's bare form and the `@Types`
     /// field group), so none can lower partial content.
     ///
     /// A MISSING placeholder is not judged here. It is zero-width, so it
@@ -275,7 +300,7 @@ impl<'tree, 'src> HeaderSite<'tree, 'src> {
         &self,
         body: B,
     ) -> Result<CompleteBody<B>, ContentReadError<'src, 'w>> {
-        if holds_error(self.actual) {
+        if holds_error(self.actual()) {
             Err(ContentReadError::Unparsable)
         } else {
             Ok(CompleteBody(body))
@@ -326,39 +351,6 @@ impl CompleteBody<()> {
     }
 }
 
-/// The header's present `header_sep` node, through its generated carrier for
-/// the speaker-qualified headers (no raw child index assumed) and at the
-/// first named child for every other header.
-pub(crate) fn find_header_separator<'tree>(
-    header_node: Node<'tree>,
-) -> Option<HeaderSepNode<'tree>> {
-    if let Some(header) = BirthOfHeaderNode::from_node(header_node) {
-        present_header_separator(extract_birth_of_header(header).child_3.slot())
-    } else if let Some(header) = BirthplaceOfHeaderNode::from_node(header_node) {
-        present_header_separator(extract_birthplace_of_header(header).child_3.slot())
-    } else if let Some(header) = L1OfHeaderNode::from_node(header_node) {
-        present_header_separator(extract_l1_of_header(header).child_3.slot())
-    } else {
-        header_node
-            .named_child(1)
-            .and_then(HeaderSepNode::from_node)
-    }
-}
-
-/// Only a present separator establishes whitespace geometry, regardless of
-/// which proof axes its enclosing header exposes.
-fn present_header_separator<'tree, M, E, U, A>(
-    slot: &NodeSlot<HeaderSepNode<'tree>, M, E, U, A>,
-) -> Option<HeaderSepNode<'tree>> {
-    match slot {
-        NodeSlot::Present(separator) => Some(*separator),
-        NodeSlot::Missing(_)
-        | NodeSlot::Error(_)
-        | NodeSlot::Unexpected(_)
-        | NodeSlot::Absent(_) => None,
-    }
-}
-
 /// A content slot that did not deliver, its diagnostic already reported:
 /// the header's admitted text and the words of the slot that refused.
 /// Recovery consumes this evidence without selecting a header a second time.
@@ -400,7 +392,7 @@ impl ContentReadError<'_, '_> {
     /// Finish at a diagnostic-sink boundary without fabricating fault recovery.
     pub(crate) fn into_outcome(
         self,
-        site: &HeaderSite<'_, '_>,
+        site: &HeaderSite<'_, '_, '_>,
         errors: &impl ErrorSink,
     ) -> ParseOutcome<Header> {
         match self {
@@ -430,7 +422,7 @@ impl ContentReadError<'_, '_> {
 /// What a header says when its content slot does not deliver: the reason
 /// recorded on the `Header::Unknown` recovery, and the fix to suggest with
 /// it. The node kinds the diagnostic names come from the typed nodes
-/// themselves (`NamedKind::KIND.name()`), never from a string the caller spells.
+/// themselves (`NamedKind::KIND.name`), never from a string the caller spells.
 #[derive(Debug)]
 pub(crate) struct ContentSlot<'a> {
     /// The `parse_reason` of the `Header::Unknown` built when the slot fails.
@@ -443,53 +435,42 @@ impl<'w> ContentSlot<'w> {
     /// Report a missing/recovered payload using the family's existing policy.
     fn refuse<'source>(
         &'w self,
-        site: &HeaderSite<'_, 'source>,
+        site: &HeaderSite<'_, '_, 'source>,
         child_kind: &str,
         errors: &impl ErrorSink,
     ) -> Refused<'source, 'w> {
         let node = site.actual();
         errors.report(ParseError::new(
             ErrorCode::TreeParsingError,
-            Severity::Error,
             DiagnosticLocation::new(span_of(node)),
             ErrorContext::new(site.input(), span_of(node), site.kind()),
             format!("Missing expected {child_kind} node in {}", site.kind()),
         ));
         Refused {
-            line: site.line,
+            line: site.line(),
             words: self,
         }
     }
 }
 
-/// Read an associated payload without accepting independently selected text.
-/// Range admission remains fallible, and every non-present slot retains the
-/// family's recovery policy. Source association does not certify valid syntax.
-///
-/// Generic over the slot's `Missing` payload `M` (see [`AnyKindSlot`]): a
-/// placeholder refuses like any other non-present state and is never read, so
-/// one body serves a slot that can be MISSING and a narrowed one under either
-/// kind proof.
-pub(crate) fn read_source_content<'value, 'tree: 'value, 'source, 'w, T, M, E, A>(
-    site: &HeaderSite<'tree, 'source>,
-    content_slot: SourceField<'value, 'tree, 'source, AnyKindSlot<T, M, E, A>>,
+/// Read a required selected field. A missing source fails through the
+/// field's recovery policy without supplying fabricated content.
+pub(crate) fn read_view_content<'tree, 'source, 'w, T>(
+    site: &HeaderSite<'_, 'tree, 'source>,
+    member: SourceMember<'tree, 'source>,
     words: &'w ContentSlot<'w>,
     errors: &impl ErrorSink,
-) -> Result<&'source str, ContentReadError<'source, 'w>>
+) -> Result<SourceBound<'tree, 'source, T>, ContentReadError<'source, 'w>>
 where
-    T: SourceBoundKind<'tree> + NamedKind,
-    M: SourceRecovery<'value, 'tree, 'source>,
-    E: SourceRecovery<'value, 'tree, 'source>,
-    A: crate::generated_traversal::Absence,
+    T: BoundKind<'tree>,
 {
-    match content_slot.view() {
-        SourceSlotView::Present(content) => content
-            .read()
-            .map(|bound| bound.text())
-            .map_err(|error| ContentReadError::Producer(error.into())),
-        SourceSlotView::Missing(_) | SourceSlotView::Absent(_) | SourceSlotView::Error(_) => Err(
-            ContentReadError::Recovery(words.refuse(site, T::KIND.name(), errors)),
-        ),
+    match member {
+        SourceMember::Present(child) => child.typed::<T>().ok_or(ContentReadError::Producer(
+            CstFailure::DeterministicRuleMismatch { rule: site.kind() },
+        )),
+        SourceMember::Missing(_) | SourceMember::Absent => Err(ContentReadError::Recovery(
+            words.refuse(site, T::KIND.name, errors),
+        )),
     }
 }
 
@@ -508,50 +489,44 @@ pub(crate) enum Body<'source, B> {
     },
 }
 
-/// Read a header's grammar-optional body: the one owner, for every header
-/// family, of "an omitted or blank body is empty content".
-///
-/// An omitted body, or a present one whose text is blank, is
-/// [`Body::Empty`] when the separator was written and a malformed header
-/// otherwise ([`ContentReadError::Unseparated`]). A MISSING placeholder, or
-/// a blank body made of recovery placeholders, refuses with its recovery and
-/// is never empty content. An ERROR anywhere in the header, where the body
-/// belongs or in or beside it ([`HeaderSite::complete_body`]), is unparsable
-/// text, the whole-tree backstop's to report: never content built from the
-/// part of the body before it. Source-binding faults remain producer
-/// failures. Generic over the slot's recovery payloads, so one body serves
-/// every header family.
-pub(crate) fn read_body<'value, 'tree: 'value, 'source, 'w, T, M, E>(
-    site: &HeaderSite<'tree, 'source>,
-    content_slot: SourceField<'value, 'tree, 'source, Option<AnySelectedKindSlot<T, M, E>>>,
+/// A deterministic view already owns the actual source of each selected
+/// member. Reading one never creates a second range carrier.
+pub(crate) fn read_view_body<'tree, 'source, 'w, T>(
+    site: &HeaderSite<'_, 'tree, 'source>,
+    content: SourceMember<'tree, 'source>,
     words: &'w ContentSlot<'w>,
     errors: &impl ErrorSink,
 ) -> Result<Body<'source, SourceBound<'tree, 'source, T>>, ContentReadError<'source, 'w>>
 where
-    T: SourceBoundKind<'tree> + NamedKind,
-    M: SourceRecovery<'value, 'tree, 'source>,
-    E: SourceRecovery<'value, 'tree, 'source>,
+    T: BoundKind<'tree>,
 {
-    // The header is judged before its slot: an ERROR anywhere in it wins
-    // over a MISSING body, as re2c's malformed-token refusal does.
-    let (complete, content_slot) = site.complete_body(content_slot)?.split();
-    let Some(slot) = content_slot.optional() else {
-        return site.empty_body(complete).map(Body::Empty);
-    };
-    let body = match slot.view() {
-        SourceSlotView::Present(content) => content
-            .read()
-            .map_err(|error| ContentReadError::Producer(error.into()))?,
-        SourceSlotView::Missing(_) => {
+    let (complete, content) = site.complete_body(content)?.split();
+    let body = match content {
+        SourceMember::Present(content) => content.typed::<T>().ok_or(
+            ContentReadError::Producer(CstFailure::DeterministicRuleMismatch { rule: site.kind() }),
+        )?,
+        SourceMember::Missing(_) => {
             return Err(ContentReadError::Recovery(words.refuse(
                 site,
-                T::KIND.name(),
+                T::KIND.name,
                 errors,
             )));
         }
-        SourceSlotView::Error(_) => return Err(ContentReadError::Unparsable),
-        SourceSlotView::Absent(never) | SourceSlotView::Unexpected(never) => match never {},
+        SourceMember::Absent => return site.empty_body(complete).map(Body::Empty),
     };
+    classify_body(site, complete, body, words, errors)
+}
+
+fn classify_body<'tree, 'source, 'w, T>(
+    site: &HeaderSite<'_, 'tree, 'source>,
+    complete: CompleteBody<()>,
+    body: SourceBound<'tree, 'source, T>,
+    words: &'w ContentSlot<'w>,
+    errors: &impl ErrorSink,
+) -> Result<Body<'source, SourceBound<'tree, 'source, T>>, ContentReadError<'source, 'w>>
+where
+    T: BoundKind<'tree>,
+{
     match HeaderContent::classify(body.text()) {
         HeaderContent::Text(text) => Ok(Body::Written {
             body: complete.holding(body),
@@ -560,7 +535,7 @@ where
         // A body whose only content is recovery placeholders supplies no
         // text, but it is a recovery, not an empty header.
         HeaderContent::Blank if body.raw_node().has_error() => Err(ContentReadError::Recovery(
-            words.refuse(site, T::KIND.name(), errors),
+            words.refuse(site, T::KIND.name, errors),
         )),
         HeaderContent::Blank => site.empty_body(complete).map(Body::Empty),
     }
@@ -568,44 +543,10 @@ where
 
 /// Read the empty state of a header whose body is not a single slot (the
 /// `@Types` field group): the same separator and recovery rules
-/// [`read_body`] applies.
+/// [`read_view_body`] applies.
 pub(crate) fn read_empty_body<'source, 'w>(
-    site: &HeaderSite<'_, 'source>,
+    site: &HeaderSite<'_, '_, 'source>,
 ) -> Result<WrittenSeparator, ContentReadError<'source, 'w>> {
     site.complete_body(())
         .and_then(|complete| site.empty_body(complete))
-}
-
-/// Read a range-admitted lexical slot of a kind the admitted proof narrows,
-/// so it cannot be MISSING. Only structural recovery (an ERROR node, or a
-/// position the walk left absent) can refuse; the producer-failure
-/// transition has already completed for this carrier.
-pub(crate) fn read_admitted_content<
-    'tree,
-    'source,
-    'w,
-    T: SourceBoundKind<'tree> + NamedKind,
-    M,
-    E,
-    A,
->(
-    site: &HeaderSite<'tree, 'source>,
-    slot: &ReadableSlot<
-        SourceBound<'tree, 'source, T>,
-        NarrowedMissing<KindAdmitted, M>,
-        E,
-        Never,
-        A,
-    >,
-    words: &'w ContentSlot<'w>,
-    errors: &impl ErrorSink,
-) -> Result<&'source str, Refused<'source, 'w>> {
-    match slot {
-        ReadableSlot::Present(content) => Ok(content.text()),
-        ReadableSlot::Unexpected(never) => match *never {},
-        ReadableSlot::Missing(NarrowedMissing(never)) => match *never {},
-        ReadableSlot::Absent(_) | ReadableSlot::Error(_) => {
-            Err(words.refuse(site, T::KIND.name(), errors))
-        }
-    }
 }

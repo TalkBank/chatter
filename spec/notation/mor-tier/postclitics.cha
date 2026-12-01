@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*CHI:	we'd've .
+%mor:	pron:pers|we-Nom-S1~aux|have-Tense=Past~aux|have-Fin-Mood=Ind .
+@End

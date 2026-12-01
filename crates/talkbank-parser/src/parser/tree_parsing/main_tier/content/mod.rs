@@ -16,11 +16,11 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Words>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Pauses>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Pause_Marker>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#OverlapMarkers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Freecodes>
 
 mod base;
@@ -36,10 +36,13 @@ mod word;
 
 // Re-export helper functions
 pub(crate) use errors::{
-    MainTierRegion, classify_main_tier_recovery, illegal_curly_quote_error, misplaced_linker_error,
-    report_tree_shape,
+    classify_main_tier_recovery, illegal_curly_quote_error, misplaced_linker_error,
+    report_tree_shape, unreadable_item,
 };
-pub(crate) use recovery::surface_main_tier_sink;
+pub(crate) use recovery::{
+    Bracketed, ContentsPlace, DisplacedStretches, Flank, Past, Place, SlotLayout, keep_displaced,
+    keep_item,
+};
 
 // Re-export overlap_point parser for use in structure parsing
 pub(crate) use base::{parse_overlap_point, parse_overlap_point_token};

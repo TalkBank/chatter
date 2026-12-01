@@ -26,15 +26,16 @@
 
 use std::collections::HashSet;
 
-use talkbank_model::ParseValidateOptions;
 use talkbank_model::model::header::{Header, ParticipantEntries, ParticipantEntry};
-use talkbank_model::model::{ChatFile, Line, SpeakerCode, TierSeparator};
+use talkbank_model::model::{ChatFile, Line, SpeakerCode};
 
 use crate::PipelineError;
-use crate::pipeline::parse_and_validate;
-use crate::serialize::to_chat_string;
 use crate::speaker_token::SpeakerToken;
 pub use crate::speaker_token::SpeakerTokenError;
+use talkbank_model::WriteChat;
+use talkbank_model::model::TranscriptName;
+use talkbank_model::validation::ValidChatFile;
+use talkbank_model::{ErrorFreeDocument, NullErrorSink};
 
 /// A half-open media time span in milliseconds (`[start_ms, end_ms)`).
 ///
@@ -412,63 +413,59 @@ impl<'a> RediarizeSummary<'a> {
 }
 
 /// Content-level entry point mirroring `speaker_id::apply_mapping`:
-/// parse `content`, run [`rediarize`], and re-serialize through the
-/// typed model. This is the seam the CLI (and any future desktop
-/// surface) calls, so frontends share one implementation.
+/// parse and validate `content` under `name`, run [`rediarize`], and
+/// serialize the validated result. This is the seam the CLI (and any future
+/// desktop surface) calls, so frontends share one implementation.
 pub fn rediarize_content(
     content: &str,
+    name: TranscriptName<'_>,
     timeline: &DiarizationTimeline,
-    options: ParseValidateOptions,
     contested_at: Option<ContestedThreshold>,
 ) -> Result<(String, RediarizeOutcome), PipelineError> {
-    let chat = parse_and_validate(content, options)?;
-    let errors = talkbank_model::ErrorCollector::new();
-    let (rewritten, outcome) = rediarize(&chat, timeline, contested_at, &errors)?;
-    if errors.has_errors() {
-        return Err(PipelineError::Validation(errors.into_vec()));
-    }
-    Ok((to_chat_string(&rewritten), outcome))
+    let chat = crate::pipeline::parse_valid(content, name)?;
+    let (rewritten, outcome) = rediarize(&chat, timeline, contested_at, &NullErrorSink)?;
+    Ok((rewritten.to_chat_string(), outcome))
 }
 
 /// Re-attribute every bulleted utterance in `chat` to the diarization track
 /// holding the greatest union of time across that track's turns, returning the
-/// rewritten [`ChatFile`] and an outcome report. Headers are reconciled to the
+/// rewritten transcript and an outcome report. Headers are reconciled to the
 /// set of tracks actually used.
 ///
 /// Supply `contested_at` to have utterances whose time is meaningfully split
 /// reported in [`RediarizeOutcome::contested`]. There is no default; see
 /// [`ContestedThreshold`].
 ///
-/// The input `chat` is not mutated; a new `ChatFile` is built.
+/// The input `chat` is not mutated; a new model is built and validated under
+/// the input's rules and name ([`ErrorFreeDocument::validate_successor`]), so
+/// the result is a [`ValidChatFile`] or an error carrying its diagnostics,
+/// which are also reported to `errors`.
 /// Absent, rejected or repeated participant declarations return an error before
-/// attribution or header reconciliation begins. Recognized unparsed IDs also
-/// reject because their speaker references cannot be reconciled.
-/// Reconciled headers pass through the canonical participant join before the
-/// model is returned. Join diagnostics are reported to `errors`; the mutable
-/// result is not a validity certificate. Callers must decide their error policy.
+/// attribution or header reconciliation begins. The input is valid, so it
+/// holds no unparsed `@ID` whose speaker references could not be reconciled.
 pub fn rediarize(
-    chat: &ChatFile,
+    chat: &impl ErrorFreeDocument,
     timeline: &DiarizationTimeline,
     contested_at: Option<ContestedThreshold>,
-    errors: &(impl talkbank_model::ErrorSink + ?Sized),
-) -> Result<(ChatFile, RediarizeOutcome), crate::SpeakerRewriteError> {
+    errors: &impl talkbank_model::ErrorSink,
+) -> Result<(ValidChatFile, RediarizeOutcome), PipelineError> {
     let input = crate::speaker_headers::SpeakerRewriteInput::admit(chat)?;
-    Ok(rediarize_admitted(input, timeline, contested_at, errors))
+    let (rewritten, outcome) = rediarize_admitted(input, timeline, contested_at);
+    Ok((chat.validate_successor(rewritten, errors)?, outcome))
 }
 
 fn rediarize_admitted(
     input: crate::speaker_headers::SpeakerRewriteInput<'_>,
     timeline: &DiarizationTimeline,
     contested_at: Option<ContestedThreshold>,
-    errors: &(impl talkbank_model::ErrorSink + ?Sized),
 ) -> (ChatFile, RediarizeOutcome) {
     let chat = input.file();
     let mut outcome = RediarizeOutcome::default();
     let mut used_tracks: HashSet<SpeakerCode> = HashSet::new();
-    let mut rewritten: Vec<Line> = Vec::with_capacity(chat.lines.as_slice().len());
+    let mut rewritten: Vec<Line> = Vec::with_capacity(chat.lines().as_slice().len());
     let mut utterance_index = 0usize;
 
-    for line in chat.lines.as_slice().iter() {
+    for line in chat.lines().as_slice().iter() {
         match line {
             Line::Utterance(u) => {
                 let index = utterance_index;
@@ -493,7 +490,7 @@ fn rediarize_admitted(
                         } else {
                             outcome.reassigned += 1;
                             let mut cloned = u.as_ref().clone();
-                            cloned.main.speaker = track;
+                            cloned.edit_tiers().main.speaker = track;
                             rewritten.push(Line::Utterance(Box::new(cloned)));
                         }
                     }
@@ -518,7 +515,7 @@ fn rediarize_admitted(
                     }
                 }
             }
-            Line::Header { .. } => rewritten.push(line.clone()),
+            Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => rewritten.push(line.clone()),
         }
     }
 
@@ -528,8 +525,6 @@ fn rediarize_admitted(
         // participants remain meaningful even though no speech uses them yet.
         None => rewritten,
     };
-    talkbank_model::model::participant::join::build_participants_from_lines(&reconciled)
-        .report_diagnostics(errors);
     (ChatFile::new(reconciled), outcome)
 }
 
@@ -837,77 +832,78 @@ impl NonEmptyTracks {
 /// Rebuild declarations for the admitted nonempty track population. Existing
 /// used entries survive; new tracks copy a template, and unused tracks drop.
 fn reconcile_headers(lines: Vec<Line>, NonEmptyTracks(used_tracks): &NonEmptyTracks) -> Vec<Line> {
-    let template_entry = lines.iter().find_map(|line| match line {
-        Line::Header { header, .. } => match header.as_ref() {
-            Header::Participants { entries } => entries.iter().next().cloned(),
-            _ => None,
-        },
-        _ => None,
-    });
-    let template_id = lines.iter().find_map(|line| match line {
-        Line::Header { header, .. } => match header.as_ref() {
-            Header::ID(id) => Some(id.clone()),
-            _ => None,
-        },
-        _ => None,
-    });
+    let mut participant_details = None;
+    let mut template_id = None;
+    for line in &lines {
+        let Line::Header(header) = line else {
+            continue;
+        };
+        if participant_details.is_none()
+            && let Header::Participants { entries } = header.as_ref()
+        {
+            participant_details = entries.first().map(|entry| entry.details.clone());
+        }
+        if template_id.is_none()
+            && let Header::ID(id) = header.as_ref()
+        {
+            template_id = Some(id.clone());
+        }
+        if participant_details.is_some() && template_id.is_some() {
+            break;
+        }
+    }
 
     let mut declared_ids: HashSet<SpeakerCode> = HashSet::new();
     let mut result: Vec<Line> = Vec::with_capacity(lines.len());
+    let mut after_declarations = None;
+    let mut first_utterance = None;
 
-    for line in lines {
-        match line {
-            Line::Header {
-                header,
-                location: span,
-                separator,
-            } => match *header {
-                Header::Participants { entries } => {
-                    let mut kept: Vec<ParticipantEntry> = entries
-                        .iter()
-                        .filter(|e| used_tracks.contains(&e.speaker_code))
-                        .cloned()
-                        .collect();
-                    let present: HashSet<SpeakerCode> =
-                        kept.iter().map(|e| e.speaker_code.clone()).collect();
-                    for track in used_tracks {
-                        if !present.contains(track)
-                            && let Some(tpl) = &template_entry
-                        {
-                            kept.push(ParticipantEntry {
-                                speaker_code: track.clone(),
-                                details: tpl.details.clone(),
-                            });
-                        }
+    for mut line in lines {
+        match &mut line {
+            Line::Unreadable(_) | Line::Record(_) => {}
+            Line::Header(header) => {
+                if let Header::Participants { entries } = header.header_mut() {
+                    let mut kept = entries.take();
+                    let mut present = HashSet::new();
+                    kept.retain(|entry| {
+                        let Some(track) = used_tracks.get(&entry.speaker_code) else {
+                            return false;
+                        };
+                        present.insert(track);
+                        true
+                    });
+                    if let Some(details) = &participant_details {
+                        kept.extend(
+                            used_tracks
+                                .iter()
+                                .filter(|track| !present.contains(*track))
+                                .map(|track| ParticipantEntry {
+                                    speaker_code: track.clone(),
+                                    details: details.clone(),
+                                }),
+                        );
                     }
                     kept.sort_by(|a, b| a.speaker_code.as_str().cmp(b.speaker_code.as_str()));
-                    result.push(Line::Header {
-                        header: Box::new(Header::Participants {
-                            entries: ParticipantEntries::new(kept),
-                        }),
-                        location: span,
-                        separator,
-                    });
+                    *entries = ParticipantEntries::new(kept);
+                    after_declarations = Some(result.len() + 1);
+                } else if let Header::ID(id) = header.header() {
+                    // Blank and unused speakers have no matching track.
+                    let Some(speaker) = id
+                        .speaker
+                        .written()
+                        .filter(|code| used_tracks.contains(*code))
+                    else {
+                        continue;
+                    };
+                    declared_ids.insert(speaker.clone());
+                    after_declarations = Some(result.len() + 1);
                 }
-                Header::ID(id) => {
-                    if used_tracks.contains(&id.speaker) {
-                        declared_ids.insert(id.speaker.clone());
-                        result.push(Line::Header {
-                            header: Box::new(Header::ID(id)),
-                            location: span,
-                            separator,
-                        });
-                    }
-                    // else: drop the @ID row for an unused track.
-                }
-                other => result.push(Line::Header {
-                    header: Box::new(other),
-                    location: span,
-                    separator,
-                }),
-            },
-            other => result.push(other),
+            }
+            Line::Utterance(_) => {
+                first_utterance.get_or_insert(result.len());
+            }
         }
+        result.push(line);
     }
 
     // Insert @ID rows for used tracks that had none, cloned from a
@@ -923,31 +919,14 @@ fn reconcile_headers(lines: Vec<Line>, NonEmptyTracks(used_tracks): &NonEmptyTra
             .into_iter()
             .filter(|track| !declared_ids.contains(*track))
             .map(|track| {
-                let mut new_id = tpl.clone();
-                new_id.speaker = track.clone();
-                Line::Header {
-                    header: Box::new(Header::ID(new_id)),
-                    location: talkbank_model::Location::Unlocated,
-                    separator: TierSeparator::CLEAN,
-                }
+                let new_id = tpl.clone().with_speaker(track.clone());
+                Line::header(talkbank_model::Location::Unlocated, Header::ID(new_id))
             })
             .collect();
         if !new_rows.is_empty() {
-            let anchor = result.iter().rposition(|line| {
-                matches!(line, Line::Header { header, .. }
-                    if matches!(header.as_ref(), Header::ID(_) | Header::Participants { .. }))
-            });
-            // `new_rows` is non-empty only when some utterance used the
-            // track, so a first utterance exists as the final fallback
-            // anchor; `result.len()` is the total-function backstop for
-            // a state that cannot occur (no headers AND no utterances).
-            let insert_at = match anchor {
-                Some(header_index) => header_index + 1,
-                None => result
-                    .iter()
-                    .position(|line| matches!(line, Line::Utterance(_)))
-                    .unwrap_or(result.len()),
-            };
+            let insert_at = after_declarations
+                .or(first_utterance)
+                .unwrap_or(result.len());
             result.splice(insert_at..insert_at, new_rows);
         }
     }
@@ -958,7 +937,7 @@ fn reconcile_headers(lines: Vec<Line>, NonEmptyTracks(used_tracks): &NonEmptyTra
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse::parse_lenient;
+    use crate::parse::parse_strict;
     use talkbank_parser::TreeSitterParser;
 
     // Two Rev tracks; the second is really two different adults across
@@ -976,6 +955,18 @@ mod tests {
 @End
 ";
 
+    // Test concurrency talkbank-transform-rediarize-isolation: each test owns its models timeline
+    // and local diagnostic sink. No mutable state is shared.
+
+    /// Guards: Diarization track construction and JSON share speaker token policy.
+    /// Kind: wire
+    /// Not a type: Spellable speaker tokens ordered TimeSpanMs values and admitted
+    ///   ContestedThreshold restrict diarization input before a sorted timeline carries interval
+    ///   ownership. Eight spellable tracks ten unspellable byte labels and the overlong CHILDREN label
+    ///   must agree at constructor and wire admission edges with the correct original turn index.
+    /// State: none. JSON byte strings admitted time spans and scalar token results are local pure
+    ///   values. This contract uses no CHAT parser files subprocesses or clock.
+    /// Concurrency: [talkbank-transform-rediarize-isolation]
     #[test]
     fn track_constructor_and_json_share_token_admission() {
         let span = TimeSpanMs::new(3, 9).expect("ordered interval");
@@ -991,20 +982,45 @@ mod tests {
                 .to_string(),
             )
             .expect("wire admission");
-            assert_eq!(file.timeline().turns()[0].track(), turn.track());
-            assert_eq!(file.timeline().turns()[0].span(), span);
+            let [wire_turn] = file.timeline().turns() else {
+                panic!("one actual wire turn");
+            };
+            assert_eq!(wire_turn.track(), turn.track());
+            assert_eq!(wire_turn.span(), span);
         }
-        for track in ["", "A:B"] {
+        for track in [
+            "", "A B", "CH:I", "A|B", "\n@End", "\u{15}", "🦀", "A.B", "A\"B", "A:B",
+        ] {
             assert!(matches!(
                 DiarizationTurn::new(SpeakerCode::new(track), span),
                 Err(SpeakerTokenError::Unspellable)
             ));
+            let wire =
+                serde_json::json!({"turns":[{"track":track,"start_ms":3,"end_ms":9}]}).to_string();
+            assert!(
+                matches!(
+                    parse_turns_json(&wire),
+                    Err(TurnsJsonError::InvalidTrack {
+                        index: 0,
+                        source: SpeakerTokenError::Unspellable
+                    })
+                ),
+                "{track:?}"
+            );
         }
         let Err(SpeakerTokenError::Invalid(errors)) =
             DiarizationTurn::new(SpeakerCode::new("CHILDREN"), span)
         else {
             panic!("retain model length diagnostics");
         };
+        let wire = r#"{"turns":[{"track":"CHILDREN","start_ms":3,"end_ms":9}]}"#;
+        assert!(matches!(
+            parse_turns_json(wire),
+            Err(TurnsJsonError::InvalidTrack {
+                index: 0,
+                source: SpeakerTokenError::Invalid(_)
+            })
+        ));
         assert!(!errors.is_empty());
         assert!(
             errors
@@ -1021,10 +1037,30 @@ mod tests {
         .expect("valid track")
     }
 
+    // Test state talkbank-transform-rediarize-state: native parser observes the immutable FIXTURE
+    // document for attribution controls. JSON and threshold controls use local pure values.
+    // Timeline construction and serialization use no external resources.
+
+    /// Guards: Overlap attribution adds the winning track to document headers.
+    /// Kind: policy
+    /// Not a type: Spellable speaker tokens ordered TimeSpanMs values and admitted
+    ///   ContestedThreshold restrict diarization input before a sorted timeline carries interval
+    ///   ownership. Three concrete second-long turns must reassign the final utterance and add
+    ///   matching participant and ID declarations.
+    /// State: [talkbank-transform-rediarize-state]
+    /// Concurrency: [talkbank-transform-rediarize-isolation]
     #[test]
     fn splits_a_merged_track_by_overlap() {
         let parser = TreeSitterParser::new().expect("parser");
-        let (chat, _errors) = parse_lenient(&parser, FIXTURE);
+        let chat = parse_strict(&parser, FIXTURE)
+            .expect("error-free fixture")
+            .align()
+            .validated(
+                talkbank_model::RuleSelection::new(),
+                &talkbank_model::NullErrorSink,
+                talkbank_model::model::TranscriptName::Anonymous,
+            )
+            .expect("valid fixture");
 
         // Diarization: PAR0 owns 0-1s; a DISTINCT adult owns 1-2s (PAR1);
         // a THIRD voice owns 2-3s (PAR2). Rev had lumped the last two.
@@ -1037,7 +1073,7 @@ mod tests {
         let timeline = DiarizationTimeline::new(turns);
         let (out, outcome) = rediarize(&chat, &timeline, None, &talkbank_model::NullErrorSink)
             .expect("admitted participant declaration");
-        let text = crate::serialize::to_chat_string(&out);
+        let text = talkbank_model::WriteChat::to_chat_string(&out);
 
         // The third utterance moved off PAR1 onto PAR2.
         assert!(
@@ -1074,10 +1110,26 @@ mod tests {
     /// Here PAR2 holds 300+300 = 600 ms of the second utterance and PAR1 holds
     /// one turn of 400 ms, so PAR2 owns more of it despite the longer rival
     /// turn.
+    /// Guards: Diarization ownership aggregates each track across intersecting turns.
+    /// Kind: policy
+    /// Not a type: Spellable speaker tokens ordered TimeSpanMs values and admitted
+    ///   ContestedThreshold restrict diarization input before a sorted timeline carries interval
+    ///   ownership. The concrete six-hundred versus four-hundred millisecond partition must select
+    ///   PAR2 for the middle utterance.
+    /// State: [talkbank-transform-rediarize-state]
+    /// Concurrency: [talkbank-transform-rediarize-isolation]
     #[test]
     fn the_winner_is_the_track_with_the_most_time_not_the_longest_turn() {
         let parser = TreeSitterParser::new().expect("parser");
-        let (chat, _errors) = parse_lenient(&parser, FIXTURE);
+        let chat = parse_strict(&parser, FIXTURE)
+            .expect("error-free fixture")
+            .align()
+            .validated(
+                talkbank_model::RuleSelection::new(),
+                &talkbank_model::NullErrorSink,
+                talkbank_model::model::TranscriptName::Anonymous,
+            )
+            .expect("valid fixture");
 
         let turns = vec![
             turn("PAR0", 0, 1000),
@@ -1091,7 +1143,7 @@ mod tests {
         let timeline = DiarizationTimeline::new(turns);
         let (out, _outcome) = rediarize(&chat, &timeline, None, &talkbank_model::NullErrorSink)
             .expect("admitted participant declaration");
-        let text = crate::serialize::to_chat_string(&out);
+        let text = talkbank_model::WriteChat::to_chat_string(&out);
         assert!(
             text.contains("*PAR2:\thi yourself ."),
             "the second utterance belongs to PAR2, which holds 600 ms of it against \
@@ -1106,10 +1158,26 @@ mod tests {
     /// run rather than only in a separate census. Declining to reattribute
     /// would be a different and larger decision, and the winner is still the
     /// best available answer.
+    /// Guards: Contested attribution retains the observed competing time shares.
+    /// Kind: policy
+    /// Not a type: Spellable speaker tokens ordered TimeSpanMs values and admitted
+    ///   ContestedThreshold restrict diarization input before a sorted timeline carries interval
+    ///   ownership. The concrete threshold quarter and six-hundred versus four-hundred overlap must
+    ///   report one contested utterance with runner-up share forty percent.
+    /// State: [talkbank-transform-rediarize-state]
+    /// Concurrency: [talkbank-transform-rediarize-isolation]
     #[test]
     fn a_contested_utterance_is_reported_with_its_shares() {
         let parser = TreeSitterParser::new().expect("parser");
-        let (chat, _errors) = parse_lenient(&parser, FIXTURE);
+        let chat = parse_strict(&parser, FIXTURE)
+            .expect("error-free fixture")
+            .align()
+            .validated(
+                talkbank_model::RuleSelection::new(),
+                &talkbank_model::NullErrorSink,
+                talkbank_model::model::TranscriptName::Anonymous,
+            )
+            .expect("valid fixture");
 
         // The second utterance (1000-2000) splits 600/400 between PAR2/PAR1.
         let turns = vec![
@@ -1148,10 +1216,26 @@ mod tests {
     /// the request arrived with (0.20) was carried from another tool's default
     /// and never measured against ears. A default here would hand every
     /// consumer a magic constant wearing the authority of the library.
+    /// Guards: Absent contested threshold suppresses contested attribution reports.
+    /// Kind: policy
+    /// Not a type: Spellable speaker tokens ordered TimeSpanMs values and admitted
+    ///   ContestedThreshold restrict diarization input before a sorted timeline carries interval
+    ///   ownership. The same overlapping track source must produce no contested records when no
+    ///   threshold policy is supplied.
+    /// State: [talkbank-transform-rediarize-state]
+    /// Concurrency: [talkbank-transform-rediarize-isolation]
     #[test]
     fn without_a_threshold_nothing_is_contested() {
         let parser = TreeSitterParser::new().expect("parser");
-        let (chat, _errors) = parse_lenient(&parser, FIXTURE);
+        let chat = parse_strict(&parser, FIXTURE)
+            .expect("error-free fixture")
+            .align()
+            .validated(
+                talkbank_model::RuleSelection::new(),
+                &talkbank_model::NullErrorSink,
+                talkbank_model::model::TranscriptName::Anonymous,
+            )
+            .expect("valid fixture");
         let turns = vec![
             turn("PAR0", 0, 1000),
             turn("PAR2", 1000, 1600),
@@ -1178,6 +1262,14 @@ mod tests {
     /// much LONGER than the others (so a turn starting well before the
     /// utterance still overlaps it), zero-length turns, turns that touch the
     /// bullet's edges exactly, and turns entirely outside it.
+    /// Guards: Windowed attribution matches independent interval-union calculation.
+    /// Kind: contract
+    /// Not a type: Spellable speaker tokens ordered TimeSpanMs values and admitted
+    ///   ContestedThreshold restrict diarization input before a sorted timeline carries interval
+    ///   ownership. Forty-five concrete windows cover zero length boundary contacts long turns and
+    ///   same-track overlaps against a full scan oracle.
+    /// State: [talkbank-transform-rediarize-state]
+    /// Concurrency: [talkbank-transform-rediarize-isolation]
     #[test]
     fn the_windowed_scan_agrees_with_a_full_scan_on_every_bullet() {
         /// A deliberately direct full-scan, per-track interval-union oracle.
@@ -1258,10 +1350,26 @@ mod tests {
     /// held by nothing is one a caller breaks. `parse_turns_json` sorts, so
     /// this drives the real entry point rather than handing `rediarize` a
     /// list the test sorted itself.
+    /// Guards: Diarization JSON order does not change interval ownership.
+    /// Kind: wire
+    /// Not a type: Spellable speaker tokens ordered TimeSpanMs values and admitted
+    ///   ContestedThreshold restrict diarization input before a sorted timeline carries interval
+    ///   ownership. Five deliberately shuffled turn objects must still attribute the middle
+    ///   utterance to its aggregate PAR2 winner.
+    /// State: [talkbank-transform-rediarize-state]
+    /// Concurrency: [talkbank-transform-rediarize-isolation]
     #[test]
     fn a_turns_file_in_arbitrary_order_is_still_read_correctly() -> Result<(), TurnsJsonError> {
         let parser = TreeSitterParser::new().expect("parser");
-        let (chat, _errors) = parse_lenient(&parser, FIXTURE);
+        let chat = parse_strict(&parser, FIXTURE)
+            .expect("error-free fixture")
+            .align()
+            .validated(
+                talkbank_model::RuleSelection::new(),
+                &talkbank_model::NullErrorSink,
+                talkbank_model::model::TranscriptName::Anonymous,
+            )
+            .expect("valid fixture");
 
         // Deliberately shuffled, and the LAST entry is the one that decides
         // the second utterance.
@@ -1277,7 +1385,7 @@ mod tests {
         let (out, _outcome) =
             rediarize(&chat, file.timeline(), None, &talkbank_model::NullErrorSink)
                 .expect("admitted participant declaration");
-        let text = crate::serialize::to_chat_string(&out);
+        let text = talkbank_model::WriteChat::to_chat_string(&out);
         assert!(
             text.contains("*PAR2:\thi yourself ."),
             "PAR2 holds 600 ms of the second utterance against PAR1's 400, \
@@ -1286,6 +1394,14 @@ mod tests {
         Ok(())
     }
 
+    /// Guards: Contested share admission refuses invalid floating values.
+    /// Kind: boundary
+    /// Not a type: Spellable speaker tokens ordered TimeSpanMs values and admitted
+    ///   ContestedThreshold restrict diarization input before a sorted timeline carries interval
+    ///   ownership. Negative oversized and NaN thresholds must reject while exact zero and one
+    ///   remain admissible.
+    /// State: [talkbank-transform-rediarize-state]
+    /// Concurrency: [talkbank-transform-rediarize-isolation]
     #[test]
     fn a_threshold_outside_zero_to_one_is_refused() {
         assert!(ContestedThreshold::new(-0.1).is_err());
@@ -1295,10 +1411,26 @@ mod tests {
         assert!(ContestedThreshold::new(1.0).is_ok());
     }
 
+    /// Guards: Missing diarization overlap produces explicit flagged utterances.
+    /// Kind: policy
+    /// Not a type: Spellable speaker tokens ordered TimeSpanMs values and admitted
+    ///   ContestedThreshold restrict diarization input before a sorted timeline carries interval
+    ///   ownership. One supplied initial turn leaves exactly the later two utterances flagged with
+    ///   NoOverlappingTurn.
+    /// State: [talkbank-transform-rediarize-state]
+    /// Concurrency: [talkbank-transform-rediarize-isolation]
     #[test]
     fn flags_utterance_with_no_overlapping_turn() {
         let parser = TreeSitterParser::new().expect("parser");
-        let (chat, _errors) = parse_lenient(&parser, FIXTURE);
+        let chat = parse_strict(&parser, FIXTURE)
+            .expect("error-free fixture")
+            .align()
+            .validated(
+                talkbank_model::RuleSelection::new(),
+                &talkbank_model::NullErrorSink,
+                talkbank_model::model::TranscriptName::Anonymous,
+            )
+            .expect("valid fixture");
         // Turns cover only 0-1s; the two later utterances overlap nothing.
         let turns = vec![turn("PAR0", 0, 1000)];
 

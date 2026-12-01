@@ -9,8 +9,8 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use clap::Parser;
 use shellexpand::tilde;
@@ -24,7 +24,7 @@ use std::{
 use walkdir::WalkDir;
 
 use talkbank_model::dependent_tier::DependentTier;
-use talkbank_model::model::{ChatFile, Line, PhoItem, PhoTier, PhoTierType, WriteChat};
+use talkbank_model::model::{ChatFile, Line, PhoItem, PhoTier, WriteChat};
 use talkbank_parser::TreeSitterParser;
 
 /// Extract just the content portion of a PhoTier (after %pho:\t).
@@ -47,11 +47,7 @@ fn pho_tier_content(tier: &PhoTier) -> String {
 
 /// Render `%pho` items as content-only tier text.
 fn pho_items_content(items: &[PhoItem]) -> String {
-    let tier = PhoTier::new(
-        talkbank_model::Location::Unlocated,
-        PhoTierType::Pho,
-        items.to_vec(),
-    );
+    let tier = PhoTier::new(talkbank_model::Location::Unlocated, items.to_vec());
     pho_tier_content(&tier)
 }
 
@@ -167,7 +163,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 /// Extract %pho tiers from a parsed ChatFile and insert serialized versions into collector.
 fn insert_pho_tiers_from_chat(chat: &ChatFile, collector: &mut BTreeSet<String>, limit: usize) {
-    for line in chat.lines.iter() {
+    for line in chat.lines().iter() {
         if collector.len() >= limit {
             break;
         }
@@ -179,11 +175,12 @@ fn insert_pho_tiers_from_chat(chat: &ChatFile, collector: &mut BTreeSet<String>,
                 }
 
                 // Extract PhoTier from DependentTier variants that use PhoTier
-                let pho_tier_content = match &dependent.tier {
-                    DependentTier::Pho(tier) => Some(pho_items_content(&tier.items)),
-                    DependentTier::Mod(tier) => Some(pho_items_content(&tier.items)),
-                    _ => None,
-                };
+                let pho_tier_content =
+                    if let DependentTier::Pho(tier) | DependentTier::Mod(tier) = &dependent.tier {
+                        Some(pho_items_content(&tier.items))
+                    } else {
+                        None
+                    };
 
                 if let Some(content) = pho_tier_content
                     && !content.is_empty()

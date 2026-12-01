@@ -2,9 +2,9 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use super::cancel::{CancelReason, CancelSignal, Canceller, ErrorBudget, cancel_channel};
 use super::config::ValidationRun;
@@ -12,7 +12,7 @@ use super::types::{
     AbortReason, CacheUse, FileCompleteEvent, FileStatus, LossCause, RunCoverage, RunEnding,
     ValidationEvent, ValidationStatsSnapshot, ValidationTally, WorkerFaults,
 };
-use super::worker::{WorkerContext, worker_loop};
+use super::worker::{ParserSource, WorkerContext, worker_loop};
 use crate::worker_pool::fan_out;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::num::NonZeroUsize;
@@ -114,8 +114,9 @@ impl TerminalGuard {
         }
     }
 
-    /// Hand responsibility for the terminal event back to the runner.
-    pub(super) fn disarm(&mut self) {
+    /// Consume the armed capability after the runner assumes responsibility.
+    /// The completed guard cannot be disarmed or reused again.
+    pub(super) fn disarm(mut self) {
         self.state = GuardState::Disarmed;
     }
 }
@@ -186,7 +187,7 @@ pub fn validate_directory_streaming(
     thread::spawn(move || {
         // Armed before any work, so even a failure during discovery terminates
         // the stream rather than closing it silently.
-        let mut guard = TerminalGuard::armed(event_tx.clone());
+        let guard = TerminalGuard::armed(event_tx.clone());
         // Send discovering event immediately so UI shows something is happening
         let _ = event_tx.send(ValidationEvent::Discovering);
         // Exhaustive, no catch-all: a future outcome must be decided here
@@ -222,7 +223,7 @@ pub fn validate_files_streaming(
     thread::spawn(move || {
         // Same terminal-event guarantee as the directory entrypoint; see
         // [`TerminalGuard`].
-        let mut guard = TerminalGuard::armed(event_tx.clone());
+        let guard = TerminalGuard::armed(event_tx.clone());
         // Send discovering event immediately so the renderer transitions
         // out of "starting up" the same way it would for a directory walk.
         let _ = event_tx.send(ValidationEvent::Discovering);
@@ -256,7 +257,7 @@ pub fn validate_arguments_streaming(
     thread::spawn(move || {
         // Same terminal-event guarantee as the other entry points; see
         // [`TerminalGuard`].
-        let mut guard = TerminalGuard::armed(event_tx.clone());
+        let guard = TerminalGuard::armed(event_tx.clone());
         let _ = event_tx.send(ValidationEvent::Discovering);
         let (files, unreadable) = input.into_parts();
         match run_validation_with_unreadable(files, unreadable, run, event_tx, cancel_rx) {
@@ -356,10 +357,13 @@ fn run_validation_with_unreadable(
     // cancellation, through the shared latch so that observing it here does
     // not hide it from the workers, which check it themselves before each
     // file. Each worker returns its own tally, summed after the join.
+    // One grammar admission for the whole pool; each worker takes its own
+    // parser of it.
+    let parsers = ParserSource::new(config.parser_kind);
     let pool = fan_out(
         files.into_iter().take_while(|_| cancel.reason().is_none()),
         config.jobs,
-        |work| worker_loop(work, &context),
+        |work| worker_loop(work, &context, &parsers),
     );
     let tally = pool
         .results

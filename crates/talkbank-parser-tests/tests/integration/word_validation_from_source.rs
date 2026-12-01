@@ -51,7 +51,7 @@
 
 use talkbank_model::model::{LanguageCode, TranscriptName, Word};
 use talkbank_model::validation::{Validate, ValidationContext};
-use talkbank_model::{ChatParser, ErrorCollector, ParseError, ParseOutcome};
+use talkbank_model::{ChatParser, CompletedDiagnostics, ErrorCollector, ParseOutcome};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_re2c::Re2cParser;
 use talkbank_parser_tests::test_error::TestError;
@@ -64,11 +64,8 @@ use talkbank_parser_tests::test_error::TestError;
 /// `!reports(E244)` does not.
 #[derive(Clone, Copy, Debug)]
 enum Expect {
-    /// The word breaks this rule and the code must be reported.
-    Violates,
-    /// The word is a legal instance of the shape the rule is about, so the
-    /// code must NOT be reported. Other diagnostics may still apply.
-    Legal,
+    /// Only parsed words can reach the ordinary rule expectation.
+    Parsed(ParsedExpectation),
     /// This shape does not parse as a word at all, so the rule cannot be
     /// reached through it.
     ///
@@ -78,6 +75,14 @@ enum Expect {
     /// negative keeps the fact measured instead of remembered, and turns red
     /// if a grammar change ever makes the shape parse.
     DoesNotParse,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ParsedExpectation {
+    /// The word breaks this rule and its code must be reported.
+    Violates,
+    /// This shape must clear this code; other diagnostics may still apply.
+    Legal,
 }
 
 /// One word, the rule it is about, and what that rule must say.
@@ -125,54 +130,139 @@ const ROWS: &[Row] = &[
     // authored stress-only first part reaches the model rule through both
     // backends; the message contract below uses that admitted shape.
     row("+word", "E232", Expect::DoesNotParse),
-    row("word+", "E233", Expect::Violates),
-    row("un++do", "E233", Expect::Violates),
-    row("un+do", "E232", Expect::Legal),
-    row("un+do", "E233", Expect::Legal),
+    row("word+", "E233", Expect::Parsed(ParsedExpectation::Violates)),
+    row(
+        "un++do",
+        "E233",
+        Expect::Parsed(ParsedExpectation::Violates),
+    ),
+    row("un+do", "E232", Expect::Parsed(ParsedExpectation::Legal)),
+    row("un+do", "E233", Expect::Parsed(ParsedExpectation::Legal)),
     // Stress markers.
-    row("\u{2c8}\u{2cc}test", "E244", Expect::Violates),
-    row("\u{2c8}syl\u{2cc}lable", "E244", Expect::Legal),
-    row("test\u{2c8}", "E245", Expect::Violates),
-    row("\u{2c8}test", "E245", Expect::Legal),
-    row("\u{2c8}test\u{2c8}word", "E247", Expect::Violates),
-    row("\u{2c8}test", "E247", Expect::Legal),
-    row("\u{2cc}test", "E250", Expect::Violates),
-    row("\u{2c8}test\u{2cc}word", "E250", Expect::Legal),
+    row(
+        "\u{2c8}\u{2cc}test",
+        "E244",
+        Expect::Parsed(ParsedExpectation::Violates),
+    ),
+    row(
+        "\u{2c8}syl\u{2cc}lable",
+        "E244",
+        Expect::Parsed(ParsedExpectation::Legal),
+    ),
+    row(
+        "test\u{2c8}",
+        "E245",
+        Expect::Parsed(ParsedExpectation::Violates),
+    ),
+    row(
+        "\u{2c8}test",
+        "E245",
+        Expect::Parsed(ParsedExpectation::Legal),
+    ),
+    row(
+        "\u{2c8}test\u{2c8}word",
+        "E247",
+        Expect::Parsed(ParsedExpectation::Violates),
+    ),
+    row(
+        "\u{2c8}test",
+        "E247",
+        Expect::Parsed(ParsedExpectation::Legal),
+    ),
+    row(
+        "\u{2cc}test",
+        "E250",
+        Expect::Parsed(ParsedExpectation::Violates),
+    ),
+    row(
+        "\u{2c8}test\u{2cc}word",
+        "E250",
+        Expect::Parsed(ParsedExpectation::Legal),
+    ),
     // Lengthening needs something to lengthen.
     //
     // The predecessor asserted E246 for `:test`, and that is not what CHAT
     // says today: a leading `:` is a separator glued to what follows, which is
-    // E765, and `spec/errors/E246.md` records `:hello` as subsumed by E765 in
+    // E765, and `spec/rules/E246` records `:hello` as subsumed by E765 in
     // its first example. The spec agreed with the deleted test until
     // 2026-09-05, when 0.19.0 made that ruling; the test kept asserting the
     // old reading because it built a `Word` carrying a leading `Lengthening`,
     // which no parse produces, so nothing could contradict it. Example 2 of
     // that spec is the real shape.
     row(":test", "E246", Expect::DoesNotParse),
-    row("(he):", "E246", Expect::Violates),
-    row("hel:o", "E246", Expect::Legal),
-    row("ba:nana", "E246", Expect::Legal),
+    row("(he):", "E246", Expect::Parsed(ParsedExpectation::Violates)),
+    row("hel:o", "E246", Expect::Parsed(ParsedExpectation::Legal)),
+    row("ba:nana", "E246", Expect::Parsed(ParsedExpectation::Legal)),
     // A word-internal pause needs material on both sides.
-    row("^test", "E252", Expect::Violates),
-    row("test^", "E252", Expect::Violates),
-    row("rhi^noceros", "E252", Expect::Legal),
+    row("^test", "E252", Expect::Parsed(ParsedExpectation::Violates)),
+    row("test^", "E252", Expect::Parsed(ParsedExpectation::Violates)),
+    row(
+        "rhi^noceros",
+        "E252",
+        Expect::Parsed(ParsedExpectation::Legal),
+    ),
     // Digits are a policy per language, so each arm is its own row: the rule
     // is OFF with no declared language, which is a decision rather than an
     // oversight and reads as one only if it is asserted.
-    in_language("hello123", "E220", Expect::Violates, "eng"),
-    row("hello123", "E220", Expect::Legal),
+    in_language(
+        "hello123",
+        "E220",
+        Expect::Parsed(ParsedExpectation::Violates),
+        "eng",
+    ),
+    row("hello123", "E220", Expect::Parsed(ParsedExpectation::Legal)),
     // Every language configured to allow numerals, one row each. The
     // predecessor looped a `vec!` of these inside one test, which reports the
     // first failure and stops; as rows, a language that starts reporting E220
     // is named alongside every other that still does not.
-    in_language("word123", "E220", Expect::Legal, "zho"),
-    in_language("word123", "E220", Expect::Legal, "cym"),
-    in_language("word123", "E220", Expect::Legal, "vie"),
-    in_language("word123", "E220", Expect::Legal, "tha"),
-    in_language("word123", "E220", Expect::Legal, "nan"),
-    in_language("word123", "E220", Expect::Legal, "yue"),
-    in_language("word123", "E220", Expect::Legal, "min"),
-    in_language("word123", "E220", Expect::Legal, "hak"),
+    in_language(
+        "word123",
+        "E220",
+        Expect::Parsed(ParsedExpectation::Legal),
+        "zho",
+    ),
+    in_language(
+        "word123",
+        "E220",
+        Expect::Parsed(ParsedExpectation::Legal),
+        "cym",
+    ),
+    in_language(
+        "word123",
+        "E220",
+        Expect::Parsed(ParsedExpectation::Legal),
+        "vie",
+    ),
+    in_language(
+        "word123",
+        "E220",
+        Expect::Parsed(ParsedExpectation::Legal),
+        "tha",
+    ),
+    in_language(
+        "word123",
+        "E220",
+        Expect::Parsed(ParsedExpectation::Legal),
+        "nan",
+    ),
+    in_language(
+        "word123",
+        "E220",
+        Expect::Parsed(ParsedExpectation::Legal),
+        "yue",
+    ),
+    in_language(
+        "word123",
+        "E220",
+        Expect::Parsed(ParsedExpectation::Legal),
+        "min",
+    ),
+    in_language(
+        "word123",
+        "E220",
+        Expect::Parsed(ParsedExpectation::Legal),
+        "hak",
+    ),
 ];
 
 /// Words that must validate with NO diagnostic of any code.
@@ -197,14 +287,14 @@ const CLEAN: &[&str] = &[
 ];
 
 /// Validate one parsed word, in the row's language context.
-fn diagnostics(word: &Word, language: Option<&LanguageCode>) -> Vec<ParseError> {
+fn diagnostics(word: &Word, language: Option<&LanguageCode>) -> CompletedDiagnostics {
     let declared: Vec<LanguageCode> = language.into_iter().cloned().collect();
-    let context = ValidationContext::new()
-        .with_declared_languages(declared)
-        .with_tier_language(language.cloned());
+    let context = ValidationContext::builder()
+        .with_languages(talkbank_model::DeclaredLanguages::new(declared))
+        .build();
     let errors = ErrorCollector::new();
     word.validate(&context, &errors);
-    errors.into_vec()
+    CompletedDiagnostics::admit(errors.into_vec()).expect("word validation completed")
 }
 
 /// Every row's rule holds for the word the parser actually builds.
@@ -217,6 +307,14 @@ fn diagnostics(word: &Word, language: Option<&LanguageCode>) -> Vec<ParseError> 
 /// Reported in one batch rather than one `#[test]` per row: a failure here is
 /// most often a change to what the parser builds, which moves several rows at
 /// once, and thirty separate red tests say that worse than one list does.
+/// Guards: Authored word spellings retain rule codes and located ranges
+/// Kind: contract
+/// Not a type: Raw text enters the native parser before a structured Word can be inspected.
+///   CompletedDiagnostics rejects internal producer faults before ordinary rule assertions; parsed
+///   expectations exclude the rejected phase. The grammar must lower each literal compound,
+///   shortening, suffix and language spelling into the structure that triggers its authored code.
+/// State: none
+/// Concurrency: none
 #[test]
 fn every_word_rule_holds_for_a_parsed_word() -> Result<(), TestError> {
     let parser = TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
@@ -231,8 +329,10 @@ fn every_word_rule_holds_for_a_parsed_word() -> Result<(), TestError> {
             None => None,
         };
 
-        let parsed = parser.parse_word(row.word);
-        let word = match (&parsed, row.expect) {
+        let parsed = talkbank_parser_tests::test_error::fragment_result(|errors| {
+            parser.parse_word(row.word, 0, errors)
+        });
+        let (word, expectation) = match (&parsed, row.expect) {
             (Err(_), Expect::DoesNotParse) => continue,
             (Ok(_), Expect::DoesNotParse) => {
                 wrong.push(format!(
@@ -243,7 +343,7 @@ fn every_word_rule_holds_for_a_parsed_word() -> Result<(), TestError> {
                 ));
                 continue;
             }
-            (Err(errors), _) => {
+            (Err(errors), Expect::Parsed(_)) => {
                 let codes: Vec<&str> = errors.errors.iter().map(|e| e.code.as_str()).collect();
                 wrong.push(format!(
                     "{:?}: does not parse as a word at all ({codes:?}), so the rule \
@@ -252,10 +352,11 @@ fn every_word_rule_holds_for_a_parsed_word() -> Result<(), TestError> {
                 ));
                 continue;
             }
-            (Ok(word), _) => word,
+            (Ok(word), Expect::Parsed(expectation)) => (word, expectation),
         };
 
-        let reported = diagnostics(word, language.as_ref());
+        let completed = diagnostics(word, language.as_ref());
+        let reported = completed.diagnostics();
         let fired = reported.iter().any(|e| e.code.as_str() == row.code);
         let got: Vec<&str> = reported.iter().map(|e| e.code.as_str()).collect();
 
@@ -275,18 +376,16 @@ fn every_word_rule_holds_for_a_parsed_word() -> Result<(), TestError> {
             }
         }
 
-        match (row.expect, fired) {
-            (Expect::Violates, false) => wrong.push(format!(
+        match (expectation, fired) {
+            (ParsedExpectation::Violates, false) => wrong.push(format!(
                 "{:?}: expected {} and got {got:?}",
                 row.word, row.code
             )),
-            (Expect::Legal, true) => wrong.push(format!(
+            (ParsedExpectation::Legal, true) => wrong.push(format!(
                 "{:?}: is a legal instance of {}'s shape and reported it anyway ({got:?})",
                 row.word, row.code
             )),
-            (Expect::Violates, true) | (Expect::Legal, false) => {}
-            // Handled above, before the word exists.
-            (Expect::DoesNotParse, _) => {}
+            (ParsedExpectation::Violates, true) | (ParsedExpectation::Legal, false) => {}
         }
     }
 
@@ -313,13 +412,23 @@ fn every_word_rule_holds_for_a_parsed_word() -> Result<(), TestError> {
 /// copy of a vocabulary whose scattering is the reason `ww` went unrejected
 /// for years. Two pairs, on different letters, one shortened and one miscased,
 /// is what the message claim needs.
+/// Guards: Mistyped markers report their intended canonical spelling
+/// Kind: contract
+/// Not a type: Raw text enters the native parser before a structured Word can be inspected.
+///   CompletedDiagnostics rejects internal producer faults before ordinary rule assertions; parsed
+///   expectations exclude the rejected phase. The diagnostic message must name xxx for xx and www
+///   for WWW after parsing actual spellings.
+/// State: none
+/// Concurrency: none
 #[test]
 fn the_e241_message_names_the_marker_that_was_meant() -> Result<(), TestError> {
     let parser = TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
     let mut wrong = Vec::new();
 
     for (mistyped, canonical) in [("xx", "xxx"), ("WWW", "www")] {
-        let word = match parser.parse_word(mistyped) {
+        let word = match talkbank_parser_tests::test_error::fragment_result(|errors| {
+            parser.parse_word(mistyped, 0, errors)
+        }) {
             Ok(word) => word,
             Err(errors) => {
                 let codes: Vec<&str> = errors.errors.iter().map(|e| e.code.as_str()).collect();
@@ -330,6 +439,7 @@ fn the_e241_message_names_the_marker_that_was_meant() -> Result<(), TestError> {
             }
         };
         let named = diagnostics(&word, None)
+            .diagnostics()
             .iter()
             .any(|e| e.code.as_str() == "E241" && e.message.contains(canonical));
         if !named {
@@ -344,14 +454,25 @@ fn the_e241_message_names_the_marker_that_was_meant() -> Result<(), TestError> {
 }
 
 /// Every `CLEAN` word validates with no diagnostic at all.
+/// Guards: Clean lexical examples remain free of ordinary findings
+/// Kind: contract
+/// Not a type: Raw text enters the native parser before a structured Word can be inspected.
+///   CompletedDiagnostics rejects internal producer faults before ordinary rule assertions; parsed
+///   expectations exclude the rejected phase. The concrete CLEAN spellings exercise parser lowering
+///   and rule policy, beyond the completed-producer guarantee.
+/// State: none
+/// Concurrency: none
 #[test]
 fn every_clean_word_validates_clean() -> Result<(), TestError> {
     let parser = TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
     let mut wrong = Vec::new();
     for word in CLEAN {
-        match parser.parse_word(word) {
+        match talkbank_parser_tests::test_error::fragment_result(|errors| {
+            parser.parse_word(word, 0, errors)
+        }) {
             Ok(parsed) => {
                 let got: Vec<String> = diagnostics(&parsed, None)
+                    .diagnostics()
                     .iter()
                     .map(|e| format!("{} {}", e.code.as_str(), e.message))
                     .collect();
@@ -371,7 +492,15 @@ fn every_clean_word_validates_clean() -> Result<(), TestError> {
 
 /// Model diagnostic text and grammar rejection are distinct contracts.
 /// E232's authored stress-only part reaches validation; literal leading plus
-/// may instead be rejected before a word exists (spec/errors/E232.md).
+/// may instead be rejected before a word exists (spec/rules/E232).
+/// Guards: Compound source examples preserve rejection and exact messages
+/// Kind: contract
+/// Not a type: Raw text enters the native parser before a structured Word can be inspected.
+///   CompletedDiagnostics rejects internal producer faults before ordinary rule assertions; parsed
+///   expectations exclude the rejected phase. The eight spec transcripts must retain distinct
+///   ordinary refusal, legal compound and exact E232 or E233 wording outcomes in both backends.
+/// State: none
+/// Concurrency: none
 #[test]
 fn compound_marker_messages_name_the_fault() -> Result<(), TestError> {
     enum Claim {
@@ -386,44 +515,58 @@ fn compound_marker_messages_name_the_fault() -> Result<(), TestError> {
     fn check(parser: &impl ChatParser) {
         let cases = [
             (
-                include_str!("../error_corpus/validation_errors/E232_1.cha"),
+                include_str!("../../../../spec/rules/E232/a-compound-marker-at-word-start.cha"),
                 Claim::Rejected,
             ),
             (
-                include_str!("../error_corpus/validation_errors/E232_2.cha"),
+                include_str!(
+                    "../../../../spec/rules/E232/stress-before-a-nonempty-first-compound-part.cha"
+                ),
                 Claim::Clean,
             ),
             (
-                include_str!("../error_corpus/validation_errors/E232_3.cha"),
+                include_str!(
+                    "../../../../spec/rules/E232/deleting-the-first-lexical-part-leaves-only-stress-before-th.cha"
+                ),
                 Claim::Message {
                     code: "E232",
                     text: "Compound marker '+' has no preceding spoken part",
                 },
             ),
             (
-                include_str!("../error_corpus/validation_errors/E233_8.cha"),
+                include_str!(
+                    "../../../../spec/rules/E233/deleting-the-final-lexical-part-leaves-stress-after-the-join.cha"
+                ),
                 Claim::Message {
                     code: "E233",
                     text: "Compound marker '+' cannot have an empty trailing part",
                 },
             ),
             (
-                include_str!("../error_corpus/validation_errors/E233_4.cha"),
+                include_str!(
+                    "../../../../spec/rules/E233/a-compound-with-material-on-both-sides-is-legal.cha"
+                ),
                 Claim::Clean,
             ),
             (
-                include_str!("../error_corpus/validation_errors/E233_2.cha"),
+                include_str!(
+                    "../../../../spec/rules/E233/a-trailing-compound-marker-has-no-right-hand-part.cha"
+                ),
                 Claim::Rejected,
             ),
             (
-                include_str!("../error_corpus/validation_errors/E233_6.cha"),
+                include_str!(
+                    "../../../../spec/rules/E233/deleting-the-middle-lexical-part-leaves-stress-between-joins.cha"
+                ),
                 Claim::Message {
                     code: "E233",
                     text: "Compound markers '+' enclose an empty spoken part",
                 },
             ),
             (
-                include_str!("../error_corpus/validation_errors/E233_7.cha"),
+                include_str!(
+                    "../../../../spec/rules/E233/stress-introduces-a-nonempty-final-compound-part.cha"
+                ),
                 Claim::Clean,
             ),
         ];
@@ -431,19 +574,23 @@ fn compound_marker_messages_name_the_fault() -> Result<(), TestError> {
             let errors = ErrorCollector::new();
             match parser.parse_chat_file(source, 0, &errors) {
                 ParseOutcome::Parsed(mut file) => {
-                    file.validate_with_alignment(&errors, TranscriptName::Anonymous);
+                    file.report(
+                        talkbank_model::validation::ReportCoverage::complete(),
+                        &errors,
+                        TranscriptName::Anonymous,
+                    );
                 }
                 ParseOutcome::Rejected => assert!(
                     matches!(claim, Claim::Rejected),
                     "an admitted compound example must produce a model: {source}"
                 ),
             }
-            let diagnostics = errors.into_vec();
+            let completed = CompletedDiagnostics::admit(errors.into_vec())
+                .expect("compound producer completed");
+            let diagnostics = completed.diagnostics();
             match claim {
                 Claim::Rejected => assert!(
-                    diagnostics
-                        .iter()
-                        .any(|error| error.severity == talkbank_model::Severity::Error),
+                    diagnostics.iter().any(|error| error.is_error()),
                     "invalid compound must report an error: {diagnostics:?}"
                 ),
                 Claim::Clean => assert!(

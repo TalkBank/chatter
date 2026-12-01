@@ -8,11 +8,11 @@ pub(super) struct PhysicalLine<'source> {
 }
 
 impl<'source> PhysicalLine<'source> {
-    pub(super) fn start(&self) -> usize {
+    pub(super) const fn start(&self) -> usize {
         self.start
     }
 
-    pub(super) fn text(&self) -> &'source str {
+    pub(super) const fn text(&self) -> &'source str {
         self.text
     }
 }
@@ -25,7 +25,7 @@ pub(super) struct PhysicalLines<'source> {
 }
 
 impl<'source> PhysicalLines<'source> {
-    pub(super) fn new(source: &'source str) -> Self {
+    pub(super) const fn new(source: &'source str) -> Self {
         Self {
             remaining: Some(source),
             offset: 0,

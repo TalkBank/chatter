@@ -102,9 +102,10 @@ CHAT output.
 
 Input parse/validation and I/O failures exit one; mapping/precondition refusals
 exit two; low reference confidence exits four. Unsupported override versions
-also exit two. Complete output validity and speaker correctness are not proved
-by exit zero: mapping application serializes an edited model without a new
-output-validation transition.
+also exit two. The input and the relabeled result are validated under the
+name of the file written (`-o`, or the input's on stdout), and only a valid
+result is written; a refusal prints its diagnostics. Exit zero proves the
+output is valid CHAT, not that the speaker assignment is correct.
 
 The transform preserves retained content in the model and updates
 `@Participants` and `@ID` for mapped speakers. It is not a general raw-byte
@@ -222,7 +223,7 @@ operator must inspect, adjudicate, and re-run with
 ## Override file format
 
 Use [Merge Override File Format](../integrating/merge-overrides.md) for the
-version-two TOML representation, per-speaker roles, optional evidence and
+version-three TOML representation, per-speaker roles, optional evidence and
 replacement/recovery limits. The override wire margin is numeric; it is not
 the tagged margin in the JSON match report.
 
@@ -231,6 +232,37 @@ the tagged margin in the JSON match report.
 The library owns lexical evidence and mappings in
 `crates/talkbank-transform/src/speaker_id/`; CLI mode dispatch and persistence
 live in `crates/chatter/src/commands/speaker_id/`.
+
+The source walk builds private `TokenBag` values whose token multiplicities and
+completed totals advance together. Each comparison iterates the smaller
+vocabulary and looks up only potential intersections. The score derives its
+union count from the carried totals and intersection, eliminating a temporary
+union set and repeated total-count traversals.
+
+`RankedDonors` retains actual winner and runner-up payloads before constructing
+`DonorMatchReport`. Consuming `assess` compares its margin with one threshold
+and issues `ConfidenceMatch<AcceptedConfidence>` or
+`ConfidenceMatch<RefusedConfidence>`. Both states share read-only evidence
+methods. Their private constructors bind the actual comparison to its report
+and threshold. Automatic override and accepted-record builders require the
+accepted state. Low-confidence recording and pending publication require the
+refused state. Consuming `reassess` applies another threshold to the retained
+evidence, preserving the completed tokenization and ranking.
+
+```mermaid
+flowchart TD
+    Source[Parsed reference and donor speech] --> Bags[TokenBag retains multiplicities and completed totals]
+    Bags --> Rank[RankedDonors owns winner and runner-up evidence]
+    Rank --> Report[DonorMatchReport retains completed ranking]
+    Report --> Policy{Consume confidence assessment}
+    Policy --> Accepted[ConfidenceMatch with AcceptedConfidence]
+    Policy --> Refused[ConfidenceMatch with RefusedConfidence]
+    Accepted --> Automatic[Accepted report and automatic override]
+    Refused --> Review[Low-confidence report and pending review]
+    Accepted --> Reassess[Consume reassessment with another threshold]
+    Refused --> Reassess
+    Reassess --> Policy
+```
 
 [Merge Test Plan](../../architecture/merge-test-plan.md) identifies actual
 integration and canonical-reference owners. Finite fixtures check lexical,

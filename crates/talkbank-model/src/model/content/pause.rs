@@ -5,7 +5,7 @@
 //!
 //! # CHAT Manual Reference
 //!
-//! - [Pauses](https://talkbank.org/0info/manuals/CHAT.html#Pauses)
+//! - [Pauses](https://talkbank.org/0info/manuals/CHAT.html#Pause_Marker)
 //!
 //! # Examples
 //!
@@ -42,8 +42,10 @@ use talkbank_derive::{SemanticEq, SpanShift};
 ///
 /// # References
 ///
-/// - [Pauses](https://talkbank.org/0info/manuals/CHAT.html#Pauses)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+/// - [Pauses](https://talkbank.org/0info/manuals/CHAT.html#Pause_Marker)
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum PauseDuration {
     /// `.` short pause.
@@ -60,6 +62,23 @@ pub enum PauseDuration {
     Timed(TimedPause),
 }
 
+impl PauseDuration {
+    /// The pause a whole written token spells, `(.)`, `(..)`, `(...)` or a
+    /// timed `(1.5)`, or `None` for any other token. For free-text tiers
+    /// that may hold a pause among plain words (`%flo`); the parsers read
+    /// main-tier pauses from their own tokens.
+    #[must_use]
+    pub fn of_token(token: &str) -> Option<Self> {
+        let payload = token.strip_prefix('(')?.strip_suffix(')')?;
+        match payload {
+            "." => Some(Self::Short),
+            ".." => Some(Self::Medium),
+            "..." => Some(Self::Long),
+            timed => TimedPause::new(timed).ok().map(Self::Timed),
+        }
+    }
+}
+
 /// Pause marker serialized as `(payload)`.
 ///
 /// # Duration Types
@@ -71,7 +90,7 @@ pub enum PauseDuration {
 ///
 /// # CHAT Manual Reference
 ///
-/// - [Pause Markers](https://talkbank.org/0info/manuals/CHAT.html#Pauses)
+/// - [Pause Markers](https://talkbank.org/0info/manuals/CHAT.html#Pause_Marker)
 ///
 /// # Examples
 ///
@@ -95,7 +114,9 @@ pub enum PauseDuration {
 /// let pause = Pause::new(Location::Unlocated, PauseDuration::Timed(TimedPause::new("2.5").unwrap()));
 /// assert_eq!(pause.to_string(), "(2.5)");
 /// ```
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct Pause {
     /// Serialized payload between the parentheses.
     pub duration: PauseDuration,
@@ -154,7 +175,7 @@ impl WriteChat for Pause {
 /// References:
 /// - <https://talkbank.org/0info/manuals/CHAT.html#Pause_Numeric>
 /// - <https://talkbank.org/0info/manuals/CHAT.html#Duration_Scope>
-#[derive(Clone, Debug, PartialEq, SemanticEq, SpanShift, talkbank_derive::ValidationTagged)]
+#[derive(Clone, Debug, PartialEq, Eq, SemanticEq, SpanShift, talkbank_derive::ValidationTagged)]
 pub enum PauseTimedDuration {
     /// Successfully parsed duration: whole seconds + optional milliseconds.
     Parsed(ParsedPauseDuration),
@@ -166,7 +187,7 @@ pub enum PauseTimedDuration {
 ///
 /// Construct through [`PauseTimedDuration::new`]; components cannot be changed
 /// independently of the spelling that produced them.
-#[derive(Clone, Debug, PartialEq, SemanticEq, SpanShift)]
+#[derive(Clone, Debug, PartialEq, Eq, SemanticEq, SpanShift)]
 pub struct ParsedPauseDuration {
     seconds: u32,
     millis: Option<u32>,
@@ -175,16 +196,19 @@ pub struct ParsedPauseDuration {
 
 impl ParsedPauseDuration {
     /// Total whole seconds, including any authored minutes.
-    pub fn seconds(&self) -> u32 {
+    #[must_use]
+    pub const fn seconds(&self) -> u32 {
         self.seconds
     }
 
     /// Fractional milliseconds under the existing truncation policy.
-    pub fn millis(&self) -> Option<u32> {
+    #[must_use]
+    pub const fn millis(&self) -> Option<u32> {
         self.millis
     }
 
     /// Original spelling, including precision beyond milliseconds.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.raw
     }
@@ -208,6 +232,7 @@ impl PauseTimedDuration {
     }
 
     /// Returns the raw source text for serialization.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             Self::Parsed(parsed) => parsed.as_str(),
@@ -216,6 +241,7 @@ impl PauseTimedDuration {
     }
 
     /// Returns total duration in milliseconds, or `None` for unsupported values.
+    #[must_use]
     pub fn total_millis(&self) -> Option<u64> {
         match self {
             Self::Parsed(parsed) => {
@@ -247,7 +273,13 @@ impl PauseTimedDuration {
     /// Parse `"1.5"` → `(1, Some(500))`, `"2"` → `(2, None)`, `"3."` → `(3, None)`.
     fn parse_seconds_frac(text: &str) -> Option<(u32, Option<u32>)> {
         if let Some((whole, frac)) = text.split_once('.') {
-            let secs: u32 = whole.parse().ok()?;
+            // An empty seconds field before fractional digits (`.5`) is
+            // zero whole seconds, as the spelling reads; `.` alone is not.
+            let secs: u32 = match (whole, frac) {
+                ("", "") => return None,
+                ("", _) => 0,
+                _ => whole.parse().ok()?,
+            };
             if frac.is_empty() {
                 // "3.", trailing dot, no fractional part
                 Some((secs, None))
@@ -283,7 +315,7 @@ impl PauseTimedDuration {
 
 impl Serialize for PauseTimedDuration {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Serialize as `{ "seconds": "raw_text" }` for backward compatibility
+        // The duration records its observed seconds spelling.
         #[derive(Serialize)]
         struct Helper<'a> {
             seconds: &'a str,
@@ -334,6 +366,12 @@ mod tests {
     use super::*;
 
     /// Round-trips the short pause form `(.)`.
+    /// Guards: The short-pause variant writes (.).
+    /// Kind: wire
+    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
+    ///   numeric evidence. A closed variant cannot prove the exact emitted punctuation.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn pause_short_roundtrip() {
         let pause = Pause::new(crate::Location::Unlocated, PauseDuration::Short);
@@ -342,6 +380,12 @@ mod tests {
     }
 
     /// Round-trips the medium pause form `(..)`.
+    /// Guards: The medium-pause variant writes (..).
+    /// Kind: wire
+    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
+    ///   numeric evidence. The required two-dot output is a serialization choice.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn pause_medium_roundtrip() {
         let pause = Pause::new(crate::Location::Unlocated, PauseDuration::Medium);
@@ -350,6 +394,12 @@ mod tests {
     }
 
     /// Round-trips the long pause form `(...)`.
+    /// Guards: The long-pause variant writes (...).
+    /// Kind: wire
+    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
+    ///   numeric evidence. The required three-dot output is determined by CHAT serialization.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn pause_long_roundtrip() {
         let pause = Pause::new(crate::Location::Unlocated, PauseDuration::Long);
@@ -358,16 +408,30 @@ mod tests {
     }
 
     /// Round-trips a numeric pause duration.
+    /// Guards: An admitted 1.5-second pause writes (1.5).
+    /// Kind: wire
+    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
+    ///   numeric evidence. Wrapping the original numeric spelling in parentheses remains observable
+    ///   output.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn pause_numeric_roundtrip() {
+    fn pause_numeric_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
         let pause = Pause::new(
             crate::Location::Unlocated,
-            PauseDuration::Timed(TimedPause::new("1.5").unwrap()),
+            PauseDuration::Timed(TimedPause::new("1.5")?),
         );
         let output = pause.to_string();
         assert_eq!(output, "(1.5)", "Numeric pause roundtrip failed");
+        Ok(())
     }
 
+    /// Guards: 1.5 projects to one second and 500 milliseconds while retaining its spelling.
+    /// Kind: boundary
+    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
+    ///   numeric evidence. The decimal-to-millisecond conversion must agree with incoming digits.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn timed_duration_decimal() {
         let d = PauseTimedDuration::new("1.5");
@@ -380,6 +444,12 @@ mod tests {
         assert_eq!(d.total_millis(), Some(1500));
     }
 
+    /// Guards: Integer 2 projects to 2000 milliseconds without a fractional component.
+    /// Kind: boundary
+    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
+    ///   numeric evidence. The numeric projection of an external integer remains a computation.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn timed_duration_integer() {
         let d = PauseTimedDuration::new("2");
@@ -391,6 +461,13 @@ mod tests {
         assert_eq!(d.total_millis(), Some(2000));
     }
 
+    /// Guards: 3. retains its trailing dot and has no fractional component.
+    /// Kind: policy
+    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
+    ///   numeric evidence. Permissive numeric projection deliberately distinguishes an absent
+    ///   fraction from zero digits.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn timed_duration_trailing_dot() {
         let d = PauseTimedDuration::new("3.");
@@ -402,6 +479,12 @@ mod tests {
         assert_eq!(d.as_str(), "3.");
     }
 
+    /// Guards: 7:1.5 projects to 421500 milliseconds and preserves the source.
+    /// Kind: policy
+    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
+    ///   numeric evidence. The minutes/seconds unit choice for the colon format remains semantic.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn timed_duration_colon_format() {
         let d = PauseTimedDuration::new("7:1.5");
@@ -414,6 +497,13 @@ mod tests {
         assert_eq!(d.total_millis(), Some(421_500));
     }
 
+    /// Guards: 0.5 retains a 500-millisecond subsecond projection.
+    /// Kind: boundary
+    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
+    ///   numeric evidence. A private result cannot establish scaling of an external fractional
+    ///   spelling.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn timed_duration_zero_point_five() {
         let d = PauseTimedDuration::new("0.5");
@@ -425,6 +515,12 @@ mod tests {
         assert_eq!(d.total_millis(), Some(500));
     }
 
+    /// Guards: abc remains unsupported with its original text and no numeric projection.
+    /// Kind: boundary
+    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
+    ///   numeric evidence. Raw nonnumeric bytes must be classified before a parsed proof exists.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn timed_duration_unsupported() {
         let d = PauseTimedDuration::new("abc");
@@ -433,6 +529,13 @@ mod tests {
         assert_eq!(d.total_millis(), None);
     }
 
+    /// Guards: Numeric projection and unsupported text select the intended validation tags.
+    /// Kind: contract
+    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
+    ///   numeric evidence. The derived `ValidationTagged` adapter must map these concrete states to
+    ///   its public result.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn timed_duration_has_validation_issue() {
         use crate::model::ValidationTagged;
@@ -441,6 +544,13 @@ mod tests {
         let unsupported = PauseTimedDuration::new("abc");
         assert!(unsupported.has_validation_issue());
     }
+    /// Guards: Pause JSON rejects integers, signs, colon projections and injected CHAT delimiters.
+    /// Kind: wire
+    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
+    ///   numeric evidence. A numeric projection alone cannot certify the stricter main-tier
+    ///   timed-pause spelling in imported JSON.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn pause_model_wire_requires_chat_spelling_not_just_projection() {
         for text in ["", "2", "+1.5", "1:2", "abc", "1.5) hello (2.0", "1.5\n"] {

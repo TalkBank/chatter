@@ -1,161 +1,155 @@
-//! Caller-supplied diagnostic evidence cannot become a CHAT validity verdict.
-//! This is injected API-boundary evidence, not another malformed CHAT fixture.
+//! Native warning retention and consuming repair callbacks share their actual source owners.
 
 use std::io::Write;
+
 use talkbank_model::model::{FileStem, Line, TranscriptName};
-use talkbank_model::validation::{AlignmentValidation, ValidationPolicy};
-use talkbank_model::{
-    ChatFile, ErrorCode, ErrorCollector, NullErrorSink, ParseError, RuleSelection, Severity,
-};
-use talkbank_model::{WriteChat, validation::ValidationFailure};
+use talkbank_model::{ErrorCollector, NullErrorSink, RuleSelection};
 use talkbank_parser::TreeSitterParser;
+use talkbank_parser_tests::test_error::ParseProductTestExt;
 use talkbank_transform::parse_source_with_parser;
 
 const SOURCE: &str = include_str!("../../../../corpus/reference/tiers/wor.cha");
+const INVALID: &str = include_str!("../../../../spec/rules/E552/bullet-on-wor-tier.cha");
 
-fn install_diagnostics(document: &mut ChatFile, diagnostics: Vec<ParseError>) {
-    let first = (&mut document.lines)
-        .into_iter()
-        .find_map(|line| match line {
-            Line::Utterance(utterance) => Some(utterance),
-            Line::Header { .. } => None,
-        })
-        .expect("reference speech");
-    first.alignment_diagnostics = diagnostics;
-}
-
-fn assert_failure_evidence(
-    failure: &ValidationFailure,
-    policy: ValidationPolicy,
-    name: TranscriptName<'_>,
-    expected: &[ParseError],
-) {
-    assert!(failure.has_internal_failure());
-    assert!(!failure.has_incomplete_parse());
-    assert_eq!(failure.policy(), policy);
-    assert_eq!(failure.name(), name);
-    assert_eq!(failure.document().to_chat_string(), SOURCE);
-    assert_eq!(failure.diagnostics(), expected);
-}
-
+/// Guards: Native W110 survives admission, while real input rejection owns its diagnostics and
+///   consuming repair callbacks preserve planning/application failures and the completed draft.
+/// Kind: contract
+/// Not a type: Private metadata and scoped edits prevent callers injecting runtime findings.
+///   Actual named-media bytes still determine W110, authored E552 bytes determine rejection,
+///   opaque callbacks can fail after admission, and a bounded output buffer can refuse Display
+///   writes. Those external outcomes cross real boundaries.
+/// State: One native analysis per source supplies immutable parser provenance. Each callback
+///   attempt consumes an independent clone of the actual rejected model. All effects are local.
+/// Concurrency: Parser models, sinks and drafts are isolated in this test without ambient state.
 #[test]
-fn structure_admission_retains_tool_failure_through_reporting_and_refused_rejection() {
+fn native_rejection_retains_warning_and_consumes_repair_callbacks() {
     let parser = TreeSitterParser::new().expect("grammar loads");
     let admitted = parse_source_with_parser(&parser, SOURCE)
         .admit(TranscriptName::Anonymous, &NullErrorSink)
-        .expect("authored timed reference is valid");
-    let baseline = admitted.document();
-    assert_eq!(baseline.to_chat_string(), SOURCE);
-    let policy = ValidationPolicy::new(RuleSelection::new(), AlignmentValidation::Structure);
+        .expect("reference is valid");
+    let policy = RuleSelection::new();
     let name = TranscriptName::Named(FileStem::from_stem("WOR").expect("stored spelling"));
-
-    // A warning-only positive control prevents a blanket refusal from passing.
-    // W110 is real named-media evidence; diagnostics injected below are not.
     let observed = ErrorCollector::new();
-    let valid = baseline
+    let valid = admitted
+        .document()
         .clone()
-        .validate_with_policy(policy, &observed, name)
-        .expect("the case-difference warning permits admission");
+        .validate_construction(policy, &observed, name)
+        .expect("case-difference warning permits admission");
     let [warning] = valid.diagnostics() else {
-        panic!("the named reference emits exactly its W110 warning");
+        panic!("reference emits its W110 warning");
     };
     assert_eq!(warning.code.as_str(), "W110");
-    assert_eq!(warning.severity, Severity::Warning);
     assert!(matches!(
         warning.location,
         talkbank_model::DiagnosticLocation::Known { .. }
     ));
     assert_eq!(observed.to_vec(), valid.diagnostics());
-    let warning = warning.clone();
-    let span = baseline
+
+    let invalid = parser
+        .parse_chat_file(INVALID)
+        .expect_built()
+        .into_editable()
+        .expect("clean fixture");
+    let reject = || {
+        invalid
+            .clone()
+            .validate_construction(policy, &NullErrorSink, TranscriptName::Anonymous)
+            .expect_err("authored E552 prevents admission")
+            .into_rejection()
+            .expect("input rejection permits repair planning")
+    };
+    let rejection = reject();
+    assert!(
+        rejection
+            .validation_failure()
+            .diagnostics()
+            .iter()
+            .any(|d| d.code.as_str() == "E552")
+    );
+    let expected = rejection.validation_failure().diagnostics().to_vec();
+    let span = invalid
         .utterances()
         .next()
-        .expect("reference speech")
+        .expect("speech")
         .main
         .location
         .span()
-        .expect("located main tier");
-
-    for fault_severity in [Severity::Error, Severity::Warning] {
-        for finding_severity in [Severity::Error, Severity::Warning] {
-            let mut fault = ParseError::internal("independent producer failure", span);
-            fault.severity = fault_severity;
-            let finding = ParseError::at_location(
-                ErrorCode::SyntaxError,
-                finding_severity,
-                span,
-                "independent input finding",
-            );
-            for injected in [
-                vec![fault.clone(), finding.clone()],
-                vec![finding.clone(), fault.clone()],
-            ] {
-                let mut document = baseline.clone();
-                // Structure-only policy consumes existing alignment diagnostics;
-                // it does not recompute them as IncludeTierAlignment would.
-                // Public mutable evidence is a producer boundary, not source gold.
-                install_diagnostics(&mut document, injected.clone());
-                let observed = ErrorCollector::new();
-                let failure = document
-                    .validate_with_policy(policy, &observed, name)
-                    .expect_err("fault kind, not severity or ordering, prevents admission");
-                let mut expected = vec![warning.clone()];
-                expected.extend(injected);
-                assert_eq!(observed.to_vec(), expected);
-                assert_failure_evidence(&failure, policy, name, &expected);
-
-                let display = format!(
-                    "internal tool failure; CHAT validity was not determined{}",
-                    expected
-                        .iter()
-                        .map(|d| format!("\n  {} {}", d.code.as_str(), d.message))
-                        .collect::<String>()
-                );
-                assert_eq!(failure.to_string(), display);
-                // A consumer's truncated report must propagate the failed write,
-                // including truncation inside the headline or a retained finding.
-                for capacity in 0..display.len() {
-                    let mut bytes = vec![0; capacity];
-                    let error = bytes
-                        .as_mut_slice()
-                        .write_fmt(format_args!("{failure}"))
-                        .expect_err("truncated failure reports are failed writes");
-                    assert_eq!(error.kind(), std::io::ErrorKind::WriteZero);
-                    assert_eq!(bytes, display.as_bytes()[..capacity]);
-                }
-                let failure = failure
-                    .into_rejection()
-                    .expect_err("tool evidence cannot authorize an input-repair rejection");
-                assert_failure_evidence(&failure, policy, name, &expected);
-                assert_eq!(failure.to_string(), display);
-                let recovered = failure.into_unchecked();
-                assert_eq!(recovered.to_chat_string(), SOURCE);
-            }
-        }
-    }
-
-    // The discriminator is not simply "any diagnostic is a tool failure".
-    let finding = ParseError::at_location(
-        ErrorCode::SyntaxError,
-        Severity::Error,
-        span,
-        "independent input finding",
-    );
-    let mut document = baseline.clone();
-    install_diagnostics(&mut document, vec![finding.clone()]);
-    let failure = document
-        .validate_with_policy(policy, &NullErrorSink, name)
-        .expect_err("ordinary error findings prevent valid admission");
-    assert!(!failure.has_internal_failure());
-    assert!(!failure.has_incomplete_parse());
-    let (document, diagnostics) = failure
-        .into_rejection()
-        .expect("ordinary input rejection is available for evidence-bound repair");
-    assert_eq!(document.to_chat_string(), SOURCE);
-    assert_eq!(diagnostics, [warning, finding]);
+        .expect("native location");
+    let planning_error = rejection
+        .plan(|_, _| {
+            Err::<(), _>(talkbank_parser::ReplacementFailure::Internal(
+                talkbank_model::InternalFailure::tool_fault("planning callback refused", span),
+            ))
+        })
+        .expect_err("refused planner issues no plan");
+    assert!(planning_error.has_internal_failure());
     assert_eq!(
-        baseline.to_chat_string(),
-        SOURCE,
-        "the admitted control is unchanged"
+        planning_error.diagnostics()[0].message,
+        "planning callback refused"
+    );
+    let display = planning_error.to_string();
+    for capacity in [0, display.len() - 1] {
+        let mut bytes = vec![0; capacity];
+        let error = bytes
+            .as_mut_slice()
+            .write_fmt(format_args!("{planning_error}"))
+            .expect_err("bounded report output refuses the write");
+        assert_eq!(error.kind(), std::io::ErrorKind::WriteZero);
+        assert_eq!(bytes, display.as_bytes()[..capacity]);
+    }
+    let application_error = reject()
+        .plan(|_, _| Ok::<_, talkbank_parser::ReplacementFailure>(()))
+        .expect("unit plan completes")
+        .apply(|_, ()| {
+            Err(talkbank_parser::ReplacementFailure::Internal(
+                talkbank_model::InternalFailure::tool_fault("application callback refused", span),
+            ))
+        })
+        .expect_err("refused application issues no completed edit");
+    assert!(application_error.has_internal_failure());
+    assert_eq!(
+        application_error.diagnostics()[0].message,
+        "application callback refused"
+    );
+
+    struct SpeechLine(usize);
+    let planned = reject()
+        .plan(|document, diagnostics| {
+            assert_eq!(
+                document.unvalidated_text().into_unvalidated_string(),
+                INVALID
+            );
+            assert_eq!(diagnostics, expected);
+            let line = document
+                .lines()
+                .iter()
+                .position(|line| matches!(line, Line::Utterance(_)))
+                .expect("speech");
+            Ok::<_, talkbank_model::RefusedChatEdit>(SpeechLine(line))
+        })
+        .expect("immutable source produces repair plan");
+    let completed = planned
+        .apply(|document, SpeechLine(line)| {
+            assert!(matches!(
+                document.lines_mut().remove(line),
+                Line::Utterance(_)
+            ));
+            Ok::<_, talkbank_model::RefusedChatEdit>(())
+        })
+        .expect("recovery-free application completes");
+    assert_eq!(
+        completed.document().utterance_count(),
+        invalid.utterance_count() - 1
+    );
+
+    assert!(
+        completed
+            .document()
+            .utterances()
+            .all(|u| u.parse_health().is_unknown())
+    );
+    assert_eq!(
+        invalid.unvalidated_text().into_unvalidated_string(),
+        INVALID
     );
 }

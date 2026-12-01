@@ -27,11 +27,19 @@ status, and both top-level help and JSON command discovery describe the same
 closed set. Help can no longer omit classified statuses by maintaining a
 separate hand-written table; machine discovery exposes the process contract
 without implying that every command can produce every status.
+Discovery derives the completion description from the same stdout product
+that identifies streaming validation. Finite commands have one completion
+description, including commands that write no result to stdout.
 `CommandStop` distinguishes already-rendered domain failures, usage diagnostics
 and human or machine output failures. The main thread consumes that result and
 returns `ExitCode`; handlers and signal callbacks do not terminate the process.
 Help and version are successful writes, and OS-native arguments avoid a Unicode
 conversion panic before clap can report usage.
+
+The experimental transform and inspection modules give their parent
+dispatcher one named handler each. Keeping the re-exports scoped to the
+command module makes that route a compiler-checked boundary and keeps an
+implementation helper private when a command gains one.
 
 Text macros and JSON record writers propagate a failed write immediately. No
 later command mutation follows it. A failed validation renderer requests worker
@@ -86,3 +94,112 @@ work. Neither that finite control nor the startup test establishes an unlimited
 recursion guarantee. New thread-owning components must account for their own
 stack and failure contract rather than assuming the CLI's program-thread
 setting applies to them.
+
+## Source-bound file publication
+
+`SourceSnapshot` retains the actual file handle, path and bytes read for a
+command. Its normalization operation creates `PreparedNormalization`, keeping
+the completed `Rewrite` attached to that exact snapshot. Repair diagnosis
+creates `SourceFix` with the producing snapshot and policy-checked repair.
+The publication interfaces consume these owners, withholding any constructor
+that independently pairs an arbitrary snapshot with completed text.
+
+```mermaid
+flowchart TD
+    Read[Read file snapshot] --> Normalize[Actual normalization]
+    Read --> Diagnose[Actual repair diagnosis]
+    Normalize --> Normal[PreparedNormalization]
+    Diagnose --> Postcheck[Reparse and verify the candidate]
+    Postcheck --> Fix[SourceFix with post-check proof]
+    Normal --> Stage[Consume into completed staging]
+    Fix --> Stage
+    Stage --> Observe[Observe current file identity]
+    Observe --> Publish[Atomic publication]
+    Observe --> Refuse[Preserve changed external file]
+```
+
+The former repair writer compared two independently supplied source strings.
+The associated owner removes that source equality comparison and mismatch branch.
+Source freshness remains external. Publication re-observes source identity and
+bytes around staging, and replacement also checks destination metadata.
+Native contracts exercise writes, inode replacement, no-clobber collisions,
+macOS deny-delete ACLs and Unix kernel file-size termination. These remain
+local filesystem guarantees with their documented platform scope.
+
+The repair post-check reads a normalized media header from the reparsed
+candidate only if a targeted W109 edit needs it. Every W109 edit in that
+candidate reuses the same observation. The diagnostic count check runs
+before this exception, so an increase still refuses publication.
+
+## Source-bound redaction publication
+
+The readable-input adapter consumes its exact bytes and retained file handle
+through sanitization. `PreparedRedaction` carries that source identity and the
+completed `SanitizedDocument` together. Destination admission consumes this
+owner to construct `DistinctOutput`, and writing accepts no separate byte
+slice. Serialization happens after destination admission, avoiding a complete
+output string for source-alias refusals.
+
+```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 20}}}%%
+flowchart TD
+    File[FileOrigin from actual read] --> Sanitize[Shared consuming sanitization]
+    Spec[SpecOrigin and authored bytes] --> Sanitize
+    Sanitize --> Refusal[Source refusal]
+    Sanitize -->|FileOrigin| Ready[Prepared file output]
+    Sanitize -->|SpecOrigin| Memory[Completed in-memory model]
+    Ready --> Stdout[Serialize to stdout]
+    Ready --> Admit[Admit distinct destination]
+    Admit --> Alias[Refuse source alias]
+    Admit --> Output[DistinctOutput]
+    Output --> Publish[Serialize stage and publish]
+```
+
+
+The original full input text buffer is released when sanitization completes.
+The source handle stays alive through publication. Redaction reads UTF-8
+through that retained handle. Format and repair replacement snapshots
+additionally admit regular-file metadata.
+
+Prepared writer inputs arise only from completed source sanitization. The
+native adapter contract checks stdout, existing files and absent paths with a
+representative refusal. Seven source choices use a typed in-memory spec origin
+through the same real parser and sanitizer. Only the file-origin prepared state
+can enter the publication adapter. Native alias identity, output serialization,
+parser diagnostics, validity and idempotence have their own contract owners.
+
+## Self-update admission and effect ownership
+
+The experimental update command loads the current package's cargo-dist receipt
+once. `InstalledUpdater<Backend>` privately retains that loaded backend after
+admitting the official release source and the current executable installation.
+The shared implementation consumes the admitted owner to invoke an install
+adapter. The adapter's signature requires that owner, so a raw backend cannot
+invoke the operation through this seam. The native adapter uses axoupdater in
+process and maps its completed result to `Updated` or `Current`.
+
+```mermaid
+flowchart TD
+    Bytes[Current receipt bytes] --> Loaded[Loaded backend]
+    Loaded --> Admit[Source and installation admission]
+    Admit --> Refused[Typed receipt refusal]
+    Admit --> Ready[InstalledUpdater owns backend]
+    Ready --> Run[Consume admitted owner]
+    Run --> Native[Native library effect]
+    Run --> Double[Owned scripted effect]
+    Native --> Result[Updated current or failure]
+    Double --> Result
+```
+
+The scripted adapter owns release fields, a fallible installation observation,
+an execution result and an effect log. It pins policy and ordering with pure
+values. Native contracts separately exercise receipt decoding, executable
+identity refusal, child exit status, the reinstall pointer and help output.
+Each receipt fixture owns its temporary bytes and isolated command environment
+through child completion. The update configuration directory is explicit and
+the working-directory override is cleared.
+
+axoupdater observes installation identity again before its network decision.
+The admitted source is retained, while the external installation may change
+between observations. Download, replacement and platform-specific installation
+behavior remain release-install qualification work.

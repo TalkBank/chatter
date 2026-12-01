@@ -22,6 +22,15 @@ fn gem_symbols(symbols: &[DocumentSymbol]) -> Vec<&DocumentSymbol> {
     result
 }
 
+/// Guards: Gem symbols folds and speaker lenses follow current admitted gem scopes.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual LF
+///   CRLF CR bare mismatched multiline and overlapping source revisions must retain the
+///   independently listed fold extents outline starts and turn-count titles.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn gem_navigation_uses_labels_bare_markers_and_multiline_extents() {
     let bare =
@@ -128,10 +137,7 @@ fn gem_navigation_uses_labels_bare_markers_and_multiline_extents() {
             actual_titles.sort();
             assert_eq!(actual_titles, titles, "{name} {ending:?}");
         }
-        editor.send(json!({"jsonrpc":"2.0","id":99,"method":"shutdown"}));
-        assert!(editor.response(99)["error"].is_null());
-        editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-        editor.expect_exit(0);
+        editor.shutdown(99).exit();
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

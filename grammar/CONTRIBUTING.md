@@ -39,11 +39,11 @@ npm start                     # Launch the web playground
    just regen
    ```
    This regenerates the parser (`src/parser.c`, `src/grammar.json`,
-   `src/node-types.json`, `src/grammar-contract.json`) and every artifact
-   derived from it, in dependency order: node-kind constants, typed traversal
-   and C metadata bridge, conformance inventory, spec-derived tests and
-   audits. It needs the pinned Tree-sitter build named by `TREE_SITTER_DIR`
-   and the traversal generator named by `TSGU_DIR` (see the Grammar Workflow).
+   `src/node-types.json`) and every artifact derived from it, in dependency
+   order: node-kind constants, typed traversal with its vendored runtime,
+   spec-derived tests and audits. It needs the upstream Tree-sitter
+   executable named by `TREE_SITTER_STOCK_CLI` and the traversal generator
+   named by `TSGU_DIR` (see the Grammar Workflow).
    Running `tree-sitter generate` alone leaves those consumers stale.
 3. **Test the grammar**:
    ```bash
@@ -67,10 +67,9 @@ are:
 
 | File | Owner |
 |------|-------|
-| `src/parser.c`, `src/grammar.json`, `src/node-types.json`, `src/grammar-contract.json` | `grammar.js`, through the pinned Tree-sitter build in `just regen` |
+| `src/parser.c`, `src/grammar.json`, `src/node-types.json` | `grammar.js`, through the pinned upstream Tree-sitter release in `just regen` |
 | `src/generated_symbol_sets.js` | `spec/symbols/symbol_registry.json`, through `just symbols-gen` |
-| `test/corpus/generated/` | authored specs under `spec/constructs/` and `spec/errors/`, through `just spec-gen` |
-| typed traversal and `bindings/rust/tsgu_language_metadata.c` | the pinned traversal recipe (`just traversal-gen`) |
+| typed traversal | the pinned traversal recipe (`just traversal-gen`) |
 
 [Grammar agent guidance](AGENTS.md#source-and-output-ownership) lists the
 remaining generated consumers outside `grammar/`.
@@ -108,29 +107,20 @@ activities_simple - @Activities header with simple free-text content.
 The root is always `source_file`; a complete file appears under
 `(source_file (full_document ...))`.
 
-### Spec-driven tests (generated)
+### The corpus tests
 
-Most corpus tests are generated from the repository's specifications:
+Every corpus test is hand-maintained, under `test/corpus/manual/`: valid CHAT,
+the fewest cases that show every node kind and field, each tree reviewed as a
+statement of the grammar's meaning (a few cases pin the shape of an invalid
+form, and say so). What CHAT is valid, and what it means, is specified by the
+standalone examples under `spec/rules/`, `spec/notation/` and `spec/gallery/`,
+checked as they are by `just examples`; they do not feed this corpus.
 
-- **Construct specs** (`spec/constructs/`) define valid CHAT examples and
-  their expected trees.
-- **Error specs** (`spec/errors/`) define invalid examples with claims.
-
-```bash
-just spec-gen      # Regenerate every artifact derived from spec/
-just spec-check    # Report whether the committed copies are current
-```
-
-The [Spec Workflow](../book/src/contributing/spec-workflow.md) explains
-authoring and observation review. Regeneration is not approval of new output:
-review changed observations against the intended rule.
-
-### Adding test cases manually
-
-For grammar behavior no spec covers yet, add a test under `test/corpus/manual/`.
-Never put authored work under `test/corpus/generated/`; the spec generator owns
-that directory and prunes files it did not produce. If the behavior is a
-lasting CHAT contract, add a spec as well.
+When a grammar change reaches a node kind or field no case shows, add a case,
+from `tree-sitter parse` output without positions, after reviewing the tree
+against the intended construct. The
+[Spec Workflow](../book/src/contributing/spec-workflow.md) explains authoring
+examples.
 
 ### Running specific tests
 
@@ -168,7 +158,7 @@ query families (folds, indents, text objects) are post-v1 work.
 ## Consumer impact
 
 Adding, removing or renaming a node type, field or child position changes the
-generated traversal, the node-kind constants, the conformance inventory and the
+generated views, the node-kind constants and the
 typed lowering in `talkbank-parser` that consumes them. Run `just regen`, then
 migrate the consumers in the same change. A change to precedence or conflicts
 can also change which tree a given input produces even when the node types are
@@ -200,7 +190,7 @@ package from this guide.
 ## Code style
 
 - `grammar.js` uses section comments with CHAT manual references.
-- Reference links use the format `https://talkbank.org/0info/manuals/CHAT.html#Main_Line`.
+- Reference links use the format `https://talkbank.org/0info/manuals/CHAT.html#Utterances`.
 - Prefer concrete construct anchors over broad aliases (for example
   `#File_Headers` over `#Headers`).
 - Use `token()` for lexer-level rules and `prec()` for disambiguation; record a

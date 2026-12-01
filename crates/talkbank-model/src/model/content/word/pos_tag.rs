@@ -64,6 +64,7 @@ impl WordPosTag {
     }
 
     /// The admitted payload, retaining its exact spelling.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
@@ -106,14 +107,22 @@ impl JsonSchema for WordPosTag {
 mod tests {
     use super::*;
 
+    /// Guards: Open POS labels preserve spelling while every other ASCII class and Unicode are
+    ///   refused.
+    /// Kind: wire
+    /// Not a type: `WordPosTag` privately admits nonempty ASCII letters and colon payloads. The raw
+    ///   byte alphabet and UTF-8 failure offset remain constructor obligations.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn word_pos_payloads_preserve_open_vocabulary_and_refuse_syntax_bytes() {
+    fn word_pos_payloads_preserve_open_vocabulary_and_refuse_syntax_bytes()
+    -> Result<(), Box<dyn std::error::Error>> {
         for text in ["n", "N:PROP", "custom", ":", "a::b"] {
-            let tag = WordPosTag::new(text).unwrap();
+            let tag = WordPosTag::new(text)?;
             assert_eq!(tag.as_str(), text);
-            assert_eq!(serde_json::to_value(&tag).unwrap(), text);
+            assert_eq!(serde_json::to_value(&tag)?, text);
             assert_eq!(
-                serde_json::from_value::<WordPosTag>(serde_json::json!(text)).unwrap(),
+                serde_json::from_value::<WordPosTag>(serde_json::json!(text))?,
                 tag
             );
         }
@@ -138,5 +147,6 @@ mod tests {
                 byte_offset: 1
             })
         );
+        Ok(())
     }
 }

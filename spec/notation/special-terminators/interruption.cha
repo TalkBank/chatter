@@ -1,0 +1,12 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*MOT:	what did you +/.
+%mor:	pron|what-Int aux|do-Fin-Ind-Past pron|you-Prs-Nom-S2 +/.
+%wor:	what did you +/.
+*CHI:	cookie .
+%mor:	noun|cookie .
+@End

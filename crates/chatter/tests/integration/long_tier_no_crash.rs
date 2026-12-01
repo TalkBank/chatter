@@ -22,24 +22,32 @@ use crate::common::CliHarness;
 
 /// Build a valid CHAT document whose single utterance has `words` tokens.
 fn long_tier_doc(words: usize) -> String {
-    let mut body = String::with_capacity(words * 5 + 64);
-    body.push_str(
-        "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n\
-         @ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\t",
-    );
-    for i in 0..words {
-        if i > 0 {
-            body.push(' ');
-        }
-        body.push_str("word");
+    let canonical = include_str!("../../../../corpus/reference/core/basic-conversation.cha");
+    let start = canonical.find("*CHI:\t").expect("canonical speech region");
+    let end = canonical.rfind("@End").expect("canonical closing header");
+    let mut body = String::with_capacity(canonical.len() + words * 5);
+    body.push_str(&canonical[..start]);
+    body.push_str("*CHI:\t");
+    for _ in 0..words {
+        body.push_str("word ");
     }
-    body.push_str(" .\n@End\n");
+    body.push_str(".\n");
+    body.push_str(&canonical[end..]);
     body
 }
 
 /// A tier long enough to trigger the recursion-depth crash must validate
 /// without dying to a signal (stack overflow aborts the process, so the
 /// subprocess exit code is absent when the bug is present).
+/// Guards: A 4000-word main tier exits normally through the real CLI stack
+/// Kind: journey
+/// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
+///   and source admission establish typed command and transcript capabilities. Native outcomes must
+///   still be observed at the actual filesystem process descriptor or OS boundary. The canonical
+///   header is preserved while its speech region grows to 4000 plain words. Rust model types cannot
+///   bound native parser and process stack consumption for those external bytes.
+/// State: [cli-harness-private-files]
+/// Concurrency: [cli-harness-children]
 #[test]
 fn long_main_tier_does_not_crash() {
     let harness = CliHarness::new().expect("harness");
@@ -52,8 +60,8 @@ fn long_main_tier_does_not_crash() {
         .expect("validate runs");
 
     assert!(
-        output.status.code().is_some(),
-        "validate died to a signal (stack overflow) on a long tier; \
+        matches!(output.status.code(), Some(0 | 1)),
+        "validate failed to return a normal validation verdict on a long tier; \
          exit status: {:?}\nstderr:\n{}",
         output.status,
         String::from_utf8_lossy(&output.stderr),

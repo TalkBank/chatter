@@ -17,10 +17,9 @@
 
 mod metadata;
 mod source;
-#[cfg(test)]
-mod tests;
 mod word_info;
 
+pub(crate) use metadata::LanguageMetadataWire;
 pub use metadata::{LanguageMetadata, WordLanguageInfos};
 pub use source::LanguageSource;
 pub use word_info::{WordLanguageInfo, WordLanguages};

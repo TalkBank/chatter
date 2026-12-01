@@ -2,60 +2,65 @@
 //! Generated child types own kind and position; recovery remains explicit.
 
 use crate::error::ErrorSink;
-use crate::generated_traversal::{
-    AsRawNode, OtherSpokenEventNode, SourceBound, SourceBoundKind, SourceSlotView,
+use crate::generated_views::{
+    AsRawNode, OtherSpokenEventNode, Placement, SourceBound, SourceMember, SpeakerNode,
+    StandaloneWordNode,
 };
 use crate::model::{OtherSpokenEvent, UtteranceContent};
 use crate::parser::node_span::span_of;
-use crate::parser::tree_parsing::parser_helpers::{check_not_missing, surface_displaced};
-use crate::parser::typed_cst::RequiredLexicalField;
+use crate::parser::tree_parsing::parser_helpers::check_not_missing;
+use crate::parser::typed_cst::{report_admission, required_view_member};
 use talkbank_model::ParseOutcome;
-
-/// Read a required lexical child from its own source; Missing remains recovery.
-fn required<'value, 'tree: 'value, 'source, T: SourceBoundKind<'tree>>(
-    slot: RequiredLexicalField<'value, 'tree, 'source, T>,
-    errors: &impl ErrorSink,
-) -> Option<SourceBound<'tree, 'source, T>> {
-    match slot.view() {
-        SourceSlotView::Present(node) => crate::parser::typed_cst::read_source_field(node, errors),
-        SourceSlotView::Missing(node) => {
-            check_not_missing(node.raw_node(), node.source(), errors, "other_spoken_event");
-            None
-        }
-    }
-}
 
 /// Lower the generated event shape, never a raw node plus guessed positions.
 pub(crate) fn parse_other_spoken_event<'tree>(
     event: SourceBound<'tree, '_, OtherSpokenEventNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<UtteranceContent> {
+    const RULE: &str = "other_spoken_event";
     let source = event.source();
-    let Ok(associated) = crate::parser::typed_cst::report_admission(
-        crate::parser::typed_cst::extract_inner(event),
-        event.raw_node(),
-        source,
-        errors,
-    ) else {
-        return ParseOutcome::rejected();
+    let view = crate::generated_views::other_spoken_event::SourceView::of(event)
+        .map_err(crate::CstFailure::from);
+    let Ok(view) = report_admission(view, event.raw_node(), source, errors) else {
+        return ParseOutcome::Rejected;
     };
-    let children = associated.children();
-    surface_displaced(&children.unexpected, "other_spoken_event", source, errors);
-    if !children.unexpected.is_empty() {
-        return ParseOutcome::rejected();
-    }
-    if required(associated.field_child_0().slot(), errors).is_none()
-        || required(associated.field_child_1().slot(), errors).is_none()
-        || required(associated.field_child_3().slot(), errors).is_none()
+    if view
+        .walk()
+        .children()
+        .iter()
+        .any(|(_, placement)| matches!(placement, Placement::Listed(_)))
     {
-        return ParseOutcome::rejected();
+        let span = span_of(event.raw_node());
+        let Some(stretch) = talkbank_model::UnreadableContent::new(span, event.text()) else {
+            return ParseOutcome::Rejected;
+        };
+        errors.report(stretch.diagnostic());
+        return ParseOutcome::parsed(UtteranceContent::Unreadable(stretch));
     }
-    let Some(speaker) = required(associated.field_child_2().slot(), errors) else {
-        return ParseOutcome::rejected();
-    };
-    let SourceSlotView::Present(text) = associated.field_child_4().slot().view();
-    let Some(text) = crate::parser::typed_cst::read_source_field(text, errors) else {
-        return ParseOutcome::rejected();
+    let body = view.body();
+    for member in [body.ampersand(), body.star(), body.colon(), body.speaker()] {
+        match member {
+            SourceMember::Present(_) => {}
+            SourceMember::Missing(node) => {
+                check_not_missing(node.raw_node(), node.source(), errors, RULE);
+                return ParseOutcome::Rejected;
+            }
+            SourceMember::Absent => return ParseOutcome::Rejected,
+        }
+    }
+    let projected =
+        required_view_member::<SpeakerNode>(body.speaker(), RULE, "speaker").and_then(|speaker| {
+            Ok((
+                speaker,
+                required_view_member::<StandaloneWordNode>(
+                    body.standalone_word(),
+                    RULE,
+                    "standalone_word",
+                )?,
+            ))
+        });
+    let Ok((speaker, text)) = report_admission(projected, event.raw_node(), source, errors) else {
+        return ParseOutcome::Rejected;
     };
     let Ok(lowered) = crate::parser::tree_parsing::main_tier::word::convert_word_node(text, errors)
     else {

@@ -8,10 +8,10 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Participants_Header>
 
+use crate::Header;
 use crate::model::header::IDHeader;
+use crate::model::participant::join::build_participants_from_lines;
 use crate::model::{DeclaredSpeaker, ParticipantView, Utterance};
-use crate::{Header, WriteChat};
-use tracing::{debug, info};
 
 use super::ChatFile;
 
@@ -21,7 +21,7 @@ impl ChatFile {
     /// Order preservation matters because CHAT allows headers to appear between
     /// utterances (for example `@Comment` lines mid-file).
     pub fn headers(&self) -> impl Iterator<Item = &Header> {
-        self.lines.iter().filter_map(|line| line.as_header())
+        self.lines().iter().filter_map(|line| line.as_header())
     }
 
     /// Borrow flags from the last `@Options` header in the current lines.
@@ -31,7 +31,7 @@ impl ChatFile {
     /// Editing lines immediately changes the result; no second mutable copy
     /// or deserialized metadata field can override it.
     pub fn option_flags(&self) -> impl Iterator<Item = &crate::model::ChatOptionFlag> {
-        self.lines
+        self.lines()
             .iter()
             .rev()
             .find_map(|line| match line.as_header() {
@@ -46,10 +46,53 @@ impl ChatFile {
     ///
     /// This is source structure, not proof of valid linkage or unique media.
     /// Timing admission and duplicate-header validation remain separate.
+    #[must_use]
     pub fn media_header(&self) -> Option<&crate::model::MediaHeader> {
         self.headers().find_map(|header| match header {
             Header::Media(media) => Some(media),
-            _ => None,
+            Header::Utf8
+            | Header::Begin
+            | Header::End
+            | Header::Languages { .. }
+            | Header::UnparsedLanguages(_)
+            | Header::UnparsedParticipants(_)
+            | Header::UnparsedID(_)
+            | Header::Participants { .. }
+            | Header::ID(_)
+            | Header::EmptyContent(_)
+            | Header::Date { .. }
+            | Header::Comment { .. }
+            | Header::Pid { .. }
+            | Header::Situation { .. }
+            | Header::Types(_)
+            | Header::BeginGem { .. }
+            | Header::EndGem { .. }
+            | Header::LazyGem { .. }
+            | Header::Font { .. }
+            | Header::Window { .. }
+            | Header::ColorWords { .. }
+            | Header::Number { .. }
+            | Header::RecordingQuality { .. }
+            | Header::Transcription { .. }
+            | Header::NewEpisode
+            | Header::TapeLocation { .. }
+            | Header::TimeDuration { .. }
+            | Header::TimeStart { .. }
+            | Header::Location { .. }
+            | Header::RoomLayout { .. }
+            | Header::Birth { .. }
+            | Header::Birthplace { .. }
+            | Header::L1Of { .. }
+            | Header::Blank
+            | Header::Transcriber { .. }
+            | Header::Warning { .. }
+            | Header::Unknown { .. }
+            | Header::Activities { .. }
+            | Header::Bck { .. }
+            | Header::Options { .. }
+            | Header::Page { .. }
+            | Header::Videos { .. }
+            | Header::T { .. } => None,
         })
     }
 
@@ -66,14 +109,15 @@ impl ChatFile {
     /// # use talkbank_model::model::ChatFile;
     /// # let chat_file = ChatFile::new(vec![]);
     /// for id in chat_file.id_headers() {
-    ///     println!("speaker {} role {}", id.speaker, id.role);
+    ///     // A required field may be blank on the line; `written` says so.
+    ///     match (id.speaker.written(), id.role.written()) {
+    ///         (Some(speaker), Some(role)) => println!("speaker {speaker} role {role}"),
+    ///         (speaker, role) => println!("blank field: speaker {speaker:?} role {role:?}"),
+    ///     }
     /// }
     /// ```
     pub fn id_headers(&self) -> impl Iterator<Item = &IDHeader> {
-        self.headers().filter_map(|h| match h {
-            Header::ID(id) => Some(id),
-            _ => None,
-        })
+        self.headers().filter_map(Header::as_id)
     }
 
     /// Iterates header lines with their source locations in file order.
@@ -82,19 +126,16 @@ impl ChatFile {
     /// and where they sit in the source transcript (programmatic headers are
     /// unlocated).
     pub fn headers_with_locations(&self) -> impl Iterator<Item = (&Header, crate::Location)> {
-        self.lines.iter().filter_map(|line| match line {
-            crate::model::Line::Header {
-                header, location, ..
-            } => Some((header.as_ref(), *location)),
-            _ => None,
-        })
+        self.lines()
+            .iter()
+            .filter_map(crate::model::Line::as_located_header)
     }
 
     /// Iterates utterance lines in original file order.
     ///
     /// Returned items exclude header lines but keep relative utterance ordering unchanged.
-    pub fn utterances(&self) -> impl Iterator<Item = &Utterance> {
-        self.lines.iter().filter_map(|line| line.as_utterance())
+    pub fn utterances(&self) -> impl DoubleEndedIterator<Item = &Utterance> {
+        self.lines().iter().filter_map(|line| line.as_utterance())
     }
 
     /// Finds the utterance whose main tier or a dependent tier contains `offset`.
@@ -105,6 +146,7 @@ impl ChatFile {
     /// Unlocated tiers cannot match. If model spans overlap, the first matching
     /// utterance in file order is returned. Callers that need an inclusive-end
     /// cursor policy must apply it separately and document that choice.
+    #[must_use]
     pub fn utterance_containing(&self, offset: usize) -> Option<&Utterance> {
         self.utterances().find(|utterance| {
             span_contains_half_open(utterance.main.location, offset)
@@ -118,15 +160,20 @@ impl ChatFile {
     /// Returns the number of header lines in `self.lines`.
     ///
     /// This is computed on demand from line variants instead of cached metadata.
+    #[must_use]
     pub fn header_count(&self) -> usize {
-        self.lines.iter().filter(|line| line.is_header()).count()
+        self.lines().iter().filter(|line| line.is_header()).count()
     }
 
     /// Returns the number of utterance lines in `self.lines`.
     ///
     /// This is computed on demand from line variants instead of cached metadata.
+    #[must_use]
     pub fn utterance_count(&self) -> usize {
-        self.lines.iter().filter(|line| line.is_utterance()).count()
+        self.lines()
+            .iter()
+            .filter(|line| line.is_utterance())
+            .count()
     }
 
     /// Returns the distinct speaker codes appearing on utterance main
@@ -136,6 +183,7 @@ impl ChatFile {
     /// utterance body, distinct from `id_headers()` (declared @ID
     /// speakers, which may include speakers with no utterances or
     /// omit speakers present only via ad-hoc *XXX: lines).
+    #[must_use]
     pub fn unique_utterance_speakers(&self) -> Vec<crate::SpeakerCode> {
         let mut out: Vec<crate::SpeakerCode> = Vec::new();
         let mut seen: std::collections::HashSet<crate::SpeakerCode> =
@@ -161,10 +209,9 @@ impl ChatFile {
     ///     println!("CHI's age: {:?}", chi.age());
     /// }
     /// ```
+    #[must_use]
     pub fn get_participant(&self, code: &str) -> Option<ParticipantView<'_>> {
-        self.all_participants()
-            .into_iter()
-            .find(|participant| participant.code().as_str() == code)
+        build_participants_from_lines(self.lines()).report_lookup_into(code, &crate::NullErrorSink)
     }
 
     /// Returns matching declaration/ID pairs borrowed from current headers.
@@ -186,9 +233,9 @@ impl ChatFile {
     ///     println!("{}: {:?}", participant.code(), participant.role());
     /// }
     /// ```
+    #[must_use]
     pub fn all_participants(&self) -> Vec<ParticipantView<'_>> {
-        crate::model::participant::join::build_participants_from_lines(&self.lines)
-            .report_borrowed_into(&crate::NullErrorSink)
+        build_participants_from_lines(self.lines()).report_borrowed_into(&crate::NullErrorSink)
     }
 
     /// Iterates every speaker DECLARED in `@Participants`, in declaration
@@ -220,19 +267,7 @@ impl ChatFile {
     /// }
     /// ```
     pub fn declared_speakers(&self) -> impl Iterator<Item = DeclaredSpeaker<'_>> {
-        let metadata = self.all_participants();
-        self.participant_entries()
-            .into_iter()
-            .flatten()
-            .map(move |entry| {
-                DeclaredSpeaker::new(
-                    entry,
-                    metadata
-                        .iter()
-                        .copied()
-                        .find(|view| view.code() == &entry.speaker_code),
-                )
-            })
+        build_participants_from_lines(self.lines()).report_declared_into(&crate::NullErrorSink)
     }
 
     /// The sole parsed `@Participants` payload, in declared order.
@@ -242,6 +277,7 @@ impl ChatFile {
     /// Sibling of [`id_headers`](Self::id_headers), and there for the same
     /// stated reason: a reader that wants the declaration list should not
     /// hand-roll the `Header::Participants` match.
+    #[must_use]
     pub fn participant_entries(&self) -> Option<&crate::model::ParticipantEntries> {
         self.participant_declaration().ok()
     }
@@ -256,30 +292,9 @@ impl ChatFile {
     /// Returns the number of current declaration/ID pairs.
     ///
     /// This observes model headers; it does not certify their validity.
+    #[must_use]
     pub fn participant_count(&self) -> usize {
-        self.all_participants().len()
-    }
-
-    /// Serializes the full file to an owned CHAT string.
-    ///
-    /// Instrumentation fields capture line/header/utterance counts so tracing
-    /// backends can correlate serialization cost with transcript size.
-    ///
-    /// Header/utterance ordering is preserved so serialization roundtrips can be
-    /// verified against `ChatFile::lines`.
-    #[tracing::instrument(skip(self), fields(lines = self.lines.len()))]
-    pub fn to_chat(&self) -> String {
-        let header_count = self.header_count();
-        let utterance_count = self.utterance_count();
-        debug!(
-            "Serializing CHAT file ({} lines: {} headers, {} utterances)",
-            self.lines.len(),
-            header_count,
-            utterance_count
-        );
-        let s = crate::model::ChatString::render(|w| self.write_chat(w));
-        info!("Serialized to {} bytes", s.len());
-        s
+        build_participants_from_lines(self.lines()).report_count_into(&crate::NullErrorSink)
     }
 }
 

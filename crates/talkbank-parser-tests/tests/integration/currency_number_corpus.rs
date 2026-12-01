@@ -2,6 +2,11 @@ use super::*;
 
 /// Explicit generation uses typed lexical inputs and independently authored
 /// written controls. Validation refuses the numeric source without editing it.
+/// Guards: currency-bearing digit forms retain invalidity and expand to the authored English controls
+/// Kind: transcript
+/// Not a type: Checked currency tokens still require the selected English spelling policy, whose eight concrete expansion phrases and digit diagnostics come from separate authored sources.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn currency_spec_expands_to_authored_english_reference_words() {
     use talkbank_model::alignment::helpers::PositionalDomain;
@@ -10,14 +15,19 @@ fn currency_spec_expands_to_authored_english_reference_words() {
     use talkbank_transform::{extract::extract_words, num_words::expand_number};
 
     let parser = TreeSitterParser::new().expect("parser");
-    let source = std::fs::read_to_string(workspace_root().join(
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E220_currency_forms_1.cha",
-    )).expect("canonical currency spec");
+    let source = std::fs::read_to_string(
+        workspace_root().join("spec/rules/E220/currency-amounts-written-with-digits.cha"),
+    )
+    .expect("canonical currency spec");
     let input =
         strict_parse(parser.parse_chat_file(&source)).expect("currency forms retain syntax");
+    let input = input.align().observe_validation(
+        talkbank_model::RuleSelection::new(),
+        &talkbank_model::NullErrorSink,
+        TranscriptName::Anonymous,
+    );
     let refusal = input
-        .clone()
-        .validate_into(&ErrorCollector::new(), TranscriptName::Anonymous)
+        .validation_result()
         .expect_err("currency symbols do not license English digits");
     let written_source = std::fs::read_to_string(
         workspace_root().join("corpus/reference/word-features/currency-number-spelling.cha"),
@@ -27,7 +37,12 @@ fn currency_spec_expands_to_authored_english_reference_words() {
         strict_parse(parser.parse_chat_file(&written_source)).expect("written controls parse");
     let errors = ErrorCollector::new();
     let admitted = written
-        .validate_into(&errors, TranscriptName::Anonymous)
+        .align()
+        .validated(
+            talkbank_model::RuleSelection::new(),
+            &errors,
+            TranscriptName::Anonymous,
+        )
         .expect("written controls validate");
     assert!(errors.is_empty());
     let numerals = extract_words(&input, PositionalDomain::Mor);
@@ -58,9 +73,15 @@ fn currency_spec_expands_to_authored_english_reference_words() {
         );
     }
     assert_eq!(
-        input.to_chat_string(),
+        input.unvalidated_text().into_unvalidated_string(),
         source,
         "expansion cannot edit source evidence"
     );
-    assert_eq!(admitted.document().to_chat_string(), written_source);
+    assert_eq!(
+        admitted
+            .document()
+            .unvalidated_text()
+            .into_unvalidated_string(),
+        written_source
+    );
 }

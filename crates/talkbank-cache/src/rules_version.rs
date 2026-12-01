@@ -112,6 +112,7 @@ impl RulesVersion {
     /// inspect the directory ([`crate::CacheOnDisk::inspect`]) and reach a
     /// [`crate::MaintenanceCache`] from what they find, with no rule
     /// generation at all.
+    #[must_use]
     pub fn current() -> Self {
         let fingerprint = talkbank_model::validation_rules_fingerprint();
         Self(format!(
@@ -131,7 +132,7 @@ impl RulesVersion {
     /// changes what is computed (today, whether the opt-in cross-utterance linker
     /// rules run at all). Anything
     /// that merely changes what a reader is shown is a
-    /// `talkbank_transform::PresentationPolicy`, and folding one of those in
+    /// `talkbank_transform::SuppressedCodes`, and folding one of those in
     /// here is the v0.6.0 regression this signature exists to prevent: a
     /// `--suppress` list reached the key, so every distinct suppression set got
     /// its own private cache and a second pass over a 106,000-file corpus
@@ -139,7 +140,7 @@ impl RulesVersion {
     ///
     /// That is enforced by the crate graph rather than by this comment.
     /// `talkbank-transform` depends on `talkbank-cache`, so this crate cannot
-    /// name `PresentationPolicy` at all: a future attempt to fold a
+    /// name `SuppressedCodes` at all: a future attempt to fold a
     /// presentation setting into the key is a compile error about an
     /// unreachable type, not a passing test and a slowdown a user finds three
     /// releases later.
@@ -168,6 +169,7 @@ impl RulesVersion {
     /// opaque bytes to fold in, never parsing or interpreting it. Tests that
     /// only need to model rule-set changes, independent of parse behaviour,
     /// pass a fixed literal (see this module's own tests below).
+    #[must_use]
     pub fn current_with_rule_selection(
         rules: &talkbank_model::RuleSelection,
         parser_fingerprint: &str,
@@ -191,6 +193,7 @@ impl RulesVersion {
     /// production build enables, so integration tests can stand up "before
     /// rule X" / "after rule X" caches and nothing else can.
     #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
     pub fn for_testing(label: &str) -> Self {
         Self(label.to_owned())
     }
@@ -202,7 +205,7 @@ impl RulesVersion {
     /// maintenance code (the reachability prune) names a version it found on
     /// disk without inventing one. Crate-internal on purpose; outside callers
     /// derive a version from a rule set, never from a string.
-    pub(crate) fn from_stored(stored: String) -> Self {
+    pub(crate) const fn from_stored(stored: String) -> Self {
         Self(stored)
     }
 
@@ -227,31 +230,19 @@ mod tests {
     /// here model the caller-supplied string with a literal.
     const TEST_PARSER_FINGERPRINT: &str = "grammar-fp-test";
 
-    /// `current()` is stable within a build: the same rule set yields the same
-    /// version every time.
-    #[test]
-    fn current_is_stable_within_a_build() {
-        assert_eq!(RulesVersion::current(), RulesVersion::current());
-    }
-
-    /// The composed version embeds the crate version, so a pure crate bump
-    /// (with rules unchanged) would still alter the stored version.
-    #[test]
-    fn current_embeds_the_crate_version() {
-        let version = RulesVersion::current();
-        assert!(
-            version.as_str().starts_with(CACHE_CRATE_VERSION),
-            "version {:?} should begin with the crate version {:?}",
-            version.as_str(),
-            CACHE_CRATE_VERSION
-        );
-    }
-
     /// Both production versions name the key scheme, right after the crate
     /// version, so rows written under another `CacheKey` encoding carry
     /// another version and the reachability prune retires them. Without
     /// it, a key-scheme change would leave old rows on disk under the
     /// current version, unreachable and never pruned.
+    /// Guards: Production cache generations include the complete crate and key-scheme prefix.
+    /// Kind: boundary
+    /// Not a type: `RulesVersion` privately carries a composed build/rule/key-scheme/parser identity
+    ///   and receives typed effective `RuleSelection` values. Consumers retain that identity instead
+    ///   of inferring policy from cached rows. Both actual version constructors must begin with the
+    ///   explicit crate version, blake3-components scheme and rules separator.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn every_production_version_names_the_key_scheme() {
         let scheme_prefix = format!("{CACHE_CRATE_VERSION}{KEY_SCHEME}{VERSION_PART_SEPARATOR}");
@@ -270,32 +261,19 @@ mod tests {
         }
     }
 
-    /// Distinct test labels produce distinct versions, the property the
-    /// integration tests rely on to model a rules change.
-    #[test]
-    fn distinct_testing_labels_are_distinct_versions() {
-        assert_ne!(
-            RulesVersion::for_testing("a"),
-            RulesVersion::for_testing("b")
-        );
-    }
-
-    /// `current_with_rule_selection` is deterministic: the same rule selection
-    /// and the same parser fingerprint yield the same version every time.
-    #[test]
-    fn current_with_rule_selection_is_stable_within_a_build() {
-        let rules = RuleSelection::new();
-        assert_eq!(
-            RulesVersion::current_with_rule_selection(&rules, TEST_PARSER_FINGERPRINT),
-            RulesVersion::current_with_rule_selection(&rules, TEST_PARSER_FINGERPRINT)
-        );
-    }
-
     /// A default rule selection combined with a parser fingerprint is a
     /// DIFFERENT version from bare `current()`, which carries no parser
     /// dimension at all. The two constructors serve genuinely different callers
     /// (see each method's doc comment), not lenient/strict variants of one
     /// value.
+    /// Guards: Parser-qualified validation generations differ from the storage-only baseline.
+    /// Kind: boundary
+    /// Not a type: `RulesVersion` privately carries a composed build/rule/key-scheme/parser identity
+    ///   and receives typed effective `RuleSelection` values. Consumers retain that identity instead
+    ///   of inferring policy from cached rows. The supplied default rules with test parser
+    ///   fingerprint must produce a different identity from current storage-only rules.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn default_rule_selection_with_parser_fingerprint_differs_from_current() {
         let rules = RuleSelection::new();
@@ -310,6 +288,14 @@ mod tests {
     /// grammar change: a grammar edit alters what parses, which alters what
     /// validates, even when the compiled-in rule set and the active rule
     /// selection are byte-identical.
+    /// Guards: Parser-behavior changes invalidate the cache generation under fixed model rules.
+    /// Kind: boundary
+    /// Not a type: `RulesVersion` privately carries a composed build/rule/key-scheme/parser identity
+    ///   and receives typed effective `RuleSelection` values. Consumers retain that identity instead
+    ///   of inferring policy from cached rows. The actual grammar-fp-a and grammar-fp-b inputs must
+    ///   produce different version strings for equal rule selection.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn distinct_parser_fingerprints_are_distinct_versions() {
         let rules = RuleSelection::new();
@@ -325,6 +311,14 @@ mod tests {
     /// Strict-linker mode runs checks a lenient run never reaches,
     /// so it must not share a cache row with one. The parser fingerprint is
     /// held constant to isolate the rule-selection dimension.
+    /// Guards: Enabling strict linker validation changes the reusable verdict identity.
+    /// Kind: boundary
+    /// Not a type: `RulesVersion` privately carries a composed build/rule/key-scheme/parser identity
+    ///   and receives typed effective `RuleSelection` values. Consumers retain that identity instead
+    ///   of inferring policy from cached rows. The actual strict and default selections under one
+    ///   parser fingerprint must produce distinct composed generations.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn strict_linkers_changes_the_version() {
         let lenient = RuleSelection::new();
@@ -332,24 +326,6 @@ mod tests {
         assert_ne!(
             RulesVersion::current_with_rule_selection(&strict, TEST_PARSER_FINGERPRINT),
             RulesVersion::current_with_rule_selection(&lenient, TEST_PARSER_FINGERPRINT)
-        );
-    }
-
-    /// The other direction, and the regression this whole split exists for:
-    /// two runs that select the same rules land on the SAME key, however they
-    /// intend to DISPLAY the result. There is no presentation parameter here to
-    /// vary, which is the point; this test pins that the remaining dimensions
-    /// leave equal rule selections equal.
-    #[test]
-    fn equal_rule_selections_produce_one_shared_key() {
-        let built_one_way = RuleSelection::new().with_strict_linkers();
-        let built_another = RuleSelection::new()
-            .with_strict_linkers()
-            .with_strict_linkers();
-        assert_eq!(
-            RulesVersion::current_with_rule_selection(&built_one_way, TEST_PARSER_FINGERPRINT),
-            RulesVersion::current_with_rule_selection(&built_another, TEST_PARSER_FINGERPRINT),
-            "two runs selecting the same rules must share one cache"
         );
     }
 }

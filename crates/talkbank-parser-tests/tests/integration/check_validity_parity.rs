@@ -35,16 +35,16 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
+use talkbank_model::ChatParser;
 use talkbank_model::model::TranscriptName;
 
 use serde::Deserialize;
 use talkbank_model::ErrorCollector;
 use talkbank_model::ParseOutcome;
-use talkbank_model::Severity;
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::test_error::TestError;
 use talkbank_spec_vocabulary::check_assessment::{
-    NoObligationReason, ParityEntry, ParityManifest, ParityStatus,
+    NoObligationReason, ParityEntry, ParityManifest, ParityStatus, StricterThanCheck,
 };
 
 /// `tests/check_parity/` under this crate.
@@ -149,6 +149,15 @@ impl ExpectedSites for ParityStatus {
     }
 }
 
+// Test concurrency talkbank-parser-tests-check-validity-parity-isolation: each parser, output
+// double and external command is test-owned. Environment configuration is read-only, and no test
+// mutates shared process variables.
+
+// Test state talkbank-parser-tests-check-validity-parity-state: manifest, reference and CHAT
+// fixture reads are immutable. Output-admission cases use typed std::process::Output doubles in
+// memory. The explicitly ignored grounding contract requires the actual external CLAN executable
+// and PTY wrapper to check current upstream behavior.
+
 /// The manifest's claims about CLAN must agree with the generated view of
 /// `check.cpp`. Runs in CI; needs no CLAN binary, only the checked-in reference.
 ///
@@ -169,6 +178,17 @@ impl ExpectedSites for ParityStatus {
 /// Whether CLAN's behaviour is CORRECT is a separate question, answered by
 /// adjudication, and whether CLAN still behaves as recorded is answered by
 /// `clan_check_grounding` against the real binary.
+/// Guards: CHECK obligations match independently generated live call sites
+/// Kind: contract
+/// Not a type: The private Manifest admission retains nonempty assessed obligations and
+///   exclusive-banner prerequisites. Fixture views borrow only admitted named entries, and
+///   Grounding closes number, message and exclusive-banner modes. CompletedDiagnostics rejects
+///   intrinsic tool faults before severity filtering, while CheckObservation admits actual process
+///   status and CHECK result bytes. The actual authored manifest and generated check.cpp reference
+///   must agree on live versus retired call-site obligations, including commented and GUI-only
+///   reasons.
+/// State: [talkbank-parser-tests-check-validity-parity-state]
+/// Concurrency: [talkbank-parser-tests-check-validity-parity-isolation]
 #[test]
 fn manifest_agrees_with_clan_reference() -> Result<(), TestError> {
     let manifest = load_manifest()?;
@@ -182,7 +202,7 @@ fn manifest_agrees_with_clan_reference() -> Result<(), TestError> {
 
     let mut failures = Vec::new();
 
-    for entry in &manifest.entries {
+    for entry in manifest.entries() {
         let code = entry.check_code;
         // A code the reference does not mention at all is one `check.cpp` never
         // names; treat it as zero live sites rather than skipping, so a typo in
@@ -213,16 +233,83 @@ fn manifest_agrees_with_clan_reference() -> Result<(), TestError> {
     Ok(())
 }
 
-fn load_manifest() -> Result<ParityManifest, TestError> {
-    let path = parity_dir().join("manifest.json");
-    let text = fs::read_to_string(&path)
-        .map_err(|e| TestError::Failure(format!("read {}: {e}", path.display())))?;
-    let manifest: ParityManifest = serde_json::from_str(&text)
-        .map_err(|e| TestError::Failure(format!("parse {}: {e}", path.display())))?;
-    manifest
-        .assess()
-        .map_err(|e| TestError::Failure(e.to_owned()))?;
-    Ok(manifest)
+mod admitted {
+    use super::*;
+
+    pub(super) struct Manifest(ParityManifest);
+
+    pub(super) struct Fixture<'a> {
+        entry: &'a ParityEntry,
+        name: &'a str,
+    }
+
+    pub(super) enum Grounding<'a> {
+        Number(u16),
+        Message(&'a str),
+        ExclusiveBanner,
+    }
+
+    impl Manifest {
+        pub(super) fn read() -> Result<Self, TestError> {
+            let path = parity_dir().join("manifest.json");
+            let text = fs::read_to_string(&path)
+                .map_err(|e| TestError::Failure(format!("read {}: {e}", path.display())))?;
+            let manifest: ParityManifest = serde_json::from_str(&text)
+                .map_err(|e| TestError::Failure(format!("parse {}: {e}", path.display())))?;
+            manifest
+                .assess()
+                .map_err(|e| TestError::Failure(e.to_owned()))?;
+            for entry in &manifest.entries {
+                if entry.banner_only
+                    && !matches!(entry.status, ParityStatus::NoObligation { .. })
+                    && entry.clan_flags != [format!("+e{}", entry.check_code)]
+                {
+                    return Err(TestError::Failure(format!(
+                        "CHECK {}: banner grounding requires its exclusive +e flag",
+                        entry.check_code,
+                    )));
+                }
+            }
+            Ok(Self(manifest))
+        }
+
+        pub(super) fn entries(&self) -> &[ParityEntry] {
+            &self.0.entries
+        }
+
+        pub(super) fn stricter_than_check(&self) -> &[StricterThanCheck] {
+            &self.0.stricter_than_check
+        }
+
+        pub(super) fn fixtures(&self) -> impl Iterator<Item = Fixture<'_>> {
+            self.0
+                .entries
+                .iter()
+                .filter_map(|entry| entry.fixture.as_deref().map(|name| Fixture { entry, name }))
+        }
+    }
+
+    impl Fixture<'_> {
+        pub(super) fn entry(&self) -> &ParityEntry {
+            self.entry
+        }
+        pub(super) fn name(&self) -> &str {
+            self.name
+        }
+        pub(super) fn grounding(&self) -> Grounding<'_> {
+            if self.entry.banner_only {
+                Grounding::ExclusiveBanner
+            } else if self.entry.no_numeric_suffix {
+                Grounding::Message(self.entry.check_message.trim())
+            } else {
+                Grounding::Number(self.entry.check_code)
+            }
+        }
+    }
+}
+
+fn load_manifest() -> Result<admitted::Manifest, TestError> {
+    admitted::Manifest::read()
 }
 
 /// Collect the error-severity diagnostic codes from a collector.
@@ -234,13 +321,15 @@ fn load_manifest() -> Result<ParityManifest, TestError> {
 /// would let a warning-only diagnostic masquerade as parity (e.g. E605 was a
 /// Warning, so an undeclared dependent tier looked matched while the file still
 /// validated clean).
-fn error_severity_codes(collector: &ErrorCollector) -> Vec<String> {
-    collector
-        .to_vec()
+fn error_severity_codes(collector: ErrorCollector) -> Result<Vec<String>, TestError> {
+    let completed = talkbank_model::CompletedDiagnostics::admit(collector.into_vec())
+        .map_err(|error| TestError::Failure(error.to_string()))?;
+    Ok(completed
+        .diagnostics()
         .iter()
-        .filter(|e| e.severity == Severity::Error)
-        .map(|e| e.code.to_string())
-        .collect()
+        .filter(|error| error.is_error())
+        .map(|error| error.code.to_string())
+        .collect())
 }
 
 /// Run chatter's parser + validator on a fixture and return the diagnostic codes.
@@ -249,13 +338,16 @@ fn chatter_codes(parser: &TreeSitterParser, fixture: &str) -> Result<Vec<String>
     let content = fs::read_to_string(&path)
         .map_err(|e| TestError::Failure(format!("read fixture {fixture}: {e}")))?;
     let parse_errors = ErrorCollector::new();
-    let outcome = parser.parse_chat_file_fragment(&content, 0, &parse_errors);
-    let mut codes = error_severity_codes(&parse_errors);
+    let outcome = ChatParser::parse_chat_file(parser, &content, 0, &parse_errors);
+    let mut codes = error_severity_codes(parse_errors)?;
     if let ParseOutcome::Parsed(mut chat_file) = outcome {
         let validation_errors = ErrorCollector::new();
-        chat_file
-            .validate_with_alignment(&validation_errors, TranscriptName::for_path(path.as_ref()));
-        codes.extend(error_severity_codes(&validation_errors));
+        chat_file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &validation_errors,
+            TranscriptName::for_path(path.as_ref()),
+        );
+        codes.extend(error_severity_codes(validation_errors)?);
     }
     Ok(codes)
 }
@@ -299,29 +391,31 @@ fn report_unexpected_codes(
     }
 }
 
+// Test state check-parity-fixtures: reads the committed parity manifest, the CLAN
+// reference and the CHAT fixtures, all immutable during the run.
+// Test concurrency check-parity-isolation: each test owns its parser and any external
+// command it starts; the environment is only read.
+
 /// CI gate: chatter's behaviour on every grounded fixture must match its
-/// manifest `status`. No CLAN binary required.
+/// manifest record. No CLAN binary required.
+/// Guards: Chatter's diagnostics on each committed parity fixture match its adjudication:
+///   the CHECK-code entries' expected codes or deliberate acceptance, and every
+///   stricter-than-CHECK record's rejection codes.
+/// Kind: policy
+/// Not a type: The manifest model closes the verdicts and makes rejection codes nonempty;
+///   whether the parser and validator really report those codes on the fixture bytes is
+///   behavior observable only by running them.
+/// State: [check-parity-fixtures]
+/// Concurrency: [check-parity-isolation]
 #[test]
 fn chatter_matches_check() -> Result<(), TestError> {
     let parser = TreeSitterParser::new().map_err(|e| TestError::ParserInit(e.to_string()))?;
     let manifest = load_manifest()?;
-    assert!(!manifest.entries.is_empty(), "parity manifest is empty");
 
     let mut failures = Vec::new();
-    for entry in &manifest.entries {
-        let Some(fixture) = &entry.fixture else {
-            // Only `no_obligation` may go fixture-less (nothing groundable
-            // exists); any other status without a fixture is an authoring
-            // error, fail closed rather than silently skipping.
-            if !matches!(entry.status, ParityStatus::NoObligation { .. }) {
-                failures.push(format!(
-                    "CHECK {}: entry has no fixture but status {:?}; only \
-                     `no_obligation` entries may omit the fixture [{}]",
-                    entry.check_code, entry.status, entry.note
-                ));
-            }
-            continue;
-        };
+    for fixture in manifest.fixtures() {
+        let entry = fixture.entry();
+        let fixture = fixture.name();
         let codes = chatter_codes(&parser, fixture)?;
         match entry.status {
             ParityStatus::Parity => {
@@ -375,6 +469,23 @@ fn chatter_matches_check() -> Result<(), TestError> {
         }
     }
 
+    for stricter in manifest.stricter_than_check() {
+        let codes = chatter_codes(&parser, &stricter.fixture)?;
+        let missing: Vec<&String> = stricter
+            .expected_chatter_codes
+            .as_slice()
+            .iter()
+            .filter(|code| !codes.contains(code))
+            .collect();
+        if !missing.is_empty() {
+            failures.push(format!(
+                "stricter than CHECK ({}): {} -- chatter no longer reports {:?} (got {:?}); \
+                 chatter was ruled stricter here, so restore the rejection [{}]",
+                stricter.fixture, stricter.construct, missing, codes, stricter.note
+            ));
+        }
+    }
+
     if !failures.is_empty() {
         return Err(TestError::Failure(format!(
             "{} CHECK-parity fixture(s) drifted from the manifest:\n  {}",
@@ -390,6 +501,16 @@ fn chatter_matches_check() -> Result<(), TestError> {
 /// file-mode pty wrapper (`clan-run.sh`). Explicitly selecting this ignored test
 /// requires that configuration; an unexecuted audit cannot pass. Run on every
 /// new CLAN bundle to catch CLAN-side drift.
+/// Guards: Real CLAN CHECK still emits each grounded code, still does not emit a
+///   retired one, and still accepts every stricter-than-CHECK fixture, so a new CLAN
+///   release cannot silently change what an adjudication rests on.
+/// Kind: contract
+/// Not a type: CheckObservation admits only output that witnesses a CHECK result; what
+///   an external CLAN release reports on the committed bytes is observable only by running
+///   that release.
+/// State: [check-parity-fixtures] plus the external CLAN executable and PTY wrapper
+///   named by CHATTER_CLAN_RUN.
+/// Concurrency: [check-parity-isolation]
 #[test]
 #[ignore = "requires real CLAN CHECK via CHATTER_CLAN_RUN (file-mode pty wrapper)"]
 fn clan_check_grounding() -> Result<(), TestError> {
@@ -398,28 +519,18 @@ fn clan_check_grounding() -> Result<(), TestError> {
     })?;
     let manifest = load_manifest()?;
     let mut failures = Vec::new();
-    for entry in &manifest.entries {
-        let Some(fixture_name) = &entry.fixture else {
-            // Fixture-less entries carry no CLAN-side obligation; the CI gate
-            // already fails closed if the status is not `no_obligation`.
-            continue;
-        };
-        let fixture = parity_dir().join("fixtures").join(fixture_name);
-        let output = Command::new("bash")
-            .arg(&wrapper)
-            .arg("check")
-            .args(&entry.clan_flags)
-            .arg(&fixture)
-            .output()
-            .map_err(|e| TestError::Failure(format!("run CLAN wrapper: {e}")))?;
+    for case in manifest.fixtures() {
+        let entry = case.entry();
+        let fixture_name = case.name();
         // Both positive and negative obligations require an observed CHECK
         // run. A wrapper refusal must not satisfy a no-obligation tripwire.
-        let observation = CheckObservation::try_from(output).map_err(|error| {
-            TestError::Failure(format!(
-                "CHECK {} ({fixture_name}): {error}",
-                entry.check_code
-            ))
-        })?;
+        let observation =
+            run_check(&wrapper, &entry.clan_flags, fixture_name).map_err(|error| {
+                TestError::Failure(format!(
+                    "CHECK {} ({fixture_name}): {error}",
+                    entry.check_code
+                ))
+            })?;
         let text = &observation.text;
         let emitted = &observation.emitted;
         if matches!(entry.status, ParityStatus::NoObligation { .. }) {
@@ -438,28 +549,36 @@ fn clan_check_grounding() -> Result<(), TestError> {
             }
             continue;
         }
-        let grounded = if entry.banner_only {
-            // Sound only when CHECK is restricted to exactly this code;
-            // otherwise any unrelated error would ground it vacuously.
-            let exclusive_flag = format!("+e{}", entry.check_code);
-            if entry.clan_flags != [exclusive_flag] {
-                failures.push(format!(
-                    "CHECK {} ({}): banner_only requires clan_flags == [\"+e{}\"], got {:?}",
-                    entry.check_code, fixture_name, entry.check_code, entry.clan_flags
-                ));
-                continue;
-            }
-            text.contains("THERE WERE SOME ERROR(S) FOUND")
-        } else if entry.no_numeric_suffix {
-            text.contains(entry.check_message.trim())
-        } else {
-            emitted.contains(&entry.check_code)
+        let grounded = match case.grounding() {
+            admitted::Grounding::ExclusiveBanner => text.contains("THERE WERE SOME ERROR(S) FOUND"),
+            admitted::Grounding::Message(message) => text.contains(message),
+            admitted::Grounding::Number(code) => emitted.contains(&code),
         };
         if !grounded {
             failures.push(format!(
                 "CHECK {} ({}): real CLAN CHECK no longer emits it (got {:?}). CLAN drifted; \
                  re-ground the fixture/mapping.",
                 entry.check_code, fixture_name, emitted
+            ));
+        }
+    }
+    // The other direction: CHECK must still ACCEPT what chatter was ruled
+    // stricter on. If a CLAN release starts rejecting one, the record becomes
+    // an ordinary CHECK-code entry and is re-adjudicated as such.
+    for stricter in manifest.stricter_than_check() {
+        let observation = run_check(&wrapper, &[], &stricter.fixture).map_err(|error| {
+            TestError::Failure(format!(
+                "stricter than CHECK ({}): {error}",
+                stricter.fixture
+            ))
+        })?;
+        if !observation.text.contains("ALL FILES CHECKED OUT OK!") {
+            failures.push(format!(
+                "stricter than CHECK ({}): real CLAN CHECK no longer accepts it (got {:?}); \
+                 move it to a CHECK-code entry and re-adjudicate. [{}]",
+                stricter.fixture,
+                observation.emitted,
+                stricter.check_acceptance.as_str()
             ));
         }
     }
@@ -473,33 +592,88 @@ fn clan_check_grounding() -> Result<(), TestError> {
     Ok(())
 }
 
+/// Run real CLAN CHECK, through the file-mode wrapper, on one committed
+/// parity fixture with `flags`, and admit its output as an observation.
+fn run_check(
+    wrapper: &std::ffi::OsStr,
+    flags: &[String],
+    fixture: &str,
+) -> Result<CheckObservation, TestError> {
+    run_check_on(wrapper, flags, &parity_dir().join("fixtures").join(fixture))
+}
+
+/// Run real CLAN CHECK, through the file-mode wrapper, on any CHAT file with
+/// `flags`, and admit its output as an observation. Shared with the example
+/// specification's CHECK comparison, so both read CHECK the same way.
+pub(crate) fn run_check_on(
+    wrapper: &std::ffi::OsStr,
+    flags: &[String],
+    file: &std::path::Path,
+) -> Result<CheckObservation, TestError> {
+    let output = Command::new("bash")
+        .arg(wrapper)
+        .arg("check")
+        .args(flags)
+        .arg(file)
+        .output()
+        .map_err(|e| TestError::Failure(format!("run CLAN wrapper: {e}")))?;
+    CheckObservation::try_from(output)
+}
+
 /// Admitted output of a successful wrapper invocation that actually ran CHECK.
 ///
 /// This is an observation, not proof of a complete second pass: CHECK may
 /// stop after reporting a first-pass error. Numeric diagnostics still witness
 /// that route. Empty output, a wrapper refusal and a bare startup banner do not.
-struct CheckObservation {
+pub(crate) struct CheckObservation {
     text: String,
     emitted: Vec<u16>,
+}
+
+impl CheckObservation {
+    /// Whether CHECK accepted the file outright.
+    pub(crate) fn accepted(&self) -> bool {
+        self.text.contains("ALL FILES CHECKED OUT OK!")
+    }
+
+    /// The CHECK error numbers it reported.
+    pub(crate) fn emitted(&self) -> &[u16] {
+        &self.emitted
+    }
 }
 
 impl TryFrom<Output> for CheckObservation {
     type Error = TestError;
 
     fn try_from(output: Output) -> Result<Self, Self::Error> {
-        if !output.status.success() {
-            return Err(TestError::Failure(format!(
-                "CLAN wrapper failed ({}): {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr).trim(),
-            )));
-        }
         let text = String::from_utf8(output.stdout)
             .map_err(|error| TestError::Failure(format!("CHECK output is not UTF-8: {error}")))?
             .replace('\r', "");
         let started = text.lines().any(|line| {
             line.starts_with("check (") && line.ends_with(") is conducting analyses on:")
         });
+        if !output.status.success() {
+            // CHECK stops the run outright on some faults (a dependent tier
+            // name over eight characters), after its banner and a located
+            // report, with a failed exit status and no summary line. That is
+            // a rejection CHECK made. Anything else with a failed status (a
+            // wrapper refusal, a crash, output claiming acceptance) is not a
+            // CHECK result.
+            let stopped_on_a_located_fault = started
+                && text.contains("*** File \"")
+                && !text.contains("ALL FILES CHECKED OUT OK!");
+            if !stopped_on_a_located_fault {
+                return Err(TestError::Failure(format!(
+                    "CLAN wrapper failed ({}): {}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stderr).trim(),
+                )));
+            }
+            return Ok(Self {
+                emitted: parse_check_numbers(&text),
+                text,
+            });
+        }
         let emitted = parse_check_numbers(&text);
         let reported = !emitted.is_empty()
             || text.contains("ALL FILES CHECKED OUT OK!")
@@ -515,6 +689,17 @@ impl TryFrom<Output> for CheckObservation {
 }
 
 /// External-output admission is a wire boundary, not a CHAT model constructor.
+/// Guards: CHECK output admission requires witnessed analysis and result bytes
+/// Kind: wire
+/// Not a type: The private Manifest admission retains nonempty assessed obligations and
+///   exclusive-banner prerequisites. Fixture views borrow only admitted named entries, and
+///   Grounding closes number, message and exclusive-banner modes. CompletedDiagnostics rejects
+///   intrinsic tool faults before severity filtering, while CheckObservation admits actual process
+///   status and CHECK result bytes. Bare startup, bare completion, invalid UTF8 and wrapper text
+///   must refuse, while four actual result spellings with the startup line admit normalized text
+///   and parsed numbers.
+/// State: [talkbank-parser-tests-check-validity-parity-state]
+/// Concurrency: [talkbank-parser-tests-check-validity-parity-isolation]
 #[test]
 fn check_observation_requires_a_result_not_just_successful_transport() {
     let admit = |stdout: &[u8]| {
@@ -547,6 +732,18 @@ fn check_observation_requires_a_result_not_just_successful_transport() {
 }
 
 #[cfg(unix)]
+/// Guards: Failed wrapper status cannot admit plausible CHECK output, except CHECK's own located
+///   hard stop, which is admitted as a rejection
+/// Kind: wire
+/// Not a type: The private Manifest admission retains nonempty assessed obligations and
+///   exclusive-banner prerequisites. Fixture views borrow only admitted named entries, and
+///   Grounding closes number, message and exclusive-banner modes. CompletedDiagnostics rejects
+///   intrinsic tool faults before severity filtering, while CheckObservation admits actual process
+///   status and CHECK result bytes. Unix exit status twelve with apparently successful CHECK stdout
+///   must refuse and retain the external wrapper failure before result interpretation; exit 255
+///   after the banner and a located report admits a rejection, and without the banner refuses.
+/// State: [talkbank-parser-tests-check-validity-parity-state]
+/// Concurrency: [talkbank-parser-tests-check-validity-parity-isolation]
 #[test]
 fn check_observation_rejects_wrapper_failure_even_with_plausible_stdout() {
     use std::os::unix::process::ExitStatusExt;
@@ -557,6 +754,25 @@ fn check_observation_rejects_wrapper_failure_even_with_plausible_stdout() {
             stdout: b"check (21-Sep-2026) is conducting analyses on:\nALL FILES CHECKED OUT OK!"
                 .to_vec(),
             stderr: b"wrapper refused a stale executable".to_vec(),
+        })
+        .is_err()
+    );
+    // A located report with a failed status is CHECK stopping on a fault: a
+    // rejection, never an acceptance. Without the banner it is not CHECK.
+    let hard_stop = b"check (18-Nov-2026) is conducting analyses on:\n\
+        *** File \"x.cha\": line 6.\nTier name is longer than 8 characters.\n";
+    let stopped = CheckObservation::try_from(Output {
+        status: std::process::ExitStatus::from_raw(255 << 8),
+        stdout: hard_stop.to_vec(),
+        stderr: Vec::new(),
+    })
+    .expect("a hard stop is a CHECK result");
+    assert!(!stopped.accepted());
+    assert!(
+        CheckObservation::try_from(Output {
+            status: std::process::ExitStatus::from_raw(255 << 8),
+            stdout: b"*** File \"x.cha\": line 6.\n".to_vec(),
+            stderr: Vec::new(),
         })
         .is_err()
     );

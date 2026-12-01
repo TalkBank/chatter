@@ -28,17 +28,19 @@ pub struct LangSuffix<'a> {
 
 impl<'a> LangSuffix<'a> {
     /// Called only at lexical admission.
-    pub(crate) fn from_lexed(codes: Option<&'a str>, lexeme: &'a str) -> Self {
+    pub(crate) const fn from_lexed(codes: Option<&'a str>, lexeme: &'a str) -> Self {
         Self { codes, lexeme }
     }
 
     /// The language code(s) after `@s:`, or `None` for the bare shortcut.
-    pub fn codes(self) -> Option<&'a str> {
+    #[must_use]
+    pub const fn codes(self) -> Option<&'a str> {
         self.codes
     }
 
     /// The suffix as written (`@s`, `@s:eng+zho`).
-    pub fn lexeme(self) -> &'a str {
+    #[must_use]
+    pub const fn lexeme(self) -> &'a str {
         self.lexeme
     }
 }

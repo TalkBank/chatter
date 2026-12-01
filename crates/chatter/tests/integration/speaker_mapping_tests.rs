@@ -7,6 +7,20 @@ use tempfile::tempdir;
 
 use crate::common::CliHarness;
 
+// Test concurrency chatter-speaker-mapping-tests-isolation: unique roots/caches/children; no
+// process-global or canonical-input writes.
+
+// Test state chatter-speaker-mapping-tests-state: each journey owns a CliHarness plus temporary
+// canonical source, override/output paths and byte snapshots establishing real publication
+// preservation.
+
+/// Guards: missing override evidence refuses preserving existing output
+/// Kind: journey
+/// Not a type: Mapping admission separates replacement/drop, validated speaker/role identities and
+///   collision-free plans; only a complete admitted rewrite reaches file publication. A native I/O
+///   failure cannot fabricate an empty admitted decision set.
+/// State: [chatter-speaker-mapping-tests-state]
+/// Concurrency: [chatter-speaker-mapping-tests-isolation]
 #[test]
 fn replay_missing_decision_file_is_not_an_empty_decision_set() {
     let harness = CliHarness::new().unwrap();
@@ -34,6 +48,13 @@ fn replay_missing_decision_file_is_not_an_empty_decision_set() {
     assert_eq!(fs::read_to_string(output).unwrap(), "retained output");
 }
 
+/// Guards: malformed replacement identities refuse before touching input/output
+/// Kind: journey
+/// Not a type: Mapping admission separates replacement/drop, validated speaker/role identities and
+///   collision-free plans; only a complete admitted rewrite reaches file publication. Raw mapping
+///   argv and actual no-write ordering remain external boundary evidence.
+/// State: [chatter-speaker-mapping-tests-state]
+/// Concurrency: [chatter-speaker-mapping-tests-isolation]
 #[test]
 fn speaker_id_invalid_replacements_preserve_output() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -72,6 +93,13 @@ fn speaker_id_invalid_replacements_preserve_output() -> Result<(), TestError> {
 }
 
 /// The CLI keeps personal-header references aligned with renamed/dropped speakers.
+/// Guards: rename/drop updates personal header ownership and produces valid output
+/// Kind: journey
+/// Not a type: Mapping admission separates replacement/drop, validated speaker/role identities and
+///   collision-free plans; only a complete admitted rewrite reaches file publication. Actual
+///   coordinated header rewrite and serialized publication remain semantic effects.
+/// State: [chatter-speaker-mapping-tests-state]
+/// Concurrency: [chatter-speaker-mapping-tests-isolation]
 #[test]
 fn speaker_id_personal_headers_follow_assignment() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -131,6 +159,13 @@ fn speaker_id_personal_headers_follow_assignment() -> Result<(), TestError> {
     Ok(())
 }
 
+/// Guards: existing or many-to-one target collision refuses preserving all bytes
+/// Kind: journey
+/// Not a type: Mapping admission separates replacement/drop, validated speaker/role identities and
+///   collision-free plans; only a complete admitted rewrite reaches file publication. Valid
+///   individual speaker codes can still conflict across the source mapping relation.
+/// State: [chatter-speaker-mapping-tests-state]
+/// Concurrency: [chatter-speaker-mapping-tests-isolation]
 #[test]
 fn speaker_id_target_collisions_preserve_output() -> Result<(), TestError> {
     let harness = CliHarness::new()?;

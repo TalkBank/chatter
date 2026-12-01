@@ -16,10 +16,10 @@ automatic commit gate. The `justfile` owns the exact regeneration order.
 ```mermaid
 flowchart TD
     edit(["Edit grammar/grammar.js"])
-    regen["just regen\nparser, traversal + metadata bridge,\nregistries, conformance, specs and audits"]
-    review["Review generated changes\nand adjudicate observations"]
-    checks["Affected grammar, parser, equivalence\nand roundtrip contracts"]
-    checkpoint(["Reviewed local commit\nPublication remains separate"])
+    regen["just regen<br/>parser, traversal + metadata bridge,<br/>registries, conformance, specs and audits"]
+    review["Review generated changes<br/>and adjudicate observations"]
+    checks["Affected grammar, parser, equivalence<br/>and roundtrip contracts"]
+    checkpoint(["Reviewed local commit<br/>Publication remains separate"])
 
     edit --> regen --> review --> checks --> checkpoint
 ```
@@ -33,221 +33,208 @@ Modify `grammar.js` in the `grammar/` directory. Key design principles:
 - Explicit whitespace (no `extras`)
 - Precedence annotations to resolve ambiguities
 - Named rules for all semantically meaningful nodes
+- Distinct child kinds for repeated separators and optional suffix roles
+- Optional ID fields grouped with their own trailing padding, preserving one field per slot
 
-### 2. Generate the Parser and the Grammar Contract
+The [deterministic child-position design](../architecture/grammar.md#deterministic-child-positions)
+explains the source-language argument and role aliases. Review source-language
+preservation, exact contract/traversal child-language agreement and native
+model/diagnostic/writer behavior together. Each establishes a different fact.
+
+### 2. Generate the Parser
 
 ```bash
-TREE_SITTER_DIR=/path/to/tree-sitter just grammar-gen
+TREE_SITTER_STOCK_CLI=/path/to/tree-sitter just grammar-gen
 ```
 
-This produces `src/parser.c`, `src/grammar.json`, `src/node-types.json` and
-`src/grammar-contract.json`. Never edit these files by hand.
+This produces `src/parser.c`, `src/grammar.json` and `src/node-types.json`.
+Never edit these files by hand.
 
-`grammar-contract.json` is the typed traversal generator's one input: the
-grammar's rule trees and the facts Tree-sitter itself computed about them
-(which symbols are hidden or inline, the supertypes, the extras, the node
-kinds). Only a Tree-sitter build that adds it writes it, through
-`generate --grammar-contract`; that maintainer-provided build's other outputs
-are byte-identical to the Tree-sitter release it is based on.
-`tree-sitter-revision` pins its full commit, as `tsgu-revision` pins the
-traversal generator's. `TREE_SITTER_DIR` selects its checkout and has no
-default. The recipe refuses a non-root, dirty or wrong-revision checkout,
-builds `tree-sitter-cli` with `cargo build --locked`, uses the executable
-Cargo reports, and requires all four files: an upstream CLI writes the first
-three, so selecting one fails instead of leaving the contract stale. The
-producer is never chosen by `PATH` order. `just grammar-generate-check`, part
-of the gate, does the same in staging and reports a stale file without
-rewriting it.
+The producer is the upstream Tree-sitter CLI at the release the file
+`tree-sitter-version` pins. `TREE_SITTER_STOCK_CLI` names its executable and
+has no default: the producer is never chosen by `PATH` order. The recipe
+admits the executable by what it reports about itself: its `--version` must
+be the pinned release, and its `generate` must not offer
+`--grammar-contract`, the option of the retired fork that earlier releases
+of this repository generated with. `just grammar-generate-check`, part of the
+gate, generates in staging and reports a stale file without rewriting it.
 
 `tree-sitter test` does NOT detect a stale `parser.c`, so nothing downstream
 can be trusted until this has run.
 
+### Generator and native runtime identities
+
+The generator CLI and native runtime are separate dependencies.
+`tree-sitter-version` selects the CLI that produces the grammar artifacts; it
+cannot change the library linked into Chatter. The root workspace and the
+separate `spec/` workspace both take the `tree-sitter` runtime, and the
+`tree-sitter-language` binding it requires, from crates.io at the version
+their lockfiles record; neither workspace patches the registry or names a Git
+source. The `tree-sitter-cli` npm package in `grammar/package.json` is the
+same upstream release and is one way to obtain the executable; the CI
+grammar job installs that release by the number in `tree-sitter-version`.
+
+This diagram shows the producer path and runtime path meeting at the parser
+consumer.
+
+```mermaid
+flowchart TD
+    grammar["grammar/grammar.js<br/>Authored CHAT grammar"] --> producer["Upstream tree-sitter CLI<br/>TREE_SITTER_STOCK_CLI + tree-sitter-version"]
+    producer --> parser["grammar/src/parser.c<br/>Generated parser tables"]
+    producer --> files["grammar/src/grammar.json and node-types.json"]
+    files --> tsgu["tree-sitter-grammar-utils<br/>TSGU_DIR + tsgu-revision"]
+    tsgu --> views["generated_views.rs<br/>This grammar's kinds, rule tables and views"]
+    tsgu --> vendored["vendor/tsgu-runtime and vendor/tsgu-kernel<br/>Source owners, walk and verified kernel"]
+    manifests["Root and spec Cargo.toml<br/>Registry dependency + lockfiles"] --> runtime["Native tree-sitter runtime<br/>crates.io release"]
+    parser --> consumer["talkbank-parser<br/>Handwritten consumers + generated interfaces"]
+    views --> consumer
+    vendored --> consumer
+    runtime --> consumer
+```
+
+The source selectors are owned by `tree-sitter-version`, `tsgu-revision`, the
+root and `spec/Cargo.toml` manifests, and their lockfiles. The `justfile` owns
+generation and source-admission recipes. Review all these identities together
+when adopting a producer or runtime change. A native dependency pin does not
+establish Wasm qualification, behavior on every platform, universal parse
+termination, or crates.io publication readiness; those are separate
+validation and distribution questions.
+
+`UpstreamCli` is the admitted executable; only it can generate.
+`CompleteGrammarOutput` inventories the stage once, requires the three
+mandatory artifacts, and retains their source and destination paths. The
+publication plan checks every destination and compares exact bytes before
+installing anything. Check mode reports differences from that plan and
+leaves published files alone.
+
+```mermaid
+flowchart TD
+    produced[Successful upstream Tree-sitter run] --> complete[Admit complete staged artifacts]
+    complete --> observed[Observe all destinations and compare bytes]
+    observed -->|Check| report[Report stale files]
+    observed -->|Publish| sync[Synchronize every changed file]
+    observed -->|Path blocked| retain[Keep published files]
+    sync -->|Failure| retain
+    sync -->|All synchronized| install[Install changed files atomically one at a time]
+```
+
+A blocked destination or a synchronization failure keeps all published
+files in place. If a later installation fails, earlier installs may remain.
+Resolve the reported path or error and rerun `just grammar-gen`.
+
 ### 3. Regenerate the Typed Traversal
 
-`crates/talkbank-parser/src/generated_traversal.rs` is the single generated
-visitor the whole production parser dispatches through, produced from
-`grammar/src/grammar-contract.json` by `tree-sitter-grammar-utils`. A grammar
-change that alters node types or their positions makes it stale. A TSGU update
-also requires regeneration and consumer integration, even when the contract's
-hash is unchanged. A contract-hash check alone does not prove generator
-currency. Do not
-declare an update complete while retaining an older traversal to avoid its
-API migration; the generated source identity must name the reviewed generator.
-
-The generator source is not yet publicly available. Ordinary builds consume
-the committed traversal and metadata bridge without a generator checkout, but
-the public Chatter checkout alone cannot reproduce these two generated files.
-Grammar contributors currently need a maintainer-provided generator checkout.
-`tsgu-revision` pins the full reviewed generator commit. The committed traversal's
-header records its producer identity; its package version alone is insufficient.
-Public source availability and a verified independent regeneration remain
-prerequisites for a self-contained public grammar-development workflow.
-
-From the Chatter checkout, use its owning recipe:
+The parser has one generated Rust module, `generated_views.rs`. It states
+this grammar only: its catalogue of node kinds, one checked table and one
+view per rule, and an alias per kind. Everything that is the same for every
+grammar (the source owners, the walk, the edit arithmetic and the verified
+placement kernel) is two crates the producer vendors into `vendor/`:
+`tsgu-runtime` and `tsgu-kernel`. `talkbank-parser` depends on
+`tsgu-runtime` by path, the module re-exports it whole, and both vendored
+crates are excluded from the workspace: never run Cargo inside them.
 
 ```sh
 TSGU_DIR=/path/to/tree-sitter-grammar-utils just traversal-gen
-just conformance-gen
 ```
 
-`TSGU_DIR` selects the generator checkout and has no default. The recipe
-requires Python 3.11 or later.
-It refuses a non-root, dirty or wrong-revision generator checkout, builds its
-`generate_typed_traversal` example with `cargo build --locked`, and reads edition
-and toolchain from Chatter's own manifests rather than a copied command. Cargo
-and the native Rust compiler/linker must be available, with the dependencies in
-the generator's committed lockfile obtainable from the registry or a local cache.
-The output header records the generator's version and source identity.
-The recipe uses the executable reported by Cargo, so `CARGO_TARGET_DIR` and
-Cargo target-directory configuration do not cause it to run an old binary from
-an assumed location. Relative Cargo overrides resolve in the generator checkout.
-The same recipe emits `grammar/bindings/rust/tsgu_language_metadata.c` through
-the generator's `--metadata-bridge` mode. This companion is generated, not
-hand-maintained: the grammar build compiles it against its own `parser.h` and
-namespaces its export. It supplies actual ABI-15 symbol/alias metadata for
-source-bound nonmissing admission; it does not parse CHAT or C source text.
-The generator runs `rustfmt` on its output, so Chatter's selected toolchain needs
-that component and no separate `cargo fmt` step is needed. Both child commands
-must succeed before either committed output is replaced; identical bytes retain
-their modification times. This is failure-safe generation staging, not a
-cross-file filesystem transaction or a hermetic build. Never hand-edit the files;
-if the output is wrong, fix the generator as a general change and regenerate.
+`TSGU_DIR` names a clean producer checkout at the full commit in
+`tsgu-revision`; it has no default. The recipe:
 
-For a bootstrap drill, select an empty build directory explicitly, for example
-`CARGO_TARGET_DIR=/path/to/new-generator-build TSGU_DIR=/path/to/tree-sitter-grammar-utils just traversal-gen`.
-Compare both output hashes and inspect `git diff`. Cached registry dependencies
-are allowed for this local drill; reproducing bytes without an existing build
-directory does not establish clean-machine or independent public-source access.
+1. builds the producer's command line tool with Cargo's lockfile and runs the
+   executable Cargo reports (the tool records the commit it was built from,
+   and only from a clean checkout);
+2. vendors the two runtime crates from that commit
+   (`vendor-runtime <dir> --producer <checkout>`), each with a
+   `TSGU-VENDORED.toml` stamp listing every file's Git blob id;
+3. writes the module from `grammar/src/grammar.json` and
+   `grammar/src/node-types.json` into a temporary file beside the
+   destination (`views --stock-files`), and replaces the module atomically
+   only if those two files did not change meanwhile;
+4. verifies that both vendored crates and the module are of one producer
+   commit and that no vendored file differs from its stamp
+   (`vendor-runtime <dir> --verify --module <module>`).
 
-Generated lint findings belong in the generator, not hand-edited output. Run
-its generated-code Clippy probe and reconstruction regressions before consuming
-a changed generator. Kind-admitted extraction uses `Result`'s must-use contract;
-broad extraction is total and source projections have explicit must-use
-annotations. Admission remains sealed
-against caller-supplied projections, with a narrowly documented private-bound
-allowance rather than a public escape hatch.
-The audited compiled-metadata FFI boundary and grammar-specific admission
-scaffolding also carry narrowly justified warning allowances in the generator's
-runtime source. Keep those allowances at their owner; do not suppress warnings
-across handwritten parser consumers or remove source/language admission checks.
-Borrowed uninhabited recovery arms do not dereference their payloads: they fail
-explicitly if reached, without fabricating a recoverable CHAT state. Source-bound
-accessors may be constant functions, but that does not establish new admission.
+The module is not formatted by this workspace: its bytes are the
+generator's, and `lib.rs` exempts it from `rustfmt`. `just traversal-verify`
+runs step 4 alone and is part of `just gate`.
 
-For a generator API change, first implement and verify the change in TSGU,
-then commit that reviewed generator change locally so regeneration has clean
-source identity. Update Chatter's `tsgu-revision` to that full commit explicitly;
-the recipe never fetches, resets or silently selects a newer generator. Regenerate
-Chatter, migrate the handwritten consumers of the
-changed API, and exercise the affected spec/reference workflows. A local
-generator commit is not publication. Grammar changes additionally require
-`just grammar-gen` before traversal regeneration; a generator-only change does
-not require changing the grammar.
+The recipe uses `views --stock-files` on the files `just grammar-gen` wrote.
+The producer's `views --stock <grammar>` form runs upstream Tree-sitter
+itself, but at this pin it removes the grammar's generated files before that
+run and leaves them removed if it fails.
 
-The generated module owns both CST shape and source-binding capabilities.
-`ParsedSource` owns the tree/input association; its `bind_typed` transition
-produces `SourceBound<T>` for supported generated wrappers. Consumers obtain
-the node and its source from that binding, not separately supplied values.
-Raw-node admission checks tree membership and canonical coordinates, because
-independently editing a node copy can leave membership intact while shifting
-its ranges. See [Parsing](../architecture/parsing.md) for the current migration
-boundary and recovery policies. Binding proves source identity, not syntactic
-completeness or semantic validity; do not remove recovery states merely because
-the finite corpus has not reached them.
+Regeneration and the gate's verify step need the producer tool, which is not
+yet public; building Chatter needs only this repository and crates.io.
 
-The generated source-bound extraction path:
-`bound.extract()` returns `SourceChildren` directly; the immutable carrier's generated
-`field_<minted_name>()` accessors retain source identity in `SourceField`.
-Structural projections (`slot`, `iter`, `optional`, and `view`) preserve that
-association through positional slots, sequence groups, choices, extras, and
-recovery payloads. `SourceSlotView` retains every recovery state and preserves
-uninhabited payloads; a leaf's `read()` admits its range without another root
-membership search. Choice views preserve the already reconstructed variant.
-`SourceSlice::extract_header()` retains association through supertype dispatch,
-including Missing, Error, and Unexpected outcomes.
+For a grammar change, run `just grammar-gen` before `just traversal-gen`. For a
+generator-only change, update `tsgu-revision` and regenerate against the same
+grammar files. Adapt handwritten readers when the generated API changes. Fix
+generated code in TSGU and regenerate from its reviewed commit.
 
-Lookahead and construction share the generator's typed decision functions.
-Lookahead memoizes answers; construction advances one cursor and consumes typed
-choice selections. There is no separately interpreted plan arena or
-`ReconstructionFault`: broad extraction is total by construction, with recovery
-retained in the carrier, not converted into an extraction failure.
+The usual producer is TSGU's current `main`. `just check-tsgu-current` compares
+the pin with the selected checkout's `origin/main`. A maintainer can select a
+qualified local candidate by exact commit. Contributors currently need a
+maintainer-provided checkout to regenerate.
 
-Concrete free extractors return their carriers directly; broad ERROR-root
-recovery returns `Option<_>`, where `None` means the node is not an eligible
-recovery root. Kind-admitted extraction remains fallible with `AdmittedRefusal`
-(`ForeignLanguage` or `ContradictedKindProof`); admitted ERROR-root recovery
-returns `Result<Option<_>, AdmittedRefusal>`. Compiled-grammar and source-range
-admission also retain their real errors. Chatter combines those three admission
-boundaries in `CstFailure`, reports E001 internal failure once at the owning
-boundary, and never turns them into a CHAT-invalidity verdict. The conformance
-inventory admits only total broad extractors before generating dispatch arms.
+The integration suite checks, without the producer tool, that the module and
+both vendored stamps name the commit in `tsgu-revision`, then compares
+generated placement with native CSTs from Chatter's authored reference
+corpus. Every parser also compares the linked language's node kinds with the
+module's catalogue when it is created, so a module of another grammar cannot
+parse at all. The example specification separately checks accepted models,
+validation and serialization for both parsers.
 
-Source-range admission reports E001 when a node range is outside its source or
-bisects UTF-8. Those failures describe a broken API association, not malformed
-CHAT. A successful range check alone proves readability, not source identity;
-new callers must retain the source-bound API. The canonical word and inline CA
-decoders now consume the producing bound token, with no independently supplied
-node/source pair or transitional raw text decoder. Do not treat equal-width
-foreign text as an admitted pairing.
-Nonwords and ordered scoped annotations retain the same source capability
-through word, event/action, group and quotation callers. First and repeated
-annotation choices lower exhaustively into bound alternatives; token policy
-reads their admitted spelling, and retrace labels use the marker's own range.
-The former raw-choice `From` conversions are replaced by source-bound view
-conversions: admit the selected choice, then use `.view().into()`.
-Code-switch language selection uses generated associated fields, not raw child
-lookup. Only actual optional absence produces the shortcut; recovered explicit
-language content cannot be silently replaced by it. Kind/source admission does
-not replace lexical policy or the whole-tree recovery backstop.
-Likewise, a present CA token with empty text or a symbol outside its shared
-generated registry is a producer/source-association failure. Actual MISSING
-tokens retain their existing recovery handling.
+### Deterministic rule bodies
 
-Document-root classification retains associated carriers for both complete
-documents and reconstructed ERROR roots. The latter uses
-`SourceSlice::extract_full_document_from_error_recovery()`. Line and header
-dispatch preserve association from those carriers; wrapped-header fragments
-enter the same dispatcher with their already admitted source slice.
-Participant lowering accepts a `SourceBound<ParticipantsHeaderNode>` and carries
-association through its contents, repeated groups, speaker, name, and role.
-Its text reads accept no separately supplied source string.
+A deterministic rule body admits at most one position for the next child
+kind. Chatter gives between-item separators distinct CST kinds for the
+grouped `%pho`/`%mod` and `%sin` rules and the `%wor` and `%mor` item lists. Each alias
+uses the original token expression. `%wor` has a list introduced by its first
+item, a terminator by itself, or no content. A named
+`trailing_compound_markers` wrapper separates a word-final run of `+` from a
+compound join. The lowering still passes the individual located markers to
+the shared word model. The trailing run always leaves an empty compound
+part. The authored E233 example exercises its refusal, and the valid
+reference corpus census flags any occurrence of that CST kind.
 
-Calling the free `extract_participant(bound.node())` returns a total ordinary
-carrier. Other header families retain their transitional lowering APIs behind
-the associated dispatcher; their checked decoding remains necessary until they
-also migrate. Do not infer that every parser region is source-bound.
-Do not replace it with raw kind-based child walks or repeated `bind_typed`
-membership searches in an inner loop. Canonical descent avoids those searches,
-but still reports invalid UTF-8 ranges from the runtime: source identity alone
-does not prove every descendant's range is readable. Keep that refusal at the
-admission boundary and retain all genuine recovery states. A bound root whose
-children are immediately separated from their source is not a completed
-consumer migration.
+```mermaid
+flowchart LR
+    grammar["CHAT grammar with distinct child roles"] --> contract["Generated grammar contract"]
+    grammar --> parser["Native Tree-sitter parser"]
+    parser --> source["Immutable tree and producing source"]
+    source --> views["Source-owned deterministic views"]
+    contract --> views
+    views --> positions["One native walk yields placed children and checked text"]
+    positions --> dispatch["Document, utterance, and word lowering"]
+    positions --> body["Typed header and dependent-tier lowering"]
+    dispatch --> model["Shared CHAT model"]
+    body --> model
+    source --> error["Admitted native ERROR"]
+    error --> recovered["Recovered document view"]
+    contract --> recovered
+    recovered --> dispatch
+    lexer["re2c lexer and parser"] --> model
+```
 
-**The staleness guard proves less than it looks.**
-`generated_traversal_is_current` recomputes the digest of
-`grammar-contract.json` and requires the header to state that no annotations
-were used, so it catches a forgotten regeneration after a GRAMMAR change. Its
-input is that file, so it cannot see the generator at all:
-a module emitted by an older backend passes indefinitely, and the guard is not
-wrong to pass it. It is answering a different question from the one its name
-invites you to ask.
+Each placed child carries its checked source slice. The named body selectors
+use placements from that walk, and the concrete wrappers and grammar supertypes
+classify a selected slice without looking it up again. Document, utterance,
+main-tier, word, annotation, header and dependent-tier lowering all use these
+views. Chatter retains domain-level admission for clean values such as
+nonempty phonology groups and a timing bullet attached to an observed word.
 
-Which generator wrote the file is answered by the file, in its own header
-comment. A bare semver does not identify a build, which is why the generator
-stamps its source commit beside the version. When the question is which backend
-produced the module, read that header rather than trusting a green suite.
+A normal document uses its rule view even when it contains a recovered child.
+An actual native ERROR occupying the document position enters through
+`ErrorSource` and is the only input to `full_document::RecoveredView`. The outer
+source-file walk retains siblings of that node. Chatter lowers both document
+views through the same policy and reports native recovery where it owns the
+finding. See [Parsing](../architecture/parsing.md#source-bound-deterministic-views).
 
-Schema generation depends on this source-only conformance bootstrap: its Rust
-target compiles parser-tests and cannot consume a stale inventory after a
-generated API change. The dependency applies to standalone `just schema-gen`
-as well as the consolidated regeneration recipe.
-
-After traversal regeneration, run `just conformance-gen`. It derives the test
-inventory from the current traversal source. Its generator-only build omits
-the default `conformance` feature so an outdated generated consumer cannot
-prevent its own regeneration. Normal test builds keep that feature enabled;
-the integration tests still require conformance support.
+The authored examples and reference journeys check the models produced
+by both parsers through validation and serialization. A native agreement
+probe checks that the view tables can place the children of the Tree-sitter
+tree. The agreement probe observes placement. The authored journeys observe the
+result after Chatter has lowered and validated the model.
 
 ### 4. Run Grammar Tests
 
@@ -292,17 +279,16 @@ still depend on the spec pipeline.
 
 Do this when the grammar change actually affects generated artifacts.
 
-### 8. Adjudicate the observation snapshot
+### 8. Run the example specification
 
-`just regen` rewrites `spec/observations/example-diagnostics.json`, which
-records for every spec example the codes each stage emitted and whether the
-parsed model serializes back byte-exact. Its currency test keeps it honest,
-but the test is satisfied by any regenerated file, so the gate here is human:
-read the diff. Every changed entry is either INTENDED (the behaviour change
-was the point; commit the regenerated snapshot in the same change) or
-UNINTENDED (a regression; fix the code, never the snapshot). A construct the
-suite does not exercise is a missing spec example, and adding one is part of
-the change, not a follow-up.
+`just examples` validates every example under `spec/rules/`, `spec/notation/`
+and `spec/gallery/` with both parsers and judges each against its page's
+claim. A grammar change that moves what an example reports fails here, and
+each failure is adjudicated: INTENDED (the behaviour change was the point;
+revise the claim, with its reason, in the same change) or UNINTENDED (a
+regression; fix the code, never the claim). A construct the suite does not
+exercise is a missing spec example, and adding one is part of the change, not
+a follow-up.
 
 ## The reference corpus is a regression signal, NOT a validity authority
 
@@ -312,8 +298,8 @@ acting on that would entrench bad data.
 
 The corpus is SYNTHESIZED. When a change makes it reject a file, adjudicate the
 FILE against the real authorities (`spec/`, the grammar, and real corpus data)
-and fix the data, or move it to `spec/errors/` if the construct is genuinely
-invalid. Weakening the parser to keep a reference file green is the one
+and fix the data, or move it to `spec/rules/` as an invalid example if the
+construct is genuinely invalid. Weakening the parser to keep a reference file green is the one
 response that is always wrong. The roundtrip gate stays green either way.
 
 ## Common Patterns
@@ -335,7 +321,7 @@ For small, isolated syntax additions, the grammar workflow should stay local:
 ### Changing a Rule
 
 1. Modify the rule in `grammar.js`
-2. `just grammar-gen` (with `TREE_SITTER_DIR`), then `just grammar-test`
+2. `just grammar-gen` (with `TREE_SITTER_STOCK_CLI`), then `just grammar-test`
 3. Update Rust parser if CST node structure changed
 4. Update spec examples if the expected CST changed
 5. Run the current local verification sweep from `contributing/dev-checks.md`

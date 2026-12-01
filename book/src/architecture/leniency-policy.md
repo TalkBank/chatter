@@ -163,7 +163,8 @@ log, archived, holds the full record).
 - **Rationale**: Warnings should not block parse/transform/export pipelines.
 - **Boundary**: `CompletedDiagnostics` checks internal-failure evidence before
   severity filtering. Required validation preserves incomplete-parse refusal.
-  Presentation severity remapping is not admission policy.
+  Severity is derived from each code's kind, so no presentation step can
+  relabel a finding.
 
 ### Decision 8: Spacing warnings W210/W211, retired
 
@@ -176,7 +177,11 @@ log, archived, holds the full record).
   construct (glued terminator), overlap markers hug their content by design
   so W211's shape is valid CA notation, and no production code emits either.
   The numbers are retired and not reused; no lint profile will reintroduce
-  them. The living spacing rules are E243, E749, E750, E751, E757, and E758.
+  them. The living spacing rules are E243, E749, E751, E757, E776 and
+  E777. E758 (space after the separator tab), E750 (space inside an angle
+  group) and E767 (space before the `@Media` comma) were retired on
+  2026-11-18: extra whitespace is trimmed, never an error (see
+  [Whitespace](../chat-format/whitespace.md)).
 
 ### Decision 9: Repeated `@Date` headers, accepted
 
@@ -280,33 +285,27 @@ let rules = RuleSelection::new().with_strict_linkers(); // turns on the [Opt-in]
   `Self` with no `..` rest pattern, so a new field is a compile error until
   someone folds it in.
 
-#### `PresentationPolicy` (`talkbank-transform/src/presentation.rs`)
+#### `SuppressedCodes` (`talkbank-transform/src/presentation.rs`)
 
-What a reader is shown, and at what severity, applied to diagnostics the
-validator has ALREADY produced. `--suppress` lands here.
+Which diagnostics a reader is shown, applied to diagnostics the validator has
+ALREADY produced, after the verdict was made. `--suppress` lands here, and so
+it hides lines only: a file's status comes from its validity proof
+(`ValidChatFile`) before presentation runs, so no suppression can make an
+invalid file valid or a valid one invalid. It never relabels a severity:
+severity is derived from each code's registry kind, the one table every
+surface shows. The CLI parses `--suppress` straight into this type, so the
+codes it hides and the notice it prints are one value.
 
 ```rust,ignore
-let policy = PresentationPolicy::new()
-    .downgrade(ErrorCode::IllegalUntranscribed, Severity::Warning)
-    .disable(ErrorCode::InvalidOverlapIndex)
-    .upgrade(ErrorCode::UnknownAnnotation, Severity::Error);
+let suppressed = SuppressedCodes::of(&[ErrorCode::InvalidOverlapIndex]);
 ```
 
-**API**: `new()`, `downgrade(code, severity)`, `disable(code)`,
-`upgrade(code, severity)`, `set_severity(code, Option<Severity>)`,
-`effective_severity(code, original) -> Option<Severity>`,
-`is_disabled(code) -> bool`, `shows_everything() -> bool`,
-`apply(diagnostic) -> Option<ParseError>`, `apply_all(Vec<ParseError>)`.
-
-**Pre-built profiles**:
-- `lenient()`: shows `IllegalUntranscribed` and `InvalidOverlapIndex` as
-  warnings. For gradual migration of legacy corpora.
-- `strict()`: shows unmapped warnings as errors. Explicit per-code overrides
-  still take precedence, so a caller can opt a specific code back to
-  `Severity::Warning`.
+**API**: `of(&[ErrorCode])` (sorted by code, each once), `Default` (nothing
+suppressed), `codes() -> &[ErrorCode]`, `is_empty()`, `hides(code) -> bool`,
+`apply_all(Vec<ParseError>) -> Vec<ParseError>`.
 
 **Why the crate split.** `talkbank-transform` depends on `talkbank-cache`, so
-the cache crate cannot name `PresentationPolicy`. Folding a display preference
+the cache crate cannot name `SuppressedCodes`. Folding a display preference
 into the cache key is therefore a dependency cycle rather than a judgement call.
 Were a display preference part of the cache key, `--suppress` would partition
 the cache: two runs differing only in what they printed would share no
@@ -314,22 +313,9 @@ entries, and a second pass over a large corpus would re-validate all of it
 from cold.
 
 **What this makes true of a cache row.** The stored fact is "this file produced
-no diagnostics at all under this rule selection". No presentation policy can
-change that, which is what lets one cache serve suppressed and unsuppressed runs
+no diagnostics at all under this rule selection". No suppression can change
+that, which is what lets one cache serve suppressed and unsuppressed runs
 alike.
-
-#### `ConfigurableErrorSink` (`talkbank-transform/src/presentation.rs`)
-
-Wrapper that applies a `PresentationPolicy` to diagnostics on their way to an
-inner `ErrorSink`, for surfaces that stream to a reader as they arrive.
-
-```rust,ignore
-let inner = ErrorCollector::new();
-let sink = ConfigurableErrorSink::new(&inner, policy);
-```
-
-It must never wrap a sink whose output feeds a cache write or a run tally: those
-consume the complete diagnostic set.
 
 #### Command options and proposed profiles
 
@@ -368,7 +354,7 @@ Chatter's source-preservation and tier-replacement boundaries.
 | Python-Rust boundary audit (archived) | Historical downstream observations, not current runtime acceptance |
 | `grammar/grammar.js` | Inline comments on each leniency decision (follow named rules rather than old line numbers) |
 | `talkbank-model/src/errors/config.rs` | `RuleSelection` API (and the cache key derived from it) |
-| `talkbank-transform/src/presentation.rs` | `PresentationPolicy` and the `ConfigurableErrorSink` adapter |
+| `talkbank-transform/src/presentation.rs` | `SuppressedCodes`, what `--suppress` hides |
 | `talkbank-model/src/validation/header/structure.rs` | Header validation: E501, E502, E503, E504-E553 |
 | `talkbank-model/src/validation/temporal.rs` | Temporal constraint checks (E701, E704), run for every file |
 | `talkbank-model/src/model/content/main_tier.rs` | Main-tier validation path; carries no W210/W211 spacing pass |

@@ -12,13 +12,11 @@
 
 //! Tests for validation cache functionality
 //!
-//! Note: Early placeholder tests have been replaced by full implementations below.
-//! See test_cache_hit_performance, test_cache_invalidation_after_file_modification,
-//! test_force_flag_clears_cache, and test_validate_single_file_cached_output.
+//! These journeys qualify real CLI, filesystem and SQLite wiring. Pure cache
+//! identity and verdict policies use the existing VerdictReader/ValidationCache
+//! seams in the transform and cache crates. No elapsed-time probe is used.
 
 use std::fs;
-use std::thread;
-use std::time::Duration;
 use talkbank_parser_tests::test_error::TestError;
 use tempfile::tempdir;
 
@@ -37,6 +35,14 @@ fn run_validate(
     harness.run_validate(path, extra_args)
 }
 
+// Test concurrency chatter-cache-tests-isolation: each invocation owns a CliHarness home XDG cache
+// and temporary source directory. Child-only environment and cwd settings avoid global mutation
+// and shared caches.
+
+// Test state chatter-cache-tests-state: each journey needs real CLI processes and an isolated
+// filesystem/SQLite cache to observe persistence wiring or noncreation. The content-key journey
+// restores mtime explicitly and uses no clock wait.
+
 /// `--roundtrip` answers on every run, cached or not.
 ///
 /// The roundtrip verdict is cached beside the validity verdict, and a second
@@ -48,6 +54,14 @@ fn run_validate(
 /// The failure polarity has no fixture here, because no valid file in the
 /// repository writes back differently; it is counted by the same single
 /// owner (`update_stats`) as the pass.
+/// Guards: Warm cache output retains the previously computed roundtrip pass count.
+/// Kind: journey
+/// Not a type: ContentHash binds verdicts to actual read bytes and CacheIdentity binds rules parser
+///   and alignment coverage. VerdictReader and ValidationCache already provide pure/double seams
+///   for decision matrices. These retained journeys qualify actual CLI-to-storage wiring. Two
+///   actual child requests must preserve roundtrip summary and report one persisted cache hit.
+/// State: [chatter-cache-tests-state]
+/// Concurrency: [chatter-cache-tests-isolation]
 #[test]
 fn test_roundtrip_is_counted_on_a_cache_hit() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -77,154 +91,44 @@ fn test_roundtrip_is_counted_on_a_cache_hit() -> Result<(), TestError> {
     Ok(())
 }
 
-/// Tests validate command exists.
-#[test]
-fn test_validate_command_exists() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let output = harness.run_output(&["--help"])?;
-
-    if !output.status.success() {
-        return Err(TestError::Failure(
-            "CLI should build successfully".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// Tests validate single file.
-#[test]
-fn test_validate_single_file() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let file_path = dir.path().join("test.cha");
-
-    // Create a valid CHAT file with required headers
-    let content = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\thello world .\n@End\n";
-    fs::write(&file_path, content)?;
-
-    let output = run_validate(&harness, &file_path, &[])?;
-
-    if !output.status.success() {
-        eprintln!("stdout: {}", String::from_utf8_lossy(&output.stdout));
-        eprintln!("stderr: {}", String::from_utf8_lossy(&output.stderr));
-    }
-
-    if !output.status.success() {
-        return Err(TestError::Failure(
-            "Valid file should pass validation".to_string(),
-        ));
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    if !stdout.contains("valid") && !stdout.contains("✓") {
-        return Err(TestError::Failure(
-            "Output should indicate file is valid".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// Tests validate invalid file.
-#[test]
-fn test_validate_invalid_file() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let file_path = dir.path().join("invalid.cha");
-
-    // Create an invalid CHAT file (missing @Begin)
-    fs::write(&file_path, "*CHI:\thello .\n")?;
-
-    let output = run_validate(&harness, &file_path, &[])?;
-
-    if output.status.success() {
-        return Err(TestError::Failure(
-            "Invalid file should fail validation".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// Tests cache hit performance.
-#[test]
-fn test_cache_hit_performance() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let file_path = dir.path().join("test.cha");
-
-    // Create a valid CHAT file with required headers
-    let content = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\thello world .\n@End\n";
-    fs::write(&file_path, content)?;
-
-    // First validation (cache miss)
-    let start = std::time::Instant::now();
-    let output1 = run_validate(&harness, &file_path, &[])?;
-    let duration1 = start.elapsed();
-
-    if !output1.status.success() {
-        return Err(TestError::Failure(
-            "First validation should succeed".to_string(),
-        ));
-    }
-
-    // Second validation (should be cache hit)
-    let start = std::time::Instant::now();
-    let output2 = run_validate(&harness, &file_path, &[])?;
-    let duration2 = start.elapsed();
-
-    if !output2.status.success() {
-        return Err(TestError::Failure(
-            "Second validation should succeed".to_string(),
-        ));
-    }
-
-    // Note: This is a weak test because cargo run has overhead
-    // In a real scenario, second run should be much faster
-    // For now, we just verify both succeed
-    println!("First run: {:?}, Second run: {:?}", duration1, duration2);
-    Ok(())
-}
-
 /// Tests cache invalidation after file modification.
+/// Guards: Changed bytes invalidate a cached verdict despite equal size and restored modification
+///   time.
+/// Kind: journey
+/// Not a type: ContentHash binds verdicts to actual read bytes and CacheIdentity binds rules parser
+///   and alignment coverage. VerdictReader and ValidationCache already provide pure/double seams
+///   for decision matrices. These retained journeys qualify actual CLI-to-storage wiring. Actual
+///   file replacement must change a valid warm hit to E370 with zero hits using the same native
+///   path and metadata.
+/// State: [chatter-cache-tests-state]
+/// Concurrency: [chatter-cache-tests-isolation]
 #[test]
 fn test_cache_invalidation_after_file_modification() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
     let dir = tempdir()?;
-    let file_path = dir.path().join("test.cha");
+    let file_path = dir.path().join("content-key.cha");
+    fs::write(&file_path, VALID_CHAT)?;
+    let original_time = fs::metadata(&file_path)?.modified()?;
+    let cold = run_validate(&harness, &file_path, &[])?;
+    assert_success(&cold, "initial valid source");
+    assert_eq!(cache_hits(&cold)?, 0);
+    let warm = run_validate(&harness, &file_path, &[])?;
+    assert_success(&warm, "unchanged source");
+    assert_eq!(cache_hits(&warm)?, 1);
 
-    // Create initial file
-    let content = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\thello world .\n@End\n";
-    fs::write(&file_path, content)?;
-
-    // First validation
-    let output1 = run_validate(&harness, &file_path, &[])?;
-
-    if !output1.status.success() {
-        eprintln!("stdout: {}", String::from_utf8_lossy(&output1.stdout));
-        eprintln!("stderr: {}", String::from_utf8_lossy(&output1.stderr));
-    }
-    if !output1.status.success() {
-        return Err(TestError::Failure(
-            "Initial validation should succeed".to_string(),
-        ));
-    }
-
-    // Wait a bit to ensure mtime changes
-    thread::sleep(Duration::from_millis(100));
-
-    // Modify file (change "hello world" to "goodbye")
-    let modified_content = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\tgoodbye .\n@End\n";
-    fs::write(&file_path, modified_content)?;
-
-    // Second validation (should detect modification and re-validate)
-    let output2 = run_validate(&harness, &file_path, &[])?;
-    if !output2.status.success() {
-        return Err(TestError::Failure(
-            "Second validation should succeed".to_string(),
-        ));
-    }
-
-    // The cache should have been invalidated and file re-validated
-    // We can't easily verify this without exposing cache internals,
-    // but at least we know it doesn't crash
+    // Same length and restored mtime deliberately invalidate metadata-only keys.
+    let changed = VALID_CHAT.replace("hello world .", "hello [/]   .");
+    assert_eq!(changed.len(), VALID_CHAT.len());
+    fs::write(&file_path, &changed)?;
+    fs::File::options()
+        .write(true)
+        .open(&file_path)?
+        .set_times(fs::FileTimes::new().set_modified(original_time))?;
+    assert_eq!(fs::metadata(&file_path)?.modified()?, original_time);
+    let changed = run_validate(&harness, &file_path, &[])?;
+    assert_eq!(changed.status.code(), Some(1));
+    assert_eq!(cache_hits(&changed)?, 0);
+    assert!(combined_output(&changed).contains("E370"));
     Ok(())
 }
 
@@ -233,6 +137,15 @@ fn test_cache_invalidation_after_file_modification() -> Result<(), TestError> {
 /// it (on macOS a temporary directory is `/var/...`, which the operating
 /// system resolves to `/private/var/...`), or through `..`: every spelling
 /// is one resolved location.
+/// Guards: Refresh resolves every supported path spelling to the actual persisted cache row.
+/// Kind: journey
+/// Not a type: ContentHash binds verdicts to actual read bytes and CacheIdentity binds rules parser
+///   and alignment coverage. VerdictReader and ValidationCache already provide pure/double seams
+///   for decision matrices. These retained journeys qualify actual CLI-to-storage wiring. Relative
+///   dot absolute and parent-directory spellings must each clear exactly one row through child cwd
+///   resolution.
+/// State: [chatter-cache-tests-state]
+/// Concurrency: [chatter-cache-tests-isolation]
 #[test]
 fn force_clears_rows_whatever_spelling_the_argument_used() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -277,48 +190,6 @@ fn force_clears_rows_whatever_spelling_the_argument_used() -> Result<(), TestErr
     Ok(())
 }
 
-#[test]
-fn test_force_flag_clears_cache() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let file_path = dir.path().join("test.cha");
-
-    let content = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\thello world .\n@End\n";
-    fs::write(&file_path, content)?;
-
-    // First validate to populate cache
-    let output1 = run_validate(&harness, &file_path, &[])?;
-    if !output1.status.success() {
-        return Err(TestError::Failure(
-            "Initial validation should succeed".to_string(),
-        ));
-    }
-
-    // Now validate with --force - should clear and re-validate
-    let output2 = run_validate(&harness, &file_path, &["--refresh-cache"])?;
-
-    if !output2.status.success() {
-        eprintln!("stdout: {}", String::from_utf8_lossy(&output2.stdout));
-        eprintln!("stderr: {}", String::from_utf8_lossy(&output2.stderr));
-    }
-    if !output2.status.success() {
-        return Err(TestError::Failure(
-            "Forced validation should succeed".to_string(),
-        ));
-    }
-    let stderr = String::from_utf8_lossy(&output2.stderr);
-
-    // When using --force, stderr should mention clearing cache entries
-    if !stderr.contains("Cleared") || !stderr.contains("cache entries") {
-        return Err(TestError::Failure(format!(
-            "Output should indicate cache clearing when --force is used. Got stderr: {}",
-            stderr
-        )));
-    }
-
-    Ok(())
-}
-
 /// `--force` must clear the cache for EVERY input path, not only the first.
 ///
 /// Regression: `initialize_validation_cache` cleared by the cosmetic
@@ -327,6 +198,14 @@ fn test_force_flag_clears_cache() -> Result<(), TestError> {
 /// gate-removal measurement over 994 CA files reported near-zero impact
 /// because 993 of the verdicts came from the cache of the PREVIOUS build
 /// (same rules fingerprint, changed rule behavior).
+/// Guards: Refresh clears every requested input row before validation.
+/// Kind: journey
+/// Not a type: ContentHash binds verdicts to actual read bytes and CacheIdentity binds rules parser
+///   and alignment coverage. VerdictReader and ValidationCache already provide pure/double seams
+///   for decision matrices. These retained journeys qualify actual CLI-to-storage wiring. Two
+///   actual CLI inputs must clear two stored rows despite sharing one run summary label.
+/// State: [chatter-cache-tests-state]
+/// Concurrency: [chatter-cache-tests-isolation]
 #[test]
 fn test_force_flag_clears_cache_for_every_input_path() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -359,87 +238,6 @@ fn test_force_flag_clears_cache_for_every_input_path() -> Result<(), TestError> 
         return Err(TestError::Failure(format!(
             "--force must clear every input path's entries; stderr: {stderr}"
         )));
-    }
-    Ok(())
-}
-
-/// Tests validate directory with cache.
-#[test]
-fn test_validate_directory_with_cache() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-
-    // Create multiple test files
-    let content = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\thello world .\n@End\n";
-
-    for i in 1..=5 {
-        let file_path = dir.path().join(format!("test{}.cha", i));
-        fs::write(&file_path, content)?;
-    }
-
-    // First directory validation (cache miss for all files)
-    let output1 = run_validate(&harness, dir.path(), &[])?;
-
-    if !output1.status.success() {
-        return Err(TestError::Failure(
-            "First directory validation should succeed".to_string(),
-        ));
-    }
-
-    // Second directory validation (should use cache for all files)
-    let output2 = run_validate(&harness, dir.path(), &[])?;
-
-    if !output2.status.success() {
-        return Err(TestError::Failure(
-            "Second directory validation should succeed".to_string(),
-        ));
-    }
-
-    // Both should report same results
-    let stdout1 = String::from_utf8_lossy(&output1.stdout);
-    let stdout2 = String::from_utf8_lossy(&output2.stdout);
-
-    if !(stdout1.contains("Valid: 5") || (stdout1.contains("5") && stdout1.contains("valid"))) {
-        return Err(TestError::Failure(
-            "Expected validation output for first run".to_string(),
-        ));
-    }
-    if !(stdout2.contains("Valid: 5") || (stdout2.contains("5") && stdout2.contains("valid"))) {
-        return Err(TestError::Failure(
-            "Expected validation output for second run".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// Tests validate single file cached output.
-#[test]
-fn test_validate_single_file_cached_output() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let file_path = dir.path().join("cached.cha");
-
-    let content = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\thello world .\n@End\n";
-    fs::write(&file_path, content)?;
-
-    let first = run_validate(&harness, &file_path, &[])?;
-    if !first.status.success() {
-        return Err(TestError::Failure(
-            "First validation should succeed".to_string(),
-        ));
-    }
-
-    let second = run_validate(&harness, &file_path, &[])?;
-    if !second.status.success() {
-        return Err(TestError::Failure(
-            "Second validation should succeed".to_string(),
-        ));
-    }
-    let stdout = String::from_utf8_lossy(&second.stdout);
-    if !stdout.contains("Cache hits: 1") {
-        return Err(TestError::Failure(
-            "Expected second validation run to report one cache hit".to_string(),
-        ));
     }
     Ok(())
 }
@@ -478,6 +276,15 @@ pub(crate) fn cache_hits(output: &std::process::Output) -> Result<usize, TestErr
 /// got its own private cache and a second run over the ~106,000-file corpus
 /// re-validated all of it from cold. The invariant is a count, not a duration:
 /// on the second run every file must be a cache HIT.
+/// Guards: Presentation suppression reuses the same three valid persisted cache rows.
+/// Kind: journey
+/// Not a type: ContentHash binds verdicts to actual read bytes and CacheIdentity binds rules parser
+///   and alignment coverage. VerdictReader and ValidationCache already provide pure/double seams
+///   for decision matrices. These retained journeys qualify actual CLI-to-storage wiring. Changing
+///   only the child suppress option must yield three cache hits after the actual initial directory
+///   run.
+/// State: [chatter-cache-tests-state]
+/// Concurrency: [chatter-cache-tests-isolation]
 #[test]
 fn suppression_does_not_partition_the_validation_cache() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -515,6 +322,14 @@ fn suppression_does_not_partition_the_validation_cache() -> Result<(), TestError
 /// The companion to the test above: together they pin both directions, which
 /// is what stops "share everything" being an acceptable fix for the
 /// suppression regression.
+/// Guards: Strict linker computation uses a separate cache identity.
+/// Kind: journey
+/// Not a type: ContentHash binds verdicts to actual read bytes and CacheIdentity binds rules parser
+///   and alignment coverage. VerdictReader and ValidationCache already provide pure/double seams
+///   for decision matrices. These retained journeys qualify actual CLI-to-storage wiring. The child
+///   strict-linkers option must produce zero hits after lenient rows have actually been persisted.
+/// State: [chatter-cache-tests-state]
+/// Concurrency: [chatter-cache-tests-isolation]
 #[test]
 fn strict_linkers_does_partition_the_validation_cache() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -538,15 +353,24 @@ fn strict_linkers_does_partition_the_validation_cache() -> Result<(), TestError>
     Ok(())
 }
 
-/// Suppression still suppresses: the code disappears from the report, and a
-/// file whose only diagnostic was suppressed stops counting as invalid.
+/// Suppression hides lines and never changes the verdict: the code
+/// disappears from the report, and a file whose only diagnostic was
+/// suppressed is still invalid, says so, and fails the run.
 ///
-/// This is v0.6.0 behaviour and the fix must not regress it. It is the reason
-/// the cached value is NOT a pass/fail verdict under the active policy but the
-/// narrower fact "this file produced no diagnostics at all", which is the same
-/// under every policy.
+/// Until 0.36 suppression decided the status (a file whose every error was
+/// suppressed counted valid), so `--suppress E316` reported an invalid file
+/// as valid. The status now comes from full validation alone; presentation
+/// is applied after it. The cached value stays the narrower fact "this file
+/// produced no diagnostics at all", the same under every policy.
+/// Guards: Suppressing the only E370 finding hides it while the file stays invalid and the run fails.
+/// Kind: journey
+/// Not a type: the runner's status is made from the validity proof before presentation, so no type
+///   lets suppression reach it; what remains is the CLI wiring of `--suppress` to presentation and
+///   of status to exit code and summary, which only a real run shows.
+/// State: [chatter-cache-tests-state]
+/// Concurrency: [chatter-cache-tests-isolation]
 #[test]
-fn suppressing_the_only_diagnostic_hides_it_and_clears_the_verdict() -> Result<(), TestError> {
+fn suppressing_the_only_diagnostic_hides_it_but_keeps_the_verdict() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
     let dir = tempdir()?;
     fs::write(dir.path().join("retrace.cha"), E370_CHAT)?;
@@ -560,42 +384,19 @@ fn suppressing_the_only_diagnostic_hides_it_and_clears_the_verdict() -> Result<(
     }
 
     let suppressed = run_validate(&harness, dir.path(), &["--suppress", "E370"])?;
-    assert_success(&suppressed, "suppressed run over an E370-only file");
+    assert_failure(
+        &suppressed,
+        "suppression must not make an invalid file pass",
+    );
     let shown = combined_output(&suppressed);
     if shown.contains("error[E370]") {
         return Err(TestError::Failure(format!(
             "a suppressed code must not be reported:\n{shown}"
         )));
     }
-    if !shown.contains("Invalid: 0") {
+    if !shown.contains("Invalid: 1") || !shown.contains("none shown") {
         return Err(TestError::Failure(format!(
-            "a file whose every diagnostic is suppressed has nothing left to fail \
-             on:\n{shown}"
-        )));
-    }
-    Ok(())
-}
-
-/// Suppressing one code must not touch the verdict on files that have OTHER
-/// diagnostics. The v0.6.0 defect this guards: post-hoc filtering adjusted the
-/// tallies twice and reported `Invalid: 0` for a corpus with genuinely invalid
-/// files, exiting 0.
-#[test]
-fn suppression_does_not_clear_other_files_verdicts() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    fs::write(dir.path().join("retrace.cha"), E370_CHAT)?;
-    fs::write(dir.path().join("headerless.cha"), "*CHI:\thello .\n")?;
-
-    let suppressed = run_validate(&harness, dir.path(), &["--suppress", "E370"])?;
-    assert_failure(
-        &suppressed,
-        "a file with unsuppressed errors must still fail the run",
-    );
-    let shown = combined_output(&suppressed);
-    if !shown.contains("Invalid: 1") {
-        return Err(TestError::Failure(format!(
-            "exactly the file with unsuppressed errors must count invalid:\n{shown}"
+            "the file stays invalid, and says its errors are hidden:\n{shown}"
         )));
     }
     Ok(())
@@ -603,54 +404,19 @@ fn suppression_does_not_clear_other_files_verdicts() -> Result<(), TestError> {
 
 // Cache management command tests
 
-/// Tests cache stats command.
-#[test]
-fn test_cache_stats_command() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let file_path = dir.path().join("test.cha");
-
-    // Create valid file
-    let content = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\thello world .\n@End\n";
-    fs::write(&file_path, content)?;
-
-    // Validate to populate cache
-    let validate = run_validate(&harness, &file_path, &[])?;
-    if !validate.status.success() {
-        return Err(TestError::Failure("Validation should succeed".to_string()));
-    }
-
-    // Run cache stats command
-    let stats = harness.run_output(&["cache", "stats"])?;
-
-    if !stats.status.success() {
-        return Err(TestError::Failure("cache stats should succeed".to_string()));
-    }
-    let stdout = String::from_utf8_lossy(&stats.stdout);
-
-    // Verify output contains expected sections
-    if !stdout.contains("Cache Statistics") {
-        return Err(TestError::Failure(
-            "Missing Cache Statistics output".to_string(),
-        ));
-    }
-    if !stdout.contains("Cache Directory:") {
-        return Err(TestError::Failure(
-            "Missing Cache Directory output".to_string(),
-        ));
-    }
-    if !stdout.contains("Total Entries:") {
-        return Err(TestError::Failure(
-            "Missing Total Entries output".to_string(),
-        ));
-    }
-    Ok(())
-}
-
 /// `cache stats` only reads: with no cache it says so, in both formats, and
 /// creates nothing. It used to create the directory, its lock file and the
 /// database, and migrate it, to report zero entries of a cache it had just
 /// made.
+/// Guards: Cache stats reports absence in both formats without creating storage.
+/// Kind: journey
+/// Not a type: ContentHash binds verdicts to actual read bytes and CacheIdentity binds rules parser
+///   and alignment coverage. VerdictReader and ValidationCache already provide pure/double seams
+///   for decision matrices. These retained journeys qualify actual CLI-to-storage wiring. The
+///   actual command must preserve a nonexistent cache directory and return the exact
+///   absent-database JSON record.
+/// State: [chatter-cache-tests-state]
+/// Concurrency: [chatter-cache-tests-isolation]
 #[test]
 fn cache_stats_on_a_missing_cache_creates_nothing() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -693,6 +459,16 @@ fn cache_stats_on_a_missing_cache_creates_nothing() -> Result<(), TestError> {
 /// clears; the dry run used to exit 1 with "a schema this build does not
 /// read" while the clear went ahead. Now it reports the migration, writes
 /// nothing, and the clear does what it said.
+/// Guards: Preview reports migration without writing and apply performs that migration before
+///   clearing.
+/// Kind: journey
+/// Not a type: ContentHash binds verdicts to actual read bytes and CacheIdentity binds rules parser
+///   and alignment coverage. VerdictReader and ValidationCache already provide pure/double seams
+///   for decision matrices. These retained journeys qualify actual CLI-to-storage wiring. An actual
+///   zero-byte database must remain untouched on preview and become a current empty database on
+///   apply.
+/// State: [chatter-cache-tests-state]
+/// Concurrency: [chatter-cache-tests-isolation]
 #[test]
 fn a_dry_run_reports_the_migration_a_clear_performs() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -744,115 +520,6 @@ fn a_dry_run_reports_the_migration_a_clear_performs() -> Result<(), TestError> {
     Ok(())
 }
 
-/// Tests cache clear dry run.
-#[test]
-fn test_cache_clear_dry_run() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let file_path = dir.path().join("test.cha");
-
-    // Create valid file
-    let content = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\thello world .\n@End\n";
-    fs::write(&file_path, content)?;
-
-    // Validate to populate cache
-    let validate = run_validate(&harness, &file_path, &[])?;
-    if !validate.status.success() {
-        return Err(TestError::Failure("Validation should succeed".to_string()));
-    }
-
-    // Run cache clear with dry-run
-    let clear = harness.run_output(&[
-        "cache",
-        "clear",
-        "--prefix",
-        dir.path()
-            .to_str()
-            .ok_or_else(|| TestError::Failure("Invalid directory path".to_string()))?,
-    ])?;
-
-    if !clear.status.success() {
-        return Err(TestError::Failure(
-            "cache clear --dry-run should succeed".to_string(),
-        ));
-    }
-    let stdout = String::from_utf8_lossy(&clear.stdout);
-    if !stdout.contains("Would clear") {
-        return Err(TestError::Failure(
-            "Expected dry-run to mention Would clear".to_string(),
-        ));
-    }
-    if !stdout.contains("dry-run") {
-        return Err(TestError::Failure(
-            "Expected dry-run to mention dry-run".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// Tests cache clear prefix.
-#[test]
-fn test_cache_clear_prefix() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let file_path = dir.path().join("test.cha");
-
-    // Create valid file
-    let content = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\thello world .\n@End\n";
-    fs::write(&file_path, content)?;
-
-    // Validate to populate cache
-    let validate = run_validate(&harness, &file_path, &[])?;
-    if !validate.status.success() {
-        return Err(TestError::Failure("Validation should succeed".to_string()));
-    }
-
-    // Clear cache for this prefix
-    let clear = harness.run_output(&[
-        "cache",
-        "clear",
-        "--apply",
-        "--prefix",
-        dir.path()
-            .to_str()
-            .ok_or_else(|| TestError::Failure("Invalid directory path".to_string()))?,
-    ])?;
-
-    if !clear.status.success() {
-        return Err(TestError::Failure("cache clear should succeed".to_string()));
-    }
-    let stdout = String::from_utf8_lossy(&clear.stdout);
-    if !stdout.contains("Cleared") {
-        return Err(TestError::Failure("Expected Cleared output".to_string()));
-    }
-    if !stdout.contains("cache entries") {
-        return Err(TestError::Failure(
-            "Expected cache entries output".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// Tests cache clear all.
-#[test]
-fn test_cache_clear_all() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-
-    // Run cache clear --all
-    let clear = harness.run_output(&["cache", "clear", "--all", "--apply"])?;
-
-    if !clear.status.success() {
-        return Err(TestError::Failure(
-            "cache clear --all should succeed".to_string(),
-        ));
-    }
-    let stdout = String::from_utf8_lossy(&clear.stdout);
-    if !stdout.contains("Cleared") {
-        return Err(TestError::Failure("Expected Cleared output".to_string()));
-    }
-    Ok(())
-}
-
 /// A cache row written under one parser backend must never serve a run under
 /// the other.
 ///
@@ -890,6 +557,14 @@ fn test_cache_clear_all() -> Result<(), TestError> {
 /// by that complete identity. No parser choice consumes another retained build
 /// generation. A storage regression rotates both parsers across both rule
 /// generations and opens maintenance handles between cycles.
+/// Guards: Backend identities retain independent reusable cache rows.
+/// Kind: journey
+/// Not a type: ContentHash binds verdicts to actual read bytes and CacheIdentity binds rules parser
+///   and alignment coverage. VerdictReader and ValidationCache already provide pure/double seams
+///   for decision matrices. These retained journeys qualify actual CLI-to-storage wiring. Actual
+///   re2c tree-sitter re2c requests must miss across backends and then hit the original native row.
+/// State: [chatter-cache-tests-state]
+/// Concurrency: [chatter-cache-tests-isolation]
 #[test]
 fn a_row_written_by_one_parser_never_serves_the_other() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -937,10 +612,20 @@ fn a_row_written_by_one_parser_never_serves_the_other() -> Result<(), TestError>
 /// `cache clear --dry-run` writes nothing. Over a cache directory with no
 /// database it creates none (no file, no migration) and says there is
 /// nothing to clear; it used to create and migrate a database to count it.
+/// Guards: Clear preview preserves an actually empty cache directory.
+/// Kind: journey
+/// Not a type: ContentHash binds verdicts to actual read bytes and CacheIdentity binds rules parser
+///   and alignment coverage. VerdictReader and ValidationCache already provide pure/double seams
+///   for decision matrices. These retained journeys qualify actual CLI-to-storage wiring. The real
+///   child must report zero selected entries without creating a database lock or migration file.
+/// State: [chatter-cache-tests-state]
+/// Concurrency: [chatter-cache-tests-isolation]
 #[test]
 fn cache_clear_dry_run_creates_no_database() -> Result<(), TestError> {
     let cache_dir = tempdir()?;
-    let output = assert_cmd::cargo::cargo_bin_cmd!("chatter")
+    let harness = CliHarness::new()?;
+    let output = harness
+        .chatter_cmd()
         .env("TALKBANK_CHAT_CACHE_DIR", cache_dir.path())
         .args(["cache", "clear", "--all"])
         .output()?;

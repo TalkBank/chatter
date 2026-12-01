@@ -8,7 +8,6 @@
 //! References:
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Options_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#CA_Option>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#CA_Unicode_Option>
 
 crate::closed_vocabulary! {
     /// `@Options` tokens with behavior in this implementation.
@@ -62,7 +61,8 @@ impl ChatOptionFlag {
     /// Exhaustive on `effect` on purpose: a new effect, or a second flag that
     /// produces one, breaks this match rather than silently inheriting `Ca`'s
     /// answer.
-    pub fn has_effect(&self, effect: CaOptionEffect) -> bool {
+    #[must_use]
+    pub const fn has_effect(&self, effect: CaOptionEffect) -> bool {
         match effect {
             CaOptionEffect::TerminatorRequirementWaived
             | CaOptionEffect::ParentheticalIsCaOmission => matches!(self, Self::Ca),
@@ -70,7 +70,8 @@ impl ChatOptionFlag {
     }
 
     /// Returns `true` when this flag indicates forced alignment should be skipped.
-    pub fn skips_alignment(&self) -> bool {
+    #[must_use]
+    pub const fn skips_alignment(&self) -> bool {
         matches!(self, Self::NoAlign)
     }
 }

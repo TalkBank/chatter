@@ -22,7 +22,7 @@ mod tests;
 
 use talkbank_model::model::{ChatFile, Header, Line};
 
-pub use schema::{ParticipantDesc, TranscriptDescription, UtteranceDesc};
+pub use schema::{ParticipantDesc, StatedCorpus, TranscriptDescription, UtteranceDesc};
 
 use headers::build_header_lines;
 use parser::BuildChatContext;
@@ -31,28 +31,8 @@ use utterances::build_utterance_lines;
 /// Failure assembling a CHAT file from a [`TranscriptDescription`].
 #[derive(Debug, thiserror::Error)]
 pub enum BuildChatError {
-    /// The description carried no participants; CHAT requires at least one.
-    #[error("at least one participant is required")]
-    NoParticipants,
-    /// The description named no languages.
-    ///
-    /// This used to default to `eng`, silently, which is a value the builder
-    /// INVENTED appearing in `@Languages` and in every `@ID` indistinguishably
-    /// from one the caller stated. A transcript's language is not something a
-    /// file-assembler can know.
-    #[error("at least one language is required; `@Languages` cannot be invented")]
-    NoLanguages,
-    /// A participant named no corpus.
-    ///
-    /// This used to substitute the literal `corpus_name`, which is worse than
-    /// an error: it is a plausible-looking value that reaches the `@ID` header
-    /// and the published file.
-    #[error("participant {speaker} named no corpus; the `@ID` corpus field cannot be invented")]
-    EmptyCorpus {
-        /// The speaker whose `corpus` was empty.
-        speaker: String,
-    },
-    /// A downstream step (language-code parsing, per-utterance parse) failed.
+    /// A downstream step (parser creation, the `@Media` type, a per-utterance
+    /// language or parse, the participant join) failed.
     #[error("failed to build CHAT: {0}")]
     Build(String),
     /// The supplied media name cannot be written to an `@Media` header and
@@ -62,10 +42,10 @@ pub enum BuildChatError {
 }
 
 /// Build a mutable CHAT model from a typed transcript description.
-/// Run `validate_into` or `validate_with_policy` to obtain validation evidence.
+/// Run `validate_construction` to obtain validation evidence.
 ///
-/// Returns [`BuildChatError`] if the description has no participants or an
-/// utterance/header value cannot be parsed into the model.
+/// Returns [`BuildChatError`] if an utterance or header value cannot be
+/// parsed into the model.
 pub fn build_chat(desc: &TranscriptDescription) -> Result<ChatFile, BuildChatError> {
     let context = BuildChatContext::new(desc)?;
     let mut lines = build_header_lines(&context);
@@ -78,8 +58,7 @@ pub fn build_chat(desc: &TranscriptDescription) -> Result<ChatFile, BuildChatErr
     // An inconsistent declaration/ID join is a fault in the description.
     // Report it before returning the assembled mutable model.
     let join_errors = talkbank_model::errors::ErrorCollector::new();
-    talkbank_model::model::participant::join::build_participants_from_lines(&lines)
-        .report_diagnostics(&join_errors);
+    talkbank_model::model::participant::join::report_participant_diagnostics(&lines, &join_errors);
     if join_errors.has_errors() {
         return Err(BuildChatError::Build(
             join_errors

@@ -131,21 +131,30 @@ scoped_label!(
 mod tests {
     use super::*;
 
+    /// Guards: Both label kinds preserve valid ASCII labels and reject delimiters with exact
+    ///   Unicode refusal offsets.
+    /// Kind: wire
+    /// Not a type: `LongFeatureLabel` and `NonvocalLabel` wrap a private shared lexical proof and have
+    ///   distinct domain types. Admission must classify actual raw characters and preserve their
+    ///   observed byte positions.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn labels_share_lexical_admission_without_losing_their_meaning() {
+    fn labels_share_lexical_admission_without_losing_their_meaning()
+    -> Result<(), Box<dyn std::error::Error>> {
         for text in ["singing", "cough", "custom_1-label@x%y", "0"] {
-            let long = LongFeatureLabel::new(text).unwrap();
-            let nonvocal = NonvocalLabel::new(text).unwrap();
+            let long = LongFeatureLabel::new(text)?;
+            let nonvocal = NonvocalLabel::new(text)?;
             assert_eq!(long.as_str(), text);
             assert_eq!(nonvocal.as_str(), text);
-            assert_eq!(serde_json::to_value(&long).unwrap(), text);
-            assert_eq!(serde_json::to_value(&nonvocal).unwrap(), text);
+            assert_eq!(serde_json::to_value(&long)?, text);
+            assert_eq!(serde_json::to_value(&nonvocal)?, text);
             assert_eq!(
-                serde_json::from_value::<LongFeatureLabel>(serde_json::json!(text)).unwrap(),
+                serde_json::from_value::<LongFeatureLabel>(serde_json::json!(text))?,
                 long
             );
             assert_eq!(
-                serde_json::from_value::<NonvocalLabel>(serde_json::json!(text)).unwrap(),
+                serde_json::from_value::<NonvocalLabel>(serde_json::json!(text))?,
                 nonvocal
             );
         }
@@ -162,5 +171,6 @@ mod tests {
                 byte_offset: 5,
             })
         );
+        Ok(())
     }
 }

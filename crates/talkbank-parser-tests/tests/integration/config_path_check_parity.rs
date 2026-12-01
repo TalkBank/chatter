@@ -22,13 +22,11 @@
 //! `validate_with_alignment_and_config`) is now the ALWAYS-taken path for
 //! every `chatter validate` run (suppression joins the rule set upstream of
 //! validation), so if any of these five silently stopped firing under that
-//! path, nothing else would catch it: `validation_error_corpus.rs` only
-//! exercises `validate_with_alignment`, never the config path.
+//! path, nothing else would catch it: the model-level corpus tests only
+//! exercise `validate_with_alignment`, never the config path.
 //!
-//! `E544`/`E552`/`E752`/`E755` reuse the exact fixtures the spec-generated
-//! corpus commits (real spec-authored CHAT, preferred over hand-written),
-//! named `<spec stem>_<example index>` since R4 made fixture identity derive
-//! from the example rather than from iteration order.
+//! `E544`/`E552`/`E752`/`E755` reuse the specification's own example files
+//! (real spec-authored CHAT, preferred over hand-written), named by path.
 //! `check_cross_header_consistency`'s two rules
 //! (CHECK 122: `@ID` language not in `@Languages`; CHECK 142: `@ID` role
 //! disagrees with `@Participants`) have no existing fixture anywhere in the
@@ -37,22 +35,14 @@
 //! ONLY the cross-header call site and not any other E519/E532 call site
 //! (both codes have other, unrelated origins elsewhere in the validator).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use talkbank_model::ChatParser;
 use talkbank_model::model::FileStem;
 use talkbank_model::model::TranscriptName;
 
 use talkbank_model::{ErrorCode, ErrorCollector, ParseOutcome, RuleSelection};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::test_error::TestError;
-use talkbank_spec_vocabulary::observations::ExampleId;
-
-/// The validation corpus dir this crate's fixtures live under (shared with
-/// `validation_error_corpus.rs`).
-fn corpus_dir() -> PathBuf {
-    talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors")
-}
 
 /// Parse `content` and run `ChatFile::validate_with_config` (the path that
 /// was missing these checks), returning every parse + validation code
@@ -66,21 +56,28 @@ fn codes_through_config_path(
 ) -> Result<Vec<String>, TestError> {
     let parser = TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
     let parse_errors = ErrorCollector::new();
-    let parse_result = parser.parse_chat_file_fragment(content, 0, &parse_errors);
+    let parse_result = ChatParser::parse_chat_file(&parser, content, 0, &parse_errors);
     let mut codes: Vec<String> = parse_errors
         .to_vec()
         .iter()
         .map(|e| e.code.to_string())
         .collect();
 
-    let ParseOutcome::Parsed(chat_file) = parse_result else {
+    let ParseOutcome::Parsed(mut chat_file) = parse_result else {
         return Err(TestError::Failure(format!(
             "fixture did not parse; codes so far: {codes:?}"
         )));
     };
 
     let validation_errors = ErrorCollector::new();
-    chat_file.validate_with_rules(RuleSelection::new(), &validation_errors, name);
+    chat_file.report(
+        talkbank_model::validation::ReportCoverage::new(
+            RuleSelection::new(),
+            talkbank_model::validation::AlignmentValidation::Structure,
+        ),
+        &validation_errors,
+        name,
+    );
     codes.extend(
         validation_errors
             .to_vec()
@@ -90,71 +87,96 @@ fn codes_through_config_path(
     Ok(codes)
 }
 
-/// Assert that `code` fires through the config path, using the committed
-/// fixture the spec for that code generated as its `example`th (0-based)
-/// example.
+/// Assert that `code` fires through the config path on the example file
+/// `example`, named relative to `spec/` (`rules/E544/audio-without-timing.cha`).
 ///
-/// # Why this takes an `ErrorCode` rather than two strings
-///
-/// It used to take a hand-typed fixture stem beside a hand-typed expected
-/// code: `("E544_media_linkage_without_timing_1", "E544")`. That states the
-/// code twice and mirrors a filename the generator owns, and both mirrors
-/// broke at once on 2026-08-26 when the error specs were renamed to the bare
-/// `E###.md` convention and the generator's fixture names moved with them.
-/// Four tests went red over a rename, in a file whose subject (does the config
-/// path run the whole check sequence?) had not changed at all.
-///
-/// # Where the naming rule actually lives, which is NOT here
-///
-/// `<stem>_<1-based position>.cha` is owned by
-/// [`ExampleId::fixture_name`](talkbank_spec_vocabulary::observations::ExampleId::fixture_name),
-/// whose own docstring records that three generators and the snapshot key each
-/// derived it independently before it had an owner. This asks that type rather
-/// than becoming the fourth, so the 1-based convention in particular is
-/// applied in exactly one place.
-///
-/// What this function DOES decide is the spec file's name, and it assumes the
-/// bare `E###.md` convention. That holds for every code with a single spec
-/// file, which is all four used here; a code claimed by more than one spec
-/// cannot be addressed this way at all, and would need the fixture looked up
-/// through `manifest.json` instead.
+/// The code is passed as an [`ErrorCode`], never as a string beside a fixture
+/// name, so the expected code is stated once and checked by the compiler.
 fn assert_fixture_code_fires_through_config_path(
     code: ErrorCode,
-    example: usize,
+    example: &str,
 ) -> Result<(), TestError> {
-    let spec_file = format!("{}.md", code.as_str());
-    let fixture = ExampleId::from_enumerate(&spec_file, example).fixture_name();
-    let path = corpus_dir().join(&fixture);
+    let path = talkbank_parser_tests::repo_paths::spec_path(example);
     let content = std::fs::read_to_string(&path)
         .map_err(|err| TestError::Failure(format!("failed to read {}: {err}", path.display())))?;
-    let stem = Path::new(&fixture).with_extension("");
+    let stem = Path::new(
+        path.file_name()
+            .ok_or_else(|| TestError::Failure(format!("{example}: no file name")))?,
+    )
+    .with_extension("");
     let codes = codes_through_config_path(&content, TranscriptName::for_path(&stem))?;
     assert!(
         codes.iter().any(|c| c == code.as_str()),
-        "{fixture}: expected {} through validate_with_config, got {codes:?}",
+        "{example}: expected {} through validate_with_config, got {codes:?}",
         code.as_str()
     );
     Ok(())
 }
 
+// Test concurrency talkbank-parser-tests-config-path-check-parity-isolation: local
+// parsers/models/collectors and read-only canonical files.
+
+// Test state talkbank-parser-tests-config-path-check-parity-state: canonical spec files are
+// immutable read inputs; cross-header rows are in-memory source text.
+
+/// Guards: config path retains E544 from its canonical spec
+/// Kind: boundary
+/// Not a type: The ErrorCode argument states the expected code once, checked by the compiler;
+///   typed RuleSelection chooses the shared validation path. Actual source must
+///   still reach media linkage checks.
+/// State: [talkbank-parser-tests-config-path-check-parity-state]
+/// Concurrency: [talkbank-parser-tests-config-path-check-parity-isolation]
 #[test]
 fn e544_media_linkage_without_timing_fires_through_config_path() -> Result<(), TestError> {
-    assert_fixture_code_fires_through_config_path(ErrorCode::MediaLinkageWithoutTiming, 0)
+    assert_fixture_code_fires_through_config_path(
+        ErrorCode::MediaLinkageWithoutTiming,
+        "rules/E544/audio-without-timing.cha",
+    )
 }
 
+/// Guards: config path retains E552 from its canonical spec
+/// Kind: boundary
+/// Not a type: The ErrorCode argument states the expected code once, checked by the compiler;
+///   typed RuleSelection chooses the shared validation path. Actual timing source
+///   must still reach unlinked-media checks.
+/// State: [talkbank-parser-tests-config-path-check-parity-state]
+/// Concurrency: [talkbank-parser-tests-config-path-check-parity-isolation]
 #[test]
 fn e552_media_unlinked_with_timing_fires_through_config_path() -> Result<(), TestError> {
-    assert_fixture_code_fires_through_config_path(ErrorCode::MediaUnlinkedWithTiming, 0)
+    assert_fixture_code_fires_through_config_path(
+        ErrorCode::MediaUnlinkedWithTiming,
+        "rules/E552/bullet-on-main-tier.cha",
+    )
 }
 
+/// Guards: config path retains E752 from its canonical spec
+/// Kind: boundary
+/// Not a type: The ErrorCode argument states the expected code once, checked by the compiler;
+///   typed RuleSelection chooses the shared validation path. Actual timing
+///   without a media declaration must still be judged.
+/// State: [talkbank-parser-tests-config-path-check-parity-state]
+/// Concurrency: [talkbank-parser-tests-config-path-check-parity-isolation]
 #[test]
 fn e752_timing_without_media_fires_through_config_path() -> Result<(), TestError> {
-    assert_fixture_code_fires_through_config_path(ErrorCode::TimingWithoutMedia, 0)
+    assert_fixture_code_fires_through_config_path(
+        ErrorCode::TimingWithoutMedia,
+        "rules/E752/bullet-without-media.cha",
+    )
 }
 
+/// Guards: config path retains E755 from its canonical spec
+/// Kind: boundary
+/// Not a type: The ErrorCode argument states the expected code once, checked by the compiler;
+///   typed RuleSelection chooses the shared validation path. Actual scoped
+///   language source must still reach declaration membership policy.
+/// State: [talkbank-parser-tests-config-path-check-parity-state]
+/// Concurrency: [talkbank-parser-tests-config-path-check-parity-isolation]
 #[test]
 fn e755_undeclared_utterance_language_fires_through_config_path() -> Result<(), TestError> {
-    assert_fixture_code_fires_through_config_path(ErrorCode::UndeclaredUtteranceLanguage, 0)
+    assert_fixture_code_fires_through_config_path(
+        ErrorCode::UndeclaredUtteranceLanguage,
+        "rules/E755/undeclared-precode.cha",
+    )
 }
 
 /// CHECK 122: `@ID`'s language field names a real ISO 639-3 code (`fra`,
@@ -163,8 +185,14 @@ fn e755_undeclared_utterance_language_fires_through_config_path() -> Result<(), 
 /// ONLY `check_cross_header_consistency`'s membership check, not the
 /// unrelated ISO-registry-lookup E519 call site in
 /// `model/header/codes/language.rs` (which fires on codes that are not
-/// valid ISO 639-3 at all, e.g. the committed `E519_*_not_in_the_ISO_639_3_registry`
-/// fixtures).
+/// valid ISO 639-3 at all, e.g. `spec/rules/E519/unknown-code-in-languages.cha`).
+/// Guards: real ISO language absent from Languages produces E519
+/// Kind: boundary
+/// Not a type: The ErrorCode argument states the expected code once, checked by the compiler;
+///   typed RuleSelection chooses the shared validation path. Individually valid
+///   header values can disagree across their declarations.
+/// State: [talkbank-parser-tests-config-path-check-parity-state]
+/// Concurrency: [talkbank-parser-tests-config-path-check-parity-isolation]
 #[test]
 fn cross_header_id_language_not_in_languages_fires_through_config_path() -> Result<(), TestError> {
     let content = "@UTF8
@@ -193,6 +221,13 @@ fn cross_header_id_language_not_in_languages_fires_through_config_path() -> Resu
 /// committed `E532_Invalid_participant_role.cha` fixture exercises the OTHER
 /// E532 call site, an actually-invalid role string), so this fixture
 /// isolates the cross-header mismatch specifically.
+/// Guards: individually valid ID and participant roles disagree as E532
+/// Kind: boundary
+/// Not a type: The ErrorCode argument states the expected code once, checked by the compiler;
+///   typed RuleSelection chooses the shared validation path. Cross-header
+///   relationship policy remains after each field is admitted.
+/// State: [talkbank-parser-tests-config-path-check-parity-state]
+/// Concurrency: [talkbank-parser-tests-config-path-check-parity-isolation]
 #[test]
 fn cross_header_id_role_disagrees_with_participants_fires_through_config_path()
 -> Result<(), TestError> {

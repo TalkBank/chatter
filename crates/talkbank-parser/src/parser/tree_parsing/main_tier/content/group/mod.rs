@@ -9,12 +9,12 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#OverlapMarkers>
 
 mod contents;
 mod parser;
 
-pub(crate) use contents::{contents_of, convert_to_group_content, parse_group_contents};
+pub(crate) use contents::{convert_to_group_content, lower_bracketed_contents};
 pub(crate) use parser::parse_group_content;

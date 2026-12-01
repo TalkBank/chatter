@@ -9,8 +9,8 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use clap::Parser;
 use shellexpand::tilde;
@@ -154,7 +154,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 /// Extract %com tiers from a parsed ChatFile and insert serialized versions into collector.
 fn insert_com_tiers_from_chat(chat: &ChatFile, collector: &mut BTreeSet<String>, limit: usize) {
-    for line in chat.lines.iter() {
+    for line in chat.lines().iter() {
         if collector.len() >= limit {
             break;
         }
@@ -168,7 +168,12 @@ fn insert_com_tiers_from_chat(chat: &ChatFile, collector: &mut BTreeSet<String>,
 
                 if let DependentTier::Com(com_tier) = &tier.tier {
                     let content = com_tier_content(com_tier);
-                    if !content.is_empty() {
+                    // The golden list holds one entry per line, so a tier
+                    // with a continuation cannot be an entry: written out it
+                    // became two, and its second line (a leading tab and the
+                    // rest) was then read back as a tier of its own whose
+                    // tab is extra whitespace, trimmed since 2026-11-18.
+                    if !content.is_empty() && !content.contains(['\n', '\r']) {
                         collector.insert(content);
                     }
                 }

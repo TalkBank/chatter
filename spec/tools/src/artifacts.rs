@@ -37,17 +37,16 @@
 //! live parser or model, it belongs in `spec-runtime-tools`'s own registry
 //! instead, for the reason that crate exists.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::output::{error_code_enum, markdown, rust_test, tree_sitter, validation_corpus};
-use crate::owned_output::GeneratedDir;
+use crate::output::{error_code_enum, markdown};
+use crate::owned_output::PublicationPlan;
 use crate::rust_source::format_generated_rust;
-use crate::spec::by_code::SpecsByCode;
-use crate::spec::{ConstructSpec, ErrorSpec};
 use talkbank_spec_vocabulary::registry::CodeRegistry;
 
 /// The complete contents of one artifact: relative path to file body.
@@ -55,12 +54,6 @@ use talkbank_spec_vocabulary::registry::CodeRegistry;
 /// Ordered, because the map is compared, written and printed, and an unstable
 /// order would make a diff unreadable and a failure message unreproducible.
 pub type GeneratedFiles = BTreeMap<PathBuf, String>;
-
-/// The fully-qualified `TestError` path the generated Rust tests refer to.
-///
-/// A constant rather than a CLI argument: a different value produces tests that
-/// do not compile, so it is not a choice a caller should be offered.
-const TEST_ERROR_PATH: &str = "talkbank_parser_tests::test_error::TestError";
 
 /// How much of its destination directory an artifact owns.
 ///
@@ -73,45 +66,67 @@ pub enum Ownership {
     /// The generator owns the whole directory and removes obsolete files,
     /// which is how a file disappears when its spec is deleted.
     ///
-    /// [`GeneratedDir`] refuses a directory that does not carry the
+    /// [`crate::owned_output::GeneratedDir`] refuses a directory that does not carry the
     /// `.generated-output-dir` marker, so this cannot be pointed at a
     /// hand-authored tree.
     WholeDirectory,
-    /// The generator owns only the files it produces, plus `retired`, inside a
-    /// directory shared with other producers.
-    ///
-    /// `retired` names files this generator no longer writes but must still
-    /// sweep, so a checkout predating the change does not keep them forever.
-    NamedFiles {
-        /// Names to delete on write, though nothing produces them any more.
-        retired: &'static [&'static str],
-    },
+    /// The generator owns only the files it currently produces in a shared directory.
+    NamedFiles,
 }
 
-impl Ownership {
-    /// Committed files the specs do not produce, if this ownership kind is in a
-    /// position to say.
-    ///
-    /// An exhaustive match rather than an `if`, so a THIRD ownership kind has
-    /// to decide this at compile time instead of silently inheriting "compute
-    /// nothing". It was a guard whose false branch was invisible: for a
-    /// `NamedFiles` artifact, `Difference::Extra` simply could never be
-    /// produced, and the only statement of that was a doc comment.
-    fn extras(&self, root: &Path, expected: &GeneratedFiles) -> Result<Vec<Difference>> {
-        match self {
-            // The directory is this artifact's alone, so anything in it that
-            // the specs no longer produce is a leftover.
-            Self::WholeDirectory => Ok(committed_files(root)?
-                .into_iter()
-                .filter(|committed| !expected.contains_key(committed))
-                .map(Difference::Extra)
-                .collect()),
-            // Another producer's output shares this directory, and this
-            // artifact has no standing to call it extra. Explicitly nothing,
-            // not accidentally nothing.
-            Self::NamedFiles { .. } => Ok(Vec::new()),
+/// Admitted authored sources held for one artifact run or check.
+///
+/// Each input is loaded on demand from this root. Successful admission lives
+/// until the run ends, so renderers share identities and bytes without
+/// reopening sources. A selected artifact only needs its own source kinds.
+pub struct ArtifactSources<'repo> {
+    root: &'repo Path,
+    registry: OnceCell<CodeRegistry>,
+    rule_pages: OnceCell<Vec<crate::spec::rule_page::RulePage>>,
+}
+
+impl<'repo> ArtifactSources<'repo> {
+    /// Bind the input checkout for this run without reading the filesystem.
+    #[must_use]
+    pub const fn new(root: &'repo Path) -> Self {
+        Self {
+            root,
+            registry: OnceCell::new(),
+            rule_pages: OnceCell::new(),
         }
     }
+
+    /// The source root that also owns this run's generated paths.
+    pub(crate) const fn root(&self) -> &'repo Path {
+        self.root
+    }
+
+    /// The registry admitted from the run's source root.
+    ///
+    /// # Errors
+    /// Reports a read or registry admission failure.
+    fn registry(&self) -> Result<&CodeRegistry> {
+        retain_source(&self.registry, || Ok(CodeRegistry::load(self.root)?))
+    }
+
+    /// The rules under `spec/rules/`, resolved against this run's registry.
+    ///
+    /// # Errors
+    /// Reports an unreadable or malformed rule page.
+    pub fn rule_pages(&self) -> Result<&[crate::spec::rule_page::RulePage]> {
+        let pages = retain_source(&self.rule_pages, || {
+            crate::spec::rule_page::RulePage::load_all(self.root, self.registry()?)
+        })?;
+        Ok(pages)
+    }
+}
+
+fn retain_source<T>(slot: &OnceCell<T>, observe: impl FnOnce() -> Result<T>) -> Result<&T> {
+    if let Some(value) = slot.get() {
+        return Ok(value);
+    }
+    let value = observe()?;
+    Ok(slot.get_or_init(|| value))
 }
 
 /// One generated artifact: what it is, where it is committed, and how to build
@@ -123,8 +138,8 @@ pub struct Artifact {
     pub root: &'static str,
     /// How much of `root` this artifact owns.
     pub ownership: Ownership,
-    /// Produce the complete contents, given the repository root. Writes nothing.
-    pub build: fn(&Path) -> Result<GeneratedFiles>,
+    /// Produce the complete contents from this run's sources. Writes nothing.
+    pub build: fn(&ArtifactSources<'_>) -> Result<GeneratedFiles>,
 }
 
 /// Sources that must be written before compiling the runtime generators.
@@ -136,39 +151,61 @@ pub static BOOTSTRAP_ARTIFACTS: &[Artifact] = &[Artifact {
     root: "crates/talkbank-model/src/errors",
     // The model's error module is hand-authored apart from these two
     // files, so claiming the directory would delete the rest of it.
-    ownership: Ownership::NamedFiles { retired: &[] },
+    ownership: Ownership::NamedFiles,
     build: build_model_sources,
 }];
 
 /// Source-rendered artifacts produced after fresh runtime observations exist.
-pub static ARTIFACTS: &[Artifact] = &[
-    Artifact {
-        what: "tree-sitter corpus tests",
-        root: "grammar/test/corpus/generated",
-        ownership: Ownership::WholeDirectory,
-        build: build_tree_sitter_corpus,
-    },
-    Artifact {
-        what: "generated Rust test bodies",
-        root: "crates/talkbank-parser-tests/tests/integration/generated",
-        ownership: Ownership::NamedFiles {
-            retired: rust_test::RETIRED_OUTPUT_NAMES,
-        },
-        build: build_rust_tests,
-    },
-    Artifact {
-        what: "published error documentation",
-        root: "docs/errors",
-        ownership: Ownership::WholeDirectory,
-        build: build_error_docs,
-    },
-    Artifact {
-        what: "validation fixture corpus + manifest",
-        root: "crates/talkbank-parser-tests/tests/error_corpus/validation_errors",
-        ownership: Ownership::WholeDirectory,
-        build: build_validation_corpus,
-    },
-];
+pub static ARTIFACTS: &[Artifact] = &[Artifact {
+    what: "published error documentation",
+    root: "docs/errors",
+    ownership: Ownership::WholeDirectory,
+    build: build_error_docs,
+}];
+
+// The registry is immutable. Its ownership relationships are admitted during
+// compilation instead of recomputed by runtime tests after compilation.
+const _: () = {
+    const fn path_contains(outer: &str, inner: &str) -> bool {
+        let outer = outer.as_bytes();
+        let inner = inner.as_bytes();
+        if outer.len() > inner.len() {
+            return false;
+        }
+        let mut index = 0;
+        while index < outer.len() {
+            if outer[index] != inner[index] {
+                return false;
+            }
+            index += 1;
+        }
+        outer.len() == inner.len() || inner[outer.len()] == b'/'
+    }
+    let groups = [BOOTSTRAP_ARTIFACTS, ARTIFACTS];
+    let mut group = 0;
+    while group < groups.len() {
+        let mut index = 0;
+        while index < groups[group].len() {
+            let outer = &groups[group][index];
+            let mut other_group = 0;
+            while other_group < groups.len() {
+                let mut other_index = 0;
+                while other_index < groups[other_group].len() {
+                    if group != other_group || index != other_index {
+                        assert!(
+                            !path_contains(outer.root, groups[other_group][other_index].root),
+                            "artifact roots must have disjoint ownership"
+                        );
+                    }
+                    other_index += 1;
+                }
+                other_group += 1;
+            }
+            index += 1;
+        }
+        group += 1;
+    }
+};
 
 /// Look up an artifact by its committed root.
 ///
@@ -183,19 +220,6 @@ pub fn artifact_for_root(root: &str) -> Option<&'static Artifact> {
         .find(|artifact| artifact.root == root)
 }
 
-/// `spec/constructs`, under `repo_root`.
-fn construct_dir(repo_root: &Path) -> PathBuf {
-    repo_root.join("spec/constructs")
-}
-
-/// `spec/errors`, under `repo_root`.
-///
-/// `pub(crate)` so the sibling builders reach for it instead of re-typing the
-/// literal, which is how two spellings of one path start drifting.
-pub(crate) fn error_dir(repo_root: &Path) -> PathBuf {
-    repo_root.join("spec/errors")
-}
-
 /// Both Rust files generated into `talkbank-model` from the per-code registry.
 ///
 /// # Why ONE row for two files
@@ -205,23 +229,22 @@ pub(crate) fn error_dir(repo_root: &Path) -> PathBuf {
 /// `no_artifact_root_contains_another` fired on exactly that the moment it was
 /// strengthened from equality to containment, and it was right to: if the
 /// outer row ever became `WholeDirectory`, pruning
-/// would delete the inner's committed output, and `committed_files` walks
-/// recursively so it would report it as `Extra` first.
+/// would delete the inner's committed output after reporting it as `Extra`.
 ///
 /// `GeneratedFiles` is keyed by a path RELATIVE to the root, `write` already
 /// does `create_dir_all` on each file's parent and `check` already joins, so a
 /// nested key needs no new machinery. One row, ONE registry read, and the
 /// containment hazard is gone rather than excused.
-fn build_model_sources(repo_root: &Path) -> Result<GeneratedFiles> {
-    let registry = CodeRegistry::load(repo_root)?;
+fn build_model_sources(sources: &ArtifactSources<'_>) -> Result<GeneratedFiles> {
+    let registry = sources.registry()?;
     let mut files = GeneratedFiles::new();
     files.insert(
         Path::new("codes").join(error_code_enum::OUTPUT_FILE),
-        render_error_code_enum(&registry)?,
+        render_error_code_enum(registry)?,
     );
     files.insert(
         DIAGNOSTIC_KIND_FILE.into(),
-        render_diagnostic_kind(&registry)?,
+        render_diagnostic_kind(registry)?,
     );
     Ok(files)
 }
@@ -263,14 +286,24 @@ fn render_diagnostic_kind(registry: &CodeRegistry) -> Result<String> {
     // generator added in the same commit already does it this way, and one
     // throwaway `String` per arm is the intermediate this workspace's rules
     // name by hand.
+    //
+    // One arm per kind, its codes joined in registry order (Clippy's
+    // match_same_arms): the lookup reads as the partition it is.
+    let mut by_kind: Vec<(&str, Vec<String>)> = Vec::new();
+    for entry in registry.runtime_entries() {
+        let kind = entry.kind().diagnostic_kind_variant();
+        let pattern = format!("ErrorCode::{} /* {} */", entry.variant(), entry.code());
+        match by_kind.iter_mut().find(|(seen, _)| *seen == kind) {
+            Some((_, patterns)) => patterns.push(pattern),
+            None => by_kind.push((kind, vec![pattern])),
+        }
+    }
     let mut arms = String::new();
-    for entry in registry.entries() {
+    for (kind, patterns) in &by_kind {
         let _ = writeln!(
             arms,
-            "        ErrorCode::{} => DiagnosticKind::{}, // {}",
-            entry.variant(),
-            entry.kind().diagnostic_kind_variant(),
-            entry.code(),
+            "        {} => DiagnosticKind::{kind},",
+            patterns.join(" | ")
         );
     }
 
@@ -290,7 +323,7 @@ fn render_diagnostic_kind(registry: &CodeRegistry) -> Result<String> {
          /// Exhaustive per-[`ErrorCode`] [`DiagnosticKind`] lookup, generated from\n\
          /// spec. See [`super::diagnostic_kind::kind_of`] for the stable public\n\
          /// entry point that delegates here.\n\
-         pub(crate) fn kind_of_from_spec(code: ErrorCode) -> DiagnosticKind {{\n\
+         pub const fn kind_of_from_spec(code: ErrorCode) -> DiagnosticKind {{\n\
          \x20   match code {{\n\
          {arms}\
          \x20   }}\n\
@@ -300,7 +333,7 @@ fn render_diagnostic_kind(registry: &CodeRegistry) -> Result<String> {
     Ok(format_generated_rust(&source)?)
 }
 
-/// The published per-code documentation and its index, from the error specs.
+/// The published per-code documentation and its index, from the rule pages.
 ///
 /// # Why this is in the registry at all
 ///
@@ -311,96 +344,21 @@ fn render_diagnostic_kind(registry: &CodeRegistry) -> Result<String> {
 /// not yet enforced by the validator" for a check that is Active, and omitted
 /// an example the spec had gained. A published document telling users a check
 /// does not fire, when it does, is worse than no document.
-fn build_error_docs(repo_root: &Path) -> Result<GeneratedFiles> {
-    let registry = CodeRegistry::load(repo_root)?;
-    let specs = ErrorSpec::load_all(error_dir(repo_root), &registry)
-        .map_err(|e| anyhow::anyhow!("Failed to load error specs: {e}"))?;
-
-    // ONE grouping, shared by the pages and the index, and it DISCARDS NOTHING.
-    //
-    // The page loop used to get last-wins for free from `GeneratedFiles::insert`
-    // keyed on `{code}.md`, and the index re-stated the same rule in its own
-    // `BTreeMap`, with a doc comment as the only thing holding the two
-    // together. Both rules threw specs away, because a map keyed on the code
-    // has nowhere to put the second spec that claims it. See
-    // `crate::spec::by_code` for why several specs under one code is a
-    // legitimate state rather than a conflict to adjudicate.
-    let by_code = SpecsByCode::group(specs);
-
+///
+/// Every code is documented by its `spec/rules/<code>/` directory, so each
+/// diagnostic's documentation link resolves to a page built from the same
+/// files the example harness checks.
+fn build_error_docs(sources: &ArtifactSources<'_>) -> Result<GeneratedFiles> {
+    let pages = sources.rule_pages()?;
     let mut files = GeneratedFiles::new();
-    files.insert("index.md".into(), markdown::generate_error_index(&by_code));
-    for (code, specs) in by_code.codes() {
+    files.insert("index.md".into(), markdown::generate_error_index(pages));
+    for page in pages {
         files.insert(
-            format!("{code}.md").into(),
-            markdown::generate_error_page(code, specs),
+            format!("{}.md", page.code()).into(),
+            markdown::generate_rule_page(page),
         );
     }
     Ok(files)
-}
-
-/// Tree-sitter corpus tests, from construct specs plus parser-layer error specs.
-fn build_tree_sitter_corpus(repo_root: &Path) -> Result<GeneratedFiles> {
-    let specs = ConstructSpec::load_all(construct_dir(repo_root))
-        .map_err(|e| anyhow::anyhow!("Failed to load construct specs: {e}"))?;
-    let registry = CodeRegistry::load(repo_root)?;
-    let error_specs = ErrorSpec::load_all(error_dir(repo_root), &registry)
-        .map_err(|e| anyhow::anyhow!("Failed to load error specs: {e}"))?;
-
-    // Membership is decided per EXAMPLE from the observation snapshot, an
-    // artifact this generator READS (the registry regenerates it first; see
-    // `spec_runtime_tools::artifacts::all`). The file is data, so this crate's
-    // no-live-parser boundary holds, the same way the main workspace consumes
-    // manifest.json. An absent snapshot is refused: generating an empty error
-    // corpus from a missing input would read as "no parser-stage examples".
-    let snapshot_path = repo_root
-        .join("spec/observations")
-        .join(talkbank_spec_vocabulary::observations::SNAPSHOT_FILE);
-    let snapshot_text = std::fs::read_to_string(&snapshot_path).map_err(|err| {
-        anyhow::anyhow!(
-            "cannot read the observation snapshot at {}: {err}. It is an input \
-             to corpus membership; `just spec-gen` generates it first",
-            snapshot_path.display()
-        )
-    })?;
-    let snapshot: talkbank_spec_vocabulary::observations::ObservationSnapshot =
-        serde_json::from_str(&snapshot_text)
-            .map_err(|err| anyhow::anyhow!("parsing {}: {err}", snapshot_path.display()))?;
-    let all_errors: Vec<&ErrorSpec> = error_specs.iter().collect();
-
-    let templates = repo_root.join("spec/tools/templates");
-    let mut files = GeneratedFiles::new();
-    for (name, content) in
-        tree_sitter::generate_corpus_files_with_templates(&specs, Some(&templates))
-            .map_err(|e| anyhow::anyhow!("{e}"))?
-    {
-        files.insert(name.into(), content);
-    }
-    for (name, content) in tree_sitter::generate_error_corpus_files(&all_errors, &snapshot)
-        .map_err(|e| anyhow::anyhow!("{e}"))?
-    {
-        files.insert(name.into(), content);
-    }
-    Ok(files)
-}
-
-/// The two `_body.rs` files the parser test tree `include!`s.
-fn build_rust_tests(repo_root: &Path) -> Result<GeneratedFiles> {
-    let construct_specs = ConstructSpec::load_all(construct_dir(repo_root))
-        .map_err(|e| anyhow::anyhow!("Failed to load construct specs: {e}"))?;
-
-    let mut files = GeneratedFiles::new();
-    for file in rust_test::GeneratedTestFile::ALL {
-        files.insert(
-            file.file_name().into(),
-            file.render(&construct_specs, TEST_ERROR_PATH),
-        );
-    }
-    Ok(files)
-}
-
-/// The validation fixtures and their manifest.
-fn build_validation_corpus(repo_root: &Path) -> Result<GeneratedFiles> {
-    validation_corpus::build(repo_root)
 }
 
 /// How a committed copy differs from what the specs say it should be.
@@ -448,125 +406,111 @@ impl Artifact {
         repo_root.join(self.root)
     }
 
-    /// Compare the committed copy against what the specs produce.
+    /// Compare current filesystem entries with the rendered bytes.
     ///
-    /// Writes nothing. An empty result means the committed copy is current.
-    ///
-    /// Whether a committed file the specs do NOT produce counts as a problem
-    /// is [`Ownership`]'s decision, not this method's; see
-    /// [`Ownership::extras`].
-    pub fn check(&self, repo_root: &Path) -> Result<Vec<Difference>> {
-        let expected = (self.build)(repo_root)
+    /// # Errors
+    /// Reports renderer, ownership or filesystem admission failures.
+    pub fn check(&self, sources: &ArtifactSources<'_>) -> Result<Vec<Difference>> {
+        let files = (self.build)(sources)
             .with_context(|| format!("building {} for comparison", self.what))?;
-        let root = self.path(repo_root);
-
-        let mut differences = Vec::new();
-        for (relative, want) in &expected {
-            let full = root.join(relative);
-            match std::fs::read_to_string(&full) {
-                Ok(got) if &got == want => {}
-                Ok(_) => differences.push(Difference::Differs(relative.clone())),
-                Err(_) => differences.push(Difference::Missing(relative.clone())),
-            }
-        }
-
-        differences.extend(self.ownership.extras(&root, &expected)?);
+        let mut differences = self.plan(sources, &files)?.differences();
         differences.sort_by(|a, b| a.path().cmp(b.path()));
         Ok(differences)
     }
 
-    /// Rebuild the committed copy and return the number of files actually written.
-    pub fn write(&self, repo_root: &Path) -> Result<usize> {
-        let files = (self.build)(repo_root).with_context(|| format!("building {}", self.what))?;
-        let root = self.path(repo_root);
-
-        match self.ownership {
-            Ownership::WholeDirectory => {
-                GeneratedDir::claim(&root)?.retain(|relative| files.contains_key(relative))?;
-            }
-            Ownership::NamedFiles { retired } => {
-                // No `create_dir_all` here: removal does not need the directory
-                // to exist, and the write loop below creates every parent.
-                // Current outputs remain in place for the byte comparison below.
-                // Only explicitly retired names belong to this deletion phase.
-                for name in retired {
-                    let path = root.join(name);
-                    if path.exists() {
-                        std::fs::remove_file(&path)?;
-                    }
-                }
-            }
-        }
-
-        let mut written = 0;
-        for (relative, content) in &files {
-            let full = root.join(relative);
-            if let Some(parent) = full.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            match std::fs::read(&full) {
-                Ok(existing) if existing == content.as_bytes() => continue,
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(error).with_context(|| format!("reading {}", full.display()));
-                }
-            }
-            std::fs::write(&full, content)
-                .with_context(|| format!("writing {}", full.display()))?;
-            written += 1;
-        }
-        Ok(written)
+    /// Rebuild the committed copy and return the number of content files written.
+    ///
+    /// # Errors
+    /// Reports rendering, admission, publication or retirement failures.
+    pub fn write(&self, sources: &ArtifactSources<'_>) -> Result<usize> {
+        let files = (self.build)(sources).with_context(|| format!("building {}", self.what))?;
+        self.plan(sources, &files)?.publish(drop)?.retire()
     }
-}
 
-/// Every committed file under `root`, relative to it, excluding the ownership
-/// marker (which is infrastructure, not content).
-fn committed_files(root: &Path) -> Result<Vec<PathBuf>> {
-    if !root.exists() {
-        return Ok(Vec::new());
+    fn plan<'files>(
+        &self,
+        sources: &ArtifactSources<'_>,
+        files: &'files GeneratedFiles,
+    ) -> Result<PublicationPlan<'files>> {
+        let root = self.path(sources.root());
+        PublicationPlan::prepare(&root, self.ownership, files)
+            .with_context(|| format!("preparing {} at {}", self.what, root.display()))
     }
-    let mut out = Vec::new();
-    for entry in walkdir::WalkDir::new(root) {
-        let entry = entry.with_context(|| format!("walking {}", root.display()))?;
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        if entry.file_name() == crate::owned_output::OWNERSHIP_MARKER {
-            continue;
-        }
-        // Propagated, never defaulted. `walkdir` only yields paths under
-        // `root`, so this cannot fail today; the point is what happens if it
-        // ever does. Falling back to the absolute path would push it into a
-        // list whose every other member is RELATIVE, and that list is compared
-        // against the specs' output by key, so the file would be reported as
-        // `Extra` and DELETED on the next write. A wrong answer that
-        // type-checks is exactly the shape this registry exists to remove.
-        let relative = entry.path().strip_prefix(root).with_context(|| {
-            format!(
-                "{} is not under {}, which walkdir should make impossible",
-                entry.path().display(),
-                root.display()
-            )
-        })?;
-        out.push(relative.to_path_buf());
-    }
-    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    // Test concurrency tools-artifacts-isolation: separate temporary directories isolate file
+    // operations and explicit fixed timestamps avoid sleeps and shared clocks.
+
+    /// Guards: Currency distinguishes an absent file from mismatching bytes and refuses links.
+    /// Kind: contract
+    /// Not a type: Generated paths are planned from typed output, but only the real filesystem
+    ///   can supply a missing entry, non-UTF-8 bytes, or a link to identical bytes.
+    /// State: One temporary output directory advances through those observations.
+    /// Concurrency: [tools-artifacts-isolation]
     #[test]
-    fn named_artifact_preserves_current_files_and_removes_only_retired() -> Result<()> {
+    fn currency_compares_bytes_and_refuses_linked_output() -> Result<()> {
+        let repo = tempfile::tempdir()?;
+        let sources = ArtifactSources::new(repo.path());
+        let artifact = Artifact {
+            what: "test output",
+            root: "shared",
+            ownership: Ownership::NamedFiles,
+            build: |_| {
+                Ok(GeneratedFiles::from([(
+                    "current.txt".into(),
+                    "hello".into(),
+                )]))
+            },
+        };
+        let output = artifact.path(repo.path());
+        let name = Path::new("current.txt");
+        assert_eq!(
+            artifact.check(&sources)?,
+            [Difference::Missing(name.into())]
+        );
+        std::fs::create_dir(&output)?;
+        let path = output.join(name);
+        std::fs::write(&path, [0xff])?;
+        let changed = artifact.check(&sources)?;
+        assert_eq!(std::fs::read(&path)?, [0xff]);
+        #[cfg(unix)]
+        {
+            let elsewhere = repo.path().join("elsewhere.txt");
+            std::fs::write(&elsewhere, "hello")?;
+            std::fs::remove_file(&path)?;
+            std::os::unix::fs::symlink(&elsewhere, &path)?;
+            let Err(error) = artifact.check(&sources) else {
+                anyhow::bail!("linked output was accepted as current");
+            };
+            assert!(format!("{error:#}").contains("expected a regular generated file"));
+            assert_eq!(std::fs::read_to_string(&elsewhere)?, "hello");
+        }
+        assert_eq!(changed, [Difference::Differs(name.into())]);
+        Ok(())
+    }
+
+    /// Guards: Named-file publication preserves unchanged mtimes, other producers and the old
+    ///   hard-link bytes. A stale generated file retains its permissions on replacement, and a
+    ///   read-only destination keeps its previous bytes.
+    /// Kind: journey
+    /// Not a type: A staged file admits one installation. The native rename must replace only the
+    ///   selected directory entry, carry the old mode on Unix and leave its hard-link sibling
+    ///   holding the original bytes. An explicit read-only permission must refuse replacement
+    ///   without leaving a stage. A byte-identical file must keep its actual mtime.
+    /// State: One temporary output tree holds an unrelated file, a fixed timestamp and
+    ///   a hard link to the changed generated file. The test changes and restores its permissions.
+    /// Concurrency: [tools-artifacts-isolation]
+    #[test]
+    fn named_artifact_changes_only_its_current_paths() -> Result<()> {
         let repo = tempfile::tempdir()?;
         let artifact = Artifact {
             what: "test output",
             root: "shared",
-            ownership: Ownership::NamedFiles {
-                retired: &["retired.rs"],
-            },
+            ownership: Ownership::NamedFiles,
             build: |_| {
                 Ok(BTreeMap::from([(
                     PathBuf::from("nested/current.rs"),
@@ -576,10 +520,8 @@ mod tests {
         };
         let root = artifact.path(repo.path());
         std::fs::create_dir_all(&root)?;
-        std::fs::write(root.join("retired.rs"), "old")?;
         std::fs::write(root.join("other.rs"), "another producer")?;
-        assert_eq!(artifact.write(repo.path())?, 1);
-        assert!(!root.join("retired.rs").exists());
+        assert_eq!(artifact.write(&ArtifactSources::new(repo.path()))?, 1);
         let current = root.join("nested/current.rs");
         let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
         std::fs::File::options()
@@ -587,11 +529,40 @@ mod tests {
             .open(&current)?
             .set_times(std::fs::FileTimes::new().set_modified(time))?;
         let before = std::fs::metadata(&current)?.modified()?;
-        assert_eq!(artifact.write(repo.path())?, 0);
+        assert_eq!(artifact.write(&ArtifactSources::new(repo.path()))?, 0);
         assert_eq!(std::fs::metadata(&current)?.modified()?, before);
         std::fs::write(&current, "stale")?;
-        assert_eq!(artifact.write(repo.path())?, 1);
-        assert_eq!(std::fs::read_to_string(current)?, "generated\n");
+        let previous = root.join("previous.rs");
+        std::fs::hard_link(&current, &previous)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&current, std::fs::Permissions::from_mode(0o640))?;
+        }
+        let writable = std::fs::metadata(&current)?.permissions();
+        let mut readonly = writable.clone();
+        readonly.set_readonly(true);
+        std::fs::set_permissions(&current, readonly)?;
+        let refused = artifact.write(&ArtifactSources::new(repo.path()));
+        std::fs::set_permissions(&current, writable)?;
+        let Err(error) = refused else {
+            anyhow::bail!("read-only destination was accepted");
+        };
+        assert!(format!("{error:#}").contains("read-only"));
+        assert_eq!(std::fs::read(&current)?, b"stale");
+        assert_eq!(std::fs::read_dir(root.join("nested"))?.count(), 1);
+
+        assert_eq!(artifact.write(&ArtifactSources::new(repo.path()))?, 1);
+        assert_eq!(std::fs::read_to_string(&current)?, "generated\n");
+        assert_eq!(std::fs::read_to_string(previous)?, "stale");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&current)?.permissions().mode() & 0o777,
+                0o640
+            );
+        }
         assert_eq!(
             std::fs::read_to_string(root.join("other.rs"))?,
             "another producer"
@@ -599,9 +570,20 @@ mod tests {
         Ok(())
     }
 
+    /// Guards: Exclusive generated publication checks its marker and retirements, prunes obsolete
+    ///   files, preserves current bytes and refuses nested authored and linked entries.
+    /// Kind: journey
+    /// Not a type: Ownership is a closed enum and the core registry now const-admits disjoint roots
+    ///   and shared-directory ownership. Native marker admission pruning and stable-mtime behavior
+    ///   require the actual output adapter. An existing nested entry can be protected regardless
+    ///   of the validity of the root's ownership marker.
+    /// State: Each invocation creates one temporary output tree to observe actual publication
+    ///   pruning ownership markers and modification times.
+    /// Concurrency: [tools-artifacts-isolation]
     #[test]
     fn whole_artifact_preserves_current_files_and_prunes_stale_output() -> Result<()> {
         let repo = tempfile::tempdir()?;
+        let sources = ArtifactSources::new(repo.path());
         let artifact = Artifact {
             what: "owned output",
             root: "owned",
@@ -613,7 +595,15 @@ mod tests {
                 )]))
             },
         };
-        assert_eq!(artifact.write(repo.path())?, 1);
+        let marker = crate::owned_output::OWNERSHIP_MARKER;
+        assert_eq!(
+            artifact.check(&sources)?,
+            [
+                Difference::Missing(marker.into()),
+                Difference::Missing("current.txt".into()),
+            ]
+        );
+        assert_eq!(artifact.write(&sources)?, 1);
         let root = artifact.path(repo.path());
         let current = root.join("current.txt");
         let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
@@ -623,73 +613,114 @@ mod tests {
             .set_times(std::fs::FileTimes::new().set_modified(time))?;
         let before = std::fs::metadata(&current)?.modified()?;
         std::fs::write(root.join("stale.txt"), "retired")?;
-        assert_eq!(artifact.write(repo.path())?, 0);
+        std::fs::write(root.join(marker), "earlier marker bytes")?;
+        assert_eq!(
+            artifact.check(&sources)?,
+            [
+                Difference::Differs(marker.into()),
+                Difference::Extra("stale.txt".into()),
+            ]
+        );
+        assert_eq!(artifact.write(&sources)?, 0);
         assert_eq!(std::fs::metadata(&current)?.modified()?, before);
         assert!(!root.join("stale.txt").exists());
-        assert!(root.join(crate::owned_output::OWNERSHIP_MARKER).is_file());
-        // Ambiguous ownership must fail before anything is removed.
-        crate::owned_output::mark_human_authored(&root)?;
-        std::fs::write(root.join("precious.txt"), "human work")?;
-        assert!(artifact.write(repo.path()).is_err());
-        assert_eq!(
-            std::fs::read_to_string(root.join("precious.txt"))?,
-            "human work"
-        );
+        assert!(artifact.check(&sources)?.is_empty());
+        let nested = root.join("manual");
+        std::fs::create_dir(&nested)?;
+        crate::owned_output::mark_human_authored(&nested)?;
+        let precious = root.join("precious.txt");
+        std::fs::write(&precious, "human work")?;
+        assert!(artifact.write(&sources).is_err());
+        assert_eq!(std::fs::read_to_string(&precious)?, "human work");
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(nested.join(crate::owned_output::HUMAN_AUTHORED_MARKER))?;
+            let outside = repo.path().join("outside.txt");
+            std::fs::write(&outside, "outside")?;
+            std::os::unix::fs::symlink(&outside, nested.join("linked.txt"))?;
+            assert!(artifact.write(&sources).is_err());
+            assert_eq!(std::fs::read_to_string(&precious)?, "human work");
+            assert_eq!(std::fs::read_to_string(outside)?, "outside");
+        }
         Ok(())
     }
 
-    /// Two artifacts writing the same directory would each report the other's
-    /// files as `Extra`, and each would delete the other's on write.
-    ///
-    /// CONTAINMENT, not equality. This asserted string equality until R1,
-    /// which introduced the repo's first nested pair: the `ErrorCode` enum
-    /// lands in `crates/talkbank-model/src/errors/codes`, INSIDE the
-    /// `DiagnosticKind` registry's `crates/talkbank-model/src/errors`. Equality
-    /// passes on that. If the outer row ever became `WholeDirectory`,
-    /// pruning would delete the inner artifact's
-    /// committed output, and `committed_files` walks recursively so it would
-    /// report it as `Extra` first.
-    ///
-    /// SURVIVES a type: the hazard is a relationship between two `&'static
-    /// str` constants and what the filesystem does with them, which no
-    /// signature here can see.
+    /// Guards: An obstructed output refuses publication during observation or preserves stale
+    ///   files when a subsequent write fails. Completing a retry then retires those files.
+    /// Kind: journey
+    /// Not a type: A generated filename does not determine whether its destination currently
+    ///   holds a directory. The adapter must refuse an observed obstruction before mutation. A
+    ///   ready plan records observed entries without controlling later filesystem changes. The
+    ///   native no-clobber install must reject a new obstruction and clean up its staged sibling.
+    /// State: An isolated output root supplies real existing bytes and an obstructing directory
+    ///   inserted on both sides of preparation. The case alias control uses the native filesystem's
+    ///   spelling rules.
+    /// Concurrency: Each ownership case uses a separate temporary repository. A sequential setup
+    ///   reproduces the exact interleaving between observation and the later write.
     #[test]
-    fn no_artifact_root_contains_another() {
-        for outer in BOOTSTRAP_ARTIFACTS.iter().chain(ARTIFACTS) {
-            for inner in BOOTSTRAP_ARTIFACTS.iter().chain(ARTIFACTS) {
-                if std::ptr::eq(outer, inner) {
-                    continue;
+    fn obstructed_artifact_preserves_previous_bytes_and_defers_pruning() -> Result<()> {
+        for ownership in [Ownership::NamedFiles, Ownership::WholeDirectory] {
+            let repo = tempfile::tempdir()?;
+            let artifact = Artifact {
+                what: "test output",
+                root: "generated",
+                ownership,
+                build: |_| {
+                    Ok(BTreeMap::from([
+                        ("first.txt".into(), "new first".into()),
+                        ("last.txt".into(), "new last".into()),
+                    ]))
+                },
+            };
+            let root = artifact.path(repo.path());
+            if matches!(ownership, Ownership::WholeDirectory) {
+                artifact.write(&ArtifactSources::new(repo.path()))?;
+                std::fs::remove_file(root.join("last.txt"))?;
+            }
+            let obstruction = root.join("last.txt");
+            std::fs::create_dir_all(&obstruction)?;
+            let first = root.join("first.txt");
+            let extra = root.join("extra.txt");
+            std::fs::write(&first, "old first")?;
+            std::fs::write(&extra, "previous extra")?;
+
+            assert!(artifact.write(&ArtifactSources::new(repo.path())).is_err());
+            assert_eq!(std::fs::read_to_string(&first)?, "old first");
+            assert_eq!(std::fs::read_to_string(&extra)?, "previous extra");
+
+            std::fs::remove_dir(&obstruction)?;
+            let alias = root.join("LAST.txt");
+            std::fs::write(&alias, "alternate spelling")?;
+            if obstruction.exists() {
+                let Err(error) = artifact.write(&ArtifactSources::new(repo.path())) else {
+                    anyhow::bail!("generated output accepted a spelling alias");
+                };
+                assert!(format!("{error:#}").contains("spelling on disk"));
+                assert_eq!(std::fs::read_to_string(&first)?, "old first");
+                assert_eq!(std::fs::read_to_string(&alias)?, "alternate spelling");
+                assert_eq!(std::fs::read_to_string(&extra)?, "previous extra");
+            }
+            std::fs::remove_file(alias)?;
+
+            let files = (artifact.build)(&ArtifactSources::new(repo.path()))?;
+            let plan = PublicationPlan::prepare(&root, ownership, &files)?;
+            std::fs::create_dir(&obstruction)?;
+            let entries = std::fs::read_dir(&root)?.count();
+            assert!(plan.publish(drop).is_err());
+            assert_eq!(std::fs::read_dir(&root)?.count(), entries);
+            assert_eq!(std::fs::read_to_string(&first)?, "new first");
+            assert_eq!(std::fs::read_to_string(&extra)?, "previous extra");
+
+            std::fs::remove_dir(&obstruction)?;
+            assert_eq!(artifact.write(&ArtifactSources::new(repo.path()))?, 1);
+            assert_eq!(std::fs::read_to_string(obstruction)?, "new last");
+            match ownership {
+                Ownership::WholeDirectory => assert!(!extra.exists()),
+                Ownership::NamedFiles => {
+                    assert_eq!(std::fs::read_to_string(extra)?, "previous extra");
                 }
-                assert!(
-                    !inner.root.starts_with(outer.root),
-                    "{} is inside {}, so a WholeDirectory clear of the outer \
-                     would delete the inner's committed output",
-                    inner.root,
-                    outer.root
-                );
             }
         }
-    }
-
-    /// A `WholeDirectory` artifact deletes everything in its root, so pointing
-    /// one at a directory with another producer in it destroys that producer's
-    /// output. `tests/integration/generated/` is exactly that case and is
-    /// deliberately `NamedFiles`.
-    ///
-    /// SURVIVES a type: the hazard is a relationship between a constant in this
-    /// file and what some other program writes, which no signature here can see.
-    #[test]
-    fn the_shared_generated_directory_is_not_claimed_wholesale() {
-        let shared = ARTIFACTS
-            .iter()
-            .find(|a| a.root.ends_with("tests/integration/generated"))
-            .expect("the Rust test bodies artifact");
-        assert!(
-            matches!(shared.ownership, Ownership::NamedFiles { .. }),
-            "bootstrap_reference_corpus also writes into {}; claiming it \
-             wholesale deleted reference_corpus.rs and broke the build on \
-             2026-07-29",
-            shared.root
-        );
+        Ok(())
     }
 }

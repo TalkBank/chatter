@@ -1,14 +1,12 @@
 //! Typed main-tier projection for the current `%wor` policy.
 
+use super::placement::{PlacedWorSlot, WorPlacement};
 use super::{
-    CountMatchedWorTimings, MainWorSlotCount, MissingWorTimings, WorTierSlotCount,
-    WorTimingBinding, WorTimingDrift,
+    CountMatchedWorTimings, MainWorSlotCount, MissingWorTimings, WorTimingBinding, WorTimingDrift,
 };
-use crate::alignment::helpers::{
-    TierDomain, WordItem, admit_text_for_tier, is_tag_marker_separator, walk_words,
-};
-use crate::model::dependent_tier::WorItem;
-use crate::model::{MainTier, Separator, UtteranceContent, WorTier, Word, WriteChat};
+use crate::alignment::helpers::{TierDomain, TierWord, WordItem, walk_words};
+use crate::model::dependent_tier::wor::{WorItem, WorSeparator};
+use crate::model::{MainTier, ReplacedWord, UntranscribedStretch, UtteranceContent, WorTier, Word};
 use schemars::JsonSchema;
 
 /// Main-tier membership rule used by a `%wor` timing binding.
@@ -31,10 +29,9 @@ impl WorSlotMembershipPolicy {
     /// The ONE owner of `%wor` membership, and public on purpose.
     /// `WorMainTierProjection::from_main` admits its slots through it, and
     /// a consumer that needs the answer for a single word asks
-    /// here instead of restating `counts_for_tier(word, TierDomain::Wor)`
-    /// beside its own walk. Whole-main-tier consumers use the projection,
-    /// which also retains the selected words' producing root content; split
-    /// consumers no longer reconstruct membership beside an independent walk.
+    /// here instead of restating `TierWord::admit(word, TierDomain::Wor)`
+    /// beside its own walk. Projection and count-only consumers use the same
+    /// ordered selection. Projection also retains the producing root content.
     /// A replaced word is admitted by its ORIGINAL, as the projection admits it.
     ///
     /// This is membership evidence, not CHAT validity or timestamp admission.
@@ -42,16 +39,51 @@ impl WorSlotMembershipPolicy {
     /// regardless of endpoint order or numeric range. Other nonempty spellings
     /// still pass through the word-category and untranscribed-material rules.
     pub fn admits(self, word: &Word) -> bool {
-        self.admit_text(word).is_some()
+        matches!(self.slot(word), Some(WorMainSlot::Word(_)))
     }
 
-    fn admit_text(self, word: &Word) -> Option<crate::model::NonEmptyStr<'_>> {
-        match self {
-            WorSlotMembershipPolicy::FilteredLexicalV1 => {
-                admit_text_for_tier(word, TierDomain::Wor)
-            }
+    /// The proof that one main-tier word is the optional `%wor` slot of an
+    /// untranscribed stretch: a canonical `xxx`, `yyy` or `www`, with or
+    /// without a form or language marker or a part-of-speech tag. The
+    /// proof's `kind()` says which. Such a word is never a word slot
+    /// ([`Self::admits`] is false for it) and is never offered to an
+    /// aligner: it is not alignable speech, and a time set on it is the time
+    /// of the stretch. Compounds and phonetic spellings are not stretches.
+    ///
+    /// The answer is [`UntranscribedStretch::admit`]'s, the same one
+    /// [`WorItem::from_word`] takes for a written `%wor` word, so a word is
+    /// a stretch on both tiers or on neither.
+    #[must_use]
+    pub fn untranscribed_stretch(self, word: &Word) -> Option<UntranscribedStretch<&Word>> {
+        match self.slot(word)? {
+            WorMainSlot::Untranscribed(stretch) => Some(stretch),
+            WorMainSlot::Word(_) => None,
         }
     }
+
+    /// Whether [`Self::untranscribed_stretch`] holds for this word, for a
+    /// caller that only needs the answer: true for `xxx`, `yyy` and `www`.
+    #[must_use]
+    pub fn is_untranscribed_stretch(self, word: &Word) -> bool {
+        self.untranscribed_stretch(word).is_some()
+    }
+
+    /// The one classification of a main-tier word against `%wor`.
+    fn slot(self, word: &Word) -> Option<WorMainSlot<'_>> {
+        match self {
+            Self::FilteredLexicalV1 => match UntranscribedStretch::admit(word) {
+                Ok(stretch) => Some(WorMainSlot::Untranscribed(stretch)),
+                Err(word) => TierWord::admit(word, TierDomain::Wor).map(WorMainSlot::Word),
+            },
+        }
+    }
+}
+
+/// What a main-tier word is to `%wor`: a required word slot or the optional
+/// slot of an untranscribed stretch.
+enum WorMainSlot<'main> {
+    Word(TierWord<'main>),
+    Untranscribed(UntranscribedStretch<&'main Word>),
 }
 
 /// Main-tier content projected through one named `%wor` membership policy.
@@ -66,6 +98,7 @@ pub struct WorMainTierProjection<'main> {
     main: &'main MainTier,
     policy: WorSlotMembershipPolicy,
     items: Vec<WorMainTierProjectionItem<'main>>,
+    slot_count: MainWorSlotCount,
 }
 
 /// The producing top-level content of one canonical `%wor` word slot.
@@ -124,16 +157,19 @@ impl std::fmt::Debug for WorSourceContent<'_> {
 
 impl<'main> WorSourceContent<'main> {
     /// The exact main tier from whose projection this location was issued.
-    pub fn source(self) -> &'main MainTier {
+    #[must_use]
+    pub const fn source(self) -> &'main MainTier {
         self.main
     }
 
     /// Position within the producing main tier's top-level content.
-    pub fn index(self) -> usize {
+    #[must_use]
+    pub const fn index(self) -> usize {
         self.index
     }
 
     /// The borrowed root content item, including its surrounding annotations.
+    #[must_use]
     pub fn content(self) -> &'main UtteranceContent {
         &self.main.content.content[self.index]
     }
@@ -142,89 +178,140 @@ impl<'main> WorSourceContent<'main> {
 /// A selected lexical word retains the root association issued by its producer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ProjectedWorWord<'main> {
-    word: &'main Word,
-    display_text: crate::model::NonEmptyStr<'main>,
+    selected: TierWord<'main>,
     source_content: WorSourceContent<'main>,
 }
 
-impl<'main> ProjectedWorWord<'main> {
-    pub(super) fn display_text(self) -> crate::model::NonEmptyStr<'main> {
-        self.display_text
+/// A main-tier `xxx`, `yyy` or `www` and its producing root: the optional
+/// slot of an untranscribed stretch. A distinct type from [`ProjectedWorWord`], so no
+/// word slot, count or display text can be made from it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ProjectedWorStretch<'main> {
+    word: UntranscribedStretch<&'main Word>,
+    source_content: WorSourceContent<'main>,
+}
+
+impl<'main> ProjectedWorStretch<'main> {
+    pub(super) const fn word(self) -> &'main Word {
+        self.word.borrowed()
     }
 
-    pub(super) fn word(self) -> &'main Word {
-        self.word
+    pub(super) const fn kind(self) -> crate::model::UntranscribedStatus {
+        self.word.kind()
     }
 
-    pub(super) fn source_content(self) -> WorSourceContent<'main> {
+    pub(super) const fn source_content(self) -> WorSourceContent<'main> {
         self.source_content
     }
 }
 
+impl<'main> ProjectedWorWord<'main> {
+    pub(super) const fn display_text(self) -> crate::model::NonEmptyStr<'main> {
+        self.selected.text()
+    }
+
+    pub(super) const fn word(self) -> &'main Word {
+        self.selected.word()
+    }
+
+    pub(super) const fn source_content(self) -> WorSourceContent<'main> {
+        self.source_content
+    }
+
+    /// The word a generated `%wor` carries for this slot, unlocated and with
+    /// no bullet: the slot's display spelling with the structure a parser
+    /// reads back from it. A phonetic main-tier word stays one phonetic form
+    /// with its `@u`, since its spelling may hold `+` or `~` as phonetic
+    /// text; any other spelling becomes text and join items, so a linkage
+    /// keeps its `_` as a join item, never as text.
+    pub(super) fn display_word(self) -> Word {
+        let unlocated = crate::Location::Unlocated;
+        let main = self.word();
+        // Spelling admission decided whether the word is a phonetic form.
+        if let Some(phonetic) = main.phonetic_leaf() {
+            return Word::from_marked_content(
+                unlocated,
+                crate::model::WordContents::single(phonetic.clone()),
+                None,
+                Some(crate::model::WordSuffix::Form(crate::model::FormType::U)),
+            );
+        }
+        Word::from_marked_content(unlocated, display_contents(main), None, None)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
-enum WorMainTierProjectionItem<'main> {
+pub(super) enum WorMainTierProjectionItem<'main> {
     Slot(ProjectedWorWord<'main>),
-    Separator(&'main Separator),
+    Stretch(ProjectedWorStretch<'main>),
+    Separator(WorSeparator, crate::Location),
+}
+
+/// Count the same admissions as projection without retaining a word buffer.
+pub(super) fn count_main_slots(main: &MainTier) -> MainWorSlotCount {
+    visit_main_slots(main, WorSlotMembershipPolicy::FilteredLexicalV1, |_| ())
+}
+
+/// One traversal grants both the selected words and their producing content.
+/// The result is the population observed by this exact traversal.
+pub(super) fn visit_main_slots<'main>(
+    main: &'main MainTier,
+    policy: WorSlotMembershipPolicy,
+    mut selected_item: impl FnMut(WorMainTierProjectionItem<'main>),
+) -> MainWorSlotCount {
+    let mut slot_count = 0;
+    for (index, root) in main.content.content.iter().enumerate() {
+        let source_content = WorSourceContent { main, index };
+        walk_words(
+            std::slice::from_ref(root),
+            Some(TierDomain::Wor),
+            &mut |item| match item {
+                WordItem::Word(word) | WordItem::ReplacedWord(ReplacedWord { word, .. }) => {
+                    selected_item(match policy.slot(word) {
+                        Some(WorMainSlot::Word(selected)) => {
+                            slot_count += 1;
+                            WorMainTierProjectionItem::Slot(ProjectedWorWord {
+                                selected,
+                                source_content,
+                            })
+                        }
+                        Some(WorMainSlot::Untranscribed(word)) => {
+                            WorMainTierProjectionItem::Stretch(ProjectedWorStretch {
+                                word,
+                                source_content,
+                            })
+                        }
+                        None => return,
+                    });
+                }
+                WordItem::Separator(separator) => {
+                    if let Some((marker, location)) = WorSeparator::from_main(separator) {
+                        selected_item(WorMainTierProjectionItem::Separator(marker, location));
+                    }
+                }
+            },
+        );
+    }
+    MainWorSlotCount(slot_count)
 }
 
 impl<'main> WorMainTierProjection<'main> {
     pub(crate) fn from_main(main: &'main MainTier) -> Self {
         let policy = WorSlotMembershipPolicy::FilteredLexicalV1;
         let mut items = Vec::new();
-        for (index, root) in main.content.content.iter().enumerate() {
-            let source_content = WorSourceContent { main, index };
-            walk_words(
-                std::slice::from_ref(root),
-                Some(TierDomain::Wor),
-                &mut |item| match item {
-                    WordItem::Word(word) => {
-                        if let Some(display_text) = policy.admit_text(word) {
-                            items.push(WorMainTierProjectionItem::Slot(ProjectedWorWord {
-                                word,
-                                display_text,
-                                source_content,
-                            }));
-                        }
-                    }
-                    WordItem::ReplacedWord(replaced) => {
-                        if let Some(display_text) = policy.admit_text(&replaced.word) {
-                            items.push(WorMainTierProjectionItem::Slot(ProjectedWorWord {
-                                word: &replaced.word,
-                                display_text,
-                                source_content,
-                            }));
-                        }
-                    }
-                    WordItem::Separator(separator) => {
-                        if is_tag_marker_separator(separator) {
-                            items.push(WorMainTierProjectionItem::Separator(separator));
-                        }
-                    }
-                },
-            );
-        }
+        let slot_count = visit_main_slots(main, policy, |item| items.push(item));
         Self {
             main,
             policy,
             items,
+            slot_count,
         }
     }
 
     /// Membership policy that produced this projection.
-    pub fn membership_policy(&self) -> WorSlotMembershipPolicy {
+    #[must_use]
+    pub const fn membership_policy(&self) -> WorSlotMembershipPolicy {
         self.policy
-    }
-
-    /// Main-tier word slots selected by this projection. Crate-private on
-    /// purpose: a consumer outside the model that wants the slots wants to
-    /// pair them with a `%wor` tier, and that pairing is `bind_timing`'s
-    /// (a hand zip of these slots was one of three reviewed drafts of the
-    /// sanitizer on 2026-09-08).
-    pub(crate) fn slots(&self) -> impl Iterator<Item = &'main Word> + '_ {
-        self.items.iter().filter_map(|item| match item {
-            WorMainTierProjectionItem::Slot(word) => Some(word.word()),
-            WorMainTierProjectionItem::Separator(_) => None,
-        })
     }
 
     /// Producing root content for every selected word, in canonical slot order.
@@ -235,31 +322,45 @@ impl<'main> WorMainTierProjection<'main> {
     pub fn source_content(&self) -> impl Iterator<Item = WorSourceContent<'main>> + '_ {
         self.items.iter().filter_map(|item| match item {
             WorMainTierProjectionItem::Slot(word) => Some(word.source_content()),
-            WorMainTierProjectionItem::Separator(_) => None,
+            WorMainTierProjectionItem::Stretch(_) | WorMainTierProjectionItem::Separator(..) => {
+                None
+            }
         })
     }
 
     /// Number of selected main-tier word slots.
-    pub fn slot_count(&self) -> MainWorSlotCount {
-        MainWorSlotCount(self.slots().count())
+    #[must_use]
+    pub const fn slot_count(&self) -> MainWorSlotCount {
+        self.slot_count
     }
 
     /// Derive a serializable `%wor` tier from this exact projection.
     ///
     /// The visible word text is display material. Lexical identity remains on
     /// the borrowed main-tier word and the inline bullet carries timing.
+    /// A main-tier `xxx`, `yyy` or `www` yields its optional slot only when
+    /// it carries an inline time, so a tier that times none is generated
+    /// exactly as a tier with no such marker.
+    #[must_use]
     pub fn generate_tier(&self) -> WorTier {
         let items = self
             .items
             .iter()
-            .map(|item| match item {
+            .filter_map(|item| match item {
                 WorMainTierProjectionItem::Slot(word) => {
-                    WorItem::Word(Box::new(wor_display_word_from_main(*word)))
+                    Some(WorItem::from_word(wor_display_word_from_main(*word)))
                 }
-                WorMainTierProjectionItem::Separator(separator) => WorItem::Separator {
-                    text: separator.to_chat_string(),
-                    location: separator.location(),
-                },
+                WorMainTierProjectionItem::Stretch(stretch) => {
+                    stretch.word().inline_bullet.clone().map(|bullet| {
+                        WorItem::from_word(generated_stretch_word(stretch.kind(), bullet))
+                    })
+                }
+                WorMainTierProjectionItem::Separator(marker, location) => {
+                    Some(WorItem::Separator {
+                        marker: *marker,
+                        location: *location,
+                    })
+                }
             })
             .collect();
 
@@ -298,54 +399,90 @@ impl<'main> WorMainTierProjection<'main> {
 
     /// Bind a known-present `%wor` tier without introducing an absence state.
     ///
-    /// Equal counts admit the correspondence check; they do not prove lexical
-    /// correspondence or timing validity. The optional-tier entry point delegates
-    /// here so both routes share the same membership and count comparison.
+    /// Unique positional placement admits the correspondence check. It does
+    /// not prove lexical correspondence or timing validity.
     pub fn bind_present_timing(
         self,
         wor: &'main WorTier,
     ) -> Result<CountMatchedWorTimings<'main>, WorTimingDrift> {
         let main_count = self.slot_count();
         let policy = self.policy;
-        let wor_count = WorTierSlotCount(wor.word_count());
-        if main_count.get() != wor_count.get() {
-            return Err(WorTimingDrift {
-                policy,
-                main_count,
-                wor_count,
-            });
+        let mut placement = WorPlacement::new(wor.recorded_slots());
+        let mut slots = Vec::with_capacity(main_count.get().min(wor.items.len()));
+        let mut stretches = Vec::new();
+        let mut collect = |placed| match placed {
+            PlacedWorSlot::Word(slot) => slots.push(slot),
+            PlacedWorSlot::Stretch(stretch) => stretches.push(stretch),
+        };
+        for item in self.items {
+            match item {
+                WorMainTierProjectionItem::Slot(word) => placement.observe_word(word, &mut collect),
+                WorMainTierProjectionItem::Stretch(stretch) => {
+                    placement.observe_stretch(stretch, &mut collect);
+                }
+                WorMainTierProjectionItem::Separator(..) => {}
+            }
         }
-
-        let main_slots = self
-            .items
-            .into_iter()
-            .filter_map(|item| match item {
-                WorMainTierProjectionItem::Slot(word) => Some(word),
-                WorMainTierProjectionItem::Separator(_) => None,
-            })
-            .collect();
-        let wor_slots = wor.words().collect();
+        placement.finish(policy, main_count)?;
 
         Ok(CountMatchedWorTimings {
             policy,
-            main_slots,
-            wor_slots,
+            tier: wor,
+            slots,
+            stretches,
         })
     }
 }
 
-fn wor_display_word_from_main(projected: ProjectedWorWord<'_>) -> Word {
-    // A display projection is generated, not read from source.
-    let mut display_word = Word::new(
-        crate::Location::Unlocated,
-        crate::model::WordText::from(projected.display_text.into_owned()),
-    );
-    display_word
-        .inline_bullet
-        .clone_from(&projected.word.inline_bullet);
-    display_word
+/// The items of an orthographic word's display word: its cleaned spelling
+/// as admitted text runs, a shortening's omitted text restored in place, and
+/// each linkage join kept as its item, so the generated word reads back as
+/// these items. Runs are joined from the word's own admitted text, never
+/// built from a string.
+fn display_contents(word: &Word) -> crate::model::WordContents {
+    use crate::model::content::word::{LexicalContribution, WordLeaf};
+    use crate::model::{ShorteningItem, WordContent};
+    let mut items = crate::model::WordContents::default();
+    for part in word.lexical_parts() {
+        match (part.leaf(), part.contribution()) {
+            (
+                WordLeaf::Item(WordContent::Text(text))
+                | WordLeaf::ShorteningItem(ShorteningItem::Text(text)),
+                LexicalContribution::Spoken(_) | LexicalContribution::Omitted(_),
+            ) => items.push_text(text.clone()),
+            (_, LexicalContribution::Linkage) => items.push_join(crate::model::Join::Linkage),
+            (
+                _,
+                LexicalContribution::Spoken(_)
+                | LexicalContribution::Omitted(_)
+                | LexicalContribution::Repeated(_)
+                | LexicalContribution::Structural,
+            ) => {}
+        }
+    }
+    items
 }
 
-pub(super) fn canonical_wor_display_text(word: &Word) -> &str {
-    word.cleaned_text()
+/// The word a generated `%wor` writes for a timed main-tier `xxx`, `yyy`
+/// or `www`: the bare marker of that kind holding the stretch's time,
+/// unlocated. Its admission as a stretch item is [`WorItem::from_word`]'s,
+/// like every other written word's.
+fn generated_stretch_word(
+    kind: crate::model::UntranscribedStatus,
+    bullet: crate::model::Bullet,
+) -> Word {
+    Word::new(
+        crate::Location::Unlocated,
+        crate::WordText::from(kind.word_text()),
+    )
+    .with_inline_bullet(bullet)
+}
+
+fn wor_display_word_from_main(projected: ProjectedWorWord<'_>) -> Word {
+    // A display projection is generated, not read from source.
+    let mut display_word = projected.display_word();
+    display_word
+        .inline_bullet
+        .clone_from(&projected.word().inline_bullet);
+    display_word
 }

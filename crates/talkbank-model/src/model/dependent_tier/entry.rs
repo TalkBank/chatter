@@ -1,20 +1,18 @@
-//! Line wrapper pairing a [`DependentTier`] with its source separator.
+//! Line wrapper pairing a [`DependentTier`] with its source content geometry.
 //!
 //! Mirrors the [`Linker`](crate::model::Linker) pattern: the tier's
 //! classification and payload live in [`DependentTier`], and
-//! [`DependentTierEntry`] pairs it with the `colon tab trailing_space?`
-//! separator between the `%label:` and the tier content. The separator is
-//! provenance only (`#[serde(skip)]` / `#[schemars(skip)]` /
+//! [`DependentTierEntry`] pairs it with the span of its content in the source,
+//! which is provenance only (`#[serde(skip)]` / `#[schemars(skip)]` /
 //! `#[semantic_eq(skip)]`), so the serialized form stays exactly that of
-//! [`DependentTier`] and two entries carrying the same tier at different
-//! separators compare semantically equal.
+//! [`DependentTier`].
 //!
 //! # CHAT Format References
 //!
-//! - [Dependent Tiers](https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers)
+//! - [Dependent Tiers](https://talkbank.org/0info/manuals/CHAT.html#DependentTiers)
 
 use super::DependentTier;
-use crate::model::{TierSeparator, WriteChat};
+use crate::model::WriteChat;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talkbank_derive::{SemanticEq, SpanShift};
@@ -39,7 +37,7 @@ impl DependentTierContentSpan {
     /// prove; this is the one place that checks both order and containment.
     /// The producer owns the evidence that the boundaries really are its
     /// separator and line ending.
-    pub fn try_new(
+    pub const fn try_new(
         tier: crate::Span,
         body_start: usize,
         body_end: usize,
@@ -51,13 +49,12 @@ impl DependentTierContentSpan {
     }
 }
 
-/// One dependent-tier source line: a [`DependentTier`] plus the separator
-/// between its `%label:` and its content.
+/// One dependent-tier source line: a [`DependentTier`] plus the source
+/// geometry of its content.
 ///
 /// The serialized form (JSON wire and schema) is exactly that of
-/// [`DependentTier`] (`#[serde(transparent)]`); `separator` is provenance
-/// used only by source-spacing validation (E758) to detect illegal trailing
-/// whitespace after the tab. Deliberately no `Deref` to `DependentTier`:
+/// [`DependentTier`] (`#[serde(transparent)]`); the content span is
+/// provenance that no wire payload can supply. Deliberately no `Deref` to `DependentTier`:
 /// callers access `.tier` explicitly, and pattern-matching a dependent tier
 /// kind always needs the concrete enum regardless.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
@@ -66,18 +63,20 @@ impl DependentTierContentSpan {
 pub struct DependentTierEntry {
     /// The dependent tier's classification and payload.
     pub tier: DependentTier,
-    /// The `colon tab trailing_space?` separator between the `%label:` and
-    /// the tier content. Provenance only: E758 (illegal trailing space) is
-    /// detected from this field; the JSON wire and schema are unchanged.
-    #[serde(skip)]
-    #[schemars(skip)]
-    #[semantic_eq(skip)]
-    pub separator: TierSeparator,
     // No wire payload can manufacture parser-produced source geometry.
     #[serde(skip)]
     #[schemars(skip)]
     #[semantic_eq(skip)]
     source_content: Option<DependentTierContentSpan>,
+    /// The parser's record of what it recovered from in this tier: private,
+    /// so it travels with every copy and move of the entry, and an
+    /// assignment to `tier` keeps it. The utterance writes it, joined with
+    /// its other tiers' records, as `recovered`.
+    #[serde(skip, default = "crate::model::TierRecord::none")]
+    #[schemars(skip)]
+    #[semantic_eq(skip)]
+    #[span_shift(skip)]
+    recovery: crate::model::TierRecord,
 }
 
 impl DependentTierEntry {
@@ -91,6 +90,7 @@ impl DependentTierEntry {
     /// Deliberately an inherent forward rather than a `Deref` to
     /// [`DependentTier`]: matching on a tier needs the concrete enum, so the
     /// type keeps making callers say `.tier` when they mean the tier itself.
+    #[must_use]
     pub fn kind(&self) -> &str {
         self.tier.kind()
     }
@@ -100,6 +100,7 @@ impl DependentTierEntry {
     /// Forwards to [`DependentTier::location`], with the same reasoning as
     /// [`Self::kind`]. For the content without the prefix, see
     /// [`Self::content_span`].
+    #[must_use]
     pub fn location(&self) -> crate::Location {
         self.tier.location()
     }
@@ -113,37 +114,73 @@ impl DependentTierEntry {
     /// Constructed and JSON-imported entries have unknown evidence (`None`),
     /// even when their payload happens to carry a nonempty source span.
     /// This locates the original source, not newly rendered model text.
+    #[must_use]
     pub fn content_span(&self) -> Option<crate::Span> {
         self.source_content.map(|body| body.0)
     }
 
-    /// Retain body geometry produced while lowering this original source tier.
-    pub fn record_content_span(&mut self, body: DependentTierContentSpan) {
-        self.source_content = Some(body);
-    }
-
-    /// Wraps `tier` with a clean separator (single tab, no trailing spaces).
-    pub fn new(tier: DependentTier) -> Self {
+    /// Admit a lowered tier together with the geometry of its original source.
+    #[must_use]
+    pub const fn from_source(
+        tier: DependentTier,
+        content: Option<DependentTierContentSpan>,
+    ) -> Self {
         Self {
             tier,
-            separator: TierSeparator::CLEAN,
-            source_content: None,
+            source_content: content,
+            recovery: crate::model::TierRecord::NONE,
         }
     }
 
-    /// Wraps `tier` with an explicit `separator` (parser provenance).
-    pub fn with_separator(tier: DependentTier, separator: TierSeparator) -> Self {
-        Self {
-            tier,
-            separator,
-            source_content: None,
+    /// The parser's recovery record for this tier, when it recorded one.
+    ///
+    /// The record travels with every move and copy of this value. A tier
+    /// value built anew (from copied content, say) or read from JSON on its
+    /// own carries none, as any newly constructed value carries none: only an
+    /// utterance's wire carries the record, and reading an utterance places
+    /// it back on its tiers.
+    #[must_use]
+    pub const fn recovery(&self) -> Option<crate::model::RecoveryRecord> {
+        self.recovery.get()
+    }
+
+    /// Add `record` to this tier's recovery record: never lowered.
+    pub(crate) fn record(&mut self, record: crate::model::RecoveryRecord) {
+        self.recovery.add(record);
+    }
+
+    /// Record what a parser's lowering of this tier reported (`parse`): a
+    /// damaged tier records a recovery in its own alignment domain, or with
+    /// none when no relationship reads it (`%com`, a user-defined or
+    /// unsupported tier), so damage in one tier never withdraws another's.
+    pub fn record_parse(&mut self, parse: crate::TierParse) {
+        match parse {
+            crate::TierParse::Damaged(_) => {
+                self.record(crate::model::RecoveryRecord::of_domain(self.health_tier()));
+            }
+            crate::TierParse::Clean => {}
         }
+    }
+
+    /// The alignment domain this tier belongs to, when a relationship
+    /// reads it: none for `%com`, a user-defined or an unsupported tier.
+    pub(crate) fn health_tier(&self) -> Option<crate::model::ParseHealthTier> {
+        crate::generated::dependent_tier_labels::StandardDependentTierKind::from_label(self.kind())
+            .and_then(
+                crate::generated::dependent_tier_labels::StandardDependentTierKind::health_tier,
+            )
+    }
+
+    /// Wraps `tier`, with no recorded source geometry.
+    #[must_use]
+    pub const fn new(tier: DependentTier) -> Self {
+        Self::from_source(tier, None)
     }
 }
 
 impl From<DependentTier> for DependentTierEntry {
-    /// Wraps `tier` with a clean separator, for programmatic construction
-    /// (tests, builders) where the source separator is not meaningful.
+    /// Wraps `tier`, for programmatic construction (tests, builders) where
+    /// no source geometry exists.
     fn from(tier: DependentTier) -> Self {
         Self::new(tier)
     }
@@ -161,33 +198,5 @@ impl std::fmt::Display for DependentTierEntry {
     /// Formats this entry's tier line using its canonical CHAT serialization.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.write_chat(f)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::Span;
-    use crate::model::{SemanticEq, TextTier};
-
-    /// The separator is provenance only: two entries wrapping semantically
-    /// equal tiers at different separators compare semantically equal.
-    #[test]
-    fn separator_is_not_semantic() {
-        use crate::model::RecoveryText;
-
-        let content = RecoveryText::new("hello").expect("literal is non-empty");
-        let a = DependentTierEntry::with_separator(
-            DependentTier::Eng(TextTier::new(crate::Location::Unlocated, content.clone())),
-            TierSeparator::CLEAN,
-        );
-        let b = DependentTierEntry::with_separator(
-            DependentTier::Eng(TextTier::new(crate::Location::Unlocated, content)),
-            TierSeparator::with_trailing_space(Span::new(3, 5)),
-        );
-        assert!(
-            a.semantic_eq(&b),
-            "entry separator must not affect semantic eq"
-        );
     }
 }

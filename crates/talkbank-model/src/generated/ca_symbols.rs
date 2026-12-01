@@ -64,32 +64,33 @@ pub enum CAElementType {
 
 impl CAElementType {
     /// Every variant, in registry order.
-    pub const ALL: &'static [CAElementType] = &[
-        CAElementType::Hardening,
-        CAElementType::PitchUp,
-        CAElementType::PitchDown,
-        CAElementType::PitchReset,
-        CAElementType::BlockedSegments,
-        CAElementType::Inhalation,
-        CAElementType::Constriction,
-        CAElementType::SuddenStop,
-        CAElementType::HurriedStart,
-        CAElementType::LaughInWord,
+    pub const ALL: &'static [Self] = &[
+        Self::Hardening,
+        Self::PitchUp,
+        Self::PitchDown,
+        Self::PitchReset,
+        Self::BlockedSegments,
+        Self::Inhalation,
+        Self::Constriction,
+        Self::SuddenStop,
+        Self::HurriedStart,
+        Self::LaughInWord,
     ];
 
     /// The CHAT symbol this variant is written as.
-    pub fn to_symbol(&self) -> &'static str {
+    #[must_use]
+    pub const fn to_symbol(&self) -> &'static str {
         match self {
-            CAElementType::Hardening => "⁑",
-            CAElementType::PitchUp => "↑",
-            CAElementType::PitchDown => "↓",
-            CAElementType::PitchReset => "↻",
-            CAElementType::BlockedSegments => "≠",
-            CAElementType::Inhalation => "∙",
-            CAElementType::Constriction => "∾",
-            CAElementType::SuddenStop => "⤆",
-            CAElementType::HurriedStart => "⤇",
-            CAElementType::LaughInWord => "Ἡ",
+            Self::Hardening => "⁑",
+            Self::PitchUp => "↑",
+            Self::PitchDown => "↓",
+            Self::PitchReset => "↻",
+            Self::BlockedSegments => "≠",
+            Self::Inhalation => "∙",
+            Self::Constriction => "∾",
+            Self::SuddenStop => "⤆",
+            Self::HurriedStart => "⤇",
+            Self::LaughInWord => "Ἡ",
         }
     }
 
@@ -97,67 +98,71 @@ impl CAElementType {
     ///
     /// Total, so a caller cannot reach a panicking "this was already checked"
     /// branch by forgetting a guard.
-    pub fn from_char(ch: char) -> Option<CAElementType> {
+    #[must_use]
+    pub const fn from_char(ch: char) -> Option<Self> {
         match ch {
-            '\u{2051}' => Some(CAElementType::Hardening),
-            '\u{2191}' => Some(CAElementType::PitchUp),
-            '\u{2193}' => Some(CAElementType::PitchDown),
-            '\u{21BB}' => Some(CAElementType::PitchReset),
-            '\u{2260}' => Some(CAElementType::BlockedSegments),
-            '\u{2219}' => Some(CAElementType::Inhalation),
-            '\u{223E}' => Some(CAElementType::Constriction),
-            '\u{2906}' => Some(CAElementType::SuddenStop),
-            '\u{2907}' => Some(CAElementType::HurriedStart),
-            '\u{1F29}' => Some(CAElementType::LaughInWord),
+            '\u{2051}' => Some(Self::Hardening),
+            '\u{2191}' => Some(Self::PitchUp),
+            '\u{2193}' => Some(Self::PitchDown),
+            '\u{21BB}' => Some(Self::PitchReset),
+            '\u{2260}' => Some(Self::BlockedSegments),
+            '\u{2219}' => Some(Self::Inhalation),
+            '\u{223E}' => Some(Self::Constriction),
+            '\u{2906}' => Some(Self::SuddenStop),
+            '\u{2907}' => Some(Self::HurriedStart),
+            '\u{1F29}' => Some(Self::LaughInWord),
             _ => None,
         }
     }
 
     /// Which notation this symbol belongs to. NOT implied by this type's name.
-    pub fn notation_family(&self) -> NotationFamily {
+    #[must_use]
+    pub const fn notation_family(&self) -> NotationFamily {
         match self {
-            CAElementType::Hardening => NotationFamily::ConversationAnalysis,
-            CAElementType::PitchUp => NotationFamily::ConversationAnalysis,
-            CAElementType::PitchDown => NotationFamily::ConversationAnalysis,
-            CAElementType::PitchReset => NotationFamily::ConversationAnalysis,
-            CAElementType::BlockedSegments => NotationFamily::Disfluency,
-            CAElementType::Inhalation => NotationFamily::ConversationAnalysis,
-            CAElementType::Constriction => NotationFamily::ConversationAnalysis,
-            CAElementType::SuddenStop => NotationFamily::ConversationAnalysis,
-            CAElementType::HurriedStart => NotationFamily::ConversationAnalysis,
-            CAElementType::LaughInWord => NotationFamily::ConversationAnalysis,
+            Self::Hardening
+            | Self::PitchUp
+            | Self::PitchDown
+            | Self::PitchReset
+            | Self::Inhalation
+            | Self::Constriction
+            | Self::SuddenStop
+            | Self::HurriedStart
+            | Self::LaughInWord => NotationFamily::ConversationAnalysis,
+            Self::BlockedSegments => NotationFamily::Disfluency,
         }
     }
 
     /// A one-line human meaning, the same text the book tables carry.
-    pub fn gloss(&self) -> &'static str {
+    #[must_use]
+    pub const fn gloss(&self) -> &'static str {
         match self {
-            CAElementType::Hardening => "Hardening",
-            CAElementType::PitchUp => "Shift to high pitch",
-            CAElementType::PitchDown => "Shift to low pitch",
-            CAElementType::PitchReset => "Pitch reset",
-            CAElementType::BlockedSegments => "Blocking, a word attack",
-            CAElementType::Inhalation => "Inhalation",
-            CAElementType::Constriction => "Constriction",
-            CAElementType::SuddenStop => "Sudden stop",
-            CAElementType::HurriedStart => "Hurried start",
-            CAElementType::LaughInWord => "Laugh inside a word",
+            Self::Hardening => "Hardening",
+            Self::PitchUp => "Shift to high pitch",
+            Self::PitchDown => "Shift to low pitch",
+            Self::PitchReset => "Pitch reset",
+            Self::BlockedSegments => "Blocking, a word attack",
+            Self::Inhalation => "Inhalation",
+            Self::Constriction => "Constriction",
+            Self::SuddenStop => "Sudden stop",
+            Self::HurriedStart => "Hurried start",
+            Self::LaughInWord => "Laugh inside a word",
         }
     }
 
     /// A CHAT main tier that uses this symbol and must parse.
-    pub fn example(&self) -> &'static str {
+    #[must_use]
+    pub const fn example(&self) -> &'static str {
         match self {
-            CAElementType::Hardening => "*PAR:\t⁑hello there .",
-            CAElementType::PitchUp => "*PAR:\t↑hello there .",
-            CAElementType::PitchDown => "*PAR:\t↓hello there .",
-            CAElementType::PitchReset => "*PAR:\t↻hello there .",
-            CAElementType::BlockedSegments => "*PAR:\t≠hello there .",
-            CAElementType::Inhalation => "*PAR:\t∙hello there .",
-            CAElementType::Constriction => "*PAR:\t∾hello there .",
-            CAElementType::SuddenStop => "*PAR:\t⤆hello there .",
-            CAElementType::HurriedStart => "*PAR:\t⤇hello there .",
-            CAElementType::LaughInWord => "*PAR:\tἩhello there .",
+            Self::Hardening => "*PAR:\t⁑hello there .",
+            Self::PitchUp => "*PAR:\t↑hello there .",
+            Self::PitchDown => "*PAR:\t↓hello there .",
+            Self::PitchReset => "*PAR:\t↻hello there .",
+            Self::BlockedSegments => "*PAR:\t≠hello there .",
+            Self::Inhalation => "*PAR:\t∙hello there .",
+            Self::Constriction => "*PAR:\t∾hello there .",
+            Self::SuddenStop => "*PAR:\t⤆hello there .",
+            Self::HurriedStart => "*PAR:\t⤇hello there .",
+            Self::LaughInWord => "*PAR:\tἩhello there .",
         }
     }
 }
@@ -215,42 +220,43 @@ pub enum CADelimiterType {
 
 impl CADelimiterType {
     /// Every variant, in registry order.
-    pub const ALL: &'static [CADelimiterType] = &[
-        CADelimiterType::Unsure,
-        CADelimiterType::Precise,
-        CADelimiterType::Creaky,
-        CADelimiterType::Softer,
-        CADelimiterType::SegmentRepetition,
-        CADelimiterType::Faster,
-        CADelimiterType::Slower,
-        CADelimiterType::Whisper,
-        CADelimiterType::Singing,
-        CADelimiterType::LowPitch,
-        CADelimiterType::HighPitch,
-        CADelimiterType::Louder,
-        CADelimiterType::SmileVoice,
-        CADelimiterType::BreathyVoice,
-        CADelimiterType::Yawn,
+    pub const ALL: &'static [Self] = &[
+        Self::Unsure,
+        Self::Precise,
+        Self::Creaky,
+        Self::Softer,
+        Self::SegmentRepetition,
+        Self::Faster,
+        Self::Slower,
+        Self::Whisper,
+        Self::Singing,
+        Self::LowPitch,
+        Self::HighPitch,
+        Self::Louder,
+        Self::SmileVoice,
+        Self::BreathyVoice,
+        Self::Yawn,
     ];
 
     /// The CHAT symbol this variant is written as.
-    pub fn to_symbol(&self) -> &'static str {
+    #[must_use]
+    pub const fn to_symbol(&self) -> &'static str {
         match self {
-            CADelimiterType::Unsure => "⁇",
-            CADelimiterType::Precise => "§",
-            CADelimiterType::Creaky => "⁎",
-            CADelimiterType::Softer => "°",
-            CADelimiterType::SegmentRepetition => "↫",
-            CADelimiterType::Faster => "∆",
-            CADelimiterType::Slower => "∇",
-            CADelimiterType::Whisper => "∬",
-            CADelimiterType::Singing => "∮",
-            CADelimiterType::LowPitch => "▁",
-            CADelimiterType::HighPitch => "▔",
-            CADelimiterType::Louder => "◉",
-            CADelimiterType::SmileVoice => "☺",
-            CADelimiterType::BreathyVoice => "♋",
-            CADelimiterType::Yawn => "Ϋ",
+            Self::Unsure => "⁇",
+            Self::Precise => "§",
+            Self::Creaky => "⁎",
+            Self::Softer => "°",
+            Self::SegmentRepetition => "↫",
+            Self::Faster => "∆",
+            Self::Slower => "∇",
+            Self::Whisper => "∬",
+            Self::Singing => "∮",
+            Self::LowPitch => "▁",
+            Self::HighPitch => "▔",
+            Self::Louder => "◉",
+            Self::SmileVoice => "☺",
+            Self::BreathyVoice => "♋",
+            Self::Yawn => "Ϋ",
         }
     }
 
@@ -258,89 +264,93 @@ impl CADelimiterType {
     ///
     /// Total, so a caller cannot reach a panicking "this was already checked"
     /// branch by forgetting a guard.
-    pub fn from_char(ch: char) -> Option<CADelimiterType> {
+    #[must_use]
+    pub const fn from_char(ch: char) -> Option<Self> {
         match ch {
-            '\u{2047}' => Some(CADelimiterType::Unsure),
-            '\u{A7}' => Some(CADelimiterType::Precise),
-            '\u{204E}' => Some(CADelimiterType::Creaky),
-            '\u{B0}' => Some(CADelimiterType::Softer),
-            '\u{21AB}' => Some(CADelimiterType::SegmentRepetition),
-            '\u{2206}' => Some(CADelimiterType::Faster),
-            '\u{2207}' => Some(CADelimiterType::Slower),
-            '\u{222C}' => Some(CADelimiterType::Whisper),
-            '\u{222E}' => Some(CADelimiterType::Singing),
-            '\u{2581}' => Some(CADelimiterType::LowPitch),
-            '\u{2594}' => Some(CADelimiterType::HighPitch),
-            '\u{25C9}' => Some(CADelimiterType::Louder),
-            '\u{263A}' => Some(CADelimiterType::SmileVoice),
-            '\u{264B}' => Some(CADelimiterType::BreathyVoice),
-            '\u{3AB}' => Some(CADelimiterType::Yawn),
+            '\u{2047}' => Some(Self::Unsure),
+            '\u{A7}' => Some(Self::Precise),
+            '\u{204E}' => Some(Self::Creaky),
+            '\u{B0}' => Some(Self::Softer),
+            '\u{21AB}' => Some(Self::SegmentRepetition),
+            '\u{2206}' => Some(Self::Faster),
+            '\u{2207}' => Some(Self::Slower),
+            '\u{222C}' => Some(Self::Whisper),
+            '\u{222E}' => Some(Self::Singing),
+            '\u{2581}' => Some(Self::LowPitch),
+            '\u{2594}' => Some(Self::HighPitch),
+            '\u{25C9}' => Some(Self::Louder),
+            '\u{263A}' => Some(Self::SmileVoice),
+            '\u{264B}' => Some(Self::BreathyVoice),
+            '\u{3AB}' => Some(Self::Yawn),
             _ => None,
         }
     }
 
     /// Which notation this symbol belongs to. NOT implied by this type's name.
-    pub fn notation_family(&self) -> NotationFamily {
+    #[must_use]
+    pub const fn notation_family(&self) -> NotationFamily {
         match self {
-            CADelimiterType::Unsure => NotationFamily::ConversationAnalysis,
-            CADelimiterType::Precise => NotationFamily::ConversationAnalysis,
-            CADelimiterType::Creaky => NotationFamily::ConversationAnalysis,
-            CADelimiterType::Softer => NotationFamily::ConversationAnalysis,
-            CADelimiterType::SegmentRepetition => NotationFamily::Disfluency,
-            CADelimiterType::Faster => NotationFamily::ConversationAnalysis,
-            CADelimiterType::Slower => NotationFamily::ConversationAnalysis,
-            CADelimiterType::Whisper => NotationFamily::ConversationAnalysis,
-            CADelimiterType::Singing => NotationFamily::ConversationAnalysis,
-            CADelimiterType::LowPitch => NotationFamily::ConversationAnalysis,
-            CADelimiterType::HighPitch => NotationFamily::ConversationAnalysis,
-            CADelimiterType::Louder => NotationFamily::ConversationAnalysis,
-            CADelimiterType::SmileVoice => NotationFamily::ConversationAnalysis,
-            CADelimiterType::BreathyVoice => NotationFamily::ConversationAnalysis,
-            CADelimiterType::Yawn => NotationFamily::ConversationAnalysis,
+            Self::Unsure
+            | Self::Precise
+            | Self::Creaky
+            | Self::Softer
+            | Self::Faster
+            | Self::Slower
+            | Self::Whisper
+            | Self::Singing
+            | Self::LowPitch
+            | Self::HighPitch
+            | Self::Louder
+            | Self::SmileVoice
+            | Self::BreathyVoice
+            | Self::Yawn => NotationFamily::ConversationAnalysis,
+            Self::SegmentRepetition => NotationFamily::Disfluency,
         }
     }
 
     /// A one-line human meaning, the same text the book tables carry.
-    pub fn gloss(&self) -> &'static str {
+    #[must_use]
+    pub const fn gloss(&self) -> &'static str {
         match self {
-            CADelimiterType::Unsure => "Unsure transcription",
-            CADelimiterType::Precise => "Precise articulation",
-            CADelimiterType::Creaky => "Creaky voice",
-            CADelimiterType::Softer => "Softer",
-            CADelimiterType::SegmentRepetition => {
+            Self::Unsure => "Unsure transcription",
+            Self::Precise => "Precise articulation",
+            Self::Creaky => "Creaky voice",
+            Self::Softer => "Softer",
+            Self::SegmentRepetition => {
                 "Segment repetition, brackets repeated material that is NOT lexical"
             }
-            CADelimiterType::Faster => "Faster",
-            CADelimiterType::Slower => "Slower",
-            CADelimiterType::Whisper => "Whisper",
-            CADelimiterType::Singing => "Singing",
-            CADelimiterType::LowPitch => "Low pitch register",
-            CADelimiterType::HighPitch => "High pitch register",
-            CADelimiterType::Louder => "Louder",
-            CADelimiterType::SmileVoice => "Smile voice",
-            CADelimiterType::BreathyVoice => "Breathy voice",
-            CADelimiterType::Yawn => "Yawn",
+            Self::Faster => "Faster",
+            Self::Slower => "Slower",
+            Self::Whisper => "Whisper",
+            Self::Singing => "Singing",
+            Self::LowPitch => "Low pitch register",
+            Self::HighPitch => "High pitch register",
+            Self::Louder => "Louder",
+            Self::SmileVoice => "Smile voice",
+            Self::BreathyVoice => "Breathy voice",
+            Self::Yawn => "Yawn",
         }
     }
 
     /// A CHAT main tier that uses this symbol and must parse.
-    pub fn example(&self) -> &'static str {
+    #[must_use]
+    pub const fn example(&self) -> &'static str {
         match self {
-            CADelimiterType::Unsure => "*PAR:\the said ⁇hello there⁇ today .",
-            CADelimiterType::Precise => "*PAR:\the said §hello there§ today .",
-            CADelimiterType::Creaky => "*PAR:\the said ⁎hello there⁎ today .",
-            CADelimiterType::Softer => "*PAR:\the said °hello there° today .",
-            CADelimiterType::SegmentRepetition => "*PAR:\t↫b-b-b↫boy ran away .",
-            CADelimiterType::Faster => "*PAR:\the said ∆hello there∆ today .",
-            CADelimiterType::Slower => "*PAR:\the said ∇hello there∇ today .",
-            CADelimiterType::Whisper => "*PAR:\the said ∬hello there∬ today .",
-            CADelimiterType::Singing => "*PAR:\the said ∮hello there∮ today .",
-            CADelimiterType::LowPitch => "*PAR:\the said ▁hello there▁ today .",
-            CADelimiterType::HighPitch => "*PAR:\the said ▔hello there▔ today .",
-            CADelimiterType::Louder => "*PAR:\the said ◉hello there◉ today .",
-            CADelimiterType::SmileVoice => "*PAR:\the said ☺hello there☺ today .",
-            CADelimiterType::BreathyVoice => "*PAR:\the said ♋hello there♋ today .",
-            CADelimiterType::Yawn => "*PAR:\the said Ϋhello thereΫ today .",
+            Self::Unsure => "*PAR:\the said ⁇hello there⁇ today .",
+            Self::Precise => "*PAR:\the said §hello there§ today .",
+            Self::Creaky => "*PAR:\the said ⁎hello there⁎ today .",
+            Self::Softer => "*PAR:\the said °hello there° today .",
+            Self::SegmentRepetition => "*PAR:\t↫b-b-b↫boy ran away .",
+            Self::Faster => "*PAR:\the said ∆hello there∆ today .",
+            Self::Slower => "*PAR:\the said ∇hello there∇ today .",
+            Self::Whisper => "*PAR:\the said ∬hello there∬ today .",
+            Self::Singing => "*PAR:\the said ∮hello there∮ today .",
+            Self::LowPitch => "*PAR:\the said ▁hello there▁ today .",
+            Self::HighPitch => "*PAR:\the said ▔hello there▔ today .",
+            Self::Louder => "*PAR:\the said ◉hello there◉ today .",
+            Self::SmileVoice => "*PAR:\the said ☺hello there☺ today .",
+            Self::BreathyVoice => "*PAR:\the said ♋hello there♋ today .",
+            Self::Yawn => "*PAR:\the said Ϋhello thereΫ today .",
         }
     }
 }

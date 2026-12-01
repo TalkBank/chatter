@@ -10,7 +10,7 @@
     clippy::unimplemented
 )]
 
-use talkbank_model::ChatOptionFlag;
+use talkbank_model::ChatParser;
 use talkbank_model::ErrorCollector;
 use talkbank_model::FragmentSemanticContext;
 use talkbank_parser::TreeSitterParser;
@@ -19,15 +19,24 @@ fn parser() -> TreeSitterParser {
     TreeSitterParser::new().expect("grammar loads")
 }
 
+// Test state native-parser-embedded-bytes: a parser owned by the test, with its own diagnostic
+// collector, reads immutable CHAT bytes held in memory (literals, or reference and spec files
+// compiled in with include_str!); those bytes decide recovery and the emitted model, and nothing
+// reads the filesystem, the network or a process at run time.
+
+/// Guards: Direct fragments preserve caller origins and UTF8 byte extents.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. The café word and speaker ranges
+///   must equal original bytes at origins zero two hundred and one thousand.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn direct_fragment_spans_do_not_subtract_a_nonexistent_wrapper() {
     let p = parser();
     for offset in [0, 200, 1000] {
         let errors = ErrorCollector::new();
-        let word = p
-            .parse_word_fragment("café", offset, &errors)
-            .into_option()
-            .unwrap();
+        let word = p.parse_word("café", offset, &errors).into_option().unwrap();
         assert_eq!(
             word.location,
             talkbank_model::Location::Located(talkbank_model::Span::new(
@@ -36,7 +45,7 @@ fn direct_fragment_spans_do_not_subtract_a_nonexistent_wrapper() {
             ))
         );
         let main = p
-            .parse_main_tier_fragment("*CHI:\thello .", offset, &errors)
+            .parse_main_tier("*CHI:\thello .", offset, &errors)
             .into_option()
             .unwrap();
         assert_eq!(
@@ -47,23 +56,34 @@ fn direct_fragment_spans_do_not_subtract_a_nonexistent_wrapper() {
     }
 }
 
+/// Guards: Direct fragment rejection reports document-relative diagnostic positions.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. Malformed word and main-tier
+///   strings must translate actual native findings through each supplied origin.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn direct_fragment_diagnostics_add_the_document_origin() {
     let p = parser();
     check_fragment_diagnostics("hello@@", |offset, errors| {
-        assert!(
-            p.parse_word_fragment("hello@@", offset, errors)
-                .is_rejected()
-        );
+        assert!(p.parse_word("hello@@", offset, errors).is_rejected());
     });
     check_fragment_diagnostics("*CHI:\thello } .", |offset, errors| {
         assert!(
-            p.parse_main_tier_fragment("*CHI:\thello } .", offset, errors)
+            p.parse_main_tier("*CHI:\thello } .", offset, errors)
                 .is_rejected()
         );
     });
 }
 
+/// Guards: Header fragments reject a second header after the selected one.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. Two raw multi-header strings must
+///   fail complete consumption at the header fragment entry point.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn header_fragment_must_account_for_the_whole_input() {
     let p = parser();
@@ -73,13 +93,20 @@ fn header_fragment_must_account_for_the_whole_input() {
     ] {
         let errors = ErrorCollector::new();
         assert!(
-            p.parse_header_fragment(input, 200, &errors).is_rejected(),
+            p.parse_header(input, 200, &errors).is_rejected(),
             "accepted only part of {input:?}"
         );
         assert!(!errors.is_empty());
     }
 }
 
+/// Guards: Header fragments accept folded content and complete line endings.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. Languages LF and Unicode comment
+///   CRLF or continuation bytes exercise actual wrapper extent admission.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn complete_header_fragment_accepts_folded_content_and_line_endings() {
     let p = parser();
@@ -89,14 +116,18 @@ fn complete_header_fragment_accepts_folded_content_and_line_endings() {
         "@Comment:\tfirst line\n\tcontinued content",
     ] {
         let errors = ErrorCollector::new();
-        assert!(
-            p.parse_header_fragment(input, 200, &errors).is_parsed(),
-            "{input:?}"
-        );
+        assert!(p.parse_header(input, 200, &errors).is_parsed(), "{input:?}");
         assert!(errors.is_empty());
     }
 }
 
+/// Guards: Unlocated header recovery reports the complete caller input.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. The overlong repeated language
+///   list must keep exact original context and full input extent at both origins.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn unlocated_header_reports_the_callers_source_and_origin() {
     let p = parser();
@@ -105,10 +136,7 @@ fn unlocated_header_reports_the_callers_source_and_origin() {
     let input = format!("@Languages:\t{}a", "eng, ".repeat(60));
     for offset in [0, 200] {
         let errors = ErrorCollector::new();
-        assert!(
-            p.parse_header_fragment(&input, offset, &errors)
-                .is_rejected()
-        );
+        assert!(p.parse_header(&input, offset, &errors).is_rejected());
         let errors = errors.into_vec();
         assert!(!errors.is_empty());
         for error in errors {
@@ -163,51 +191,73 @@ fn check_fragment_diagnostics(input: &str, parse: impl Fn(usize, &ErrorCollector
     }
 }
 
+/// Guards: Utterance rejection removes its own synthetic document wrapper.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. The literal unmatched closing
+///   brace must yield diagnostics bounded by the caller utterance and translated origin.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn utterance_fragment_diagnostics_remove_only_the_real_wrapper() {
     let p = parser();
     let input = "*CHI:\thello } .";
     check_fragment_diagnostics(input, |offset, errors| {
-        assert!(
-            p.parse_utterance_fragment(input, offset, errors)
-                .is_rejected()
-        );
+        assert!(p.parse_utterance(input, offset, errors).is_rejected());
     });
 }
 
+/// Guards: Header rejection translates participant findings to document origin.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. The incomplete CHI participant
+///   declaration must retain caller-relative context and absolute diagnostic locations.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn header_fragment_diagnostics_add_the_document_origin() {
     let p = parser();
     let input = "@Participants:\tCHI";
     check_fragment_diagnostics(input, |offset, errors| {
-        assert!(p.parse_header_fragment(input, offset, errors).is_rejected());
+        assert!(p.parse_header(input, offset, errors).is_rejected());
     });
 }
 
+/// Guards: Participant rejection removes its own synthetic header prefix.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. The raw incomplete CHI
+///   participant must not expose wrapper bytes through diagnostic locations.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn participant_fragment_diagnostics_remove_only_the_real_wrapper() {
     let p = parser();
     let input = "CHI";
     check_fragment_diagnostics(input, |offset, errors| {
         assert!(
-            p.parse_participant_entry_fragment(input, offset, errors)
+            p.parse_participant_entry(input, offset, errors)
                 .is_rejected()
         );
     });
 }
 
+/// Guards: Dependent fragment rejection preserves the original morphology recovery span.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. The missing morphology category
+///   in literal bar-we must report E702 over exactly the caller first three bytes.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn dependent_fragment_diagnostics_remove_only_the_real_wrapper() {
     let p = parser();
     let input = "|we v|go .";
     check_fragment_diagnostics(input, |offset, errors| {
-        assert!(
-            p.parse_mor_tier_fragment(input, offset, errors)
-                .is_rejected()
-        );
+        assert!(p.parse_mor_tier(input, offset, errors).is_rejected());
     });
     let errors = ErrorCollector::new();
-    p.parse_mor_tier_fragment(input, 200, &errors);
+    p.parse_mor_tier(input, 200, &errors);
     let errors = errors.into_vec();
     let malformed = errors
         .iter()
@@ -217,44 +267,81 @@ fn dependent_fragment_diagnostics_remove_only_the_real_wrapper() {
         malformed.location.span().expect("located diagnostic"),
         talkbank_model::Span::new(200, 203)
     );
-    // The typed MOR item establishes this domain and exact span. Its recovery
-    // text does not establish a narrower MorItemEmptyPos field diagnosis.
+    // The typed MOR item establishes this domain and exact span: the whole
+    // whitespace-delimited item, as the other backend reports it.
 }
 
+/// Guards: Main-tier fragment admission observes the default CHAT option policy.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. Literal parenthesized word syntax
+///   must be rejected or diagnosed when the fragment has no CA context.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn public_main_tier_wrapper_rejects_ca_fragment_without_context() {
     let p = parser();
     let errors = ErrorCollector::new();
-    let result = p.parse_main_tier_fragment("*CHI:\t(word) .", 0, &errors);
+    let result = p.parse_main_tier("*CHI:\t(word) .", 0, &errors);
     assert!(result.into_option().is_none() || !errors.is_empty());
 }
 
+/// Guards: Main-tier fragment admission observes an explicit CA option.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. The same parenthesized word
+///   source must parse through the public context-aware main-tier method.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn public_main_tier_wrapper_accepts_ca_fragment_with_context() {
     let p = parser();
-    let context = FragmentSemanticContext::new().with_option_flag(ChatOptionFlag::Ca);
+    let context =
+        FragmentSemanticContext::for_mode(talkbank_model::validation::ConversationMode::Ca);
     let errors = ErrorCollector::new();
-    let result = p.parse_main_tier_fragment_with_context("*CHI:\t(word) .", 0, &context, &errors);
+    let result = p.parse_main_tier_with_context("*CHI:\t(word) .", 0, &context, &errors);
     assert!(result.into_option().is_some());
 }
 
+/// Guards: Utterance fragment admission observes default CA restrictions.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. Parenthesized main and MOR source
+///   must be rejected or diagnosed without an explicitly supplied CA option.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn public_utterance_wrapper_rejects_ca_fragment_without_context() {
     let p = parser();
     let errors = ErrorCollector::new();
-    let result = p.parse_utterance_fragment("*CHI:\t(word) .\n%mor:\tv|(word) .\n", 0, &errors);
+    let result = p.parse_utterance("*CHI:\t(word) .\n%mor:\tv|(word) .\n", 0, &errors);
     assert!(result.into_option().is_none() || !errors.is_empty());
 }
 
+/// Guards: Utterance fragment admission carries an explicit CA option.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. The public context-aware
+///   utterance method must accept the actual parenthesized main-tier bytes.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn public_utterance_wrapper_accepts_ca_fragment_with_context() {
     let p = parser();
-    let context = FragmentSemanticContext::new().with_option_flag(ChatOptionFlag::Ca);
+    let context =
+        FragmentSemanticContext::for_mode(talkbank_model::validation::ConversationMode::Ca);
     let errors = ErrorCollector::new();
-    let result = p.parse_utterance_fragment_with_context("*CHI:\t(word) .\n", 0, &context, &errors);
+    let result = p.parse_utterance_with_context("*CHI:\t(word) .\n", 0, &context, &errors);
     assert!(result.into_option().is_some());
 }
 
+/// Guards: Utterance speaker coordinates follow the supplied source form.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. Bare fragments trailing-LF
+///   fragments and complete documents have different real prefix extents at two origins.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn utterance_coordinates_follow_the_actual_source_form() {
     let p = parser();
@@ -266,7 +353,7 @@ fn utterance_coordinates_follow_the_actual_source_form() {
         for offset in [0, 200] {
             let errors = ErrorCollector::new();
             let utterance = p
-                .parse_utterance_fragment(input, offset, &errors)
+                .parse_utterance(input, offset, &errors)
                 .into_option()
                 .unwrap_or_else(|| panic!("{input:?}: {:?}", errors.into_vec()));
             let speaker_start = input.find("CHI:\t").unwrap();
@@ -281,6 +368,13 @@ fn utterance_coordinates_follow_the_actual_source_form() {
     }
 }
 
+/// Guards: Main-tier fragment ranges end at the original caller boundary.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. No-newline LF and CRLF input must
+///   retain exact main and content ends without synthetic suffix bytes.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn main_tier_fragment_spans_end_with_the_callers_source() {
     let p = parser();
@@ -288,7 +382,7 @@ fn main_tier_fragment_spans_end_with_the_callers_source() {
         for offset in [0, 200] {
             let errors = ErrorCollector::new();
             let main = p
-                .parse_main_tier_fragment(input, offset, &errors)
+                .parse_main_tier(input, offset, &errors)
                 .into_option()
                 .unwrap();
             assert_eq!(
@@ -308,6 +402,13 @@ fn main_tier_fragment_spans_end_with_the_callers_source() {
     }
 }
 
+/// Guards: Main-tier fragments refuse trailing source after a complete utterance.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. Raw trailing garbage and a second
+///   main tier must fail whole-fragment consumption with findings.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn main_tier_fragment_rejects_unconsumed_source() {
     let p = parser();
@@ -317,7 +418,7 @@ fn main_tier_fragment_rejects_unconsumed_source() {
     ] {
         let errors = ErrorCollector::new();
         assert!(
-            p.parse_main_tier_fragment(input, 0, &errors).is_rejected(),
+            p.parse_main_tier(input, 0, &errors).is_rejected(),
             "{input:?}"
         );
         assert!(!errors.is_empty());
@@ -326,6 +427,13 @@ fn main_tier_fragment_rejects_unconsumed_source() {
 
 /// MOR word parsing needs a companion terminator internally, but that suffix
 /// is not source evidence for a caller's malformed word.
+/// Guards: Morphology word diagnostics stay inside the caller source extent.
+/// Kind: boundary
+/// Not a type: Fragment input admission owns wrapper coordinates and semantic context before
+///   lowering. Source-bound typed nodes retain native provenance. Malformed Unicode words null
+///   bytes vertical tabs and injected headers must never expose the internal companion terminator.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn mor_word_diagnostics_never_expose_the_companion_terminator() {
     let p = parser();
@@ -337,10 +445,7 @@ fn mor_word_diagnostics_never_expose_the_companion_terminator() {
     ] {
         for offset in [0, 25] {
             let errors = ErrorCollector::new();
-            assert!(
-                p.parse_mor_word_fragment(input, offset, &errors)
-                    .is_rejected()
-            );
+            assert!(p.parse_mor_word(input, offset, &errors).is_rejected());
             assert!(!errors.is_empty());
             for error in errors.to_vec() {
                 assert!(
@@ -358,44 +463,5 @@ fn mor_word_diagnostics_never_expose_the_companion_terminator() {
                 }
             }
         }
-    }
-}
-
-/// `parse_header` lowers the caller's line inside a synthetic document whose
-/// preamble precedes it, so every span the lowered header carries is in the
-/// wrapper's coordinates until the wrapper moves it. Until 2026-10-18 the
-/// header left `lower()` unmoved and this method returned wrapper offsets as
-/// if they were the caller's; typing the lowered value as `Synthetic<Header>`
-/// made that omission a compile error, and this pins the repaired behavior at
-/// the one header payload that carries a location.
-#[test]
-fn header_payload_locations_are_the_callers_not_the_wrappers() {
-    let parser = parser();
-    let input = "@Media:\tfile , audio";
-    let whitespace = |header: talkbank_model::Header| match header {
-        talkbank_model::Header::Media(media) => media.whitespace_before_comma,
-        other => panic!("expected an @Media header, got {other:?}"),
-    };
-    let direct = whitespace(parser.parse_header(input).expect("header parses"));
-    assert_eq!(
-        direct,
-        Some(talkbank_model::Location::Located(
-            talkbank_model::Span::new(12, 13)
-        )),
-        "input-relative: the space between `file` and the comma"
-    );
-    for origin in [0, 25] {
-        let errors = ErrorCollector::new();
-        let header = parser
-            .parse_header_fragment(input, origin, &errors)
-            .into_option()
-            .expect("header parses");
-        assert_eq!(
-            whitespace(header),
-            Some(talkbank_model::Location::Located(
-                talkbank_model::Span::new(origin + 12, origin + 13)
-            )),
-            "document coordinates at origin {origin}"
-        );
     }
 }

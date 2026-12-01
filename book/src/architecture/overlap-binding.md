@@ -11,7 +11,9 @@ falls mid-word, as in `o⌈ne t⌉wo`). This page documents the binding
 rule the grammar ships and a historical alternative. The alternative and
 its experimental measurements are not the current parser contract or an
 approved migration plan. Read the ownership distinction before changing
-`word_body`, `contents`, or overlap conversion.
+`word_body`, `contents`, or overlap conversion. Which marker pairs with
+which across utterances is a separate, file-level relation:
+[Overlap Pairing](overlap-pairing.md).
 
 ## The shipping rule: adjacency binds into the word
 
@@ -129,10 +131,10 @@ layer retains the needed evidence:
   a different case.
 - E751 diagnoses a pause glued to the preceding word (`hello(.)`), also using
   model spans and content adjacency.
-- E750 diagnoses whitespace immediately inside angle-group delimiters
-  (`< dog>` or `<dog >`) during parsing. The offending whitespace is not
-  retained in the model, so this is not a later model-validation check.
+- Whitespace immediately inside angle-group delimiters (`< dog>` or
+  `<dog >`) is extra whitespace, trimmed and never an error since E750 was
+  retired on 2026-11-18 (see [Whitespace](../chat-format/whitespace.md)).
 
-The authored contracts in `spec/errors/E749.md`, `E750.md`,
-`E750_group_edges.md` and `E751.md` own those boundaries. None authorizes a
+The authored contracts in `spec/rules/E749/` and `spec/rules/E751/` own those
+boundaries. None authorizes a
 second raw-text parser or makes a recovered AST valid by itself.

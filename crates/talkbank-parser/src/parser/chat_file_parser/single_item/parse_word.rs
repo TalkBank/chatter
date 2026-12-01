@@ -7,37 +7,48 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Words>
 
 use super::TreeSitterParser;
+use super::helpers::{FragmentChoice, FragmentRoot};
+use crate::api::fragment::reported;
 use crate::error::{
-    DiagnosticLocation, ErrorCode, ErrorContext, ParseError, ParseErrors, ParseResult, Severity,
+    DiagnosticLocation, ErrorCode, ErrorContext, ParseError, ParseErrors, ParseResult,
 };
-use crate::generated_traversal::{
-    AsRawNode, FromNodeKind, NodeSlot, ParsedSource, SourceBound, SourceFileChoice, SourceFileNode,
-    StandaloneWordNode, extract_source_file,
-};
+use crate::generated_views::{AsRawNode, ParsedSource, SourceBound, StandaloneWordNode};
 use crate::model::Word;
 use crate::parser::tree_parsing::main_tier::word::convert_word_node;
-use talkbank_model::ParseOutcome;
+use talkbank_model::{ErrorSink, ParseOutcome};
 
-/// Parse a single word token directly via the multi-root grammar.
+/// Lower a single word token directly via the multi-root grammar, in input
+/// coordinates.
 ///
 /// The input (e.g., `hello`, `&-uh`, `hel(lo)`) is parsed directly as a
 /// `standalone_word` fragment. No synthetic `*CHI:\t... .` wrapper is needed.
-pub(super) fn parse_word(parser: &TreeSitterParser, input: &str) -> ParseResult<Word> {
+/// Every diagnostic reaches `errors`; a word lowered past one is still
+/// returned, for the fragment admission to refuse.
+pub(super) fn lower_word(
+    parser: &TreeSitterParser,
+    input: &str,
+    errors: &impl ErrorSink,
+) -> ParseOutcome<Word> {
     if input.is_empty() {
-        let mut errors = ParseErrors::new();
-        errors.push(ParseError::new(
+        errors.report(ParseError::new(
             ErrorCode::InvalidWordFormat,
-            Severity::Error,
             DiagnosticLocation::from_offsets(0, 0),
             ErrorContext::new(input, talkbank_model::Span::new(0, 0), input),
             "Empty word input",
         ));
-        return Err(errors);
+        return ParseOutcome::Rejected;
     }
 
-    let tree = parser.parse_source_incremental(input, None)?;
-
-    WordFragment::admit(&tree)?.lower()
+    let ParseOutcome::Parsed(tree) = reported(parser.parse_source(input), errors) else {
+        return ParseOutcome::Rejected;
+    };
+    match WordFragment::admit(&tree) {
+        Ok(admitted) => admitted.lower(errors),
+        Err(refused) => {
+            errors.report_vec(refused.into_error_vec());
+            ParseOutcome::Rejected
+        }
+    }
 }
 
 /// A complete standalone-word selection and the source owned by its producer.
@@ -52,25 +63,31 @@ impl<'tree, 'source> WordFragment<'tree, 'source> {
         let failure = |code, message: String| {
             ParseErrors::from(vec![ParseError::new(
                 code,
-                Severity::Error,
                 DiagnosticLocation::from_offsets(0, input.len()),
                 ErrorContext::new(input, talkbank_model::Span::new(0, input.len()), input),
                 message,
             )])
         };
-        let raw_root = parsed.root_node();
-        let root = SourceFileNode::from_node(raw_root).ok_or_else(|| {
-            failure(
-                ErrorCode::TreeParsingError,
-                format!("Expected source_file root, got '{}'", raw_root.kind()),
-            )
-        })?;
-        let children = extract_source_file(root);
-        let NodeSlot::Present(SourceFileChoice::StandaloneWord(node)) = children.content.slot()
-        else {
+        let root = FragmentRoot::inspect(parsed)
+            .map_err(|error| {
+                failure(
+                    ErrorCode::TreeParsingError,
+                    format!("Word root is unreadable: {error}"),
+                )
+            })?
+            .ok_or_else(|| {
+                failure(
+                    ErrorCode::TreeParsingError,
+                    format!(
+                        "Expected source_file root, got '{}'",
+                        parsed.root_node().node().kind()
+                    ),
+                )
+            })?;
+        let Some(FragmentChoice::StandaloneWord(node)) = root.choice() else {
             // Raw shape is used only to describe the refused input. Admission
             // and lowering dispatch through the generated typed selection.
-            let found = match raw_root.child(0) {
+            let found = match parsed.root_node().node().child(0) {
                 Some(child) => format!("got '{}'", child.kind()),
                 None => "got no node at all".to_owned(),
             };
@@ -79,70 +96,57 @@ impl<'tree, 'source> WordFragment<'tree, 'source> {
                 format!("Expected standalone_word fragment, {found}"),
             ));
         };
-        if !children.unexpected.is_empty()
-            || !children.trailing_extras.is_empty()
-            || !children.content.leading_extras().is_empty()
-            || node.raw_node().has_error()
-        {
+        if root.has_surplus() || node.raw_node().has_error() {
             return Err(failure(
                 ErrorCode::InvalidWordFormat,
                 "Word input contains unparsable content".to_owned(),
             ));
         }
-        Ok(Self {
-            source: parsed.bind_typed(*node).map_err(|error| {
-                failure(
-                    ErrorCode::TreeParsingError,
-                    format!("Word node is not bound to its parse source: {error}"),
-                )
-            })?,
-        })
+        Ok(Self { source: node })
     }
 
-    fn lower(self) -> ParseResult<Word> {
+    fn lower(self, errors: &impl ErrorSink) -> ParseOutcome<Word> {
         let input = self.source.source();
         let word_span = crate::parser::node_span::span_of(self.source.raw_node());
 
-        let errors_sink = crate::error::ErrorCollector::new();
-        let outcome =
-            convert_word_node(self.source, &errors_sink).map(|lowered| lowered.into_word());
-        let tier_errors = errors_sink.into_vec();
-        if tier_errors
-            .iter()
-            .any(|e| matches!(e.severity, Severity::Error))
-        {
-            return Err(ParseErrors::from(tier_errors));
+        // Every diagnostic of the conversion reaches the caller; a word
+        // lowered past an error is returned for the fragment admission to
+        // refuse. A rejection, or a CST failure, was reported by its producer.
+        let recorder = talkbank_model::TierFindings::new(errors);
+        let converted = convert_word_node(self.source, &recorder);
+        // A conversion that reported an error is refused on it: the shape
+        // and suffix checks below would only add a cascade.
+        if let talkbank_model::TierParse::Damaged(_) = recorder.finish() {
+            return ParseOutcome::Rejected;
         }
-
-        // The producer's successful outcome cannot enter a rejection fallback.
-        match outcome {
-            Ok(ParseOutcome::Parsed(word)) => {
+        let Ok(lowered) = converted else {
+            return ParseOutcome::Rejected;
+        };
+        let incomplete = || {
+            ParseError::new(
+                ErrorCode::InvalidWordFormat,
+                DiagnosticLocation::from_offsets(0, input.len()),
+                ErrorContext::new(input, talkbank_model::Span::new(0, input.len()), input),
+                "Failed to build word from parse tree",
+            )
+        };
+        lowered
+            .into_fragment_word(errors, incomplete)
+            .and_then(|word| {
                 // Standalone admission retains its suffix-refusal contract.
                 // The shared model owns the rule; document lowering instead
                 // keeps this recovery for its subsequent validation phase.
-                if let Some(mut diagnostic) = word
+                match word
                     .form_type()
                     .and_then(|form| form.recovery_diagnostic(word.location))
                 {
-                    diagnostic.context = Some(ErrorContext::new(input, word_span, input));
-                    Err(ParseErrors::from(vec![diagnostic]))
-                } else {
-                    Ok(word)
+                    Some(mut diagnostic) => {
+                        diagnostic.context = Some(ErrorContext::new(input, word_span, input));
+                        errors.report(diagnostic);
+                        ParseOutcome::Rejected
+                    }
+                    None => ParseOutcome::Parsed(word),
                 }
-            }
-            Ok(ParseOutcome::Rejected) | Err(_) => {
-                let mut errors = ParseErrors::from(tier_errors);
-                if errors.is_empty() {
-                    errors.push(ParseError::new(
-                        ErrorCode::InvalidWordFormat,
-                        Severity::Error,
-                        DiagnosticLocation::from_offsets(0, input.len()),
-                        ErrorContext::new(input, talkbank_model::Span::new(0, input.len()), input),
-                        "Failed to build word from parse tree",
-                    ));
-                }
-                Err(errors)
-            }
-        }
+            })
     }
 }

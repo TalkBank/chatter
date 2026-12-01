@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use super::{AdjudicationError, AdjudicationKind, PendingEntry};
 use crate::speaker_id::{InsertedRoleSpec, SpeakerAction};
@@ -98,8 +98,14 @@ impl ScriptedPrompter {
             path: path.to_path_buf(),
             source: e,
         })?;
+        Self::from_toml(&bytes)
+    }
+
+    /// Admit current-version decision bytes without a filesystem effect.
+    /// The returned source owns its decisions and must be consumed to completion.
+    pub fn from_toml(bytes: &str) -> Result<Self, AdjudicationError> {
         let parsed: ScriptedDecisions =
-            toml::from_str(&bytes).map_err(|e| AdjudicationError::Toml(e.to_string()))?;
+            toml::from_str(bytes).map_err(|e| AdjudicationError::Toml(e.to_string()))?;
         let decisions = parsed
             .decisions
             .into_iter()
@@ -112,7 +118,7 @@ impl ScriptedPrompter {
 /// Top-level scripted-decisions TOML document. See
 /// `adjudication-workflow.md` §"The `--scripted` mode" for the
 /// authoritative format.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct ScriptedDecisions {
     /// Admission occurs during deserialization, before decisions are exposed.
     #[serde(rename = "schema_version")]
@@ -122,34 +128,21 @@ struct ScriptedDecisions {
     decisions: Vec<ScriptedDecisionEntry>,
 }
 
-/// Both retained scripted formats use the current choice representation.
-/// Their versions are independent of the pending-file schema version.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[serde(try_from = "u32", into = "u32")]
-enum ScriptedSchemaVersion {
-    V1,
-    V2,
-}
+/// Only the current scripted format can construct a decision source.
+/// Its version is independent of the pending-file schema version.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(try_from = "u32")]
+struct ScriptedSchemaVersion;
 
 impl TryFrom<u32> for ScriptedSchemaVersion {
     type Error = String;
 
     fn try_from(value: u32) -> Result<Self, Self::Error> {
         match value {
-            1 => Ok(Self::V1),
-            2 => Ok(Self::V2),
+            2 => Ok(Self),
             other => Err(format!(
-                "unsupported scripted-decisions schema_version {other}; supported versions are 1 and 2"
+                "unsupported scripted-decisions schema_version {other}; supported version is 2"
             )),
-        }
-    }
-}
-
-impl From<ScriptedSchemaVersion> for u32 {
-    fn from(version: ScriptedSchemaVersion) -> Self {
-        match version {
-            ScriptedSchemaVersion::V1 => 1,
-            ScriptedSchemaVersion::V2 => 2,
         }
     }
 }
@@ -158,7 +151,7 @@ impl From<ScriptedSchemaVersion> for u32 {
 /// kind the operator was responding to; the apply-logic dispatches
 /// on the corresponding [`PendingEntry::kind`], so `kind` here is
 /// audit-trail metadata rather than a discriminator.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct ScriptedDecisionEntry {
     session_id: String,
     // Deserialized from the scripted-decisions file format; not read in logic.
@@ -169,7 +162,7 @@ struct ScriptedDecisionEntry {
 
 /// Variant-tagged TOML representation of [`OperatorDecision`]. The
 /// `kind` field discriminates; other fields are variant-specific.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum ScriptedChoice {
     /// `choice = { kind = "accept-suggested", note = "..." }`

@@ -8,7 +8,7 @@
 | `@c` | [Child-invented form](https://talkbank.org/0info/manuals/CHAT.html#ChildInvented_Marker) | `gumma@c`, meaning sticky |
 | `@d` | [Dialect form](https://talkbank.org/0info/manuals/CHAT.html#DialectForm_Marker) | `younz@d`, meaning you |
 | `@f` | [Family-specific form](https://talkbank.org/0info/manuals/CHAT.html#FamilySpecificForm_Marker) | `bunko@f`, meaning broken |
-| `@fp` | [Filled pause](https://talkbank.org/0info/manuals/CHAT.html#FilledPause_Marker) | `um@fp`, deprecated, use `&-um` instead, because filled pauses are excluded from grammatical analysis |
+| `@fp` | Filled pause | `um@fp`, deprecated, use `&-um` instead, because filled pauses are excluded from grammatical analysis |
 | `@g` | [General special form](https://talkbank.org/0info/manuals/CHAT.html#GeneralSpecialForm_Marker) | `gongga@g` |
 | `@i` | [Interjection, interaction](https://talkbank.org/0info/manuals/CHAT.html#Interjection_Marker) | `uhhuh@i` |
 | `@k` | [Multiple letters](https://talkbank.org/0info/manuals/CHAT.html#Kana_Marker) | `abcd@k`, mnemonic is "kana": a Japanese kana is one symbol for a whole syllable |
@@ -22,7 +22,7 @@
 | `@si` | [Singing](https://talkbank.org/0info/manuals/CHAT.html#Singing_Marker) | `lalala@si` |
 | `@sl` | [Signed language](https://talkbank.org/0info/manuals/CHAT.html#SignLanguage_Marker) | `apple@sl`, signs apple |
 | `@t` | [Test word](https://talkbank.org/0info/manuals/CHAT.html#TestWord_Marker) | `wug@t` |
-| `@u` | [Unibet transcription](https://talkbank.org/0info/manuals/CHAT.html#Unibet_Marker) | `binga@u` |
+| `@u` | Phonetic transcription | `ŋa@u` |
 | `@wp` | [Word play](https://talkbank.org/0info/manuals/CHAT.html#WordPlay_Marker) | `goobarumba@wp` |
 | `@x` | [Excluded words](https://talkbank.org/0info/manuals/CHAT.html#Excluded_Marker) | `stuff@x` |
 | `@z:<label>` | [User-defined code](https://talkbank.org/0info/manuals/CHAT.html#User_Special_Form) | `word@z:rtfd`, any user code |

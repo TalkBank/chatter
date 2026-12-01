@@ -1,222 +1,193 @@
-//! Conversion pipeline helpers (CHAT <-> normalized CHAT/JSON outputs).
+//! CHAT to model JSON: what `chatter to-json` runs for a CHAT file.
 //!
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use crate::json::{
-    to_json_pretty_unvalidated, to_json_pretty_validated, to_json_unvalidated, to_json_validated,
+use crate::json::{JsonLayout, to_json};
+use talkbank_model::validation::{FailureVerdict, ValidationFailure};
+use talkbank_model::{
+    ErrorCollector, InternalFailure, ParseError, ParseRefusal, PositionedDiagnostics,
+    RecoveredContent, RuleSelection,
 };
-use talkbank_model::ParseValidateOptions;
 
-use super::error::PipelineError;
-use super::parse::parse_and_validate;
-use super::rewrite::Rewrite;
+use super::admission::{ValidatedParseError, parse_validated_with_parser};
 use talkbank_model::model::TranscriptName;
 
-/// Parse, validate, and serialize to JSON with schema validation.
+/// Convert one transcript to model JSON: the only CHAT-to-JSON route.
 ///
-/// This pipeline function:
-/// 1. Parses CHAT content
-/// 2. Validates CHAT structure (if requested via options)
-/// 3. Serializes to JSON
-/// 4. **Validates JSON against schema** (always)
+/// The transcript is parsed, admitted, aligned and validated under every
+/// rule, then serialized. Public model JSON describes valid files only, so a
+/// transcript that is not valid produces no JSON: the [`JsonRefusal`] says
+/// why and carries every diagnostic reported for it, parse and validation
+/// alike, ready for the diagnostics wire
+/// ([`crate::diagnostics_wire::FileRecord`]).
 ///
-/// Use [`chat_to_json_unvalidated`] to skip JSON schema validation.
-///
-/// # Arguments
-///
-/// * `content` - The CHAT file content
-/// * `options` - Parsing and validation options
-/// * `layout` - Pretty-printed or compact JSON
-///
-/// # Returns
-///
-/// * `Ok(String)` - JSON string (validated against schema)
-/// * `Err(PipelineError)` - Parse, validation, or serialization error
+/// `name` decides whether the rules comparing the transcript with its own
+/// file name run (E531 above all). Content read from a file passes the name
+/// derived from that path; [`TranscriptName::Anonymous`] is an explicit
+/// choice for text with no file.
 ///
 /// # Example
 ///
 /// ```no_run
+/// use talkbank_model::model::TranscriptName;
 /// use talkbank_transform::{JsonLayout, chat_to_json};
-/// use talkbank_model::ParseValidateOptions;
 ///
-/// # fn convert() -> Result<(), talkbank_transform::PipelineError> {
-/// let content = "*CHI:\thello world .";
-/// let options = ParseValidateOptions::default();
-/// let _json = chat_to_json(content, options, JsonLayout::Pretty)?;
-/// # Ok(())
-/// # }
+/// let content = "@UTF8\n@Begin\n@End\n";
+/// match chat_to_json(content, TranscriptName::Anonymous, JsonLayout::Pretty) {
+///     Ok(json) => println!("{json}"),
+///     Err(refusal) => eprintln!("{refusal}: {} diagnostics", refusal.diagnostics().len()),
+/// }
 /// ```
+///
+/// # Errors
+///
+/// [`JsonRefusal::Invalid`] for a transcript that is not valid CHAT, and
+/// [`JsonRefusal::InternalFailure`] when the tool failed on it.
 pub fn chat_to_json(
     content: &str,
-    options: ParseValidateOptions,
-    layout: JsonLayout,
-) -> Result<String, PipelineError> {
-    chat_to_json_named(content, options, layout, TranscriptName::Anonymous)
-}
-
-/// How serialized JSON is laid out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum JsonLayout {
-    /// Indented, one field per line (the CLI's default).
-    Pretty,
-    /// Minified on one line (`--compact`).
-    Compact,
-}
-
-/// JSON Schema checking is independent of CHAT validation and transcript identity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum JsonSchemaPolicy {
-    /// Check serialized JSON against the embedded CHAT schema.
-    Validate,
-    /// Serialize without checking JSON Schema; preserve requested CHAT checks.
-    Skip,
-}
-
-/// Convert CHAT to JSON for a transcript whose name is known.
-///
-/// The name decides whether the rules comparing the transcript against its own
-/// file name run, E531 above all. A caller that read the content from a path
-/// has a name and should pass it: `chat_to_json` took only content, so
-/// `chatter to-json` validated every transcript anonymously and silently
-/// skipped E531, which is what the FOLLOW-UP note in `pipeline/parse.rs` was
-/// about.
-pub fn chat_to_json_named(
-    content: &str,
-    options: ParseValidateOptions,
-    layout: JsonLayout,
     name: TranscriptName<'_>,
-) -> Result<String, PipelineError> {
-    chat_to_json_with_schema_policy(content, options, layout, name, JsonSchemaPolicy::Validate)
-}
-
-/// Convert a named transcript, selecting JSON Schema checks after CHAT parsing.
-/// Both schema policies use the same transcript identity and CHAT validation.
-pub fn chat_to_json_with_schema_policy(
-    content: &str,
-    options: ParseValidateOptions,
     layout: JsonLayout,
-    name: TranscriptName<'_>,
-    schema: JsonSchemaPolicy,
-) -> Result<String, PipelineError> {
-    let parser = talkbank_parser::TreeSitterParser::new()
-        .map_err(|e| PipelineError::ParserCreation(format!("{e}")))?;
-    let chat_file = super::parse::parse_and_validate_named(&parser, content, options, name)?;
-    match (schema, layout) {
-        (JsonSchemaPolicy::Validate, JsonLayout::Pretty) => to_json_pretty_validated(&chat_file),
-        (JsonSchemaPolicy::Validate, JsonLayout::Compact) => to_json_validated(&chat_file),
-        (JsonSchemaPolicy::Skip, JsonLayout::Pretty) => to_json_pretty_unvalidated(&chat_file),
-        (JsonSchemaPolicy::Skip, JsonLayout::Compact) => to_json_unvalidated(&chat_file),
-    }
-    .map_err(|e| PipelineError::JsonSerialization(e.to_string()))
+) -> Result<String, JsonRefusal> {
+    let parser =
+        talkbank_parser::TreeSitterParser::new().map_err(|error| JsonRefusal::InternalFailure {
+            cause: InternalCause::ParserCreation(error.to_string()),
+            diagnostics: Vec::new(),
+        })?;
+    // Every diagnostic of the attempt, in the order it was reported: the
+    // admission forwards the parse diagnostics first, then validation's.
+    let collected = ErrorCollector::new();
+    let file =
+        match parse_validated_with_parser(&parser, content, RuleSelection::new(), name, &collected)
+        {
+            Ok(file) => file,
+            Err(refused) => return Err(JsonRefusal::of(refused, collected.into_vec(), content)),
+        };
+    to_json(&file, layout).map_err(|error| JsonRefusal::InternalFailure {
+        cause: InternalCause::Serialization(error.to_string()),
+        diagnostics: collected.into_vec(),
+    })
 }
 
-/// Parse, validate, and serialize to JSON WITHOUT schema validation.
-///
-/// This pipeline function:
-/// 1. Parses CHAT content
-/// 2. Validates CHAT structure (if requested via options)
-/// 3. Serializes to JSON (without schema validation)
-///
-/// **Use sparingly.** Prefer [`chat_to_json`] which validates JSON against schema.
-/// This variant is useful for:
-/// - Performance-critical paths where validation is done elsewhere
-/// - Testing specific serialization behavior
-///
-/// # Arguments
-///
-/// * `content` - The CHAT file content
-/// * `options` - Parsing and validation options
-/// * `layout` - Pretty-printed or compact JSON
-///
-/// # Returns
-///
-/// * `Ok(String)` - JSON string (NOT validated against schema)
-/// * `Err(PipelineError)` - Parse, validation, or serialization error
-pub fn chat_to_json_unvalidated(
-    content: &str,
-    options: ParseValidateOptions,
-    layout: JsonLayout,
-) -> Result<String, PipelineError> {
-    chat_to_json_with_schema_policy(
-        content,
-        options,
-        layout,
-        TranscriptName::Anonymous,
-        JsonSchemaPolicy::Skip,
-    )
+/// Why a transcript produced no JSON, or model JSON produced no transcript.
+/// Made by [`chat_to_json`] and [`JsonRefusal::of_validation_failure`].
+#[derive(Debug, thiserror::Error)]
+pub enum JsonRefusal {
+    /// The transcript is not valid CHAT: it has parse or validation errors,
+    /// each placed in the text it was reported against.
+    #[error("the transcript is not valid CHAT")]
+    Invalid(PositionedDiagnostics),
+    /// The tool failed on this transcript; its validity is undetermined.
+    #[error("{cause}")]
+    InternalFailure {
+        /// What failed.
+        cause: InternalCause,
+        /// Every diagnostic reported before the failure.
+        diagnostics: Vec<ParseError>,
+    },
 }
 
-/// Parse and rewrite CHAT into canonical serialized form.
-///
-/// This pipeline function:
-/// 1. Parses CHAT content
-/// 2. Validates (if requested)
-/// 3. Serializes back to canonical CHAT format
-///
-/// # Arguments
-///
-/// * `content` - The CHAT file content
-/// * `options` - Parsing and validation options
-///
-/// # Returns
-///
-/// * `Ok(Rewrite)` - Canonical CHAT text admitted by the line-presence loss guard
-/// * `Err(PipelineError)` - Parse or validation error
-///
-/// # Example
-///
-/// ```no_run
-/// use talkbank_transform::normalize_chat;
-/// use talkbank_model::ParseValidateOptions;
-///
-/// # fn normalize() -> Result<(), talkbank_transform::PipelineError> {
-/// let content = "*CHI:\thello world .";
-/// let options = ParseValidateOptions::default().with_validation();
-/// let _normalized = normalize_chat(content, options)?;
-/// # Ok(())
-/// # }
-/// ```
-pub fn normalize_chat(
-    content: &str,
-    options: ParseValidateOptions,
-) -> Result<Rewrite, PipelineError> {
-    let chat_file = parse_and_validate(content, options)?;
-    Rewrite::of(&chat_file, content).map_err(PipelineError::DroppedContent)
+/// What failed inside the tool when a conversion stopped without a verdict.
+#[derive(Debug, thiserror::Error)]
+pub enum InternalCause {
+    /// The parser could not be created.
+    #[error("parser creation failed: {0}")]
+    ParserCreation(String),
+    /// The parser reported an internal failure.
+    #[error("{0}")]
+    Parse(InternalFailure),
+    /// The parser kept a line it could not read without reporting an error:
+    /// a parser defect.
+    #[error("the parser kept a line it could not read without an error: {0}")]
+    UnreportedRecovery(RecoveredContent),
+    /// Validation could not reach a verdict: an internal failure, or an
+    /// utterance without parse provenance. The failure says which.
+    #[error("{0}")]
+    Validation(Box<ValidationFailure>),
+    /// The valid model could not be serialized.
+    #[error("JSON serialization failed: {0}")]
+    Serialization(String),
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{JsonLayout, chat_to_json, normalize_chat};
-    use crate::PipelineError;
-    use talkbank_model::ParseValidateOptions;
+/// The actual evidence going into conversion diagnostics. Parsed CHAT
+/// carries the delivered batches and their source. A detached rejected
+/// model already owns its complete batch.
+enum ConversionDiagnostics<'source> {
+    Authored {
+        text: &'source str,
+        emitted: Vec<ParseError>,
+    },
+    Detached,
+}
 
-    #[test]
-    fn test_chat_to_json_pretty() -> Result<(), PipelineError> {
-        let content = "@UTF8\n@Begin\n@End\n";
-        let options = ParseValidateOptions::default();
-        let json = chat_to_json(content, options, JsonLayout::Pretty)?;
-        assert!(json.contains("{\n")); // Pretty-printed
-        Ok(())
+impl JsonRefusal {
+    /// Classify a failed admission of the transcript `content`, keeping every
+    /// diagnostic reported for it.
+    fn of(refused: ValidatedParseError, diagnostics: Vec<ParseError>, content: &str) -> Self {
+        let cause = match refused {
+            ValidatedParseError::Refused(ParseRefusal::ParseErrors(_)) => {
+                return Self::Invalid(PositionedDiagnostics::project(diagnostics, content));
+            }
+            ValidatedParseError::Validation(failure) => {
+                return Self::of_failure(
+                    failure,
+                    ConversionDiagnostics::Authored {
+                        text: content,
+                        emitted: diagnostics,
+                    },
+                );
+            }
+            ValidatedParseError::Refused(ParseRefusal::Internal(refusal)) => {
+                InternalCause::Parse(refusal.into_parts().1)
+            }
+            ValidatedParseError::Refused(ParseRefusal::UnreportedRecovery(refused)) => {
+                InternalCause::UnreportedRecovery(refused.into_recovery())
+            }
+        };
+        Self::InternalFailure { cause, diagnostics }
     }
 
-    #[test]
-    fn test_chat_to_json_compact() -> Result<(), PipelineError> {
-        let content = "@UTF8\n@Begin\n@End\n";
-        let options = ParseValidateOptions::default();
-        let json = chat_to_json(content, options, JsonLayout::Compact)?;
-        assert!(!json.contains("  ")); // Not pretty-printed
-        Ok(())
+    /// Classify a model that failed validation (model JSON refused by
+    /// `ValidChatFile::from_json`, for one), keeping its diagnostics.
+    pub fn of_validation_failure(failure: ValidationFailure) -> Self {
+        Self::of_failure(failure, ConversionDiagnostics::Detached)
     }
 
-    #[test]
-    fn test_normalize_chat() -> Result<(), PipelineError> {
-        let content = "@UTF8\n@Begin\n@End\n";
-        let options = ParseValidateOptions::default();
-        let _ = normalize_chat(content, options)?;
-        Ok(())
+    /// Preserve the failure's verdict and retain the batch from the producer
+    /// that owns it. Detached invalidity moves the model's original findings
+    /// into the wire record without cloning them.
+    fn of_failure(failure: ValidationFailure, evidence: ConversionDiagnostics<'_>) -> Self {
+        match failure.verdict() {
+            FailureVerdict::Invalid { .. } => Self::Invalid(match evidence {
+                ConversionDiagnostics::Authored { text, emitted } => {
+                    PositionedDiagnostics::project(emitted, text)
+                }
+                ConversionDiagnostics::Detached => {
+                    PositionedDiagnostics::without_lines(failure.into_diagnostics())
+                }
+            }),
+            FailureVerdict::Undetermined => {
+                let diagnostics = match evidence {
+                    ConversionDiagnostics::Authored { emitted, .. } => emitted,
+                    ConversionDiagnostics::Detached => failure.diagnostics().to_vec(),
+                };
+                Self::InternalFailure {
+                    cause: InternalCause::Validation(Box::new(failure)),
+                    diagnostics,
+                }
+            }
+        }
+    }
+
+    /// Every diagnostic reported for the transcript, parse and validation,
+    /// in the order they were reported.
+    pub fn diagnostics(&self) -> &[ParseError] {
+        match self {
+            Self::Invalid(diagnostics) => diagnostics,
+            Self::InternalFailure { diagnostics, .. } => diagnostics,
+        }
     }
 }

@@ -35,29 +35,40 @@
 //! passed with identical numbers while leaving the standalone route
 //! unexercised; a review caught it.
 
-//! # The unpaired rows are valid CHAT on purpose
+//! # The unpaired rows
 //!
-//! `⌈word .` and `word⌉ .` validate clean. That is E348, "unpaired overlap
-//! marker within utterance", DELIBERATELY suppressed and registered
-//! `not_implemented`: onset-only marking is a legitimate Jeffersonian CA
-//! convention, and enabling the check produced 2,152 false positives on
-//! hand-edited data (`spec/errors/E348.md`). The extractor still reports the
-//! region as not well paired, which is what those two rows pin.
+//! `⌈word .`, an opening with no end, validates clean: onset-only marking is
+//! a legitimate Jeffersonian CA convention and asserts nothing about where
+//! the overlap stops (`spec/rules/E348/`). An end that closes nothing
+//! (`word⌉ .`) is E348, an error since the ruling of 2026-11-25. The
+//! extractor reports both regions as not well paired, which is what those
+//! two rows pin; whether the file is valid is the rule page's business.
 
 use talkbank_model::alignment::helpers::{OverlapRegionKind, extract_overlap_info};
 use talkbank_model::model::{Line, MainTier, OverlapIndex};
 use talkbank_parser_tests::from_source::{Dialogue, Rules, SingleSpeaker};
 use talkbank_parser_tests::test_error::TestError;
 
-fn main_tier(utterance: &str) -> Result<MainTier, TestError> {
+/// The main tier of `*CHI:<tab>{utterance}`, the fixture having reported
+/// exactly `codes`: a lone overlap opening is W347, a stray end E348.
+fn main_tier(utterance: &str, codes: &[&str]) -> Result<MainTier, TestError> {
     let lines = format!("*CHI:\t{utterance}");
-    SingleSpeaker::english(&lines).main_tier(&[])
+    SingleSpeaker::english(&lines).main_tier(codes)
 }
 
 /// No markers: every word counted, no region.
+/// Guards: Unmarked speech counts words without creating overlap regions.
+/// Kind: policy
+/// Not a type: Parsed content keeps standalone OverlapPoint and intra-word marker shapes distinct.
+///   Region extraction retains kind index and optional begin/end observations, so an unpaired
+///   region cannot silently acquire a fabricated endpoint. Source-level word-slot and pairing
+///   policy remains outside that representation. The supplied hello-world tier must contain two
+///   counted words and no marker-bearing region.
+/// State: none
+/// Concurrency: none
 #[test]
 fn no_markers_means_no_regions() -> Result<(), TestError> {
-    let info = extract_overlap_info(&main_tier("hello world .")?.content.content);
+    let info = extract_overlap_info(&main_tier("hello world .", &[])?.content.content);
     assert_eq!(info.total_words, 2);
     assert!(!info.has_any_markers());
     Ok(())
@@ -65,10 +76,19 @@ fn no_markers_means_no_regions() -> Result<(), TestError> {
 
 /// A top overlap over the last two of five words begins at word 3, ends at
 /// word 5, and puts the onset at 0.6 of the utterance.
+/// Guards: A standalone top overlap retains its actual lexical onset and extent.
+/// Kind: policy
+/// Not a type: Parsed content keeps standalone OverlapPoint and intra-word marker shapes distinct.
+///   Region extraction retains kind index and optional begin/end observations, so an unpaired
+///   region cannot silently acquire a fabricated endpoint. Source-level word-slot and pairing
+///   policy remains outside that representation. The supplied five-word tier must yield Top region
+///   three-to-five with onset fraction 0.6.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_mid_utterance_top_overlap_is_one_well_paired_region() -> Result<(), TestError> {
     let info = extract_overlap_info(
-        &main_tier("one two three \u{2308} four five \u{2309} .")?
+        &main_tier("one two three \u{2308} four five \u{2309} .", &["W347"])?
             .content
             .content,
     );
@@ -85,9 +105,22 @@ fn a_mid_utterance_top_overlap_is_one_well_paired_region() -> Result<(), TestErr
 }
 
 /// A bottom overlap around the only word.
+/// Guards: Bottom overlap glyphs retain their distinct region meaning.
+/// Kind: policy
+/// Not a type: Parsed content keeps standalone OverlapPoint and intra-word marker shapes distinct.
+///   Region extraction retains kind index and optional begin/end observations, so an unpaired
+///   region cannot silently acquire a fabricated endpoint. Source-level word-slot and pairing
+///   policy remains outside that representation. The supplied bracketed yeah must yield one Bottom
+///   region zero-to-one and one word.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_bottom_overlap_is_a_bottom_region() -> Result<(), TestError> {
-    let info = extract_overlap_info(&main_tier("\u{230A} yeah \u{230B} .")?.content.content);
+    let info = extract_overlap_info(
+        &main_tier("\u{230A} yeah \u{230B} .", &["W347"])?
+            .content
+            .content,
+    );
     assert_eq!(info.total_words, 1);
     assert!(info.has_bottom_overlap());
     assert_eq!(info.regions.len(), 1);
@@ -100,10 +133,19 @@ fn a_bottom_overlap_is_a_bottom_region() -> Result<(), TestError> {
 
 /// Markers INSIDE a word (`butt⌈er⌉`), the intra-word route, are found and
 /// land on that word.
+/// Guards: Markers inside a word participate in overlap extraction.
+/// Kind: policy
+/// Not a type: Parsed content keeps standalone OverlapPoint and intra-word marker shapes distinct.
+///   Region extraction retains kind index and optional begin/end observations, so an unpaired
+///   region cannot silently acquire a fabricated endpoint. Source-level word-slot and pairing
+///   policy remains outside that representation. The supplied butt-er marked word plus please must
+///   yield one Top region covering word zero-to-one among two words.
+/// State: none
+/// Concurrency: none
 #[test]
 fn intra_word_markers_are_found() -> Result<(), TestError> {
     let info = extract_overlap_info(
-        &main_tier("butt\u{2308}er\u{2309} please .")?
+        &main_tier("butt\u{2308}er\u{2309} please .", &["W347"])?
             .content
             .content,
     );
@@ -121,6 +163,15 @@ fn intra_word_markers_are_found() -> Result<(), TestError> {
 /// An INDEXED top overlap must be answered by a bottom overlap of the same
 /// index from another speaker (E347), so this one is a two-speaker file and
 /// the tier under test is the first speaker's.
+/// Guards: Separate overlap indices retain separate paired regions.
+/// Kind: policy
+/// Not a type: Parsed content keeps standalone OverlapPoint and intra-word marker shapes distinct.
+///   Region extraction retains kind index and optional begin/end observations, so an unpaired
+///   region cannot silently acquire a fabricated endpoint. Source-level word-slot and pairing
+///   policy remains outside that representation. The supplied two-speaker source must retain the
+///   unindexed first-word region and index-two second-word region in order.
+/// State: none
+/// Concurrency: none
 #[test]
 fn indexed_overlaps_pair_by_index() -> Result<(), TestError> {
     let file = Dialogue {
@@ -131,11 +182,11 @@ fn indexed_overlaps_pair_by_index() -> Result<(), TestError> {
     }
     .parsed(&[], Rules::Default)?;
     let main = file
-        .lines
-        .into_iter()
+        .lines()
+        .iter()
         .find_map(|line| match line {
-            Line::Utterance(utterance) => Some(utterance.main),
-            _ => None,
+            Line::Utterance(utterance) => Some(utterance.tiers().main.clone()),
+            Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => None,
         })
         .ok_or_else(|| TestError::Failure("the dialogue built no utterance".into()))?;
     let info = extract_overlap_info(&main.content.content);
@@ -152,9 +203,18 @@ fn indexed_overlaps_pair_by_index() -> Result<(), TestError> {
 
 /// A begin with no end is a region with no end, not well paired, and still
 /// gives an onset.
+/// Guards: An onset-only overlap retains genuine absent end evidence.
+/// Kind: policy
+/// Not a type: Parsed content keeps standalone OverlapPoint and intra-word marker shapes distinct.
+///   Region extraction retains kind index and optional begin/end observations, so an unpaired
+///   region cannot silently acquire a fabricated endpoint. Source-level word-slot and pairing
+///   policy remains outside that representation. The supplied opening-marker word must retain begin
+///   zero end None and a usable onset while remaining unpaired.
+/// State: none
+/// Concurrency: none
 #[test]
 fn an_unpaired_opening_has_no_end() -> Result<(), TestError> {
-    let info = extract_overlap_info(&main_tier("\u{2308} word .")?.content.content);
+    let info = extract_overlap_info(&main_tier("\u{2308} word .", &["W347"])?.content.content);
     assert_eq!(info.regions.len(), 1);
     assert_eq!(info.regions[0].begin_at_word, Some(0));
     assert_eq!(info.regions[0].end_at_word, None);
@@ -164,9 +224,18 @@ fn an_unpaired_opening_has_no_end() -> Result<(), TestError> {
 }
 
 /// An end with no begin is a region with no begin, and is not a top overlap.
+/// Guards: A closing-only overlap cannot fabricate an onset.
+/// Kind: policy
+/// Not a type: Parsed content keeps standalone OverlapPoint and intra-word marker shapes distinct.
+///   Region extraction retains kind index and optional begin/end observations, so an unpaired
+///   region cannot silently acquire a fabricated endpoint. Source-level word-slot and pairing
+///   policy remains outside that representation. The supplied word-closing-marker source must
+///   retain begin None end one and no top-onset claim.
+/// State: none
+/// Concurrency: none
 #[test]
 fn an_orphaned_closing_has_no_begin() -> Result<(), TestError> {
-    let info = extract_overlap_info(&main_tier("word \u{2309} .")?.content.content);
+    let info = extract_overlap_info(&main_tier("word \u{2309} .", &["E348"])?.content.content);
     assert_eq!(info.regions.len(), 1);
     assert_eq!(info.regions[0].begin_at_word, None);
     assert_eq!(info.regions[0].end_at_word, Some(1));
@@ -181,9 +250,18 @@ fn an_orphaned_closing_has_no_begin() -> Result<(), TestError> {
 /// scanned the replacement words too, so `<doggie [: dog]>` under a marker
 /// counted two words where the projection counts one, and the marker's
 /// position fraction drifted with it.
+/// Guards: Grouped replaced speech contributes one overlap word slot.
+/// Kind: policy
+/// Not a type: Parsed content keeps standalone OverlapPoint and intra-word marker shapes distinct.
+///   Region extraction retains kind index and optional begin/end observations, so an unpaired
+///   region cannot silently acquire a fabricated endpoint. Source-level word-slot and pairing
+///   policy remains outside that representation. The supplied retraced doggie/dog group followed by
+///   yes must retain overlap zero-to-one and the shared WOR projection count.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_replaced_word_inside_a_group_counts_once() -> Result<(), TestError> {
-    let main = main_tier("<\u{2308} doggie [: dog] \u{2309}> [/] yes .")?;
+    let main = main_tier("<\u{2308} doggie [: dog] \u{2309}> [/] yes .", &["W347"])?;
     let info = extract_overlap_info(&main.content.content);
     assert_eq!(
         info.total_words,

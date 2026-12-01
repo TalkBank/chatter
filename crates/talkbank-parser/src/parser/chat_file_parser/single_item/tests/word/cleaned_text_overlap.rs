@@ -1,103 +1,66 @@
-//! Test module for cleaned text with overlap markers in `talkbank-chat`.
-//!
-//! CHAT principle: contiguous non-whitespace is always one word. Overlap
-//! markers (⌈⌉⌊⌋, optionally followed by a digit like ⌋2 or ⌈3) follow
-//! this rule, when adjacent to word text (no space), they are part of the
-//! word token. When space-separated, they are standalone overlap_point tokens.
-//!
-//! The cleaned_text() method strips overlap markers (including their optional
-//! digit) from word text. They are structural annotations indicating where
-//! overlapping speech begins and ends, not spoken text.
+//! Semantic checks for overlap markers in parsed word fragments.
 
-use super::helpers::{parse_word, snapshot};
+use crate::model::{OverlapPointKind, WordContent};
 
-/// Overlap markers (with digits) are stripped; only spoken text remains.
+use super::helpers::parse_word;
+
+/// Guards: Interleaved overlap points retain their exact kind, index and source
+///   while leaving the surrounding lexical text in order.
+/// Kind: contract
+/// Not a type: The lexer and visitor must assign these authored multibyte
+///   glyphs and selective decimal suffixes to the right leaves and spans.
+/// State: The linked grammar parses the embedded UTF-8 fragments.
+/// Concurrency: Every case owns its model.
 #[test]
-fn overlap_marker_simple_in_word() {
-    // "Yeah⌋⌈2:", ⌋ and ⌈2 are overlap markers, : is lengthening
-    let result = parse_word("Yeah⌋⌈2:");
-
-    if let Ok(word) = &result {
-        assert_eq!(word.cleaned_text(), "Yeah");
+fn overlap_markers_keep_their_source_during_lexical_projection() {
+    use OverlapPointKind::{BottomOverlapBegin, BottomOverlapEnd, TopOverlapBegin, TopOverlapEnd};
+    for (source, clean, expected) in [
+        ("⌊hello", "hello", &[(BottomOverlapBegin, None, "⌊")][..]),
+        (
+            "ye⌉2⌊3:s",
+            "yes",
+            &[
+                (TopOverlapEnd, Some(2), "⌉2"),
+                (BottomOverlapBegin, Some(3), "⌊3"),
+            ][..],
+        ),
+        (
+            "w⌈or⌉d⌊te⌋st",
+            "wordtest",
+            &[
+                (TopOverlapBegin, None, "⌈"),
+                (TopOverlapEnd, None, "⌉"),
+                (BottomOverlapBegin, None, "⌊"),
+                (BottomOverlapEnd, None, "⌋"),
+            ][..],
+        ),
+        (
+            "Yeah⌋⌈2:",
+            "Yeah",
+            &[
+                (BottomOverlapEnd, None, "⌋"),
+                (TopOverlapBegin, Some(2), "⌈2"),
+            ][..],
+        ),
+    ] {
+        let word = parse_word(source).expect("authored overlap word");
+        let markers: Vec<_> = word
+            .content()
+            .iter()
+            .filter_map(|part| {
+                let WordContent::OverlapPoint(point) = part else {
+                    return None;
+                };
+                let span = point.location.span().expect("overlap came from the source");
+                Some((
+                    point.kind,
+                    point.index.map(|index| index.get()),
+                    &source[span.to_range()],
+                ))
+            })
+            .collect();
+        assert_eq!(markers, expected, "{source}");
+        assert_eq!(word.cleaned_text(), clean, "{source}");
+        assert_eq!(word.to_chat(), source);
     }
-
-    snapshot(
-        "word_parsing_tests__overlap_marker_simple_excluded_from_cleaned_text",
-        &result,
-    );
-}
-
-/// Mid-word overlap markers (with digits) are stripped.
-#[test]
-fn overlap_marker_midword() {
-    // "a⌋2⌈3side", ⌋2 and ⌈3 are overlap markers
-    let result = parse_word("a⌋2⌈3side");
-
-    if let Ok(word) = &result {
-        assert_eq!(word.cleaned_text(), "aside");
-    }
-
-    snapshot(
-        "word_parsing_tests__overlap_marker_midword_excluded",
-        &result,
-    );
-}
-
-/// Overlap markers and lengthening both stripped from cleaned text.
-#[test]
-fn overlap_marker_complex() {
-    // "ye⌉2⌊3:s", ⌉2 and ⌊3 are overlap markers, : is lengthening
-    let result = parse_word("ye⌉2⌊3:s");
-
-    if let Ok(word) = &result {
-        assert_eq!(word.cleaned_text(), "yes");
-    }
-
-    snapshot(
-        "word_parsing_tests__overlap_marker_complex_excluded",
-        &result,
-    );
-}
-
-/// Leading overlap marker is stripped from cleaned text.
-#[test]
-fn overlap_marker_at_beginning() {
-    let result = parse_word("⌊hello");
-
-    if let Ok(word) = &result {
-        assert_eq!(word.cleaned_text(), "hello");
-    }
-
-    snapshot("word_parsing_tests__overlap_marker_at_beginning", &result);
-}
-
-/// Numbered overlap markers are stripped; spoken text between them is kept.
-#[test]
-fn overlap_marker_numbered() {
-    // "test⌋1⌈2ing", ⌋1 and ⌈2 are overlap markers
-    let result = parse_word("test⌋1⌈2ing");
-
-    if let Ok(word) = &result {
-        assert_eq!(word.cleaned_text(), "testing");
-    }
-
-    snapshot(
-        "word_parsing_tests__overlap_marker_numbered_excluded",
-        &result,
-    );
-}
-
-/// All overlap marker variants are stripped from cleaned text.
-#[test]
-fn overlap_marker_all_types() {
-    let result = parse_word("w⌈or⌉d⌊te⌋st");
-
-    if let Ok(word) = &result {
-        assert_eq!(word.cleaned_text(), "wordtest");
-    }
-
-    snapshot(
-        "word_parsing_tests__overlap_marker_all_types_excluded",
-        &result,
-    );
 }

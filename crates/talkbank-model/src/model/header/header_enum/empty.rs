@@ -44,9 +44,9 @@
 //! the colon form with nothing after the colon is empty content.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
 
-use super::kind::{HeaderKind, HeaderPrefix, PlainKind, QualifiedKind};
+use super::kind::{HeaderKind, HeaderPrefix, ParticipantSpacing, PlainKind, QualifiedKind};
 use crate::model::{NonEmptyStr, SpeakerCode, WriteChat};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -67,12 +67,14 @@ pub struct HeaderText<'a>(NonEmptyStr<'a>);
 
 impl<'a> HeaderText<'a> {
     /// The content exactly as written.
-    pub fn as_str(self) -> &'a str {
+    #[must_use]
+    pub const fn as_str(self) -> &'a str {
         self.0.as_str()
     }
 
     /// The same text as a nonempty proof: nonblank text is never empty.
-    pub fn as_non_empty(self) -> NonEmptyStr<'a> {
+    #[must_use]
+    pub const fn as_non_empty(self) -> NonEmptyStr<'a> {
         self.0
     }
 }
@@ -81,6 +83,7 @@ impl<'a> HeaderText<'a> {
 /// for a header whose body cannot be read (malformed or unparsable content),
 /// so the two backends' recoveries of the same line are equal by
 /// construction rather than by a matching spelling in each.
+///
 pub const MALFORMED_HEADER_CONTENT: &str = "Malformed or unsupported header content";
 
 /// Why text cannot be header content: it is empty or only whitespace.
@@ -98,8 +101,8 @@ pub struct BlankContent;
 ///
 /// A header carries nothing when no text follows the separator, or when all
 /// that follows is whitespace (spaces, tabs, line breaks and continuation
-/// tabs). Whitespace directly after the separator's tab is separator
-/// provenance in both grammars (E758), and a header whose only content is
+/// tabs). Whitespace directly after the separator's tab is extra whitespace
+/// the separator owns in both grammars, and a header whose only content is
 /// blank says no more than one with none; deciding on the text rather than on
 /// the token or node shape is what keeps the two backends in agreement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,7 +170,7 @@ impl<'a> HeaderContent<'a> {
 /// MISSING tab, reported as E303) is malformed and is never empty content.
 ///
 /// What this proves, stated exactly: a value exists only where some text
-/// passed [`Self::admit`] (a colon, a tab, then only spaces), or where a JSON
+/// passed [`Self::admit`] (a colon, a tab, then only spaces and tabs), or where a JSON
 /// empty header implied it. It does not prove that the text came from a
 /// source file. `admit` is public because the two parsers live in their own
 /// crates, so any caller can admit the literal `":\t"`. The guarantee that a
@@ -188,19 +191,20 @@ impl WrittenSeparator {
     /// The separator every colon-bearing header writes: a colon and a tab.
     pub const CANONICAL: &'static str = ":\t";
 
-    /// Admits a separator as written: a colon, a tab, and then only the
-    /// spaces that E758 reports as separator provenance. Anything else (a
-    /// colon alone, a recovered tab, a second tab) is no written separator.
+    /// Admits a separator as written: a colon, a tab, and then only extra
+    /// whitespace (spaces and further tabs), which CHAT trims. Anything else
+    /// (a colon alone, a recovered tab) is no written separator.
+    #[must_use]
     pub fn admit(text: &str) -> Option<Self> {
         text.strip_prefix(Self::CANONICAL)
-            .filter(|trailing| trailing.bytes().all(|byte| byte == b' '))
+            .filter(|trailing| trailing.bytes().all(|byte| matches!(byte, b' ' | b'\t')))
             .map(|_| Self(()))
     }
 
     /// The separator a JSON empty header implies: its form is defined as the
     /// written header (`@Situation:` and a tab), so admitting the JSON is
     /// admitting a written separator.
-    fn implied_by_wire() -> Self {
+    const fn implied_by_wire() -> Self {
         Self(())
     }
 }
@@ -234,6 +238,8 @@ pub enum EmptyHeader {
         kind: QualifiedKind,
         /// The participant the header names.
         participant: SpeakerCode,
+        /// How the participant was written after the label.
+        spacing: ParticipantSpacing,
         /// The separator that was written.
         #[semantic_eq(skip)]
         #[span_shift(skip)]
@@ -244,7 +250,8 @@ pub enum EmptyHeader {
 impl EmptyHeader {
     /// The kind of the header written empty: the same kind that header has
     /// with content.
-    pub fn kind(&self) -> HeaderKind {
+    #[must_use]
+    pub const fn kind(&self) -> HeaderKind {
         match self {
             Self::Plain { kind, .. } => HeaderKind::Plain(*kind),
             Self::Qualified { kind, .. } => HeaderKind::Qualified(*kind),
@@ -253,12 +260,16 @@ impl EmptyHeader {
 
     /// What the header writes before its separator, `@Situation` or
     /// `@Birth of CHI`.
+    #[must_use]
     pub fn prefix(&self) -> HeaderPrefix<'_> {
         match self {
             Self::Plain { kind, .. } => HeaderPrefix::from(*kind),
             Self::Qualified {
-                kind, participant, ..
-            } => HeaderPrefix::qualified(*kind, participant),
+                kind,
+                participant,
+                spacing,
+                ..
+            } => HeaderPrefix::qualified(*kind, participant, *spacing),
         }
     }
 }
@@ -271,6 +282,11 @@ enum EmptyHeaderWire {
     Qualified {
         header: QualifiedKind,
         participant: SpeakerCode,
+        #[serde(
+            default = "ParticipantSpacing::wire_default",
+            skip_serializing_if = "ParticipantSpacing::is_separated"
+        )]
+        spacing: ParticipantSpacing,
     },
     Plain {
         header: PlainKind,
@@ -284,9 +300,11 @@ impl From<EmptyHeaderWire> for EmptyHeader {
             EmptyHeaderWire::Qualified {
                 header,
                 participant,
+                spacing,
             } => Self::Qualified {
                 kind: header,
                 participant,
+                spacing,
                 separator,
             },
             EmptyHeaderWire::Plain { header } => Self::Plain {
@@ -301,10 +319,14 @@ impl From<EmptyHeader> for EmptyHeaderWire {
     fn from(empty: EmptyHeader) -> Self {
         match empty {
             EmptyHeader::Qualified {
-                kind, participant, ..
+                kind,
+                participant,
+                spacing,
+                ..
             } => Self::Qualified {
                 header: kind,
                 participant,
+                spacing,
             },
             EmptyHeader::Plain { kind, .. } => Self::Plain { header: kind },
         }
@@ -320,6 +342,7 @@ impl JsonSchema for EmptyHeader {
         let plain = generator.subschema_for::<PlainKind>();
         let qualified = generator.subschema_for::<QualifiedKind>();
         let participant = generator.subschema_for::<SpeakerCode>();
+        let spacing = generator.subschema_for::<ParticipantSpacing>();
         schemars::json_schema!({
             "description": "Which header was written with nothing after its colon. Validation always refuses this state (E553).",
             "oneOf": [
@@ -332,7 +355,7 @@ impl JsonSchema for EmptyHeader {
                 {
                     "description": "A participant-qualified header, written empty.",
                     "type": "object",
-                    "properties": { "header": qualified, "participant": participant },
+                    "properties": { "header": qualified, "participant": participant, "spacing": spacing },
                     "required": ["header", "participant"]
                 }
             ]
@@ -344,9 +367,9 @@ impl WriteChat for EmptyHeader {
     /// Writes the header exactly as it was given: its prefix and the
     /// separator, and nothing else.
     ///
-    /// Both grammars admit exactly one separator spelling, a colon and one
-    /// tab (trailing spaces are separator provenance reported by E758, not
-    /// content), so this is byte-exact for every input that reaches it.
+    /// Both grammars write one separator spelling, a colon and one tab (extra
+    /// whitespace after that tab is trimmed, never content), so this is the
+    /// canonical form of every input that reaches it.
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         self.prefix().write_start(w)
     }
@@ -358,14 +381,21 @@ mod tests {
     use super::*;
     use crate::model::Header;
 
-    fn written() -> WrittenSeparator {
-        WrittenSeparator::admit(":\t").expect("canonical separator")
+    fn written() -> Result<WrittenSeparator, Box<dyn std::error::Error>> {
+        Ok(WrittenSeparator::admit(":\t").ok_or("canonical separator")?)
     }
 
     /// Blank content is blank; any other character is content, kept exactly
     /// as written.
+    /// Guards: Blank whitespace is classified separately while nonblank spelling survives.
+    /// Kind: boundary
+    /// Not a type: Private nonblank content and written-separator types separate empty qualified
+    ///   and plain headers. Raw spaces tabs CRLF and leading or trailing content must cross the
+    ///   classifier before payload construction.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn header_content_classifies_blank_text_as_blank() {
+    fn header_content_classifies_blank_text_as_blank() -> Result<(), Box<dyn std::error::Error>> {
         for blank in ["", " ", "   ", "\t", " \t ", "\n\t", "\r\n\t  "] {
             assert_eq!(
                 HeaderContent::classify(blank),
@@ -377,9 +407,10 @@ mod tests {
         for text in ["x", " at home", "home ", "\n\tsecond"] {
             match HeaderContent::classify(text) {
                 HeaderContent::Text(kept) => assert_eq!(kept.as_str(), text),
-                HeaderContent::Blank => panic!("{text:?} is content"),
+                HeaderContent::Blank => return Err(format!("{text:?} is content").into()),
             }
         }
+        Ok(())
     }
 
     /// The compile-time admission is a strict subset of the runtime one:
@@ -387,6 +418,15 @@ mod tests {
     /// with the same text. Exhaustive over every string of up to two ASCII
     /// bytes, which covers each byte alone, each byte beside every other,
     /// and blank strings of each length.
+    /// Guards: Every admitted two-byte ASCII literal agrees with runtime header classification.
+    /// Kind: contract
+    /// Not a type: The literal classifier requires static text while runtime admission accepts
+    ///   borrowed input. The independent const and runtime implementations must agree on all short
+    ///   ASCII byte combinations.
+    /// State: One test-owned ASCII buffer is leaked once to supply the static lifetime required by
+    ///   literal admission. No filesystem or parser state is used.
+    /// Concurrency: The leaked immutable buffer belongs to this test invocation and is never
+    ///   mutated or shared with another test.
     #[test]
     fn classify_literal_admits_only_what_classify_calls_text() {
         // Every candidate laid end to end in one buffer, leaked once so each
@@ -423,13 +463,22 @@ mod tests {
         assert!(admitted > 0 && admitted < 1 + 128 + 128 * 128);
     }
 
-    /// Only the colon, the tab and trailing spaces are a written separator.
+    /// Only the colon, the tab and extra whitespace after it are a written
+    /// separator.
+    /// Guards: Written separators admit colon tab followed only by spaces and tabs, which are
+    ///   extra whitespace (ruling of 2026-11-18).
+    /// Kind: boundary
+    /// Not a type: Private nonblank content and written-separator types separate empty qualified
+    ///   and plain headers. Dynamic separator bytes must reject a missing tab and attached
+    ///   lexical characters.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn written_separator_admits_only_colon_tab_and_trailing_spaces() {
-        for written in [":\t", ":\t ", ":\t   "] {
+    fn written_separator_admits_colon_tab_and_extra_whitespace() {
+        for written in [":\t", ":\t ", ":\t   ", ":\t\t", ":\t \t "] {
             assert!(WrittenSeparator::admit(written).is_some(), "{written:?}");
         }
-        for unwritten in ["", ":", ": ", ":\t\t", "\t", ":\tx"] {
+        for unwritten in ["", ":", ": ", "\t", ":\tx", ":\t\tx"] {
             assert!(
                 WrittenSeparator::admit(unwritten).is_none(),
                 "{unwritten:?}"
@@ -439,51 +488,83 @@ mod tests {
 
     /// The empty form renders as the prefix and separator, and the wire
     /// carries the kind (and participant) under its own field.
+    /// Guards: Empty headers retain their family participant and canonical separator.
+    /// Kind: wire
+    /// Not a type: Private nonblank content and written-separator types separate empty qualified
+    ///   and plain headers. CHAT and JSON serializers must preserve plain and participant-qualified
+    ///   empty shapes.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn empty_header_renders_prefix_and_separator_and_roundtrips_json() {
+    fn empty_header_renders_prefix_and_separator_and_roundtrips_json()
+    -> Result<(), Box<dyn std::error::Error>> {
         for (header, chat) in [
             (
-                PlainKind::Text(TextKind::Situation).empty(written()),
+                PlainKind::Text(TextKind::Situation).empty(written()?),
                 "@Situation:\t",
             ),
             (
-                PlainKind::Text(TextKind::ColorWords).empty(written()),
+                PlainKind::Text(TextKind::ColorWords).empty(written()?),
                 "@Color words:\t",
             ),
-            (PlainKind::Text(TextKind::Pid).empty(written()), "@PID:\t"),
-            (PlainKind::Gem(GemKind::Lazy).empty(written()), "@G:\t"),
+            (PlainKind::Text(TextKind::Pid).empty(written()?), "@PID:\t"),
+            (PlainKind::Gem(GemKind::Lazy).empty(written()?), "@G:\t"),
             (
-                PlainKind::Structured(StructuredKind::Options).empty(written()),
+                PlainKind::Structured(StructuredKind::Options).empty(written()?),
                 "@Options:\t",
             ),
             (
-                QualifiedKind::Birth.empty(SpeakerCode::new("CHI"), written()),
+                QualifiedKind::Birth.empty(
+                    SpeakerCode::new("CHI"),
+                    crate::model::ParticipantGap::Written,
+                    written()?,
+                    &crate::ErrorCollector::new(),
+                ),
                 "@Birth of CHI:\t",
             ),
             (
-                QualifiedKind::L1Of.empty(SpeakerCode::new("MOT"), written()),
+                QualifiedKind::L1Of.empty(
+                    SpeakerCode::new("MOT"),
+                    crate::model::ParticipantGap::Written,
+                    written()?,
+                    &crate::ErrorCollector::new(),
+                ),
                 "@L1 of MOT:\t",
             ),
         ] {
             assert_eq!(header.to_chat(), chat);
-            let wire = serde_json::to_string(&header).expect("serialize");
-            let restored: Header = serde_json::from_str(&wire).expect("deserialize");
+            let wire =
+                serde_json::to_string(&header).map_err(|error| format!("serialize: {error:?}"))?;
+            let restored: Header =
+                serde_json::from_str(&wire).map_err(|error| format!("deserialize: {error:?}"))?;
             assert_eq!(restored, header);
         }
-        let wire =
-            serde_json::to_string(&QualifiedKind::Birth.empty(SpeakerCode::new("CHI"), written()))
-                .expect("serialize");
+        let wire = serde_json::to_string(&QualifiedKind::Birth.empty(
+            SpeakerCode::new("CHI"),
+            crate::model::ParticipantGap::Written,
+            written()?,
+            &crate::ErrorCollector::new(),
+        ))
+        .map_err(|error| format!("serialize: {error:?}"))?;
         assert_eq!(
             wire,
             r#"{"type":"empty_content","header":"birth","participant":"CHI"}"#
         );
-        let wire = serde_json::to_string(&PlainKind::Gem(GemKind::Begin).empty(written()))
-            .expect("serialize");
+        let wire = serde_json::to_string(&PlainKind::Gem(GemKind::Begin).empty(written()?))
+            .map_err(|error| format!("serialize: {error:?}"))?;
         assert_eq!(wire, r#"{"type":"empty_content","header":"begin_gem"}"#);
+        Ok(())
     }
 
     /// The wire refuses the shapes the Rust type cannot hold: a qualified
     /// header without its participant, and a participant on a plain header.
+    /// Guards: Empty-header JSON enforces each kind's participant requirements.
+    /// Kind: wire
+    /// Not a type: Private nonblank content and written-separator types separate empty qualified
+    ///   and plain headers. External birth situation and languages objects can violate the closed
+    ///   Rust payload graph.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn empty_header_json_refuses_mismatched_participant() {
         for wire in [

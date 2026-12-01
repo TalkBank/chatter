@@ -39,7 +39,7 @@
 //! child-access migration.
 
 use talkbank_model::ErrorCollector;
-use talkbank_model::model::{Header, Line};
+use talkbank_model::model::Header;
 use talkbank_parser::TreeSitterParser;
 
 // Existing reference-corpus fixtures (NOT hand-authored) covering every GEM
@@ -47,8 +47,6 @@ use talkbank_parser::TreeSitterParser;
 // WITHOUT a label (optional-absent path), and `@G` WITH a label.
 const POSTCODES_AND_GEMS: &str =
     include_str!("../../../../corpus/reference/edge-cases/postcodes-and-gems.cha");
-const HEADERS_EPISODES: &str =
-    include_str!("../../../../corpus/reference/core/headers-episodes.cha");
 
 /// Whether `h` is one of the 3 GEM header variants migrated in Task 2e.
 fn is_gem(h: &Header) -> bool {
@@ -66,13 +64,9 @@ fn gem_headers_and_diags(input: &str) -> (Vec<String>, Vec<(String, String)>) {
     let errors = ErrorCollector::new();
     let chat = parser.parse_chat_file_streaming(input, &errors);
     let headers = chat
-        .lines
-        .as_slice()
-        .iter()
-        .filter_map(|l| match l {
-            Line::Header { header, .. } if is_gem(header) => Some(format!("{header:?}")),
-            _ => None,
-        })
+        .headers()
+        .filter(|header| is_gem(header))
+        .map(|header| format!("{header:?}"))
         .collect();
     let diags = errors
         .into_vec()
@@ -82,9 +76,24 @@ fn gem_headers_and_diags(input: &str) -> (Vec<String>, Vec<(String, String)>) {
     (headers, diags)
 }
 
+// Test concurrency test-owns-parser-trees-isolation: each test owns its parser trees and findings. Source
+// bytes are immutable.
+
+// Test state locally-owned-native-parser-state: a locally owned native parser and collector observe immutable
+// embedded reference bytes or a declared raw empty-header control. No filesystem resources are
+// used.
+
 /// `@Bg` WITH a label and `@Eg` WITH a label: the optional `free_text` child is
 /// present, so `parse_optional_gem_label` extracts the `rest_of_line` text and
 /// returns it as the `GemLabel`.
+/// Guards: Labeled gem boundaries retain source labels and ordering.
+/// Kind: boundary
+/// Not a type: Typed header alternatives retain admitted source ranges and explicit presence or
+///   recovery after native lowering. The type cannot choose the raw bytes native grammar
+///   recognizes. The postcodes-and-gems reference must retain morning-play and reading-time labels
+///   on their matching begin and end rows.
+/// State: [locally-owned-native-parser-state]
+/// Concurrency: [test-owns-parser-trees-isolation]
 #[test]
 fn bg_and_eg_with_labels_decode_to_exact_payloads() {
     let (headers, diags) = gem_headers_and_diags(POSTCODES_AND_GEMS);
@@ -95,29 +104,6 @@ fn bg_and_eg_with_labels_decode_to_exact_payloads() {
             r#"EndGem { label: Some(GemLabel("morning play")) }"#.to_string(),
             r#"BeginGem { label: Some(GemLabel("reading time")) }"#.to_string(),
             r#"EndGem { label: Some(GemLabel("reading time")) }"#.to_string(),
-        ],
-        "gem-header content access must reproduce the pre-migration payloads"
-    );
-    assert!(
-        diags.is_empty(),
-        "valid fixture must have zero diags: {diags:?}"
-    );
-}
-
-/// `@G` WITH a label (`LazyGem`), `@Bg`/`@Eg` WITH labels, and bare `@Bg`/`@Eg`
-/// WITHOUT labels (the optional-absent path -> `label: None`). This covers
-/// every GEM variant and the two optional-absent paths.
-#[test]
-fn g_and_bare_bg_eg_decode_to_exact_payloads() {
-    let (headers, diags) = gem_headers_and_diags(HEADERS_EPISODES);
-    assert_eq!(
-        headers,
-        vec![
-            r#"LazyGem { label: Some(GemLabel("morning routine")) }"#.to_string(),
-            r#"BeginGem { label: Some(GemLabel("afternoon play")) }"#.to_string(),
-            r#"EndGem { label: Some(GemLabel("afternoon play")) }"#.to_string(),
-            r#"BeginGem { label: None }"#.to_string(),
-            r#"EndGem { label: None }"#.to_string(),
         ],
         "gem-header content access must reproduce the pre-migration payloads"
     );

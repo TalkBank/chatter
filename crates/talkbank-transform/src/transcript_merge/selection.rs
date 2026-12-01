@@ -2,21 +2,30 @@
 
 use super::*;
 use talkbank_model::SemanticEq;
+use talkbank_model::{ErrorFreeChatRef, ErrorFreeDocument};
 
-/// A selected transcript bound to its original header positions and parents.
+/// A selected transcript bound to its original header positions and parents,
+/// and to the one reference it will be merged into.
 ///
 /// This verifies structural coordinates, not the caller's authority to omit
 /// speech or the acoustic correctness of supplied segment timings. Those
 /// decisions require external evidence. Output donor origins index `selected`;
 /// `parents` translates them back to original utterances.
+///
+/// The reference is bound once, by [`Self::bind`]. Every policy attached
+/// afterwards (relative order, a timed gem exterior, flagged draft order)
+/// describes coordinates in that reference, and the merge functions take no
+/// separate reference, so a policy cannot be applied to a reference it was
+/// not established for.
 pub struct SourceBoundDonorSelection<'a> {
+    reference: ErrorFreeChatRef<'a>,
     original: &'a ChatFile,
-    selected: &'a ChatFile,
+    selected: ErrorFreeChatRef<'a>,
     parents: Vec<DonorIdx>,
     headers: Vec<HeaderContext<'a>>,
-    relative_order: Option<(&'a ChatFile, super::relative_order::OrderConstraints)>,
-    timed_gem: Option<(&'a ChatFile, super::gem_exterior::TimedGem)>,
-    draft_reference: Option<&'a ChatFile>,
+    relative_order: Option<super::relative_order::OrderConstraints>,
+    timed_gem: Option<super::gem_exterior::TimedGem>,
+    draft_order: super::draft_order::DraftOrderPolicy,
 }
 
 /// Header scope cannot carry a body bracket while claiming to be metadata.
@@ -64,15 +73,23 @@ fn terminal_bullet(
 }
 
 impl<'a> SourceBoundDonorSelection<'a> {
-    /// Bind every selected utterance to a nondecreasing original parent.
+    /// Bind every selected utterance to a nondecreasing original parent, for
+    /// a merge into `reference`.
     /// Headers must survive unchanged, in order and at their source boundary.
     /// Multiple selected children may name one parent; omitted parents have no
     /// selected child. Speaker relabeling is outside this operation's contract.
+    /// `reference` is not inspected here; it is held for the policies below
+    /// and for the merge.
     pub fn bind(
-        original: &'a ChatFile,
-        selected: &'a ChatFile,
+        reference: &'a impl ErrorFreeDocument,
+        original: &'a impl ErrorFreeDocument,
+        selected: &'a impl ErrorFreeDocument,
         parents: Vec<DonorIdx>,
     ) -> Result<Self, MergeError> {
+        let reference_proof = reference.error_free_ref();
+        let selected_proof = selected.error_free_ref();
+        let original = original.document();
+        let selected = selected.document();
         let originals: Vec<_> = original.utterances().collect();
         let selected_rows: Vec<_> = selected.utterances().collect();
         if parents.len() != selected_rows.len() {
@@ -102,16 +119,16 @@ impl<'a> SourceBoundDonorSelection<'a> {
             }
             previous_parent = Some(index);
         }
-        let mut next_bullets = vec![None; original.lines.len()];
+        let mut next_bullets = vec![None; original.lines().len()];
         let mut next = None;
-        for (index, line) in original.lines.iter().enumerate().rev() {
+        for (index, line) in original.lines().iter().enumerate().rev() {
             next_bullets[index] = next;
             if let Line::Utterance(row) = line {
                 next = terminal_bullet(row)?.or(next);
             }
         }
         let mut projected_headers = selected
-            .lines
+            .lines()
             .iter()
             .scan(0, |count, line| {
                 Some(match line {
@@ -119,7 +136,10 @@ impl<'a> SourceBoundDonorSelection<'a> {
                         *count += 1;
                         None
                     }
-                    Line::Header { header, .. } => Some((*count, header.as_ref())),
+                    Line::Header(header) => Some((*count, header.as_ref())),
+                    // Admitted (`ErrorFreeDocument`): admission refused any
+                    // unreadable line, so none is counted here.
+                    Line::Unreadable(_) | Line::Record(_) => None,
                 })
             })
             .flatten();
@@ -127,8 +147,10 @@ impl<'a> SourceBoundDonorSelection<'a> {
         let (mut original_count, mut selected_count) = (0, 0);
         let mut previous: Option<&talkbank_model::model::Bullet> = None;
         let mut region = HeaderRegion::Opening;
-        for (index, line) in original.lines.iter().enumerate() {
+        for (index, line) in original.lines().iter().enumerate() {
             match line {
+                // Admitted (`ErrorFreeDocument`): admission refused any unreadable line.
+                Line::Unreadable(_) | Line::Record(_) => return Err(MergeError::UnreadableLine),
                 Line::Utterance(row) => {
                     region = HeaderRegion::Body;
                     original_count += 1;
@@ -147,7 +169,7 @@ impl<'a> SourceBoundDonorSelection<'a> {
                         previous = Some(bullet);
                     }
                 }
-                Line::Header { header, .. } => {
+                Line::Header(header) => {
                     if matches!(
                         header.as_ref(),
                         Header::BeginGem { .. } | Header::EndGem { .. } | Header::LazyGem { .. }
@@ -175,98 +197,60 @@ impl<'a> SourceBoundDonorSelection<'a> {
             return Err(MergeError::InvalidDonorSelection);
         }
         Ok(Self {
+            reference: reference_proof,
             original,
-            selected,
+            selected: selected_proof,
             parents,
             headers,
             relative_order: None,
             timed_gem: None,
-            draft_reference: None,
+            draft_order: super::draft_order::DraftOrderPolicy::Strict,
         })
     }
 
     /// Attach externally attested cross-source order without adding timestamps.
-    /// Coordinates refer to the exact reference and selected donor populations.
+    /// Coordinates refer to the bound reference and selected donor populations.
     /// Contradictory proposals refuse; the caller owns their semantic authority.
     pub fn with_relative_order(
         mut self,
-        reference: &'a ChatFile,
         proposals: Vec<RelativeOrderConstraint>,
     ) -> Result<Self, MergeError> {
-        let constraints = super::relative_order::OrderConstraints::bind(
-            reference.utterances().count(),
+        self.relative_order = Some(super::relative_order::OrderConstraints::bind(
+            self.reference.utterances().count(),
             self.selected.utterances().count(),
             proposals,
-        )?;
-        self.relative_order = Some((reference, constraints));
+        )?);
         Ok(self)
     }
 
-    pub(super) fn order_for(
-        &self,
-        reference: &ChatFile,
-    ) -> Result<Option<super::relative_order::OrderConstraints>, MergeError> {
-        self.relative_order
-            .as_ref()
-            .map(|(source, constraints)| {
-                if !std::ptr::eq(*source, reference) {
-                    return Err(MergeError::InvalidRelativeOrder);
-                }
-                Ok(constraints.clone())
-            })
-            .transpose()
+    pub(super) fn relative_order(&self) -> Option<&super::relative_order::OrderConstraints> {
+        self.relative_order.as_ref()
     }
 
-    /// Permit complete donor intervals strictly outside this named reference
-    /// gem to remain outside its markers. All enclosed reference rows must be
-    /// timed; the caller remains responsible for timing reliability and scope.
+    /// Permit complete donor intervals strictly outside this named gem of the
+    /// bound reference to remain outside its markers. All enclosed reference
+    /// rows must be timed; the caller remains responsible for timing
+    /// reliability and scope.
     /// Does not authorize lexical deletion, speaker changes or new timestamps.
-    pub fn with_timed_gem_exterior(
-        mut self,
-        reference: &'a ChatFile,
-        label: &str,
-    ) -> Result<Self, MergeError> {
-        self.timed_gem = Some((
-            reference,
-            super::gem_exterior::TimedGem::bind(reference, label)?,
-        ));
+    pub fn with_timed_gem_exterior(mut self, label: &str) -> Result<Self, MergeError> {
+        self.timed_gem = Some(super::gem_exterior::TimedGem::bind(&self.reference, label)?);
         Ok(self)
     }
 
-    pub(super) fn gem_for(
-        &self,
-        reference: &ChatFile,
-    ) -> Result<Option<super::gem_exterior::TimedGem>, MergeError> {
-        self.timed_gem
-            .as_ref()
-            .map(|(source, gem)| {
-                if !std::ptr::eq(*source, reference) {
-                    return Err(MergeError::InvalidGemExterior);
-                }
-                Ok(gem.clone())
-            })
-            .transpose()
+    pub(super) fn timed_gem(&self) -> Option<&super::gem_exterior::TimedGem> {
+        self.timed_gem.as_ref()
     }
 
     /// Explicitly permit unresolved cross-source frontiers to serialize
     /// reference-first with structured review records, never inserted comments.
     /// Known constraints, validity, source order and speech retention still apply.
-    pub fn with_flagged_draft_order(mut self, reference: &'a ChatFile) -> Self {
-        self.draft_reference = Some(reference);
+    pub fn with_flagged_draft_order(mut self) -> Self {
+        self.draft_order = super::draft_order::DraftOrderPolicy::FlaggedReferenceFirst;
         self
     }
 
-    pub(super) fn draft_policy_for(
-        &self,
-        reference: &ChatFile,
-    ) -> Result<super::draft_order::DraftOrderPolicy, MergeError> {
-        match self.draft_reference {
-            None => Ok(super::draft_order::DraftOrderPolicy::Strict),
-            Some(source) if std::ptr::eq(source, reference) => {
-                Ok(super::draft_order::DraftOrderPolicy::FlaggedReferenceFirst)
-            }
-            Some(_) => Err(MergeError::InvalidRelativeOrder),
-        }
+    pub(super) fn draft_order(&self) -> super::draft_order::DraftOrderPolicy {
+        self.draft_order
     }
 
     /// Original parent for each selected-donor ordinal, in selected order.
@@ -285,29 +269,28 @@ impl<'a> SourceBoundDonorSelection<'a> {
 /// Merge a selected donor without rediscovering header scope from its reduced
 /// utterance population. Original recorded header brackets constrain ordering;
 /// they never become selected-utterance time bullets.
+/// The reference is the one the selection was bound to.
 /// An empty retain set is accepted only when the reference has no utterances;
 /// its headers remain the metadata base and all selected donor speech survives.
 pub fn merge_chat_files_with_donor_selection(
-    reference: &ChatFile,
     donor: &SourceBoundDonorSelection<'_>,
     retain: &[SpeakerCode],
     strip_tiers: &[String],
 ) -> Result<Merged, MergeError> {
-    merge_chat_files_with_donor_selection_draft(reference, donor, retain, strip_tiers)
+    merge_chat_files_with_donor_selection_draft(donor, retain, strip_tiers)
         .and_then(MergeDraft::validate)
 }
 
 /// The same merge, stopped before model validation. See [`MergeDraft`] for the
 /// one edit a draft admits and for its only route to a validated [`Merged`].
 pub fn merge_chat_files_with_donor_selection_draft(
-    reference: &ChatFile,
     donor: &SourceBoundDonorSelection<'_>,
     retain: &[SpeakerCode],
     strip_tiers: &[String],
 ) -> Result<MergeDraft, MergeError> {
     merge_with_placement(
-        reference,
-        donor.selected,
+        &donor.reference,
+        &donor.selected,
         retain,
         strip_tiers,
         ordered::Placement::SourceOrder,

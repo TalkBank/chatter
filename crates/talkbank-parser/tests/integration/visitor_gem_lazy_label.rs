@@ -54,7 +54,7 @@
 //! parser (not guessed).
 
 use talkbank_model::ErrorCollector;
-use talkbank_model::model::{Header, Line};
+use talkbank_model::model::Header;
 use talkbank_parser::TreeSitterParser;
 
 /// Whether `h` is one of the 3 GEM header variants migrated in Task 2e, or a
@@ -72,13 +72,9 @@ fn gem_headers_and_diags(input: &str) -> (Vec<String>, Vec<(String, String)>) {
     let errors = ErrorCollector::new();
     let chat = parser.parse_chat_file_streaming(input, &errors);
     let headers = chat
-        .lines
-        .as_slice()
-        .iter()
-        .filter_map(|l| match l {
-            Line::Header { header, .. } if is_gem(header) => Some(format!("{header:?}")),
-            _ => None,
-        })
+        .headers()
+        .filter(|header| is_gem(header))
+        .map(|header| format!("{header:?}"))
         .collect();
     let diags = errors
         .into_vec()
@@ -103,6 +99,14 @@ fn wrap(body: &str) -> String {
 /// Bare `@G` is legal. The colon form with nothing after its separator is the
 /// one empty-content state, refused by validation (E553) rather than parsed
 /// as the bare marker nobody wrote; parsing reports nothing.
+/// Guards: Separated empty lazy gems retain explicit empty-content identity.
+/// Kind: boundary
+/// Not a type: Typed header alternatives retain admitted source ranges and explicit presence or
+///   recovery after native lowering. The type cannot choose the raw bytes native grammar
+///   recognizes. The literal G colon tab newline header must produce Gem Lazy EmptyContent with
+///   WrittenSeparator and no findings.
+/// State: [locally-owned-native-parser-state]
+/// Concurrency: [test-owns-parser-trees-isolation]
 #[test]
 fn g_separator_no_label_is_empty_content_not_the_bare_marker() {
     let input = wrap("@G:\t\n");
@@ -132,6 +136,14 @@ fn g_separator_no_label_is_empty_content_not_the_bare_marker() {
 /// author did not write, fabricated from a recovery node. Now an ERROR in the
 /// group position lowers no header at all, exactly as an ERROR where any
 /// other header's content belongs; the E316 for the unparsable `:` stays.
+/// Guards: Incomplete begin-gem source refuses fabricated bare markers.
+/// Kind: boundary
+/// Not a type: Typed header alternatives retain admitted source ranges and explicit presence or
+///   recovery after native lowering. The type cannot choose the raw bytes native grammar
+///   recognizes. The literal Bg colon newline header must attach no gem header and report exactly
+///   one E316 for the colon.
+/// State: [locally-owned-native-parser-state]
+/// Concurrency: [test-owns-parser-trees-isolation]
 #[test]
 fn bg_colon_no_label_lowers_no_gem_header_and_reports_e316() {
     let input = wrap("@Bg:\n");

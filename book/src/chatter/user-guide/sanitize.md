@@ -108,9 +108,10 @@ For this reference, expect validation exit `0`, one `file` record with
 `status: "valid"`, and a final summary with `outcome: "complete"`,
 `valid: 1` and `invalid: 0`. Alphabetic placeholders avoid the E220 errors
 that the former numeric `w1`, `w2`, … scheme introduced in English words.
-This reference result does not promise that every sanitized transcript is
-valid or validation-equivalent to its source. Redaction deliberately removes
-some information, and retained source defects can still require attention.
+The sanitizer writes only a valid transcript: the source is validated first,
+and the redacted result is validated again (under the name of the file
+written) before anything is written. Validity is not validation-equivalence to
+the source: redaction deliberately removes some information.
 
 Validation checks CHAT structure, not privacy. Retain command statuses and
 stderr when diagnosing other failures, preserve the original, and follow the
@@ -118,30 +119,31 @@ input/output boundaries below before retrying. Review any candidate and its
 logs separately before sharing either.
 
 For a transcript with `@Media`, keep its basename in a separate destination
-directory when you want filename/media validation to remain unchanged. The
-sanitizer preserves the media name: renaming `session.cha` to
-`session-sanitized.cha` can therefore introduce E531 even when word validation
-passes. A different directory also keeps the original and candidate separate.
+directory. The sanitizer preserves the media name and validates the result
+under the name of the file written, so renaming `session.cha` to
+`session-sanitized.cha` is refused with E531. A different directory also keeps
+the original and candidate separate.
 
 ### Input and output boundaries
 
-The CLI reports parse diagnostics on stderr and checks the unedited model
-before redaction. Every nonblank source line must have an ordered, non-reused
-counterpart in that model's serialization, ignoring whitespace. Missing or
-reordered content refuses sanitization, even when parsing built a partial model.
-This check runs before intentional redaction; it does not compare the redacted
-words with the original words or certify semantic equivalence.
+The CLI reports parse diagnostics on stderr. A transcript whose parse reports
+an error is refused (`the source has parse errors and must be fixed first`),
+and so is one that does not validate: a sanitized copy is written only from a
+valid source, never from a model the parser recovered. Repair the reported lines and retry. The unedited
+model is then checked before redaction: every nonblank source line must have
+an ordered, non-reused counterpart in its serialization, ignoring
+whitespace, and missing or reordered content refuses sanitization. This check
+runs before intentional redaction; it does not compare the redacted words
+with the original words or certify semantic equivalence.
 
-Internal parser failures and unbuildable parses abort. Sanitization also refuses
-unparsed participant and ID headers, MOR and GRA because their lexical field boundaries
-are unknown. These refusals exit with status 1 before opening an output file or
-writing a result to stdout. An existing output remains unchanged, and a new
+Internal parser failures abort too. All of these refusals exit with status 1
+before opening an output file or writing a result to stdout. An existing output remains unchanged, and a new
 output is not created.
 
 Repair the reported syntax in a separate working copy, preserving the original,
 then retry the command. For generated MOR/GRA, regeneration from an admitted
 source is another option. Do not replace rejected fields with guessed values to
-force sanitization through. There is no full CHAT validation pass before or after
+force sanitization through. Full CHAT validation runs before and after
 redaction. Parse diagnostics can contain original text and paths: do not share
 stderr merely because stdout or the output file has been reviewed.
 
@@ -186,10 +188,10 @@ promise of byte-identical whitespace, line endings or original offsets.
 |---|---|
 | `WordContent::Text` | `worda`, `wordb`, … placeholder, indexed by document position; adjacent text segments form one replacement run |
 | `WordContent::Phonetic` (`@u`) | alphabetic word placeholder per contiguous phonetic run; phonetic speech can contain names |
-| `Shortening` text | `(x)` |
+| A shortening's omitted text (between its parentheses, any `_` included) | `(x)` |
 | `%mor` lemmas (`MorWord.lemma`) | `lemma` plus an alphabetic index; POS + features preserved |
 | `%wor` words | judged as timing recovery judges the tier, before the main tier is rewritten (count match, then word-by-word corroboration): a corroborating tier has each word become its paired main-tier word's display text, now that word's placeholder (`worda`, for example; `wordaworda` for a compound), so it still corroborates the main tier; a drifted or uncorroborated tier takes fresh placeholders rather than a manufactured agreement. Bullets preserved |
-| `%pho` / `%mod` / `%modsyl` / `%phosyl` / `%phoaln` / `%sin` / `%xphoint` | tier dropped, including explicit raw recovery variants |
+| `%pho` / `%mod` / `%modsyl` / `%phosyl` / `%phoaln` / `%sin` / `%phoint` | tier dropped, including explicit raw recovery variants |
 | Rejected `%wor` | raw tier dropped; no timing or word correspondence is inferred |
 | Rejected `@Participants`, `%mor`, `%gra` | operation refused; no output published |
 | Free-text dependent tiers (`%com` `%add` `%exp` `%sit` `%spa` `%int` `%gpx` `%act` `%cod` `%eng` `%gls` `%ort` `%flo` `%def` `%coh` `%fac` `%par` `%alt` `%err`) | `[redacted]` |
@@ -225,26 +227,29 @@ The sequence grows without a fixed-width integer counter. Two consequences:
 
 ```mermaid
 flowchart LR
-    Input["Source .cha\n(protected corpus)"] --> Parser["TreeSitterParser\n(talkbank-parser)"]
-    Parser --> Model["ChatFile model\n(talkbank-model)"]
-    Model --> Sanitize["sanitize()\n(talkbank-transform::redact)"]
-    Sanitize --> Walker["Typed content walker\n+ headers and dependent tiers"]
-    Walker --> WordMutation["Typed Word replacement\n+ derived-text refresh"]
-    WordMutation --> Mutated["Mutated ChatFile\n(placeholders + redactions)"]
-    Mutated --> Writer["WriteChat\n(fresh serialization)"]
-    Writer --> Output["Sanitized .cha\n(scratch path)"]
+    Input["Parse and validate source CHAT"] --> Plan["Keep ordinary tiers and bind each WOR verdict to its tier"]
+    Plan --> Main["Replace main-tier words and annotation text"]
+    Main --> Ordinary["Redact ordinary tiers in file order"]
+    Ordinary --> Timing["Consume WOR verdicts and rewrite their timing tiers"]
+    Timing --> Validated["Validate edited model"]
+    Validated --> Writer["Write sanitized CHAT"]
 ```
 
-The walker step replaces lexical segments in the typed word-content sequence,
-mutates `MorWord.lemma` fields, redacts free-text
-header / dep-tier / scoped-annotation strings, and drops phonological
-tiers. `WriteChat` then serializes the retained model values. A recovered input
-model is not proof that all original source structure survived parsing.
+The utterance plan checks each retained `%wor` tier while the source words are
+still available. It keeps an exclusive reference to that tier with its verdict
+until rewriting. The placeholder sequence runs through the main tier, ordinary
+dependent tiers in file order, then `%wor` tiers in file order. A corroborated
+tier takes word display text from the sanitized main tier. Fresh placeholders
+for an uncorroborated tier come after the ordinary tiers' lemmas.
+
+The typed content walker replaces lexical segments and annotation content.
+Header redaction clears or substitutes the selected metadata. Ordinary tier
+redaction replaces `MorWord.lemma` and free text. Phonological tiers are pruned
+before the plan is built. `WriteChat` serializes the validated result.
 
 Word replacement uses the model's mutation methods rather than independent
-edits to cached strings. `SanitizedDocument` keeps its inner model private and
-exposes CHAT writing; it is not a general validated-model or JSON-export
-capability. Sanitization changes text lengths, so original source spans must
+edits to cached strings. `SanitizedDocument` keeps its inner valid transcript
+private and exposes CHAT writing; it is not a JSON-export capability. Sanitization changes text lengths, so original source spans must
 not be reused as positions in the new output.
 
 ## Out of v1 scope

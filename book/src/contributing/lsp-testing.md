@@ -84,6 +84,62 @@ The lifecycle selection is:
 cargo test -p talkbank-lsp --test position_conversion_tests stdio_lifecycle
 ```
 
+To exercise an unpacked native release executable with the same journeys:
+
+```sh
+TALKBANK_LSP_TEST_BINARY=/absolute/path/to/unpacked/talkbank-lsp \
+  cargo test -p talkbank-lsp --test position_conversion_tests stdio_lifecycle --locked
+```
+
+`TestProgram::selected` admits the override before spawning: it must be an
+absolute existing regular-file path. An invalid explicit override fails rather
+than falling back to the Cargo-built executable. The admission test uses the
+same runtime selection as the editor journeys, so a copied harness can qualify
+an archive on another runner even when the build checkout is absent. Retain
+the harness, package and binary hashes with the result.
+
+### Framed replies and process lifecycle
+
+The reader admits complete JSON-RPC frames before a journey can match them.
+It reuses the header and body buffers and distinguishes clean EOF from a
+partial frame. On disconnect, the editor joins the reader and reports its
+framing error or clean EOF with the available child status. An open pipe
+that exceeds the wait deadline produces a separate timeout. An incoming
+server request can share a numeric ID with a client request. The reader
+validates the envelope and discards messages the harness never awaits.
+Numeric replies carry their admitted ID into the queue. Buffered replies
+are keyed by ID, while notifications retain arrival order. Diagnostic
+publications match their URI and either the expected document version or
+the close receipt.
+
+```mermaid
+flowchart TD
+    stdout[Child stdout] --> reader[Read complete frame and classify envelope]
+    reader -->|Observed frame| inbox[Route admitted frames]
+    reader -->|Other valid envelope| skip[Discard unobserved message]
+    reader -->|EOF or framing error| finished[Retain reader result until join]
+    inbox --> reply[Index buffered replies by client request ID]
+    inbox --> notice[Read notifications in arrival order and match URI and version]
+    inbox -->|Disconnected before expected frame| diagnosis[Join reader and observe child status]
+    finished --> diagnosis
+    reply -->|Exact null shutdown success| stopped[ShutdownEditor]
+    stopped -->|Send exit while stdin is open| status[Reap child and join reader]
+```
+
+The normal teardown consumes the live editor when the real null reply admits
+`ShutdownEditor`. Separate journeys still exercise malformed shutdown, exit
+before initialization, exit without shutdown and EOF. The production
+service classifies shutdown requests and exit notifications at admission.
+Those calls observe lifecycle completion. Ordinary calls return the
+underlying service future directly.
+
+An in-memory framing control interleaves a same-ID server request, an
+out-of-order reply and two documents with equal versions. Its truncated
+trailer exercises the real reader's terminal result without launching a
+child process. The framing controls also check duplicate lengths and
+incomplete headers.
+
+
 The `stdio_lifecycle::completion` selection checks the completion transport
 boundary with a reference transcript: initialization advertises the triggers,
 the server returns an explicit postcode edit, and a later buffer revision moves
@@ -203,6 +259,28 @@ closes the document. It runs across LF, CRLF and CR. Retained recovery structure
 can remain navigable; a symbol is not a whole-document validity certificate.
 
 Document outline, folding and code lenses also consume source-bound analysis.
+Navigation, inlay hints and read-only commands share the immutable revision's
+completed analysis. Typed model/CST views replace independent source/tree/model
+loaders. A cold reader or writer initializes full analysis.
+Rename borrows the diagnostic snapshot's own CST. A native
+contract starts three competing readers, then requires the same model in a
+validated snapshot. Authored E503/E702 inputs separately require retained
+rejected/recovered models and snapshot refusal. Current-session admission still
+withholds superseded read-only results. The stdio edit journey checks actual
+feature responses against fresh-open diagnostics across skipped revisions.
+Recorded producer findings exercise warning retention and intrinsic internal
+failure before validation. Native recovery with deliberately missing findings
+retains `UnreportedParse` and its explicit producer defect. These adapter controls
+qualify injected effects. `SharedParsedValidation` retains writer parse admission
+through accepted and rejected model outcomes. `ErrorFreeRevision` shares that
+source-bound proof through `WriterSource`, which retains the producing analysis's
+prepared geometry. The native snapshot contract reopens equal bytes in a distinct
+source allocation, observes shared writer source/model ownership, refuses the old
+writer response and admits the replacement writer. Response admission follows
+projection. Superseded commands
+return `ContentModified`. The filter journey checks unreadable bytes, repair and
+the authored E514 input whose semantic rejection preserves writer admission.
+
 Gem validation and navigation share the model's label-scoped `GemState`:
 different labels can overlap, and an unmatched end cannot close another label.
 Only located pairs project to editor ranges. Folding includes the full closing
@@ -280,11 +358,122 @@ installation, user preferences, signing or another operating system. Record the
 actual client, server artifact, platform and observed interactions. A successful
 source build is not a released-binary or independent-user drill.
 
+## Retained dependency graph projections
+
+`DocumentAnalysis` owns its immutable model and a lazily created boxed graph cache.
+Only requested utterances get completion cells. Each cell retains the complete
+`DependencyGraphResponse`, including an unavailable outcome. Repeated requests
+serialize that borrowed result directly. The initial request consumes graph
+preparation and renders the output once.
+
+```mermaid
+flowchart TD
+    analysis[Immutable analysis selects an utterance] --> cell[Acquire its completion cell]
+    cell -->|empty| prepare[Prepare and render once]
+    prepare --> result[Retain complete graph response]
+    cell -->|complete| result
+    result --> project[Serialize borrowed response]
+    project --> current{Producing editor session current?}
+    current -->|yes| reply[Return graph response]
+    current -->|changed or reopened| stale[ContentModified]
+```
+
+The cache-map guard is released before preparation and projection. Concurrent
+callers share one completion cell, and a projection may safely request the same
+completed graph again. Keys use the selected utterance's private address identity
+within the retained immutable model. The address serves solely as a private
+identity key, and the model and its cache are retired together. Changed source creates
+a fresh analysis and cache, while equal-source reuse retains the completed work.
+`AnalyzedRevision` checks the current open-document identity after projection,
+including close/reopen with equal text and version.
+
+The cache retains one DOT string or unavailable reason per requested utterance
+until its analysis is released. Preparation also uses temporary node, relation
+lookup and resolved-edge vectors. These costs accompany the removed repeated
+preparation and label copies. Allocation totals and throughput remain unmeasured.
+
+The existing snapshot contract uses three competing native requests against a
+MOR/GRA reference and requires identical completed graph objects. It reopens the
+session during a cached graph projection and requires response withholding.
+Incremental/fresh analysis controls compare graph responses across six edits and
+require nested repeated projections to share the completed object. The real-stdio
+execute-command journey retains wire checks across edits. External alignment-row
+controls qualify missing, unmatched, reordered, duplicate and out-of-range rows.
+
+Parse admission now lives in `diagnostics/analysis/parse.rs`, and graph retention
+in `diagnostics/analysis/graphs.rs`. Their parent owns completed read-only
+analysis. Completion context handling, compile-time admitted header templates and
+native completion contracts also have separate modules. Empty labels and
+descriptions in the server's header catalog fail compilation at template admission.
+
+## Source-bound syntax input
+
+Completion, alignment hover, highlights and navigation consume `SyntaxAnalysis`, a private-construction view borrowed from
+one `DocumentAnalysis`. The view retains that producer's native tree and reads
+its model and exact source through the same immutable owner. Callers cannot
+supply a separate model, tree or string. Admitting the view reuses the completed
+native parse. A direct analysis view owns a cloned Tree-sitter handle; an already
+admitted syntax revision lends its handle through `Cow`. It performs no new parse,
+validation or alignment computation.
+
+```mermaid
+flowchart TD
+    source[Immutable editor source] --> analysis[Parse and complete analysis once]
+    analysis --> model[Retained model and findings]
+    analysis --> tree[Retained native CST]
+    model --> syntax[Admit source-bound syntax view]
+    tree --> syntax
+    syntax --> completion[Compute completion edits]
+    completion --> admission{Producing session still current?}
+    admission -->|yes| reply[Return completion response]
+    admission -->|changed or reopened| withheld[Withhold stale response]
+```
+
+The syntax view also admits a retained recovery tree. Completion can therefore
+help with unfinished prefixes and healthy regions while actual parse and
+validation findings remain attached to their analysis. Syntax admission grants
+read access to the producing evidence. The existing `RevisionResponse` owner
+still checks the selected editor session after the feature finishes.
+
+Native completion fixtures use the same completed analysis and source-bound
+view. `QuietAnalysis` consumes an analysis with no retained findings for legal
+controls, keeping its completed validation and alignment. Refused quiet admission returns the complete analysis. Draft and rejected
+controls reuse their actual source and recovery tree through that owner. Fixtures reuse the producer's tree,
+eliminating their second native parse. Source edits create a new analysis.
+Candidate rendering, participant contracts and source-edit contracts occupy
+separate modules. The offered tier catalog uses a fixed array, removing its
+per-request intermediate vector allocation.
+The speaker contract exercises both declared participants and actual ID-only
+input, with exact labels and token-edit extents. The missing-role control retains
+the declaration's absence of a role through presentation.
+
+These internal feature entry points accept one producer capability. Native
+fixture admission supplies the same owner. Other model-only projections retain
+their own ownership contracts. Native stdio journeys
+qualify transported edits across LF, CRLF, CR and Unicode. Compiler rejection
+controls qualify raw-input construction and the view's borrow lifetime.
+
+## Semantic-token capture and wire contracts
+
+The native reference checks decode the full token deltas to positions on the
+actual source lines, including every authored speaker label. The range check
+requests bytes inside the first and last headers and requires the entire
+overlapping header capture. A range result starts at the document's delta
+origin even when its first token is on a later line.
+
+The real stdio line-ending journey inserts a non-BMP character, then requests
+full and ranged semantic tokens from the changed revision. It compares the
+range reply with the matching line of the full reply under LF, CRLF and lone
+CR. This retains the actual framing, Unicode coordinates and provider reuse
+in one journey. The legend's names, order and mappings need only pure values.
+
 ## Alignment snippet presentation
 
-Main-tier hover and sidecar snippets use the shared model CHAT renderer.
-Annotations, group delimiters and word markers remain visible. Sidecars carry
-plain CHAT strings; the hover adapter escapes punctuation for Markdown. The
+Main-tier hover uses the shared model CHAT renderer, retaining annotations,
+group delimiters and word markers. Sidecars render each canonical MOR position,
+retaining local word annotations and selected correction words. Their source
+ranges identify those selected payloads. Sidecars carry plain CHAT strings, and
+the hover adapter escapes punctuation for Markdown. The
 stdio alignment-snippet test checks both surfaces before and after an editor
 change. Rendering is not a claim that recovered content is valid.
 
@@ -293,3 +482,205 @@ or MOR item uses the shared item-start projection followed by the computed
 GRA alignment pair. Reference clitic tests check both directions into GRA and
 withhold the relation when alignment metadata is absent. The stdio check
 requires the word after a cliticized item to display its own relation.
+
+
+## Sidecar source and consumer contracts
+
+Sidecar projection consumes an analyzed revision and reuses its completed
+alignment. The native reference matrix checks fifteen source/line-ending cases
+against independently specified MOR spellings and the exact source bytes selected
+by each returned UTF-16 range. A rejected media-bullet specimen retains its
+findings and unavailable timing through the same normal analysis route. Healthy
+local speech remains available when the source supplies no dependent tiers.
+
+The current playback timing object contains `start_ms` and `end_ms`. A native
+stdio response from the media-bullet reference crosses the extension's actual
+schema decoder and playback projection in the producer/consumer qualification.
+The extension privately admits ordered, nonnegative, safely representable offsets
+and retains those immutable bounds in `SidecarTiming`. Playback reads its branded
+millisecond values directly. Schema version 2 is the current envelope.
+
+Qualification distinguishes native JSON/decoder behavior from actual media
+loading, playback and graphical editor use. The latter retain their own journeys.
+Hover, highlights and navigation now consume canonical domain selections and
+private-construction relationship views. Shared-model alignment mutation and
+GraPairing retain their own construction boundaries.
+
+
+## Canonical editor relationship contracts
+
+`canonical_relationships_retain_payloads_and_selected_geometry` shares one
+`QuietAnalysis` per source and line ending across hover, highlights and
+navigation. Its 45 selection cases cover regular-group leaves, phonology pauses,
+PHO/MOD positions, sign actions/groups, replacement targets and post-clitic MOR
+hosts. It checks exact source spellings, native target ranges and MOR/GRA
+jump destinations under LF, CRLF and CR. Main and correction-word selections
+also check their forward counterparts. The source selectors retain their
+context and expected token separately.
+
+The native selection table retains the Languages-header, absent-line, local
+word, terminator and COM observations in one completed fixture. The sparse-row
+contract changes only an explicitly raw native model copy's computed row order
+and adds source-less rows. It verifies admission by relationship identity before
+presentation. That raw copy carries its stated origin and claims no new
+validation proof.
+
+Native admission refuses fixture diagnostics. An unannotated angle group can
+enter Tree-sitter recovery expecting a retrace marker. The legal regular-group
+control uses the annotated form demonstrated by the reference corpus. GRA
+fixtures use current UD relation names, including `NSUBJ`.
+
+The compiler protects private link construction, domain-specific target indices,
+producer borrow lifetimes and mutation while source views are held.
+The `ModelOnly` state supports raw relationship admission, and the native cursor
+state grants CST selection and located-link operations. Fixture code consumes
+that same native capability for geometry contracts. Sparse-row controls remain
+pure model observations. The native cursor also retains the one incoming offset
+and selected utterance across all feature adapters. `SourceCursor` precedes
+utterance admission, preserving speaker-definition lookup on Participants and ID
+headers. The real stdio declaration-scope journey exercises that phase boundary. Native tests
+retain actual CHAT selection and UTF-16 geometry. End-to-end stdio tests retain
+transport, current-session admission and process teardown. Runtime allocation and
+throughput measurements remain separate evidence.
+
+
+### Native Phon companion contracts
+
+`native_phon_companions_retain_source_geometry_and_binding_outcomes` reuses one
+native analysis and associated line index per source/layout/line-ending variant
+for 69 selections. The 27 analyses replace 42 repeated fixture line-index builds. The 54
+clean selections cover ordinary and continuation-indented bodies under LF,
+CRLF and CR, including pauses, a large timed pause and second-word Unicode
+syllabification. Six diagnostic-bearing selections distinguish E736's retained
+reconstruction from E735's refused grammar. Nine missing-model selections retain
+local content and the independent actual-phonology binding.
+
+The fixture exposes its producing `SyntaxAnalysis` to cursor selection. It
+supplies no independent model/tree/source tuple. `SelectedCompanion<K>` admits an
+actual word before consuming counterpart lookup, and `ResolvedCompanion<K>`
+consumes those completed results into presentation. Raw unavailable-state
+matrices and rendered-length ordinal lookup controls have been retired.
+
+The model lexer contracts measure original slice reuse, exact body-relative
+ranges and word indices across continuation bytes. They also verify that an
+invalid suffix refuses a selection made earlier in the body. These observations
+remain external-byte contracts after private constructors and borrowed lifetimes
+rule out forged geometry and dangling text.
+
+Main-tier source queries retain one canonical position in each requested domain
+cell. PHO and MOD reuse one selection. Reverse target queries stream a typed
+index selection from completed rows. Both use the model's early-exit canonical
+visitor. Exact matches carry the selected borrowed payload through `Break` and
+stop the recursive tail. An anchor-only replacement fallback requires exhaustion
+before admission, because a later correction position can be an exact match.
+Qualification measures callback visits separately from selection storage.
+
+
+A target-specific allocation probe compares the removed canonical phonology
+vector collector with native PHO/MOD source selection. Native analysis, incoming
+cursor admission and output formatting are outside the measured interval.
+The probe tracks Rust allocation and reallocation calls on its own thread.
+
+| Main words | Removed collector calls | Cumulative requested bytes | Current selection calls |
+| --- | --- | --- | --- |
+| 4 | 1 | 96 | 0 |
+| 128 | 6 | 6,048 | 0 |
+| 4,096 | 11 | 196,512 | 0 |
+
+The companion lexer selection also records zero Rust allocation calls at all
+three sizes, including continuation-indented bodies. These observations cover
+selection storage. They provide no end-to-end latency ratio or C allocator
+measurement. These storage observations retain their original full-walk scope.
+
+A later native comparison covers 1,992 source inputs and 40,824 index queries
+in the MOR, PHO and SIN domains. First, middle, final and absent queries retain
+identical selected spellings, typed indices and locations. Callback visits fall
+from 136,728 to 102,303, eliminating 34,425 visits, about 25.2%. Absent queries
+still exhaust the sequence. These counts measure admitted-position callbacks,
+with parsing and output formatting outside the interval. End-to-end latency,
+excluded-node visits and peak memory have separate measurement scopes.
+
+The native domain-count matrix also checks every prefix through its admitted
+source model, including replacement words and nested groups. Compiler controls
+pin borrowed-result lifetime, domain identity, handling of both ControlFlow
+outcomes and the full visitor's unit callback. The retired prefix-count
+example and its top-level prefix assertions are removed.
+
+On the qualified target, `NativeUtteranceView` grows from 128 to 144 bytes.
+MOR `Link`, `SelectedTarget` and `LocatedLink` grow from 48/40/24 to 72/64/48 bytes
+because they retain borrowed source payloads by value. Those completed values
+can outlive the request-local cache while their producing model remains held.
+The source position types remain 32/24/32 bytes for MOR/PHO/SIN. Persistent AST
+storage has no fields added by this change.
+
+## Coordinate and response ownership contracts
+
+Production editor readers obtain `LineIndex` from the retained source owner.
+The coordinate contract compares both incoming and outgoing indexed conversions
+with the independent streaming algorithm over ASCII, CJK, emoji, empty and
+physical-line-ending inputs. Missing rows, long columns and surrogate interiors
+are actual wire values requiring admission. Private geometry and source fields
+prevent a consumer from substituting unrelated bytes beside an existing table.
+
+Rename fixtures retain one completed native analysis per source. The canonical
+header and spoken-event matrix checks exact occurrence counts, selection only
+on speaker tokens and unchanged unrelated identities. Applying edits and
+reparsing their new bytes checks the real grammar adapter. The close/reopen
+contract retains an actual backend because equal source bytes, URI and version
+can still belong to a new editor session.
+
+The revision identity check also governs semantic-token responses. Source
+ownership survives analysis, while editor selection remains externally mutable.
+No detached current-token argument is accepted by prepared rename or quick-fix
+completion. Compiler controls exercise private construction, retained borrows
+and consuming application separately from these external-byte contracts.
+
+## Completed diagnostic and line-draft boundaries
+
+Diagnostic tests retain the producer through parse admission, validation or
+refusal, wire projection and consuming completion. Injected native finding
+controls remain inside the producer adapter. They model actual warning,
+internal-failure and missing-finding observations before admission. Consumers
+receive no constructor for a completed phase from an arbitrary model/index pair.
+
+The retained value-only wire test checks severity, code, tags, source,
+multiplicity and preservation of completed nonzero protocol ranges. It exercises
+pure `ProjectedDiagnostic` formatting without a parser or editor. Actual
+byte-to-protocol admission belongs to the source-line and real-stdio contracts. The source-line
+matrix checks both directions of whole-line admission, including actual line
+ends, surrogate interiors, missing rows and large columns. Compiler controls
+reject skipped phases, replacement of a borrowed URI and mutation of private
+cursor facts.
+
+The hint matrix reuses one completed native analysis per source for full and
+header-only viewports. Its positive mismatch control prevents an absent renderer
+from masquerading as viewport suppression. Clitic-expanded GRA counts continue
+to come from the model's retained relationships. These native byte/policy
+contracts remain necessary after independent fixture model/index inputs retire.
+
+
+## Shared positional fixture admission
+
+`AlignmentReference` selects canonical clitic, multi-tier comment and German
+pause sources. Each case's `OnceLock<QuietAnalysis>` retains one completed native
+producer, including source, CST, validation, prepared geometry and alignment.
+Read-only contracts borrow that owner. Edited-source variants admit their own
+producer, and current-session journeys retain their actual backend observations.
+
+The nonlexical-position contract derives its cursor from the producing source
+and uses a lexical MOR hover in that same document as a positive control. This
+keeps pause/comment absence tied to the intended syntax decision. The earlier
+pause-only candidate lacked MOR relationships, which could pass for a different
+reason. The selected references carry active lexical alignment.
+
+Editor domain lookup now delegates relationship identity to `MainTierAlignment`.
+The native computed state uses retained shape. Raw imported wire cases retain
+first-row semantics, including reordered rows, duplicate identities and absent
+endpoints. A model-only wire matrix exercises all four domains and distinguishes
+phonology's ordinal query from its identity query. The pure wire matrix uses
+local serde observations.
+
+The isolated native fixture-owner comparison observes two independent producers
+for two clitic consumers, one producer for their first shared admission, and zero
+for a warm repeated access. Both shared consumers borrow the same owner. Native
+source bytes and complete model JSON agree with the independent admission.

@@ -4,7 +4,9 @@ use super::{both_parsers, compare_parses};
 use talkbank_model::model::{
     BracketedItem, ChatFile, ContentStructure, GroupRef, UtteranceContent, WordRef,
 };
-use talkbank_model::{ChatParser, ErrorCollector, ParseOutcome, RuleSelection, TranscriptName};
+use talkbank_model::{
+    ChatParser, ErrorCollector, LenientChatFile, ParseOutcome, RuleSelection, TranscriptName,
+};
 use talkbank_parser_tests::chat_corpus::ChatCorpus;
 use talkbank_parser_tests::test_error::strict_parse;
 
@@ -57,7 +59,11 @@ fn controls(file: &ChatFile, source: &str) -> Vec<(usize, ScopeControl)> {
     controls
 }
 
-fn check_scopes(file: &ChatFile, controls: &[(usize, ScopeControl)], backend: &str) {
+fn check_scopes(
+    file: &talkbank_model::ReadOnlyChatFile,
+    controls: &[(usize, ScopeControl)],
+    backend: &str,
+) {
     let utterances: Vec<_> = file.utterances().collect();
     for &(index, expected) in controls {
         let first = utterances[index]
@@ -116,11 +122,18 @@ fn parse_and_validate<P: ChatParser>(
     controls: &[(usize, ScopeControl)],
     backend: &str,
     errors: &ErrorCollector,
-) -> ParseOutcome<ChatFile> {
+) -> ParseOutcome<LenientChatFile> {
     let mut outcome = ChatParser::parse_chat_file(parser, source, 0, errors);
     if let ParseOutcome::Parsed(file) = &mut outcome {
         check_scopes(file, controls, backend);
-        file.validate_with_alignment_and_rules(RuleSelection::new(), errors, name);
+        file.report(
+            talkbank_model::validation::ReportCoverage::new(
+                RuleSelection::new(),
+                talkbank_model::validation::AlignmentValidation::IncludeTierAlignment,
+            ),
+            errors,
+            name,
+        );
     }
     outcome
 }
@@ -170,11 +183,11 @@ struct Placed {
     location: talkbank_model::Location,
     inner: Option<talkbank_model::Location>,
     marker: Option<talkbank_model::Location>,
-    children: Vec<Placed>,
+    children: Vec<Self>,
 }
 
 impl Placed {
-    fn leaf(kind: &'static str, location: talkbank_model::Location) -> Self {
+    const fn leaf(kind: &'static str, location: talkbank_model::Location) -> Self {
         Self {
             kind,
             location,

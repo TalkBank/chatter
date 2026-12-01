@@ -4,6 +4,17 @@ use talkbank_model::model::dependent_tier::TimSegment;
 use talkbank_model::model::{DependentTier, TranscriptName, ValidationTagged};
 use talkbank_model::{ChatParser, ErrorCode, ErrorCollector};
 
+/// Guards: Rejected timing range endpoints retain raw text and release no partial prefix
+/// Kind: boundary
+/// Not a type: Expected is a closed complete/unsupported policy choice. TimTier privately parses
+///   its complete raw body and retains either all segments or an explicit unsupported projection.
+///   Wire reconstruction uses that same checked constructor.  Three authored E603 controls through
+///   both native backends and real TimTier JSON must preserve exact source spelling. Only the
+///   complete time/range form can expose its precise two segments; either malformed endpoint must
+///   yield no projection and exactly E603.
+/// State: three committed E603 examples, a time-and-range control and its two invalid ranges,
+///   each read once and parsed by both backends into locally owned models; no file is written.
+/// Concurrency: none
 #[test]
 fn range_endpoint_rejection_preserves_text_without_partial_segments() {
     enum Expected {
@@ -12,7 +23,7 @@ fn range_endpoint_rejection_preserves_text_without_partial_segments() {
     }
     fn check(parser: &impl ChatParser, source: &str, expected: &Expected) {
         let errors = ErrorCollector::new();
-        let file = parser
+        let mut file = parser
             .parse_chat_file(source, 19, &errors)
             .into_option()
             .unwrap();
@@ -58,7 +69,14 @@ fn range_endpoint_rejection_preserves_text_without_partial_segments() {
             }
         }
         let findings = ErrorCollector::new();
-        file.validate(&findings, TranscriptName::Anonymous);
+        file.report(
+            talkbank_model::validation::ReportCoverage::new(
+                talkbank_model::RuleSelection::new(),
+                talkbank_model::validation::AlignmentValidation::Structure,
+            ),
+            &findings,
+            TranscriptName::Anonymous,
+        );
         let codes: Vec<_> = findings
             .into_vec()
             .into_iter()
@@ -69,33 +87,18 @@ fn range_endpoint_rejection_preserves_text_without_partial_segments() {
             Expected::Unsupported => assert_eq!(codes, [ErrorCode::InvalidTimTierFormat]),
         }
     }
-    let specs = talkbank_parser_tests::error_specs::load(
-        talkbank_parser_tests::repo_paths::workspace_root(),
-    )
-    .unwrap();
-    let spec = specs
-        .iter()
-        .find(|spec| spec.filename == "E603.md")
-        .unwrap();
     let tree = talkbank_parser::TreeSitterParser::new().unwrap();
     let native = talkbank_parser_re2c::Re2cParser::new();
-    for (title, expected) in [
-        ("A time followed by a complete range", Expected::Complete),
+    for (example, expected) in [
+        ("rules/E603/time-and-range.cha", Expected::Complete),
         (
-            "An invalid range start rejects the entire timing projection",
+            "rules/E603/range-start-not-a-time.cha",
             Expected::Unsupported,
         ),
-        (
-            "An invalid range end rejects the entire timing projection",
-            Expected::Unsupported,
-        ),
+        ("rules/E603/range-end-not-a-time.cha", Expected::Unsupported),
     ] {
-        let example = spec
-            .examples()
-            .iter()
-            .find(|example| example.title.as_deref() == Some(title))
-            .unwrap();
-        check(&tree, example.chat.as_str(), &expected);
-        check(&native, example.chat.as_str(), &expected);
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
+        check(&tree, &source, &expected);
+        check(&native, &source, &expected);
     }
 }

@@ -1,0 +1,17 @@
+@UTF8
+@Begin
+@Languages:	eng, spa
+@Participants:	CHI Sam Target_Child, MOT Mara Mother
+@Options:	CA
+@ID:	eng,spa|sample|CHI|4;02.10|female|TD||Target_Child|||
+@ID:	eng|sample|MOT|32;01.|female|||Mother|||
+@Birth of CHI:	04-MAR-2022
+@Birth of MOT:	16-APR-1994
+@Birthplace of CHI:	Redwood
+@Birthplace of MOT:	Maple
+@L1 of CHI:	spa
+@L1 of MOT:	eng
+@Media:	qualified-headers-with-bilingual-participants, audio, unlinked
+*CHI:	[- spa] buenos días .
+*MOT:	hello there .
+@End

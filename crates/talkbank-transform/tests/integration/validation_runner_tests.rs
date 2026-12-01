@@ -27,9 +27,17 @@ const INVALID_CHAT: &str =
 
 // ===== Config (3 tests) =====
 
+/// Guards: Default validation policy selects alignment tree-sitter and skipped roundtrip.
+/// Kind: policy
+/// Not a type: ValidationConfig uses closed alignment roundtrip and parser selectors, whose initial
+///   selection remains a public semantic default. The public default constructor must select
+///   IncludeTierAlignment TreeSitter and Skip rather than another legal configuration.
+/// State: none
+/// Concurrency: none
 #[test]
 fn default_config_values() {
     let config = ValidationConfig::default();
+    assert_eq!(config.parser_kind, ParserKind::TreeSitter);
     assert_eq!(
         config.alignment,
         AlignmentValidation::IncludeTierAlignment,
@@ -42,17 +50,55 @@ fn default_config_values() {
     );
 }
 
-#[test]
-fn config_parser_kind_default_is_treesitter() {
-    let config = ValidationConfig::default();
-    assert_eq!(
-        config.parser_kind,
-        ParserKind::TreeSitter,
-        "Default parser kind should be TreeSitter"
-    );
+/// An admitted complete event transcript. Only capture constructs it, after
+/// consuming discovery/start, all file outcomes, terminal ending and channel EOF.
+struct ObservedRun {
+    discovered: usize,
+    files: Vec<talkbank_transform::FileCompleteEvent>,
+    ending: RunEnding,
 }
 
-// ===== Streaming validation (3 tests) =====
+impl ObservedRun {
+    fn capture(events: impl IntoIterator<Item = ValidationEvent>) -> Self {
+        let mut events = events.into_iter();
+        assert!(matches!(events.next(), Some(ValidationEvent::Discovering)));
+        let Some(ValidationEvent::Started { total_files }) = events.next() else {
+            panic!("discovery must produce Started");
+        };
+        let mut files = Vec::new();
+        for event in events.by_ref() {
+            match event {
+                ValidationEvent::FileComplete(file) => files.push(file),
+                ValidationEvent::Finished(ending) => {
+                    assert!(
+                        events.next().is_none(),
+                        "terminal event must close the stream"
+                    );
+                    return Self {
+                        discovered: total_files,
+                        files,
+                        ending,
+                    };
+                }
+                ValidationEvent::Discovering | ValidationEvent::Started { .. } => {
+                    panic!("discovery repeated after start")
+                }
+            }
+        }
+        panic!("event stream closed before its terminal outcome")
+    }
+}
+
+fn run_directory(path: &std::path::Path) -> ObservedRun {
+    let config = ValidationConfig {
+        alignment: AlignmentValidation::Structure,
+        jobs: Some(std::num::NonZeroUsize::MIN),
+        ..ValidationConfig::default()
+    };
+    let (events, _cancel) =
+        validate_directory_streaming(path, &talkbank_transform::ValidationRun::uncached(config));
+    ObservedRun::capture(events)
+}
 
 /// Helper: write a .cha file into a directory.
 fn write_cha_file(dir: &std::path::Path, name: &str, content: &str) -> std::io::Result<()> {
@@ -60,137 +106,77 @@ fn write_cha_file(dir: &std::path::Path, name: &str, content: &str) -> std::io::
     std::fs::write(path, content)
 }
 
+// Test concurrency talkbank-transform-validation-runner-tests-isolation: a single configured
+// worker processes each owned population. The canceller remains alive until stream capture
+// completes; no shared cache global settings or sleeps are used.
+
+// Test state talkbank-transform-validation-runner-tests-state: each journey owns a unique TempDir
+// and the literal files it scans, plus the actual discovery/worker threads and event channel.
+// ObservedRun retains the resulting typed observations after channel completion.
+
+/// Guards: Directory validation discovers and completes every supplied valid file.
+/// Kind: journey
+/// Not a type: The runner owns its terminal transition and typed file outcomes. ObservedRun
+///   consumes the real event stream and admits discovery start outcomes terminal ending and EOF
+///   once, replacing independent saw flags and duplicated event loops. The actual two-file
+///   directory must produce two completed outcomes and a complete two-file zero-invalid snapshot.
+/// State: [talkbank-transform-validation-runner-tests-state]
+/// Concurrency: [talkbank-transform-validation-runner-tests-isolation]
 #[test]
 fn validate_directory_with_valid_files() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
-    let dir = directory.path();
-
-    write_cha_file(dir, "valid1.cha", VALID_CHAT)?;
-    write_cha_file(dir, "valid2.cha", VALID_CHAT)?;
-
-    let config = ValidationConfig {
-        alignment: AlignmentValidation::Structure,
-        jobs: Some(std::num::NonZeroUsize::MIN),
-        roundtrip: RoundtripCheck::Skip,
-        error_limit: talkbank_transform::ErrorLimit::Unlimited,
-        parser_kind: ParserKind::TreeSitter,
-        rules: talkbank_model::RuleSelection::new(),
-        presentation: talkbank_transform::PresentationPolicy::new(),
+    write_cha_file(directory.path(), "valid1.cha", VALID_CHAT)?;
+    write_cha_file(directory.path(), "valid2.cha", VALID_CHAT)?;
+    let observed = run_directory(directory.path());
+    assert_eq!(observed.discovered, 2);
+    assert_eq!(observed.files.len(), 2);
+    let RunEnding::Complete(completed) = observed.ending else {
+        panic!("complete run");
     };
-
-    let (events, _cancel) = validate_directory_streaming(
-        dir,
-        &talkbank_transform::ValidationRun::uncached(config.clone()),
-    );
-
-    let mut saw_started = false;
-    let mut saw_finished = false;
-    for event in events {
-        match event {
-            ValidationEvent::Started { total_files } => {
-                assert_eq!(total_files, 2);
-                saw_started = true;
-            }
-            ValidationEvent::Finished(RunEnding::Complete(snap)) => {
-                let snap = snap.snapshot();
-                saw_finished = true;
-                assert_eq!(snap.total_files().get(), 2);
-            }
-            _ => {}
-        }
-    }
-    assert!(saw_started, "Should see Started event");
-    assert!(saw_finished, "Should see Complete event");
+    assert_eq!(completed.snapshot().total_files().get(), 2);
+    assert_eq!(completed.snapshot().invalid_files(), 0);
     Ok(())
 }
 
+/// Guards: Directory validation retains diagnostics and invalid counts for rejected content.
+/// Kind: journey
+/// Not a type: The runner owns its terminal transition and typed file outcomes. ObservedRun
+///   consumes the real event stream and admits discovery start outcomes terminal ending and EOF
+///   once, replacing independent saw flags and duplicated event loops. The actual missing-End file
+///   must produce one diagnostic-bearing file outcome and exactly one invalid completed file.
+/// State: [talkbank-transform-validation-runner-tests-state]
+/// Concurrency: [talkbank-transform-validation-runner-tests-isolation]
 #[test]
 fn validate_directory_with_invalid_file() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
-    let dir = directory.path();
-
-    write_cha_file(dir, "bad.cha", INVALID_CHAT)?;
-
-    let config = ValidationConfig {
-        alignment: AlignmentValidation::Structure,
-        jobs: Some(std::num::NonZeroUsize::MIN),
-        roundtrip: RoundtripCheck::Skip,
-        error_limit: talkbank_transform::ErrorLimit::Unlimited,
-        parser_kind: ParserKind::TreeSitter,
-        rules: talkbank_model::RuleSelection::new(),
-        presentation: talkbank_transform::PresentationPolicy::new(),
+    write_cha_file(directory.path(), "bad.cha", INVALID_CHAT)?;
+    let observed = run_directory(directory.path());
+    assert_eq!(observed.discovered, 1);
+    let [file] = observed.files.as_slice() else {
+        panic!("one actual file outcome");
     };
-
-    let (events, _cancel) = validate_directory_streaming(
-        dir,
-        &talkbank_transform::ValidationRun::uncached(config.clone()),
-    );
-
-    let mut saw_errors = false;
-    let mut saw_finished = false;
-    for event in events {
-        match event {
-            ValidationEvent::FileComplete(complete) => {
-                saw_errors |= complete.status.shown().is_some();
-            }
-            ValidationEvent::Finished(RunEnding::Complete(snap)) => {
-                let snap = snap.snapshot();
-                saw_finished = true;
-                // A file the parser could not make sense of is invalid.
-                assert!(
-                    snap.invalid_files() > 0,
-                    "Invalid file should be counted: invalid={}",
-                    snap.invalid_files()
-                );
-            }
-            _ => {}
-        }
-    }
-    assert!(saw_finished, "Should see Complete event");
-    // The invalid file's result carries its diagnostics.
-    assert!(
-        saw_errors,
-        "the invalid file's result should carry its diagnostics"
-    );
+    assert!(file.status.shown().is_some());
+    let RunEnding::Complete(completed) = observed.ending else {
+        panic!("complete run");
+    };
+    assert_eq!(completed.snapshot().invalid_files(), 1);
     Ok(())
 }
 
+/// Guards: An empty directory produces its explicit no-input ending.
+/// Kind: journey
+/// Not a type: The runner owns its terminal transition and typed file outcomes. ObservedRun
+///   consumes the real event stream and admits discovery start outcomes terminal ending and EOF
+///   once, replacing independent saw flags and duplicated event loops. The actual empty directory
+///   must discover zero files emit no file outcome and terminate with NothingFound.
+/// State: [talkbank-transform-validation-runner-tests-state]
+/// Concurrency: [talkbank-transform-validation-runner-tests-isolation]
 #[test]
 fn validate_directory_empty() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
-    let dir = directory.path();
-
-    let config = ValidationConfig {
-        alignment: AlignmentValidation::Structure,
-        jobs: Some(std::num::NonZeroUsize::MIN),
-        roundtrip: RoundtripCheck::Skip,
-        error_limit: talkbank_transform::ErrorLimit::Unlimited,
-        parser_kind: ParserKind::TreeSitter,
-        rules: talkbank_model::RuleSelection::new(),
-        presentation: talkbank_transform::PresentationPolicy::new(),
-    };
-
-    let (events, _cancel) = validate_directory_streaming(
-        dir,
-        &talkbank_transform::ValidationRun::uncached(config.clone()),
-    );
-
-    let mut saw_started = false;
-    let mut saw_finished = false;
-    for event in events {
-        match event {
-            ValidationEvent::Started { total_files } => {
-                assert_eq!(total_files, 0);
-                saw_started = true;
-            }
-            ValidationEvent::Finished(ending) => {
-                assert_eq!(ending, RunEnding::NothingFound);
-                saw_finished = true;
-            }
-            _ => {}
-        }
-    }
-    assert!(saw_started, "Empty dir should still emit Started{{0}}");
-    assert!(saw_finished, "Empty dir should end NothingFound");
+    let observed = run_directory(directory.path());
+    assert_eq!(observed.discovered, 0);
+    assert!(observed.files.is_empty());
+    assert_eq!(observed.ending, RunEnding::NothingFound);
     Ok(())
 }

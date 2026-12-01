@@ -33,7 +33,7 @@ use talkbank_derive::{SemanticEq, SpanShift};
 ///
 /// - [Error Coding](https://talkbank.org/0info/manuals/CHAT.html#Error_Coding)
 /// - [Explanation Scope](https://talkbank.org/0info/manuals/CHAT.html#Explanation_Scope)
-/// - [Retracing](https://talkbank.org/0info/manuals/CHAT.html#Retracing_and_Repetition)
+/// - [Retracing](https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope)
 /// - [Overlap Precedes Scope](https://talkbank.org/0info/manuals/CHAT.html#OverlapPrecedes_Scope)
 /// - [Overlap Follows Scope](https://talkbank.org/0info/manuals/CHAT.html#OverlapFollows_Scope)
 ///
@@ -80,28 +80,25 @@ pub enum ContentAnnotation {
     /// See: [Explanation Scope](https://talkbank.org/0info/manuals/CHAT.html#Explanation_Scope)
     Explanation(ScopedExplanation),
 
-    /// Overlap beginning marker (`[<]`).
-    ///
-    /// Marks the point where simultaneous speech begins. Used when two or more
-    /// speakers talk at the same time.
+    /// Overlap precedes (`[<]`): this speech overlaps the speech before it,
+    /// which carries [`OverlapFollows`](Self::OverlapFollows).
     ///
     /// **Example:**
     /// ```text
-    /// *CHI: I want [<] that .
-    /// *MOT: you want [>] what ?
+    /// *MOT: you want <that> [>] ?
+    /// *CHI: <I want> [<] .
     /// ```
     ///
     /// See: [Overlap Precedes Scope](https://talkbank.org/0info/manuals/CHAT.html#OverlapPrecedes_Scope)
-    #[serde(rename = "overlap_begin")]
-    OverlapBegin(ScopedOverlapBegin),
+    #[serde(rename = "overlap_precedes")]
+    OverlapPrecedes(ScopedOverlapPrecedes),
 
-    /// Overlap ending marker (`[>]`).
-    ///
-    /// Marks the point where simultaneous speech ends.
+    /// Overlap follows (`[>]`): this speech is overlapped by the speech after
+    /// it, which carries [`OverlapPrecedes`](Self::OverlapPrecedes).
     ///
     /// See: [Overlap Follows Scope](https://talkbank.org/0info/manuals/CHAT.html#OverlapFollows_Scope)
-    #[serde(rename = "overlap_end")]
-    OverlapEnd(ScopedOverlapEnd),
+    #[serde(rename = "overlap_follows")]
+    OverlapFollows(ScopedOverlapFollows),
 
     /// Scoped stressing marker (`[!]`).
     ///
@@ -109,7 +106,7 @@ pub enum ContentAnnotation {
     ///
     /// **Example:** `that [!]` - emphatic stress
     ///
-    /// See: [Scoped Symbols](https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols)
+    /// See: [Scoped Symbols](https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes)
     Stressing,
 
     /// Scoped contrastive stressing (`[!!]`).
@@ -118,7 +115,7 @@ pub enum ContentAnnotation {
     ///
     /// **Example:** `mine [!!]` - strong contrastive stress
     ///
-    /// See: [Scoped Symbols](https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols)
+    /// See: [Scoped Symbols](https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes)
     ContrastiveStressing,
 
     /// Scoped uncertain (`[?]`).
@@ -127,7 +124,7 @@ pub enum ContentAnnotation {
     ///
     /// **Example:** `doggie [?]` - uncertain transcription
     ///
-    /// See: [Scoped Symbols](https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols)
+    /// See: [Scoped Symbols](https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes)
     Uncertain,
 
     /// Paralinguistic annotation (`[=! text]`).
@@ -267,7 +264,7 @@ pub struct InvalidOverlapMarkerIndex(u8);
 
 impl OverlapMarkerIndex {
     /// Admit only the scoped overlap indices 1–9.
-    pub fn new(index: u8) -> Result<Self, InvalidOverlapMarkerIndex> {
+    pub const fn new(index: u8) -> Result<Self, InvalidOverlapMarkerIndex> {
         match index {
             1..=9 => Ok(Self(index)),
             _ => Err(InvalidOverlapMarkerIndex(index)),
@@ -275,7 +272,8 @@ impl OverlapMarkerIndex {
     }
 
     /// Admit a single ASCII digit without exposing an unchecked numeric value.
-    pub fn from_ascii_digit(digit: u8) -> Option<Self> {
+    #[must_use]
+    pub const fn from_ascii_digit(digit: u8) -> Option<Self> {
         match digit {
             b'1'..=b'9' => Some(Self(digit - b'0')),
             _ => None,
@@ -283,7 +281,8 @@ impl OverlapMarkerIndex {
     }
 
     /// The digit payload.
-    pub fn get(self) -> u8 {
+    #[must_use]
+    pub const fn get(self) -> u8 {
         self.0
     }
 }
@@ -307,6 +306,12 @@ mod overlap_index_boundaries {
     use super::OverlapMarkerIndex;
 
     /// Every byte crosses lexical admission before becoming a numeric index.
+    /// Guards: Only ASCII one through nine become overlap indices.
+    /// Kind: boundary
+    /// Not a type: Private overlap-index construction carries the one-through-nine proof forward.
+    ///   All 256 raw byte values must pass or fail the lexical admission correctly.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn ascii_digit_admission() {
         for byte in u8::MIN..=u8::MAX {
@@ -320,8 +325,15 @@ mod overlap_index_boundaries {
     }
 
     /// Numeric construction and untrusted wire input share exactly one range.
+    /// Guards: Numeric and JSON overlap admission enforce the identical bounded range.
+    /// Kind: wire
+    /// Not a type: Private overlap-index construction carries the one-through-nine proof forward.
+    ///   All byte-sized numbers and wrong-kind negative fractional null and string JSON must cross
+    ///   the checked wire edge.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn admission_and_wire_range() {
+    fn admission_and_wire_range() -> Result<(), Box<dyn std::error::Error>> {
         for value in u8::MIN..=u8::MAX {
             let admitted = OverlapMarkerIndex::new(value);
             let decoded = serde_json::from_str::<OverlapMarkerIndex>(&value.to_string());
@@ -329,17 +341,18 @@ mod overlap_index_boundaries {
             assert_eq!(decoded.is_ok(), admitted.is_ok());
             if let Ok(index) = admitted {
                 assert_eq!(index.get(), value);
-                assert_eq!(decoded.unwrap(), index);
-                assert_eq!(serde_json::to_string(&index).unwrap(), value.to_string());
+                assert_eq!(decoded?, index);
+                assert_eq!(serde_json::to_string(&index)?, value.to_string());
             }
         }
         for invalid in ["-1", "256", "1.5", "null", "\"1\""] {
             assert!(serde_json::from_str::<OverlapMarkerIndex>(invalid).is_err());
         }
+        Ok(())
     }
 }
 
-/// Overlap begin marker data for `[<]` or `[<N]` annotations.
+/// Overlap-precedes marker data for `[<]` or `[<N]` annotations.
 ///
 /// # Reference
 ///
@@ -347,13 +360,13 @@ mod overlap_index_boundaries {
 #[derive(
     Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
 )]
-pub struct ScopedOverlapBegin {
+pub struct ScopedOverlapPrecedes {
     /// Optional index for multiple overlaps (`[<1]`, `[<2]`, etc.)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub index: Option<OverlapMarkerIndex>,
 }
 
-/// Overlap end marker data for `[>]` or `[>N]` annotations.
+/// Overlap-follows marker data for `[>]` or `[>N]` annotations.
 ///
 /// # Reference
 ///
@@ -361,7 +374,7 @@ pub struct ScopedOverlapBegin {
 #[derive(
     Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
 )]
-pub struct ScopedOverlapEnd {
+pub struct ScopedOverlapFollows {
     /// Optional index for multiple overlaps (`[>1]`, `[>2]`, etc.)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub index: Option<OverlapMarkerIndex>,
@@ -410,7 +423,7 @@ pub struct ScopedPercentComment {
 ///
 /// # Reference
 ///
-/// - [Scoped symbols](https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols)
+/// - [Scoped symbols](https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes)
 #[derive(
     Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
 )]

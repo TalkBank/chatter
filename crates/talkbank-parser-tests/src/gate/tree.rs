@@ -194,15 +194,20 @@ impl std::error::Error for TreeError {}
 
 /// What the overlay says about one path.
 ///
-/// A sum type rather than an `Option<Vec<u8>>`, where `None` would have to mean
-/// "deleted" while an absent key means "read through". Those are different
-/// facts and a reader cannot tell two spellings of nothing apart.
+/// A deletion overrides the disk. An absent key delegates to the disk.
 #[derive(Clone)]
 enum Override {
-    /// These bytes, instead of whatever is on disk.
-    Content(Vec<u8>),
+    /// A present file's admitted text or its UTF-8 failure.
+    Content(OverlayContent),
     /// This file is not in the tree, whatever is on disk.
     Gone,
+}
+
+/// A planted read retains the UTF-8 admission made when the bytes arrived.
+#[derive(Clone)]
+enum OverlayContent {
+    Text(Rc<str>),
+    NotUtf8,
 }
 
 /// Proof that a gate actually examined the tree it is about to judge.
@@ -276,7 +281,7 @@ impl fmt::Display for Examined {
 ///
 /// Cheap to COPY, which is what a plant does: the map is empty for the live
 /// tree and a plant adds a handful of entries. There is deliberately no
-/// `Clone`; see [`Tree::overlay_copy`].
+/// `Clone`; see `Tree::overlay_copy`.
 pub struct Tree {
     root: PathBuf,
     files: BTreeMap<RelPath, Override>,
@@ -306,7 +311,7 @@ pub struct Tree {
     /// touches one or two files, so without this the corpus is read once per
     /// PROBE. Measured 2026-09-08: dozens of probes over about 1,100 files.
     ///
-    /// It caches CONTENT, never evidence: [`Tree::read_to_string`] still counts
+    /// It caches CONTENT, never evidence: [`Tree::read_text`] still counts
     /// a cache hit as the read it is, because a gate that consulted the tree
     /// consulted the tree. And only unoverridden paths reach it, so a planted
     /// file is answered from the overlay and can never be served a stale
@@ -463,7 +468,7 @@ impl Tree {
     ///
     /// When the file is absent, unreadable, or not UTF-8. Each is a distinct
     /// [`TreeError`], because a gate reports them differently.
-    pub fn read_to_string(&self, path: &RelPath) -> Result<String, TreeError> {
+    pub fn read_text(&self, path: &RelPath) -> Result<Rc<str>, TreeError> {
         let text = self.read_uncounted(path)?;
         // A read that SUCCEEDED is what an `Examined` witnesses. A failed one
         // is not: the gate learned that it could not read, which it reports as
@@ -474,14 +479,16 @@ impl Tree {
 
     /// The read itself, without recording the evidence.
     ///
-    /// Split out so that [`Self::read_to_string`] counts in ONE place, at the
+    /// Split out so that [`Self::read_text`] counts in ONE place, at the
     /// single success point, rather than at each of the three returns below.
-    fn read_uncounted(&self, path: &RelPath) -> Result<String, TreeError> {
+    fn read_uncounted(&self, path: &RelPath) -> Result<Rc<str>, TreeError> {
         match self.files.get(path) {
             Some(Override::Gone) => return Err(TreeError::Missing(path.clone())),
-            Some(Override::Content(bytes)) => {
-                return String::from_utf8(bytes.clone())
-                    .map_err(|_| TreeError::NotUtf8(path.clone()));
+            Some(Override::Content(OverlayContent::Text(text))) => {
+                return Ok(Rc::clone(text));
+            }
+            Some(Override::Content(OverlayContent::NotUtf8)) => {
+                return Err(TreeError::NotUtf8(path.clone()));
             }
             None => {}
         }
@@ -494,26 +501,30 @@ impl Tree {
         // sound: the one thing that differs between a source tree and its
         // planted copies never comes from here.
         if let Some(cached) = self.cache.borrow().get(path) {
-            return Ok(cached.to_string());
+            return Ok(Rc::clone(cached));
         }
-        let text =
-            std::fs::read_to_string(self.root.join(path.as_str())).map_err(|err| {
-                match err.kind() {
-                    std::io::ErrorKind::NotFound => TreeError::Missing(path.clone()),
-                    std::io::ErrorKind::InvalidData => TreeError::NotUtf8(path.clone()),
-                    _ => TreeError::Unreadable {
+        let text: Rc<str> = std::fs::read_to_string(self.root.join(path.as_str()))
+            .map_err(|err| {
+                let kind = err.kind();
+                if kind == std::io::ErrorKind::NotFound {
+                    TreeError::Missing(path.clone())
+                } else if kind == std::io::ErrorKind::InvalidData {
+                    TreeError::NotUtf8(path.clone())
+                } else {
+                    TreeError::Unreadable {
                         path: path.clone(),
                         error: err.to_string(),
-                    },
+                    }
                 }
-            })?;
+            })?
+            .into();
         // Failures are not cached: a missing file may be planted into
         // existence by the next probe, and a cached absence would answer for
         // it. Only a successful read of an unoverridden path is a fact about
         // the checkout that a later tree can reuse.
         self.cache
             .borrow_mut()
-            .insert(path.clone(), Rc::from(text.as_str()));
+            .insert(path.clone(), Rc::clone(&text));
         Ok(text)
     }
 
@@ -686,8 +697,8 @@ impl ReadTree {
     /// # Errors
     ///
     /// When the file is absent from the tree, or its bytes are not UTF-8.
-    pub fn read_to_string(&self, path: &RelPath) -> Result<String, TreeError> {
-        self.0.read_to_string(path)
+    pub fn read_text(&self, path: &RelPath) -> Result<Rc<str>, TreeError> {
+        self.0.read_text(path)
     }
 
     /// Every file under a directory, sorted, counting the enumeration.
@@ -719,7 +730,7 @@ impl TreeEdit {
     ///
     /// When the file is not there: a plant that cannot read its own anchor has
     /// drifted.
-    pub fn read(&self, path: &str) -> Result<String, PlantFailed> {
+    pub fn read(&self, path: &str) -> Result<Rc<str>, PlantFailed> {
         // UNCOUNTED, so a plant's own reads are never the gate's evidence in
         // the first place. `planted` used to zero the counters afterwards,
         // which worked and left the property as a cleanup step somebody had to
@@ -730,8 +741,11 @@ impl TreeEdit {
     }
 
     /// Write text at `path`, creating it if the tree has no such file.
-    pub fn write(&mut self, path: &str, text: impl Into<String>) {
-        self.write_bytes(path, text.into().into_bytes());
+    pub fn write(&mut self, path: &str, text: impl Into<Rc<str>>) {
+        let content = OverlayContent::Text(text.into());
+        self.tree
+            .files
+            .insert(RelPath::new(path), Override::Content(content));
     }
 
     /// Write raw bytes at `path`, which need not be UTF-8.
@@ -740,9 +754,13 @@ impl TreeEdit {
     /// exists and fails to read", and it is the plant that proves a gate
     /// refuses to report a floor as a measurement.
     pub fn write_bytes(&mut self, path: &str, bytes: Vec<u8>) {
+        let content = match String::from_utf8(bytes) {
+            Ok(text) => OverlayContent::Text(text.into()),
+            Err(_) => OverlayContent::NotUtf8,
+        };
         self.tree
             .files
-            .insert(RelPath::new(path), Override::Content(bytes));
+            .insert(RelPath::new(path), Override::Content(content));
     }
 
     /// Replace the one occurrence of `needle` in `path`.
@@ -826,11 +844,26 @@ mod tests {
     use super::{RelPath, Tree, TreeError};
     use std::path::Path;
 
+    // Test concurrency gate-tree-isolation-2: none. Every overlay and supplied payload is owned
+    // independently and does not mutate its shared base tree.
+
+    // Test state gate-tree-state-2: none. Pure path values and in-memory typed Tree/ReadTree
+    // overlays supply these cases; the planted payloads are never written to disk.
+
     /// SURVIVES: behaviour a signature cannot state. `RelPath` renders a path
     /// for COMPARISON against policy lists written with forward slashes, so the
     /// rendering must be separator-independent. Testable on any host because
     /// the input is a path whose text contains backslashes, which is what
     /// Windows hands `to_string_lossy`.
+    /// Guards: Tree-relative path admission normalizes both separator spellings.
+    /// Kind: boundary
+    /// Not a type: Tree retains shared read-cache observations while a consuming planted edit
+    ///   produces a read-only ReadTree overlay. Examined carries actual traversal/read evidence and
+    ///   RelPath normalizes tree-relative membership before consumers compare paths. The supplied
+    ///   Windows-style and Unix-style source paths must yield the same forward-slashed relative
+    ///   spelling.
+    /// State: [gate-tree-state-2]
+    /// Concurrency: [gate-tree-isolation-2]
     #[test]
     fn rel_paths_are_forward_slashed_whatever_the_host_separator() -> Result<(), TreeError> {
         let root = Path::new("/repo");
@@ -848,72 +881,73 @@ mod tests {
         Ok(())
     }
 
-    /// SURVIVES: behaviour a signature cannot state. That a PLANTED file is
-    /// never served from the shared read cache is the whole safety property of
-    /// that cache, and it is a fact about two tree values at runtime.
-    ///
-    /// The cache exists because the probe harness re-runs a whole-tree gate per
-    /// probe; it is shared by handle with every planted copy, so if an override
-    /// could be answered from it a probe would judge the tree it meant to
-    /// change.
+    // Test concurrency gate-tree-isolation: unique roots isolate filesystem observations.
+    // Immutable base cache entries are shared only with the test-owned overlays; no external
+    // directory is edited.
+
+    // Test state gate-tree-state: each contract owns a unique TempDir and real source file or
+    // empty directory to establish a fresh cache/traversal observation. Subsequent planted changes
+    // stay in memory.
+
+    /// Guards: A shared cache hit counts for its reader and planted overrides supersede it.
+    /// Kind: contract
+    /// Not a type: The immutable text handle rules out changing the shared observation.
+    ///   This disk-backed file must give the same handle and its own evidence to a fresh reader,
+    ///   yet return overwritten bytes, a UTF-8 refusal at this path, or absence to the other
+    ///   overlays of the same cached tree.
+    /// State: [gate-tree-state]
+    /// Concurrency: [gate-tree-isolation]
     #[test]
-    fn a_planted_file_is_never_answered_from_the_shared_cache()
+    fn planted_reads_keep_own_evidence_and_override_the_cache()
     -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
         std::fs::write(root.path().join("a.rs"), "on disk\n")?;
         let source = Tree::rooted(root.path());
         let path = RelPath::new("a.rs");
 
-        // Populate the cache through the SOURCE tree.
-        assert_eq!(source.read_to_string(&path)?, "on disk\n");
+        let original = source.read_text(&path)?;
+        assert_eq!(original.as_ref(), "on disk\n");
+        let unedited = source.planted(|_| Ok(()))?;
+        assert!(std::rc::Rc::ptr_eq(&original, &unedited.read_text(&path)?));
+        assert!(unedited.0.examined().is_some());
 
         let overwritten = source.planted(|edit| {
             edit.write("a.rs", "planted\n");
             Ok(())
         })?;
-        assert_eq!(
-            overwritten.read_to_string(&path)?,
-            "planted\n",
-            "an override must win over a cache the planted tree shares"
+        assert_eq!(overwritten.read_text(&path)?.as_ref(), "planted\n");
+
+        let invalid = source.planted(|edit| {
+            edit.write_bytes("a.rs", vec![0xFF, 0xFE]);
+            Ok(())
+        })?;
+        assert!(
+            matches!(invalid.read_text(&path), Err(TreeError::NotUtf8(actual)) if actual == path)
         );
+        assert!(invalid.0.examined().is_none());
 
         let removed = source.planted(|edit| {
             edit.remove_file("a.rs");
             Ok(())
         })?;
         assert!(
-            matches!(removed.read_to_string(&path), Err(TreeError::Missing(_))),
-            "a removed file must read as missing, not from the cache"
+            matches!(removed.read_text(&path), Err(TreeError::Missing(actual)) if actual == path)
         );
-
-        // And the source tree still sees the disk, so a plant cannot leak
-        // sideways into the tree it was copied from.
-        assert_eq!(source.read_to_string(&path)?, "on disk\n");
-        Ok(())
-    }
-
-    /// SURVIVES: behaviour. A cache HIT is still a read through the tree, so it
-    /// still counts as evidence. If it did not, a gate whose files were all
-    /// cached would report clean having "examined nothing".
-    #[test]
-    fn a_cache_hit_is_still_evidence() -> Result<(), Box<dyn std::error::Error>> {
-        let root = tempfile::tempdir()?;
-        std::fs::write(root.path().join("a.rs"), "on disk\n")?;
-        let source = Tree::rooted(root.path());
-        let path = RelPath::new("a.rs");
-        source.read_to_string(&path)?;
-
-        let second = source.planted(|_| Ok(()))?;
-        second.read_to_string(&path)?;
-        assert!(
-            second.0.examined().is_some(),
-            "a tree that answered a read from the cache has still been read"
-        );
+        assert!(std::rc::Rc::ptr_eq(&original, &source.read_text(&path)?));
         Ok(())
     }
 
     /// SURVIVES: behaviour reaching the filesystem. Whether an absent
     /// directory mints a witness is a fact about a real `is_dir` call.
+    /// Guards: Traversal evidence distinguishes an absent directory from a real empty directory.
+    /// Kind: contract
+    /// Not a type: Tree retains cache observations and planted overlays produce read-only ReadTree
+    ///   values. Examined records actual reads/traversals so a gate cannot publish clean without
+    ///   evidence. These adapter cases establish how real filesystem observations enter that graph.
+    ///   Actual absence must yield no Examined proof while enumerating the owned empty directory
+    ///   must yield one despite the equal empty file lists.
+    /// State: [gate-tree-state]
+    /// Concurrency: [gate-tree-isolation]
     #[test]
     fn an_absent_directory_is_not_an_examination_but_an_empty_one_is()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -942,6 +976,14 @@ mod tests {
     /// silently kept absolute, because a `RelPath` holding an absolute path
     /// matches no entry in any policy list, and a ratchet whose comparison
     /// matches nothing reads as clean.
+    /// Guards: Tree-relative admission cannot retain an outside absolute path.
+    /// Kind: boundary
+    /// Not a type: Tree retains shared read-cache observations while a consuming planted edit
+    ///   produces a read-only ReadTree overlay. Examined carries actual traversal/read evidence and
+    ///   RelPath normalizes tree-relative membership before consumers compare paths. The supplied
+    ///   elsewhere path under the repo root must produce the explicit Walk refusal.
+    /// State: [gate-tree-state-2]
+    /// Concurrency: [gate-tree-isolation-2]
     #[test]
     fn a_path_outside_the_root_is_refused_rather_than_kept_absolute() {
         let outside = RelPath::under(Path::new("/repo"), Path::new("/elsewhere/file.rs"));
@@ -954,6 +996,15 @@ mod tests {
     /// SURVIVES: behaviour. `is_under` is a path-segment test, not a string
     /// prefix: `crates/talkbank-lsp` must not be judged to sit under
     /// `crates/talkbank-l`.
+    /// Guards: Directory membership uses path components rather than string-prefix coincidence.
+    /// Kind: policy
+    /// Not a type: Tree retains shared read-cache observations while a consuming planted edit
+    ///   produces a read-only ReadTree overlay. Examined carries actual traversal/read evidence and
+    ///   RelPath normalizes tree-relative membership before consumers compare paths. The supplied
+    ///   talkbank-lsp path must belong to its real ancestors and reject the shortened talkbank-l
+    ///   sibling prefix.
+    /// State: [gate-tree-state-2]
+    /// Concurrency: [gate-tree-isolation-2]
     #[test]
     fn a_sibling_with_a_shared_prefix_is_not_under_the_directory() {
         let path = RelPath::new("crates/talkbank-lsp/src/lib.rs");
@@ -963,29 +1014,18 @@ mod tests {
         assert!(!path.is_under("crates/talkbank-l"));
     }
 
-    /// SURVIVES: behaviour of the overlay, which no signature describes. A
-    /// planted byte sequence that is not UTF-8 must reach the reader as a read
-    /// FAILURE, because that is the only way to probe a gate's refusal to
-    /// report a floor as a measurement.
-    #[test]
-    fn planted_bytes_that_are_not_utf8_fail_the_read() {
-        let tree = Tree::rooted(Path::new("/nonexistent-root"));
-        let planted = tree
-            .planted(|edit| {
-                edit.write_bytes("probe.rs", vec![0xFF, 0xFE]);
-                Ok(())
-            })
-            .expect("the plant writes unconditionally");
-        match planted.read_to_string(&RelPath::new("probe.rs")) {
-            Err(TreeError::NotUtf8(path)) => assert_eq!(path.as_str(), "probe.rs"),
-            Err(other) => panic!("expected a UTF-8 failure, got {other}"),
-            Ok(text) => panic!("expected a UTF-8 failure, read {text:?}"),
-        }
-    }
-
     /// SURVIVES: behaviour. `replace_once` refuses an anchor it cannot place
     /// exactly once, so a drifted probe reports as drift rather than as a gate
     /// that cannot fail. Proving a guard fires is part of writing it.
+    /// Guards: A requested source replacement must witness its exact anchor count.
+    /// Kind: boundary
+    /// Not a type: Tree retains shared read-cache observations while a consuming planted edit
+    ///   produces a read-only ReadTree overlay. Examined carries actual traversal/read evidence and
+    ///   RelPath normalizes tree-relative membership before consumers compare paths. The supplied
+    ///   one-two-three payload must refuse replacement of absent four and report the expected-one
+    ///   anchor count.
+    /// State: [gate-tree-state-2]
+    /// Concurrency: [gate-tree-isolation-2]
     #[test]
     fn a_plant_whose_anchor_is_absent_fails_rather_than_changing_nothing() {
         let tree = Tree::rooted(Path::new("/nonexistent-root"));

@@ -4,14 +4,14 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Begin_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#End_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#UTF8_Header>
 
-use crate::generated_traversal::{
-    AsRawNode, BeginHeaderNode, EndHeaderNode, FromNodeKind, FullDocumentChild1Choice,
-    HeaderChoice, LineNode, SourceBindingError, SourceSlice, Utf8HeaderNode,
+use crate::generated_views::{
+    AsRawNode, BeginHeaderNode, EndHeaderNode, HeaderChoice, LineNode, PreBeginHeaderChoice,
+    SourceBindingError, SourceSlice, Utf8HeaderNode,
 };
 
 /// A canonical node admitted by the generated header vocabulary and lookup
@@ -21,12 +21,11 @@ pub(super) struct SelectedHeader<'tree, 'source>(SourceSlice<'tree, 'source>);
 
 impl<'tree, 'source> SelectedHeader<'tree, 'source> {
     fn admit(source: SourceSlice<'tree, 'source>) -> Option<Self> {
-        let node = source.raw_node();
-        match HeaderChoice::from_node(node) {
+        match source.typed::<HeaderChoice>() {
             // Deliberate fragment-lookup exclusion, not an omitted kind.
             Some(HeaderChoice::ThumbnailHeader(_)) => None,
             Some(_) => Some(Self(source)),
-            None => (FullDocumentChild1Choice::from_node(node).is_some()
+            None => (source.typed::<PreBeginHeaderChoice>().is_some()
                 || source.typed::<Utf8HeaderNode<'_>>().is_some()
                 || source.typed::<BeginHeaderNode<'_>>().is_some()
                 || source.typed::<EndHeaderNode<'_>>().is_some())

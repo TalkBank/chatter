@@ -14,30 +14,27 @@ pub struct ParsedEvent<'a> {
 }
 
 impl<'a> ParsedEvent<'a> {
-    pub(crate) fn new(source: SourceSlice<'a>, event_type: EventType) -> Self {
+    pub(crate) const fn new(source: SourceSlice<'a>, event_type: EventType) -> Self {
         Self { event_type, source }
     }
 
     /// The admitted event descriptor.
-    pub fn event_type(&self) -> &EventType {
+    #[must_use]
+    #[cfg(test)]
+    pub const fn event_type(&self) -> &EventType {
         &self.event_type
     }
 
     /// The complete event's retained source extent.
-    pub fn span(&self) -> Span {
+    #[must_use]
+    pub const fn span(&self) -> Span {
         self.source.span()
     }
 
     /// Lower to the shared model without another source lookup.
+    #[must_use]
     pub fn to_model(&self) -> Event {
         Event::new(self.span(), self.event_type.clone())
-    }
-}
-
-// Match the previous shared Event equality: descriptor and located extent.
-impl PartialEq for ParsedEvent<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.event_type == other.event_type && self.span() == other.span()
     }
 }
 
@@ -59,12 +56,14 @@ impl<'a> ZeroAction<'a> {
     }
 
     /// The exact standalone zero spelling.
-    pub fn lexeme(self) -> &'a str {
+    #[must_use]
+    pub const fn lexeme(self) -> &'a str {
         self.0.text()
     }
 
     /// Coordinates retained at source admission.
-    pub fn span(self) -> Span {
+    #[must_use]
+    pub const fn span(self) -> Span {
         self.0.span()
     }
 }

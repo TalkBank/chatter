@@ -7,12 +7,10 @@
 //! post-clitic. This module gives each space its own type so the compiler
 //! rejects the confusion.
 //!
-//! The count is deliberately not stated. It said "four" from the day this
-//! module was written until 2026-08-26, above a table that listed five, in a
-//! file that declares six of them plus [`GraHeadRef`]. A number beside the
-//! list it counts is the first defect shape this repository names, and the
-//! cure is to let the list be the list. The table below is a reader's map,
-//! not an inventory; the `zero_indexed_newtype!` invocations are.
+//! How many index spaces there are is deliberately not stated: a number
+//! beside the list it counts is a second thing to keep true. The table below
+//! is a reader's map, not an inventory; the `zero_indexed_newtype!`
+//! invocations are the inventory.
 //!
 //! | Type | 0- or 1-indexed | Sequence |
 //! |------|-----------------|----------|
@@ -21,11 +19,16 @@
 //! | [`MorChunkIndex`] | 0-indexed | [`MorTier::chunks()`](crate::model::MorTier::chunks) (items expanded by post-clitics + terminator) |
 //! | [`SemanticWordIndex1`] | **1-indexed** | `%gra` relation `index`/`head` fields |
 //! | [`GraIndex`] | 0-indexed | [`GraTier::relations`](crate::model::GraTier::relations) |
+//! | [`PhoItemIndex`] | 0-indexed | [`PhoTier::items`](crate::model::PhoTier::items) |
+//! | [`ModItemIndex`] | 0-indexed | the `%mod` items a Phon companion tier binds |
+//! | [`SylWordIndex`] | 0-indexed | the words of a `%modsyl` or `%phosyl` tier |
+//! | [`PhoalnWordIndex`] | 0-indexed | the words of a `%phoaln` tier and their binding rows |
 //!
-//! The enum [`GraHeadRef`] wraps `relation.head` explicitly, because
-//! `head == 0` is the sentinel for ROOT and is *not* a valid
-//! [`SemanticWordIndex1`]. Consumers that touch `relation.head` should
-//! pass through `GraHeadRef::from_raw` before indexing anything.
+//! A `%gra` relation stores its dependent as a [`SemanticWordIndex1`] and its
+//! head as a [`GraHeadRef`]: ROOT is a variant, so the authored `0` exists
+//! only on the wire and no consumer compares against it. Both are 32-bit on
+//! every target, and both parsers admit their digits through
+//! [`SemanticWordIndex1::admit_digits`] and [`GraHeadRef::admit_digits`].
 //!
 //! # References
 //!
@@ -35,7 +38,7 @@
 use crate::SpanShift;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::num::NonZeroUsize;
+use std::num::NonZeroU32;
 
 /// Error returned when a `%gra` relation's `index` field is zero.
 ///
@@ -109,7 +112,6 @@ macro_rules! zero_indexed_newtype {
         // span shifting is a no-op. Required because pair types deriving
         // `SpanShift` recurse into their fields.
         impl SpanShift for $name {
-            fn shift_spans_after(&mut self, _offset: usize, _delta: isize) {}
             fn try_map_spans<E>(self, _map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>) -> Result<Self, E> {
         Ok(self)
     }
@@ -167,10 +169,43 @@ zero_indexed_newtype!(
 zero_indexed_newtype!(
     /// Position of an item in [`PhoTier::items`](crate::model::PhoTier::items).
     ///
-    /// `%pho` / `%mod` both use this same item-index space: the target
-    /// side of the main↔`%pho` alignment is 1:1 with main-tier words.
+    /// A position in the `%pho` tier and nothing else: the target side of
+    /// the main↔`%pho` alignment and the actual side of a Phon companion
+    /// binding. A `%mod` position is a [`ModItemIndex`].
     PhoItemIndex,
-    "the item sequence of a `%pho` or `%mod` tier"
+    "the item sequence of a `%pho` tier"
+);
+
+zero_indexed_newtype!(
+    /// Position of an item in the `%mod` tier: the target side of the
+    /// main↔`%mod` alignment and the model side of a Phon companion binding.
+    ///
+    /// `%phoaln` binds each of its words to a `%mod` item and a `%pho` item
+    /// at once, and the two positions differ whenever one side holds a pause
+    /// the other lacks. Giving the `%mod` side its own type keeps the two
+    /// from being swapped, and keeps either from being read as a main-tier
+    /// word position. The `%pho` side is [`PhoItemIndex`].
+    ModItemIndex,
+    "the item sequence of a `%mod` tier"
+);
+
+zero_indexed_newtype!(
+    /// Position of a word in a `%modsyl` or `%phosyl` tier
+    /// ([`SylTier::words`](crate::model::dependent_tier::SylTier::words)).
+    SylWordIndex,
+    "the word sequence of a `%modsyl` or `%phosyl` tier"
+);
+
+zero_indexed_newtype!(
+    /// Position of a word in a `%phoaln` tier
+    /// ([`PhoalnTier::words`](crate::model::dependent_tier::PhoalnTier::words)).
+    ///
+    /// The same position names the word's binding row
+    /// ([`PhoalnBindings::row`](super::PhoalnBindings::row)): rows are one
+    /// per authored word, so a reader takes the word and its row with one
+    /// typed index and never indexes either by a bare integer.
+    PhoalnWordIndex,
+    "the word sequence of a `%phoaln` tier"
 );
 
 zero_indexed_newtype!(
@@ -197,27 +232,49 @@ zero_indexed_newtype!(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(transparent)]
-pub struct SemanticWordIndex1(NonZeroUsize);
+pub struct SemanticWordIndex1(NonZeroU32);
 
 impl SemanticWordIndex1 {
     /// Construct from a raw 1-indexed value. Returns an error if `value == 0`.
     #[inline]
-    pub fn new(value: usize) -> Result<Self, SemanticWordIndexError> {
-        NonZeroUsize::new(value)
+    pub fn new(value: u32) -> Result<Self, SemanticWordIndexError> {
+        NonZeroU32::new(value)
             .map(Self)
             .ok_or(SemanticWordIndexError)
     }
 
-    /// Construct from a [`NonZeroUsize`] directly, skipping the zero check.
+    /// Construct from a [`NonZeroU32`] directly; zero is unrepresentable.
     #[inline]
-    pub const fn from_nonzero(value: NonZeroUsize) -> Self {
+    #[must_use]
+    pub const fn from_nonzero(value: NonZeroU32) -> Self {
         Self(value)
+    }
+
+    /// Admit the decimal digits of a `%gra` dependent field.
+    ///
+    /// This is the single admission edge both parser backends share, so the
+    /// numeric bound is the same on every target: a `%gra` position is a
+    /// word's place in one utterance and is held as a 32-bit value
+    /// everywhere, native and Wasm alike.
+    pub fn admit_digits(digits: &str) -> Result<Self, GraIndexRejection> {
+        NonZeroU32::new(parse_gra_digits(digits)?)
+            .map(Self)
+            .ok_or(GraIndexRejection::Zero)
     }
 
     /// Raw 1-indexed value.
     #[inline]
-    pub const fn as_usize(self) -> usize {
+    #[must_use]
+    pub const fn get(self) -> u32 {
         self.0.get()
+    }
+
+    /// Raw 1-indexed value widened for slice arithmetic.
+    #[inline]
+    #[must_use]
+    pub const fn as_usize(self) -> usize {
+        // Lossless: every supported target has at least 32-bit pointers.
+        self.0.get() as usize
     }
 
     /// Convert to a 0-indexed [`MorChunkIndex`] without underflow.
@@ -227,18 +284,60 @@ impl SemanticWordIndex1 {
     /// for checked lookup; a positive semantic index can still exceed a tier's
     /// chunk count.
     #[inline]
+    #[must_use]
     pub const fn to_chunk_index(self) -> MorChunkIndex {
-        MorChunkIndex::new(self.0.get() - 1)
+        MorChunkIndex::new(self.as_usize() - 1)
+    }
+
+    /// The 1-indexed position of a 0-indexed MOR chunk, when it fits the
+    /// `%gra` number range. `None` only for a tier of more than `u32::MAX`
+    /// chunks, which no `%gra` tier could address.
+    #[inline]
+    pub fn from_chunk_index(chunk: MorChunkIndex) -> Option<Self> {
+        u32::try_from(chunk.as_usize())
+            .ok()
+            .and_then(|zero_based| zero_based.checked_add(1))
+            .and_then(NonZeroU32::new)
+            .map(Self)
     }
 }
 
-impl TryFrom<usize> for SemanticWordIndex1 {
-    type Error = SemanticWordIndexError;
+/// Why the digits of a `%gra` numeric field could not be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum GraDigitRejection {
+    /// The field is not a run of ASCII decimal digits.
+    #[error("not a decimal number")]
+    NotDigits,
+    /// The digits exceed the `%gra` range (`u32::MAX`) on every target.
+    #[error("exceeds the largest %gra position, {}", u32::MAX)]
+    Overflow,
+}
 
-    #[inline]
-    fn try_from(value: usize) -> Result<Self, Self::Error> {
-        Self::new(value)
+/// Why the digits of a `%gra` dependent index were not admitted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum GraIndexRejection {
+    /// The digits could not be read.
+    #[error(transparent)]
+    Digits(#[from] GraDigitRejection),
+    /// `0`, which is meaningful only as a ROOT head.
+    #[error("index cannot be 0 (indices are 1-indexed)")]
+    Zero,
+}
+
+/// Shared digit reader: one place decides syntax and range for both fields.
+fn parse_gra_digits(digits: &str) -> Result<u32, GraDigitRejection> {
+    // `u32::from_str` admits an optional leading `+`; CHAT does not.
+    if digits.starts_with('+') {
+        return Err(GraDigitRejection::NotDigits);
     }
+    digits.parse::<u32>().map_err(|error| match error.kind() {
+        std::num::IntErrorKind::PosOverflow => GraDigitRejection::Overflow,
+        std::num::IntErrorKind::Empty
+        | std::num::IntErrorKind::InvalidDigit
+        | std::num::IntErrorKind::NegOverflow
+        | std::num::IntErrorKind::Zero
+        | _ => GraDigitRejection::NotDigits,
+    })
 }
 
 impl std::fmt::Display for SemanticWordIndex1 {
@@ -249,7 +348,6 @@ impl std::fmt::Display for SemanticWordIndex1 {
 }
 
 impl SpanShift for SemanticWordIndex1 {
-    fn shift_spans_after(&mut self, _offset: usize, _delta: isize) {}
     fn try_map_spans<E>(
         self,
         _map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>,
@@ -258,8 +356,26 @@ impl SpanShift for SemanticWordIndex1 {
     }
 }
 
+impl std::fmt::Display for GraHeadRef {
+    /// The CHAT spelling: `0` for ROOT, the position otherwise.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_raw().fmt(f)
+    }
+}
+
+impl crate::model::SemanticEq for SemanticWordIndex1 {
+    fn semantic_eq(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
+impl crate::model::SemanticEq for GraHeadRef {
+    fn semantic_eq(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
 impl SpanShift for GraHeadRef {
-    fn shift_spans_after(&mut self, _offset: usize, _delta: isize) {}
     fn try_map_spans<E>(
         self,
         _map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>,
@@ -271,10 +387,8 @@ impl SpanShift for GraHeadRef {
 /// The head of a `%gra` relation: either ROOT (authored as `0`) or a
 /// reference to another semantic word position.
 ///
-/// Wrapping `relation.head` in this enum forces callers to handle the
-/// ROOT case before attempting to index into any chunk sequence, a
-/// common source of off-by-one-or-panic bugs when `head == 0` was
-/// treated as a regular 1-indexed value.
+/// ROOT is a variant, so no caller compares a head against `0` and none
+/// can index a chunk sequence with it.
 ///
 /// Wire format: serializes as the raw integer (`0` for [`Self::Root`],
 /// positive for [`Self::Word`]) so JSON consumers can read it as a
@@ -297,7 +411,7 @@ impl Serialize for GraHeadRef {
 
 impl<'de> Deserialize<'de> for GraHeadRef {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let raw = usize::deserialize(deserializer)?;
+        let raw = u32::deserialize(deserializer)?;
         Ok(Self::from_raw(raw))
     }
 }
@@ -309,7 +423,7 @@ impl JsonSchema for GraHeadRef {
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         // Wire as a nonnegative integer: 0 means ROOT, positive is a 1-indexed word.
-        <usize as JsonSchema>::json_schema(generator)
+        <u32 as JsonSchema>::json_schema(generator)
     }
 }
 
@@ -317,7 +431,8 @@ impl GraHeadRef {
     /// Classify the raw `%gra` `head` field: `0` → [`Self::Root`],
     /// any positive value → [`Self::Word`].
     #[inline]
-    pub fn from_raw(value: usize) -> Self {
+    #[must_use]
+    pub fn from_raw(value: u32) -> Self {
         match SemanticWordIndex1::new(value) {
             Ok(idx) => Self::Word(idx),
             Err(_) => Self::Root,
@@ -326,7 +441,8 @@ impl GraHeadRef {
 
     /// Return the underlying semantic position if this is not ROOT.
     #[inline]
-    pub fn word(self) -> Option<SemanticWordIndex1> {
+    #[must_use]
+    pub const fn word(self) -> Option<SemanticWordIndex1> {
         match self {
             Self::Root => None,
             Self::Word(idx) => Some(idx),
@@ -336,11 +452,17 @@ impl GraHeadRef {
     /// Serialize back to the raw `%gra` representation: `0` for ROOT,
     /// positive for a word reference.
     #[inline]
-    pub fn as_raw(self) -> usize {
+    #[must_use]
+    pub const fn as_raw(self) -> u32 {
         match self {
             Self::Root => 0,
-            Self::Word(idx) => idx.as_usize(),
+            Self::Word(idx) => idx.get(),
         }
+    }
+
+    /// Admit the decimal digits of a `%gra` head field: `0` is ROOT.
+    pub fn admit_digits(digits: &str) -> Result<Self, GraDigitRejection> {
+        parse_gra_digits(digits).map(Self::from_raw)
     }
 }
 
@@ -348,33 +470,66 @@ impl GraHeadRef {
 mod tests {
     use super::*;
 
+    /// Guards: One-based admission refuses zero and subtracts one for chunk indexing.
+    /// Kind: boundary
+    /// Not a type: Index spaces are distinct newtypes and the semantic index privately holds
+    ///   `NonZeroU32`. Raw zero and two must cross the checked constructor and its arithmetic
+    ///   conversion.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn zero_indexed_newtypes_roundtrip() {
-        let mor_item = MorItemIndex::new(3);
-        assert_eq!(mor_item.as_usize(), 3);
-        assert_eq!(usize::from(mor_item), 3);
-        assert_eq!(MorItemIndex::from(3usize), mor_item);
-
-        let mor_chunk = MorChunkIndex::new(1);
-        assert_ne!(
-            std::mem::size_of_val(&mor_item),
-            0,
-            "newtype should not collapse at runtime"
-        );
-        // These two types are distinct: assigning one to the other is a
-        // compile error. The runtime roundtrip only verifies the `.as_usize()`
-        // projection matches the construction value.
-        assert_eq!(mor_chunk.as_usize(), 1);
-    }
-
-    #[test]
-    fn semantic_word_index_rejects_zero() {
+    fn semantic_word_index_rejects_zero() -> Result<(), Box<dyn std::error::Error>> {
         assert!(SemanticWordIndex1::new(0).is_err());
-        let idx = SemanticWordIndex1::new(2).expect("2 is valid");
+        let idx = SemanticWordIndex1::new(2).map_err(|error| format!("2 is valid: {error:?}"))?;
         assert_eq!(idx.as_usize(), 2);
         assert_eq!(idx.to_chunk_index(), MorChunkIndex::new(1));
+        Ok(())
     }
 
+    /// Guards: Both backends read `%gra` digits through one edge with the same 32-bit bound on
+    ///   native and Wasm targets; the November 17 re2c probe found arm64 accepting
+    ///   `4294967296` where Wasm refused it.
+    /// Kind: boundary
+    /// Not a type: The digits are external source text. The admitted values are typed; which
+    ///   strings reach them is a lexical decision at this edge.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn gra_digit_admission_has_one_portable_bound() {
+        assert_eq!(
+            SemanticWordIndex1::admit_digits("4294967295").map(SemanticWordIndex1::get),
+            Ok(u32::MAX)
+        );
+        assert_eq!(
+            SemanticWordIndex1::admit_digits("4294967296"),
+            Err(GraIndexRejection::Digits(GraDigitRejection::Overflow))
+        );
+        assert_eq!(
+            GraHeadRef::admit_digits("4294967296"),
+            Err(GraDigitRejection::Overflow)
+        );
+        assert_eq!(
+            SemanticWordIndex1::admit_digits("0"),
+            Err(GraIndexRejection::Zero)
+        );
+        assert_eq!(GraHeadRef::admit_digits("0"), Ok(GraHeadRef::Root));
+        assert_eq!(
+            GraHeadRef::admit_digits("+3"),
+            Err(GraDigitRejection::NotDigits)
+        );
+        assert_eq!(
+            SemanticWordIndex1::admit_digits(""),
+            Err(GraIndexRejection::Digits(GraDigitRejection::NotDigits))
+        );
+    }
+
+    /// Guards: Raw zero becomes the virtual root and positive three becomes a word reference.
+    /// Kind: boundary
+    /// Not a type: Index spaces are distinct newtypes and the semantic index privately holds
+    ///   `NonZeroU32`. External integer classification selects a closed variant before consumers
+    ///   receive it.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn gra_head_ref_classifies_root_and_word() {
         assert_eq!(GraHeadRef::from_raw(0), GraHeadRef::Root);
@@ -383,24 +538,34 @@ mod tests {
 
         let word_ref = GraHeadRef::from_raw(3);
         assert!(matches!(word_ref, GraHeadRef::Word(_)));
-        assert_eq!(word_ref.word().map(|i| i.as_usize()), Some(3));
+        assert_eq!(
+            word_ref.word().map(super::SemanticWordIndex1::as_usize),
+            Some(3)
+        );
         assert_eq!(word_ref.as_raw(), 3);
     }
 
     /// Serde roundtrip preserves the wire format: newtypes emit raw
     /// integers, `GraHeadRef` emits the raw integer on either branch.
+    /// Guards: Index and root variants retain their integer JSON representation.
+    /// Kind: wire
+    /// Not a type: Index spaces are distinct newtypes and the semantic index privately holds
+    ///   `NonZeroU32`. Serde must admit and emit literal JSON integers five zero and four.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn serde_roundtrip_preserves_raw_integers() {
+    fn serde_roundtrip_preserves_raw_integers() -> Result<(), Box<dyn std::error::Error>> {
         let chunk = MorChunkIndex::new(5);
-        let json = serde_json::to_string(&chunk).unwrap();
+        let json = serde_json::to_string(&chunk)?;
         assert_eq!(json, "5");
-        let round: MorChunkIndex = serde_json::from_str("5").unwrap();
+        let round: MorChunkIndex = serde_json::from_str("5")?;
         assert_eq!(round, chunk);
 
         let root = GraHeadRef::Root;
-        assert_eq!(serde_json::to_string(&root).unwrap(), "0");
+        assert_eq!(serde_json::to_string(&root)?, "0");
 
-        let word = GraHeadRef::Word(SemanticWordIndex1::new(4).unwrap());
-        assert_eq!(serde_json::to_string(&word).unwrap(), "4");
+        let word = GraHeadRef::Word(SemanticWordIndex1::new(4)?);
+        assert_eq!(serde_json::to_string(&word)?, "4");
+        Ok(())
     }
 }

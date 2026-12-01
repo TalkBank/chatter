@@ -16,7 +16,11 @@ rewrite are distinct operations.
 ### Transcript construction
 
 `build_chat` assembles a typed `TranscriptDescription` into a mutable CHAT
-document; validation remains a separate step. Media names accepted by
+document; validation remains a separate step. The facts a builder cannot
+invent are typed in the description itself: `langs` is a nonempty list of
+`LanguageCode`, `participants` is nonempty, and each participant's corpus is
+a `StatedCorpus`, which refuses blank text when it is made. The builder
+therefore never checks for a missing language, participant or corpus. Media names accepted by
 `MediaFilename` as HTTP/HTTPS references are preserved verbatim, including
 quotes, extensions and Unicode spelling. They are not filesystem paths and
 are never fetched. Complete input spelling must pass media representability
@@ -25,12 +29,121 @@ cannot be hidden by normalization. The resulting local stem is admitted again.
 
 ### Parse + Validate
 
-`parse_and_validate(source, options)` creates a parser and returns
-`Result<ChatFile, PipelineError>`. Validation depends on `ParseValidateOptions`:
-`with_validation()` requests structural checks; `with_alignment()` additionally
-requests tier alignment. The default is parse-only. The returned model is
-mutable, so even successful validation does not leave a retained capability
-after subsequent edits.
+`parse_and_validate(source, options)` returns
+`Result<ParsedChatFile, PipelineError>`. Its closed variants retain the phase
+selected by `ParseValidateOptions`. `Parsed` owns an `ErrorFreeChatFile`.
+`Validated` owns an `ErrorFreeChatFile<ValidChatFile>`, including the validation
+policy, transcript name, validation findings and computed alignment. Both retain
+parse warnings. `with_validation()` selects structural checks and
+`with_alignment()` also computes tier alignment. The default selects parsing.
+
+```mermaid
+flowchart TD
+    source[CHAT source] --> observed[SourceParseAttempt owns source extent and findings]
+    observed --> parsed[ErrorFreeChatFile of SourceChatFile]
+    observed --> refusal[ParseRefusal retains original failed attempt]
+    parsed --> align[Consume align]
+    align --> aligned[ErrorFreeChatFile of AlignedChatFile]
+    aligned --> observe[Consume observe_validation]
+    observe --> attempt[ErrorFreeChatFile of ValidationAttempt]
+    attempt --> inspect[Borrow model and completed outcome]
+    attempt --> split[Consume into_validation_result]
+    split --> valid[ErrorFreeChatFile of ValidChatFile]
+    split --> rejected[ErrorFreeChatFile of ValidationFailure]
+    valid --> read[Sealed immutable document readers]
+    rejected --> read
+    inspect --> read
+```
+
+Required validation and sanitization keep the original EOF through alignment.
+The caller can receive parse diagnostics without detaching them from the parse
+that owns them. A sink that discards borrowed diagnostics needs no copy. When
+the parse is refused, its original model, if available, remains part of the
+failure.
+
+
+`align()` computes every utterance's alignments (total; mismatches are
+recorded for validation to report), and `observe_validation(rules, sink,
+name)` on the aligned owner retains either model outcome in an
+immutable parse owner. `validation_result()` borrows the accepted or rejected
+record. `validation_diagnostics()` borrows its model findings. The separate
+`warnings()` accessor retains the input parser findings.
+`into_validation_result()` consumes that observation into the matching
+owning phase. Both branches keep the input parse warnings, rules, transcript
+name, findings and computed model state. A rejected model retains parse
+admission for diagnostic inspection. Complete model validity comes from the
+accepted variant.
+
+Diagnostic fixtures use this path to inspect source-located findings and model
+content together. They avoid releasing a mutable AST, cloning it for validation,
+or rebuilding its source. `validated()` provides the required-success entry
+point. Its failure type remains `ValidationFailure`; consumers needing input
+parse warnings alongside failure use the observation path.
+
+### Editing and raw-model release
+
+```mermaid
+flowchart TD
+    owner[Immutable admitted owner] --> edit[Consume into ChatFileEdit]
+    edit --> completion[Consume admit and withdraw derived evidence]
+    completion --> completed[Immutable EditedChatFile payload]
+    completion --> refused[RefusedChatEdit with repair candidate]
+    refused --> edit
+    completed --> construction[Construction validation]
+    construction --> valid[ValidChatFile with fresh computed results]
+    owner --> release[Consume raw release]
+    edit --> release
+    release --> raw[Mutable ChatFile with unknown source health and uncomputed metadata]
+```
+
+
+All admitted owners expose immutable model access. `into_editable()` consumes
+an owner into `ChatFileEdit`. `edit_copy()` copies its model and original parse
+warnings into a separate edit while the existing owner retains its complete
+record. It avoids copying validation diagnostics and transcript-name storage
+only to discard them immediately.
+
+`ChatFileEdit::admit()` checks recovery structure and withdraws source parse
+health, alignment results and alignment diagnostics in one line pass. Success returns the distinct
+`EditedChatFile` payload. Refusal retains the candidate and recovery site for
+correction. Drafts cannot supply `ErrorFreeDocument` or `ErrorFreeUtterance`.
+Low-level draft model access remains available for editing and observation.
+
+The default parse owner's `into_document()` and both accepted and rejected
+models' `into_unchecked()` withdraw source parse health, alignments and alignment
+findings before returning mutable data.
+The edit owner's raw release shares the same withdrawal kernel. Source readers
+borrow the immutable owner. A raw model released for mutation requires
+construction validation before it can supply fresh model evidence.
+
+Completed edits validate as typed constructions. `PreparedConstruction` owns
+the prepared model through validation and failure withdrawal. Its completed-edit
+entry uses the carried metadata-withdrawal evidence directly. The general raw
+construction entry still checks each utterance's existing provenance.
+
+Read-only CHAT/JSON, rewrite, merge and speaker-transform consumers borrow
+`ErrorFreeDocument`. `SourceBoundDonorSelection` holds one-word borrowed views
+tied to its owners. JSON Schema validation checks the emitted representation.
+In-place language and retrace editors take `&mut ChatFileEdit` and leave final
+admission to the consuming owner. Media/timing reconciliation
+(`reconcile_media_timing`) consumes the `ChatFileEdit` instead and completes
+it: a timing transform's output holds fresh timing beside a declaration that
+may still say `unlinked`, so it cannot be an admitted owner before the
+transition, and each resulting `MediaTimingState` holds the completed edit
+that construction validation consumes. `ValidChatFile::into_editable()` and
+`PendingTimingChatFile::edit_copy()` open that edit for a producer holding a
+bare valid transcript or a pending-timing snapshot. Merge drafts use construction validation for
+their assembled output, including inputs from completed edits.
+
+CLI formatting retains `SourceSnapshot` with its completed `Rewrite` in
+`PreparedNormalization`. Repair diagnosis retains that snapshot with its
+`PostCheckedFix` in `SourceFix`. Consuming publication uses these associated
+owners, removing the former independently supplied source/fix comparison.
+The experimental CLI transforms retain `SourceSnapshot` during editing.
+Completion admits and renders once, then a private `PreparedTransform` carries
+those bytes and that snapshot into staged publication. Preview uses the same
+admission. Internal edit-admission failure and filesystem publication failure
+have distinct typed outcomes.
 
 | Need | Entry point and boundary |
 |---|---|
@@ -40,24 +153,59 @@ after subsequent edits.
 | Retain immutable validation evidence | `parse_validated_with_parser` returns `ValidChatFile` under an explicit validation policy |
 
 The non-streaming parse-only path rejects parser errors. Streaming parse-only
-can return recovered content alongside error diagnostics, so `Ok(ChatFile)`
-alone is not a valid-input verdict. Required validation uses the shared checked
+is for readers: it can return recovered content alongside error diagnostics,
+so its `Ok(ChatFile)` is not a valid-input verdict and cannot reach a writer. Required validation uses the shared checked
 producer; internal failures remain separate from CHAT findings. See the
 [tested parsing recipes](../chatter/integrating/library-usage.md#parsing-and-validating-a-chat-file)
 and [diagnostic contract](../chatter/integrating/diagnostic-contract.md).
 
-`PipelineError::from(ValidatedParseError)` owns the compatibility conversion.
+`PipelineError::from(ValidatedParseError)` owns the error-summary conversion.
 Parse rejection keeps its diagnostics but discards the parse product; ordinary
 validation rejection keeps its complete diagnostic list. Incomplete validation
 retains the rejected document, policy and transcript name as well as diagnostics.
-Internal failure takes precedence, even when its diagnostic has warning severity
-or the model also has unknown provenance. The publicly constructible parse-error
-tag cannot override an internal diagnostic in its product. These are distinct failure states,
+Internal failure takes precedence, even when the model also has unknown
+provenance. A parse rejection is
+`ValidatedParseError::Refused(ParseRefusal)`, and only `ErrorFreeChatFile::admit`
+makes a `ParseRefusal`, after classifying any internal failure; so a parse-error
+refusal holding an internal diagnostic cannot be written, and the conversion
+does not re-examine the diagnostics. These are distinct failure states,
 not interchangeable ways to report invalid CHAT. Boundary tests exercise the
 conversion with real model admission and explicitly injected tool faults;
 they do not prove that each failure is reachable from authored CHAT source.
 
 ### Source-bound preservation versus replacement
+
+Repairs such as `fix-s` move the original bytes, file path and open file
+identity into a `SourceBoundEdit` with an error-free parse. One canonical
+write walks the model and matches
+the source incrementally. Every completed line advances the source cursor
+and supplies that line's byte range. A mismatch or unmatched suffix refuses
+the edit before any model mutation. The pending edit stores each original
+line with its range. When the original lines have distinct, increasing
+source starts, that order authorizes binary search for a matching line
+after a replacement or deletion. Equality still decides whether the
+located candidate is the original line. Unlocated or reordered original
+models use matching in document order. After edit admission, a retained
+line copies its matched source bytes and a changed line writes directly
+to the output sink.
+`EditedSource` returns the output and edited model with the same original
+buffer and file identity. The CLI uses the edited model for diagnostics and
+the original snapshot to recheck the destination before and after staging
+the replacement. This keeps one copy of the original buffer throughout the
+repair.
+
+```mermaid
+flowchart LR
+    Input["Original bytes, file identity and error-free parse"] --> Match["Match canonical output and retain each line range"]
+    Match -->|Divergent source| Refused["Refuse source binding"]
+    Match -->|Complete match| Bound["SourceBoundEdit owns ranges and admitted lookup order"]
+    Bound -->|Consume edited model| Edited["Admit edited lines"]
+    Edited --> Retained["Copy retained source ranges"]
+    Edited --> Changed["Write changed lines to the same sink"]
+    Retained --> Output["EditedSource carries original bytes, file identity, output and model"]
+    Changed --> Output
+    Output -->|Write requested| Publish["Recheck the original snapshot around staging"]
+```
 
 `TreeSitterParser::admit_planned_tiers` selects a tier-removal policy from the
 headers of the same producing parse. It fully validates the retained document;
@@ -91,16 +239,29 @@ returning a word-timing replacement receipt, never clears recovered-model taint
 and never filters diagnostic codes. Internal producer failures cannot select
 regeneration. The [word-timing chapter](wor-timing.md) describes the loop.
 
-Components parse and lower once. Word-tier entries move into the document
-rather than being copied, and a rejected attempt returns the document with its
-diagnostics (`ValidationFailure::into_rejection`), so no model copy is made;
-removal finds each entry again by its own source span. `WordTimingPlan::Preserve`
-gives no exemption and is appropriate for actual pass-through or preservation
-policies.
+Components parse and lower once. `LoweredAdmission<Plan>` carries the decided
+plan with its original source, parser findings and model. Assembly consumes
+that record into `WordTimingCandidate<WordTimingInput>`. Validation transfers
+its context and model together into the actual admitted or rejected state.
+`reduce(self)` exists on the rejected state and consumes its own failure.
+Finalization consumes the admitted owner, keeping its source and receipts
+associated through the output boundary.
+
+`ValidationFailure::into_rejection` returns `RejectedChatFile`. Consuming
+`plan` produces `PlannedChatRepair<Plan>` against the original immutable model
+and findings. Consuming `apply` lends the same draft to the plan application
+and completes admission into `ErrorFreeChatFile<EditedChatFile>`. Construction
+preparation selects complete or timing-regeneration validation for the repaired
+state. Receipt insertion carries that phase forward, with no repeated removal
+history scan. Callback errors abort the local attempt. Word-tier entries and
+model payloads move throughout the loop.
+
+`WordTimingPlan::Preserve` requires complete original admission and is
+appropriate for pass-through or preservation policies.
 
 The plan's phases are types. Lowering consumes a `PlanEntry`, either already
-decided or a header callback, and hands back the decided plan beside the
-producing source, so nothing can route a tier or read a selection before the
+decided or a header callback, and retains the decided plan inside the same
+lowered owner as the producing source, so nothing can route a tier or read a selection before the
 decision. Each decided plan implements `TierRouting`: `RetainAll` (plain
 parsing) and `TierRemoval` (nothing, or a fixed selection with its removal
 receipts) never defer a tier, and their deferred type is uninhabited, so their
@@ -131,7 +292,13 @@ boundaries inside indivisible groups/replacements and separator-stranding
 boundaries. Child-label magnitudes do not determine allocation sizes.
 Execution returns `SplitOutcome::Unchanged` when every slot names one child, so
 the caller keeps the utterance it holds and nothing is copied; only
-`SplitOutcome::Split` rebuilds children.
+`SplitOutcome::Split` rebuilds children. Admission also takes how every child
+before the last ends (`EarlierChildEndings`): the terminator the caller's
+segmenter stated at each boundary (`Stated`, one `BoundaryTerminator` per
+boundary, refused by count otherwise) or a period at each (`Period`, written
+down by the caller rather than taken for it). The rebuilt child carries that
+terminator on its main tier and on the `%wor` tier partitioned for it; the
+last child keeps the source's own terminator.
 
 The shared partition policy retains free-text dependent tiers on the first
 child, preserves only count- and lexically corroborated `%wor`, and derives a
@@ -149,36 +316,61 @@ the last. Positional phonology and document-scoped coreference are invalidated
 with receipts pointing to their original tiers. Count-drifted timing is neither
 retained nor replaced by the parent's whole-turn bullet.
 
-Internally, partition admission owns the producing utterance and borrows its
-content as distinct nonempty first/last groups and optional interior groups.
+Partition admission borrows the producing utterance. A
+`MorphologySplitSource` counts the extraction slots of each root once and
+retains the exclusive slot end of each occupied root. The caller can get the
+label count and try another proposal against that same source inventory after
+a refusal. Original-word timing uses the occupied roots of its own projection.
+Measured speaker assignments derive those roots from the complete timing slots
+already bound to the source.
+
+Admission detects disjoint labels and keeps only the first slot of each later
+child. A cut inside an occupied root refuses the whole proposal. A cut between
+occupied roots examines the intervening source items. It starts the new child
+at the first retrace in that gap, when present, keeping the retrace with the
+material it introduces. Admission borrows content as nonempty first and last
+groups with optional interior groups.
 Rebuilding consumes that ordering through a cardinality-preserving producer;
 readers cannot create empty buckets, omit an endpoint or supply another source.
 The word-tier partition receives the same producer-owned affiliations, including
 leading word-tier separators, rather than an independently supplied group count.
 `WorMainTierProjection` constructs each selected word's `WorSourceContent`
 against its producing main tier. Count matching, lexical corroboration and
-complete timing retain that borrowed root and position. Both ordinary timing
-assignments and measured speaker ownership consume those positions; neither
-reconstructs the selected population with a second word walk. Word-tier
-partitioning streams the same positions through the admitted source groups,
-without an independent word/group vector or membership-agreement recheck.
-Timing is assessed from the tiers actually attached to the rebuilt children,
-not a second indexed rematch. Empty word tiers remain possible and are omitted;
-that does not erase their child's main-tier content.
+complete timing retain that borrowed root, position and the producing sidecar.
+An ordinary timing split consumes the same projection used to place its cuts.
+A speaker split keeps the complete witness used before inference. A morphology
+split uses its separate extraction domain for cuts and corroborates timing
+only when it has a sidecar to partition.
+
+Partitioning streams the admitted roots through the starts of later children.
+Each copied word and its recorded interval enter the same group. Separators
+follow the preceding word's child, with leading separators assigned to the
+first child. A child may have no timing words or have incomplete timing. Main
+bullets are attached only if every child has an enclosing positive interval.
+Rebuilding does no lexical rematch of the child tiers.
 
 ```mermaid
-flowchart LR
-    labels[Source-bound word labels] --> admission[Partition admission]
+flowchart TD
+    source[Error-free utterance] --> slots[Occupied roots with exclusive slot ends]
+    timing[Complete speaker timing slots] --> slots
+    labels[Proposed labels] --> runs[Starts of later runs]
+    slots --> admission[Admit cuts against source roots]
+    runs --> admission
     admission --> unchanged[Unchanged source]
-    admission --> groups[Nonempty source groups]
-    groups --> children[Cardinality-preserving rebuilt children]
-    children --> checked[Checked construction still required]
+    admission --> refusal[Refused proposal]
+    admission --> groups[Nonempty source groups and earlier endings]
+    timing --> partition[Partition sidecar and derive hulls]
+    groups --> partition
+    groups --> children[Rebuilt children in order]
+    partition --> children
+    children --> checked[Checked construction]
 ```
 
 The final child inherits the source's terminator **including absence**. CA
-intonation contours can end an utterance without a separate terminator; a split
-must not invent a final period. Earlier children receive derived periods, while
-the final child's original contour, ending and postcodes stay together.
+intonation contours can end an utterance without a separate terminator. Each
+child receives its ending directly at construction. Earlier children take their
+admitted endings, while the final child's original contour, ending and
+postcodes stay together.
 The authored `tiers/wor-replacements.cha` control additionally preserves spoken
 original-word timing through single- and multiple-word replacement targets.
 
@@ -220,8 +412,8 @@ Each nonempty content group receives its speaker from the source-word slot that
 established that run, during partition admission. The rebuilding producer uses
 that attached affiliation when constructing the child. Execution does not
 reconstruct a run list, zip an independent speaker vector with children or
-repair a count mismatch. The legacy `ProducerChildCount` refusal and fallible
-`execute` signature remain API-compatible but are no longer produced. A single
+repair a count mismatch. The admitted plan executes infallibly, with no obsolete
+producer-count refusal state. A single
 run retains its source borrow and measured speaker without copying its content.
 `into_parts` consumes the partition and all measured word distributions together.
 
@@ -230,35 +422,50 @@ run retains its source borrow and measured speaker without copying its content.
 Convert a CHAT file to its JSON representation:
 
 ```rust,ignore
-use talkbank_model::ParseValidateOptions;
+use talkbank_model::model::TranscriptName;
 use talkbank_transform::{JsonLayout, chat_to_json};
 
-let json = chat_to_json(source, ParseValidateOptions::default().with_validation(), JsonLayout::Pretty)?;
+let json = chat_to_json(source, TranscriptName::for_path(path), JsonLayout::Pretty)?;
 ```
 
-The JSON follows the schema at `schema/chat-file.schema.json`, and is checked
-against it before it is returned.
+`chat_to_json` is the one CHAT-to-JSON route, and it converts valid files
+only. It parses, admits, aligns and validates under every rule
+(`AlignmentValidation::IncludeTierAlignment`), and serializes only the
+resulting validity proof. Anything else is a `JsonRefusal`: `Invalid` with
+every diagnostic reported for the transcript, parse and validation in report
+order, or `InternalFailure` with an `InternalCause` when the tool failed. The
+CLI turns a refusal into the diagnostics wire record
+(`talkbank_transform::diagnostics_wire::FileRecord`), the same record
+`validate --format json` writes.
 
-`JsonLayout` is `Pretty` (indented, the CLI's default) or `Compact` (one line,
-`chatter convert to-json --compact`, which chatter's clap parsing turns into the
-value). It was a `pretty: bool`, which every caller had to
-spell as a bare `true` or `false`. `chat_to_json_named` adds the transcript's
-name (so E531 can run), `chat_to_json_with_schema_policy` adds a
-`JsonSchemaPolicy`, and `chat_to_json_unvalidated` skips the schema check; all
-four take the layout the same way, and the schema policy and the layout are
-matched as one pair, so every combination has exactly one serializer.
+The name is required, so E531 always runs for content that came from a file;
+`TranscriptName::Anonymous` is an explicit choice. `JsonLayout` is `Pretty`
+(indented, the CLI's default) or `Compact` (one line,
+`chatter convert to-json --compact`, which chatter's clap parsing turns into
+the value). The JSON follows the schema at `schema/chat-file.schema.json`; that
+is checked by the reference-corpus tests rather than at run time, since the
+writer only ever serializes a validated model.
 
 ### JSON → CHAT
 
-`chat_to_json` checks its emitted JSON against the schema. That is distinct
-from the CHAT checks selected by its options. JSON can be deserialized into
-`ChatFile` and serialized with `WriteChat`, but this does not recreate the
-original parser evidence, formatting or byte sequence. Deserialization enforces
-the model's serde boundaries, not every CHAT validity rule.
+Model JSON enters the model only as a valid transcript, through
+`ValidChatFile::from_json(text, name)`. There is no public deserialization of
+a whole `ChatFile` or `ErrorFreeChatFile`: the file-level wire shape is a
+private struct inside that function. It runs construction admission (a
+document holding an unparsed header or structured tier, or an `UnreadableText`
+marker, is refused as `JsonImportRefusal::Recovered`, naming the first), then
+construction validation under every rule with tier alignment. The
+`alignments` the JSON carries are checked for shape and discarded: alignment
+is always recomputed from the tiers, so there is no imported alignment state
+(`AlignmentMetadata` is `Uncomputed` or `Computed`). A model that fails is
+`JsonImportRefusal::Rejected`, holding the decoded model and every diagnostic.
+Import does not recreate the original parser evidence, formatting or byte
+sequence.
 
-`chatter convert from-json` performs this deserialize/serialize path without a separate
-JSON Schema or CHAT-validation pass. Validate the resulting CHAT before treating
-it as accepted input. The [JSON Schema guide](../chatter/integrating/json-schema.md#roundtrip-expectations)
+`chatter convert from-json` performs this import, names the transcript after
+its output file (or the input's stem for stdout), and writes the CHAT of a
+valid transcript only; a rejected one's diagnostics record goes to stdout, as
+for `to-json`. The [JSON Schema guide](../chatter/integrating/json-schema.md#roundtrip-expectations)
 states the roundtrip limits; the
 [library recipes](../chatter/integrating/library-usage.md) provide the maintained
 serialization examples.
@@ -268,16 +475,24 @@ serialization examples.
 Parse and reserialize to normalize formatting, selecting validation explicitly:
 
 ```rust,ignore
-use talkbank_model::ParseValidateOptions;
-use talkbank_transform::normalize_chat;
+use talkbank_model::{model::TranscriptName, ParseValidateOptions};
+use talkbank_transform::{NormalizationSource, normalize_chat};
 
+let source = NormalizationSource::new(source, TranscriptName::for_path(input_path));
 let rewrite = normalize_chat(source, ParseValidateOptions::default().with_alignment())?;
 let normalized_text = rewrite.text();
 ```
 
 `normalize_chat` lives in
-`crates/talkbank-transform/src/pipeline/convert.rs` and returns `Rewrite`, not a
-bare string. It does not write a destination. Its loss guard rejects a source
+`crates/talkbank-transform/src/pipeline/convert.rs`. Its `NormalizationSource`
+input keeps text and transcript identity together: callers reading a file retain
+its input name, while genuinely unnamed text explicitly uses
+`TranscriptName::Anonymous`. Bare strings no longer enter normalization and
+silently disable filename-dependent rules. With validation requested, the input
+name participates in E531 even when output goes to a differently named file.
+
+The function returns `Rewrite`, not a bare string. It does not write a
+destination. Its loss guard rejects a source
 line whose non-whitespace content has no remaining ordered match in a serialized
 line; identical bytes take the fast path. Each match consumes its output bytes,
 so a surviving duplicate cannot stand in for a deleted occurrence. Continuation
@@ -296,6 +511,30 @@ review previews without mutating the input. `PseudonymizationInput::prepare_outp
 can produce an admitted in-memory `PseudonymizedDocument`, but this is
 **not yet a user-facing de-identification command**. Private receipt persistence,
 CLI integration and broader policy/corpus acceptance remain unfinished.
+
+Failed source admission returns `InputRejection`, whose private constructor
+retains the exact borrowed input and its value-free `InputRefusal` reason.
+Display, Debug and the error chain omit protected bytes. Explicit private
+evidence consumers can read `input()`, and ordinary classification uses
+`reason()`. Output-preparation failure retains its existing original-plan owner
+and exposes only the failed output's value-free reason.
+
+```mermaid
+flowchart TD
+    Input[Source and selected map key] --> Select[Private receipt admission]
+    Select --> Missing[Unmapped key and source]
+    Select --> Admit[Actual source admission]
+    Admit --> Rejected[InputRejection owns failed input]
+    Admit --> Accepted[Source CST and validated model]
+    Missing --> Record[Consume private rejection record]
+    Rejected --> Record
+```
+
+The receipt prototype's closed rejection variants are private. Its input factory
+selects the actual map key and produces unmapped or source-rejected evidence.
+Plan rejection uses the original source carried by the actual output refusal.
+The recorder consumes that key/outcome owner, preventing later substitution of
+an independently supplied source, reason or record key.
 
 Output preparation refuses unsafe lexical, morphology, timing or pronunciation
 plans. It applies only their source-bound edit ranges, copying every intervening
@@ -336,6 +575,35 @@ Abandoning preparation removes its temporary file, not the input or destination.
 Unix staging files are owner-only; other systems require a protected destination
 directory's inherited ACL. This does not establish a cross-file transaction or
 crash-durable directory update.
+
+The private publication phase graph distinguishes installation from completed
+synchronization. `PendingOutput::publish` consumes its staged file into
+`InstalledOutput` after no-clobber persistence. `InstalledOutput::sync` consumes
+that owner and establishes the real file-synchronization fact before exposing
+`PublishedOutput`. Receipt completion retains this final owner. A synchronization
+failure after installation keeps the receipt at `prepared`, since the file may
+already exist at the destination.
+
+```mermaid
+flowchart TD
+    Golden[Admitted golden output] --> Stage[PendingOutput]
+    Stage --> Drop[Drop removes staging]
+    Stage --> Commit[Commit prepared receipt]
+    Commit --> Install[No-clobber install]
+    Install --> Collision[Refusal records publication_failed]
+    Install --> Installed[InstalledOutput]
+    Installed --> Sync[Consume and synchronize]
+    Sync --> Uncertain[Failure leaves prepared receipt]
+    Sync --> Published[PublishedOutput]
+    Published --> Written[Record written receipt]
+```
+
+Prototype contracts borrow one completed immutable golden output. Its source
+parse, computed alignment, edits, output validation and stability review remain
+attached through the input/output owners. Each native adapter contract owns its
+filesystem paths and SQLite connections independently. These focused contracts
+qualify staging cleanup, no-clobber races, native metadata and receipt commit
+visibility. The graph describes the test-only prototype.
 
 The prototype's receipt owner encloses the low-level publisher. Its
 `PreparedPublication` owns both the staged file and a committed private SQLite receipt; callers cannot
@@ -380,8 +648,10 @@ typed `@ID` group, education and custom fields, including repeated names within
 longer metadata text. It uses the same matcher and report-only possessive
 policy as prose, not a second whole-field replacement path. Generated field
 projections supply exact source ranges; a binding failure is a refusal, not
-permission to search raw lines. `ParticipantWordRoles` owns the name/role
-partition for both parser lowering and source-bound review. Speaker codes,
+permission to search raw lines. The model's `ParticipantWords` owns the
+positional name/role reading for both parsers' lowering and for source-bound
+review: one or two words after the code are a role and an optional name, and
+more are `ExtraWords` (E554), which review refuses rather than guess. Speaker codes,
 participant roles, spacing and structural pipes are not selected. Each match
 has exactly one metadata or prose owner; these are still review findings, not
 complete writable pseudonymization.
@@ -445,7 +715,10 @@ contain protected transcript content and must not be logged by default.
 ## Catalog selection and source-owned splicing
 
 `FixDiagnosis::observe` retains one actual parse's source/CST, produced model,
-complete findings, validation policy and transcript name. Readonly
+complete findings, validation policy and transcript name. The source's exact
+EOF survives recovery and reporting even if the produced model covers only
+a prefix. The postcheck acquires its own extent by reparsing the exact edited
+bytes. Readonly
 `FixFinding` views are issued only by that owner. Their `catalog()` resolves
 against its source and distinguishes Offered, Unsupported, Ineligible,
 SourceUnavailable and Fault. Missing repair policy is not a source-capability
@@ -474,6 +747,28 @@ nonincrease and targeted-site clearance. The
 writer receives that result, not an arbitrary string beside a success flag.
 It does not recompute the mapping.
 
+```mermaid
+flowchart TD
+    verified[VerifiedRepairs owns diagnosis and mapped bytes] --> parse[Reparse and validate candidate]
+    parse --> compare[Compare the complete diagnostic multiset]
+    compare -->|Counts do not increase| sites[Check same-code findings against mapped repair sites]
+    compare -->|A count increases| refused[Report refusal and preserve source]
+    sites --> point[Deletion point or point diagnostic]
+    sites --> span[Covered byte range]
+    point --> decision[Require clearance at the output site]
+    span --> decision
+    decision -->|Clear| checked[PostCheckedFix grants publication]
+    decision -->|Finding remains| refused
+```
+
+A deletion retains a zero-width output site. A located diagnostic still
+meets that site when its bytes contain the point or its own point equals the
+deletion point. A point diagnostic inside replaced bytes also meets that
+replacement. Two byte ranges use half-open overlap. This catches failures
+that leave the diagnostic multiplicity unchanged. The site check refuses a
+same-code finding with no location. The media-filename normalization check
+handles its filename-specific warning before site matching.
+
 Raw `apply_edits`, independent `verify_splice`, and plain-text
 `apply_edits_verified` remain available for numeric and external-byte contracts.
 Generic `admit_edits(model, edits)` likewise remains an intentional boundary.
@@ -483,6 +778,27 @@ semantic correctness, whole-document validity or filesystem
 race safety; report mode and explicit application retain their existing policy.
 
 ## Splice assurance and a formal proof boundary
+
+```mermaid
+flowchart TD
+    edits[Original source and declared edits] --> mapped[Mapped plan owns source and edit sites]
+    mapped --> assembled[Assemble owned candidate bytes]
+    mapped --> segments[Expected source gaps and replacements]
+    assembled --> compare[Compare available segment bytes in bulk]
+    segments --> compare
+    external[Independent candidate text] --> compare
+    compare -->|Unequal prefix| locate[Find first differing byte]
+    compare -->|Equal prefix with missing bytes| missing[Report first missing byte]
+    compare -->|Complete segment match| extent[Continue through tail and final extent]
+    extent -->|Owned candidate matches| receipt[Byte-verified splice receipt]
+    extent -->|Independent candidate matches| accepted[Return success]
+    extent -->|Extra bytes| surplus[Report first surplus byte]
+```
+
+The byte gate bulk-compares each candidate segment's available prefix. A
+successful comparison advances without a per-byte loop. An unequal prefix still
+needs a search so refusal reports the earliest differing byte, even when the
+candidate also ends early. The final extent check detects an extra suffix.
 
 The private fields of `MappedPlan` and `ByteVerifiedSplice` enforce ownership
 and construction order. They do not prove that mapping, assembly or verification
@@ -527,21 +843,35 @@ for example, a cached failed roundtrip remains a failure.
 
 ```mermaid
 flowchart TD
-    file["Bytes read + transcript identity"] --> cache{"Reusable clean validation verdict\nand every requested cached check?"}
+    file["Bytes read + transcript identity"] --> cache{"Reusable clean validation verdict<br/>and every requested cached check?"}
     cache -->|yes| cached["Restore cached file status"]
     cache -->|no| process["Parse and validate with selected backend/policy"]
-    process --> finish["Report findings or tool failure;\nrun requested roundtrip when eligible"]
+    process --> finish["Report findings or tool failure;<br/>run requested roundtrip when eligible"]
     cached --> event["FileComplete(status)"]
     finish --> event
 ```
 
-The roundtrip check serializes the parsed model, reparses that serialization
-with the selected backend, serializes again and compares those two strings.
-It tests serialization idempotence, not equality with the original input bytes.
-Both serializations use the owned-string writer with an `Infallible` error
-type. Roundtrip failures therefore represent rejected reparses or unequal
-serialized strings; there is no owned-string serialization-failure state.
-The reparse is parse-only; internal failures remain separate from mismatches.
+Roundtrip requires an admitted validation result. The writer creates one
+canonical string for the selected parser to reparse. That producer's findings
+and model must pass parse admission and full validation. The second writer
+then compares its chunks against the still-unwritten suffix of the first
+serialization. Success requires matching every byte and exhausting that suffix.
+
+Only a mismatch materializes a second text buffer for its line diff. The
+comparison sink cannot recover once it observes a mismatch. An internal
+producer failure returns its own evidence. This check measures serialization
+idempotence with the same backend and rule selection.
+
+```mermaid
+flowchart LR
+    valid[Valid model] --> first[Write first canonical text]
+    first --> reparse[Reparse and validate this source]
+    reparse --> match[Compare writer chunks with the first text]
+    match -->|Equal and exhausted| pass[Roundtrip passed]
+    match -->|Different or incomplete| diff[Write changed text for the line diff]
+    reparse -->|Rejected| fault[Retain the reparse or validation failure]
+```
+
 See [cache reuse policy](parser-and-grammar/validation-cache.md) for why a cached
 invalid verdict still requires diagnostic-producing work and why internal
 failures do not become cached CHAT verdicts.
@@ -685,14 +1015,14 @@ there is one roundtrip type from flag to worker.
 
 ```mermaid
 flowchart TD
-    flags["--format, --quiet, --audit, --tui-mode"] --> resolve["ValidationPresentation::resolve\n(conflicts are usage errors)"]
-    resolve -->|Tui| tui["TUI loop\n(same runner, same error limit)"]
+    flags["--format, --quiet, --audit, --tui-mode"] --> resolve["ValidationPresentation::resolve<br/>(conflicts are usage errors)"]
+    resolve -->|Tui| tui["TUI loop<br/>(same runner, same error limit)"]
     resolve -->|"Streamed(Lines / Json / Audit)"| renderer["one ValidationRenderer"]
-    renderer --> loop["event loop: discovering, started,\none FileComplete per file (status + diagnostics)"]
-    loop --> end["the run's RunEnding\n(Aborted(NoEnding) if the stream closed without one)"]
-    tui --> end
-    end --> finish["renderer.finish(&RunEnding): exhaustive"]
-    end --> exit["ValidationOutcome::failed(): !RunEnding::passed()"]
+    renderer --> loop["event loop: discovering, started,<br/>one FileComplete per file (status + diagnostics)"]
+    loop --> ending["the run's RunEnding<br/>(Aborted(NoEnding) if the stream closed without one)"]
+    tui --> ending
+    ending --> finish["renderer.finish(&RunEnding): exhaustive"]
+    ending --> exit["ValidationOutcome::failed(): !RunEnding::passed()"]
 ```
 
 Ordinary run outcomes (a stop, a loss, an abort, an input with nothing in it)
@@ -716,16 +1046,13 @@ when it is absent or present), so a command's field is
 `#[command(flatten)] alignment: Flag<AlignmentValidation>` and its handler
 receives the mode. `FlagMode` is chatter's own trait, so it can be
 implemented for library types (`AlignmentValidation`, `RoundtripCheck`,
-`JsonLayout`, `JsonSchemaPolicy`) as well as chatter's (`FixMode`,
+`JsonLayout`) as well as chatter's (`FixMode`,
 `ClearMode`, `CacheRefreshMode`, `JsonRefresh`, `OrphanJson`,
 `AlignmentView`). The translation from flag to mode therefore lives in the
 CLI, and the library crates expose no constructor from a `bool`.
 
-Two flags that select one value have their own `Args` impls, which refuse
-the combinations that would leave one flag without effect: `ToJsonCheckArgs`
-(`--skip-validation` conflicts
-with `--skip-alignment`) and `NormalizeCheckArgs` (`--skip-alignment`
-requires `--validate`), each yielding one `CheckLevel`.
+`format` and `convert to-json` have no check flags: both always validate in
+full, since each writes a valid transcript only.
 
 ### How a run ends, and who decides
 

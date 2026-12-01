@@ -1,9 +1,8 @@
 """Admit a generator's source checkout against a full commit pinned in this repo.
 
-Both generated-artifact producers that Chatter does not vendor, the traversal
-generator (`tsgu-revision`) and the Tree-sitter build that writes the grammar
-contract (`tree-sitter-revision`), are pinned by identity, never by location:
-the pin is a full commit, and the checkout is a working copy an environment
+A generated-artifact producer that is a source checkout, as the traversal
+generator is (`tsgu-revision`), is pinned by identity, never by location: the
+pin is a full commit, and the checkout is a working copy an environment
 variable selects, with no default. A checkout is admitted only at the pinned
 commit, clean, at its repository root, with its committed `Cargo.lock`, and it
 is revalidated before and after every build and generation step, so an edit
@@ -19,7 +18,9 @@ import json
 import os
 import re
 import subprocess
+from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 
@@ -29,6 +30,18 @@ class PinError(Exception):
 
 class BuildError(Exception):
     """An admitted checkout's build did not report the one executable asked for."""
+
+
+@cache
+def _local_git_variables() -> tuple[str, ...]:
+    """Ask the installed Git once which inherited names select another repo."""
+    result = subprocess.run(
+        ["git", "rev-parse", "--local-env-vars"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return tuple(result.stdout.splitlines())
 
 
 @dataclass(frozen=True)
@@ -41,7 +54,11 @@ class Pin:
 
     def revision(self, root: Path) -> "PinnedRevision":
         """The full lowercase commit this repository pins."""
-        commit = (root / self.file).read_text().strip()
+        return self._admit_revision((root / self.file).read_text())
+
+    def _admit_revision(self, text: str) -> "PinnedRevision":
+        """Pure text admission shared by the pin-file adapter and raw controls."""
+        commit = text.strip()
         if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
             raise PinError(f"{self.file} must contain a full lowercase Git commit")
         return PinnedRevision(self, commit, _token=_PIN_ONLY)
@@ -49,12 +66,27 @@ class Pin:
     def checkout(self, root: Path) -> "PinnedCheckout":
         """Admit the checkout this pin's variable names, at the commit `root`
         pins. An unset variable is refused: there is no default location."""
-        selected = os.environ.get(self.variable)
+        return self.select(os.environ).admit(root)
+
+    def select(self, environment: Mapping[str, str]) -> "_SelectedCheckout":
+        """Retain this pin and its selected directory from one environment view."""
+        selected = environment.get(self.variable)
         if not selected:
             raise PinError(
                 f"{self.variable} must name a clean checkout at the commit {self.file} pins"
             )
-        return PinnedCheckout(Path(selected), self.revision(root))
+        return _SelectedCheckout(self, Path(selected))
+
+
+@dataclass(frozen=True)
+class _SelectedCheckout:
+    """Selection precedes native checkout admission and carries its own pin."""
+
+    pin: Pin
+    directory: Path
+
+    def admit(self, root: Path) -> "PinnedCheckout":
+        return PinnedCheckout(self.directory, self.pin.revision(root))
 
 
 #: Only `Pin.revision` holds this, so only it makes a `PinnedRevision`.
@@ -86,9 +118,15 @@ class PinnedCheckout:
         object.__setattr__(self, "revision", revision)
         self.revalidate()
 
+    def execution_environment(self) -> dict[str, str]:
+        """Scope producer commands independently of an invoking Git hook's repo."""
+        local = _local_git_variables()
+        return {key: value for key, value in os.environ.items() if key not in local}
+
     def git(self, *arguments: str) -> str:
         return subprocess.run(
             ["git", "-C", str(self.directory), *arguments],
+            env=self.execution_environment(),
             check=True,
             capture_output=True,
             text=True,
@@ -140,6 +178,7 @@ class PinnedCheckout:
                 *cargo_arguments,
             ],
             cwd=self.directory,
+            env=self.execution_environment(),
             check=True,
             stdout=subprocess.PIPE,
             text=True,

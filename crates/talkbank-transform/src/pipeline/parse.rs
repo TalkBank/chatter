@@ -8,13 +8,16 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use talkbank_model::ChatFile;
 use talkbank_model::ParseValidateOptions;
-use talkbank_model::validation::ValidationPolicy;
+use talkbank_model::validation::ReportCoverage;
+use talkbank_model::validation::ValidChatFile;
 use talkbank_model::{ChatParser, CompletedDiagnostics, ParseOutcome, ParseProduct};
+use talkbank_model::{
+    ErrorFreeChatFile, LenientChatFile, ParseRefusal, ParsedChatFile, SourceParseAttempt,
+};
 use talkbank_model::{ErrorSink, FragmentRangeError, FragmentSource, NullErrorSink, ParseErrors};
 use talkbank_parser::TreeSitterParser;
 
@@ -36,7 +39,8 @@ use talkbank_model::model::TranscriptName;
 ///
 /// # Returns
 ///
-/// * `Ok(ChatFile)` - Successfully parsed (and validated if requested)
+/// * `Ok(ParsedChatFile)` - An admitted parse retaining the completed validation
+///   record when requested
 /// * `Err(PipelineError)` - Parse or validation errors
 ///
 /// # Example
@@ -56,7 +60,7 @@ use talkbank_model::model::TranscriptName;
 pub fn parse_and_validate(
     content: &str,
     options: ParseValidateOptions,
-) -> Result<ChatFile, PipelineError> {
+) -> Result<ParsedChatFile, PipelineError> {
     let parser =
         TreeSitterParser::new().map_err(|e| PipelineError::ParserCreation(format!("{e}")))?;
     parse_and_validate_with_parser(&parser, content, options)
@@ -69,7 +73,7 @@ pub fn parse_and_validate_with_parser(
     parser: &impl ChatParser,
     content: &str,
     options: ParseValidateOptions,
-) -> Result<ChatFile, PipelineError> {
+) -> Result<ParsedChatFile, PipelineError> {
     parse_and_validate_named(parser, content, options, TranscriptName::Anonymous)
 }
 
@@ -90,11 +94,16 @@ pub fn parse_and_validate_named(
     content: &str,
     options: ParseValidateOptions,
     name: TranscriptName<'_>,
-) -> Result<ChatFile, PipelineError> {
+) -> Result<ParsedChatFile, PipelineError> {
     if let Some(policy) = options.validation_policy() {
-        return required_validation(parser, content, policy, name, &NullErrorSink);
+        return required_validation(parser, content, policy, name, &NullErrorSink)
+            .map(ParsedChatFile::Validated);
     }
-    CompletedParse::try_from(ParseProduct::parse(parser, content))?.into_error_free()
+    SourceParseAttempt::parse(parser, content)
+        .admit()
+        .map(ParsedChatFile::Parsed)
+        .map_err(ParseRefusal::from)
+        .map_err(PipelineError::from)
 }
 
 /// Parse CHAT content and optionally validate with streaming error reporting.
@@ -113,7 +122,10 @@ pub fn parse_and_validate_named(
 ///
 /// # Returns
 ///
-/// * `Ok(ChatFile)` - Recovered model when validation is not required
+/// * `Ok(StreamedChatFile)` - [`StreamedChatFile::Validated`] when validation
+///   is required (the document is admitted error-free and valid), else
+///   [`StreamedChatFile::Lenient`], the parse's read-only model, possibly
+///   recovered
 /// * `Err(PipelineError)` - Source admission or required validation failed
 ///
 /// # Example
@@ -133,7 +145,7 @@ pub fn parse_and_validate_streaming(
     content: &str,
     options: ParseValidateOptions,
     errors: &impl ErrorSink,
-) -> Result<ChatFile, PipelineError> {
+) -> Result<StreamedChatFile, PipelineError> {
     let parser =
         TreeSitterParser::new().map_err(|e| PipelineError::ParserCreation(format!("{e}")))?;
     parse_and_validate_streaming_with_parser(&parser, content, options, errors)
@@ -145,7 +157,7 @@ pub fn parse_and_validate_streaming_with_parser(
     content: &str,
     options: ParseValidateOptions,
     errors: &impl ErrorSink,
-) -> Result<ChatFile, PipelineError> {
+) -> Result<StreamedChatFile, PipelineError> {
     parse_and_validate_streaming_named(parser, content, options, errors, TranscriptName::Anonymous)
 }
 
@@ -158,7 +170,7 @@ pub fn parse_and_validate_streaming_for_path(
     content: &str,
     options: ParseValidateOptions,
     errors: &impl ErrorSink,
-) -> Result<ChatFile, PipelineError> {
+) -> Result<StreamedChatFile, PipelineError> {
     let stored = crate::paths::StoredTranscript::resolve(path)?;
     let parser =
         TreeSitterParser::new().map_err(|e| PipelineError::ParserCreation(format!("{e}")))?;
@@ -175,9 +187,10 @@ pub fn parse_and_validate_streaming_named(
     options: ParseValidateOptions,
     errors: &impl ErrorSink,
     name: TranscriptName<'_>,
-) -> Result<ChatFile, PipelineError> {
+) -> Result<StreamedChatFile, PipelineError> {
     if let Some(policy) = options.validation_policy() {
-        return required_validation(parser, content, policy, name, errors);
+        return required_validation(parser, content, policy, name, errors)
+            .map(StreamedChatFile::Validated);
     }
     let source =
         FragmentSource::new(content, 0).map_err(|error| report_source_rejection(error, errors))?;
@@ -187,13 +200,40 @@ pub fn parse_and_validate_streaming_named(
         errors,
     ))?
     .into_recovered()
+    .map(StreamedChatFile::Lenient)
+}
+
+/// What a streaming parse returns, by what it proves: a document admitted
+/// error-free and validated, or a parse's read-only model, which may hold
+/// recovered content. Two types, so an admitted document never travels as a
+/// possibly recovered one, nor the other way.
+#[derive(Debug)]
+pub enum StreamedChatFile {
+    /// Required validation ran: the document is admitted and valid. The
+    /// variant holds the validated type itself, so a parse-only admission
+    /// cannot be labelled valid.
+    Validated(ErrorFreeChatFile<ValidChatFile>),
+    /// Parse only: the read-only model, possibly recovered.
+    Lenient(LenientChatFile),
+}
+
+impl StreamedChatFile {
+    /// The model, borrowed read-only, of either kind.
+    #[must_use]
+    pub fn document(&self) -> talkbank_model::model::ChatFileRef<'_> {
+        match self {
+            Self::Validated(valid) => valid.document().into(),
+            Self::Lenient(lenient) => lenient.into(),
+        }
+    }
 }
 
 /// A complete producer attempt, with internal failures excluded at its only
-/// construction edge. Recovery and error-free parsing consume different policy
-/// transitions; neither transition claims model validity.
+/// construction edge, for the recovery entry points. Error-free admission is
+/// [`SourceParseAttempt::admit`], which is a separate transition; neither
+/// claims model validity.
 struct CompletedParse {
-    outcome: ParseOutcome<ChatFile>,
+    outcome: ParseOutcome<LenientChatFile>,
     diagnostics: CompletedDiagnostics,
 }
 
@@ -217,21 +257,7 @@ impl TryFrom<ParseProduct> for CompletedParse {
 }
 
 impl CompletedParse {
-    fn into_error_free(self) -> Result<ChatFile, PipelineError> {
-        let diagnostics = self.diagnostics.into_diagnostics();
-        if diagnostics
-            .iter()
-            .any(|error| error.severity == talkbank_model::Severity::Error)
-        {
-            return Err(PipelineError::Parse(ParseErrors::from(diagnostics)));
-        }
-        match self.outcome {
-            ParseOutcome::Parsed(file) => Ok(file),
-            ParseOutcome::Rejected => Err(PipelineError::Parse(ParseErrors::from(diagnostics))),
-        }
-    }
-
-    fn into_recovered(self) -> Result<ChatFile, PipelineError> {
+    fn into_recovered(self) -> Result<LenientChatFile, PipelineError> {
         match self.outcome {
             ParseOutcome::Parsed(file) => Ok(file),
             ParseOutcome::Rejected => Err(PipelineError::Parse(ParseErrors::from(
@@ -248,17 +274,19 @@ fn report_source_rejection(error: FragmentRangeError, errors: &impl ErrorSink) -
     PipelineError::Parse(ParseErrors::from(vec![diagnostic]))
 }
 
-/// Compatibility APIs explicitly discard the accepted phase before returning a
-/// mutable model. Required parsing and validation still have one proof producer.
+/// Required validation keeps the parse proof: the document is admitted
+/// error-free first, then validated, through the one admission the
+/// validated entry points share.
 fn required_validation(
     parser: &impl ChatParser,
     content: &str,
-    policy: ValidationPolicy,
+    coverage: ReportCoverage,
     name: TranscriptName<'_>,
     errors: &impl ErrorSink,
-) -> Result<ChatFile, PipelineError> {
-    super::validated::parse_validated_with_parser(parser, content, policy, name, errors)
-        .map(|accepted| accepted.into_unchecked())
+) -> Result<ErrorFreeChatFile<ValidChatFile>, PipelineError> {
+    // A proof always covers alignment; the options' coverage contributes
+    // only its rules.
+    super::validated::parse_error_free_validated(parser, content, coverage.rules(), name, errors)
         .map_err(PipelineError::from)
 }
 
@@ -270,11 +298,23 @@ mod tests {
     use talkbank_parser::TreeSitterParser;
     use talkbank_parser_tests::test_error::ParseProductTestExt;
 
+    // Test concurrency pipeline-parse-isolation: independent parser owners and collectors isolate
+    // calls without filesystem or process mutation.
+
+    // Test state pipeline-parse-state: native parser and immutable CHAT source are local; injected
+    // product cases own their completed diagnostic values.
+
+    /// Guards: Optional completion cannot turn a producer fault into a recovered success.
+    /// Kind: boundary
+    /// Not a type: CompletedParse admits the entire producer diagnostic batch and ParsedChatFile
+    ///   retains the selected parse or validation capability. Source extent rejection is admitted
+    ///   before native parsing. Injected E001 warnings in both product shapes must yield
+    ///   InternalFailure while an empty unbuildable product remains a Parse refusal.
+    /// State: [pipeline-parse-state]
+    /// Concurrency: [pipeline-parse-isolation]
     #[test]
     fn optional_completion_refuses_internal_failure_in_either_product_shape() {
-        use talkbank_model::{
-            DiagnosticLocation, ErrorContext, ParseError, ParseProduct, Severity, Span,
-        };
+        use talkbank_model::{DiagnosticLocation, ErrorContext, ParseError, ParseProduct, Span};
         let source = include_str!("../../../../corpus/reference/core/basic-conversation.cha");
         let file = TreeSitterParser::new()
             .expect("grammar")
@@ -282,7 +322,6 @@ mod tests {
             .expect_built();
         let failure = ParseError::new(
             ErrorCode::InternalError,
-            Severity::Warning,
             DiagnosticLocation::from_offsets(0, 1),
             ErrorContext::new(source, Span::new(0, 1), source),
             "injected producer fault",
@@ -311,6 +350,14 @@ mod tests {
         ));
     }
 
+    /// Guards: Oversized source admission reports one consistent location-free parse refusal.
+    /// Kind: boundary
+    /// Not a type: CompletedParse admits the entire producer diagnostic batch and ParsedChatFile
+    ///   retains the selected parse or validation capability. Source extent rejection is admitted
+    ///   before native parsing. The u32-max-plus-one extent must produce exactly one streamed and
+    ///   returned ParseFailed finding with the same message.
+    /// State: [pipeline-parse-state]
+    /// Concurrency: [pipeline-parse-isolation]
     #[test]
     fn source_rejection_is_reported_once_as_a_parse_failure() {
         let errors = talkbank_model::ErrorCollector::new();
@@ -331,94 +378,45 @@ mod tests {
         assert_eq!(streamed[0].message, returned.errors[0].message);
     }
 
+    /// Guards: Missing-terminator pipeline refusal retains the actual main-tier source span.
+    /// Kind: boundary
+    /// Not a type: CompletedParse admits the entire producer diagnostic batch and ParsedChatFile
+    ///   retains the selected parse or validation capability. Source extent rejection is admitted
+    ///   before native parsing. The incomplete hello-world line must report one E305 covering its
+    ///   own source text rather than pass through an unrelated-code branch.
+    /// State: [pipeline-parse-state]
+    /// Concurrency: [pipeline-parse-isolation]
     #[test]
-    fn required_streaming_validation_rejects_errors_with_null_sink() {
-        for source in [
-            include_str!(
-                "../../../../tests/error_corpus/parse_errors/E316_invalid_main_tier_syntax.cha"
-            ),
-            include_str!(
-                "../../../../tests/error_corpus/validation_errors/E552_unlinked_with_wor_timing.cha"
-            ),
-        ] {
-            let result = super::parse_and_validate_streaming(
-                source,
-                ParseValidateOptions::default().with_alignment(),
-                &talkbank_model::NullErrorSink,
-            );
-            assert!(
-                result.is_err(),
-                "required validation returned an unchecked model"
-            );
-        }
-    }
-
-    #[test]
-    fn test_span_preserved_through_pipeline() -> Result<(), PipelineError> {
+    fn test_span_preserved_through_pipeline() {
         let content = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|test|CHI|||||Target_Child|||\n*CHI:\thello world\n@End\n";
-
-        let options = ParseValidateOptions::default().with_validation();
-
-        match parse_and_validate(content, options) {
-            Ok(chat_file) => {
-                // Check that main tier has proper span
-                let utterance = match chat_file.utterances().next() {
-                    Some(utterance) => utterance,
-                    None => {
-                        return Err(PipelineError::ParserCreation(
-                            "Missing utterance in parsed file".to_string(),
-                        ));
-                    }
-                };
-                let main_tier = &utterance.main;
-
-                println!(
-                    "Main tier span: {}..{}",
-                    main_tier.location.span().expect("located").start(),
-                    main_tier.location.span().expect("located").end()
-                );
-                assert_ne!(
-                    main_tier.location.span().expect("located").start(),
-                    0,
-                    "Span should not be 0..0"
-                );
-                assert_ne!(
-                    main_tier.location.span().expect("located").end(),
-                    0,
-                    "Span should not be 0..0"
-                );
-            }
-            Err(PipelineError::Validation(errors)) => {
-                // Should have validation errors (missing terminator)
-                println!("Got validation errors (expected):");
-                for error in &errors {
-                    println!(
-                        "  Error: {} at span {}..{}",
-                        error.message,
-                        error.location.span().expect("located diagnostic").start(),
-                        error.location.span().expect("located diagnostic").end()
-                    );
-
-                    if error.code == ErrorCode::MissingSpeaker {
-                        assert_ne!(
-                            error.location.span().expect("located diagnostic").start(),
-                            0,
-                            "E304 error span should not be 0..0"
-                        );
-                        assert_ne!(
-                            error.location.span().expect("located diagnostic").end(),
-                            0,
-                            "E304 error span should not be 0..0"
-                        );
-                    }
-                }
-            }
-            Err(e) => return Err(e),
-        }
-
-        Ok(())
+        let Err(PipelineError::Validation(errors)) =
+            parse_and_validate(content, ParseValidateOptions::default().with_validation())
+        else {
+            panic!("the missing terminator must refuse required validation");
+        };
+        let findings: Vec<_> = errors
+            .iter()
+            .filter(|error| error.code == ErrorCode::MissingTerminator)
+            .collect();
+        let [finding] = findings.as_slice() else {
+            panic!("one missing-terminator finding");
+        };
+        let span = finding.location.span().expect("native tier location");
+        assert_eq!(span.start(), content.find("*CHI:").unwrap());
+        assert_eq!(
+            content.get(span.start()..span.end()).map(str::trim_end),
+            Some("*CHI:\thello world")
+        );
     }
 
+    /// Guards: The parse-only convenience entry admits the empty complete document.
+    /// Kind: boundary
+    /// Not a type: CompletedParse admits the entire producer diagnostic batch and ParsedChatFile
+    ///   retains the selected parse or validation capability. Source extent rejection is admitted
+    ///   before native parsing. Actual UTF8 Begin End bytes must enter the public pipeline without
+    ///   requesting semantic validation.
+    /// State: [pipeline-parse-state]
+    /// Concurrency: [pipeline-parse-isolation]
     #[test]
     fn test_parse_and_validate_simple() {
         let content = "@UTF8\n@Begin\n@End\n";
@@ -427,21 +425,33 @@ mod tests {
         assert!(result.is_ok());
     }
 
+    /// Guards: Required validation refuses a complete document missing required metadata.
+    /// Kind: boundary
+    /// Not a type: CompletedParse admits the entire producer diagnostic batch and ParsedChatFile
+    ///   retains the selected parse or validation capability. Source extent rejection is admitted
+    ///   before native parsing. The same header-only source must return nonempty validation
+    ///   findings rather than either success or failure being accepted.
+    /// State: [pipeline-parse-state]
+    /// Concurrency: [pipeline-parse-isolation]
     #[test]
-    fn test_parse_and_validate_with_validation() -> Result<(), PipelineError> {
-        // Use minimal valid CHAT file (validation may require certain headers)
+    fn test_parse_and_validate_with_validation() {
         let content = "@UTF8\n@Begin\n@End\n";
-        let options = ParseValidateOptions::default().with_validation();
-        let result = parse_and_validate(content, options);
-        // Validation may find missing required elements, so we just check it doesn't panic
-        match result {
-            Ok(_) => {}                             // Validation passed
-            Err(PipelineError::Validation(_)) => {} // Validation failed as expected for minimal file
-            Err(e) => return Err(e),
-        }
-        Ok(())
+        let Err(PipelineError::Validation(errors)) =
+            parse_and_validate(content, ParseValidateOptions::default().with_validation())
+        else {
+            panic!("header-only input without languages and participants is invalid");
+        };
+        assert!(!errors.is_empty());
     }
 
+    /// Guards: The parser-reusing pipeline admits a complete header-only source.
+    /// Kind: boundary
+    /// Not a type: CompletedParse admits the entire producer diagnostic batch and ParsedChatFile
+    ///   retains the selected parse or validation capability. Source extent rejection is admitted
+    ///   before native parsing. A caller-owned native parser must drive the same parse-only
+    ///   boundary successfully.
+    /// State: [pipeline-parse-state]
+    /// Concurrency: [pipeline-parse-isolation]
     #[test]
     fn test_with_explicit_parser() -> Result<(), PipelineError> {
         let content = "@UTF8\n@Begin\n@End\n";

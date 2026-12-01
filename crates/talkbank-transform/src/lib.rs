@@ -36,9 +36,9 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //!
 //! ## Top-level entry points
 //!
@@ -70,7 +70,9 @@
 // dependent-tier handling, field extraction, redaction.
 mod atomic_file;
 pub mod build_chat;
+mod cst_source;
 pub mod dependent_tiers;
+pub mod diagnostics_wire;
 pub mod extract;
 pub mod file_replacement;
 pub mod fix_s;
@@ -83,16 +85,16 @@ pub mod redact;
 pub mod rediarize;
 pub mod report_destination;
 pub mod retag_language;
-pub mod serialize;
+pub mod source_edit;
 mod speaker_headers;
 mod speaker_token;
 pub use speaker_headers::SpeakerRewriteError;
 pub mod splice;
 pub mod utterance_split;
-pub mod validate;
 
 // Transcript merge / adjudication surface (corpus-agnostic workflow).
 pub mod adjudication;
+mod decision_schema;
 pub mod recorded_time;
 pub mod sanity_scan;
 pub mod speaker_id;
@@ -131,24 +133,22 @@ mod rendering;
 // Common convenience re-exports. Detailed APIs continue to live in their
 // owning modules above.
 pub use self::json::{
-    JsonError, JsonResult, SCHEMA_JSON, is_schema_validation_available, schema_load_error,
-    to_json_pretty_unvalidated, to_json_pretty_validated, to_json_unvalidated, to_json_validated,
-    validate_json_string,
+    JsonError, JsonLayout, JsonResult, SCHEMA_JSON, is_schema_validation_available,
+    schema_load_error, to_json, validate_json_string,
 };
 pub use self::pipeline::{
-    AdmittedSourceChat, DroppedContent, JsonLayout, JsonSchemaPolicy, ParsedSourceChat,
-    PipelineError, Rewrite, ValidatedParseError, chat_to_json, chat_to_json_named,
-    chat_to_json_unvalidated, chat_to_json_with_schema_policy, normalize_chat, parse_and_validate,
-    parse_and_validate_named, parse_and_validate_streaming, parse_and_validate_streaming_for_path,
-    parse_and_validate_streaming_named, parse_and_validate_streaming_with_parser,
-    parse_and_validate_with_parser, parse_file_and_validate, parse_source_with_parser,
+    AdmittedSourceChat, DroppedContent, InternalCause, JsonRefusal, NormalizationSource,
+    ParsedSourceChat, PipelineError, Rewrite, StreamedChatFile, ValidatedParseError, chat_to_json,
+    normalize_chat, parse_and_validate, parse_and_validate_named, parse_and_validate_streaming,
+    parse_and_validate_streaming_for_path, parse_and_validate_streaming_named,
+    parse_and_validate_streaming_with_parser, parse_and_validate_with_parser,
+    parse_error_free_validated, parse_file_and_validate, parse_source_with_parser, parse_valid,
     parse_validated_with_parser,
 };
-pub use self::presentation::{ConfigurableErrorSink, PresentationPolicy};
+pub use self::presentation::SuppressedCodes;
 pub use self::rendering::{
-    RenderMode, RenderedDiagnostic, render_diagnostics, render_error_with_miette,
-    render_error_with_miette_with_named_source, render_error_with_miette_with_source,
-    render_error_with_miette_with_source_colored,
+    RenderedDiagnostic, render_error_with_miette, render_text_and_ansi_diagnostics,
+    render_text_diagnostics,
 };
 #[cfg(feature = "validation-runner")]
 pub use self::validation_runner::{
@@ -164,8 +164,8 @@ pub use talkbank_cache::{
     CACHE_DIR_ENV, CacheError, CacheIdentity, CacheLookup, CacheOnDisk, CachePool, CacheScope,
     CacheStats, ContentHash, DatabaseFile, InspectionCache, MaintenanceCache, NoDatabase,
     OlderSchema, ReadOnlyCache, ResolvedPath, ResolvedPrefix, RulesVersion, SpaceReclaimed,
-    StorageStats, UnifiedCache, VacuumSkipped, VersionPruneOutcome, VersionPruneReport,
-    cache_db_path, default_cache_dir,
+    StorageStats, VacuumSkipped, VersionPruneOutcome, VersionPruneReport, cache_db_path,
+    default_cache_dir,
 };
 /// Grammar-only fingerprint, retained for consumers inspecting grammar changes.
 /// Validation caches use [`parser_behavior_fingerprint`] instead.

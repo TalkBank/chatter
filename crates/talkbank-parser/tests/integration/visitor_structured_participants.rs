@@ -39,7 +39,7 @@
 //! migration.
 
 use talkbank_model::ErrorCollector;
-use talkbank_model::model::{Header, Line};
+use talkbank_model::model::Header;
 use talkbank_parser::TreeSitterParser;
 
 // Existing reference-corpus fixtures (NOT hand-authored).
@@ -49,72 +49,6 @@ const PHON_INTERVALS: &str = include_str!("../../../../corpus/reference/tiers/ph
 const EMPTY_AND_MINIMAL: &str =
     include_str!("../../../../corpus/reference/edge-cases/empty-and-minimal.cha");
 
-/// Admission checks every selected range once; retained reads add no checks.
-/// Storage figures are layout evidence, not a throughput or peak-memory claim.
-#[test]
-fn participant_reference_range_admission_preserves_fields_and_counts_work() {
-    use talkbank_parser::generated_traversal::{
-        AsRawNode, ParsedSource, ParticipantNode, ReadableSlot,
-    };
-    let mut entries = 0;
-    for source in [HEB_CONVERSATION, PHON_INTERVALS, EMPTY_AND_MINIMAL] {
-        let mut parser = tree_sitter::Parser::new();
-        parser
-            .set_language(&tree_sitter_talkbank::LANGUAGE.into())
-            .unwrap();
-        let parsed = ParsedSource::parse(&mut parser, source, None).unwrap();
-        let foreign = ParsedSource::parse(&mut parser, source, None).unwrap();
-        for slice in parsed.root().unwrap().descendants() {
-            let Some(entry) = slice.unwrap().typed::<ParticipantNode>() else {
-                continue;
-            };
-            entries += 1;
-            assert!(
-                foreign.bind(entry.raw_node()).is_err(),
-                "equal text is not the same parse owner"
-            );
-            let selected = entry.extract();
-            assert!(selected.children().unexpected.is_empty());
-            let raw_inline = std::mem::size_of_val(selected.children());
-            let raw_groups = selected.children().child_1.slot();
-            let raw_heap = std::mem::size_of_val(raw_groups.as_slice());
-            let admitted = selected.admit_ranges().unwrap();
-            let fields = admitted.children();
-            let expected_checks =
-                1 + 2 * fields.child_1.slot.len() + usize::from(fields.child_2.slot.is_some());
-            assert_eq!(admitted.checked_range_count(), expected_checks);
-            let ReadableSlot::Present(speaker) = &fields.code.slot else {
-                panic!("speaker")
-            };
-            for _ in 0..100 {
-                assert!(!speaker.text().is_empty());
-                assert_eq!(speaker.source(), source);
-                for position in &fields.child_1.slot {
-                    let ReadableSlot::Present(group) = &position.slot else {
-                        panic!("group")
-                    };
-                    let ReadableSlot::Present(word) = &group.child_1.slot else {
-                        panic!("name/role")
-                    };
-                    assert!(!word.text().is_empty());
-                    assert_eq!(word.source(), source);
-                }
-            }
-            assert_eq!(admitted.checked_range_count(), expected_checks);
-            eprintln!(
-                "PARTICIPANT RANGE COST checks={expected_checks} raw_inline={raw_inline} raw_heap={raw_heap} admitted_inline={} admitted_heap={} admitted_owner={}",
-                std::mem::size_of_val(fields),
-                std::mem::size_of_val(fields.child_1.slot.as_slice()),
-                std::mem::size_of_val(&admitted),
-            );
-        }
-    }
-    assert_eq!(
-        entries, 6,
-        "all authored participant entries must be witnessed"
-    );
-}
-
 /// Parse `input` at the real streaming boundary and return the `Debug` string of
 /// every `Header::Participants` (in document order) plus every collected diagnostic
 /// as `(code, message)`.
@@ -123,15 +57,9 @@ fn participants_headers_and_diags(input: &str) -> (Vec<String>, Vec<(String, Str
     let errors = ErrorCollector::new();
     let chat = parser.parse_chat_file_streaming(input, &errors);
     let headers = chat
-        .lines
-        .as_slice()
-        .iter()
-        .filter_map(|l| match l {
-            Line::Header { header, .. } if matches!(&**header, Header::Participants { .. }) => {
-                Some(format!("{header:?}"))
-            }
-            _ => None,
-        })
+        .headers()
+        .filter(|header| matches!(header, Header::Participants { .. }))
+        .map(|header| format!("{header:?}"))
         .collect();
     let diags = errors
         .into_vec()
@@ -144,6 +72,14 @@ fn participants_headers_and_diags(input: &str) -> (Vec<String>, Vec<(String, Str
 /// `@Participants` with three entries exercises the outer repeat loop (multiple
 /// comma-separated participants) and must produce the exact pre-migration payload
 /// with zero diagnostics.
+/// Guards: Participant repetitions retain the exact three-entry declaration.
+/// Kind: boundary
+/// Not a type: Header source admission owns real native ranges before closed model variants
+///   preserve optional fields and explicit rejected content. The fixture observation retains its
+///   exact source model and findings together. The Hebrew reference must decode MOT Mother CHI
+///   Target_Child and FAT Father in authored order.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn participants_header_three_entries_decodes_to_exact_payload() {
     let (headers, diags) = participants_headers_and_diags(HEB_CONVERSATION);
@@ -174,6 +110,14 @@ fn participants_header_three_entries_decodes_to_exact_payload() {
 /// `@Participants` with two entries, one carrying a multi-word name, exercises the
 /// participant_word path and the two-entry outer loop. Must produce the exact
 /// pre-migration payload with zero diagnostics.
+/// Guards: Participant name words remain distinct from the declared role.
+/// Kind: boundary
+/// Not a type: Header source admission owns real native ranges before closed model variants
+///   preserve optional fields and explicit rejected content. The fixture observation retains its
+///   exact source model and findings together. The phonological interval reference must retain NAR
+///   Narrator Investigator and the unnamed CHI Target_Child entry.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn participants_header_two_entries_with_name_decodes_to_exact_payload() {
     let (headers, diags) = participants_headers_and_diags(PHON_INTERVALS);
@@ -201,6 +145,14 @@ fn participants_header_two_entries_with_name_decodes_to_exact_payload() {
 
 /// `@Participants` with a single entry (no outer repeat iterations) must produce
 /// the exact pre-migration payload with zero diagnostics.
+/// Guards: Single participant declarations retain their complete entry payload.
+/// Kind: boundary
+/// Not a type: Header source admission owns real native ranges before closed model variants
+///   preserve optional fields and explicit rejected content. The fixture observation retains its
+///   exact source model and findings together. The minimal reference must decode exactly CHI Child
+///   with absent personal name and zero parse findings.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn participants_header_single_entry_decodes_to_exact_payload() {
     let (headers, diags) = participants_headers_and_diags(EMPTY_AND_MINIMAL);

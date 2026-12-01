@@ -30,6 +30,7 @@ impl DeclaredLanguages {
     }
 
     /// Borrow the already admitted declaration without repeating admission.
+    #[must_use]
     pub fn as_ref(&self) -> DeclaredLanguagesRef<'_> {
         DeclaredLanguagesRef {
             primary: &self.primary,
@@ -59,12 +60,14 @@ impl<'a> DeclaredLanguagesRef<'a> {
     }
 
     /// The first declared language always exists.
-    pub fn primary(self) -> &'a LanguageCode {
+    #[must_use]
+    pub const fn primary(self) -> &'a LanguageCode {
         self.primary
     }
 
     /// Remaining declarations, in source order; the first is secondary.
-    pub fn additional(self) -> &'a [LanguageCode] {
+    #[must_use]
+    pub const fn additional(self) -> &'a [LanguageCode] {
         self.additional
     }
 
@@ -74,16 +77,19 @@ impl<'a> DeclaredLanguagesRef<'a> {
     }
 
     /// Test membership without changing declaration order.
+    #[must_use]
     pub fn contains(self, code: &LanguageCode) -> bool {
         self.iter().any(|declared| declared == code)
     }
 
     /// Copy the codes for an explicitly mutable transformation.
+    #[must_use]
     pub fn to_vec(self) -> Vec<LanguageCode> {
         self.iter().cloned().collect()
     }
 
     /// Own the admitted declaration without checking its cardinality again.
+    #[must_use]
     pub fn to_owned(self) -> DeclaredLanguages {
         DeclaredLanguages {
             primary: self.primary.clone(),
@@ -106,6 +112,7 @@ impl serde::Serialize for DeclaredLanguages {
 
 /// Why a transcript cannot supply an ordered language declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub enum LanguageDeclarationError {
     /// No declaration was observed.
     #[error("missing @Languages declaration")]
@@ -121,33 +128,105 @@ pub enum LanguageDeclarationError {
     Repeated,
 }
 
+/// Admission of the ordered declaration shared by whole-file validation and
+/// callers that only need the file's language codes.
+pub(crate) struct LanguageDeclarationScan<'source> {
+    declaration: Result<DeclaredLanguagesRef<'source>, LanguageDeclarationError>,
+}
+
+impl<'source> LanguageDeclarationScan<'source> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            declaration: Err(LanguageDeclarationError::Absent),
+        }
+    }
+
+    pub(crate) fn record(&mut self, header: &'source Header) {
+        let next = match header {
+            Header::Languages { codes } => DeclaredLanguagesRef::new(codes),
+            Header::UnparsedLanguages(_) => Err(LanguageDeclarationError::Rejected),
+            Header::Utf8
+            | Header::Begin
+            | Header::End
+            | Header::UnparsedParticipants(_)
+            | Header::UnparsedID(_)
+            | Header::Participants { .. }
+            | Header::ID(_)
+            | Header::EmptyContent(_)
+            | Header::Date { .. }
+            | Header::Comment { .. }
+            | Header::Pid { .. }
+            | Header::Media(_)
+            | Header::Situation { .. }
+            | Header::Types(_)
+            | Header::BeginGem { .. }
+            | Header::EndGem { .. }
+            | Header::LazyGem { .. }
+            | Header::Font { .. }
+            | Header::Window { .. }
+            | Header::ColorWords { .. }
+            | Header::Number { .. }
+            | Header::RecordingQuality { .. }
+            | Header::Transcription { .. }
+            | Header::NewEpisode
+            | Header::TapeLocation { .. }
+            | Header::TimeDuration { .. }
+            | Header::TimeStart { .. }
+            | Header::Location { .. }
+            | Header::RoomLayout { .. }
+            | Header::Birth { .. }
+            | Header::Birthplace { .. }
+            | Header::L1Of { .. }
+            | Header::Blank
+            | Header::Transcriber { .. }
+            | Header::Warning { .. }
+            | Header::Unknown { .. }
+            | Header::Activities { .. }
+            | Header::Bck { .. }
+            | Header::Options { .. }
+            | Header::Page { .. }
+            | Header::Videos { .. }
+            | Header::T { .. } => return,
+        };
+        self.declaration = match self.declaration {
+            Err(LanguageDeclarationError::Absent) => next,
+            Ok(_)
+            | Err(
+                LanguageDeclarationError::Rejected
+                | LanguageDeclarationError::Empty
+                | LanguageDeclarationError::Repeated,
+            ) => Err(LanguageDeclarationError::Repeated),
+        };
+    }
+
+    pub(crate) const fn finish(
+        self,
+    ) -> Result<DeclaredLanguagesRef<'source>, LanguageDeclarationError> {
+        self.declaration
+    }
+}
+
+impl<'a> DeclaredLanguagesRef<'a> {
+    /// Observe one captured header set through canonical declaration admission.
+    pub(crate) fn from_headers(
+        headers: impl Iterator<Item = &'a Header>,
+    ) -> Result<Self, LanguageDeclarationError> {
+        let mut scan = LanguageDeclarationScan::new();
+        for header in headers {
+            scan.record(header);
+        }
+        scan.finish()
+    }
+}
+
 impl ChatFile {
     /// Admit exactly one nonempty, structurally parsed language declaration.
-    ///
-    /// Read the current headers, including after JSON import or mutation.
-    /// Rejected and repeated declarations never supply a default or membership
-    /// set. Individual code validity remains the language-code validator's job.
+    /// Rejected and repeated declarations retain their actual refusal.
+    /// Individual code validity belongs to language-code validation.
     pub fn language_declaration(
         &self,
     ) -> Result<DeclaredLanguagesRef<'_>, LanguageDeclarationError> {
-        let mut declaration = Err(LanguageDeclarationError::Absent);
-        for header in self.headers() {
-            let next = match header {
-                Header::Languages { codes } => DeclaredLanguagesRef::new(codes),
-                Header::UnparsedLanguages(_) => Err(LanguageDeclarationError::Rejected),
-                _ => continue,
-            };
-            declaration = match declaration {
-                Err(LanguageDeclarationError::Absent) => next,
-                Ok(_)
-                | Err(
-                    LanguageDeclarationError::Rejected
-                    | LanguageDeclarationError::Empty
-                    | LanguageDeclarationError::Repeated,
-                ) => Err(LanguageDeclarationError::Repeated),
-            };
-        }
-        declaration
+        DeclaredLanguagesRef::from_headers(self.headers())
     }
 }
 
@@ -155,8 +234,17 @@ impl ChatFile {
 mod admission_tests {
     use super::*;
 
+    /// Guards: Language declarations reject emptiness and preserve primary order including
+    ///   duplicates.
+    /// Kind: wire
+    /// Not a type: Nonempty owned and borrowed declarations carry cardinality while individual code
+    ///   validity remains a separate proof. External vectors and JSON projections must retain eng
+    ///   spa eng order through borrowing ownership and extension.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn declaration_admission_preserves_order_and_refuses_empty_lists() {
+    fn declaration_admission_preserves_order_and_refuses_empty_lists()
+    -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(
             DeclaredLanguages::new(Vec::new()),
             Err(LanguageDeclarationError::Empty)
@@ -165,35 +253,49 @@ mod admission_tests {
             DeclaredLanguagesRef::new(&[]),
             Err(LanguageDeclarationError::Empty)
         );
-        let codes = ["eng", "spa", "eng"].map(|code| LanguageCode::new(code).unwrap());
-        let borrowed = DeclaredLanguagesRef::new(&codes).unwrap();
+        let codes = [
+            LanguageCode::new("eng")?,
+            LanguageCode::new("spa")?,
+            LanguageCode::new("eng")?,
+        ];
+        let borrowed = DeclaredLanguagesRef::new(&codes)?;
         assert_eq!(borrowed.primary(), &codes[0]);
         assert_eq!(borrowed.additional(), &codes[1..]);
         assert_eq!(borrowed.to_vec(), codes);
-        let owned = DeclaredLanguages::new(codes.to_vec()).unwrap();
+        let owned = DeclaredLanguages::new(codes.to_vec())?;
         assert_eq!(owned.as_ref(), borrowed);
         assert_eq!(borrowed.to_owned(), owned);
         assert_eq!(
-            serde_json::to_value(borrowed).unwrap(),
+            serde_json::to_value(borrowed)?,
             serde_json::json!(["eng", "spa", "eng"])
         );
         assert_eq!(
-            serde_json::to_value(&owned).unwrap(),
-            serde_json::to_value(borrowed).unwrap()
+            serde_json::to_value(&owned)?,
+            serde_json::to_value(borrowed)?
         );
         let mut extended = owned;
-        extended.extend([LanguageCode::new("fra").unwrap()]);
+        extended.extend([LanguageCode::new("fra")?]);
         assert_eq!(extended.as_ref().primary(), borrowed.primary());
         assert_eq!(
-            serde_json::to_value(extended).unwrap(),
+            serde_json::to_value(extended)?,
             serde_json::json!(["eng", "spa", "eng", "fra"])
         );
+        Ok(())
     }
 
+    /// Guards: A one-element recovery declaration retains an invalid imported code.
+    /// Kind: wire
+    /// Not a type: Nonempty owned and borrowed declarations carry cardinality while individual code
+    ///   validity remains a separate proof. The JSON empty language string proves that cardinality
+    ///   admission alone cannot claim code validity.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn declaration_cardinality_does_not_replace_individual_code_validation() {
-        let empty_code: LanguageCode = serde_json::from_str("\"\"").unwrap();
-        let declaration = DeclaredLanguages::new(vec![empty_code]).unwrap();
+    fn declaration_cardinality_does_not_replace_individual_code_validation()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let empty_code: LanguageCode = serde_json::from_str("\"\"")?;
+        let declaration = DeclaredLanguages::new(vec![empty_code])?;
         assert_eq!(declaration.as_ref().primary().as_str(), "");
+        Ok(())
     }
 }

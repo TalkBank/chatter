@@ -4,7 +4,6 @@
 use super::*;
 use std::collections::{VecDeque, vec_deque::IntoIter};
 use std::iter::Peekable;
-use talkbank_model::TierSeparator;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Placement {
@@ -34,16 +33,13 @@ impl OrderBounds {
 struct HeaderEvent {
     header: Box<Header>,
     location: talkbank_model::Location,
-    separator: TierSeparator,
 }
 
 impl HeaderEvent {
     fn into_line(self) -> Line {
-        Line::Header {
-            header: self.header,
-            location: self.location,
-            separator: self.separator,
-        }
+        // Merging reads only error-free documents, whose headers record no
+        // recovery, so the merged line is built new.
+        Line::header(self.location, *self.header)
     }
 }
 
@@ -93,7 +89,7 @@ impl SectionBoundary {
         !matches!((self.previous_end, self.next_start), (Some(before), Some(after)) if before > after)
     }
 
-    fn precedes(&self, utterance: &PositionedUtterance) -> Result<bool, MergeError> {
+    fn precedes(&self, utterance: &PositionedUtterance) -> Result<bool, DraftOrderReason> {
         if self.has_ordered_neighbors() {
             if matches!((self.next_start, utterance.start), (Some(next), Some(start)) if start >= next)
             {
@@ -106,20 +102,23 @@ impl SectionBoundary {
                 return Ok(false);
             }
         }
-        Err(MergeError::AmbiguousSectionPlacement {
+        Err(self.ambiguous_utterance(utterance))
+    }
+
+    fn ambiguous_utterance(&self, utterance: &PositionedUtterance) -> DraftOrderReason {
+        DraftOrderReason::Section {
             header: self.header.header.to_chat_string(),
             previous_end: self.previous_end,
             next_start: self.next_start,
             competing: utterance.origin,
-        })
+        }
     }
 
-    fn precedes_section(&self, other: &Self) -> Result<SectionOrder, MergeError> {
-        let before = self.has_ordered_neighbors()
-            && other.has_ordered_neighbors()
+    fn precedes_section(&self, other: &Self) -> Result<SectionOrder, DraftOrderReason> {
+        let ordered_neighbors = self.has_ordered_neighbors() && other.has_ordered_neighbors();
+        let before = ordered_neighbors
             && matches!((self.next_start, other.previous_end), (Some(left), Some(right)) if left <= right);
-        let after = self.has_ordered_neighbors()
-            && other.has_ordered_neighbors()
+        let after = ordered_neighbors
             && matches!((other.next_start, self.previous_end), (Some(left), Some(right)) if left <= right);
         match (before, after) {
             (true, false) => return Ok(SectionOrder::Before),
@@ -128,10 +127,14 @@ impl SectionBoundary {
             // instant. Utterance tie policy does not order section headers.
             (false, false) | (true, true) => {}
         }
-        Err(MergeError::AmbiguousSectionOrder {
+        Err(self.ambiguous_section(other))
+    }
+
+    fn ambiguous_section(&self, other: &Self) -> DraftOrderReason {
+        DraftOrderReason::Sections {
             reference: self.header.header.to_chat_string(),
             donor: other.header.header.to_chat_string(),
-        })
+        }
     }
 }
 
@@ -290,6 +293,18 @@ struct AdmittedMerge {
     draft_order: super::draft_order::DraftOrderPolicy,
 }
 
+/// Only an unresolved ordering frontier is eligible for draft placement.
+enum FrontierRefusal {
+    Ambiguous(DraftOrderReason),
+    Fatal(MergeError),
+}
+
+impl From<DraftOrderReason> for FrontierRefusal {
+    fn from(reason: DraftOrderReason) -> Self {
+        Self::Ambiguous(reason)
+    }
+}
+
 impl AdmittedMerge {
     fn assemble(mut self) -> Result<MergeDraft, MergeError> {
         let mut lines = Vec::new();
@@ -302,7 +317,7 @@ impl AdmittedMerge {
         // ordinary comparison is not evidence of the policy.
         let mut gem_decided: Vec<MergeOrigin> = Vec::new();
         loop {
-            let ordering = (|| -> Result<Option<bool>, MergeError> {
+            let ordering = (|| -> Result<Option<bool>, FrontierRefusal> {
                 Ok(Some(
                     match (self.reference.events.peek(), self.donor.events.peek()) {
                         (None, None) => return Ok(None),
@@ -325,10 +340,7 @@ impl AdmittedMerge {
                             Placement::SourceOrder => reference
                                 .order
                                 .precedes(&donor.order)
-                                .ok_or_else(|| MergeError::AmbiguousSectionOrder {
-                                    reference: reference.header.header.to_chat_string(),
-                                    donor: donor.header.header.to_chat_string(),
-                                })?,
+                                .ok_or_else(|| reference.ambiguous_section(donor))?,
                         },
                         (
                             Some(SourceEvent::Section(header)),
@@ -352,12 +364,7 @@ impl AdmittedMerge {
                                     Placement::SourceOrder => header
                                         .order
                                         .precedes(&utterance.order)
-                                        .ok_or_else(|| MergeError::AmbiguousSectionPlacement {
-                                            header: header.header.header.to_chat_string(),
-                                            previous_end: header.previous_end,
-                                            next_start: header.next_start,
-                                            competing: utterance.origin,
-                                        })?,
+                                        .ok_or_else(|| header.ambiguous_utterance(utterance))?,
                                 }
                             }
                         }
@@ -369,12 +376,7 @@ impl AdmittedMerge {
                             Placement::SourceOrder => !header
                                 .order
                                 .precedes(&utterance.order)
-                                .ok_or_else(|| MergeError::AmbiguousSectionPlacement {
-                                    header: header.header.header.to_chat_string(),
-                                    previous_end: header.previous_end,
-                                    next_start: header.next_start,
-                                    competing: utterance.origin,
-                                })?,
+                                .ok_or_else(|| header.ambiguous_utterance(utterance))?,
                         },
                         (
                             Some(SourceEvent::Utterance(_)),
@@ -396,26 +398,29 @@ impl AdmittedMerge {
                                 };
                             let disjoint = reference.interval_order.precedes(&donor.interval_order);
                             if matches!((attested,disjoint),(Some(a),Some(b)) if a != b) {
-                                return Err(match (reference.origin, donor.origin) {
-                                    (
-                                        MergeOrigin::Retained(reference),
-                                        MergeOrigin::Inserted(donor),
-                                    ) => {
-                                        MergeError::RelativeOrderTimingConflict { reference, donor }
-                                    }
-                                    _ => MergeError::InvalidDonorSelection,
-                                });
+                                return Err(FrontierRefusal::Fatal(
+                                    match (reference.origin, donor.origin) {
+                                        (
+                                            MergeOrigin::Retained(reference),
+                                            MergeOrigin::Inserted(donor),
+                                        ) => MergeError::RelativeOrderTimingConflict {
+                                            reference,
+                                            donor,
+                                        },
+                                        _ => MergeError::InvalidDonorSelection,
+                                    },
+                                ));
                             }
                             match self.placement {
                                 Placement::Timed => reference.start <= donor.start,
                                 // Stable serialization convention, not acoustic precedence.
                                 // Missing starts and header brackets are not time ties.
-                                Placement::SourceOrder => attested.or(observed).ok_or(
-                                    MergeError::AmbiguousUtteranceOrder {
+                                Placement::SourceOrder => {
+                                    attested.or(observed).ok_or(DraftOrderReason::Utterances {
                                         reference: reference.origin,
                                         donor: donor.origin,
-                                    },
-                                )?,
+                                    })?
+                                }
                             }
                         }
                     },
@@ -447,8 +452,9 @@ impl AdmittedMerge {
             let reference_next = match ordering {
                 Ok(None) => break,
                 Ok(Some(order)) => order,
-                Err(error) => {
-                    let review = self.draft_order.resolve(error, origins.len())?;
+                Err(FrontierRefusal::Fatal(error)) => return Err(error),
+                Err(FrontierRefusal::Ambiguous(reason)) => {
+                    let review = self.draft_order.resolve(reason, origins.len())?;
                     draft_order_reviews.push(review);
                     true
                 }
@@ -490,8 +496,7 @@ impl AdmittedMerge {
             order.verify(&origins)?;
         }
         let errors = talkbank_model::ErrorCollector::new();
-        talkbank_model::model::participant::join::build_participants_from_lines(&lines)
-            .report_diagnostics(&errors);
+        talkbank_model::model::participant::join::report_participant_diagnostics(&lines, &errors);
         let diagnostics = errors.into_vec();
         if !diagnostics.is_empty() {
             return Err(MergeError::InvalidParticipantJoin { diagnostics });
@@ -510,15 +515,10 @@ impl AdmittedMerge {
     }
 }
 
-fn copied_header(
-    header: &Header,
-    location: talkbank_model::Location,
-    separator: TierSeparator,
-) -> HeaderEvent {
+fn copied_header(header: &Header, location: talkbank_model::Location) -> HeaderEvent {
     HeaderEvent {
         header: Box::new(header.clone()),
         location,
-        separator,
     }
 }
 
@@ -541,27 +541,26 @@ impl OpeningAdditions {
             events: VecDeque::new(),
         };
         let mut comment_seen = false;
-        for line in donor.lines.iter().take_while(|line| !starts_body(line)) {
-            if let Line::Header {
-                header,
-                location: span,
-                separator,
-            } = line
-            {
+        for line in donor.lines().iter().take_while(|line| !starts_body(line)) {
+            if let Line::Header(header) = line {
+                let span = header.location();
                 if let Header::ID(id) = header.as_ref() {
                     if comment_seen {
                         return Err(MergeError::DonorMetadataOrder);
                     }
-                    if !retain.contains(&id.speaker) && !deduped.contains(&id.speaker) {
+                    // A blank speaker matches no retained one, so it is copied.
+                    if id.speaker.written().is_none_or(|speaker| {
+                        !retain.contains(speaker) && !deduped.contains(speaker)
+                    }) {
                         additions
                             .events
-                            .push_back(copied_header(header, *span, *separator));
+                            .push_back(copied_header(header.header(), span));
                     }
                 } else if matches!(header.as_ref(), Header::Comment { .. }) {
                     comment_seen = true;
                     additions
                         .events
-                        .push_back(copied_header(header, *span, *separator));
+                        .push_back(copied_header(header.header(), span));
                 }
             }
         }
@@ -571,8 +570,9 @@ impl OpeningAdditions {
 
 fn starts_body(line: &Line) -> bool {
     match line {
-        Line::Utterance(_) => true,
-        Line::Header { header, .. } => matches!(
+        // A refused line may have been a tier, so it ends the opening as one.
+        Line::Utterance(_) | Line::Unreadable(_) | Line::Record(_) => true,
+        Line::Header(header) => matches!(
             header.as_ref(),
             Header::BeginGem { .. } | Header::EndGem { .. } | Header::LazyGem { .. }
         ),
@@ -580,7 +580,7 @@ fn starts_body(line: &Line) -> bool {
 }
 
 fn is_end(line: &Line) -> bool {
-    matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::End))
+    matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::End))
 }
 
 fn inject_headers(admission: &mut SourceAdmission, additions: &mut VecDeque<HeaderEvent>) {
@@ -605,32 +605,30 @@ pub(super) fn merge(
     // metadata after its last line. A count of opening lines cannot express the
     // header-only case: it equals the line count, and the injection was skipped.
     let opening_end = reference
-        .lines
+        .lines()
         .iter()
         .position(|line| starts_body(line) || is_end(line));
     let last_id = reference
-        .lines
+        .lines()
         .iter()
-        .take(opening_end.unwrap_or(reference.lines.len()))
+        .take(opening_end.unwrap_or(reference.lines().len()))
         .enumerate()
         .rev()
         .find_map(|(index, line)| {
-            matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::ID(_)))
+            matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::ID(_)))
                 .then_some(index)
         });
     let mut reference_admission = SourceAdmission::new(placement);
     let mut reference_fates = Vec::new();
-    for (index, line) in reference.lines.iter().enumerate() {
+    for (index, line) in reference.lines().iter().enumerate() {
         if Some(index) == opening_end {
             inject_headers(&mut reference_admission, &mut additions.events);
         }
         match line {
-            Line::Header {
-                header,
-                location: span,
-                separator,
-            } => {
-                let mut event = copied_header(header, *span, *separator);
+            Line::Unreadable(_) | Line::Record(_) => return Err(MergeError::UnreadableLine),
+            Line::Header(header) => {
+                let span = header.location();
+                let mut event = copied_header(header.header(), span);
                 if let Header::Participants { entries } = event.header.as_mut() {
                     let mut combined: Vec<_> = entries.iter().cloned().collect();
                     combined.extend(additions.participants.iter().cloned());
@@ -673,18 +671,16 @@ pub(super) fn merge(
     let mut donor_admission = SourceAdmission::new(placement);
     let mut donor_fates = Vec::new();
     let donor_opening_end = donor
-        .lines
+        .lines()
         .iter()
         .take_while(|line| !starts_body(line))
         .count();
     let mut source_headers = selection.map(|selection| selection.headers().iter());
-    for (index, line) in donor.lines.iter().enumerate() {
+    for (index, line) in donor.lines().iter().enumerate() {
         match line {
-            Line::Header {
-                header,
-                location: span,
-                separator,
-            } => {
+            Line::Unreadable(_) | Line::Record(_) => return Err(MergeError::UnreadableLine),
+            Line::Header(header) => {
+                let span = header.location();
                 // The first utterance ends opening-metadata reconciliation,
                 // even when that utterance is excluded by speaker authority.
                 if let Some(contexts) = &mut source_headers {
@@ -694,7 +690,7 @@ pub(super) fn merge(
                         selection::HeaderContext::Body(bracket) => {
                             donor_admission.events.push(PendingEvent::BoundSection(
                                 SectionBoundary {
-                                    header: copied_header(header, *span, *separator),
+                                    header: copied_header(header.header(), span),
                                     previous_end: bracket.previous_end(),
                                     next_start: bracket.next_start(),
                                     order: OrderBounds {
@@ -706,7 +702,7 @@ pub(super) fn merge(
                         }
                     }
                 } else if index >= donor_opening_end && !matches!(header.as_ref(), Header::End) {
-                    donor_admission.header(copied_header(header, *span, *separator));
+                    donor_admission.header(copied_header(header.header(), span));
                 }
             }
             Line::Utterance(utterance) => {
@@ -717,6 +713,7 @@ pub(super) fn merge(
                     let mut utterance = utterance.clone();
                     let before = utterance.dependent_tiers.len();
                     utterance
+                        .edit_tiers()
                         .dependent_tiers
                         .retain(|tier| !strip_tiers.iter().any(|kind| kind == tier.kind()));
                     let tiers_stripped = before - utterance.dependent_tiers.len();
@@ -733,16 +730,12 @@ pub(super) fn merge(
         reference_fates,
         donor_fates,
         placement,
-        relative_order: selection
-            .map(|selected| selected.order_for(reference))
-            .transpose()?
-            .flatten(),
-        timed_gem: selection
-            .map(|selected| selected.gem_for(reference))
-            .transpose()?
-            .flatten(),
+        // The selection's policies were bound against `reference` itself
+        // (`SourceBoundDonorSelection::bind`), so they are read, not matched.
+        relative_order: selection.and_then(|selected| selected.relative_order().cloned()),
+        timed_gem: selection.and_then(|selected| selected.timed_gem().cloned()),
         draft_order: match selection {
-            Some(selected) => selected.draft_policy_for(reference)?,
+            Some(selected) => selected.draft_order(),
             None => super::draft_order::DraftOrderPolicy::Strict,
         },
     }
@@ -753,6 +746,14 @@ pub(super) fn merge(
 mod section_order_tests {
     use super::*;
 
+    /// Guards: Section ordering admits only one consistent direction.
+    /// Kind: policy
+    /// Not a type: SectionBoundary retains ordered bounds and the surrounding timed events after
+    ///   source admission. SectionOrder closes Before/After; conflicting raw boundary evidence must
+    ///   be refused instead of inventing an order. The supplied earlier/later bounds must order in
+    ///   both directions and refuse equal overlapping or contradictory boundary intervals.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn section_order_requires_one_direction_not_two() {
         let fixture = crate::parse_and_validate(
@@ -760,24 +761,15 @@ mod section_order_tests {
             Default::default(),
         )
         .unwrap();
-        let header = fixture.lines.iter().find(|line| {
-            matches!(line, Line::Header { header, .. } if matches!(header.as_ref(), Header::BeginGem { .. }))
+        let header = fixture.lines().iter().find(|line| {
+            matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::BeginGem { .. }))
         }).unwrap();
         let boundary = |previous_end, next_start| {
-            let Line::Header {
-                header,
-                location: span,
-                separator,
-            } = header.clone()
-            else {
+            let Line::Header(header) = header else {
                 panic!("selected fixture section header");
             };
             SectionBoundary {
-                header: HeaderEvent {
-                    header,
-                    location: span,
-                    separator,
-                },
+                header: copied_header(header.header(), header.location()),
                 previous_end: Some(previous_end),
                 next_start: Some(next_start),
                 order: OrderBounds {
@@ -798,15 +790,15 @@ mod section_order_tests {
         ));
         assert!(matches!(
             later.precedes_section(&boundary(100, 100)),
-            Err(MergeError::AmbiguousSectionOrder { .. })
+            Err(DraftOrderReason::Sections { .. })
         ));
         assert!(matches!(
             boundary(40, 120).precedes_section(&later),
-            Err(MergeError::AmbiguousSectionOrder { .. })
+            Err(DraftOrderReason::Sections { .. })
         ));
         assert!(matches!(
             boundary(120, 80).precedes_section(&later),
-            Err(MergeError::AmbiguousSectionOrder { .. })
+            Err(DraftOrderReason::Sections { .. })
         ));
     }
 }

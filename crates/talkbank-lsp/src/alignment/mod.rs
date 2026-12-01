@@ -7,7 +7,7 @@
 //!
 //! 1. Map cursor position → UtteranceContent item (using parsed data model)
 //! 2. Determine alignment index (using count_tier_positions logic)
-//! 3. Prefer embedded alignment state on model nodes (word/chunk), with legacy metadata fallback
+//! 3. Query the model-owned computed alignment relationships
 //! 4. Format hover info from parsed tier data
 //!
 //! # Guardrails
@@ -20,33 +20,29 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use crate::editor_target::span_contains;
-pub mod finders;
 pub mod formatters;
 #[cfg(test)]
 mod tests;
 mod tier_hover;
 mod types;
+pub(crate) mod view;
 
 pub use formatters::format_alignment_info;
 pub use types::AlignmentHoverInfo;
 
-use talkbank_model::Span;
-use talkbank_model::dependent_tier::DependentTier;
-use talkbank_model::model::{ChatFile, Utterance};
+use crate::backend::diagnostics::SyntaxAnalysis;
 use tower_lsp::lsp_types::Position;
-use tree_sitter::Tree;
 
-use crate::backend::utils;
 use tier_hover::{
-    find_gra_tier_hover_info, find_main_tier_hover_info, find_modsyl_tier_hover_info,
-    find_mor_tier_hover_info, find_pho_tier_hover_info, find_phoaln_tier_hover_info,
-    find_phosyl_tier_hover_info, find_sin_tier_hover_info,
+    find_gra_tier_hover_info, find_main_tier_hover_info, find_mod_tier_hover_info,
+    find_modsyl_tier_hover_info, find_mor_tier_hover_info, find_pho_tier_hover_info,
+    find_phoaln_tier_hover_info, find_phosyl_tier_hover_info, find_sin_tier_hover_info,
 };
+use view::{AlignmentTarget, UtteranceCursor, UtteranceView};
 
 /// Compute alignment hover information for an LSP cursor position.
 ///
@@ -54,67 +50,29 @@ use tier_hover::{
 ///
 /// # Arguments
 ///
-/// * `chat_file` - The parsed CHAT file
+/// * `syntax` - One parsed document revision and its source coordinates
 /// * `position` - LSP cursor position (line, character)
-/// * `document` - The raw document text (for line offset calculation)
 ///
 /// # Returns
 ///
 /// `Some(AlignmentHoverInfo)` if the cursor is on a supported alignable element;
 /// otherwise `None`.
-pub fn find_alignment_hover_info(
-    chat_file: &ChatFile,
-    tree: &Tree,
+pub(crate) fn find_alignment_hover_info(
+    syntax: &SyntaxAnalysis<'_>,
     position: Position,
-    document: &str,
 ) -> Option<AlignmentHoverInfo> {
-    // Find which utterance contains this position
-    let utterance = utils::find_utterance_at_position(chat_file, position, document)?;
-    let offset = utils::position_to_offset(document, position);
-
-    if utterance
-        .main
-        .location
-        .span()
-        .is_some_and(|span| span_contains(span, offset))
-    {
-        return find_main_tier_hover_info(utterance, tree, position, document);
+    let cursor = UtteranceCursor::select(syntax, position)?;
+    let source_view = UtteranceView::from_cursor(cursor);
+    match source_view.cursor().alignment_target() {
+        AlignmentTarget::Main => find_main_tier_hover_info(&source_view),
+        AlignmentTarget::Morphology => find_mor_tier_hover_info(&source_view),
+        AlignmentTarget::Grammar => find_gra_tier_hover_info(&source_view),
+        AlignmentTarget::Phonology => find_pho_tier_hover_info(&source_view),
+        AlignmentTarget::ModelPhonology => find_mod_tier_hover_info(&source_view),
+        AlignmentTarget::Sign => find_sin_tier_hover_info(&source_view),
+        AlignmentTarget::ModelSyllables => find_modsyl_tier_hover_info(&source_view),
+        AlignmentTarget::PhoneSyllables => find_phosyl_tier_hover_info(&source_view),
+        AlignmentTarget::PhoneAlignment => find_phoaln_tier_hover_info(&source_view),
+        AlignmentTarget::Unsupported => None,
     }
-
-    let tier = find_dependent_tier_at_offset(utterance, offset)?;
-    match tier {
-        DependentTier::Mor(_) => {
-            find_mor_tier_hover_info(utterance, tree, position, document, false)
-        }
-        DependentTier::Gra(_) => {
-            find_gra_tier_hover_info(utterance, tree, position, document, false)
-        }
-        DependentTier::Pho(_) => find_pho_tier_hover_info(utterance, tree, position, document),
-        DependentTier::Sin(_) => find_sin_tier_hover_info(utterance, tree, position, document),
-        DependentTier::Modsyl(_) => find_modsyl_tier_hover_info(utterance, position, document),
-        DependentTier::Phosyl(_) => find_phosyl_tier_hover_info(utterance, position, document),
-        DependentTier::Phoaln(_) => find_phoaln_tier_hover_info(utterance, position, document),
-        _ => None,
-    }
-}
-
-/// Return the dependent tier containing `offset`, if any.
-///
-/// Dependent tiers follow the CHAT manual’s tier ordering (`%mor`, `%gra`, `%pho`, `%sin`, etc.).
-/// This helper looks up the tier whose span contains the cursor so alignment hover information can
-/// surface the same tier-specific guidance later in the pipeline.
-fn find_dependent_tier_at_offset(utterance: &Utterance, offset: usize) -> Option<&DependentTier> {
-    utterance
-        .dependent_tiers
-        .iter()
-        .map(|entry| &entry.tier)
-        .find(|tier| dependent_tier_span(tier).is_some_and(|span| span_contains(span, offset)))
-}
-
-/// Return the source span for a dependent tier variant.
-///
-/// Each dependent tier keeps track of its byte span so hover information can show which tier the cursor
-/// sits in (helpful for explaining `%mor` vs `%gra` alignment errors as described in the manual).
-fn dependent_tier_span(tier: &DependentTier) -> Option<Span> {
-    tier.location().span()
 }

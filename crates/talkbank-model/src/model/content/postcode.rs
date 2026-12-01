@@ -87,11 +87,13 @@ impl Postcode {
     }
 
     /// Admitted payload; recovery has no valid code text.
+    #[must_use]
     pub fn text(&self) -> Option<&str> {
         self.content.text()
     }
 
     /// Complete retained source, available only for unparsed recovery.
+    #[must_use]
     pub fn unparsed_source(&self) -> Option<&str> {
         self.content.unparsed_source()
     }
@@ -101,7 +103,6 @@ impl Postcode {
         if self.text().is_none() {
             errors.report(crate::ParseError::at_location(
                 crate::ErrorCode::InvalidPostcode,
-                crate::Severity::Error,
                 self.location,
                 "Postcode is missing required content or retains unparsed source",
             ));
@@ -126,22 +127,30 @@ impl std::fmt::Display for Postcode {
 mod tests {
     use super::*;
 
+    /// Guards: Postcode JSON preserves blank and raw recovery while refusing contradictory payload keys.
+    /// Kind: wire
+    /// Not a type: The private `CodePayload` distinguishes admitted text from retained recovery and
+    ///   owns its wire admission. Imported postcode objects must distinguish ordinary text from the
+    ///   exact retained bracket envelope.
+    /// State: [local-payloads-json-values-state]
+    /// Concurrency: [fixtures-collectors-independently-owned-isolation]
     #[test]
-    fn postcode_wire_admission_preserves_recovery_and_valid_compatibility() {
+    fn postcode_wire_admission_preserves_explicit_recovery()
+    -> Result<(), Box<dyn std::error::Error>> {
         for payload in ["", "  ", "\t", "bch", " bch"] {
             let wire = serde_json::json!({"text": payload});
-            let value: Postcode = serde_json::from_value(wire.clone()).unwrap();
+            let value: Postcode = serde_json::from_value(wire.clone())?;
             assert_eq!(value.text().is_some(), !payload.trim_end().is_empty());
             let errors = crate::ErrorCollector::new();
             value.validate_recovery(&errors);
             assert_eq!(errors.has_errors(), payload.trim_end().is_empty());
-            assert_eq!(serde_json::to_value(&value).unwrap(), wire);
+            assert_eq!(serde_json::to_value(&value)?, wire);
             assert_eq!(value.location, crate::Location::Unlocated);
         }
         let value = Postcode::unparsed(crate::Location::Unlocated, "[+  ]");
-        let wire = serde_json::to_value(&value).unwrap();
+        let wire = serde_json::to_value(&value)?;
         assert_eq!(wire, serde_json::json!({"unparsed": "[+  ]"}));
-        let decoded: Postcode = serde_json::from_value(wire).unwrap();
+        let decoded: Postcode = serde_json::from_value(wire)?;
         assert_eq!(decoded, value);
         assert_eq!(decoded.to_string(), "[+  ]");
         assert!(
@@ -150,9 +159,17 @@ mod tests {
             )
             .is_err()
         );
+        Ok(())
     }
 
     /// Regression: simple postcode text roundtrips through `Display`.
+    /// Guards: A simple postcode writes its exact bracketed prefix and payload.
+    /// Kind: wire
+    /// Not a type: The private `CodePayload` distinguishes admitted text from retained recovery and
+    ///   owns its wire admission. The postcode writer must emit its own marker prefix around the
+    ///   supplied single-token payload.
+    /// State: [local-payloads-json-values-state]
+    /// Concurrency: [fixtures-collectors-independently-owned-isolation]
     #[test]
     fn postcode_simple_roundtrip() {
         let postcode = Postcode::new(crate::Location::Unlocated, "bch");
@@ -161,6 +178,13 @@ mod tests {
     }
 
     /// Regression: postcode text with spaces is preserved during serialization.
+    /// Guards: A multiword postcode retains all internal spaces inside its envelope.
+    /// Kind: wire
+    /// Not a type: The private `CodePayload` distinguishes admitted text from retained recovery and
+    ///   owns its wire admission. The postcode formatter must preserve the actual multiword payload
+    ///   inside its own bracket marker.
+    /// State: [local-payloads-json-values-state]
+    /// Concurrency: [fixtures-collectors-independently-owned-isolation]
     #[test]
     fn postcode_with_spaces_roundtrip() {
         let postcode = Postcode::new(crate::Location::Unlocated, "long text with spaces");

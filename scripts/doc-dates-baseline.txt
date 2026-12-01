@@ -5,7 +5,6 @@
 # what is wrong, update its header from real `date` output, and delete
 # the line. Do not bulk-stamp dates on pages nobody has read; that
 # manufactures confidence, which is the failure this check exists for.
-.claude/skills/regen-spec-artifacts/SKILL.md
 SECURITY.md
 book/src/release-notes.md
 crates/talkbank-parser-tests/clan-check-reference/check-error-codes.md

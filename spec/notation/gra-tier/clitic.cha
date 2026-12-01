@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*CHI:	where's your cup ?
+%mor:	adv|where~aux|be-Fin-Ind-Pres-S3 pron|you-Prs-Gen-S2 noun|cup ?
+%gra:	1|2|ADVMOD 2|0|ROOT 3|4|NMOD-POSS 4|2|NSUBJ 5|2|PUNCT
+@End

@@ -8,7 +8,7 @@
 //! node scripts/generate-node-types.js > crates/talkbank-parser/src/node_types.rs
 //! ```
 //!
-//! All 384 named node types from the tree-sitter CHAT grammar
+//! All 400 named node types from the tree-sitter CHAT grammar
 //! are available as compile-time `&str` constants.
 //!
 //! # Example
@@ -20,9 +20,9 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 #![allow(dead_code)] // Generated full grammar catalog; downstream crates use subsets.
 #![allow(clippy::doc_markdown)]
@@ -45,6 +45,10 @@ pub const PRE_BEGIN_HEADER: &str = "pre_begin_header";
 pub const UTTERANCE: &str = "utterance";
 /// End boundary of an utterance.
 pub const UTTERANCE_END: &str = "utterance_end";
+/// Separator of a header whose content is a value with its own grammar; may end in the value's leading continuation.
+pub const VALUE_HEADER_SEP: &str = "value_header_sep";
+/// Continuation line after a value header's separator: the value begins on the next line.
+pub const VALUE_LEAD: &str = "value_lead";
 
 // === Required Headers ===
 
@@ -71,7 +75,7 @@ pub const ID_EDUCATION: &str = "id_education";
 pub const ID_GROUP: &str = "id_group";
 /// `@ID` header line for participant metadata.
 pub const ID_HEADER: &str = "id_header";
-/// CST node type: `id_language`.
+/// @ID language field containing either a recognized language-code production or retained generic spelling.
 pub const ID_LANGUAGE: &str = "id_language";
 /// Languages field in `@ID` header.
 pub const ID_LANGUAGES: &str = "id_languages";
@@ -89,6 +93,8 @@ pub const ID_SPEAKER: &str = "id_speaker";
 pub const PARTICIPANT: &str = "participant";
 /// Word within a participant description.
 pub const PARTICIPANT_WORD: &str = "participant_word";
+/// Whitespace before one participant name or role word; trailing participant whitespace has its own position.
+pub const PARTICIPANT_WORD_SEPARATOR: &str = "participant_word_separator";
 /// Parsed contents of `@Participants` header.
 pub const PARTICIPANTS_CONTENTS: &str = "participants_contents";
 /// `@Participants` header line.
@@ -273,7 +279,7 @@ pub const LOCATION_HEADER: &str = "location_header";
 pub const LOCATION_PREFIX: &str = "location_prefix";
 /// `%mod` tier prefix marker.
 pub const MOD_TIER_PREFIX: &str = "mod_tier_prefix";
-/// CST node type: `modsyl_tier_prefix`.
+/// Canonical %modsyl prefix for model syllabification.
 pub const MODSYL_TIER_PREFIX: &str = "modsyl_tier_prefix";
 /// `@New Episode` header line.
 pub const NEW_EPISODE_HEADER: &str = "new_episode_header";
@@ -287,9 +293,11 @@ pub const PAGE_HEADER: &str = "page_header";
 pub const PAGE_PREFIX: &str = "page_prefix";
 /// `%par` tier prefix marker.
 pub const PAR_TIER_PREFIX: &str = "par_tier_prefix";
-/// CST node type: `phoaln_tier_prefix`.
+/// Canonical %phoaln prefix for model-to-actual phone alignment.
 pub const PHOALN_TIER_PREFIX: &str = "phoaln_tier_prefix";
-/// CST node type: `phosyl_tier_prefix`.
+/// Canonical %phoint prefix for phone-interval timing.
+pub const PHOINT_TIER_PREFIX: &str = "phoint_tier_prefix";
+/// Canonical %phosyl prefix for actual-production syllabification.
 pub const PHOSYL_TIER_PREFIX: &str = "phosyl_tier_prefix";
 /// `@PID` persistent identifier header line.
 pub const PID_HEADER: &str = "pid_header";
@@ -343,12 +351,10 @@ pub const WARNING_PREFIX: &str = "warning_prefix";
 pub const WINDOW_HEADER: &str = "window_header";
 /// `@Window` header prefix.
 pub const WINDOW_PREFIX: &str = "window_prefix";
-/// CST node type: `word_prefix`.
+/// Special lexical prefix for a filler, phonological fragment or nonword.
 pub const WORD_PREFIX: &str = "word_prefix";
 /// `%x` tier prefix marker.
 pub const X_TIER_PREFIX: &str = "x_tier_prefix";
-/// CST node type: `xphoint_tier_prefix`.
-pub const XPHOINT_TIER_PREFIX: &str = "xphoint_tier_prefix";
 
 // === Main Tier ===
 
@@ -549,9 +555,9 @@ pub const RISING_TO_MID: &str = "rising_to_mid";
 
 /// Conversation analysis continuation marker.
 pub const CA_CONTINUATION_MARKER: &str = "ca_continuation_marker";
-/// CST node type: `ca_delimiter`.
+/// A CA delimiter glyph kept separate from ordinary word text; interpretation belongs to model validation.
 pub const CA_DELIMITER: &str = "ca_delimiter";
-/// CST node type: `ca_element`.
+/// A CA element glyph retained as a distinct word-content marker.
 pub const CA_ELEMENT: &str = "ca_element";
 /// Conversation analysis no-break marker.
 pub const CA_NO_BREAK: &str = "ca_no_break";
@@ -602,7 +608,7 @@ pub const GRA_TIER_PREFIX: &str = "gra_tier_prefix";
 pub const INT_DEPENDENT_TIER: &str = "int_dependent_tier";
 /// `%mod` model dependent tier.
 pub const MOD_DEPENDENT_TIER: &str = "mod_dependent_tier";
-/// CST node type: `modsyl_dependent_tier`.
+/// %modsyl tier envelope with separator, optional raw syllabification body and newline; shared Phon admission checks the body.
 pub const MODSYL_DEPENDENT_TIER: &str = "modsyl_dependent_tier";
 /// `%mor` morphology dependent tier.
 pub const MOR_DEPENDENT_TIER: &str = "mor_dependent_tier";
@@ -616,9 +622,11 @@ pub const PAR_DEPENDENT_TIER: &str = "par_dependent_tier";
 pub const PHO_DEPENDENT_TIER: &str = "pho_dependent_tier";
 /// `%pho` tier prefix marker.
 pub const PHO_TIER_PREFIX: &str = "pho_tier_prefix";
-/// CST node type: `phoaln_dependent_tier`.
+/// %phoaln tier envelope with separator, optional raw alignment body and newline; shared Phon admission checks the body.
 pub const PHOALN_DEPENDENT_TIER: &str = "phoaln_dependent_tier";
-/// CST node type: `phosyl_dependent_tier`.
+/// %phoint tier envelope with separator, optional raw interval body and newline; shared Phon admission checks the body.
+pub const PHOINT_DEPENDENT_TIER: &str = "phoint_dependent_tier";
+/// %phosyl tier envelope with separator, optional raw syllabification body and newline; shared Phon admission checks the body.
 pub const PHOSYL_DEPENDENT_TIER: &str = "phosyl_dependent_tier";
 /// `%sin` dependent tier.
 pub const SIN_DEPENDENT_TIER: &str = "sin_dependent_tier";
@@ -638,8 +646,6 @@ pub const WOR_DEPENDENT_TIER: &str = "wor_dependent_tier";
 pub const WOR_TIER_PREFIX: &str = "wor_tier_prefix";
 /// `%x` extension dependent tier.
 pub const X_DEPENDENT_TIER: &str = "x_dependent_tier";
-/// CST node type: `xphoint_dependent_tier`.
-pub const XPHOINT_DEPENDENT_TIER: &str = "xphoint_dependent_tier";
 
 // === %mor Morphology Tier ===
 
@@ -653,12 +659,16 @@ pub const MOR_CONTENTS: &str = "mor_contents";
 pub const MOR_FEATURE: &str = "mor_feature";
 /// Value of a morphological feature.
 pub const MOR_FEATURE_VALUE: &str = "mor_feature_value";
+/// Whitespace before an additional MOR item; the following item belongs to the same repeated pair.
+pub const MOR_ITEM_SEPARATOR: &str = "mor_item_separator";
 /// Lemma (base form) in a `%mor` word analysis.
 pub const MOR_LEMMA: &str = "mor_lemma";
 /// Part-of-speech tag in a `%mor` word analysis.
 pub const MOR_POS: &str = "mor_pos";
 /// Post-clitic element in a `%mor` word analysis.
 pub const MOR_POST_CLITIC: &str = "mor_post_clitic";
+/// Whitespace before the optional final MOR terminator.
+pub const MOR_TERMINATOR_SEPARATOR: &str = "mor_terminator_separator";
 /// Single word analysis in `%mor` tier.
 pub const MOR_WORD: &str = "mor_word";
 
@@ -683,12 +693,16 @@ pub const PHO_BEGIN_GROUP: &str = "pho_begin_group";
 pub const PHO_END_GROUP: &str = "pho_end_group";
 /// Single alignment group in `%pho` tier.
 pub const PHO_GROUP: &str = "pho_group";
+/// CST node type: `pho_group_separator`.
+pub const PHO_GROUP_SEPARATOR: &str = "pho_group_separator";
 /// Content inside a `%pho` alignment group.
 pub const PHO_GROUPED_CONTENT: &str = "pho_grouped_content";
 /// Container for `%pho` alignment groups.
 pub const PHO_GROUPS: &str = "pho_groups";
 /// Single word in `%pho` tier.
 pub const PHO_WORD: &str = "pho_word";
+/// CST node type: `pho_word_separator`.
+pub const PHO_WORD_SEPARATOR: &str = "pho_word_separator";
 /// Container for words in `%pho` tier.
 pub const PHO_WORDS: &str = "pho_words";
 
@@ -700,15 +714,21 @@ pub const SIN_BEGIN_GROUP: &str = "sin_begin_group";
 pub const SIN_END_GROUP: &str = "sin_end_group";
 /// Single alignment group in `%sin` tier.
 pub const SIN_GROUP: &str = "sin_group";
+/// CST node type: `sin_group_separator`.
+pub const SIN_GROUP_SEPARATOR: &str = "sin_group_separator";
 /// Content inside a `%sin` alignment group.
 pub const SIN_GROUPED_CONTENT: &str = "sin_grouped_content";
 /// Container for `%sin` alignment groups.
 pub const SIN_GROUPS: &str = "sin_groups";
 /// Single word in `%sin` tier.
 pub const SIN_WORD: &str = "sin_word";
+/// CST node type: `sin_word_separator`.
+pub const SIN_WORD_SEPARATOR: &str = "sin_word_separator";
 
 // === %wor Original Word Tier ===
 
+/// CST node type: `wor_item_separator`.
+pub const WOR_ITEM_SEPARATOR: &str = "wor_item_separator";
 /// Body content of `%wor` tier.
 pub const WOR_TIER_BODY: &str = "wor_tier_body";
 /// Single word item in `%wor` tier.
@@ -749,8 +769,6 @@ pub const LESS_THAN: &str = "less_than";
 pub const NON_COLON_SEPARATOR: &str = "non_colon_separator";
 /// Pipe symbol `|`.
 pub const PIPE: &str = "pipe";
-/// Plus symbol `+`.
-pub const PLUS: &str = "plus";
 /// Quoted new line within content.
 pub const QUOTED_NEW_LINE: &str = "quoted_new_line";
 /// Quoted period within content.
@@ -787,87 +805,101 @@ pub const WHITESPACES: &str = "whitespaces";
 
 // === Other ===
 
-/// CST node type: `annotation_content`.
+/// Raw bracket-annotation payload, excluding the closing bracket and physical line breaks.
 pub const ANNOTATION_CONTENT: &str = "annotation_content";
-/// CST node type: `blank_line`.
+/// A physical newline with no header or utterance content.
 pub const BLANK_LINE: &str = "blank_line";
-/// CST node type: `bullet`.
+/// Media timing bullet with separate start_time and end_time timestamp fields; numeric and ordering admission is separate.
 pub const BULLET: &str = "bullet";
-/// CST node type: `bullet_end`.
+/// Closing U+0015 media-bullet delimiter.
 pub const BULLET_END: &str = "bullet_end";
-/// CST node type: `bullet_start`.
+/// Whitespace before an utterance-ending media bullet.
+pub const BULLET_SEPARATOR: &str = "bullet_separator";
+/// Opening U+0015 media-bullet delimiter.
 pub const BULLET_START: &str = "bullet_start";
-/// CST node type: `bullet_timestamp`.
+/// Decimal spelling of one media-bullet endpoint; numeric range is checked during model admission.
 pub const BULLET_TIMESTAMP: &str = "bullet_timestamp";
-/// CST node type: `code_switch_annotation`.
+/// Bracketed @s code-switch annotation with an optional colon and language code.
 pub const CODE_SWITCH_ANNOTATION: &str = "code_switch_annotation";
-/// CST node type: `ethnicity_value`.
+/// CST node type: `code_switch_close`.
+pub const CODE_SWITCH_CLOSE: &str = "code_switch_close";
+/// Recognized ethnicity component of an @ID socioeconomic-status field.
 pub const ETHNICITY_VALUE: &str = "ethnicity_value";
-/// CST node type: `form_marker`.
+/// Immediate @ form-suffix spelling retained for known, custom or unsupported-form admission.
 pub const FORM_MARKER: &str = "form_marker";
 /// Free-text content for unstructured header values (e.g., @Location, @Situation).
 pub const FREE_TEXT: &str = "free_text";
-/// CST node type: `full_document`.
+/// Complete document wrapper with optional @UTF8 and pre-begin headers, required @Begin and @End, and intervening lines.
 pub const FULL_DOCUMENT: &str = "full_document";
-/// CST node type: `generic_date`.
+/// Raw date-header spelling retained when the strict date production does not match; not evidence of a valid date.
 pub const GENERIC_DATE: &str = "generic_date";
-/// CST node type: `generic_id_language`.
+/// Nonblank raw @ID language-field spelling retained for semantic admission or recovery.
 pub const GENERIC_ID_LANGUAGE: &str = "generic_id_language";
-/// CST node type: `generic_id_ses`.
+/// Nonblank raw @ID socioeconomic-status spelling retained for validation.
 pub const GENERIC_ID_SES: &str = "generic_id_ses";
-/// CST node type: `generic_id_sex`.
+/// Nonblank raw @ID sex-field spelling retained for validation.
 pub const GENERIC_ID_SEX: &str = "generic_id_sex";
-/// CST node type: `generic_media_status`.
+/// Unrecognized alphabetic media-status spelling retained for validation.
 pub const GENERIC_MEDIA_STATUS: &str = "generic_media_status";
-/// CST node type: `generic_media_type`.
+/// Unrecognized alphabetic media-type spelling retained for validation.
 pub const GENERIC_MEDIA_TYPE: &str = "generic_media_type";
-/// CST node type: `generic_number`.
+/// Unrecognized non-whitespace number-header spelling retained for validation.
 pub const GENERIC_NUMBER: &str = "generic_number";
-/// CST node type: `generic_option_name`.
+/// Unrecognized option spelling, excluding whitespace and commas, retained for validation.
 pub const GENERIC_OPTION_NAME: &str = "generic_option_name";
-/// CST node type: `generic_recording_quality`.
+/// Unrecognized non-whitespace recording-quality spelling retained for validation.
 pub const GENERIC_RECORDING_QUALITY: &str = "generic_recording_quality";
-/// CST node type: `generic_time`.
+/// Raw time-header spelling retained when the strict time production does not match; not evidence of valid timing.
 pub const GENERIC_TIME: &str = "generic_time";
-/// CST node type: `generic_transcription`.
+/// Unrecognized non-whitespace transcription-system spelling retained for validation.
 pub const GENERIC_TRANSCRIPTION: &str = "generic_transcription";
-/// CST node type: `illegal_curly_quote`.
+/// CST node type: `header_trailing_space`.
+pub const HEADER_TRAILING_SPACE: &str = "header_trailing_space";
+/// Curly single-quote glyph retained as an explicit illegal token rather than silently normalized.
 pub const ILLEGAL_CURLY_QUOTE: &str = "illegal_curly_quote";
-/// CST node type: `lengthening`.
+/// CST node type: `language_comma_padding`.
+pub const LANGUAGE_COMMA_PADDING: &str = "language_comma_padding";
+/// One or more colons marking lengthening inside a word.
 pub const LENGTHENING: &str = "lengthening";
+/// CST node type: `padded_right_bracket`.
+pub const PADDED_RIGHT_BRACKET: &str = "padded_right_bracket";
 /// Page number value.
 pub const PAGE_NUMBER: &str = "page_number";
-/// CST node type: `pos_tag`.
+/// Immediate dollar-prefixed main-tier part-of-speech hint containing ASCII letters and colons.
 pub const POS_TAG: &str = "pos_tag";
-/// CST node type: `quotation_with_optional_annotations`.
+/// Quotation payload and its optional following base annotations in separate fields.
 pub const QUOTATION_WITH_OPTIONAL_ANNOTATIONS: &str = "quotation_with_optional_annotations";
-/// CST node type: `repeated_form_marker`.
+/// Recovery token retaining repeated @-suffix spellings for diagnosis, not an admitted single suffix.
 pub const REPEATED_FORM_MARKER: &str = "repeated_form_marker";
-/// CST node type: `sep_trailing_space`.
+/// Run of literal spaces following a structural separator, retained separately from body text.
 pub const SEP_TRAILING_SPACE: &str = "sep_trailing_space";
-/// CST node type: `ses_code_value`.
+/// Recognized socioeconomic-status code in an @ID SES field.
 pub const SES_CODE_VALUE: &str = "ses_code_value";
-/// CST node type: `ses_combined`.
+/// Recognized ethnicity and socioeconomic-status code separated by one comma or space in an @ID SES field.
 pub const SES_COMBINED: &str = "ses_combined";
-/// CST node type: `shortening`.
+/// Parenthesized omitted word segment retained inside a lexical word.
 pub const SHORTENING: &str = "shortening";
-/// CST node type: `source_file`.
+/// Grammar entry point selecting a full document or a standalone utterance, tier, header or word fragment; root admission does not prove document validity.
 pub const SOURCE_FILE: &str = "source_file";
-/// CST node type: `stress_marker`.
+/// IPA stress glyph retained as a separate word-content node.
 pub const STRESS_MARKER: &str = "stress_marker";
-/// CST node type: `strict_date`.
+/// Day-month-year token matching the grammar date spelling; lexical recognition does not establish calendar validity.
 pub const STRICT_DATE: &str = "strict_date";
-/// CST node type: `strict_time`.
+/// Time-header token composed of digits and time punctuation; model admission checks its components.
 pub const STRICT_TIME: &str = "strict_time";
-/// CST node type: `syllable_pause`.
+/// Caret marking a syllable pause inside a word.
 pub const SYLLABLE_PAUSE: &str = "syllable_pause";
+/// CST node type: `trailing_compound_markers`.
+pub const TRAILING_COMPOUND_MARKERS: &str = "trailing_compound_markers";
+/// CST node type: `underscore`.
+pub const UNDERSCORE: &str = "underscore";
 /// Unrecognized line in document.
 pub const UNSUPPORTED_LINE: &str = "unsupported_line";
-/// CST node type: `word_body`.
+/// Lexical word body containing text, shortenings, stress and in-word markers; prefixes, suffixes and POS hints are separate.
 pub const WORD_BODY: &str = "word_body";
-/// CST node type: `word_lang_suffix`.
+/// Immediate @s language suffix with an optional language-code list.
 pub const WORD_LANG_SUFFIX: &str = "word_lang_suffix";
-/// CST node type: `word_segment`.
+/// Ordinary word-text run excluding the structural characters owned by the shared symbol registry; not a complete Word.
 pub const WORD_SEGMENT: &str = "word_segment";
 
-// Total node types: 384
+// Total node types: 400

@@ -13,4 +13,9 @@ pub mod clan_ud_mapping;
 mod newtypes;
 
 pub use clan_ud_mapping::clan_to_ud_upos;
-pub use newtypes::{MorFeature, MorFeatureShapeError, MorStem, PosCategory};
+pub use newtypes::{
+    FlatFeature, FlatFeatureRefusal, KeyedFeature, KeyedFeatureRefusal, LexedMorRefusal,
+    MorFeature, MorFeatureRef, MorFeatureRefusal, MorFeatures, MorFeaturesRefusal, MorStem,
+    MorStemRefusal, PosCategory, PosCategoryLiteral, PosCategoryRefusal, PosHead, PosSubcategory,
+    admit_lexed, unlexed_mor_item, unterminated_mor_body,
+};

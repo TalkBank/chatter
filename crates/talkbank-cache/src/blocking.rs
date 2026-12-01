@@ -66,7 +66,7 @@ use tokio::runtime::{Handle, Runtime};
 /// unreported half standing: `tokio`'s own `Drop for Runtime` blocks, and
 /// blocking is illegal in an async context, so dropping a cache from inside a
 /// runtime panicked with "Cannot drop a runtime in a context where blocking is
-/// not allowed". Measured 2026-08-04: EVERY `UnifiedCache`, from every
+/// not allowed". Measured 2026-08-04: EVERY `CachePool`, from every
 /// constructor, panicked that way. It had not been reported only because the
 /// CLI and the desktop both happen to hold their caches for the process
 /// lifetime.
@@ -176,20 +176,44 @@ where
 mod tests {
     use super::*;
 
+    // Test concurrency talkbank-cache-blocking-isolation: runtime owners are local and remain
+    // alive through completion; no shared runtime or global executor setting is mutated.
+
+    // Test state talkbank-cache-blocking-state: each control owns its real Tokio runtime or pair
+    // of runtimes because nesting and cross-runtime future execution are the actual effects.
+
+    /// Guards: The bridge completes a borrowed future from an ordinary thread.
+    /// Kind: boundary
+    /// Not a type: The blocking bridge observes the caller runtime boundary before lending the
+    ///   borrowed future to the owned cache runtime. The future remains tied to its caller
+    ///   lifetime. The actual Tokio runtime must return 42 through the direct blocking path.
+    /// State: [talkbank-cache-blocking-state]
+    /// Concurrency: [talkbank-cache-blocking-isolation]
     #[test]
-    fn a_plain_thread_blocks_directly() {
-        let runtime = Runtime::new().expect("build a runtime");
+    fn a_plain_thread_blocks_directly() -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = Runtime::new().map_err(|error| format!("build a runtime: {error:?}"))?;
         assert_eq!(block_on(runtime.handle(), async { 41 + 1 }), 42);
+        Ok(())
     }
 
     /// The regression that four weeks of green tests missed. Before
     /// confinement this panicked with "Cannot start a runtime from within a
     /// runtime", which is what the desktop app's `validate` command did on
     /// every single run.
+    /// Guards: Calling the cache bridge inside another runtime avoids nested-runtime panic.
+    /// Kind: boundary
+    /// Not a type: The blocking bridge observes the caller runtime boundary before lending the
+    ///   borrowed future to the owned cache runtime. The future remains tied to its caller
+    ///   lifetime. The actual outer and inner Tokio runtimes must complete the arithmetic future
+    ///   with 42.
+    /// State: [talkbank-cache-blocking-state]
+    /// Concurrency: [talkbank-cache-blocking-isolation]
     #[test]
-    fn a_runtime_thread_does_not_nest() {
-        let inner = Runtime::new().expect("build the cache's runtime");
-        let outer = Runtime::new().expect("build the caller's runtime");
+    fn a_runtime_thread_does_not_nest() -> Result<(), Box<dyn std::error::Error>> {
+        let inner =
+            Runtime::new().map_err(|error| format!("build the cache's runtime: {error:?}"))?;
+        let outer =
+            Runtime::new().map_err(|error| format!("build the caller's runtime: {error:?}"))?;
 
         let value = outer.block_on(async { block_on(inner.handle(), async { 41 + 1 }) });
 
@@ -197,18 +221,30 @@ mod tests {
             value, 42,
             "blocking from inside a runtime must complete rather than panic"
         );
+        Ok(())
     }
 
     /// Borrowing is the reason this uses a scoped thread, so it is pinned:
     /// a `'static` bound would compile but force every call site to clone.
+    /// Guards: The runtime bridge retains nonstatic caller borrows safely.
+    /// Kind: boundary
+    /// Not a type: The blocking bridge observes the caller runtime boundary before lending the
+    ///   borrowed future to the owned cache runtime. The future remains tied to its caller
+    ///   lifetime. The actual inner-runtime future must read the caller-owned string and return its
+    ///   exact length through the outer runtime.
+    /// State: [talkbank-cache-blocking-state]
+    /// Concurrency: [talkbank-cache-blocking-isolation]
     #[test]
-    fn the_future_may_borrow_from_the_caller() {
-        let inner = Runtime::new().expect("build the cache's runtime");
-        let outer = Runtime::new().expect("build the caller's runtime");
+    fn the_future_may_borrow_from_the_caller() -> Result<(), Box<dyn std::error::Error>> {
+        let inner =
+            Runtime::new().map_err(|error| format!("build the cache's runtime: {error:?}"))?;
+        let outer =
+            Runtime::new().map_err(|error| format!("build the caller's runtime: {error:?}"))?;
         let borrowed = String::from("owned by the caller");
 
         let length = outer.block_on(async { block_on(inner.handle(), async { borrowed.len() }) });
 
         assert_eq!(length, borrowed.len());
+        Ok(())
     }
 }

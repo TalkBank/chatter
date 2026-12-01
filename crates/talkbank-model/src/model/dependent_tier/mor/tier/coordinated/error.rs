@@ -51,10 +51,17 @@ pub enum CoordinatedMutationError {
     /// names.
     #[error("Host %gra relation at chunk {chunk} has index {index}")]
     HostIndexOutOfOrder {
-        /// The chunk the relation stands at.
-        chunk: SemanticWordIndex1,
+        /// The 1-based chunk the relation stands at.
+        chunk: usize,
         /// The index it carries.
-        index: usize,
+        index: SemanticWordIndex1,
+    },
+    /// Renumbering would place a relation past the largest `%gra` position
+    /// (`u32::MAX`): the block is far larger than any utterance.
+    #[error("Splice would renumber a %gra relation to chunk {chunk}, past the %gra range")]
+    RenumberedBeyondGraRange {
+        /// The post-splice chunk that does not fit.
+        chunk: usize,
     },
     /// [`HostRedirects::ByItem`] needs one new item per replaced old item.
     #[error(

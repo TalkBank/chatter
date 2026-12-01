@@ -1,7 +1,9 @@
 //! Property-based tests for CHAT parser
 //!
-//! These tests use proptest to verify properties that should hold for ALL inputs,
-//! not just hand-picked examples. This finds edge cases that example-based tests miss.
+//! These tests sample declared source languages through proptest. Positive lexical
+//! properties require actual parse admission and retain the producing source/model
+//! observation. Arbitrary-input controls permit refusal while observing native
+//! robustness and emitted diagnostic text.
 //!
 //! Key properties we test:
 //! 1. Parser never panics (always returns Ok or Err, never crashes)
@@ -13,8 +15,9 @@
 //! All tests run on the TreeSitterParser backend.
 
 use proptest::prelude::*;
+use talkbank_model::ChatParser;
+use talkbank_model::ParseResult;
 use talkbank_model::model::Word;
-use talkbank_model::{ErrorCollector, ErrorSink, ParseResult};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::test_error::TestError;
 
@@ -28,40 +31,32 @@ impl Parser {
         "tree-sitter"
     }
 
-    /// Parse a word using the ErrorSink API.
-    pub fn parse_word_streaming(&self, input: &str, errors: &impl ErrorSink) -> Option<Word> {
-        self.0.parse_word_fragment(input, 0, errors).into()
+    /// Admit one concrete source/model observation. Positive properties cannot
+    /// reach their assertions if the actual parser refuses their generated word.
+    fn observe_word<'source>(
+        &self,
+        source: &'source str,
+    ) -> Result<FragmentObservation<'source, Word>, TestCaseError> {
+        FragmentObservation::parse_word(&self.0, source)
     }
 
-    /// Parse a word using the legacy ParseResult API (for compatibility with existing tests).
+    /// Use the parser's canonical standalone-word admission.
     pub fn parse_word(&self, input: &str) -> ParseResult<Word> {
-        let errors = ErrorCollector::new();
-        match self.parse_word_streaming(input, &errors) {
-            Some(word) => {
-                if errors.is_empty() {
-                    Ok(word)
-                } else {
-                    Err(talkbank_model::ParseErrors {
-                        errors: errors.to_vec(),
-                    })
-                }
-            }
-            None => Err(talkbank_model::ParseErrors {
-                errors: errors.to_vec(),
-            }),
-        }
+        talkbank_parser_tests::test_error::fragment_result(|errors| {
+            self.0.parse_word(input, 0, errors)
+        })
     }
 }
 
 /// Returns the TreeSitterParser backend for testing.
-pub(crate) fn parser_suite() -> Result<Vec<Parser>, TestError> {
+pub(crate) fn parser_suite() -> Result<[Parser; 1], TestError> {
     let tree_sitter =
         TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
-    Ok(vec![Parser(tree_sitter)])
+    Ok([Parser(tree_sitter)])
 }
 
 /// Builds the TreeSitterParser backend for proptest-based checks.
-pub(crate) fn parser_suite_for_proptest() -> Result<Vec<Parser>, TestCaseError> {
+pub(crate) fn parser_suite_for_proptest() -> Result<[Parser; 1], TestCaseError> {
     parser_suite().map_err(|err| TestCaseError::fail(err.to_string()))
 }
 
@@ -77,7 +72,6 @@ pub(crate) fn slow_test_config() -> ProptestConfig {
 // Test modules
 mod categories;
 mod cleaned_text;
-mod combinations;
 mod error_messages;
 mod error_scenarios;
 mod form_types;
@@ -92,7 +86,7 @@ mod structural_roundtrip_mor;
 mod word_parsing;
 
 // Domain-property suites (span math, alignment, error codes)
-mod alignment_count_properties;
-mod error_code_properties;
 mod span_properties;
-mod span_shift_properties;
+
+mod observation;
+use observation::FragmentObservation;

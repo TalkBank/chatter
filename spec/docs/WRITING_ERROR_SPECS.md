@@ -2,52 +2,55 @@
 
 **Last modified:** [Git history](https://github.com/TalkBank/chatter/commits/main/spec/docs/WRITING_ERROR_SPECS.md)
 
-Use [Spec Workflow](../../book/src/contributing/spec-workflow.md#adding-an-error-spec)
+Use [Spec Workflow](../../book/src/contributing/spec-workflow.md#adding-an-error-example)
 for the complete authoring and new-code bootstrap procedure, and
-[Error Spec Format](ERROR_SPEC_FORMAT.md) for the format owners.
+[Error Spec Format](ERROR_SPEC_FORMAT.md) for the format.
 
 ## Authoring sequence
 
 1. Identify the rule and its existing code in `spec/codes/error-codes.toml`.
    For a new code, add its registry entry and follow the bootstrap sequence
    before writing Rust that references its generated variant.
-2. Create `spec/errors/E{NNN}.md` or `E{NNN}_{suffix}.md`. Declare
-   `code` and `name` in TOML frontmatter; each `[[example]]` declares
-   its own `level`, required `claim` and complete CHAT `chat` block.
-   Copy the current example structure from the canonical workflow.
-3. Retain a legal control and a focused failing example. Justify the claim
-   from the rule or a reviewed ruling, not merely from what the current
-   implementation emits. Explain interactions and subsumption in prose.
-4. Regenerate through the canonical workflow and inspect actual parser and
-   validator observations separately from the authored claim. Run the
-   affected behavioral checks; artifact currency alone is not correctness.
+2. Open the rule's directory, `spec/rules/E{NNN}/`. Its `README.md` begins
+   `# E{NNN}: <title>`, explains the rule and why, and ends with the claim
+   table `File | What it shows | Must report`.
+3. Write each example as a complete standalone CHAT file in that directory,
+   named for what it shows, and add its row to the table. Keep a valid
+   control beside a focused failing example; a mistake's repair sits beside
+   it, or in `fixed/` under the same name.
+4. Justify every claim from the rule or a reviewed ruling, not merely from
+   what the current implementation emits. Explain interactions with other
+   codes in the page's prose.
+5. Run `just examples` (both parsers) and `just examples-check` (the newest
+   CLAN CHECK against every example the page calls valid). Adding or editing
+   an example recompiles nothing.
 
-There is no `layer` field. `kind` and `status` belong to the code registry,
-not the spec frontmatter. `level` belongs to each example, not the whole spec.
-Unknown fields are load errors.
+`kind`, `status` and the rule profile belong to the code registry, never to
+the page. A rule directory named for an unregistered code is refused, and so
+is a row without a file or a `.cha` file without a row.
 
 ## Claims and diagnosis
 
-- `claim = 'violates'`: the spec's own code must fire.
-- `claim = 'legal'`: that code must not fire; this is not a declaration
-  that every other rule accepts the transcript.
-- `claim = { subsumed_by = 'E316' }`: the named alternative must fire
-  and this spec's own code must not. The target here illustrates syntax;
-  choose the actual target only from reviewed evidence.
+- `nothing`: Chatter reports no diagnostic of any severity for the file.
+- `E### line N; E### end of file`: each listed code must be reported at its
+  place. Further diagnostics at a claimed place are tolerated; a diagnostic
+  anywhere else fails the example.
 
-If the observation contradicts the claim, investigate the rule, fixture and
-implementation. Do not relabel the example or mark the code unimplemented to
-make a test pass. Registry deferral does not exempt legal or subsumption
-claims from their regression obligations.
+If what Chatter reports contradicts the claim, investigate the rule, the file
+and the implementation. Do not rewrite the claim or mark the code
+unimplemented to make a test pass. An example a parser does not yet satisfy
+goes in `spec/known-failures.toml`, with the reason and an owner.
 
-An optional example `source` supplies the transcript stem used by
-filename-sensitive checks. Preserve that identity when it matters.
+A file is validated under its own stem, which filename-sensitive checks
+(E531) compare against. Where the name under test cannot be a tracked file
+name, `transcript-names.toml` in the directory gives it.
 
 ## Commands and acceptance
 
-From the repository root, `just spec-validate-examples` checks live example
-claims and `just spec-coverage` reports spec/code coverage. They answer
-different questions; neither proves complete CHAT coverage. Use the root
-guidance and [Spec Workflow](../../book/src/contributing/spec-workflow.md)
-for regeneration and proportional verification. Do not create an unrelated
-temporary CHAT file as a substitute for the retained spec example.
+From the repository root, `just examples` checks every claim, and the
+error-code gates in `just test` check that every code has a rule page and
+that every implemented code is named by a held claim. Neither proves complete
+CHAT coverage. Use the root guidance and
+[Spec Workflow](../../book/src/contributing/spec-workflow.md) for
+proportional verification. Do not create an unrelated temporary CHAT file as
+a substitute for a committed example.

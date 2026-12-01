@@ -31,9 +31,8 @@ use crate::common::{CliHarness, assert_success, write_fixture};
 
 /// A minimal valid CHAT file (validates clean, so the warm pass caches
 /// a verdict for every file).
-const TINY_VALID_CHAT: &str = "@UTF8\n@Begin\n@Languages:\teng\n\
-    @Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n\
-    *CHI:\thello .\n@End\n";
+const TINY_VALID_CHAT: &str =
+    include_str!("../../../../corpus/reference/edge-cases/empty-and-minimal.cha");
 
 /// `validate --force` over a corpus-sized directory must spend its time
 /// VALIDATING, not clearing: the cache-refresh phase has to be linear and
@@ -41,7 +40,17 @@ const TINY_VALID_CHAT: &str = "@UTF8\n@Begin\n@Languages:\teng\n\
 /// this bound by an order of magnitude at this size (and by hours at real
 /// corpus size); the batched implementation clears in well under a second,
 /// so the whole run is dominated by parsing 6,000 tiny files.
-/// Calibrated 2026-07-30 on ming: old code 34.0s, validation alone ~2s.
+/// Historical calibration measured 34 seconds before batching and about two seconds for validation.
+/// Guards: A real 6000-file warmed CLI refresh completes within the explicit hang bound
+/// Kind: measurement
+/// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
+///   and source admission establish typed command and transcript capabilities. Native outcomes must
+///   still be observed at the actual filesystem process descriptor or OS boundary. The existing
+///   cache and runner effect seams cover semantic matrices. This measurement retains the real
+///   SQL/filesystem/process path and monotonic deadline because a double cannot measure the
+///   historical whole-pipeline superlinear hang.
+/// State: [cli-harness-private-files]
+/// Concurrency: [cli-harness-children]
 #[test]
 fn force_refresh_scales_to_corpus_sized_input() -> Result<(), TestError> {
     let harness = CliHarness::new()?;

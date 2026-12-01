@@ -8,7 +8,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Time_Duration_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Time_Start_Header>
 
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
+use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
 
 use super::checkers::DateHeader;
 
@@ -37,7 +37,6 @@ pub(super) fn report_invalid_date(
     let make_err = |context_label: &str, message: String| {
         ParseError::new(
             error_code,
-            Severity::Error,
             DiagnosticLocation::from(location),
             ErrorContext::new(date, crate::Span::new(0, date.len()), context_label),
             message,
@@ -96,6 +95,12 @@ pub(super) fn report_invalid_date(
                 format!("Invalid @{name} year '{year}': must contain only ASCII digits"),
             )
             .with_suggestion("Year must contain four ASCII digits, without a sign"),
+            DateRefusal::Day(component, DayProblem::Digits(DateDigitProblem::TrailingWhitespace))
+            | DateRefusal::Year(component, DateDigitProblem::TrailingWhitespace) => make_err(
+                component,
+                format!("Invalid @{name}: trailing whitespace after the value '{date}'"),
+            )
+            .with_suggestion("Remove the spaces or tabs after the date"),
         };
         errors.report(err);
     }
@@ -120,12 +125,10 @@ pub(super) fn check_time_duration_format(
     let duration = invalid.into_text();
     let err = ParseError::new(
         ErrorCode::InvalidTimeDuration,
-        Severity::Error,
         DiagnosticLocation::from(location),
         ErrorContext::new(duration, crate::Span::new(0, duration.len()), "time_duration"),
         format!(
-            "Invalid @Time Duration: '{}'. Must be one of the depfile.cut forms (HH:MM:SS, HH:MM-HH:MM, HH:MM:SS-HH:MM:SS) with legal clock values (hours 00-23, minutes/seconds 00-59)",
-            duration
+            "Invalid @Time Duration: '{duration}'. Must be one of the depfile.cut forms (HH:MM:SS, HH:MM-HH:MM, HH:MM:SS-HH:MM:SS) with legal clock values (hours 00-23, minutes/seconds 00-59)"
         ),
     )
     .with_suggestion(
@@ -146,12 +149,10 @@ pub(super) fn check_time_start_format(
     let start = invalid.into_text();
     let err = ParseError::new(
         ErrorCode::InvalidTimeStart,
-        Severity::Error,
         DiagnosticLocation::from(location),
         ErrorContext::new(start, crate::Span::new(0, start.len()), "time_start"),
         format!(
-            "Invalid @Time Start: '{}'. Use HH:MM:SS or MM:SS with legal clock values (hours 00-23, minutes/seconds 00-59)",
-            start
+            "Invalid @Time Start: '{start}'. Use HH:MM:SS or MM:SS with legal clock values (hours 00-23, minutes/seconds 00-59)"
         ),
     )
     .with_suggestion("Use HH:MM:SS or MM:SS with hours 00-23 and minutes/seconds 00-59, no millisecond suffix, no range.");

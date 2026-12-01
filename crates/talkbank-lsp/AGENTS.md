@@ -31,9 +31,10 @@ trace the shared model producer and consume its final result. In particular:
 - Use the GRA alignment pair's `mor_chunk_index` for the aligned chunk.
   A relation's authored index remains useful as authored data, not as a
   replacement for the model's computed relationship.
-- Phon alignment pairs carry independent model and actual source positions.
-  One-sided pauses consume only their own source slot; the hovered alignment
-  word's position is not an index into both source tiers.
+- Phon alignment pairs carry the model and actual source positions, each in
+  its own index space. A word past the end of one source tier has no position
+  there; the hovered alignment word's position is not an index into both
+  source tiers.
 - `%wor` is a timing sidecar, not a count-validity alignment. Consume the
   model's projection and timing-admission APIs. Do not reconstruct timing
   trust from counts or zip drifted timing with main-tier words.
@@ -55,6 +56,12 @@ at the shared owner instead of duplicating an algorithm here.
 - Respect parse-health and recovery evidence. Withhold untrustworthy
   cross-tier results; local information may remain useful without implying
   that alignment was admitted. Never fabricate missing semantic values.
+- A request that returns transcript text (formatting, `talkbank/filterDocument`)
+  is a writer. `chat_file_cache::ErrorFreeRevision` binds its error-free parse
+  proof to the producing immutable source and reuses its revision-local analysis.
+  Model-validation rejection retains the separate parse proof. It refuses parse errors as an
+  admission failure (-32602) and requires current-session response admission.
+  Copy returned lines from that source.
 - Document changes must refresh affected results. Exercise edits as well as
   initial open. A correct fallback is allowed; do not promise a particular
   incremental fast path without its preconditions.
@@ -74,7 +81,7 @@ Select existing per-feature tests for the changed contract. Use shared
 `test_fixtures` helpers when a test requires validated CHAT and computed
 alignments; a parse-only helper does not establish validity. Reuse spec and
 reference fixtures. MOR/GRA changes need clitic controls; Phon position
-changes need one-sided-pause controls. Keep missing-metadata behavior tested.
+changes need pause controls. Keep missing-metadata behavior tested.
 
 Use the root workflow for formatting, scoped lint, focused tests and final
 publication checks. Shared-model or parser changes require their affected

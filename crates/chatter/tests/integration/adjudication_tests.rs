@@ -22,16 +22,21 @@ use talkbank_parser_tests::test_error::TestError;
 use tempfile::tempdir;
 
 use crate::common::CliHarness;
+use talkbank_transform::speaker_id::{OverrideMode, SpeakerAction};
+
+#[path = "adjudication_fixture.rs"]
+mod fixture;
 
 /// Pre-existing pending-adjudications fixture: one
 /// speaker-id-low-confidence entry whose suggested mapping has
 /// PAR0=drop, PAR1=rename to INV/Investigator.
-const FIX_PENDING_ONE_SPEAKER_ID: &str = r#"schema_version = 2
+const FIX_PENDING_ONE_SPEAKER_ID: &str = r#"schema_version = 3
 
 [[entries]]
 session_id = "session-102-t1"
 kind = "speaker-id-low-confidence"
 created_at = "2026-05-27T11:00:00Z"
+engine = "deterministic"
 threshold_used = 2.0
 margin = 1.82
 
@@ -46,7 +51,7 @@ PAR1 = 0.3457
 
 /// Scripted decision fixture: accept-suggested for the same
 /// session, no note.
-const FIX_SCRIPTED_ACCEPT_SUGGESTED: &str = r#"schema_version = 1
+const FIX_SCRIPTED_ACCEPT_SUGGESTED: &str = r#"schema_version = 2
 
 [[decisions]]
 session_id = "session-102-t1"
@@ -94,8 +99,22 @@ impl Alias {
     }
 }
 
+// Test concurrency chatter-adjudication-tests-isolation: every child completes synchronously in
+// its owned directory with isolated cache and configuration. Alias matrices reuse only immutable
+// harness configuration. No process-wide environment permissions or signal state is changed.
+
 /// A combined document is readable by both readers, but must not be rewritten
 /// as pending output while it also serves as the operator's decision script.
+/// Guards: Pending output refuses every native spelling of its decision input
+/// Kind: contract
+/// Not a type: Production destination admission retains native file identities before prompting or
+///   writing. Adjudication completion consumes its decision source and requires all decisions to be
+///   consumed before native publication. These proofs cannot freeze later filesystem observations
+///   or admit raw operator bytes statically.  A combined current-version TOML file must refuse same
+///   dot hardlink and Unix symlink role aliases without changing either name or creating overrides.
+/// State: One isolated harness and one owned native directory per alias retain combined raw TOML
+///   and both names. Native identity observation is the claim.
+/// Concurrency: [chatter-adjudication-tests-isolation]
 #[test]
 fn adjudicate_refuses_pending_script_aliases() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -140,6 +159,17 @@ fn adjudicate_refuses_pending_script_aliases() -> Result<(), TestError> {
 
 /// Neither output may alias another role, even when the contents would fail
 /// later schema admission. Interactive rejection must happen before prompting.
+/// Guards: Override destination identity is checked before schema reads and prompting
+/// Kind: contract
+/// Not a type: Production destination admission retains native file identities before prompting or
+///   writing. Adjudication completion consumes its decision source and requires all decisions to be
+///   consumed before native publication. These proofs cannot freeze later filesystem observations
+///   or admit raw operator bytes statically.  Pending and script role aliases must return status
+///   one with an alias diagnostic and empty stdout while both inputs remain exact.
+/// State: One isolated harness owns each alias case directory. Interactive refusal uses real
+///   nonterminal child streams and must precede any prompt. Each case creates actual path or inode
+///   aliases.
+/// Concurrency: [chatter-adjudication-tests-isolation]
 #[test]
 fn adjudicate_refuses_override_aliases_before_reading_or_prompting() -> Result<(), TestError> {
     enum ProtectedRole {
@@ -191,6 +221,17 @@ fn adjudicate_refuses_override_aliases_before_reading_or_prompting() -> Result<(
 
 /// Missing inputs and identity inspection failures cannot manufacture an
 /// admitted destination or create an override file.
+/// Guards: Missing and uninspectable file roles refuse before creating overrides
+/// Kind: contract
+/// Not a type: Production destination admission retains native file identities before prompting or
+///   writing. Adjudication completion consumes its decision source and requires all decisions to be
+///   consumed before native publication. These proofs cannot freeze later filesystem observations
+///   or admit raw operator bytes statically.  Missing pending or script paths a file-as-parent
+///   target and an absent output parent must preserve both retained inputs and report identity
+///   failure.
+/// State: One isolated harness and four owned directories supply actual filesystem lookup failures.
+///   Existing pending and script bytes remain available for post-child readback.
+/// Concurrency: [chatter-adjudication-tests-isolation]
 #[test]
 fn adjudicate_identity_failures_preserve_inputs() -> Result<(), TestError> {
     enum Failure {
@@ -256,6 +297,17 @@ fn adjudicate_identity_failures_preserve_inputs() -> Result<(), TestError> {
 }
 
 /// Predictable staging names must not claim or follow existing sibling files.
+/// Guards: Native staging preserves preexisting file hardlink and symlink siblings
+/// Kind: contract
+/// Not a type: Production destination admission retains native file identities before prompting or
+///   writing. Adjudication completion consumes its decision source and requires all decisions to be
+///   consumed before native publication. These proofs cannot freeze later filesystem observations
+///   or admit raw operator bytes statically.  Real publication must resolve the queue and publish
+///   the source session while all predictable temporary sibling names retain unrelated bytes and
+///   the operator script is unchanged.
+/// State: One isolated harness owns directories with actual regular hardlink and Unix symlink
+///   siblings. Typed readers observe both published TOML documents after each native completion.
+/// Concurrency: [chatter-adjudication-tests-isolation]
 #[test]
 fn adjudicate_preserves_existing_temporary_siblings() -> Result<(), TestError> {
     enum ExistingSibling {
@@ -323,7 +375,7 @@ fn adjudicate_preserves_existing_temporary_siblings() -> Result<(), TestError> {
                 .is_empty()
         );
         assert!(
-            talkbank_transform::speaker_id::OverrideFile::read_or_default(&overrides)
+            talkbank_transform::speaker_id::OverrideFile::read(&overrides)
                 .expect("published overrides")
                 .get("session-102-t1")
                 .is_some()
@@ -333,6 +385,18 @@ fn adjudicate_preserves_existing_temporary_siblings() -> Result<(), TestError> {
 }
 
 /// A complete pending queue cannot silently discard extra scripted decisions.
+/// Guards: Unconsumed scripted decisions refuse both persistent file mutations
+/// Kind: contract
+/// Not a type: Production destination admission retains native file identities before prompting or
+///   writing. Adjudication completion consumes its decision source and requires all decisions to be
+///   consumed before native publication. These proofs cannot freeze later filesystem observations
+///   or admit raw operator bytes statically.  A duplicated decision or nonempty script against an
+///   empty queue must return status two and preserve all three raw documents. An empty current
+///   script and queue must complete.
+/// State: One isolated harness and directory carry actual current-schema pending script and
+///   preexisting override files. Three synchronous native commands exercise source completion and
+///   publication refusal.
+/// Concurrency: [chatter-adjudication-tests-isolation]
 #[test]
 fn adjudicate_unused_script_decisions_preserve_files() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -340,7 +404,7 @@ fn adjudicate_unused_script_decisions_preserve_files() -> Result<(), TestError> 
     let pending = dir.path().join("pending.toml");
     let scripted = dir.path().join("scripted.toml");
     let overrides = dir.path().join("overrides.toml");
-    let existing = "# retain this evidence on refusal\nschema_version = 2\n";
+    let existing = "# retain this evidence on refusal\nschema_version = 3\n";
     let decision = FIX_SCRIPTED_ACCEPT_SUGGESTED
         .split_once("[[decisions]]")
         .expect("retained decision fixture")
@@ -349,7 +413,7 @@ fn adjudicate_unused_script_decisions_preserve_files() -> Result<(), TestError> 
     for (requests, script) in [
         (FIX_PENDING_ONE_SPEAKER_ID, trailing.as_str()),
         (
-            "schema_version = 2\nentries = []\n",
+            "schema_version = 3\nentries = []\n",
             FIX_SCRIPTED_ACCEPT_SUGGESTED,
         ),
     ] {
@@ -374,7 +438,7 @@ fn adjudicate_unused_script_decisions_preserve_files() -> Result<(), TestError> 
         assert_eq!(fs::read_to_string(&scripted)?, script);
     }
     // No pending requests and no scripted decisions is a completed empty run.
-    fs::write(&pending, "schema_version = 2\nentries = []\n")?;
+    fs::write(&pending, "schema_version = 3\nentries = []\n")?;
     fs::write(&scripted, "schema_version = 2\ndecisions = []\n")?;
     harness
         .chatter_cmd()
@@ -392,6 +456,17 @@ fn adjudicate_unused_script_decisions_preserve_files() -> Result<(), TestError> 
 }
 
 /// Script versions are admitted before either persistent document can change.
+/// Guards: Obsolete script schema refuses before persistent documents change
+/// Kind: contract
+/// Not a type: Production destination admission retains native file identities before prompting or
+///   writing. Adjudication completion consumes its decision source and requires all decisions to be
+///   consumed before native publication. These proofs cannot freeze later filesystem observations
+///   or admit raw operator bytes statically.  A real version-one file must report current-version
+///   refusal with status one and retain exact pending and override bytes. In-memory admission
+///   covers all scalar version cases.
+/// State: One isolated child harness owns an obsolete decision file current pending input and
+///   protected overrides. No interactive resource or network is used.
+/// Concurrency: [chatter-adjudication-tests-isolation]
 #[test]
 fn adjudicate_script_schema_admission_preserves_files() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -399,78 +474,50 @@ fn adjudicate_script_schema_admission_preserves_files() -> Result<(), TestError>
     let pending = dir.path().join("pending.toml");
     let scripted = dir.path().join("scripted.toml");
     let overrides = dir.path().join("overrides.toml");
-    let existing = "# retain this evidence on refusal\nschema_version = 2\n";
+    let existing = "# retain this evidence on refusal\nschema_version = 3\n";
 
-    for version in ["0", "3", "4294967295", "-1", "\"2\"", "missing"] {
-        fs::write(&pending, FIX_PENDING_ONE_SPEAKER_ID)?;
-        fs::write(&overrides, existing)?;
-        let header = match version {
-            "missing" => String::new(),
-            _ => format!("schema_version = {version}"),
-        };
-        fs::write(
-            &scripted,
-            FIX_SCRIPTED_ACCEPT_SUGGESTED.replacen("schema_version = 1", &header, 1),
-        )?;
-        harness
-            .chatter_cmd()
-            .args([
-                "experimental",
-                "review",
-                "scripted",
-                "--operator",
-                "fixture",
-            ])
-            .arg(&pending)
-            .arg("--override-file")
-            .arg(&overrides)
-            .arg("--script")
-            .arg(&scripted)
-            .assert()
-            .code(1)
-            .stderr(predicates::str::contains("scripted-decisions"));
-        assert_eq!(fs::read_to_string(&pending)?, FIX_PENDING_ONE_SPEAKER_ID);
-        assert_eq!(fs::read_to_string(&overrides)?, existing);
-    }
+    let rejected = FIX_SCRIPTED_ACCEPT_SUGGESTED
+        .strip_prefix("schema_version = 2")
+        .expect("current scripted fixture header");
+    let rejected = format!("schema_version = 1{rejected}");
+    fs::write(&pending, FIX_PENDING_ONE_SPEAKER_ID)?;
+    fs::write(&overrides, existing)?;
+    fs::write(&scripted, rejected)?;
+    harness
+        .chatter_cmd()
+        .args([
+            "experimental",
+            "review",
+            "scripted",
+            "--operator",
+            "fixture",
+        ])
+        .arg(&pending)
+        .arg("--override-file")
+        .arg(&overrides)
+        .arg("--script")
+        .arg(&scripted)
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("supported version is 2"));
+    assert_eq!(fs::read_to_string(&pending)?, FIX_PENDING_ONE_SPEAKER_ID);
+    assert_eq!(fs::read_to_string(&overrides)?, existing);
 
-    for version in [1, 2] {
-        fs::write(&pending, FIX_PENDING_ONE_SPEAKER_ID)?;
-        fs::write(&overrides, existing)?;
-        fs::write(
-            &scripted,
-            FIX_SCRIPTED_ACCEPT_SUGGESTED.replacen(
-                "schema_version = 1",
-                &format!("schema_version = {version}"),
-                1,
-            ),
-        )?;
-        harness
-            .chatter_cmd()
-            .args([
-                "experimental",
-                "review",
-                "scripted",
-                "--operator",
-                "fixture",
-            ])
-            .arg(&pending)
-            .arg("--override-file")
-            .arg(&overrides)
-            .arg("--script")
-            .arg(&scripted)
-            .assert()
-            .success();
-        let result = talkbank_transform::adjudication::PendingAdjudications::read(&pending)
-            .expect("accepted pending output");
-        assert!(result.entries.is_empty(), "supported version {version}");
-        let result = talkbank_transform::speaker_id::OverrideFile::read_or_default(&overrides)
-            .expect("accepted override output");
-        assert!(result.get("session-102-t1").is_some());
-    }
     Ok(())
 }
 
 /// Wire-boundary refusal must not publish a decision lacking a rename role.
+/// Guards: Raw missing rename role cannot publish an override decision
+/// Kind: contract
+/// Not a type: Production destination admission retains native file identities before prompting or
+///   writing. Adjudication completion consumes its decision source and requires all decisions to be
+///   consumed before native publication. These proofs cannot freeze later filesystem observations
+///   or admit raw operator bytes statically.  An explicitly anchored empty adult_roles mutation
+///   must return status two naming invalid decision mapping retain pending bytes and leave
+///   overrides absent.
+/// State: One isolated harness and directory retain current script bytes and an actually mutated
+///   pending file. Native refusal and absent publication are observed after child completion.
+/// Concurrency: [chatter-adjudication-tests-isolation]
 #[test]
 fn adjudicate_missing_role_preserves_files() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -478,10 +525,10 @@ fn adjudicate_missing_role_preserves_files() -> Result<(), TestError> {
     let pending = dir.path().join("pending.toml");
     let scripted = dir.path().join("scripted.toml");
     let overrides = dir.path().join("batch.overrides.toml");
-    let invalid = FIX_PENDING_ONE_SPEAKER_ID.replace(
-        "adult_roles = { PAR1 = { code = \"INV\", tag = \"Investigator\" } }",
-        "adult_roles = {}",
-    );
+    let (head, tail) = FIX_PENDING_ONE_SPEAKER_ID
+        .split_once("adult_roles = { PAR1 = { code = \"INV\", tag = \"Investigator\" } }")
+        .expect("authored rename role anchor");
+    let invalid = format!("{head}adult_roles = {{}}{tail}");
     fs::write(&pending, &invalid)?;
     fs::write(&scripted, FIX_SCRIPTED_ACCEPT_SUGGESTED)?;
     harness
@@ -505,70 +552,9 @@ fn adjudicate_missing_role_preserves_files() -> Result<(), TestError> {
     Ok(())
 }
 
-/// `chatter adjudicate` with `--scripted` consumes the canned
-/// decisions in order, writes the resolved entry to the override
-/// file, and updates the pending file to remove the resolved entry.
-/// The CLI dispatch is a thin wrapper around `run_adjudication`;
-/// this L3 test validates the file-I/O glue.
-#[test]
-fn adjudicate_scripted_accepts_suggested() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let pending = dir.path().join("pending.toml");
-    let scripted = dir.path().join("scripted.toml");
-    let overrides = dir.path().join("batch.overrides.toml");
-    fs::write(&pending, FIX_PENDING_ONE_SPEAKER_ID)?;
-    fs::write(&scripted, FIX_SCRIPTED_ACCEPT_SUGGESTED)?;
-
-    harness
-        .chatter_cmd()
-        .args(["experimental", "review", "scripted"])
-        .arg(&pending)
-        .arg("--override-file")
-        .arg(&overrides)
-        .arg("--script")
-        .arg(&scripted)
-        .arg("--operator")
-        .arg("test-fixture")
-        .assert()
-        .success();
-
-    // Override file exists with the resolved entry.
-    assert!(overrides.exists(), "override file should be written");
-    let overrides_text = fs::read_to_string(&overrides)?;
-    assert!(
-        overrides_text.contains("session-102-t1"),
-        "override file should carry the resolved session ID:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("\"explicit\""),
-        "AcceptSuggested decision should record as mode=explicit:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("\"INV\""),
-        "override file should carry the suggested inserted_role.code INV:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("\"Investigator\""),
-        "override file should carry the suggested inserted_role.tag Investigator:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("test-fixture"),
-        "override file should carry the --operator value:\n{overrides_text}"
-    );
-
-    // Pending file has been rewritten without the resolved entry.
-    let pending_text = fs::read_to_string(&pending)?;
-    assert!(
-        !pending_text.contains("session-102-t1"),
-        "pending file should no longer carry the resolved session:\n{pending_text}"
-    );
-    assert!(
-        pending_text.contains("schema_version"),
-        "pending file should still declare schema_version after rewrite:\n{pending_text}"
-    );
-    Ok(())
-}
+// Test concurrency chatter-adjudication-tests-isolation-2: the consuming fixture retains its
+// directory and adapter through completion and typed publication admission. Each test owns its PTY
+// and child. The terminal harness synchronizes on the actual prompt and reaps the child.
 
 /// `chatter adjudicate --interactive` reads operator responses from
 /// stdin one line per pending entry. `"accept"` (or `"a"`) on a
@@ -577,47 +563,27 @@ fn adjudicate_scripted_accepts_suggested() -> Result<(), TestError> {
 /// behave exactly the same as the scripted-mode path (cycle 18),
 /// only the `Prompter` implementation differs.
 #[cfg(unix)]
+/// Guards: Terminal accept publishes the original drop rename suggestion
+/// Kind: journey
+/// Not a type: The private fixture module exposes source-selected Speaker MultiAdult and ParentRole
+///   capabilities. Each consumes into its permitted native review operation. Only successful child
+///   completion followed by actual empty-queue and matching-session readback constructs
+///   ResolvedReview. Its recorded outcome stays with the producing fixture.  Actual accept bytes
+///   sent after the real prompt must publish explicit INV Investigator preserve drop and rename
+///   actions and record the exact operator.
+/// State: A source-selected single-speaker fixture owns its harness directory pending file and real
+///   PTY. Terminal answer and publication use their native adapters.
+/// Concurrency: [chatter-adjudication-tests-isolation-2]
 #[test]
 fn adjudicate_interactive_accepts_suggested() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let pending = dir.path().join("pending.toml");
-    let overrides = dir.path().join("batch.overrides.toml");
-    fs::write(&pending, FIX_PENDING_ONE_SPEAKER_ID)?;
-
-    let status = harness
-        .chatter_cmd()
-        .args(["experimental", "review", "interactive"])
-        .arg(&pending)
-        .arg("--override-file")
-        .arg(&overrides)
-        .arg("--operator")
-        .arg("interactive-fixture")
-        .at_terminal()
-        .answer_after(b"Decision [", b"accept\n")
-        .wait();
-    assert!(status.success(), "{status:?}");
-
-    assert!(overrides.exists(), "override file should be written");
-    let overrides_text = fs::read_to_string(&overrides)?;
-    assert!(
-        overrides_text.contains("session-102-t1"),
-        "override file should carry the resolved session ID:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("\"explicit\""),
-        "interactive AcceptSuggested should record as mode=explicit:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("interactive-fixture"),
-        "override file should carry the --operator value:\n{overrides_text}"
-    );
-
-    let pending_text = fs::read_to_string(&pending)?;
-    assert!(
-        !pending_text.contains("session-102-t1"),
-        "pending file should no longer carry the resolved session:\n{pending_text}"
-    );
+    let result = fixture::speaker()?.accept("interactive-fixture");
+    let accepted = result.accepted();
+    assert!(matches!(accepted.mode, OverrideMode::Explicit));
+    assert_eq!(accepted.operator, "interactive-fixture");
+    assert_eq!(accepted.mapping["PAR0"], SpeakerAction::Drop);
+    assert_eq!(accepted.mapping["PAR1"], SpeakerAction::Rename);
+    assert_eq!(accepted.adult_roles["PAR1"].code, "INV");
+    assert_eq!(accepted.adult_roles["PAR1"].tag, "Investigator");
     Ok(())
 }
 
@@ -626,12 +592,13 @@ fn adjudicate_interactive_accepts_suggested() -> Result<(), TestError> {
 /// entry's `adult_roles` map, PAR0 renamed to INV/Investigator and
 /// PAR1 renamed to FAT/Father (Task 8's multi-adult representation,
 /// which replaced the earlier single shared `inserted_role` field).
-const FIX_PENDING_MULTI_ADULT: &str = r#"schema_version = 2
+const FIX_PENDING_MULTI_ADULT: &str = r#"schema_version = 3
 
 [[entries]]
 session_id = "session-410-multi-adult"
 kind = "speaker-id-low-confidence"
 created_at = "2026-05-27T11:00:00Z"
+engine = "deterministic"
 threshold_used = 2.0
 margin = 1.82
 
@@ -646,7 +613,7 @@ PAR1 = 0.5457
 
 /// Scripted decision fixture: accept-suggested for the multi-adult
 /// session, no note.
-const FIX_SCRIPTED_ACCEPT_SUGGESTED_MULTI_ADULT: &str = r#"schema_version = 1
+const FIX_SCRIPTED_ACCEPT_SUGGESTED_MULTI_ADULT: &str = r#"schema_version = 2
 
 [[decisions]]
 session_id = "session-410-multi-adult"
@@ -662,74 +629,30 @@ choice = { kind = "accept-suggested" }
 /// `apply_decision_accept_suggested_preserves_full_adult_roles_map`
 /// test in `talkbank-transform`; this test exercises the real CLI
 /// binary's file-I/O glue end to end.
+/// Guards: Scripted acceptance publishes both distinct adult roles intact
+/// Kind: journey
+/// Not a type: The private fixture module exposes source-selected Speaker MultiAdult and ParentRole
+///   capabilities. Each consumes into its permitted native review operation. Only successful child
+///   completion followed by actual empty-queue and matching-session readback constructs
+///   ResolvedReview. Its recorded outcome stays with the producing fixture.  A current script must
+///   publish PAR0 INV Investigator and PAR1 FAT Father as separate rename actions with the exact
+///   operator and explicit mode.
+/// State: A source-selected multi-adult fixture owns its harness directory pending and script bytes
+///   plus actual output files. Script preservation and typed readback follow native success.
+/// Concurrency: [chatter-adjudication-tests-isolation-2]
 #[test]
 fn adjudicate_scripted_accepts_suggested_multi_adult() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let pending = dir.path().join("pending.toml");
-    let scripted = dir.path().join("scripted.toml");
-    let overrides = dir.path().join("batch.overrides.toml");
-    fs::write(&pending, FIX_PENDING_MULTI_ADULT)?;
-    fs::write(&scripted, FIX_SCRIPTED_ACCEPT_SUGGESTED_MULTI_ADULT)?;
-
-    harness
-        .chatter_cmd()
-        .args(["experimental", "review", "scripted"])
-        .arg(&pending)
-        .arg("--override-file")
-        .arg(&overrides)
-        .arg("--script")
-        .arg(&scripted)
-        .arg("--operator")
-        .arg("test-fixture-multi-adult")
-        .assert()
-        .success();
-
-    // Override file exists with the resolved entry.
-    assert!(overrides.exists(), "override file should be written");
-    let overrides_text = fs::read_to_string(&overrides)?;
-    assert!(
-        overrides_text.contains("session-410-multi-adult"),
-        "override file should carry the resolved session ID:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("\"explicit\""),
-        "AcceptSuggested decision should record as mode=explicit:\n{overrides_text}"
-    );
-
-    // Both adult roles must survive intact: PAR0 -> INV/Investigator
-    // and PAR1 -> FAT/Father, not collapsed to a single shared role.
-    assert!(
-        overrides_text.contains("\"INV\""),
-        "override file should carry PAR0's inserted_role.code INV:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("\"Investigator\""),
-        "override file should carry PAR0's inserted_role.tag Investigator:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("\"FAT\""),
-        "override file should carry PAR1's inserted_role.code FAT:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("\"Father\""),
-        "override file should carry PAR1's inserted_role.tag Father:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("test-fixture-multi-adult"),
-        "override file should carry the --operator value:\n{overrides_text}"
-    );
-
-    // Pending file has been rewritten without the resolved entry.
-    let pending_text = fs::read_to_string(&pending)?;
-    assert!(
-        !pending_text.contains("session-410-multi-adult"),
-        "pending file should no longer carry the resolved session:\n{pending_text}"
-    );
-    assert!(
-        pending_text.contains("schema_version"),
-        "pending file should still declare schema_version after rewrite:\n{pending_text}"
-    );
+    let result = fixture::multi_adult()?.accept("test-fixture-multi-adult")?;
+    let accepted = result.accepted();
+    assert!(matches!(accepted.mode, OverrideMode::Explicit));
+    assert_eq!(accepted.operator, "test-fixture-multi-adult");
+    assert_eq!(accepted.mapping.len(), 2);
+    assert_eq!(accepted.adult_roles.len(), 2);
+    for (speaker, code, tag) in [("PAR0", "INV", "Investigator"), ("PAR1", "FAT", "Father")] {
+        assert_eq!(accepted.mapping[speaker], SpeakerAction::Rename);
+        assert_eq!(accepted.adult_roles[speaker].code, code);
+        assert_eq!(accepted.adult_roles[speaker].tag, tag);
+    }
     Ok(())
 }
 
@@ -737,11 +660,12 @@ fn adjudicate_scripted_accepts_suggested_multi_adult() -> Result<(), TestError> 
 /// entry. The pipeline identified a parent speaker but doesn't know
 /// whether to label them `MOT`, `FAT`, or another role.
 #[cfg(unix)]
-const FIX_PENDING_PARENT_ROLE: &str = r#"schema_version = 2
+const FIX_PENDING_PARENT_ROLE: &str = r#"schema_version = 3
 
 [[entries]]
 session_id = "session-307-parent"
 created_at = "2026-05-27T12:00:00Z"
+engine = "deterministic"
 kind = "parent-role-lookup"
 donor_speaker = "PAR"
 
@@ -754,53 +678,26 @@ PAR = "rename"
 /// pending entries. The operator types the role on stdin; the override
 /// file records the chosen role paired with the pre-set speaker mapping.
 #[cfg(unix)]
+/// Guards: Terminal parent choice records the selected role and complete note
+/// Kind: journey
+/// Not a type: The private fixture module exposes source-selected Speaker MultiAdult and ParentRole
+///   capabilities. Each consumes into its permitted native review operation. Only successful child
+///   completion followed by actual empty-queue and matching-session readback constructs
+///   ResolvedReview. Its recorded outcome stays with the producing fixture.  Actual choose bytes
+///   must publish PAR MOT Mother with the pending rename action and exact contributor-data-sheet
+///   note and operator.
+/// State: A source-selected parent-role fixture owns its harness directory pending file and real
+///   PTY. Prompt synchronization and native typed document readback qualify the route.
+/// Concurrency: [chatter-adjudication-tests-isolation-2]
 #[test]
 fn adjudicate_interactive_chooses_role() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let pending = dir.path().join("pending.toml");
-    let overrides = dir.path().join("batch.overrides.toml");
-    fs::write(&pending, FIX_PENDING_PARENT_ROLE)?;
-
-    let status = harness
-        .chatter_cmd()
-        .args(["experimental", "review", "interactive"])
-        .arg(&pending)
-        .arg("--override-file")
-        .arg(&overrides)
-        .arg("--operator")
-        .arg("parent-role-fixture")
-        .at_terminal()
-        .answer_after(
-            b"Decision [",
-            b"choose PAR:MOT:Mother contributor data sheet\n",
-        )
-        .wait();
-    assert!(status.success(), "{status:?}");
-
-    let overrides_text = fs::read_to_string(&overrides)?;
-    assert!(
-        overrides_text.contains("session-307-parent"),
-        "override file should carry the resolved parent-role session:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("\"MOT\"") && overrides_text.contains("\"Mother\""),
-        "override file should record the chosen role (MOT/Mother):\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("contributor data sheet"),
-        "operator note should be recorded:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("parent-role-fixture"),
-        "operator field should be the --operator value:\n{overrides_text}"
-    );
-
-    let pending_text = fs::read_to_string(&pending)?;
-    assert!(
-        !pending_text.contains("session-307-parent"),
-        "pending file should no longer carry the resolved session:\n{pending_text}"
-    );
+    let result = fixture::parent()?.choose("parent-role-fixture");
+    let accepted = result.accepted();
+    assert_eq!(accepted.operator, "parent-role-fixture");
+    assert_eq!(accepted.mapping["PAR"], SpeakerAction::Rename);
+    assert_eq!(accepted.adult_roles["PAR"].code, "MOT");
+    assert_eq!(accepted.adult_roles["PAR"].tag, "Mother");
+    assert_eq!(accepted.note.as_deref(), Some("contributor data sheet"));
     Ok(())
 }
 
@@ -811,70 +708,28 @@ fn adjudicate_interactive_chooses_role() -> Result<(), TestError> {
 /// operator looked at the algorithm's suggestion, decided it was
 /// wrong, and supplies the mapping + per-speaker roles directly.
 #[cfg(unix)]
+/// Guards: Terminal override replaces the suggestion and preserves the operator note
+/// Kind: journey
+/// Not a type: The private fixture module exposes source-selected Speaker MultiAdult and ParentRole
+///   capabilities. Each consumes into its permitted native review operation. Only successful child
+///   completion followed by actual empty-queue and matching-session readback constructs
+///   ResolvedReview. Its recorded outcome stays with the producing fixture.  Actual override bytes
+///   must swap the two actions publish PAR0 MOT Mother and retain the whole audio-review note and
+///   exact operator in explicit mode.
+/// State: A source-selected single-speaker fixture owns native files isolated command configuration
+///   and a PTY. Raw interactive bytes are sent only after the observed prompt.
+/// Concurrency: [chatter-adjudication-tests-isolation-2]
 #[test]
 fn adjudicate_interactive_override_mapping() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let pending = dir.path().join("pending.toml");
-    let overrides = dir.path().join("batch.overrides.toml");
-    fs::write(&pending, FIX_PENDING_ONE_SPEAKER_ID)?;
-
-    // The cycle-18 pending fixture suggests PAR0=drop, PAR1=rename
-    // with PAR1's role INV:Investigator. The operator overrides:
-    // PAR0=rename, PAR1=drop, and assigns PAR0 the role MOT:Mother
-    // (SPK:CODE:TAG syntax), with a multi-word note.
-    let status = harness
-        .chatter_cmd()
-        .args(["experimental", "review", "interactive"])
-        .arg(&pending)
-        .arg("--override-file")
-        .arg(&overrides)
-        .arg("--operator")
-        .arg("override-fixture")
-        .at_terminal()
-        .answer_after(
-            b"Decision [",
-            b"override PAR0:MOT:Mother PAR0=rename PAR1=drop audio review confirms swap\n",
-        )
-        .wait();
-    assert!(status.success(), "{status:?}");
-
-    let overrides_text = fs::read_to_string(&overrides)?;
-    assert!(
-        overrides_text.contains("session-102-t1"),
-        "override file should carry the resolved session:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("\"explicit\""),
-        "interactive OverrideMapping should record as mode=explicit:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("\"MOT\"") && overrides_text.contains("\"Mother\""),
-        "override file should record the operator's inserted_role:\n{overrides_text}"
-    );
-    assert!(
-        // PAR0 should now be "rename", the inverse of the suggestion.
-        overrides_text.contains("PAR0 = \"rename\"")
-            || overrides_text.contains("PAR0=\"rename\"")
-            || overrides_text.contains("\"PAR0\" = \"rename\""),
-        "override file should record PAR0 as rename per the override mapping:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("PAR1 = \"drop\"")
-            || overrides_text.contains("PAR1=\"drop\"")
-            || overrides_text.contains("\"PAR1\" = \"drop\""),
-        "override file should record PAR1 as drop per the override mapping:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("audio review confirms swap"),
-        "multi-word note should be recorded:\n{overrides_text}"
-    );
-
-    let pending_text = fs::read_to_string(&pending)?;
-    assert!(
-        !pending_text.contains("session-102-t1"),
-        "pending file should no longer carry the resolved session:\n{pending_text}"
-    );
+    let result = fixture::speaker()?.override_mapping("override-fixture");
+    let accepted = result.accepted();
+    assert!(matches!(accepted.mode, OverrideMode::Explicit));
+    assert_eq!(accepted.mapping["PAR0"], SpeakerAction::Rename);
+    assert_eq!(accepted.mapping["PAR1"], SpeakerAction::Drop);
+    assert_eq!(accepted.adult_roles["PAR0"].code, "MOT");
+    assert_eq!(accepted.adult_roles["PAR0"].tag, "Mother");
+    assert_eq!(accepted.note.as_deref(), Some("audio review confirms swap"));
+    assert_eq!(accepted.operator, "override-fixture");
     Ok(())
 }
 
@@ -906,6 +761,16 @@ impl TerminalReview for assert_cmd::Command {
     }
 }
 
+/// Guards: Interactive review refuses piped decisions and preserves pending work
+/// Kind: contract
+/// Not a type: Production destination admission retains native file identities before prompting or
+///   writing. Adjudication completion consumes its decision source and requires all decisions to be
+///   consumed before native publication. These proofs cannot freeze later filesystem observations
+///   or admit raw operator bytes statically.  Actual piped accept bytes must fail with status two
+///   and the terminal requirement before pending mutation or override creation.
+/// State: One isolated harness and directory retain pending input. The real child stdin pipe and
+///   captured stderr qualify terminal detection. No PTY is supplied.
+/// Concurrency: [chatter-adjudication-tests-isolation]
 #[test]
 fn interactive_review_refuses_a_pipe_without_touching_inputs() -> Result<(), TestError> {
     let harness = CliHarness::new()?;

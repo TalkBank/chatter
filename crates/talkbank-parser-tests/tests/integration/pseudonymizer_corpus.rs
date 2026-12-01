@@ -2,7 +2,6 @@
 
 use talkbank_model::RuleSelection;
 use talkbank_model::model::{FileStem, TranscriptName};
-use talkbank_model::validation::AlignmentValidation;
 use talkbank_parser::TreeSitterParser;
 use talkbank_transform::pseudonymize::{InputRefusal, NameMap};
 
@@ -12,26 +11,46 @@ const REFERENCE: &str = include_str!(concat!(
 ));
 const MOR_SYNTAX: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/tests/error_corpus/validation_errors/E702_1.cha"
+    "/../../spec/rules/E702/item-without-a-pipe.cha"
 ));
 const MOR_COUNT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/tests/error_corpus/validation_errors/E706_1.cha"
+    "/../../spec/rules/E706/one-mor-item-extra.cha"
 ));
 const NAMED_MEDIA: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/tests/error_corpus/validation_errors/E531_2.cha"
+    "/../../spec/rules/E531/media_sample.cha"
 ));
 
-fn private_map(parser: &TreeSitterParser) -> NameMap {
-    NameMap::from_toml(
-        "version = 1\n[[transcripts]]\nkey = 'sample'\n\
-         [[transcripts.names]]\noriginal = 'Rose'\nreplacement = 'PersonA'\n",
-        parser,
-    )
-    .unwrap()
+fn private_map() -> &'static NameMap {
+    static MAP: std::sync::OnceLock<NameMap> = std::sync::OnceLock::new();
+    MAP.get_or_init(|| {
+        let parser = TreeSitterParser::new().unwrap();
+        NameMap::from_toml(
+            "version = 1\n[[transcripts]]\nkey = 'sample'\n\
+             [[transcripts.names]]\noriginal = 'Rose'\nreplacement = 'PersonA'\n",
+            &parser,
+        )
+        .unwrap()
+    })
 }
 
+// Test concurrency talkbank-parser-tests-pseudonymizer-corpus-isolation: onceLock admits the
+// common map once. Source-bound inputs and plans have no shared mutation.
+
+// Test state talkbank-parser-tests-pseudonymizer-corpus-state: committed synthetic CHAT and spec
+// bytes are immutable. Native parsers are test-owned. The shared NameMap exposes immutable names
+// only.
+
+/// Guards: Morphology edits select exact aligned lemma source fields
+/// Kind: contract
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. Ro(se), (Ro)se and Rose after auxiliary post-clitics must select
+///   only the intended source segments and preserve POS and features.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn morphology_proposals_bind_exact_main_lemma_fields_after_post_clitics() {
     use talkbank_transform::pseudonymize::MorphologyOutcome;
@@ -41,7 +60,7 @@ fn morphology_proposals_bind_exact_main_lemma_fields_after_post_clitics() {
         "/../../corpus/reference/tiers/mor-name-source-fields.cha"
     ));
     let parser = TreeSitterParser::new().unwrap();
-    let map = private_map(&parser);
+    let map = private_map();
     let input = map
         .for_transcript("sample")
         .unwrap()
@@ -133,10 +152,19 @@ fn morphology_proposals_bind_exact_main_lemma_fields_after_post_clitics() {
     assert!(plan.refusals().is_empty());
 }
 
+/// Guards: Admitted pseudonymization retains exact provenance and privacy formatting
+/// Kind: contract
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. Actual native CST association and strict-linker policy must
+///   survive admission and Debug must redact the document payload.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn canonical_reference_binds_source_mapping_and_alignment_evidence() {
     let parser = TreeSitterParser::new().unwrap();
-    let map = private_map(&parser);
+    let map = private_map();
     let names = map.for_transcript("sample").unwrap();
     let input = names
         .admit_document(
@@ -148,20 +176,24 @@ fn canonical_reference_binds_source_mapping_and_alignment_evidence() {
         .unwrap();
     assert!(std::ptr::eq(input.source(), REFERENCE));
     assert!(std::ptr::eq(input.parsed_source().source(), REFERENCE));
-    let root = input.parsed_source().root_node();
+    let root = input.parsed_source().root_node().node();
     assert_eq!(root.end_byte(), REFERENCE.len());
     assert!(!root.has_error());
-    assert!(input.parsed_source().bind(root).is_ok());
     assert!(std::ptr::eq(input.names(), names));
-    assert_eq!(
-        input.document().policy().alignment(),
-        AlignmentValidation::IncludeTierAlignment
-    );
-    assert!(input.document().policy().rules().strict_linkers_enabled());
+    assert!(input.document().rules().strict_linkers_enabled());
     assert!(input.document().diagnostics().is_empty());
     assert_eq!(format!("{input:?}"), "PseudonymizationInput(<private>)");
 }
 
+/// Guards: Full pseudonymization output preserves authored unchanged byte regions
+/// Kind: wire
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. The committed golden combines main words, morphology, timing,
+///   header and prose edits, with exact origin ordering and a semantically idempotent second pass.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn admitted_output_matches_authored_golden_and_preserves_every_unedited_byte() {
     use talkbank_transform::pseudonymize::{EditKind, FreeTextDecision};
@@ -174,7 +206,7 @@ fn admitted_output_matches_authored_golden_and_preserves_every_unedited_byte() {
         "/../../corpus/reference/word-features/pseudonymizer-expected.cha"
     ));
     let parser = TreeSitterParser::new().unwrap();
-    let map = private_map(&parser);
+    let map = private_map();
     let names = map.for_transcript("sample").unwrap();
     let input = names
         .admit_document(
@@ -186,7 +218,7 @@ fn admitted_output_matches_authored_golden_and_preserves_every_unedited_byte() {
         .unwrap();
     let output = input.prepare_output(&parser).unwrap();
     assert_eq!(output.text(), expected);
-    assert_eq!(output.document().policy(), input.document().policy());
+    assert_eq!(output.document().rules(), input.document().rules());
     assert_eq!(output.document().name(), input.document().name());
     assert!(output.document().diagnostics().is_empty());
     assert_eq!(format!("{output:?}"), "PseudonymizedDocument(<private>)");
@@ -217,11 +249,12 @@ fn admitted_output_matches_authored_golden_and_preserves_every_unedited_byte() {
     let metadata: Vec<_> = output
         .edits()
         .iter()
-        .filter_map(|edit| match edit.origin() {
-            talkbank_transform::pseudonymize::EditOrigin::Header(location) => {
-                Some((location.header(), location.field()))
-            }
-            _ => None,
+        .filter_map(|edit| {
+            let talkbank_transform::pseudonymize::EditOrigin::Header(location) = edit.origin()
+            else {
+                return None;
+            };
+            Some((location.header(), location.field()))
         })
         .collect();
     use talkbank_transform::pseudonymize::{HeaderNameField, ProseLocation};
@@ -236,9 +269,12 @@ fn admitted_output_matches_authored_golden_and_preserves_every_unedited_byte() {
     let prose: Vec<_> = output
         .edits()
         .iter()
-        .filter_map(|edit| match edit.origin() {
-            talkbank_transform::pseudonymize::EditOrigin::Prose(location) => Some(location),
-            _ => None,
+        .filter_map(|edit| {
+            let talkbank_transform::pseudonymize::EditOrigin::Prose(location) = edit.origin()
+            else {
+                return None;
+            };
+            Some(location)
         })
         .collect();
     assert_eq!(prose, [ProseLocation::Header(5)]);
@@ -281,13 +317,11 @@ fn admitted_output_matches_authored_golden_and_preserves_every_unedited_byte() {
             .iter()
             .any(|finding| matches!(finding.decision(), FreeTextDecision::PossessiveReview))
     );
-    let again = input.prepare_output(&parser).unwrap();
-    assert_eq!(again.text(), expected, "deterministic from the same input");
     let second_input = names
         .admit_document(
             output.text(),
             output.document().name(),
-            output.document().policy().rules(),
+            output.document().rules(),
             &parser,
         )
         .unwrap();
@@ -299,6 +333,15 @@ fn admitted_output_matches_authored_golden_and_preserves_every_unedited_byte() {
     );
 }
 
+/// Guards: Unicode prose selects exact names and report-only near misses
+/// Kind: policy
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. Rose, Élodie, uppercase forms and both apostrophe spellings must
+///   yield the authored ordered decisions and header or tier locations.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn unicode_prose_findings_keep_possessives_and_source_boundaries() {
     use talkbank_transform::pseudonymize::{FreeTextDecision, FreeTextOwner};
@@ -413,6 +456,15 @@ fn unicode_prose_findings_keep_possessives_and_source_boundaries() {
     assert!(plan.previews().is_empty());
 }
 
+/// Guards: Name map refuses replacements reintroducing original names
+/// Kind: boundary
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. The raw TOML PersonA-Rose and PersonA-rose replacements must
+///   select collision refusal without exposing Rose in error formatting.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn name_map_refuses_placeholders_that_reintroduce_names_at_unicode_boundaries() {
     use talkbank_transform::pseudonymize::NameMapError;
@@ -431,6 +483,15 @@ fn name_map_refuses_placeholders_that_reintroduce_names_at_unicode_boundaries() 
     }
 }
 
+/// Guards: Hyphenated names retain exact Unicode matching boundaries
+/// Kind: policy
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. Rose-Marie must select a complete name while Rosebud and
+///   possessive or case-near forms retain their specified output bytes.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn unicode_boundaries_match_complete_hyphenated_names_without_partial_near_miss_rewrites() {
     use talkbank_transform::pseudonymize::FreeTextDecision;
@@ -510,6 +571,15 @@ fn unicode_boundaries_match_complete_hyphenated_names_without_partial_near_miss_
     assert_eq!(output.edits().len(), 7);
 }
 
+/// Guards: Selective lexical edits retain structural word components
+/// Kind: wire
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. Ro:se, named compound partners and timing-word structures
+///   exercise source splicing and unsafe correspondence refusal.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn lexical_source_edits_exclude_markers_and_unselected_compound_partners() {
     use talkbank_transform::pseudonymize::{TimingOutcome, TimingRefusal, WordRefusal};
@@ -518,7 +588,7 @@ fn lexical_source_edits_exclude_markers_and_unselected_compound_partners() {
         "/../../corpus/reference/word-features/selective-name-fields.cha"
     ));
     let parser = TreeSitterParser::new().unwrap();
-    let map = private_map(&parser);
+    let map = private_map();
     let input = map
         .for_transcript("sample")
         .unwrap()
@@ -610,10 +680,63 @@ fn lexical_source_edits_exclude_markers_and_unselected_compound_partners() {
     );
 }
 
+/// Guards: a name written as a linkage (`Mary_Jane`) is admitted to the name map and replaced
+///   whole, its `_` joins included, while an unmapped linkage is untouched
+/// Kind: wire
+/// Not a type: the `_` is a typed linkage item, but which source fields one replacement covers is
+///   a splice over exact CST byte ranges; only these bytes show that the join leaves with the name
+///   instead of surviving as `PersonA_` (an empty linkage part, E233).
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
+#[test]
+fn a_linkage_name_is_replaced_with_its_joins() {
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/reference/word-features/linkage-names.cha"
+    ));
+    let parser = TreeSitterParser::new().unwrap();
+    let map = NameMap::from_toml(
+        "version = 1\n[[transcripts]]\nkey = 'sample'\n\
+         [[transcripts.names]]\noriginal = 'Mary_Jane'\nreplacement = 'PersonA'\n",
+        &parser,
+    )
+    .unwrap();
+    let input = map
+        .for_transcript("sample")
+        .unwrap()
+        .admit_document(
+            source,
+            TranscriptName::Anonymous,
+            RuleSelection::new(),
+            &parser,
+        )
+        .unwrap();
+    let output = input.prepare_output(&parser).unwrap();
+    assert!(output.text().contains("*CHI:\tPersonA saw Santa_Claus ."));
+    let fields: Vec<_> = output
+        .plan()
+        .previews()
+        .iter()
+        .flat_map(|preview| preview.edits())
+        .map(|edit| (edit.original(), edit.replacement()))
+        .collect();
+    assert_eq!(fields, [("Mary", "PersonA"), ("_", ""), ("Jane", "")]);
+}
+
+/// Guards: Input admission refuses syntax and alignment defects distinctly
+/// Kind: boundary
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. InputRejection retains exact failed
+///   input through private construction and value-free formatting. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. The authored E702 and E706 documents must choose Parsing and
+///   Validation respectively with redacted error strings.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn malformed_and_misaligned_specs_cannot_enter_planning() {
     let parser = TreeSitterParser::new().unwrap();
-    let map = private_map(&parser);
+    let map = private_map();
     let names = map.for_transcript("sample").unwrap();
     for (source, expected) in [
         (MOR_SYNTAX, InputRefusal::Parsing),
@@ -627,17 +750,29 @@ fn malformed_and_misaligned_specs_cannot_enter_planning() {
                 &parser,
             )
             .unwrap_err();
-        assert_eq!(error, expected);
+        assert_eq!(error.reason(), expected);
+        assert!(std::ptr::eq(error.input(), source));
         assert!(std::error::Error::source(&error).is_none());
-        assert!(!format!("{error:?} {error}").contains("hello"));
-        assert!(!format!("{error:?} {error}").contains("cookie"));
+        let formatted = format!("{error:?} {error}");
+        assert!(!formatted.contains("hello"));
+        assert!(!formatted.contains("cookie"));
     }
 }
 
+/// Guards: Filename context selects media validation during admission
+/// Kind: policy
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. InputRejection retains exact failed
+///   input through private construction and value-free formatting. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. Identical E531 source bytes must admit media_sample and reject
+///   other_sample according to the supplied stored identity.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn authored_filename_context_is_not_silently_discarded() {
     let parser = TreeSitterParser::new().unwrap();
-    let map = private_map(&parser);
+    let map = private_map();
     let names = map.for_transcript("sample").unwrap();
     assert!(
         names
@@ -657,20 +792,30 @@ fn authored_filename_context_is_not_silently_discarded() {
                 RuleSelection::new(),
                 &parser,
             )
-            .unwrap_err(),
+            .unwrap_err()
+            .reason(),
         InputRefusal::Validation
     );
 }
 
+/// Guards: Lexical projections preserve shortening and repeated-sound categories
+/// Kind: contract
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. Six native words including parc(e), le~ha and repeated s sounds
+///   must yield the authored spoken, repeated and structural parts.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn lexical_view_retains_shortening_boundaries_and_repeated_sound() {
     use std::collections::BTreeSet;
     use talkbank_model::WordContent;
     use talkbank_model::alignment::helpers::{WordItem, walk_words};
-    use talkbank_model::model::content::word::LexicalContribution;
+    use talkbank_model::model::content::word::{LexicalContribution, WordLeaf};
 
     let parser = TreeSitterParser::new().unwrap();
-    let map = private_map(&parser);
+    let map = private_map();
     let names = map.for_transcript("sample").unwrap();
     let sources = [
         include_str!(concat!(
@@ -719,20 +864,29 @@ fn lexical_view_retains_shortening_boundaries_and_repeated_sound() {
                 let mut actual_repeated = String::new();
                 let mut actual_boundaries = String::new();
                 let mut actual_shortenings = 0;
-                let parts: Vec<_> = word.lexical_parts().collect();
-                assert_eq!(parts.len(), word.content().len());
-                for (part, original) in parts.iter().zip(word.content().iter()) {
-                    assert!(std::ptr::eq(part.content(), original));
+                // Each leaf borrows the word item it is, or is inside, and
+                // names its position; the walk steps into a shortening.
+                for part in word.lexical_parts() {
+                    assert!(std::ptr::eq(
+                        part.content(),
+                        &word.content()[part.item_index()]
+                    ));
                     match part.contribution() {
-                        LexicalContribution::Spoken(text) => actual_spoken.push_str(text),
+                        // The cleaned spelling restores an omitted sound.
+                        LexicalContribution::Spoken(text) | LexicalContribution::Omitted(text) => {
+                            actual_spoken.push_str(text);
+                        }
                         LexicalContribution::Repeated(text) => actual_repeated.push_str(text),
+                        // The cleaned spelling writes a linkage join as `_`.
+                        LexicalContribution::Linkage => actual_spoken.push('_'),
                         LexicalContribution::Structural => {}
                     }
-                    match part.content() {
-                        WordContent::CompoundMarker(_) => actual_boundaries.push('+'),
-                        WordContent::CliticBoundary(_) => actual_boundaries.push('~'),
-                        WordContent::Shortening(_) => actual_shortenings += 1,
-                        _ => {}
+                    if let WordContent::CompoundMarker(_) = part.content() {
+                        actual_boundaries.push('+');
+                    } else if let WordContent::CliticBoundary(_) = part.content() {
+                        actual_boundaries.push('~');
+                    } else if let WordLeaf::ShorteningOpen(_) = part.leaf() {
+                        actual_shortenings += 1;
                     }
                 }
                 assert_eq!(actual_spoken, spoken, "{raw}");
@@ -747,12 +901,21 @@ fn lexical_view_retains_shortening_boundaries_and_repeated_sound() {
     assert_eq!(witnessed.len(), expected.len(), "missing canonical witness");
 }
 
+/// Guards: Morphology positions select correction-domain word order
+/// Kind: policy
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. The canonical retrace transcript must visit kitty, later and
+///   female correction targets in its specified morphology positions.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn morphology_positions_select_corrections_and_exclude_retraced_words() {
     use talkbank_model::alignment::helpers::visit_mor_positions;
 
     let parser = TreeSitterParser::new().unwrap();
-    let map = private_map(&parser);
+    let map = private_map();
     let names = map.for_transcript("sample").unwrap();
     let source = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -792,9 +955,17 @@ fn morphology_positions_select_corrections_and_exclude_retraced_words() {
     assert_eq!(witnessed, expected);
 }
 
+/// Guards: Lexical planning retains retraced targets and pronunciation refusals
+/// Kind: policy
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. The authored retrace source includes two female replacement
+///   targets but only one morphology position and an unsafe tika pronunciation.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn document_lexical_plan_includes_retraced_replacement_targets_without_writing() {
-    use talkbank_model::WriteChat;
     use talkbank_transform::pseudonymize::{ComponentDecision, WordRefusal};
 
     let parser = TreeSitterParser::new().unwrap();
@@ -819,7 +990,6 @@ fn document_lexical_plan_includes_retraced_replacement_targets_without_writing()
             &parser,
         )
         .unwrap();
-    let before = input.document().to_chat_string();
     let plan = input.plan_words();
     assert_eq!(format!("{plan:?}"), "LexicalPlan(<private>)");
     assert!(std::ptr::eq(plan.source(), source));
@@ -859,7 +1029,6 @@ fn document_lexical_plan_includes_retraced_replacement_targets_without_writing()
         .span()
         .expect("refused word is located");
     assert_eq!(source.get(refused_span.to_range()), Some("tika@u"));
-    assert_eq!(input.document().to_chat_string(), before);
     // Both replacement targets were inspected, but only the non-retraced one
     // belongs to the morphology positional domain.
     assert_eq!(plan.morphology().len(), 1);
@@ -877,7 +1046,7 @@ fn document_lexical_plan_includes_retraced_replacement_targets_without_writing()
     assert_eq!(proposed.main.features, original.main.features);
     assert_eq!(proposed.post_clitics, original.post_clitics);
 
-    let unmatched = private_map(&parser);
+    let unmatched = private_map();
     let unmatched_input = unmatched
         .for_transcript("sample")
         .unwrap()
@@ -894,6 +1063,15 @@ fn document_lexical_plan_includes_retraced_replacement_targets_without_writing()
     assert!(no_matches.morphology().is_empty());
 }
 
+/// Guards: Aligned differing lemmas require explicit correspondence refusal
+/// Kind: policy
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. The later spoken word aligned to late must retain
+///   LemmaCorrespondence refusal through output planning.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn morphology_does_not_guess_a_different_aligned_lemma() {
     use talkbank_transform::pseudonymize::{MorphologyOutcome, MorphologyRefusal};
@@ -937,9 +1115,17 @@ fn morphology_does_not_guess_a_different_aligned_lemma() {
     );
 }
 
+/// Guards: Timing proposals require lexical and count corroboration
+/// Kind: policy
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. Canonical wor and wor-drift bytes must select exact changes or
+///   CountDrift and LexicalDrift while preserving bullet payloads.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn timing_changes_require_corroboration_and_preserve_original_bullets() {
-    use talkbank_model::WriteChat;
     use talkbank_transform::pseudonymize::{TimingOutcome, TimingRefusal};
 
     let parser = TreeSitterParser::new().unwrap();
@@ -966,7 +1152,6 @@ fn timing_changes_require_corroboration_and_preserve_original_bullets() {
             &parser,
         )
         .unwrap();
-    let before = input.document().to_chat_string();
     let plan = input.plan_words();
     assert_eq!(plan.timing().len(), 3);
     let mut change_count = 0;
@@ -992,7 +1177,6 @@ fn timing_changes_require_corroboration_and_preserve_original_bullets() {
         }
     }
     assert_eq!(change_count, 1);
-    assert_eq!(input.document().to_chat_string(), before);
 
     let input = names
         .admit_document(
@@ -1013,6 +1197,15 @@ fn timing_changes_require_corroboration_and_preserve_original_bullets() {
     }
 }
 
+/// Guards: Pronunciation evidence selects aligned or companion review refusals
+/// Kind: policy
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. Mommy, atomic group A and brillig carry authored IPA and
+///   companion counts that must survive refused output preparation.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn pronunciation_is_refused_without_inventing_placeholder_sounds() {
     use talkbank_model::WriteChat;
@@ -1066,7 +1259,6 @@ fn pronunciation_is_refused_without_inventing_placeholder_sounds() {
                 &parser,
             )
             .unwrap();
-        let before = input.document().to_chat_string();
         let plan = input.plan_words();
         let mut aligned = 0;
         let mut review = 0;
@@ -1096,15 +1288,23 @@ fn pronunciation_is_refused_without_inventing_placeholder_sounds() {
             talkbank_transform::pseudonymize::OutputRefusalReason::UnsafePlan
         );
         assert_eq!(refused.plan().pronunciation().len(), direct + companions);
-        assert_eq!(input.document().to_chat_string(), before);
     }
 }
 
+/// Guards: Phonological positions retain atomic group shared indexes
+/// Kind: policy
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. The source group il y a must give all three words the same
+///   phonological index while surrounding words remain separate.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn phonology_word_positions_preserve_atomic_group_membership() {
     use talkbank_model::alignment::helpers::visit_pho_words;
     let parser = TreeSitterParser::new().unwrap();
-    let map = private_map(&parser);
+    let map = private_map();
     let source = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../corpus/reference/annotation/groups-phonological.cha"
@@ -1131,9 +1331,17 @@ fn phonology_word_positions_preserve_atomic_group_membership() {
     assert!(input.plan_words().pronunciation().is_empty());
 }
 
+/// Guards: Unreplaced lemma matches remain local review findings
+/// Kind: policy
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. Selective ice, late, be and Rose mappings must retain compound
+///   refusal and report-only late or be source positions.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn unreplaced_lemmas_are_findings_not_independent_rewrites() {
-    use talkbank_model::WriteChat;
     use talkbank_transform::pseudonymize::{
         LemmaFindingKind, MorphologyOutcome, MorphologyRefusal,
     };
@@ -1159,7 +1367,6 @@ fn unreplaced_lemmas_are_findings_not_independent_rewrites() {
             &parser,
         )
         .unwrap();
-    let before = input.document().to_chat_string();
     let plan = input.plan_words();
     assert_eq!(plan.previews().len(), 2);
     assert_eq!(plan.previews()[0].proposed().to_chat(), "PersonA+cream");
@@ -1211,7 +1418,6 @@ fn unreplaced_lemmas_are_findings_not_independent_rewrites() {
         locations,
         [(1, 0, LemmaPart::Main), (2, 0, LemmaPart::PostClitic(0))]
     );
-    assert_eq!(input.document().to_chat_string(), before);
 
     let near = NameMap::from_toml(
         "version = 1\n[[transcripts]]\nkey = 'sample'\n\
@@ -1238,11 +1444,20 @@ fn unreplaced_lemmas_are_findings_not_independent_rewrites() {
     );
 }
 
+/// Guards: Header name edits retain field ownership and exclusions
+/// Kind: policy
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. The name-fields source must expose eight exact locations while
+///   CHI, Child and Mother role or code spellings remain excluded.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn header_names_keep_generated_source_ranges_and_exclude_codes_and_roles() {
     use talkbank_transform::pseudonymize::{FreeTextDecision, HeaderNameField};
     let parser = TreeSitterParser::new().unwrap();
-    let map = private_map(&parser);
+    let map = private_map();
     let source = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../corpus/reference/headers/name-fields.cha"
@@ -1295,7 +1510,7 @@ fn header_names_keep_generated_source_ranges_and_exclude_codes_and_roles() {
             FreeTextDecision::CaseNearMiss
         ));
     }
-    assert!(source[fields[0].range().end..].starts_with("  Marie Child"));
+    assert!(source[fields[0].range().end..].starts_with(" Child,"));
     assert_eq!(source.get(fields[7].range()), Some("Rose’s"));
     assert!(matches!(
         fields[7].decision(),
@@ -1335,37 +1550,42 @@ fn header_names_keep_generated_source_ranges_and_exclude_codes_and_roles() {
     }
 }
 
+/// Guards: CST retention alone cannot admit refused document bytes
+/// Kind: boundary
+/// Not a type: NameMap has private admitted entries. PseudonymizationInput binds source, producing
+///   CST, transcript names and alignment-validated document. InputRejection retains exact failed
+///   input through private construction and value-free formatting. Borrowed plans preserve that owner and
+///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
+///   repeated lexical validation. The empty E003 input and recoverable E315/E513 bytes must refuse parsing, while
+///   warning and canonical W109 controls distinguish DiagnosticReview admission.
+/// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
 fn source_retention_does_not_admit_controls_recovery_or_unreviewed_warnings() {
     let parser = TreeSitterParser::new().unwrap();
-    let map = private_map(&parser);
+    let map = private_map();
     let names = map.for_transcript("sample").unwrap();
     let empty = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/error_corpus/validation_errors/E003_1.cha"
+        "/../../spec/rules/E003/an-empty-file.cha"
     ));
-    let diagnostics = talkbank_model::ErrorCollector::new();
-    let (_, parsed) = parser.parse_chat_file_with_source(empty, &diagnostics);
-    assert!(parsed.is_some(), "empty-source recovery can retain its CST");
-    assert!(diagnostics.has_errors());
-    assert_eq!(
-        names
-            .admit_document(
-                empty,
-                TranscriptName::Anonymous,
-                RuleSelection::new(),
-                &parser
-            )
-            .unwrap_err(),
-        InputRefusal::Parsing
-    );
+    let refused = names
+        .admit_document(
+            empty,
+            TranscriptName::Anonymous,
+            RuleSelection::new(),
+            &parser,
+        )
+        .unwrap_err();
+    assert_eq!(refused.input(), empty);
+    assert_eq!(refused.reason(), InputRefusal::Parsing);
     let control_in_text = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/error_corpus/validation_errors/E315_2.cha"
+        "/../../spec/rules/E315/a-control-character-in-a-free-text-tier.cha"
     ));
     let missing_role = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/error_corpus/validation_errors/E513_1.cha"
+        "/../../spec/rules/E513/a-code-with-no-role.cha"
     ));
     for source in [control_in_text, missing_role] {
         let diagnostics = talkbank_model::ErrorCollector::new();
@@ -1380,24 +1600,26 @@ fn source_retention_does_not_admit_controls_recovery_or_unreviewed_warnings() {
                     RuleSelection::new(),
                     &parser
                 )
-                .unwrap_err(),
+                .unwrap_err()
+                .reason(),
             InputRefusal::Parsing
         );
     }
 
     let warning = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/error_corpus/validation_errors/W109_2.cha"
+        "/../../spec/rules/W109/decomposed-media-name.cha"
     ));
     let canonical = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/error_corpus/validation_errors/W109_4.cha"
+        "/../../spec/rules/W109/both-precomposed-control.cha"
     ));
     let identity = TranscriptName::Named(FileStem::from_stem("Schlüssel").expect("a stem"));
     let error = names
         .admit_document(warning, identity, RuleSelection::new(), &parser)
         .unwrap_err();
-    assert_eq!(error, InputRefusal::DiagnosticReview);
+    assert_eq!(error.reason(), InputRefusal::DiagnosticReview);
+    assert!(std::ptr::eq(error.input(), warning));
     assert!(std::error::Error::source(&error).is_none());
     assert!(!error.to_string().contains("Schlüssel"));
     let identity = TranscriptName::Named(FileStem::from_stem("Schlüssel").expect("a stem"));

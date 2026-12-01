@@ -92,7 +92,22 @@ mod tests {
 
     use super::LanguageServices;
 
+    // Test concurrency backend-language-services-isolation: test-worker threads may already own
+    // initialized services. Assertions require reusable scoped access and safe nested refusal
+    // without depending on initializer order or clearing shared thread-local state.
+
+    // Test state backend-language-services-state: each contract uses the real thread-local native
+    // parser or highlighter because callback borrowing and reuse are observed.
+
     /// Parser access should succeed repeatedly on the same thread.
+    /// Guards: The retained thread-local parser remains usable across successive callbacks.
+    /// Kind: boundary
+    /// Not a type: LanguageServices keeps admitted native services in thread-local owners and lends
+    ///   them through scoped callbacks. A RefCell borrow guard protects reentrant mutable
+    ///   token-service access at the callback boundary. Two actual parses of the supplied hello
+    ///   document must both build a model through the same service owner.
+    /// State: [backend-language-services-state]
+    /// Concurrency: [backend-language-services-isolation]
     #[test]
     fn parser_service_parses_repeatedly() {
         let services = LanguageServices::new();
@@ -110,20 +125,31 @@ mod tests {
     }
 
     /// Semantic-token access should succeed repeatedly on the same thread.
+    /// Guards: Token service reuse rejects nested mutable access and recovers after the scoped
+    ///   refusal.
+    /// Kind: boundary
+    /// Not a type: LanguageServices keeps admitted native services in thread-local owners and lends
+    ///   them through scoped callbacks. A RefCell borrow guard protects reentrant mutable
+    ///   token-service access at the callback boundary. Actual full and ranged highlight callbacks
+    ///   must both produce tokens while a nested service call returns an error without poisoning
+    ///   the owner.
+    /// State: [backend-language-services-state]
+    /// Concurrency: [backend-language-services-isolation]
     #[test]
     fn semantic_tokens_service_highlights_repeatedly() {
         let services = LanguageServices::new();
         let text = "@UTF8\n@Begin\n*CHI:\thello .\n@End\n";
 
+        let index = crate::backend::utils::LineIndex::new(text);
         let first = services
-            .with_semantic_tokens_provider(|provider| provider.semantic_tokens_full(text))
+            .with_semantic_tokens_provider(|provider| provider.semantic_tokens_full(&index))
             .expect("semantic-tokens provider should initialize");
         let second = services
             .with_semantic_tokens_provider(|provider| {
                 let nested = services
-                    .with_semantic_tokens_provider(|nested| nested.semantic_tokens_full(text));
+                    .with_semantic_tokens_provider(|nested| nested.semantic_tokens_full(&index));
                 assert!(nested.is_err(), "nested access must fail without panicking");
-                provider.semantic_tokens_range(text, 0, text.len())
+                provider.semantic_tokens_range(&index, 0, text.len())
             })
             .expect("semantic-tokens provider should remain available");
 

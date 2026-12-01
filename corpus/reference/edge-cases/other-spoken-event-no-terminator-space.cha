@@ -10,18 +10,11 @@
 @Comment:	terminator stays separate, not absorbed into OSE text;
 @Comment:	2. word with lengthening colons (ah: a:h u:hhum): colons stay
 @Comment:	INSIDE the OSE word body since they mark vowel lengthening.
-@Comment:	Both variants are real wild-corpus shapes flagged by the re2c parity
-@Comment:	oracle on 2026-04-30. The narrow w_text fix regressed (1) without
-@Comment:	(2) so the right body production is `w_body` (the same one
-@Comment:	standalone_word uses), which stops at terminators but admits
-@Comment:	lengthening colons and CA word-internal markers.
+@Comment:	Use the standalone word body so lengthening remains part of
+@Comment:	the word and the following terminator stays separate.
 @Comment:	3. word carrying a @ form marker (anda@i, a:nda@i): the payload is a
 @Comment:	whole standalone_word, so it takes a form marker after the body, and
-@Comment:	`w_body` alone is one production short. Flagged by the same parity
-@Comment:	oracle on 2026-08-26, from rhd-data Spanish PerLA, where re2c failed
-@Comment:	the whole utterance with E253 "Word content cannot be empty"
-@Comment:	pointing at byte 0 of the file: a code and a position that both
-@Comment:	described something other than the input.
+@Comment:	The form marker belongs to the complete payload.
 *PAR:	easy &-you_know &*INV:oh_hm.
 *PAR:	yeah sure &*INV:ah.
 *PAR:	correct &*INV:yeah_mhm.

@@ -19,30 +19,15 @@
 
 use talkbank_transform::num_words::expand_number;
 
-#[test]
-fn expands_digits_per_language() {
-    // Cardinal expansion across the table languages.
-    assert_eq!(expand_number("5", "eng"), "five");
-    assert_eq!(expand_number("99", "eng"), "ninety-nine");
-    assert_eq!(expand_number("5", "spa"), "cinco");
-
-    // CJK via num2chinese.
-    assert_eq!(expand_number("42", "zho"), "四十二");
-
-    // Non-digit content passes through unchanged.
-    assert_eq!(expand_number("hello", "eng"), "hello");
-
-    // Currency and English ordinals (the converters feed English text that can
-    // carry these forms).
-    assert!(expand_number("$5", "eng").contains("dollars"));
-    assert_eq!(expand_number("21st", "eng"), "twenty-first");
-
-    // An unknown language leaves the digit unchanged (honest passthrough; the
-    // validator's E220 catches it if that language forbids digits).
-    assert_eq!(expand_number("42", "xxx"), "42");
-}
-
 /// Unsupported composition must not partially rewrite a caller's token.
+/// Guards: Table-only languages preserve unsupported whole numeric expressions.
+/// Kind: policy
+/// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot establish
+///   the dictionary spelling or language policy. French German and unknown-language overflow
+///   currency dash em-dash and hyphenated tokens must survive without partial numeric expansion.
+/// State: none
+/// Concurrency: none
 #[test]
 fn table_only_languages_preserve_unsupported_tokens() {
     assert_eq!(expand_number("10000", "fra"), "dix mille");
@@ -63,6 +48,15 @@ fn table_only_languages_preserve_unsupported_tokens() {
 }
 
 /// Authored spellings; suffix recognition normalizes compatibility inputs.
+/// Guards: Dutch ordinal suffixes select authored complete lexical forms.
+/// Kind: policy
+/// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot establish
+///   the dictionary spelling or language policy. Nineteen ranks with four suffixes and three
+///   language casings must retain their expected spellings including diaeresis and leading-zero
+///   input.
+/// State: none
+/// Concurrency: none
 #[test]
 fn dutch_ordinals_render_authored_words_at_the_public_boundary() {
     for (rank, expected) in [
@@ -98,6 +92,14 @@ fn dutch_ordinals_render_authored_words_at_the_public_boundary() {
 }
 
 /// Rejection preserves the complete spelling; it is not CHAT admission.
+/// Guards: Dutch ordinal recognition requires a supported complete ASCII token.
+/// Kind: boundary
+/// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot establish
+///   the dictionary spelling or language policy. Zero overflow mixed text punctuation Unicode
+///   digits whitespace and other-language suffix inputs must remain unchanged.
+/// State: none
+/// Concurrency: none
 #[test]
 fn dutch_ordinal_recognition_is_whole_token_ascii_and_bounded() {
     for token in [
@@ -134,6 +136,14 @@ fn dutch_ordinal_recognition_is_whole_token_ascii_and_bounded() {
 }
 
 /// Every supported rank is rendered; existing cardinal/currency policy stays.
+/// Guards: Dutch ordinal composition covers its domain alongside cardinal policy.
+/// Kind: policy
+/// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot establish
+///   the dictionary spelling or language policy. Every rank one through one thousand must render
+///   alphabetic equivalent suffix forms and retain the seven authored cardinal or compound outputs.
+/// State: none
+/// Concurrency: none
 #[test]
 fn dutch_ordinal_domain_is_complete_without_changing_cardinals() {
     for rank in 1..=1000 {

@@ -1,7 +1,7 @@
 //! CHAT serialization for scoped annotations (`[*]`, `[=]`, `[/]`, ...).
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Error_Coding>
 //!
 //! This module keeps display semantics centralized so annotation labels can be
@@ -20,7 +20,7 @@ impl ContentAnnotation {
     /// main-tier, bracketed, and replacement contexts.
     pub fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         match self {
-            ContentAnnotation::Error(error) => match error.code.as_ref() {
+            Self::Error(error) => match error.code.as_ref() {
                 None => w.write_str("[*]"),
                 Some(code) => {
                     w.write_str("[* ")?;
@@ -28,12 +28,12 @@ impl ContentAnnotation {
                     w.write_char(']')
                 }
             },
-            ContentAnnotation::Explanation(explanation) => {
+            Self::Explanation(explanation) => {
                 w.write_str("[= ")?;
                 w.write_str(&explanation.text)?;
                 w.write_char(']')
             }
-            ContentAnnotation::OverlapBegin(overlap) => {
+            Self::OverlapPrecedes(overlap) => {
                 if let Some(idx) = overlap.index.as_ref() {
                     {
                         w.write_str("[<")?;
@@ -44,7 +44,7 @@ impl ContentAnnotation {
                     w.write_str("[<]")
                 }
             }
-            ContentAnnotation::OverlapEnd(overlap) => {
+            Self::OverlapFollows(overlap) => {
                 if let Some(idx) = overlap.index.as_ref() {
                     {
                         w.write_str("[>")?;
@@ -55,26 +55,26 @@ impl ContentAnnotation {
                     w.write_str("[>]")
                 }
             }
-            ContentAnnotation::Stressing => w.write_str("[!]"),
-            ContentAnnotation::ContrastiveStressing => w.write_str("[!!]"),
-            ContentAnnotation::Uncertain => w.write_str("[?]"),
-            ContentAnnotation::Paralinguistic(paralinguistic) => {
+            Self::Stressing => w.write_str("[!]"),
+            Self::ContrastiveStressing => w.write_str("[!!]"),
+            Self::Uncertain => w.write_str("[?]"),
+            Self::Paralinguistic(paralinguistic) => {
                 w.write_str("[=! ")?;
                 w.write_str(&paralinguistic.text)?;
                 w.write_char(']')
             }
-            ContentAnnotation::Alternative(alternative) => {
+            Self::Alternative(alternative) => {
                 w.write_str("[=? ")?;
                 w.write_str(&alternative.text)?;
                 w.write_char(']')
             }
-            ContentAnnotation::PercentComment(comment) => {
+            Self::PercentComment(comment) => {
                 w.write_str("[% ")?;
                 w.write_str(&comment.text)?;
                 w.write_char(']')
             }
-            ContentAnnotation::Exclude => w.write_str("[e]"),
-            ContentAnnotation::CodeSwitch(span) => match span {
+            Self::Exclude => w.write_str("[e]"),
+            Self::CodeSwitch(span) => match span {
                 CodeSwitchSpan::Shortcut => w.write_str("[@s]"),
                 CodeSwitchSpan::Explicit(code) => {
                     w.write_str("[@s:")?;
@@ -82,7 +82,7 @@ impl ContentAnnotation {
                     w.write_char(']')
                 }
             },
-            ContentAnnotation::Unknown(unknown) => {
+            Self::Unknown(unknown) => {
                 w.write_char('[')?;
                 w.write_str(&unknown.marker)?;
                 if !unknown.text.is_empty() {

@@ -1,5 +1,5 @@
 //! The per-code facts that are NOT generated: the enforcement axis, and the
-//! Phon `%x` group.
+//! Phon companion-tier group.
 //!
 //! The enum itself moved to [`super::generated_error_code`] under R1 of the
 //! spec-system redesign: its variants, their rustdoc and their
@@ -19,8 +19,8 @@ use super::generated_error_code::ErrorCode;
 ///
 /// A closed enforcement state for an [`ErrorCode`], living beside the code
 /// itself. It used to live in the CLI as a hand-maintained list of 43 code
-/// STRINGS whose own doc said it "must be kept in sync" with
-/// `spec/errors/*.md`. It was not in sync: 15 of 225 codes were reported
+/// STRINGS whose own doc said it "must be kept in sync" with the error
+/// specification pages. It was not in sync: 15 of 225 codes were reported
 /// wrongly, in both directions, by the command whose only job is telling users
 /// which checks run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,35 +42,9 @@ pub enum CheckStatus {
     /// binary's enforcement state, and the option is a per-code fact the
     /// registry owns and the generated error index publishes.
     OptIn,
-    /// Documented in `spec/errors/` but not yet enforced.
+    /// Documented on its `spec/rules/<CODE>/` page but not yet enforced.
     Planned,
 }
-
-/// The Phon `%x` dependent-tier validation codes, as one group.
-///
-/// Single source of truth for "which error codes are Phon `%x` validation": the
-/// word-count cross-checks (E725-E728) plus the content checks (E735-E746). It
-/// lives next to the code definitions so the two cannot drift; the CLI exposes
-/// it to users under the `xphon` suppress-group name. When you add a Phon `%x`
-/// check, add its code here.
-pub const XPHON_ERROR_CODES: &[ErrorCode] = &[
-    ErrorCode::ModsylModCountMismatch,             // E725
-    ErrorCode::PhosylPhoCountMismatch,             // E726
-    ErrorCode::PhoalnModCountMismatch,             // E727
-    ErrorCode::PhoalnPhoCountMismatch,             // E728
-    ErrorCode::SylUnitMalformed,                   // E735
-    ErrorCode::SylIllegalConstituentCode,          // E736
-    ErrorCode::ModsylReconstructionMismatch,       // E737
-    ErrorCode::PhosylReconstructionMismatch,       // E738
-    ErrorCode::PhoalnPairMalformed,                // E739
-    ErrorCode::PhoalnModReconstructionMismatch,    // E740
-    ErrorCode::PhoalnPhoReconstructionMismatch,    // E741
-    ErrorCode::XphointBulletInvalid,               // E742
-    ErrorCode::XphointIntervalNotMonotonic,        // E743
-    ErrorCode::XphointMediaBoundsViolation,        // E744
-    ErrorCode::XphointPhoneReconstructionMismatch, // E745
-    ErrorCode::XphointGroupCountMismatch,          // E746
-];
 
 impl ErrorCode {
     /// Whether this check is enforced or merely documented.
@@ -81,6 +55,7 @@ impl ErrorCode {
     /// in sync: `SpecStatusGate` existed to reconcile the attribute against
     /// the specs in BOTH directions, and R1 deleted it by removing the second
     /// copy rather than by checking it harder.
+    #[must_use]
     pub fn check_status(&self) -> CheckStatus {
         if Self::planned().contains(self) {
             return CheckStatus::Planned;
@@ -89,6 +64,15 @@ impl ErrorCode {
             return CheckStatus::OptIn;
         }
         CheckStatus::Active
+    }
+
+    /// The severity a diagnostic of this code reports: its registry kind's
+    /// ([`DiagnosticKind::severity`](crate::errors::DiagnosticKind::severity)).
+    /// Registry admission ties the prefix to the kind, so an `E` code is
+    /// always an error and a `W` code always a warning.
+    #[must_use]
+    pub const fn severity(self) -> crate::errors::Severity {
+        crate::errors::kind_of(self).severity()
     }
 }
 
@@ -111,8 +95,17 @@ mod registry_contract_tests {
         UnknownError,
     }
 
+    /// Guards: Native registry generation preserves exact code bytes, URLs and disjoint
+    ///   planned/opt-in metadata.
+    /// Kind: wire
+    /// Not a type: The derive macro emits a closed error-code registry with exact parsing and
+    ///   status metadata. The macro must interpret outside attributes and generate correct serde
+    ///   and exact-parse adapters.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn native_registry_wire_and_status_contracts_preserve_exact_codes() {
+    fn native_registry_wire_and_status_contracts_preserve_exact_codes()
+    -> Result<(), Box<dyn std::error::Error>> {
         let cases = [
             (WireCode::Active, "E001"),
             (WireCode::Planned, "E002"),
@@ -120,12 +113,9 @@ mod registry_contract_tests {
             (WireCode::UnknownError, "E999"),
         ];
         for (value, code) in cases {
+            assert_eq!(serde_json::to_string(&value)?, format!("\"{code}\""));
             assert_eq!(
-                serde_json::to_string(&value).unwrap(),
-                format!("\"{code}\"")
-            );
-            assert_eq!(
-                serde_json::from_str::<WireCode>(&format!("\"{code}\"")).unwrap(),
+                serde_json::from_str::<WireCode>(&format!("\"{code}\""))?,
                 value
             );
             assert_eq!(WireCode::parse_exact(code), Some(value));
@@ -133,7 +123,7 @@ mod registry_contract_tests {
             assert_eq!(value.as_str(), code);
             assert_eq!(
                 value.documentation_url(),
-                format!("https://talkbank.org/errors/{code}")
+                format!("{}{code}.md", WireCode::DOCUMENTATION_BASE)
             );
         }
         assert_eq!(WireCode::all(), &cases.map(|(value, _)| value));
@@ -147,13 +137,23 @@ mod registry_contract_tests {
             assert_eq!(WireCode::parse_exact(unknown), None);
             assert!(serde_json::from_str::<WireCode>(&format!("\"{unknown}\"")).is_err());
         }
+        Ok(())
     }
 
+    /// Guards: The actual registry preserves every code through JSON and partitions statuses
+    ///   without overlap.
+    /// Kind: contract
+    /// Not a type: The derive macro emits a closed error-code registry with exact parsing and
+    ///   status metadata. Generated lists and their runtime consumer must agree on the metadata for
+    ///   the actual specification.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn actual_generated_registry_roundtrips_and_status_lists_partition_codes() {
+    fn actual_generated_registry_roundtrips_and_status_lists_partition_codes()
+    -> Result<(), Box<dyn std::error::Error>> {
         for code in ErrorCode::iter() {
-            let wire = serde_json::to_string(code).unwrap();
-            assert_eq!(serde_json::from_str::<ErrorCode>(&wire).unwrap(), *code);
+            let wire = serde_json::to_string(code)?;
+            assert_eq!(serde_json::from_str::<ErrorCode>(&wire)?, *code);
             assert_eq!(ErrorCode::parse_exact(code.as_str()), Some(*code));
             let expected = match (
                 ErrorCode::planned().contains(code),
@@ -162,9 +162,12 @@ mod registry_contract_tests {
                 (false, false) => CheckStatus::Active,
                 (true, false) => CheckStatus::Planned,
                 (false, true) => CheckStatus::OptIn,
-                (true, true) => panic!("generated status lists overlap: {code}"),
+                (true, true) => {
+                    return Err(format!("generated status lists overlap: {code}").into());
+                }
             };
             assert_eq!(code.check_status(), expected);
         }
+        Ok(())
     }
 }

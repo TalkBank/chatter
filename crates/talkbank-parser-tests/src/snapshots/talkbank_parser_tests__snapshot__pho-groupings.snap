@@ -118,8 +118,7 @@ expression: snapshot
               ],
               "f",
               "g"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         }

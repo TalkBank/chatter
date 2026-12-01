@@ -5,15 +5,10 @@ expression: result
 - speaker_code: CHI
   details:
     state: complete
-    name: ~
+    name: Ada
     role: Target_Child
-- speaker_code: INV1
+- speaker_code: FAT
   details:
     state: complete
     name: ~
-    role: Investigator
-- speaker_code: INV2
-  details:
-    state: complete
-    name: ~
-    role: Investigator
+    role: Father

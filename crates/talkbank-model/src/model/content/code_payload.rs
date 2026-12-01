@@ -89,8 +89,12 @@ impl CodePayload {
         }
     }
 
+    /// Admit the text a lexer found between a code's brackets. Whitespace at
+    /// either edge is padding (`[^  x ]`), never content: it is trimmed, as
+    /// the grammars trim it for the bracket annotations they structure
+    /// (ruling of 2026-11-18). Blank content keeps the whole lexeme.
     pub(super) fn from_lexed(payload: &str, lexeme: &str) -> Self {
-        match TextPayload::new(payload.trim_end()) {
+        match TextPayload::new(payload.trim()) {
             text @ TextPayload::Code(_) => Self {
                 state: State::Text(text),
             },

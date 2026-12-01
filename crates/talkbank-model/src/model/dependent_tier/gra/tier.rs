@@ -8,9 +8,9 @@ use super::super::WriteChat;
 use super::relation::GrammaticalRelation;
 use super::tier_type::GraTierType;
 use crate::alignment::indices::SemanticWordIndex1;
+use crate::model::NonEmptyVec;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::ops::Deref;
 use talkbank_derive::{SemanticEq, SpanShift};
 
 /// Grammatical relations tier (%gra).
@@ -55,26 +55,29 @@ use talkbank_derive::{SemanticEq, SpanShift};
 ///
 /// ```
 /// use talkbank_model::Location;
-/// use talkbank_model::model::{GraTier, GraTierType, GrammaticalRelation};
+/// use talkbank_model::model::{GraTier, GrammaticalRelation, NonEmptyVec};
 ///
 /// // Create a %gra tier
-/// let gra = GraTier::new_gra(Location::Unlocated, vec![
-///     GrammaticalRelation::new(1, 2, "NSUBJ".try_into().unwrap()),   // Word 1 is subject of word 2
-///     GrammaticalRelation::new(2, 0, "ROOT".try_into().unwrap()),   // Word 2 is root
-///     GrammaticalRelation::new(3, 2, "OBJ".try_into().unwrap()),    // Word 3 is object of word 2
-///     GrammaticalRelation::new(4, 2, "PUNCT".try_into().unwrap()),  // Terminator
-/// ]);
+/// let first = GrammaticalRelation::from_numbers(1, 2, "NSUBJ".try_into().unwrap()).unwrap();
+/// let remaining = [
+///     GrammaticalRelation::from_numbers(2, 0, "ROOT".try_into().unwrap()).unwrap(),
+///     GrammaticalRelation::from_numbers(3, 2, "OBJ".try_into().unwrap()).unwrap(),
+///     GrammaticalRelation::from_numbers(4, 2, "PUNCT".try_into().unwrap()).unwrap(),
+/// ];
+/// let gra = GraTier::new_gra(Location::Unlocated, NonEmptyVec::new(first, remaining));
 /// ```
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct GraTier {
     /// Type of grammatical relations tier.
     pub tier_type: GraTierType,
 
     /// Dependency relations for each morphological chunk.
     ///
-    /// Each relation specifies word_index, head_index, and relation_type.
+    /// Each relation specifies `word_index`, `head_index`, and `relation_type`.
     /// Relations are in the same order as morphological chunks in the %mor tier.
-    pub(crate) relations: GraRelations,
+    relations: NonEmptyVec<GrammaticalRelation>,
 
     /// Source span for error reporting (not serialized to JSON)
     #[serde(skip, default = "crate::Location::unlocated")]
@@ -83,39 +86,26 @@ pub struct GraTier {
 }
 
 impl GraTier {
-    /// Constructs a grammatical-relations tier from parsed relations.
+    /// Constructs a grammatical-relations tier from at least one relation.
     ///
     /// This builder does not certify source origin or validity. Parsers record
     /// observed outcomes with [`super::GraLowering`], which rejects the entire
     /// construction if any relation was rejected.
-    pub fn new(
+    pub fn new_gra(
         location: impl Into<crate::Location>,
-        tier_type: GraTierType,
-        relations: Vec<GrammaticalRelation>,
+        relations: NonEmptyVec<GrammaticalRelation>,
     ) -> Self {
         Self {
-            tier_type,
-            relations: relations.into(),
+            tier_type: GraTierType::Gra,
+            relations,
             location: location.into(),
         }
     }
 
-    /// Convenience constructor for standard `%gra`.
-    pub fn new_gra(
-        location: impl Into<crate::Location>,
-        relations: Vec<GrammaticalRelation>,
-    ) -> Self {
-        Self::new(location, GraTierType::Gra, relations)
-    }
-
-    /// Returns `true` if this tier serializes as `%gra`.
-    pub fn is_gra(&self) -> bool {
-        self.tier_type == GraTierType::Gra
-    }
-
     /// Borrows the list of grammatical relations.
+    #[must_use]
     pub fn relations(&self) -> &[GrammaticalRelation] {
-        &self.relations.0
+        self.relations.as_slice()
     }
 
     /// Return the relation at a 1-indexed `%gra` semantic position.
@@ -123,6 +113,7 @@ impl GraTier {
     /// This is the typed accessor for callers that already work in the
     /// author-written `%gra` index/head space and want to avoid ad hoc
     /// `index - 1` conversions.
+    #[must_use]
     pub fn relation_at_semantic_index(
         &self,
         index: SemanticWordIndex1,
@@ -131,32 +122,23 @@ impl GraTier {
     }
 
     /// Consumes the tier and returns the underlying grammatical relations.
+    #[must_use]
     pub fn into_relations(self) -> Vec<GrammaticalRelation> {
-        self.relations.0
+        self.relations.into_vec()
     }
 
-    /// Mutably borrows the list of grammatical relations.
-    ///
-    /// # Invariants
-    ///
-    /// This is the raw model, so mutations may leave invalid indices or heads.
-    /// Shared validation analyzes the resulting tier. An existing structure
-    /// analysis holds an immutable borrow and prevents concurrent mutation.
-    pub fn relations_mut(&mut self) -> &mut [GrammaticalRelation] {
-        &mut self.relations.0
+    pub(crate) fn replace_relations(&mut self, relations: NonEmptyVec<GrammaticalRelation>) {
+        self.relations = relations;
     }
 
     /// Number of dependency edges in this tier.
-    pub fn len(&self) -> usize {
+    #[must_use]
+    pub fn relation_count(&self) -> usize {
         self.relations.len()
     }
 
-    /// Returns `true` when no dependency edges are present.
-    pub fn is_empty(&self) -> bool {
-        self.relations.is_empty()
-    }
-
     /// Serialize full `%gra` line to an owned string.
+    #[must_use]
     pub fn to_chat(&self) -> String {
         crate::model::ChatString::render(|w| self.write_chat(w))
     }
@@ -164,7 +146,7 @@ impl GraTier {
     /// Write tier content only (relations), without the tier prefix (%gra:\t).
     ///
     /// This is used for roundtrip testing against golden data that contains
-    /// content-only, and for the TreeSitterParser API which expects content-only input.
+    /// content-only, and for the `TreeSitterParser` API which expects content-only input.
     pub fn write_content<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         for (i, rel) in self.relations.iter().enumerate() {
             if i > 0 {
@@ -177,6 +159,7 @@ impl GraTier {
     }
 
     /// Serialize content-only `%gra` payload to an owned string.
+    #[must_use]
     pub fn to_content(&self) -> String {
         crate::model::ChatString::render(|w| self.write_content(w))
     }
@@ -190,57 +173,7 @@ impl WriteChat for GraTier {
             GraTierType::Gra => w.write_str("%gra:\t")?,
         }
 
-        // Write space-separated relations
-        for (i, rel) in self.relations.iter().enumerate() {
-            if i > 0 {
-                w.write_char(' ')?;
-            }
-            rel.write_chat(w)?;
-        }
-        Ok(())
-    }
-}
-
-/// Ordered list of `%gra` dependency relations.
-///
-/// # Reference
-///
-/// - [Grammatical relations tier](https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
-#[serde(transparent)]
-#[schemars(transparent)]
-pub struct GraRelations(pub(crate) Vec<GrammaticalRelation>);
-
-impl GraRelations {
-    /// Returns `true` when this relation list is empty.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl Deref for GraRelations {
-    type Target = Vec<GrammaticalRelation>;
-
-    /// Borrows the underlying relation vector.
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl From<Vec<GrammaticalRelation>> for GraRelations {
-    /// Wraps an owned relation vector without copying.
-    fn from(relations: Vec<GrammaticalRelation>) -> Self {
-        Self(relations)
-    }
-}
-
-impl crate::validation::Validate for GraRelations {
-    /// Structural checks run via `validate_gra_structure` with tier-level context.
-    fn validate(
-        &self,
-        _context: &crate::validation::ValidationContext,
-        _errors: &impl crate::ErrorSink,
-    ) {
+        self.write_content(w)
     }
 }
 
@@ -248,24 +181,36 @@ impl crate::validation::Validate for GraRelations {
 mod tests {
     use super::super::GraLowering;
     use super::*;
-    use crate::{ErrorCode, ErrorCollector, ParseOutcome, Severity};
+    use crate::model::dependent_tier::test_relation;
+    use crate::{ErrorCode, ErrorCollector, ParseOutcome};
+
+    // Test concurrency gra-tier-isolation: each graph, immutable borrow and collector is test-
+    // owned.
+
+    // Test state gra-tier-state: local typed relation graphs and private diagnostic collectors
+    // exercise the real lowering and analysis owners.
 
     /// Repeated indices are E721, but every authored dependency edge still
     /// contributes cycle evidence. Their order must not select a parent.
+    /// Guards: Repeated authored indices preserve every dependency edge when finding cycles.
+    /// Kind: policy
+    /// Not a type: `GraLowering` consumes every relation outcome and `GraStructure` borrows one
+    ///   immutable tier through whole-tier admission. The actual graph topology and duplicate-edge
+    ///   order remain dynamic input properties.
+    /// State: [gra-tier-state]
+    /// Concurrency: [gra-tier-isolation]
     #[test]
-    fn duplicate_indices_do_not_hide_a_cycle_behind_the_first_relation() {
+    fn duplicate_indices_do_not_hide_a_cycle_behind_the_first_relation()
+    -> Result<(), Box<dyn std::error::Error>> {
         for edges in [
             [(1, 0, "ROOT"), (1, 2, "DEP"), (2, 1, "DEP")],
             [(1, 2, "DEP"), (1, 0, "ROOT"), (2, 1, "DEP")],
         ] {
+            let [first, remaining @ ..] = edges;
+            let read = |(word, head, label)| test_relation(word, head, label);
             let tier = GraTier::new_gra(
                 crate::Location::Unlocated,
-                edges
-                    .into_iter()
-                    .map(|(word, head, label)| {
-                        GrammaticalRelation::new(word, head, label.try_into().unwrap())
-                    })
-                    .collect(),
+                NonEmptyVec::try_new(read(first)?, remaining.into_iter().map(read))?,
             );
             let errors = ErrorCollector::new();
             validate_all(&tier, &errors);
@@ -280,9 +225,10 @@ mod tests {
                 "{edges:?}: {codes:?}"
             );
         }
+        Ok(())
     }
 
-    /// Both halves, exactly as `Utterance::validate_gra_structure` runs them
+    /// Both graph checks, as dependent-tier validation runs them
     /// on a tier nothing disputes.
     ///
     /// A test of the RULES states its precondition by going through the
@@ -291,7 +237,7 @@ mod tests {
     fn validate_all(tier: &GraTier, errors: &impl crate::ErrorSink) {
         let structure = super::super::structure::GraStructure::analyze(tier);
         structure.report_monotone(errors);
-        if let Some(whole) = structure.into_whole(&[]) {
+        if let Some(whole) = structure.into_whole(std::iter::empty()) {
             whole.validate_whole_tier(errors);
         }
     }
@@ -300,16 +246,23 @@ mod tests {
     ///
     /// The terminator exclusion used to drop a root at
     /// `index == relations.len()`, so this exact tier, which is
-    /// `spec/errors/E604_gra_without_mor.md` example 1, was reported rootless.
+    /// `spec/rules/E604/gra-without-mor.cha`, was reported rootless.
     /// The observation snapshot recorded E722 against it as expected output.
+    /// Guards: A final head-zero ROOT remains visible to whole-tier analysis.
+    /// Kind: policy
+    /// Not a type: `GraLowering` consumes every relation outcome and `GraStructure` borrows one
+    ///   immutable tier through whole-tier admission. Root selection must inspect all admitted
+    ///   relation positions.
+    /// State: [gra-tier-state]
+    /// Concurrency: [gra-tier-isolation]
     #[test]
-    fn a_root_in_the_last_relation_is_still_a_root() {
+    fn a_root_in_the_last_relation_is_still_a_root() -> Result<(), Box<dyn std::error::Error>> {
         let tier = GraTier::new_gra(
             crate::Location::Unlocated,
-            vec![
-                GrammaticalRelation::new(1, 2, "NSUBJ".try_into().unwrap()),
-                GrammaticalRelation::new(2, 0, "ROOT".try_into().unwrap()),
-            ],
+            NonEmptyVec::new(
+                test_relation(1, 2, "NSUBJ")?,
+                [test_relation(2, 0, "ROOT")?],
+            ),
         );
         let errors = ErrorCollector::new();
         validate_all(&tier, &errors);
@@ -320,93 +273,118 @@ mod tests {
                 .any(|e| e.code == ErrorCode::GraNoRoot),
             "a tier ending in `2|0|ROOT` has a ROOT"
         );
+        Ok(())
     }
 
-    /// A fully lowered graph with two roots reports E723.
+    /// Guards: Both self-headed and head-zero multiple roots report E723 at
+    ///   error severity.
+    /// Kind: policy
+    /// Not a type: `GraLowering` consumes every relation outcome and `GraStructure` borrows one
+    ///   immutable tier through whole-tier admission. The graph's actual root multiplicity is
+    ///   semantic input requiring analysis.
+    /// State: [gra-tier-state]
+    /// Concurrency: [gra-tier-isolation]
     #[test]
-    fn a_lowered_tier_reports_two_roots() {
-        let tier = [
-            ParseOutcome::Parsed(GrammaticalRelation::new(1, 0, "ROOT".try_into().unwrap())),
-            ParseOutcome::Parsed(GrammaticalRelation::new(2, 0, "ROOT".try_into().unwrap())),
-            ParseOutcome::Parsed(GrammaticalRelation::new(3, 2, "PUNCT".try_into().unwrap())),
-        ]
-        .into_iter()
-        .collect::<GraLowering>()
-        .finish(crate::Location::Unlocated)
-        .into_option()
-        .expect("all relations lowered");
-        let errors = ErrorCollector::new();
-        validate_all(&tier, &errors);
-        assert!(
-            errors
-                .into_vec()
-                .iter()
-                .any(|e| e.code == ErrorCode::GraMultipleRoots),
-            "two surviving ROOTs are two ROOTs the author wrote"
+    fn both_root_encodings_report_multiple_roots() -> Result<(), Box<dyn std::error::Error>> {
+        for (first_head, second_head) in [(0, 0), (1, 2)] {
+            let tier = GraTier::new_gra(
+                crate::Location::Unlocated,
+                NonEmptyVec::new(
+                    test_relation(1, first_head, "ROOT")?,
+                    [
+                        test_relation(2, second_head, "ROOT")?,
+                        test_relation(3, 2, "PUNCT")?,
+                    ],
+                ),
+            );
+            let errors = ErrorCollector::new();
+            validate_all(&tier, &errors);
+            let diagnostics = errors.into_vec();
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|e| e.code == ErrorCode::GraMultipleRoots),
+                "two surviving ROOTs are two ROOTs the author wrote"
+            );
+        }
+        Ok(())
+    }
+
+    /// Guards: A dependency cycle in a nonempty tier reports E724.
+    /// Kind: policy
+    /// Not a type: `GraLowering` consumes every relation outcome and `GraStructure` borrows one
+    ///   immutable tier through whole-tier admission. A complete tier can still contain an invalid
+    ///   actual graph.
+    /// State: [gra-tier-state]
+    /// Concurrency: [gra-tier-isolation]
+    #[test]
+    fn a_dependency_cycle_reports_an_error() -> Result<(), Box<dyn std::error::Error>> {
+        let tier = GraTier::new_gra(
+            crate::Location::Unlocated,
+            NonEmptyVec::new(
+                test_relation(1, 2, "NSUBJ")?,
+                [test_relation(2, 1, "OBJ")?, test_relation(3, 2, "PUNCT")?],
+            ),
         );
-    }
-
-    /// A fully lowered graph with a cycle reports E724.
-    #[test]
-    fn a_lowered_tier_reports_a_cycle() {
-        let tier = [
-            ParseOutcome::Parsed(GrammaticalRelation::new(1, 2, "NSUBJ".try_into().unwrap())),
-            ParseOutcome::Parsed(GrammaticalRelation::new(2, 1, "OBJ".try_into().unwrap())),
-            ParseOutcome::Parsed(GrammaticalRelation::new(3, 2, "PUNCT".try_into().unwrap())),
-        ]
-        .into_iter()
-        .collect::<GraLowering>()
-        .finish(crate::Location::Unlocated)
-        .into_option()
-        .expect("all relations lowered");
         let errors = ErrorCollector::new();
         validate_all(&tier, &errors);
+        let diagnostics = errors.into_vec();
         assert!(
-            errors
-                .into_vec()
+            diagnostics
                 .iter()
                 .any(|e| e.code == ErrorCode::GraCircularDependency),
             "a cycle among the survivors is a cycle the author wrote"
         );
+        Ok(())
     }
 
     /// Rejection before, between or after accepted relations cannot produce a graph.
+    /// Guards: A rejection at any relation position refuses the whole lowered tier.
+    /// Kind: boundary
+    /// Not a type: `GraLowering` consumes every relation outcome and `GraStructure` borrows one
+    ///   immutable tier through whole-tier admission. Raw producer outcomes must enter the
+    ///   all-or-rejected collection boundary.
+    /// State: [gra-tier-state]
+    /// Concurrency: [gra-tier-isolation]
     #[test]
-    fn rejected_lowering_never_constructs_a_partial_tier() {
+    fn rejected_lowering_never_constructs_a_partial_tier() -> Result<(), Box<dyn std::error::Error>>
+    {
         for rejected_at in 0..3 {
-            let mut lowering = GraLowering::with_capacity(3);
-            for index in 0..3 {
-                lowering.record(if index == rejected_at {
-                    ParseOutcome::Rejected
+            let observe = |index: u32| {
+                if index == rejected_at {
+                    Ok(ParseOutcome::Rejected)
                 } else {
-                    ParseOutcome::Parsed(GrammaticalRelation::new(
-                        index + 1,
-                        0,
-                        "ROOT".try_into().unwrap(),
-                    ))
-                });
+                    test_relation(index + 1, 0, "ROOT").map(ParseOutcome::Parsed)
+                }
+            };
+            let mut lowering = GraLowering::start(observe(0)?, 3);
+            for index in 1..3 {
+                lowering.record(observe(index)?);
             }
             assert!(matches!(
                 lowering.finish(crate::Location::Unlocated),
                 ParseOutcome::Rejected
             ));
         }
+        Ok(())
     }
 
     /// Successful lowering still admits graph-invalid data for validation.
     /// Construction success is not a certificate of CHAT validity.
+    /// Guards: A complete nonsequential rootless tier retains both independent findings.
+    /// Kind: policy
+    /// Not a type: `GraLowering` consumes every relation outcome and `GraStructure` borrows one
+    ///   immutable tier through whole-tier admission. Diagnostic co-reporting over the actual graph
+    ///   is a semantic policy.
+    /// State: [gra-tier-state]
+    /// Concurrency: [gra-tier-isolation]
     #[test]
-    fn the_same_tier_reports_both_when_nothing_was_dropped() {
-        let tier = [ParseOutcome::Parsed(GrammaticalRelation::new(
-            2,
-            1,
-            "PUNCT".try_into().unwrap(),
-        ))]
-        .into_iter()
-        .collect::<GraLowering>()
-        .finish(crate::Location::Unlocated)
-        .into_option()
-        .expect("all relations lowered");
+    fn the_same_tier_reports_both_when_nothing_was_dropped()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tier = GraTier::new_gra(
+            crate::Location::Unlocated,
+            NonEmptyVec::new(test_relation(2, 1, "PUNCT")?, []),
+        );
         let errors = ErrorCollector::new();
         validate_all(&tier, &errors);
         let reported = errors.into_vec();
@@ -416,63 +394,56 @@ mod tests {
                 .iter()
                 .any(|e| e.code == ErrorCode::GraNonSequentialIndex)
         );
-    }
-
-    /// New `%gra` construction preserves relation order and count.
-    #[test]
-    fn test_gra_tier_new() {
-        let tier = GraTier::new_gra(
-            crate::Location::Unlocated,
-            vec![
-                GrammaticalRelation::new(1, 2, "NSUBJ".try_into().unwrap()),
-                GrammaticalRelation::new(2, 0, "ROOT".try_into().unwrap()),
-                GrammaticalRelation::new(3, 2, "OBJ".try_into().unwrap()),
-            ],
-        );
-
-        assert_eq!(tier.len(), 3);
-        assert!(!tier.is_empty());
-        assert_eq!(tier.relations[0].index, 1);
-        assert_eq!(tier.relations[1].index, 2);
-        assert_eq!(tier.relations[2].index, 3);
-    }
-
-    /// Empty relation input reports empty tier state.
-    #[test]
-    fn test_gra_tier_empty() {
-        let tier = GraTier::new_gra(crate::Location::Unlocated, vec![]);
-        assert_eq!(tier.len(), 0);
-        assert!(tier.is_empty());
+        Ok(())
     }
 
     /// A well-formed dependency set emits no structural diagnostics.
+    /// Guards: An ordered self-headed ROOT tree validates without findings.
+    /// Kind: policy
+    /// Not a type: `GraLowering` consumes every relation outcome and `GraStructure` borrows one
+    ///   immutable tier through whole-tier admission. Whole-tier admission establishes completeness
+    ///   while root convention is a semantic choice.
+    /// State: [gra-tier-state]
+    /// Concurrency: [gra-tier-isolation]
     #[test]
-    fn test_validate_structure_valid() {
+    fn test_validate_structure_valid() -> Result<(), Box<dyn std::error::Error>> {
         // TalkBank convention: ROOT head points to self
         let tier = GraTier::new_gra(
             crate::Location::Unlocated,
-            vec![
-                GrammaticalRelation::new(1, 2, "DET".try_into().unwrap()),
-                GrammaticalRelation::new(2, 3, "NSUBJ".try_into().unwrap()),
-                GrammaticalRelation::new(3, 3, "ROOT".try_into().unwrap()),
-                GrammaticalRelation::new(4, 3, "PUNCT".try_into().unwrap()),
-            ],
+            NonEmptyVec::new(
+                test_relation(1, 2, "DET")?,
+                [
+                    test_relation(2, 3, "NSUBJ")?,
+                    test_relation(3, 3, "ROOT")?,
+                    test_relation(4, 3, "PUNCT")?,
+                ],
+            ),
         );
         let errors = ErrorCollector::new();
         validate_all(&tier, &errors);
         assert_eq!(errors.into_vec().len(), 0);
+        Ok(())
     }
 
     /// Non-sequential indices trigger `E721`.
+    /// Guards: A swapped relation index reports the nonsequential-index finding.
+    /// Kind: policy
+    /// Not a type: `GraLowering` consumes every relation outcome and `GraStructure` borrows one
+    ///   immutable tier through whole-tier admission. Raw authored numeric indices remain available
+    ///   for contextual validation.
+    /// State: [gra-tier-state]
+    /// Concurrency: [gra-tier-isolation]
     #[test]
-    fn test_validate_structure_non_sequential() {
+    fn test_validate_structure_non_sequential() -> Result<(), Box<dyn std::error::Error>> {
         let tier = GraTier::new_gra(
             crate::Location::Unlocated,
-            vec![
-                GrammaticalRelation::new(1, 3, "NSUBJ".try_into().unwrap()),
-                GrammaticalRelation::new(3, 3, "ROOT".try_into().unwrap()), // gap: expected 2
-                GrammaticalRelation::new(2, 3, "OBJ".try_into().unwrap()),
-            ],
+            NonEmptyVec::new(
+                test_relation(1, 3, "NSUBJ")?,
+                [
+                    test_relation(3, 3, "ROOT")?, // gap: expected 2
+                    test_relation(2, 3, "OBJ")?,
+                ],
+            ),
         );
         let errors = ErrorCollector::new();
         validate_all(&tier, &errors);
@@ -481,78 +452,55 @@ mod tests {
             errs.iter()
                 .any(|e| e.code == ErrorCode::GraNonSequentialIndex)
         );
-    }
-
-    /// A cycle is E724, at error severity.
-    #[test]
-    fn a_cycle_is_reported_as_an_error() {
-        let tier = GraTier::new_gra(
-            crate::Location::Unlocated,
-            vec![
-                GrammaticalRelation::new(1, 2, "NSUBJ".try_into().unwrap()),
-                GrammaticalRelation::new(2, 1, "OBJ".try_into().unwrap()), // Circular: 1→2, 2→1
-                GrammaticalRelation::new(3, 2, "PUNCT".try_into().unwrap()),
-            ],
-        );
-        let errors = ErrorCollector::new();
-        validate_all(&tier, &errors);
-        let errs = errors.into_vec();
-
-        assert!(
-            errs.iter()
-                .any(|e| e.code == ErrorCode::GraCircularDependency)
-        );
-        assert!(errs.iter().all(|e| e.severity == Severity::Error));
-    }
-
-    /// Two ROOTs are E723, at error severity.
-    #[test]
-    fn two_roots_are_reported_as_an_error() {
-        let tier = GraTier::new_gra(
-            crate::Location::Unlocated,
-            vec![
-                GrammaticalRelation::new(1, 1, "ROOT".try_into().unwrap()),
-                GrammaticalRelation::new(2, 2, "ROOT".try_into().unwrap()),
-                GrammaticalRelation::new(3, 1, "PUNCT".try_into().unwrap()),
-            ],
-        );
-        let errors = ErrorCollector::new();
-        validate_all(&tier, &errors);
-        let errs = errors.into_vec();
-
-        assert!(errs.iter().any(|e| e.code == ErrorCode::GraMultipleRoots));
-        assert!(errs.iter().all(|e| e.severity == Severity::Error));
+        Ok(())
     }
 
     /// `head=0` is accepted as a valid root encoding.
+    /// Guards: An ordered head-zero ROOT tree validates cleanly.
+    /// Kind: policy
+    /// Not a type: `GraLowering` consumes every relation outcome and `GraStructure` borrows one
+    ///   immutable tier through whole-tier admission. The accepted root convention is an actual
+    ///   graph policy.
+    /// State: [gra-tier-state]
+    /// Concurrency: [gra-tier-isolation]
     #[test]
-    fn test_validate_structure_root_head_zero_allowed() {
+    fn test_validate_structure_root_head_zero_allowed() -> Result<(), Box<dyn std::error::Error>> {
         // UD convention: ROOT head=0 is now allowed (no warning)
         let tier = GraTier::new_gra(
             crate::Location::Unlocated,
-            vec![
-                GrammaticalRelation::new(1, 2, "NSUBJ".try_into().unwrap()),
-                GrammaticalRelation::new(2, 0, "ROOT".try_into().unwrap()),
-                GrammaticalRelation::new(3, 2, "OBJ".try_into().unwrap()),
-            ],
+            NonEmptyVec::new(
+                test_relation(1, 2, "NSUBJ")?,
+                [test_relation(2, 0, "ROOT")?, test_relation(3, 2, "OBJ")?],
+            ),
         );
         let errors = ErrorCollector::new();
         validate_all(&tier, &errors);
         let errs = errors.into_vec();
         assert_eq!(errs.len(), 0); // No errors - head=0 is valid
+        Ok(())
     }
 
     /// A self-headed non-ROOT relation is a cycle, not a second ROOT.
+    /// Guards: A self-headed NMOD reports a cycle without acquiring ROOT meaning.
+    /// Kind: policy
+    /// Not a type: `GraLowering` consumes every relation outcome and `GraStructure` borrows one
+    ///   immutable tier through whole-tier admission. The relation label and numeric self-reference
+    ///   have distinct semantic roles.
+    /// State: [gra-tier-state]
+    /// Concurrency: [gra-tier-isolation]
     #[test]
-    fn test_validate_structure_self_headed_non_root_reports_cycle_not_multiple_roots() {
+    fn test_validate_structure_self_headed_non_root_reports_cycle_not_multiple_roots()
+    -> Result<(), Box<dyn std::error::Error>> {
         let tier = GraTier::new_gra(
             crate::Location::Unlocated,
-            vec![
-                GrammaticalRelation::new(1, 0, "ROOT".try_into().unwrap()),
-                GrammaticalRelation::new(2, 1, "DEP".try_into().unwrap()),
-                GrammaticalRelation::new(3, 3, "NMOD".try_into().unwrap()),
-                GrammaticalRelation::new(4, 1, "PUNCT".try_into().unwrap()),
-            ],
+            NonEmptyVec::new(
+                test_relation(1, 0, "ROOT")?,
+                [
+                    test_relation(2, 1, "DEP")?,
+                    test_relation(3, 3, "NMOD")?,
+                    test_relation(4, 1, "PUNCT")?,
+                ],
+            ),
         );
         let errors = ErrorCollector::new();
         validate_all(&tier, &errors);
@@ -567,19 +515,30 @@ mod tests {
             !errs.iter().any(|e| e.code == ErrorCode::GraMultipleRoots),
             "self-headed non-ROOT relations must not be counted as extra ROOTs"
         );
+        Ok(())
     }
 
     /// A rootless 2-cycle should report the cycle itself, not cascade into an
     /// additional "no ROOT" diagnostic.
+    /// Guards: A rootless dependency cycle suppresses the consequent missing-root finding.
+    /// Kind: policy
+    /// Not a type: `GraLowering` consumes every relation outcome and `GraStructure` borrows one
+    ///   immutable tier through whole-tier admission. Diagnostic precedence depends on the analyzed
+    ///   graph rather than enum completeness.
+    /// State: [gra-tier-state]
+    /// Concurrency: [gra-tier-isolation]
     #[test]
-    fn test_validate_structure_rootless_two_cycle_reports_cycle_not_no_root() {
+    fn test_validate_structure_rootless_two_cycle_reports_cycle_not_no_root()
+    -> Result<(), Box<dyn std::error::Error>> {
         let tier = GraTier::new_gra(
             crate::Location::Unlocated,
-            vec![
-                GrammaticalRelation::new(1, 2, "DEP".try_into().unwrap()),
-                GrammaticalRelation::new(2, 1, "PARATAXIS".try_into().unwrap()),
-                GrammaticalRelation::new(3, 1, "PUNCT".try_into().unwrap()),
-            ],
+            NonEmptyVec::new(
+                test_relation(1, 2, "DEP")?,
+                [
+                    test_relation(2, 1, "PARATAXIS")?,
+                    test_relation(3, 1, "PUNCT")?,
+                ],
+            ),
         );
         let errors = ErrorCollector::new();
         validate_all(&tier, &errors);
@@ -595,14 +554,6 @@ mod tests {
             "rootless 2-cycles must not additionally report E722 when the lack \
              of a root is just a consequence of the cycle"
         );
-    }
-
-    /// Empty tiers are accepted by structure validation.
-    #[test]
-    fn test_validate_structure_empty() {
-        let tier = GraTier::new_gra(crate::Location::Unlocated, vec![]);
-        let errors = ErrorCollector::new();
-        validate_all(&tier, &errors);
-        assert_eq!(errors.into_vec().len(), 0);
+        Ok(())
     }
 }

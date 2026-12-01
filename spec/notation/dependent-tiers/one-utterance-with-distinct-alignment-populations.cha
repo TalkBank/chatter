@@ -1,0 +1,15 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+*CHI:	it's (.) a cookie .
+%mor:	pron|it~aux|be-Pres-S3 det|a noun|cookie .
+%gra:	1|4|NSUBJ 2|1|AUX 3|4|DET 4|0|ROOT 5|4|PUNCT
+%mod:	ɪts (.) ə kʊki
+%pho:	ɪs (.) ə kʊki
+%sin:	point 0 grab
+*CHI:	0 word .
+%sin:	0 0
+*CHI:	done .
+@End

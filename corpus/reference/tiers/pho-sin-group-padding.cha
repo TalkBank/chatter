@@ -1,0 +1,14 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Child
+@ID:	eng|corpus|CHI|2;06.||||Child|||
+@Comment:	Authored witness of padding just inside %pho and %sin groups: extra whitespace, trimmed.
+@Comment:	Constructs: pho_grouped_content, sin_grouped_content
+*CHI:	doggie cat .
+%pho:	‹ dɔɡ i › kæt
+%sin:	〔 a b 〕 c
+*CHI:	doggie cat .
+%pho:	‹dɔɡ i  › kæt
+%sin:	〔  a b〕 c
+@End

@@ -714,7 +714,12 @@ expression: snapshot
               "cleaned_text": "estou",
               "content": [
                 {
-                  "content": "es",
+                  "content": [
+                    {
+                      "content": "es",
+                      "type": "text"
+                    }
+                  ],
                   "type": "shortening"
                 },
                 {
@@ -1174,7 +1179,7 @@ expression: snapshot
                 ]
               },
               "is_group": true,
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {
@@ -1869,7 +1874,12 @@ expression: snapshot
               "cleaned_text": "estava",
               "content": [
                 {
-                  "content": "es",
+                  "content": [
+                    {
+                      "content": "es",
+                      "type": "text"
+                    }
+                  ],
                   "type": "shortening"
                 },
                 {

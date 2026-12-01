@@ -6,12 +6,16 @@ mod lifecycle_contracts;
 #[path = "runner_cache_corpus.rs"]
 mod cache_contracts;
 
+#[path = "runner_cache_double.rs"]
+mod cache_double;
+use cache_double::MemoryCache;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use talkbank_cache::{CacheError, CacheLookup, ContentHash};
+use talkbank_model::ErrorCollector;
 use talkbank_model::model::TranscriptName;
 use talkbank_model::validation::AlignmentValidation;
-use talkbank_model::{ErrorCollector, ParseError, Severity};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::{chat_corpus::ChatCorpus, repo_paths::workspace_root};
 use talkbank_transform::validation_runner::{
@@ -22,9 +26,9 @@ use talkbank_transform::validation_runner::{
 
 /// What one reference file's result must say: its diagnostics (with the
 /// source they point into) and its verdict.
-struct ExpectedFile {
-    source: String,
-    errors: Vec<ParseError>,
+struct ExpectedFile<'a> {
+    source: &'a str,
+    errors: talkbank_model::CompletedDiagnostics,
     error_count: usize,
     roundtrip: RoundtripVerdict,
 }
@@ -41,8 +45,28 @@ enum StreamPhase {
     Finished,
 }
 
+// Test concurrency talkbank-parser-tests-runner-corpus-isolation: runs own their cache and
+// channels. Completed events establish ordering. Temporary paths are uniquely reserved, and
+// expected fixture snapshots remain immutable.
+
+// Test state talkbank-parser-tests-runner-corpus-state: canonical files are read-only. Encoding
+// and missing-path contracts own temporary files. Real channels and workers are required to
+// observe completion. SQLite exists only in its focused adapter contract; other cache policies use
+// the synchronized typed store or shared refusing double.
+
 /// Diagnostic text boundaries are distinct from CHAT validity. Canonical
 /// transcript lines supply the report examples; no recovered model is repaired.
+/// Guards: Roundtrip diff text reports only actual changed lines
+/// Kind: wire
+/// Not a type: ValidationRun admits matching cache identity before scheduling. FileStatus and
+///   RunEnding retain closed completion outcomes. ExpectedFile borrows immutable fixture bytes and
+///   owns intrinsically completed findings. The shared MemoryCache keys actual completed verdicts
+///   by admitted path, content hash and alignment policy; the dedicated SQLite replay journey
+///   retains adapter coverage. Five differing canonical lines, trailing equal @End, a sixth
+///   difference and literal missing-marker text must produce the specified bounded diagnostic
+///   report.
+/// State: [talkbank-parser-tests-runner-corpus-state]
+/// Concurrency: [talkbank-parser-tests-runner-corpus-isolation]
 #[test]
 fn canonical_roundtrip_diffs_report_only_actual_extra_differences() {
     use talkbank_transform::validation_runner::roundtrip::build_text_diff;
@@ -106,6 +130,17 @@ fn canonical_roundtrip_diffs_report_only_actual_extra_differences() {
     );
 }
 
+/// Guards: Unreadable files preserve healthy sibling completion evidence
+/// Kind: journey
+/// Not a type: ValidationRun admits matching cache identity before scheduling. FileStatus and
+///   RunEnding retain closed completion outcomes. ExpectedFile borrows immutable fixture bytes and
+///   owns intrinsically completed findings. The shared MemoryCache keys actual completed verdicts
+///   by admitted path, content hash and alignment policy; the dedicated SQLite replay journey
+///   retains adapter coverage. An actual removed path and ff encoding suffix must produce two
+///   ReadError completions while a canonical sibling remains valid and final totals account for all
+///   three.
+/// State: [talkbank-parser-tests-runner-corpus-state]
+/// Concurrency: [talkbank-parser-tests-runner-corpus-isolation]
 #[test]
 fn canonical_file_sibling_survives_unreadable_input() {
     use std::io::Write;
@@ -139,10 +174,9 @@ fn canonical_file_sibling_survives_unreadable_input() {
     };
     let (events, _cancel) = validate_files_streaming(
         vec![missing.clone(), bad.clone(), good.clone()],
-        &talkbank_transform::ValidationRun::uncached(config.clone()),
+        &talkbank_transform::ValidationRun::uncached(config),
     );
-    let mut pending =
-        std::collections::BTreeSet::from([missing.clone(), bad.clone(), good.clone()]);
+    let mut pending = std::collections::BTreeSet::from([missing.clone(), bad.clone(), good]);
     let mut finished = false;
     for event in events {
         assert!(!finished, "completion event must be terminal");
@@ -202,6 +236,17 @@ fn canonical_file_sibling_survives_unreadable_input() {
     assert!(finished);
 }
 
+/// Guards: SQLite replay preserves validation and requested roundtrip coverage
+/// Kind: contract
+/// Not a type: ValidationRun admits matching cache identity before scheduling. FileStatus and
+///   RunEnding retain closed completion outcomes. ExpectedFile borrows immutable fixture bytes and
+///   owns intrinsically completed findings. The shared MemoryCache keys actual completed verdicts
+///   by admitted path, content hash and alignment policy; the dedicated SQLite replay journey
+///   retains adapter coverage. A real isolated SQLite adapter must store genuine completed
+///   reference outcomes across skip, run, warm-run and warm-skip requests with exact hit and miss
+///   totals.
+/// State: [talkbank-parser-tests-runner-corpus-state]
+/// Concurrency: [talkbank-parser-tests-runner-corpus-isolation]
 #[test]
 fn canonical_file_cache_replays_only_completed_validation_and_roundtrips() {
     use std::sync::Arc;
@@ -245,7 +290,7 @@ fn canonical_file_cache_replays_only_completed_validation_and_roundtrips() {
             vec![path.clone()],
             &talkbank_transform::ValidationRun::new(
                 config.clone(),
-                RunCache::ReadWrite(cache.clone()),
+                RunCache::ReadWrite(Arc::<talkbank_cache::CachePool>::clone(&cache)),
             )
             .expect("a cache opened for this run's identity"),
         );
@@ -294,10 +339,20 @@ fn canonical_file_cache_replays_only_completed_validation_and_roundtrips() {
     }
 }
 
+/// Guards: Cached basic validation cannot satisfy required alignment
+/// Kind: policy
+/// Not a type: ValidationRun admits matching cache identity before scheduling. FileStatus and
+///   RunEnding retain closed completion outcomes. ExpectedFile borrows immutable fixture bytes and
+///   owns intrinsically completed findings. The shared MemoryCache keys actual completed verdicts
+///   by admitted path, content hash and alignment policy; the dedicated SQLite replay journey
+///   retains adapter coverage. The real E714 group-with-a-word-missing source must produce one PHO mismatch only when
+///   alignment is required, while independently keyed basic (partial, unverified) results remain
+///   reusable through the typed memory double.
+/// State: [talkbank-parser-tests-runner-corpus-state]
+/// Concurrency: [talkbank-parser-tests-runner-corpus-isolation]
 #[test]
 fn alignment_spec_cache_does_not_promote_basic_validation() {
     use std::sync::Arc;
-    use talkbank_cache::CachePool;
     use talkbank_model::ErrorCode;
 
     enum Pass {
@@ -309,9 +364,8 @@ fn alignment_spec_cache_does_not_promote_basic_validation() {
         jobs: Some(std::num::NonZeroUsize::MIN),
         ..Default::default()
     };
-    let cache = Arc::new(CachePool::in_memory(config.cache_identity()).expect("isolated cache"));
-    let path = workspace_root()
-        .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E714_4.cha");
+    let cache = Arc::new(MemoryCache::new(config.cache_identity()));
+    let path = workspace_root().join("spec/rules/E714/group-with-a-word-missing.cha");
     let source = std::fs::read_to_string(&path).expect("canonical grouped mismatch");
     for pass in [Pass::BasicCold, Pass::AlignmentRequired, Pass::BasicWarm] {
         config.alignment = match pass {
@@ -323,7 +377,7 @@ fn alignment_spec_cache_does_not_promote_basic_validation() {
             vec![path.clone()],
             &talkbank_transform::ValidationRun::new(
                 config.clone(),
-                RunCache::ReadWrite(cache.clone()),
+                RunCache::ReadWrite(Arc::<MemoryCache>::clone(&cache)),
             )
             .expect("a cache opened for this run's identity"),
         );
@@ -339,8 +393,8 @@ fn alignment_spec_cache_does_not_promote_basic_validation() {
                     assert_eq!(event.path, path);
                     let diagnostics = match event.status.shown() {
                         Some(shown) => {
-                            assert_eq!(shown.source, source);
-                            shown.errors.to_vec()
+                            assert_eq!(shown.source(), source);
+                            shown.errors().to_vec()
                         }
                         None => Vec::new(),
                     };
@@ -356,13 +410,8 @@ fn alignment_spec_cache_does_not_promote_basic_validation() {
                         }
                         Pass::BasicCold | Pass::BasicWarm => {
                             assert!(diagnostics.is_empty());
-                            assert!(matches!(
-                                event.status,
-                                FileStatus::Valid {
-                                    roundtrip: RoundtripVerdict::NotRequested,
-                                    ..
-                                }
-                            ));
+                            // A partial check gives no verdict, cached or not.
+                            assert!(matches!(event.status, FileStatus::Unverified { .. }));
                             assert_eq!(
                                 matches!(
                                     event.cache,
@@ -383,7 +432,7 @@ fn alignment_spec_cache_does_not_promote_basic_validation() {
                         usize::from(config.alignment == AlignmentValidation::IncludeTierAlignment)
                     );
                     assert_eq!(
-                        stats.valid_files(),
+                        stats.unverified_files(),
                         usize::from(config.alignment == AlignmentValidation::Structure)
                     );
                     assert_eq!(stats.cache_hits(), usize::from(expected_hit));
@@ -402,8 +451,19 @@ fn alignment_spec_cache_does_not_promote_basic_validation() {
     );
 }
 
+/// Guards: Cache write refusal preserves completed file success
+/// Kind: contract
+/// Not a type: ValidationRun admits matching cache identity before scheduling. FileStatus and
+///   RunEnding retain closed completion outcomes. ExpectedFile borrows immutable fixture bytes and
+///   owns intrinsically completed findings. The shared MemoryCache keys actual completed verdicts
+///   by admitted path, content hash and alignment policy; the dedicated SQLite replay journey
+///   retains adapter coverage. The shared refusing effect double records both actual validation and
+///   roundtrip write attempts while the real runner retains successful file completion and two
+///   cache errors.
+/// State: [talkbank-parser-tests-runner-corpus-state]
+/// Concurrency: [talkbank-parser-tests-runner-corpus-isolation]
 #[test]
-fn reference_completion_survives_cache_write_failures() {
+fn reference_completion_survives_cache_write_failures() -> Result<(), Box<dyn std::error::Error>> {
     use std::sync::Arc;
 
     enum Phase {
@@ -422,8 +482,11 @@ fn reference_completion_survives_cache_write_failures() {
     };
     let (events, _cancel) = validate_files_streaming(
         vec![path.clone()],
-        &talkbank_transform::ValidationRun::new(config.clone(), RunCache::ReadWrite(cache.clone()))
-            .expect("a cache opened for this run's identity"),
+        &talkbank_transform::ValidationRun::new(
+            config,
+            RunCache::ReadWrite(Arc::<crate::cache_shim::RefusingCache>::clone(&cache)),
+        )
+        .expect("a cache opened for this run's identity"),
     );
     let mut phase = Phase::Completion;
     for event in events {
@@ -478,34 +541,45 @@ fn reference_completion_survives_cache_write_failures() {
     assert!(matches!(phase, Phase::Closed));
     use crate::cache_shim::Attempt;
     assert_eq!(
-        cache.attempts(),
+        cache.attempts()?,
         [
             Attempt::Roundtrip(
-                crate::cache_shim::cached(&path),
+                crate::cache_shim::cached(&path)?,
                 AlignmentValidation::IncludeTierAlignment,
                 talkbank_cache::RoundtripOutcome::Passed,
             ),
             Attempt::Validation(
-                crate::cache_shim::cached(&path),
+                crate::cache_shim::cached(&path)?,
                 AlignmentValidation::IncludeTierAlignment,
                 CacheOutcome::Valid,
             ),
         ]
     );
+    Ok(())
 }
 
+/// Guards: Stored roundtrips survive refused validation cache writes
+/// Kind: policy
+/// Not a type: ValidationRun admits matching cache identity before scheduling. FileStatus and
+///   RunEnding retain closed completion outcomes. ExpectedFile borrows immutable fixture bytes and
+///   owns intrinsically completed findings. The shared MemoryCache keys actual completed verdicts
+///   by admitted path, content hash and alignment policy; the dedicated SQLite replay journey
+///   retains adapter coverage. Two real runner passes through the typed store and refusing
+///   validation wrapper must reuse only the completed roundtrip and attempt validation storage
+///   twice.
+/// State: [talkbank-parser-tests-runner-corpus-state]
+/// Concurrency: [talkbank-parser-tests-runner-corpus-isolation]
 #[test]
 fn reference_roundtrip_cache_survives_missing_validation_entry() {
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
-    use talkbank_cache::CachePool;
 
     // Only genuine completed roundtrips are persisted. Validation writes fail
     // at their public boundary, so no validation result can bypass fresh work.
     struct RoundtripOnlyCache {
-        store: CachePool,
+        store: MemoryCache,
         validation_attempts: AtomicUsize,
         roundtrip_writes: AtomicUsize,
     }
@@ -567,7 +641,7 @@ fn reference_roundtrip_cache_survives_missing_validation_entry() {
         ..Default::default()
     };
     let cache = Arc::new(RoundtripOnlyCache {
-        store: CachePool::in_memory(config.cache_identity()).expect("isolated roundtrip store"),
+        store: MemoryCache::new(config.cache_identity()),
         validation_attempts: AtomicUsize::new(0),
         roundtrip_writes: AtomicUsize::new(0),
     });
@@ -578,7 +652,7 @@ fn reference_roundtrip_cache_survives_missing_validation_entry() {
             vec![path.clone()],
             &talkbank_transform::ValidationRun::new(
                 config.clone(),
-                RunCache::ReadWrite(cache.clone()),
+                RunCache::ReadWrite(Arc::<RoundtripOnlyCache>::clone(&cache)),
             )
             .expect("a cache opened for this run's identity"),
         );
@@ -627,16 +701,34 @@ fn reference_roundtrip_cache_survives_missing_validation_entry() {
     assert_eq!(cache.roundtrip_writes.load(Ordering::SeqCst), 1);
 }
 
+/// Guards: Scheduled canonical files retain exact independent diagnostic evidence
+/// Kind: journey
+/// Not a type: ValidationRun admits matching cache identity before scheduling. FileStatus and
+///   RunEnding retain closed completion outcomes. ExpectedFile borrows immutable fixture bytes and
+///   owns intrinsically completed findings. The shared MemoryCache keys actual completed verdicts
+///   by admitted path, content hash and alignment policy; the dedicated SQLite replay journey
+///   retains adapter coverage. The full native reference and spec populations must produce one
+///   completion per requested path and exact source, diagnostics and aggregate totals under
+///   two-worker scheduling.
+/// State: [talkbank-parser-tests-runner-corpus-state]
+/// Concurrency: [talkbank-parser-tests-runner-corpus-isolation]
 #[test]
 fn canonical_files_keep_diagnostics_and_complete_exactly_once() {
     let reference = ChatCorpus::reference().expect("reference corpus");
-    let specs = ChatCorpus::read(
-        &workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors"),
-    )
-    .expect("canonical specs");
+    let specs = ChatCorpus::specification().expect("canonical specs");
     check_run(&[reference, specs], Workflow::FileValidation);
 }
 
+/// Guards: Real directory discovery completes every requested reference roundtrip
+/// Kind: journey
+/// Not a type: ValidationRun admits matching cache identity before scheduling. FileStatus and
+///   RunEnding retain closed completion outcomes. ExpectedFile borrows immutable fixture bytes and
+///   owns intrinsically completed findings. The shared MemoryCache keys actual completed verdicts
+///   by admitted path, content hash and alignment policy; the dedicated SQLite replay journey
+///   retains adapter coverage. Actual directory traversal and worker execution must account for
+///   each canonical file with passing roundtrip verdict and zero dropped or duplicated completions.
+/// State: [talkbank-parser-tests-runner-corpus-state]
+/// Concurrency: [talkbank-parser-tests-runner-corpus-isolation]
 #[test]
 fn discovered_reference_files_complete_requested_roundtrips() {
     let reference = ChatCorpus::reference().expect("reference corpus");
@@ -644,6 +736,16 @@ fn discovered_reference_files_complete_requested_roundtrips() {
     check_run(&[reference], Workflow::DirectoryRoundtrip(&directory));
 }
 
+/// Guards: Empty scheduling produces the explicit NothingFound terminal event
+/// Kind: contract
+/// Not a type: ValidationRun admits matching cache identity before scheduling. FileStatus and
+///   RunEnding retain closed completion outcomes. ExpectedFile borrows immutable fixture bytes and
+///   owns intrinsically completed findings. The shared MemoryCache keys actual completed verdicts
+///   by admitted path, content hash and alignment policy; the dedicated SQLite replay journey
+///   retains adapter coverage. An empty actual runner invocation must emit its lifecycle and
+///   NothingFound while supplying no file events or invented totals.
+/// State: [talkbank-parser-tests-runner-corpus-state]
+/// Concurrency: [talkbank-parser-tests-runner-corpus-isolation]
 #[test]
 fn empty_reference_selection_ends_nothing_found_without_file_events() {
     // An empty selection is a workflow boundary, not an invented CHAT file.
@@ -664,23 +766,34 @@ fn check_run(corpora: &[ChatCorpus], workflow: Workflow<'_>) {
     let mut pending = BTreeMap::new();
     let mut expected_invalid = 0;
     for fixture in corpora.iter().flat_map(ChatCorpus::fixtures) {
+        use talkbank_model::ErrorSink as _;
+        let (outcome, diagnostics) =
+            talkbank_model::SourceParseAttempt::parse(&parser, fixture.source()).into_report();
+        let mut file = outcome
+            .into_option()
+            .expect("the authored fixture builds a document");
         let sink = ErrorCollector::new();
-        let mut file = parser.parse_chat_file_streaming(fixture.source(), &sink);
-        file.validate_with_alignment_and_rules(
-            config.rules,
+        sink.report_all(diagnostics);
+        file.report(
+            talkbank_model::validation::ReportCoverage::new(
+                config.rules,
+                talkbank_model::validation::AlignmentValidation::IncludeTierAlignment,
+            ),
             &sink,
             TranscriptName::for_path(fixture.path()),
         );
-        let errors = sink.into_vec();
+        let errors = talkbank_model::CompletedDiagnostics::admit(sink.into_vec())
+            .expect("independent expected validation completes");
         let error_count = errors
+            .diagnostics()
             .iter()
-            .filter(|error| error.severity == Severity::Error)
+            .filter(|error| error.is_error())
             .count();
         if error_count > 0 {
             expected_invalid += 1;
         }
         let expected = ExpectedFile {
-            source: fixture.source().to_owned(),
+            source: fixture.source(),
             errors,
             error_count,
             roundtrip: match (config.roundtrip, error_count) {
@@ -744,12 +857,22 @@ fn check_run(corpora: &[ChatCorpus], workflow: Workflow<'_>) {
                     );
                 };
                 assert_eq!(event.status.failed(), expected.error_count > 0);
+                // The runner positions every finding in the file's text;
+                // position the directly collected ones the same way.
+                let positioned = talkbank_model::PositionedDiagnostics::project(
+                    expected.errors.diagnostics().to_vec(),
+                    expected.source,
+                );
                 match event.status.shown() {
                     Some(shown) => {
-                        assert_eq!(expected.source.as_str(), shown.source);
-                        assert_eq!(expected.errors, shown.errors, "{}", event.path.display());
+                        assert_eq!(expected.source, shown.source());
+                        assert_eq!(&*positioned, shown.errors(), "{}", event.path.display());
                     }
-                    None => assert!(expected.errors.is_empty(), "{}", event.path.display()),
+                    None => assert!(
+                        expected.errors.diagnostics().is_empty(),
+                        "{}",
+                        event.path.display()
+                    ),
                 }
                 match event.status {
                     FileStatus::Valid {
@@ -761,15 +884,20 @@ fn check_run(corpora: &[ChatCorpus], workflow: Workflow<'_>) {
                         assert_eq!(roundtrip, expected.roundtrip);
                         if let Some(warnings) = warnings {
                             assert_eq!(warnings.source(), expected.source);
-                            assert_eq!(warnings.errors(), expected.errors);
+                            assert_eq!(warnings.errors(), &*positioned);
                         }
                     }
                     FileStatus::Invalid { diagnostics } => {
                         assert_eq!(diagnostics.error_count().get(), expected.error_count);
                         assert_eq!(diagnostics.shown().source(), expected.source);
-                        assert_eq!(diagnostics.shown().errors(), expected.errors);
+                        assert_eq!(diagnostics.shown().errors(), &*positioned);
                     }
-                    other => panic!("unexpected file status: {} {other:?}", event.path.display()),
+                    other @ (FileStatus::InternalFailure { .. }
+                    | FileStatus::Unverified { .. }
+                    | FileStatus::RoundtripFailed { .. }
+                    | FileStatus::ReadError { .. }) => {
+                        panic!("unexpected file status: {} {other:?}", event.path.display())
+                    }
                 }
             }
             ValidationEvent::Finished(RunEnding::Complete(stats)) => {

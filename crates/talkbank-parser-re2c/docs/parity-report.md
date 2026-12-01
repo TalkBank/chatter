@@ -4,9 +4,10 @@
 **Last updated:** [Git history](https://github.com/TalkBank/chatter/commits/main/crates/talkbank-parser-re2c/docs/parity-report.md)
 
 The [Backend compatibility mandate](../../../book/src/architecture/parser-backends.md#backend-compatibility-mandate)
-is the single policy authority for this report. Diagnostic-set agreement is
-a measurement, not the definition of correctness or a demand to emulate
-tree-sitter recovery.
+is the single policy authority for this report. Identical diagnostics across
+backends are a non-goal: never work toward them. The requirements are an
+identical shared data model for every valid file (critical) and some error on
+every invalid file.
 
 The re2c backend is important for 1.0. Every input that produces a tree-sitter
 error must produce some error through the corresponding supported re2c API and
@@ -15,25 +16,94 @@ remains the default production validator; neither backend defines CHAT policy
 by its observed behavior. Known silent invalid input is a defect, not an
 experimental exemption or an acceptable baseline entry.
 
+## Follow-up for 1.0
+
+The 1.0 work includes parity across the native and WebAssembly consumers of
+`ChatParser`. Current qualification focuses on full documents and the MOR and
+GRA body APIs. Phon-aware release qualification proceeds separately.
+
+The retained measured parity milestone is green, while broader refactoring and
+release qualification are separate obligations. Resume from the source-bound
+checkpoint, not the historical missed-error inventories below:
+
+- [ ] Establish the post-Phon source and reuse applicable parity receipts;
+  rerun only the selections affected by subsequent changes.
+- [ ] Review remaining native intermediate families for direct shared-model
+  construction or a justified source-bound parsing role. Carry validated
+  artifacts through consuming transitions and remove checks/tests only when
+  their illegal states are actually excluded by the new types.
+- [ ] Review the remaining cloned text-tier tokens and phase handoffs. Borrow
+  where the owner outlives the consumer; otherwise move or share immutable
+  storage. Account for source/CST retention and mutation invalidation.
+- [ ] Expand source-omission/recovery and isolated-fault controls where current
+  whole-file/fragment populations do not measure the behavior. Prevent an
+  unrelated diagnostic from masking a missed fault; preserve valid controls.
+- [ ] Review scope and witnesses across supported fragment APIs. Exact diagnostic
+  identity and identical invalid recovered ASTs are not acceptance requirements.
+- [ ] Establish representative parse-plus-validation time, allocation and peak
+  retention measurements, plus inline-byte regression budgets for hot stored
+  types. Field-count style review is a separate concern.
+- [ ] Assess any borrowed public-model proposal separately: both parser peers,
+  editable/JSON-created documents, source destruction and recovery need explicit
+  lifetime and ownership contracts before an architectural change.
+
+### MOR and GRA separator admission
+
+Two single edits to the authored `mor-gra.cha` reference exposed silent native
+acceptance. One removed the space before the MOR terminator. The other added a
+space after the last GRA relation. Before the repair, re2c emitted no finding for
+any of the 24 fault cases. The regression now requires an input error from
+both backends for all 24 and checks 18 clean controls. It covers the file API,
+the two tier-body APIs, three newline transports and two caller byte origins.
+
+The native parser admits the required MOR separator with the preceding item
+and the required GRA separator with the following relation. The resulting
+typed tiers carry the completed parse into their consumers. The parsers use
+the same whitespace lexer rules and make no second pass over the source.
+
+Moving a valid GRA continuation from between relations to before the first
+relation exposed 18 additional silent acceptances across file, tier and
+single-relation routes. Leading spaces are now admitted separately from
+inter-relation separators. The regression covers 42 required errors and
+36 clean controls. The tier parser records each outcome in `GraLowering`
+as it parses. The single-relation parser uses the same relation production
+and returns its result directly.
+
+### WebAssembly consumer qualification
+
+A standalone Rust caller ran all 36 valid and 42 edited cases through
+`ChatParser` on native arm64 and in Node with `wasm32-unknown-unknown`. The
+valid CHAT output and the edited cases' outcomes, diagnostic codes and byte
+spans produced the same checksum. This exercised the file, tier-body and
+single-relation APIs using the production model and re2c crates. The
+Emscripten/Pyodide package still needs runtime qualification.
+
+A separate GRA relation probe found a target-dependent range. Both builds
+accepted `4294967295` in the index and head positions. At `4294967296`, arm64
+accepted both and Wasm rejected both with the corresponding numeric-field
+errors, because the fields were `usize`. Resolved on 2026-11-17: the model
+holds the dependent as `SemanticWordIndex1` and the head as `GraHeadRef`,
+both 32-bit on every target, and both backends admit the digits through the
+shared `GraNumberFields::admit`. `4294967296` is now E708 (index) or E710
+(head) on every target.
+
 ## Reproduce the invalid-example comparison
 
 From the repository root:
 
 ```bash
 cargo test -p talkbank-parser-re2c --test integration \
-  error_parity::backends_report_every_tree_sitter_error -- --exact --nocapture
+  error_parity::backends_reject_each_invalid_authored_example -- --exact --nocapture
 ```
 
-The harness reads declared examples from `spec/errors/`, parses and validates
-with both native backends. It includes legal claims and not-implemented specs:
-an absence claim about one code does not assert that the whole input is valid.
-Parsing and shared-validation findings retain their actual severity and source
-location separately. The comparison asks:
+The harness admits the authored example population under `spec/rules/`,
+`spec/notation/` and `spec/gallery/`. The claim issues one of two whole-file
+obligations. Valid examples feed the model and JSON comparison. Invalid
+examples are measured through both native backends under their authored rule
+profile and name. Each backend must report an error. The measurement retains
+the original parser and validation phases and their diagnostic severities.
 
-- Whenever tree-sitter emits an error, does re2c emit some error?
-- How many diagnostic-code sets agree? This is informational, not acceptance.
-
-Every example is measured as authored and with CRLF and CR transport newlines.
+Every invalid example is measured as authored and with CRLF and CR transport newlines.
 The variants retain the declared source filename and validation-rule selection;
 only newline bytes change. All variants contribute their failure inventories,
 so a passing transport cannot hide another transport's missed detection.
@@ -44,9 +114,8 @@ accept without parse errors and agree semantically for each variant. This is
 cross-backend agreement per transport, not a comparison of each backend's model
 against its own authored-input model.
 
-Agreement alone cannot establish correctness: both backends could miss the
-same rule. Different code sets also require adjudication; the larger set is
-not automatically the better answer.
+The authored verdict prevents simultaneous silent acceptance from passing.
+Isolated examples capture individual faults that might otherwise be masked.
 
 Silence and warning-only output fail required detection. Internal failures
 refuse measurement rather than counting as input rejection. The former
@@ -61,6 +130,51 @@ specification completeness, fragment APIs or each fault within a multi-fault
 input. Retain valid controls and isolated invalid variants so an unrelated
 error cannot mask missing detection.
 
+## Standalone authored qualification
+
+The re2c suite ran from an isolated copy of the repository with neither a
+corpus environment override nor a sibling data checkout. All 68 unit and
+276 integration tests passed. The authored comparison used 1,702 examples
+from 325 specifications per transport. Across authored bytes, CRLF and CR,
+re2c reported an input error for all 3,345 cases requiring detection. There
+were zero misses and zero tool failures. The suite also runs the checked-in
+valid reference comparisons. The former ignored sampler that read a sibling
+data tree has been removed.
+
+## Source-projection qualification checkpoint
+
+The latest test-audit qualification passes 30 error-parity contracts. Whole-file
+detection covers 1,621 examples from 322 specifications under each of authored,
+CRLF and CR transport, with 1,080 required detections per transport, zero missed
+detections and zero internal tool failures. All 561 legal-claim examples and
+18 not-implemented specifications remain in the population.
+
+The source plan now borrows one resolved immutable specification snapshot.
+Authored text and transcript names remain borrowed through transport selection.
+Only changed newline bytes require owned text. Contextual samples retain their
+own admitted source range and the word or text facts needed after consuming
+model rebasing. The existing 630 text controls also check independently authored
+continuation counts, replacing a separate two-parse comment control.
+
+Nineteen additional native fixture contracts pass with source-bound consuming
+observation states. They retain ordinary recovery separately from intrinsic
+completion, clean parse evidence and full model review. The numeric-pause
+contract reuses its compared primary model for source-tier selection. The
+empty-POS fixture now includes its four authored subsumed faults as well as
+its derived mutation, restoring eight native source observations. Those exact
+re2c locations remain an architecture-specific diagnostic contract.
+
+The earlier source-projection checkpoint passed 32 error-parity tests and 23
+semantic comparisons over its then-current 1,591 examples and 319 specifications.
+Its valid-reference comparison passed 501 observations across 167 files and
+three transports. Its text-projection controls covered wrapped text, extracted
+pictures, bullets and all four Phon companions. Those results remain separate
+from the newer source-plan and contextual-observation qualification.
+
+These finite populations leave omitted-source recovery and broader isolated
+faults with their own coverage obligations. Resume the recorded backend follow-up
+after the Phon-aware release.
+
 ## Measured snapshot
 
 ### Retained specification typed dependent bodies
@@ -72,10 +186,10 @@ boundaries from source prefixes or substitutes an empty body for missing geometr
 Each selected fragment owns its API identity; that identity is also part of the
 comparison key, so equal text used by different typed methods cannot share a result.
 
-The finite authored deck supplies 3,195 body observations for nine API families:
-MOR, GRA, PHO (including MOD), SIN, ACT, COD, COM, ADD and WOR. All 2,195 distinct
-comparisons pass with 272 required detections; 10,585 identical observations reuse
-results. Nine known empty COM bodies are measured. Three MOR and 33 WOR observations
+The finite authored deck supplies 3,636 body observations for nine API families:
+MOR, GRA, PHO (including MOD), SIN, ACT, COD, COM, ADD and WOR. All 2,809 distinct
+comparisons pass with 354 required detections; 11,735 identical observations reuse
+results. Nine known empty COM bodies are measured. Three MOR observations
 have no body extent and are reported separately. EXP, GPX, INT, SPA and SIT have
 no body witnesses in this deck; their existing reference and isolated controls
 remain separate evidence.
@@ -95,8 +209,8 @@ deck. The shared structural walk includes nested and interposed words, annotated
 words and the original word of a replacement. It does not synthesize words from
 replacement text or use the alignment walk, which excludes interposed speech.
 
-The 11,669 source observations pass 7,239 distinct comparisons with 1,070 required
-detections; 39,437 identical observations reuse results. Both word APIs run at
+The 12,293 source observations pass 7,384 distinct comparisons with 1,094 required
+detections; 41,788 identical observations reuse results. Both word APIs run at
 local/document origins under authored, CRLF and CR transports. Shared word
 validation runs separately under standalone defaults and the invocation's CA
 policy. The document owner, full context key, source bounds and internal-failure
@@ -118,8 +232,8 @@ Main-tier model validation runs as a separate phase under the corresponding
 standalone policy, with CA enabled for explicit CA context. Participant/language
 declarations, whole-file relationships and alignment are outside this policy.
 
-All 12,691 distinct comparisons pass, including 4,620 required detections.
-The 6,476 retained source observations request 25,904 comparisons; 13,213
+All 13,293 distinct comparisons pass, including 4,761 required detections.
+The 6,938 retained source observations request 27,752 comparisons; 14,459
 identical observations reuse results under the complete invocation key. Returned
 payload spans stay within their caller's input; rejection needs an error and
 internal failure never satisfies detection.
@@ -141,8 +255,8 @@ bytes, source locations and option context together. Both generic dependent-tier
 adapters run at local and document origins. Explicit calls retain the document's
 full option context; implicit calls retain their own default policy.
 
-All 5,604 distinct comparisons pass, with 822 required error detections. The
-3,729 source-tier observations request 14,916 comparisons; 9,312 identical
+All 7,866 distinct comparisons pass, with 900 required error detections. The
+4,458 source-tier observations request 17,832 comparisons; 9,966 identical
 observations reuse results keyed by exact bytes, origin and complete invocation
 policy. Context equality retains unsupported option text, order and repetitions.
 Returned payload spans stay inside the caller's input, diagnosed rejection is
@@ -166,10 +280,12 @@ under its default context: an error may be reported by either phase. Header
 payload spans must stay within the caller's range; rejected parsing needs an
 error and internal failures never satisfy detection.
 
-The finite population retains 29,267 header observations and passes all 7,944
-distinct comparisons, with 1,812 required detections. A typed probe key contains
+The finite population retains 32,132 header observations and passes all 8,588
+distinct comparisons, with 2,400 required detections. A typed probe key contains
 the complete bytes, origin and API invocation under this fixed validation
-policy; 109,124 identical observations reuse those comparisons. The population exposed a
+policy; 119,940 identical observations reuse those comparisons. Duplicate-key
+lookup borrows source bytes before allocating a retained key. Both adapters
+consume one representable fragment range. The population exposed a
 Tree-sitter wrapper defect on E307's non-Latin participant example under CR:
 the synthetic leading LF extended the caller's final CR into a CRLF token,
 placing a recovered header one byte outside the input. Wrapper assembly now
@@ -331,7 +447,7 @@ group or replacement when they precede the marker, and on the retrace when
 they follow it. Both backends must retain those meanings and accept the valid
 reference through parsing and validation. Invalid adjacent markers and
 wordless retraces instead belong to E377/E378's authored examples and the
-one-way detection test. They do not require equal recovered models. The
+same-verdict detection test. They do not require equal recovered models. The
 legacy grouped reverse-order and event-context cases remain represented in
 those specs rather than disappearing with the invalid-model comparison.
 
@@ -644,9 +760,9 @@ internal failures and later alignment validation cannot satisfy rejection.
 This does not impose a nonempty invariant on every tier body or shared AST.
 
 The native file-recovery location control separately checks existing E748,
-E750, E256, E766, E342 and E404 examples with LF, CRLF and CR at zero and
-nonzero UTF-8 caller origins. Eleven fault cases and three legal controls make
-84 observations. The file dispatcher consumes the same lexer owner's token
+E256, E766, E342 and E404 examples with LF, CRLF and CR at zero and
+nonzero UTF-8 caller origins. Nine fault cases and three legal controls make
+72 observations. The file dispatcher consumes the same lexer owner's token
 or line regions instead of dummy locations or reconstructed token previews.
 Missing group annotations deliberately use the broader main-tier region;
 this is not cross-backend source-location equality or complete span coverage.
@@ -659,7 +775,7 @@ The native AST no longer uses a fabricated complete retrace or a synthesized
 annotation flag. This is a source-preservation contract for those authored
 cases, not a demand for identical recovery across backends.
 
-This comparison measures one-way error detection over all authored examples;
+This comparison measures same-verdict error detection over all authored examples;
 diagnostic-code sets are retained only as informational measurements.
 It does not establish equal source spans, recovery models, serialization,
 valid-input behavior, timing performance, or completeness of the authored
@@ -678,16 +794,37 @@ Performance must be measured for the intended operation and input set with
 are historical and are not current release guarantees. External corpus
 comparisons are investigation evidence, not a validity or release gate.
 
-The ignored `categorize_divergences::categorize_corpus_divergences` and
-`subcategorize_main_tier::subcategorize_main_tier_divergences` reports run through
-the `integration` test target with an explicit `TALKBANK_DATA` input. They refuse
-missing/empty file populations, traversal/read failures, serialization failures,
-comparison-depth exhaustion and failed output writes. A depth limit is an
-incomplete comparison, not a structural difference. Native parser rejections
-are counted separately from successfully compared models. JSON projection is
-only a diagnostic aid; it does not replace the semantic-equivalence contract.
-Their shared boundaries have local synthetic JSON and filesystem-refusal
-controls; those controls do not execute or qualify an external corpus survey.
+### Survey recovered models over an explicit population
+
+```bash
+cargo run --release -p talkbank-parser-re2c --example corpus_model_survey -- \
+  corpus/reference ./model-differences.json
+```
+
+The source argument accepts a single `.cha` file or a directory. Use a
+dedicated JSON destination and keep the selected inputs fixed for the
+duration of the run. The example reads each selected file and admits both
+parsers' completed diagnostic batches. Ordinary input recovery can be
+compared. Discovery or read errors, intrinsic parser faults, and publication
+failures return an error. A complete survey writes the report atomically.
+
+[Survey ownership graph](../../../book/src/architecture/parser-backends.md#recovered-model-survey)
+
+Report entries carry a source-relative file name and a closed outcome.
+`re2c_rejected` records a completed native rejection.
+`semantic_mismatch` records the first path and kind from the model's
+`SemanticDiff` with abbreviated values. `instruments_disagree` records a
+semantic mismatch for which the independent structural diff returned no
+entry. A caller can group by `mismatch_path` and `mismatch_kind` directly.
+An empty array means every selected pair was semantically equivalent.
+The survey measures recovered-model agreement. Validity and release
+qualification have their own checks.
+
+This workflow supersedes the JSON taxonomy generators and the report-only
+libtest launcher. To inspect model wire output for one file, use the
+`compare_file` example in the `talkbank-parser-tests` crate. When a survey
+reveals a parser defect, write an authored spec fixture that protects the
+relevant construct.
 
 For the broader release criteria and evidence, see
 [1.0 readiness](../../../book/src/contributing/one-zero-readiness.md).

@@ -41,6 +41,89 @@ CLI NDJSON, audit records and LSP diagnostics have their own shapes and
 coordinate conventions. The [diagnostic contract](../../chatter/integrating/diagnostic-contract.md)
 owns the CLI wire format and source-presentation boundary.
 
+### Source-owned diagnostic windows
+
+`SourceIndex` retains the immutable source and its physical line map. Its private
+`IndexedLine` view borrows that same index, so the final line extent always uses
+the producing source length. A caller cannot supply an unrelated length for a
+line-end calculation. The former `LineMap::line_end(line, source_len)` API is
+removed.
+
+Display admission checks the primary range, then checks each secondary range
+while accumulating the window bounds in the same pass. The greatest referenced
+byte determines the last line through one index lookup. Zero-width labels use
+their actual position, including EOF. Nonempty ranges use their last included
+byte. This preserves labels ending inside CRLF and avoids a binary line search
+for every secondary label. Display conversion still walks the selected snippet
+and projects each admitted label into its output coordinates.
+
+```mermaid
+flowchart TD
+    source[Immutable source] --> index[SourceIndex and physical line map]
+    ranges[Primary and secondary ranges] --> admission[Check ranges and accumulate extents]
+    admission -->|accepted| bounds[First and last referenced bytes]
+    admission -->|refused| unavailable[Explicit unavailable presentation]
+    index --> lines[Borrowed IndexedLine bounds]
+    bounds --> lines
+    lines --> window[Source-owned display window]
+    window --> projection[Display text and projected labels]
+    projection --> console[Move projection into console renderer]
+    projection --> desktop[Produce text, ANSI and navigation evidence]
+    console --> snippet[Miette reads the borrowed display window]
+    desktop --> snippet
+```
+
+Range admission establishes bounds and UTF-8 boundaries. The producing parser
+or editor snapshot remains responsible for diagnostic origin. The immutable
+index prevents mutation of its source while borrowed line views remain live.
+Miette borrows the admitted display window and its original line offset.
+The console streams formatted text and the desktop receives both rendered
+forms with the source projection needed for navigation.
+
+### Positioned validation results
+
+The validation worker gives the reported findings and the source it read
+to one `SourceDiagnostics` owner. The first needed position builds a
+line map. JSON output reads the absolute findings. Console, terminal UI
+and desktop display reuse the retained source and map. The displayed
+primary position comes from the wire observation when the range was
+admitted against that same source. Raw diagnostics from a failed tool
+attempt use the input that attempt retained.
+
+```mermaid
+flowchart LR
+    source["Original source and completed findings"] --> index["Own source and build line map on demand"]
+    index --> positioned["Absolute positioned findings"]
+    positioned --> model["JSON and audit records"]
+    positioned --> display["Admit labels and borrow display bounds"]
+    index --> display
+    display --> surface["Console, terminal UI and desktop"]
+```
+
+### Consuming output
+
+Desktop and terminal rendering move each original finding into its
+projection. Once rendering completes, the iterator transfers its producing
+CHAT to the viewer. The audit route takes absolute findings from the same
+status. A failed tool attempt carries its original findings and the source
+it used. The authored example runner consumes that display path in one
+pass to read the miette label ranges and record each finding's claimed line.
+
+```mermaid
+flowchart LR
+    status["Completed status"] --> owner["Consume into an owned display result"]
+    owner --> positioned["Transfer positioned findings and their index"]
+    owner --> attempts["Transfer raw findings and their attempt source"]
+    positioned --> display["Move each finding through display projection"]
+    attempts --> display
+    display --> desktop["Move producing CHAT into the viewer"]
+    owner --> audit["Transfer absolute findings to the audit writer"]
+```
+
+A terminal entry with only a tool or read failure has no displayed
+transcript. Selecting a diagnostic borrows it and its producing text from the
+same entry, which authorizes location resolution for Open in CLAN.
+
 ## Message Quality Standard
 
 Each diagnostic must answer:
@@ -60,7 +143,11 @@ Avoid internal jargon unless accompanied by user-facing explanation.
 - `Warning`: a reportable finding that does not itself block admission;
   it does not prove that the rest of the content is valid or usable.
 
-Severity must not be overloaded for tooling convenience.
+Severity must not be overloaded for tooling convenience. It is not chosen per
+diagnostic at all: it is derived from the code's registry kind (an invalidity
+or an internal failure is an error, every other kind a warning), so changing a
+code's severity means changing its kind in `spec/codes/error-codes.toml`, and
+a rule that needs both severities is two codes.
 
 ## Recovery Policy: Diagnostic-First, Not Sentinel-First
 
@@ -102,9 +189,11 @@ during validation.
 Use shared constructors/helpers for common diagnostics to reduce
 drift:
 
-- span-only diagnostics (`code + severity + span + message`),
-- source-backed diagnostics (`code + severity + span + source +
-  offending + message`).
+- span-only diagnostics (`code + span + message`),
+- source-backed diagnostics (`code + span + source + offending +
+  message`).
+
+No constructor takes a severity; the code decides it.
 
 Benefits: consistent location/context population, fewer ad-hoc
 `ParseError::new(...)` call shapes, simpler migration to richer
@@ -114,8 +203,8 @@ miette rendering.
 
 - `spec/codes/error-codes.toml` owns identifiers, descriptions, diagnostic
   kinds, implementation status and retired numbers.
-- `spec/errors/` owns examples and claims; a code can need multiple examples,
-  including legal controls and interactions with other findings.
+- `spec/rules/<CODE>/` owns examples and claims; a code can need multiple
+  examples, including valid controls and interactions with other findings.
 - Generated Rust definitions and error pages are outputs, not editing targets.
 - Follow [Spec Workflow](../../contributing/spec-workflow.md) for regeneration
   and focused verification. Generated currency does not prove rule correctness.

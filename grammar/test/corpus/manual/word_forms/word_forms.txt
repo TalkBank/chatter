@@ -1,0 +1,198 @@
+; Word forms the generated construct corpus no longer reaches.
+;
+; One valid transcript line whose words carry, together, the node kinds that
+; only the old word construct pages exercised: a CA delimiter pair and a CA
+; element (`°↑hi°`), a filler prefix (`&-uh`), a shortening (`(be)cause`)
+; and an interposed word by another speaker with a part-of-speech hint
+; (`&*MOT:yeah$co`). Validity and meaning of each form are specified by the
+; notation examples; this case pins only the tree shape.
+============================================================
+word_forms: CA marks, prefix, shortening, interposed word with POS hint
+============================================================
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*CHI:	°↑hi° &-uh I want it (be)cause &*MOT:yeah$co it is mine .
+@End
+
+---
+
+(source_file
+  (full_document
+    (utf8_header
+      (newline))
+    (begin_header
+      (newline))
+    (line
+      (languages_header
+        (languages_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (languages_contents
+          (language_code))
+        (newline)))
+    (line
+      (participants_header
+        (participants_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (participants_contents
+          (participant
+            code: (speaker)
+            (participant_word_separator)
+            (participant_word))
+          (comma)
+          (whitespaces)
+          (participant
+            code: (speaker)
+            (participant_word_separator)
+            (participant_word)))
+        (newline)))
+    (line
+      (id_header
+        (id_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (id_contents
+          (id_languages
+            (id_language
+              (language_code)))
+          (pipe)
+          (id_corpus)
+          (pipe)
+          (id_speaker)
+          (pipe)
+          (pipe)
+          (pipe)
+          (pipe)
+          (pipe)
+          (id_role)
+          (pipe)
+          (pipe)
+          (pipe))
+        (newline)))
+    (line
+      (id_header
+        (id_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (id_contents
+          (id_languages
+            (id_language
+              (language_code)))
+          (pipe)
+          (id_corpus)
+          (pipe)
+          (id_speaker)
+          (pipe)
+          (pipe)
+          (pipe)
+          (pipe)
+          (pipe)
+          (id_role)
+          (pipe)
+          (pipe)
+          (pipe))
+        (newline)))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (ca_delimiter)
+                        (ca_element)
+                        (word_segment)
+                        (ca_delimiter))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_prefix)
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (shortening
+                          (word_segment))
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (other_spoken_event
+                    (ampersand)
+                    (star)
+                    (speaker)
+                    (colon)
+                    (standalone_word
+                      (word_body
+                        (word_segment))
+                      (pos_tag)))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))))
+    (end_header
+      (newline))))

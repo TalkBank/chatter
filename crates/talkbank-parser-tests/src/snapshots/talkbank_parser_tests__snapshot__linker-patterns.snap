@@ -391,7 +391,7 @@ expression: snapshot
           ],
           "linkers": [
             {
-              "type": "quick_uptake"
+              "type": "other_completion"
             }
           ],
           "terminator": {

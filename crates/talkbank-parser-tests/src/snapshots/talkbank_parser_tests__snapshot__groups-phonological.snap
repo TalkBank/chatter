@@ -185,8 +185,7 @@ expression: snapshot
               "d",
               "e",
               "f"
-            ],
-            "tier_type": "Mod"
+            ]
           },
           "type": "Mod"
         },
@@ -196,8 +195,7 @@ expression: snapshot
               "a",
               "b",
               "c"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         }

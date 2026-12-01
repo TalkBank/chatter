@@ -11,18 +11,13 @@
 //! count beside the list it counts.
 //!
 //! The one thing worth saying here, because it is about the CRATE and not the
-//! list: everything in it needs the LIVE parser, model or `ErrorCode` enum, and
-//! that is the whole reason for the split from `spec/tools`. `ca_census` is the
-//! least obvious member and the easiest to overlook: a per-mark attestation
-//! census for Conversation Analysis notation, the one region of CHAT chatter has
-//! never specified, reading meaning only from the typed AST.
-//!
-//! The bootstrap and mining machinery was removed (2026-03-22), the grammar
-//! is stable and specs are now manually curated.
+//! list: a tool belongs here when it needs the LIVE parser or model, or when
+//! it writes the combined artifact registry, which must be built after the
+//! model sources it checks. A tool that needs neither belongs in
+//! `spec/tools`. `ca_census` is the least obvious
+//! member: a per-mark attestation census for Conversation Analysis notation,
+//! the one region of CHAT chatter has never specified, reading meaning only
+//! from the typed AST.
 
 pub mod artifacts;
-pub mod deferred_specs;
-pub mod description;
-pub mod error_spec_validation;
 pub mod mutation;
-pub mod observations;

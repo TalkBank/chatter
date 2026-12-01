@@ -1,14 +1,13 @@
 //! Golden tier roundtrip tests: %wor and %com.
 //!
 //! Each test verifies that every line in the golden tier corpus
-//! round-trips through parse -> serialize for both parser backends.
+//! round-trips through parse -> serialize for the tree-sitter parser.
 
-use talkbank_model::ErrorCollector;
-use talkbank_model::ParseOutcome;
+use talkbank_model::ChatParser;
 use talkbank_model::model::{ComTier, WorTier, WriteChat};
 use talkbank_parser_tests::test_error::TestError;
 
-use super::parser_impl::parser_suite;
+use talkbank_parser::TreeSitterParser;
 
 // =============================================================================
 // Golden %wor Tier Roundtrip
@@ -19,87 +18,30 @@ use super::parser_impl::parser_suite;
 /// Uses WriteChat to serialize the full tier, then strips the prefix.
 fn wor_tier_to_content(tier: &WorTier) -> String {
     let full = tier.to_chat_string();
-    full.strip_prefix("%wor:\t").unwrap_or(&full).to_string()
+    full.strip_prefix("%wor:\t")
+        .expect("WOR serializer prefix")
+        .to_owned()
 }
 
-/// Verifies golden `%wor` tier inputs round-trip for every parser backend.
+/// Verifies golden `%wor` tier inputs round-trip for the tree-sitter parser.
+/// Guards: Golden word tiers retain exact content byte serialization
+/// Kind: contract
+/// Not a type: CleanFragment privately retains the exact operation input and a read-only model
+///   after intrinsic completion and zero-finding admission. GoldenInputs admits a nonempty
+///   population; the old singleton parser wrapper and alias are removed. The real golden word-tier
+///   tokens and timing text must survive native parsing and the mandatory WOR writer prefix.
+/// State: none
+/// Concurrency: none
 #[test]
 fn golden_wor_tier_roundtrip_for_every_parser() -> Result<(), TestError> {
-    use talkbank_parser_tests::golden::golden_wor_tiers;
-
-    let wor_tiers = golden_wor_tiers();
-    println!("\n=== Golden %wor Tier Roundtrip Test ===");
-    println!("Testing {} golden %wor tiers", wor_tiers.len());
-    println!("==========================================\n");
-
-    let mut failed_tiers = Vec::new();
-
-    for parser in parser_suite()? {
-        println!("[tree-sitter] Testing {} %wor tiers...", wor_tiers.len());
-
-        for (i, tier_line) in wor_tiers.iter().enumerate() {
-            let sink = ErrorCollector::new();
-            let parsed = parser.parse_wor_tier_fragment(tier_line, 0, &sink);
-
-            if !sink.is_empty() {
-                let error_msg = format!("Parse errors: {:?}", sink.to_vec());
-                eprintln!("[tree-sitter] %wor Tier #{} FAILED: {}", i, tier_line);
-                eprintln!("  Error: {}", error_msg);
-                failed_tiers.push(("tree-sitter", i, tier_line, error_msg));
-                continue;
-            }
-
-            let parsed = match parsed {
-                ParseOutcome::Parsed(p) => p,
-                ParseOutcome::Rejected => {
-                    eprintln!("[tree-sitter] %wor Tier #{} FAILED: {}", i, tier_line);
-                    eprintln!("  Error: Parser rejected input");
-                    failed_tiers.push((
-                        "tree-sitter",
-                        i,
-                        tier_line,
-                        "Parser rejected input".to_string(),
-                    ));
-                    continue;
-                }
-            };
-
-            let serialized = wor_tier_to_content(&parsed);
-
-            if serialized != *tier_line {
-                failed_tiers.push((
-                    "tree-sitter",
-                    i,
-                    tier_line,
-                    format!(
-                        "Roundtrip mismatch:
-  Original: {}
-  Roundtrip: {}",
-                        tier_line, serialized
-                    ),
-                ));
-            }
-        }
-
-        if failed_tiers.is_empty() {
-            println!("[tree-sitter] All {} %wor tiers passed!", wor_tiers.len());
-        } else {
-            println!("[tree-sitter] {} %wor tiers failed", failed_tiers.len());
-        }
-    }
-
-    if !failed_tiers.is_empty() {
-        eprintln!("\n=== Failed %wor Tiers ===");
-        for (parser_name, index, tier, reason) in &failed_tiers {
-            eprintln!("[{}] %wor Tier #{}: {}", parser_name, index, tier);
-            eprintln!("  Reason: {}\n", reason);
-        }
-        return Err(TestError::Failure(format!(
-            "{} golden %wor tiers failed roundtrip test",
-            failed_tiers.len()
-        )));
-    }
-    Ok(())
+    let parser = TreeSitterParser::new()?;
+    let inputs =
+        super::observation::GoldenInputs::admit(talkbank_parser_tests::golden::golden_wor_tiers())?;
+    super::observation::roundtrip(
+        inputs,
+        |source, errors| parser.parse_wor_tier(source, 0, errors),
+        wor_tier_to_content,
+    )
 }
 
 // =============================================================================
@@ -111,85 +53,28 @@ fn golden_wor_tier_roundtrip_for_every_parser() -> Result<(), TestError> {
 /// Uses WriteChat to serialize the full tier, then strips the prefix.
 fn com_tier_to_content(tier: &ComTier) -> String {
     let full = tier.to_chat_string();
-    full.strip_prefix("%com:\t").unwrap_or(&full).to_string()
+    full.strip_prefix("%com:\t")
+        .expect("COM serializer prefix")
+        .to_owned()
 }
 
-/// Verifies golden `%com` tier inputs round-trip for every parser backend.
+/// Verifies golden `%com` tier inputs round-trip for the tree-sitter parser.
+/// Guards: Golden comments retain exact content byte serialization
+/// Kind: contract
+/// Not a type: CleanFragment privately retains the exact operation input and a read-only model
+///   after intrinsic completion and zero-finding admission. GoldenInputs admits a nonempty
+///   population; the old singleton parser wrapper and alias are removed. The actual comment payload
+///   spellings must survive native parsing and the mandatory COM writer prefix.
+/// State: none
+/// Concurrency: none
 #[test]
 fn golden_com_tier_roundtrip_for_every_parser() -> Result<(), TestError> {
-    use talkbank_parser_tests::golden::golden_com_tiers;
-
-    let com_tiers = golden_com_tiers();
-    println!("\n=== Golden %com Tier Roundtrip Test ===");
-    println!("Testing {} golden %com tiers", com_tiers.len());
-    println!("==========================================\n");
-
-    let mut failed_tiers = Vec::new();
-
-    for parser in parser_suite()? {
-        println!("[tree-sitter] Testing {} %com tiers...", com_tiers.len());
-
-        for (i, tier_line) in com_tiers.iter().enumerate() {
-            let sink = ErrorCollector::new();
-            let parsed = parser.parse_com_tier_fragment(tier_line, 0, &sink);
-
-            if !sink.is_empty() {
-                let error_msg = format!("Parse errors: {:?}", sink.to_vec());
-                eprintln!("[tree-sitter] %com Tier #{} FAILED: {}", i, tier_line);
-                eprintln!("  Error: {}", error_msg);
-                failed_tiers.push(("tree-sitter", i, tier_line, error_msg));
-                continue;
-            }
-
-            let parsed = match parsed {
-                ParseOutcome::Parsed(p) => p,
-                ParseOutcome::Rejected => {
-                    eprintln!("[tree-sitter] %com Tier #{} FAILED: {}", i, tier_line);
-                    eprintln!("  Error: Parser rejected input");
-                    failed_tiers.push((
-                        "tree-sitter",
-                        i,
-                        tier_line,
-                        "Parser rejected input".to_string(),
-                    ));
-                    continue;
-                }
-            };
-
-            let serialized = com_tier_to_content(&parsed);
-
-            if serialized != *tier_line {
-                failed_tiers.push((
-                    "tree-sitter",
-                    i,
-                    tier_line,
-                    format!(
-                        "Roundtrip mismatch:
-  Original: {}
-  Roundtrip: {}",
-                        tier_line, serialized
-                    ),
-                ));
-            }
-        }
-
-        if failed_tiers.is_empty() {
-            println!("[tree-sitter] All {} %com tiers passed!", com_tiers.len());
-        } else {
-            println!("[tree-sitter] {} %com tiers failed", failed_tiers.len());
-        }
-    }
-
-    if !failed_tiers.is_empty() {
-        eprintln!("\n=== Failed %com Tiers ===");
-        for (parser_name, index, tier, reason) in &failed_tiers {
-            eprintln!("[{}] %com Tier #{}: {}", parser_name, index, tier);
-            eprintln!("  Reason: {}\n", reason);
-        }
-        return Err(TestError::Failure(format!(
-            "{} golden %com tiers failed roundtrip test",
-            failed_tiers.len()
-        )));
-    }
-    Ok(())
+    let parser = TreeSitterParser::new()?;
+    let inputs =
+        super::observation::GoldenInputs::admit(talkbank_parser_tests::golden::golden_com_tiers())?;
+    super::observation::roundtrip(
+        inputs,
+        |source, errors| parser.parse_com_tier(source, 0, errors),
+        com_tier_to_content,
+    )
 }

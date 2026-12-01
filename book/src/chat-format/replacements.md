@@ -86,8 +86,8 @@ documenting realization (`%wor`/`%pho`/`%sin`) use the original.
 
 ```mermaid
 flowchart LR
-    spoken["Original word\n(left of [:)\n'dis'"]
-    target["Replacement words\n(inside [: ])\n'this'"]
+    spoken["Original word<br/>(left of [:)<br/>'dis'"]
+    target["Replacement words<br/>(inside [: ])<br/>'this'"]
 
     spoken -->|"%wor (timing)"| wor["%wor: dis"]
     spoken -->|"%pho (phonology)"| pho["%pho: dɪs"]
@@ -193,8 +193,9 @@ Replacement admission and validation cover different boundaries:
 
 The principle: a replacement must be a **concrete intended form**. Empty,
 omitted, or unintelligible content defeats that purpose. The
-[E208 specification](https://github.com/TalkBank/chatter/blob/main/spec/errors/E208.md)
-records the current parser and checked-construction boundary. Recovery diagnostics
+[E376 rule page](https://github.com/TalkBank/chatter/blob/main/spec/rules/E376/README.md)
+records the current boundary: an empty replacement is reported as E376 with
+E342 (E208, the earlier code, is historical). Recovery diagnostics
 need not match between backends; neither backend may admit an empty replacement.
 Alignment behavior for a retained invalid model is not permission to publish it.
 

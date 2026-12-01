@@ -15,7 +15,7 @@
 //! could ask: some missing types (`blank_line`, `illegal_curly_quote`,
 //! `repeated_form_marker`) are not gaps at all. They are nodes the grammar
 //! carries so the parser can DETECT invalid CHAT, and each has an error code
-//! (E747, E256, E203). A valid reference corpus cannot contain them.
+//! (E747, E256, E203, E233). A valid reference corpus cannot contain them.
 //!
 //! Once that reason is data rather than prose, it implies a check that did not
 //! exist: if an invalid-by-construction node ever DOES appear in the reference
@@ -25,7 +25,8 @@
 //! wrong one for this kind.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use tree_sitter::Parser as TSParser;
@@ -41,22 +42,25 @@ enum ForbiddenSyntax {
     BlankLine,
     CurlyQuote,
     RepeatedFormMarker,
+    TrailingCompoundMarkers,
 }
 
 impl ForbiddenSyntax {
-    fn kind(self) -> &'static str {
+    const fn kind(self) -> &'static str {
         match self {
             Self::BlankLine => "blank_line",
             Self::CurlyQuote => "illegal_curly_quote",
             Self::RepeatedFormMarker => "repeated_form_marker",
+            Self::TrailingCompoundMarkers => "trailing_compound_markers",
         }
     }
 
-    fn code(self) -> &'static str {
+    const fn code(self) -> &'static str {
         match self {
             Self::BlankLine => "E747",
             Self::CurlyQuote => "E256",
             Self::RepeatedFormMarker => "E203",
+            Self::TrailingCompoundMarkers => "E233",
         }
     }
 }
@@ -65,6 +69,7 @@ const INVALID_BY_CONSTRUCTION: &[ForbiddenSyntax] = &[
     ForbiddenSyntax::BlankLine,
     ForbiddenSyntax::CurlyQuote,
     ForbiddenSyntax::RepeatedFormMarker,
+    ForbiddenSyntax::TrailingCompoundMarkers,
 ];
 
 /// Nodes absent from the valid reference corpus, pending policy-aware review.
@@ -108,13 +113,34 @@ const NOT_YET_IN_CORPUS: &[&str] = &[
     "unsupported_tier_prefix",
 ];
 
+// Static policy sets are disjoint before any corpus or report can be built.
+const _: () = {
+    let mut i = 0;
+    while i < INVALID_BY_CONSTRUCTION.len() {
+        let left = INVALID_BY_CONSTRUCTION[i].kind().as_bytes();
+        let mut j = 0;
+        while j < NOT_YET_IN_CORPUS.len() {
+            let right = NOT_YET_IN_CORPUS[j].as_bytes();
+            let mut same = left.len() == right.len();
+            let mut k = 0;
+            while same && k < left.len() {
+                same = left[k] == right[k];
+                k += 1;
+            }
+            assert!(!same, "node type has two exclusion policies");
+            j += 1;
+        }
+        i += 1;
+    }
+};
+
 /// An unconditional syntax finding with at least one observed source file.
 /// Its diagnostic code is derived from the closed syntax kind, never paired
 /// independently or recovered from a second map with an empty fallback.
 pub struct InvalidNodePresent {
     syntax: ForbiddenSyntax,
-    first_file: String,
-    additional_files: Vec<String>,
+    first_file: PathBuf,
+    additional_files: Vec<PathBuf>,
 }
 
 impl std::fmt::Display for InvalidNodePresent {
@@ -124,10 +150,10 @@ impl std::fmt::Display for InvalidNodePresent {
             "{} ({}) in: {}",
             self.syntax.kind(),
             self.syntax.code(),
-            self.first_file
+            self.first_file.display()
         )?;
         for file in &self.additional_files {
-            write!(f, ", {file}")?;
+            write!(f, ", {}", file.display())?;
         }
         Ok(())
     }
@@ -174,38 +200,64 @@ impl Request {
     }
 }
 
-/// What one run established.
-///
-/// Counts that are derivable are DERIVED. `exercised_count` was stored beside
-/// `concrete_total` and `missing`, from which it is arithmetic, and `excluded`
-/// was a `Vec<String>` copy of two consts in this same module: a value proxying
-/// for a richer fact, twice.
+/// A completed, nonempty corpus measurement and its required node inventory.
 pub struct Report {
-    /// Concrete named node types the corpus is REQUIRED to exercise, i.e. after
-    /// exclusions. Named for what it is: the predecessor called this
-    /// `concrete_total` while assigning it the post-exclusion count, so
-    /// `coverage_pct` computed over a denominator its own field name denied.
-    pub required: usize,
-    pub missing: Vec<String>,
-    pub invalid_present: Vec<InvalidNodePresent>,
-    pub stale_exclusions: Vec<&'static str>,
-    pub files_parsed: usize,
-    pub files_with_errors: usize,
-    pub supertype_count: usize,
+    required: NonZeroUsize,
+    missing: Vec<String>,
+    invalid_present: Vec<InvalidNodePresent>,
+    stale_exclusions: Vec<&'static str>,
+    files_parsed: NonZeroUsize,
+    files_with_errors: usize,
+    supertype_count: usize,
 }
 
 impl Report {
-    pub fn exercised(&self) -> usize {
-        self.required - self.missing.len()
+    #[must_use]
+    pub const fn required(&self) -> usize {
+        self.required.get()
     }
 
+    #[must_use]
+    pub const fn exercised(&self) -> usize {
+        self.required() - self.missing.len()
+    }
+
+    #[must_use]
     pub fn coverage_pct(&self) -> f64 {
-        if self.required == 0 {
-            return 100.0;
-        }
-        (self.exercised() as f64 / self.required as f64) * 100.0
+        (self.exercised() as f64 / self.required() as f64) * 100.0
     }
 
+    #[must_use]
+    pub fn missing(&self) -> &[String] {
+        &self.missing
+    }
+
+    #[must_use]
+    pub fn invalid_present(&self) -> &[InvalidNodePresent] {
+        &self.invalid_present
+    }
+
+    #[must_use]
+    pub fn stale_exclusions(&self) -> &[&'static str] {
+        &self.stale_exclusions
+    }
+
+    #[must_use]
+    pub const fn files_parsed(&self) -> usize {
+        self.files_parsed.get()
+    }
+
+    #[must_use]
+    pub const fn files_with_errors(&self) -> usize {
+        self.files_with_errors
+    }
+
+    #[must_use]
+    pub const fn supertype_count(&self) -> usize {
+        self.supertype_count
+    }
+
+    #[must_use]
     pub fn summary(&self) -> String {
         format!(
             "concrete node types: {}/{} exercised ({:.1}%); {} excluded; \
@@ -290,163 +342,202 @@ impl Report {
 /// file cannot be read or parsed. The predecessor warned and continued on the
 /// last of these, which silently shrinks the exercised set.
 pub fn run(request: &Request) -> Result<Report, String> {
-    let json = std::fs::read_to_string(&request.node_types)
-        .map_err(|err| format!("failed to read {}: {err}", request.node_types.display()))?;
-    let entries: Vec<NodeTypeEntry> = serde_json::from_str(&json)
-        .map_err(|err| format!("failed to parse node-types.json: {err}"))?;
-
-    let mut supertype_count = 0usize;
-    let mut concrete: BTreeSet<String> = BTreeSet::new();
-    for entry in entries {
-        if !entry.named {
-            continue;
-        }
-        if entry.subtypes.is_empty() {
-            concrete.insert(entry.type_name);
-        } else {
-            supertype_count += 1;
-        }
-    }
-    if concrete.is_empty() {
-        return Err(format!(
-            "no concrete named node types in {}; a coverage run over an empty \
-             set reports 100% and means nothing",
-            request.node_types.display()
-        ));
-    }
-
-    let excused: BTreeSet<&str> = INVALID_BY_CONSTRUCTION
-        .iter()
-        .map(|syntax| syntax.kind())
-        .chain(NOT_YET_IN_CORPUS.iter().copied())
-        .collect();
-
-    let language: tree_sitter::Language = LANGUAGE.into();
-    let mut parser = TSParser::new();
-    parser
-        .set_language(&language)
-        .map_err(|err| format!("failed to set tree-sitter language: {err}"))?;
-
-    // Keep Tree-sitter's typed symbol identity while walking. Tree-sitter 0.27
-    // correctly ties `Node::kind()` to the node lifetime, so pretending those
-    // names are static no longer compiles. IDs also preserve the predecessor's
-    // no-allocation-per-node property; names are resolved once at the reporting
-    // boundary through the exact Language that produced them.
-    let mut exercised: BTreeSet<TreeSitterKindId> = BTreeSet::new();
-    // Files are recorded ONLY for the invalid-by-construction types, which are
-    // the only ones any message names a file for. The predecessor indexed every
-    // type against every file, with a linear scan per visit to dedupe, to serve
-    // a branch that fires only when the corpus is broken.
-    let mut invalid_files: BTreeMap<ForbiddenSyntax, InvalidNodePresent> = BTreeMap::new();
-    let mut files_parsed = 0usize;
-    let mut files_with_errors = 0usize;
+    let catalog = RequiredKinds::load(&request.node_types)?;
+    let mut census = CorpusCensus::new()?;
 
     for entry in WalkDir::new(&request.corpus_dir) {
         let entry =
             entry.map_err(|err| format!("walking {}: {err}", request.corpus_dir.display()))?;
         let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("cha") {
-            continue;
+        if path.extension().and_then(|ext| ext.to_str()) == Some("cha") {
+            if !entry.file_type().is_file() {
+                return Err(format!(
+                    "reference entry is not a regular file: {}",
+                    path.display()
+                ));
+            }
+            census.observe(&request.corpus_dir, path)?;
         }
+    }
+
+    census.finish(catalog, &request.corpus_dir)
+}
+
+/// Nonempty after excluding every kind outside the present coverage contract.
+struct RequiredKinds {
+    first: String,
+    rest: BTreeSet<String>,
+    supertype_count: usize,
+}
+
+impl RequiredKinds {
+    fn load(path: &Path) -> Result<Self, String> {
+        let json = std::fs::read_to_string(path)
+            .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+        let entries: Vec<NodeTypeEntry> = serde_json::from_str(&json)
+            .map_err(|err| format!("failed to parse {}: {err}", path.display()))?;
+
+        let excluded: BTreeSet<&str> = INVALID_BY_CONSTRUCTION
+            .iter()
+            .map(|syntax| syntax.kind())
+            .chain(NOT_YET_IN_CORPUS.iter().copied())
+            .collect();
+        let mut supertype_count = 0;
+        let mut required = BTreeSet::new();
+        for entry in entries {
+            if !entry.named {
+                continue;
+            }
+            if !entry.subtypes.is_empty() {
+                supertype_count += 1;
+            } else if !excluded.contains(entry.type_name.as_str()) {
+                required.insert(entry.type_name);
+            }
+        }
+        let first = required.pop_first().ok_or_else(|| {
+            format!(
+                "no required concrete named node types in {} after exclusions",
+                path.display()
+            )
+        })?;
+        Ok(Self {
+            first,
+            rest: required,
+            supertype_count,
+        })
+    }
+
+    fn compare(self, observed: &BTreeSet<&str>) -> (NonZeroUsize, Vec<String>) {
+        let total = NonZeroUsize::MIN.saturating_add(self.rest.len());
+        let missing = std::iter::once(self.first)
+            .chain(self.rest)
+            .filter(|kind| !observed.contains(kind.as_str()))
+            .collect();
+        (total, missing)
+    }
+}
+
+/// Native symbol identity and the parser share one language. Per-file evidence
+/// is held only for forbidden kinds that actually occur.
+struct CorpusCensus {
+    parser: TSParser,
+    language: tree_sitter::Language,
+    forbidden: BTreeMap<TreeSitterKindId, ForbiddenSyntax>,
+    exercised: BTreeSet<TreeSitterKindId>,
+    invalid_files: BTreeMap<ForbiddenSyntax, InvalidNodePresent>,
+    files: usize,
+    recovered: usize,
+}
+
+impl CorpusCensus {
+    fn new() -> Result<Self, String> {
+        let language: tree_sitter::Language = LANGUAGE.into();
+        let mut parser = TSParser::new();
+        parser
+            .set_language(&language)
+            .map_err(|err| format!("failed to set tree-sitter language: {err}"))?;
+        let forbidden = INVALID_BY_CONSTRUCTION
+            .iter()
+            .map(|&syntax| {
+                let id = language.id_for_node_kind(syntax.kind(), true);
+                if language.node_kind_for_id(id) != Some(syntax.kind()) {
+                    return Err(format!(
+                        "the native grammar does not expose {}",
+                        syntax.kind()
+                    ));
+                }
+                Ok((TreeSitterKindId(id), syntax))
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(Self {
+            parser,
+            language,
+            forbidden,
+            exercised: BTreeSet::new(),
+            invalid_files: BTreeMap::new(),
+            files: 0,
+            recovered: 0,
+        })
+    }
+
+    fn observe(&mut self, source_root: &Path, path: &Path) -> Result<(), String> {
         let source = std::fs::read_to_string(path)
             .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
-        let tree = parser
+        let tree = self
+            .parser
             .parse(&source, None)
             .ok_or_else(|| format!("tree-sitter returned no tree for {}", path.display()))?;
-
-        files_parsed += 1;
         let root = tree.root_node();
-        if has_error_node(root) {
-            files_with_errors += 1;
+        self.files += 1;
+        // The native summary includes ERROR and MISSING descendants.
+        self.recovered += usize::from(root.has_error());
+
+        let mut here = BTreeSet::new();
+        observe_named_kinds(root, |kind| {
+            self.exercised.insert(kind);
+            if let Some(&syntax) = self.forbidden.get(&kind) {
+                here.insert(syntax);
+            }
+        });
+        if here.is_empty() {
+            return Ok(());
         }
-        let file_name = path
-            .strip_prefix(&request.corpus_dir)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .into_owned();
-        let mut seen_here: BTreeSet<TreeSitterKindId> = BTreeSet::new();
-        collect_node_types(root, &mut exercised, &mut seen_here);
-        for kind_id in seen_here {
-            let kind = language.node_kind_for_id(kind_id.raw()).ok_or_else(|| {
-                format!(
-                    "tree-sitter returned unknown node-kind id {} while parsing {}",
-                    kind_id.raw(),
-                    path.display()
-                )
-            })?;
-            if let Some(&syntax) = INVALID_BY_CONSTRUCTION
-                .iter()
-                .find(|syntax| syntax.kind() == kind)
-            {
-                match invalid_files.entry(syntax) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(InvalidNodePresent {
-                            syntax,
-                            first_file: file_name.clone(),
-                            additional_files: Vec::new(),
-                        });
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        entry.get_mut().additional_files.push(file_name.clone());
-                    }
+        let file = path.strip_prefix(source_root).map_err(|err| {
+            format!(
+                "{} is outside {}: {err}",
+                path.display(),
+                source_root.display()
+            )
+        })?;
+        for syntax in here {
+            match self.invalid_files.entry(syntax) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(InvalidNodePresent {
+                        syntax,
+                        first_file: file.to_owned(),
+                        additional_files: Vec::new(),
+                    });
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    entry.get_mut().additional_files.push(file.to_owned());
                 }
             }
         }
+        Ok(())
     }
 
-    if files_parsed == 0 {
-        return Err(format!(
-            "no .cha files under {}; every node type would read as unexercised",
-            request.corpus_dir.display()
-        ));
-    }
-
-    let exercised_names = exercised
-        .iter()
-        .map(|kind_id| {
-            language.node_kind_for_id(kind_id.raw()).ok_or_else(|| {
-                format!(
-                    "tree-sitter returned unknown exercised node-kind id {}",
-                    kind_id.raw()
-                )
+    fn finish(self, catalog: RequiredKinds, source_root: &Path) -> Result<Report, String> {
+        let files_parsed = NonZeroUsize::new(self.files)
+            .ok_or_else(|| format!("no .cha files under {}", source_root.display()))?;
+        let names = self
+            .exercised
+            .into_iter()
+            .map(|id| {
+                self.language.node_kind_for_id(id.raw()).ok_or_else(|| {
+                    format!(
+                        "tree-sitter returned unknown exercised node-kind id {}",
+                        id.raw()
+                    )
+                })
             })
+            .collect::<Result<BTreeSet<_>, _>>()?;
+
+        let supertype_count = catalog.supertype_count;
+        let (required, missing) = catalog.compare(&names);
+        Ok(Report {
+            required,
+            missing,
+            invalid_present: self.invalid_files.into_values().collect(),
+            stale_exclusions: NOT_YET_IN_CORPUS
+                .iter()
+                .copied()
+                .filter(|kind| names.contains(kind))
+                .collect(),
+            files_parsed,
+            files_with_errors: self.recovered,
+            supertype_count,
         })
-        .collect::<Result<BTreeSet<_>, _>>()?;
-
-    let missing: Vec<String> = concrete
-        .iter()
-        .filter(|kind| !excused.contains(kind.as_str()) && !exercised_names.contains(kind.as_str()))
-        .cloned()
-        .collect();
-
-    let invalid_present = invalid_files.into_values().collect();
-
-    let stale_exclusions: Vec<&'static str> = NOT_YET_IN_CORPUS
-        .iter()
-        .copied()
-        .filter(|kind| exercised_names.contains(kind))
-        .collect();
-
-    Ok(Report {
-        required: concrete
-            .iter()
-            .filter(|kind| !excused.contains(kind.as_str()))
-            .count(),
-        missing,
-        invalid_present,
-        stale_exclusions,
-        files_parsed,
-        files_with_errors,
-        supertype_count,
-    })
-}
-
-fn has_error_node(node: tree_sitter::Node) -> bool {
-    if node.is_error() || node.is_missing() {
-        return true;
     }
-    let mut cursor = node.walk();
-    node.children(&mut cursor).any(has_error_node)
 }
 
 /// A node-kind ID proven to come from Tree-sitter's current parse language.
@@ -469,68 +560,34 @@ impl From<tree_sitter::Node<'_>> for TreeSitterKindId {
     }
 }
 
-/// Record every named node kind in this tree, both globally and per file.
-fn collect_node_types(
-    node: tree_sitter::Node,
-    exercised: &mut BTreeSet<TreeSitterKindId>,
-    seen_here: &mut BTreeSet<TreeSitterKindId>,
-) {
-    if node.is_named() {
-        let kind = TreeSitterKindId::from(node);
-        exercised.insert(kind);
-        seen_here.insert(kind);
-    }
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        collect_node_types(child, exercised, seen_here);
+/// Walk once with one native cursor. Only named kinds enter the inventory.
+fn observe_named_kinds(root: tree_sitter::Node<'_>, mut observe: impl FnMut(TreeSitterKindId)) {
+    let mut cursor = root.walk();
+    loop {
+        let node = cursor.node();
+        if node.is_named() {
+            observe(TreeSitterKindId::from(node));
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return;
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{INVALID_BY_CONSTRUCTION, NOT_YET_IN_CORPUS, Report};
+    use super::INVALID_BY_CONSTRUCTION;
     use crate::repo_paths::RepoRoot;
     use talkbank_spec_vocabulary::SpecErrorCode;
 
-    /// Full node presence does not authorize a clean result when any source
-    /// needed parser recovery. Both renderers consume this same result boundary.
-    #[test]
-    fn recovered_files_refuse_a_complete_node_inventory() {
-        let mut report = Report {
-            required: 1,
-            missing: Vec::new(),
-            invalid_present: Vec::new(),
-            stale_exclusions: Vec::new(),
-            files_parsed: 1,
-            files_with_errors: 0,
-            supertype_count: 0,
-        };
-        assert!(report.outcome().is_ok(), "clean complete control");
-        report.files_with_errors = 1;
-        assert_eq!(report.coverage_pct(), 100.0, "presence is not admission");
-        let refusal = report.outcome().expect_err("recovery must refuse success");
-        assert!(refusal.contains("ERROR or MISSING"));
-    }
+    // Test concurrency tools-node-coverage-isolation: the invocation only reads immutable registry inputs.
 
-    /// Appearance of excluded syntax is a review trigger, not proof that it
-    /// belongs in a valid reference corpus. Thumbnail is recognized by the
-    /// grammar but explicitly refused by model lowering (E525 example 4).
-    #[test]
-    fn excluded_syntax_appearance_requires_policy_review() {
-        let report = Report {
-            required: 1,
-            missing: Vec::new(),
-            invalid_present: Vec::new(),
-            stale_exclusions: vec!["thumbnail_header"],
-            files_parsed: 1,
-            files_with_errors: 0,
-            supertype_count: 0,
-        };
-        let refusal = report.outcome().expect_err("excluded syntax needs review");
-        assert!(refusal.contains("thumbnail_header"));
-        assert!(refusal.contains("support and validation policy"));
-        assert!(!refusal.contains("Good news"));
-    }
+    // Test state tools-node-coverage-state: reads the actual immutable checkout registry.
 
     /// SURVIVES: a roundtrip between two separate owners. The table names codes
     /// as strings and the registry owns which codes exist; no type of this
@@ -541,6 +598,13 @@ mod tests {
     /// invalid-by-construction node turns up in the reference corpus, so a code
     /// naming nothing would have stayed silent until the one run that had a
     /// real corpus defect to report, and then named nothing in the report.
+    /// Guards: each forbidden syntax names a real current registered code
+    /// Kind: contract
+    /// Not a type: ForbiddenSyntax is closed and derives diagnostic identity; static exclusion sets
+    ///   are const-checked as disjoint, while Report retains the completed corpus observations. The
+    ///   independent loaded registry can change despite closed syntax variants.
+    /// State: [tools-node-coverage-state]
+    /// Concurrency: [tools-node-coverage-isolation]
     #[test]
     fn every_invalid_by_construction_code_is_registered() -> Result<(), String> {
         let root = RepoRoot::resolve(None).map_err(|why| why.to_string())?;
@@ -555,20 +619,5 @@ mod tests {
                 .map_err(|why| format!("{kind}: {why}"))?;
         }
         Ok(())
-    }
-
-    /// SURVIVES: policy, in the same sense as the coverage gate itself. The two
-    /// slices mean different things and get opposite reverse checks, so a node
-    /// listed in both would be excused twice and checked inconsistently: once
-    /// as "must not appear" and once as "appearance requires review".
-    #[test]
-    fn no_node_type_is_excused_twice() {
-        for syntax in INVALID_BY_CONSTRUCTION {
-            let kind = syntax.kind();
-            assert!(
-                !NOT_YET_IN_CORPUS.contains(&kind),
-                "{kind} is listed as both invalid-by-construction and not-yet-in-corpus"
-            );
-        }
     }
 }

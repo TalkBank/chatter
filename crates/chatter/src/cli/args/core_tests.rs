@@ -20,6 +20,12 @@ fn run_with_large_stack(test: impl FnOnce() + Send + 'static) {
     }
 }
 
+// Test concurrency args-core-tests-isolation: owned joined worker stack; no global argument
+// mutation.
+
+// Test state args-core-tests-state: local command parser/help buffers on an owned large-stack
+// worker; no subprocess or filesystem effects.
+
 /// The CLI offers no XML command in either direction.
 ///
 /// TalkBank stopped generating TalkBank XML on 2025-10-29, when the last
@@ -28,6 +34,13 @@ fn run_with_large_stack(test: impl FnOnce() + Send + 'static) {
 /// `help_shows_to_xml_and_not_from_xml`, which asserted the opposite for
 /// `to-xml`; it is kept as a removal guard so the surface cannot quietly
 /// come back.
+/// Guards: current CLI help exposes no retired XML commands
+/// Kind: contract
+/// Not a type: Cli and nested command enums carry parsed argument structure; command construction
+///   uses the required program stack. Generated help text is an actual user-visible projection of
+///   the command graph.
+/// State: [args-core-tests-state]
+/// Concurrency: [args-core-tests-isolation]
 #[test]
 fn help_offers_no_xml_command() {
     run_with_large_stack(|| {
@@ -41,6 +54,13 @@ fn help_offers_no_xml_command() {
     });
 }
 
+/// Guards: language-runs argv reaches its intended nested command and path vector
+/// Kind: boundary
+/// Not a type: Cli and nested command enums carry parsed argument structure; command construction
+///   uses the required program stack. Raw command spelling/argument placement must decode to the
+///   intended closed variants.
+/// State: [args-core-tests-state]
+/// Concurrency: [args-core-tests-isolation]
 #[test]
 fn debug_fix_s_parses_path_arguments() {
     run_with_large_stack(|| {

@@ -1,7 +1,7 @@
 //! Structural validation rules for main tiers.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Word_Tier>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#CA_Overlaps>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#CA_Delimiters>
@@ -24,7 +24,7 @@ use crate::model::{
     AnnotatedContentAnnotations, BracketedContent, ContentStructure, Descend, GroupRef,
     LeafContent, MainTier,
 };
-use crate::{ErrorCode, ErrorSink, ParseError, Severity};
+use crate::{ErrorCode, ErrorSink, ParseError};
 
 /// Reject pauses that occur inside phonological groups (`‹...›`).
 ///
@@ -38,7 +38,7 @@ use crate::{ErrorCode, ErrorSink, ParseError, Severity};
 /// - `‹hɛloʊ›` - OK: no pauses
 /// - `‹gʊd baɪ›` - OK: no pauses
 pub(crate) fn check_no_pauses_in_pho_groups(main_tier: &MainTier, errors: &impl ErrorSink) {
-    for content_item in main_tier.content.content.iter() {
+    for content_item in &main_tier.content.content {
         check_pho_subtree(content_item.structure(), errors);
     }
 }
@@ -58,6 +58,7 @@ fn check_pho_subtree(structure: ContentStructure<'_>, errors: &impl ErrorSink) -
             | LeafContent::Interposed(_)
             | LeafContent::OverlapPoint(_)
             | LeafContent::Notation
+            | LeafContent::Unreadable(_)
             | LeafContent::UnderlineBegin(_)
             | LeafContent::UnderlineEnd(_) => PausePresence::Absent,
         },
@@ -68,7 +69,10 @@ fn check_pho_subtree(structure: ContentStructure<'_>, errors: &impl ErrorSink) -
     if let Some(content) = structure.enclosed() {
         for child in &content.content {
             // Do not short-circuit: inner groups must receive their own finding.
-            if let PausePresence::Present = check_pho_subtree(child.structure(), errors) {
+            if matches!(
+                check_pho_subtree(child.structure(), errors),
+                PausePresence::Present
+            ) {
                 pauses = PausePresence::Present;
             }
         }
@@ -79,7 +83,6 @@ fn check_pho_subtree(structure: ContentStructure<'_>, errors: &impl ErrorSink) -
         errors.report(
             ParseError::at_location(
                 ErrorCode::PauseInPhoGroup,
-                Severity::Error,
                 group.location,
                 "Pause cannot appear inside phonological group ‹...›",
             )
@@ -110,17 +113,21 @@ fn check_pho_subtree(structure: ContentStructure<'_>, errors: &impl ErrorSink) -
 /// [`ContentStructure::scoped_annotations`] answers for every variant already,
 /// so asking the owner removes the coupling rather than adding four `Validate`
 /// impls with nothing else to say.
+///
+/// The same visit of each node reports a group that holds only freecodes
+/// (E370), so one traversal of the tier serves both rules.
 pub(crate) fn report_unknown_annotations(main_tier: &MainTier, errors: &impl ErrorSink) {
-    for content_item in main_tier.content.content.iter() {
+    for content_item in &main_tier.content.content {
         content_item.structure().walk(&mut |item| {
             let annotations = item.scoped_annotations();
             if !annotations.is_empty() {
-                // A leaf records no span of its own, so its annotations are
-                // reported against the tier. Saying so beats inventing a
-                // position for them.
-                let location = item.location().unwrap_or(main_tier.location);
+                // Every item records where it is, its annotations included;
+                // only a constructed or imported one has no place, and is
+                // reported against the tier.
+                let location = item.location().or(main_tier.location);
                 AnnotatedContentAnnotations::report_unknown_markers(annotations, location, errors);
             }
+            report_if_group_holds_only_freecodes(item, errors);
             Descend::Into
         });
     }
@@ -138,8 +145,40 @@ pub(crate) fn report_unknown_annotations(main_tier: &MainTier, errors: &impl Err
 /// - `"I said hello there"` - OK: no nesting
 /// - `he said "hello" and "goodbye"` - OK: separate quotations, not nested
 pub(crate) fn check_no_nested_quotations(main_tier: &MainTier, errors: &impl ErrorSink) {
-    for content_item in main_tier.content.content.iter() {
+    for content_item in &main_tier.content.content {
         report_nested_quotations(content_item.structure(), main_tier, errors);
+    }
+}
+
+/// Reject a group that holds freecodes and nothing else (E370).
+///
+/// A freecode (`[^ text]`) is a note at the place it is written and may
+/// stand anywhere in a group, first included: `<[^ pw1] you> [!]`. It is
+/// not material, so `<[^ pw1]> [!]`, `“[^ pw1]”`, `‹[^ pw1]›` and
+/// `〔[^ pw1]〕` enclose nothing for the group to mark, quote or code.
+/// Every group kind is one case here: angle, quotation, phonological and
+/// sign. A retraced group is not: the retrace rules already refuse one
+/// with no words in it (E378), and reporting it here would say so twice.
+/// Called for every node of [`report_unknown_annotations`]'s walk.
+fn report_if_group_holds_only_freecodes(item: ContentStructure<'_>, errors: &impl ErrorSink) {
+    let group = match item {
+        ContentStructure::Group(group) => group,
+        ContentStructure::Word(_) | ContentStructure::Retrace(_) | ContentStructure::Leaf(_) => {
+            return;
+        }
+    };
+    if let Some(code) = group.content().only_freecodes() {
+        errors.report(
+            ParseError::at_location(
+                ErrorCode::StructuralOrderError,
+                code.location,
+                "A group must hold something besides freecodes",
+            )
+            .with_suggestion(
+                "Put the material the freecode is about inside the group, \
+                 or write the freecode without the group",
+            ),
+        );
     }
 }
 
@@ -165,7 +204,8 @@ pub(crate) fn check_no_nested_quotations(main_tier: &MainTier, errors: &impl Err
 /// The rule holds between two quotations, so it has to descend on BOTH sides:
 /// to the one that encloses and to the one enclosed. Both halves classify
 /// through [`ContentStructure`] now, so neither can be hidden by a wrapper
-/// again. Spec examples 4 and 5 of `E372.md` are the two directions.
+/// again. The E372 examples `the-outer-quotation-is-itself-inside-a-container.cha`
+/// and `the-inner-quotation-carries-its-own-annotation.cha` are the two directions.
 fn report_nested_quotations(
     structure: ContentStructure<'_>,
     main_tier: &MainTier,
@@ -177,7 +217,6 @@ fn report_nested_quotations(
                 errors.report(
                     ParseError::at_location(
                         ErrorCode::NestedQuotation,
-                        Severity::Error,
                         main_tier.location,
                         "Quotations cannot be nested inside other quotations",
                     )
@@ -217,7 +256,7 @@ fn report_nested_quotations(
 /// which a bare `&BracketedContent` could not.
 fn encloses_a_quotation(content: &BracketedContent) -> bool {
     let mut found = false;
-    for item in content.content.iter() {
+    for item in &content.content {
         item.structure().walk(&mut |item| match item {
             ContentStructure::Group(GroupRef::Quotation(_)) => {
                 found = true;

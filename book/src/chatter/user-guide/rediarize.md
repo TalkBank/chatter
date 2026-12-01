@@ -26,14 +26,14 @@ hands its result across a documented JSON boundary.
 
 ```mermaid
 flowchart LR
-    Media["recording\n(audio)"] --> Diarizer["external diarizer\n(e.g. pyannote)"]
-    Diarizer --> Turns["turns.json\n(documented format below)"]
-    Media --> Asr["ASR with bundled\ndiarization"]
-    Asr --> AsrCha["asr.cha\ntimed transcript"]
-    AsrCha --> Rediarize["chatter experimental speakers rediarize\n(this page)"]
+    Media["recording<br/>(audio)"] --> Diarizer["external diarizer<br/>(e.g. pyannote)"]
+    Diarizer --> Turns["turns.json<br/>(documented format below)"]
+    Media --> Asr["ASR with bundled<br/>diarization"]
+    Asr --> AsrCha["asr.cha<br/>timed transcript"]
+    AsrCha --> Rediarize["chatter experimental speakers rediarize<br/>(this page)"]
     Turns --> Rediarize
-    Rediarize --> Fixed["rediarized.cha\ntime-based track assignments"]
-    Fixed --> SpkId["Review identities and roles\nthen use chatter experimental speakers"]
+    Rediarize --> Fixed["rediarized.cha<br/>time-based track assignments"]
+    Fixed --> SpkId["Review identities and roles<br/>then use chatter experimental speakers"]
 ```
 
 `rediarize` selects an anonymous track for each overlapping utterance; it does
@@ -206,12 +206,14 @@ silently ignored.
 
 ## Behavior contract
 
-The Rust `rediarize` API requires an error sink. After reconciling headers it
-uses the canonical participant join, reporting inconsistencies before exposing
-the resulting model. The returned mutable model is not a full
-validation certificate. The content-level wrapper refuses to serialize when
-that join reports errors; it does not silently discard them. It does not run a
-full validation pass on the rewritten model before serializing it.
+The Rust `rediarize` API reads a valid transcript and returns one: after
+reconciling headers it validates the rewritten model under the input's rules
+and name (`ErrorFreeDocument::validate_successor`), reporting every
+diagnostic to the caller's sink, and returns a `ValidChatFile` or the
+refusal. The CLI validates under the name of the file written (`-o`, or the
+input's on stdout) and prints a refusal's diagnostics. A reattribution can
+make a valid transcript invalid (a speaker left overlapping itself, for
+example); such a result is refused, never written.
 
 - Every utterance with a time bullet is assigned to the track with the
   greatest union of millisecond coverage against the bullet's span.

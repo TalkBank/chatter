@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#Error_Coding>
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[talkbank_derive::chat_model(infrastructure)]
 pub enum ValidationTag {
     /// State is valid/neutral for validation.
     Clean,

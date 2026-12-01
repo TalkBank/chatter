@@ -1,91 +1,37 @@
-//! Word-level sanitization: replace `WordContent::Text` and `Shortening`
-//! segments with deterministic placeholders, preserve all other
-//! structural elements verbatim.
+//! Word-level sanitization: replace each text leaf and each phonetic leaf
+//! with a deterministic placeholder, replace a shortening's omitted sound
+//! with `(x)`, and preserve all other structural elements verbatim.
+//!
+//! A word stores each text run and each phonetic run as one leaf (see
+//! [`WordContents`]), so replacing leaf for leaf writes one placeholder per
+//! run, and the sanitized word reads back as the same items.
 //!
 //! Word spelling and the JSON `raw_text` field derive from typed content.
 //! Mutation therefore changes structure only; the replacement API invalidates
 //! cached cleaned text without a separate raw-spelling synchronization step.
 
-use talkbank_model::non_empty_literal;
-use talkbank_model::{Word, WordContent, WordContents, WordShortening, WordText};
+use talkbank_model::word_text;
+use talkbank_model::{Word, WordContents, WordPhonetic, WordShortening, WordText};
 
 use super::placeholder::{PlaceholderState, PlaceholderToken};
 
-/// Sanitizer decision for one typed word-content leaf.
-///
-/// A closed enum makes every future [`WordContent`] variant choose explicitly
-/// between lexical runs, delimited shortening and structural preservation.
-/// Adjacent lexical leaves have no surface delimiter: replacing them separately
-/// would concatenate placeholders that collapse into one leaf when reparsed.
-enum ContentRedaction<'a> {
-    TextRun,
-    PhoneticRun,
-    Shortening,
-    Structural(&'a WordContent),
-}
-
-fn classify_content(content: &WordContent) -> ContentRedaction<'_> {
-    match content {
-        WordContent::Text(_) => ContentRedaction::TextRun,
-        // A @u phonetic form is SPOKEN content: it can encode a name
-        // phonetically, so it must be redacted like text, never preserved as a
-        // structural marker.
-        WordContent::Phonetic(_) => ContentRedaction::PhoneticRun,
-        WordContent::Shortening(_) => ContentRedaction::Shortening,
-        // Structural / prosodic markers, preserved verbatim. Listed
-        // explicitly (not `_ => {}`) so a new WordContent variant fails to
-        // compile here, forcing an explicit redact-vs-preserve decision for
-        // any future leaf type.
-        WordContent::OverlapPoint(_)
-        | WordContent::CAElement(_)
-        | WordContent::CADelimiter(_)
-        | WordContent::StressMarker(_)
-        | WordContent::Lengthening(_)
-        | WordContent::SyllablePause(_)
-        | WordContent::UnderlineBegin(_)
-        | WordContent::UnderlineEnd(_)
-        | WordContent::CompoundMarker(_)
-        | WordContent::CliticBoundary(_) => ContentRedaction::Structural(content),
-    }
-}
-
-/// Completed redaction with one replacement per undelimited lexical run.
-struct RedactedContents(WordContents);
-
-impl RedactedContents {
-    fn from_content(content: &WordContents, placeholder: &PlaceholderToken) -> Self {
-        let mut leaves = content.iter().map(classify_content).peekable();
-        let mut output = smallvec::SmallVec::new();
-        while let Some(leaf) = leaves.next() {
-            output.push(match leaf {
-                ContentRedaction::TextRun => {
-                    while leaves
-                        .next_if(|next| matches!(next, ContentRedaction::TextRun))
-                        .is_some()
-                    {}
-                    WordContent::Text(WordText::from(placeholder.text().clone()))
-                }
-                ContentRedaction::PhoneticRun => {
-                    while leaves
-                        .next_if(|next| matches!(next, ContentRedaction::PhoneticRun))
-                        .is_some()
-                    {}
-                    WordContent::Phonetic(talkbank_model::WordPhonetic::from(
-                        placeholder.text().clone(),
-                    ))
-                }
-                ContentRedaction::Shortening => {
-                    WordContent::Shortening(WordShortening::from(non_empty_literal!("x")))
-                }
-                ContentRedaction::Structural(content) => content.clone(),
-            });
-        }
-        Self(WordContents::new(output))
-    }
-
-    fn apply(self, word: &mut Word) {
-        word.replace_content(self.0);
-    }
+/// Each text and phonetic leaf becomes the placeholder; a shortening's
+/// omitted sound, text and any linkage, becomes one `x` between its own
+/// parentheses. A `@u` phonetic form is spoken content (it can encode a name
+/// phonetically), so it is replaced like text. Every marker is kept, so each
+/// redacted part stays a part of one word (`XXX_XXX`).
+fn redacted(content: &WordContents, placeholder: &PlaceholderToken) -> WordContents {
+    content.map_runs(
+        |_| WordText::from(placeholder.letters().clone()),
+        |_| WordPhonetic::from(placeholder.text().clone()),
+        |shortening| {
+            WordShortening::single(
+                shortening.open().clone(),
+                talkbank_model::ShorteningItem::Text(WordText::from(word_text!("x"))),
+                shortening.close().clone(),
+            )
+        },
+    )
 }
 
 /// Sanitizes a single `Word` in place.
@@ -98,24 +44,40 @@ pub(crate) fn sanitize_word(word: &mut Word, state: &mut PlaceholderState) {
     }
 
     let placeholder = PlaceholderToken::word(state.next());
-    RedactedContents::from_content(word.content(), &placeholder).apply(word);
+    word.replace_content(redacted(&word.contents(), &placeholder));
 }
 
 #[cfg(test)]
 mod tests {
+    use talkbank_model::ChatParser;
     use talkbank_model::WordCategory;
     use talkbank_parser::TreeSitterParser;
 
     use super::*;
 
+    // Test concurrency redact-word-isolation: placeholder counters and word mutation are local to
+    // each test without shared state.
+
+    // Test state redact-word-state: the filler control owns a native parser and word because
+    // preservation of real marker lowering is observed; the plain-word control uses only owned
+    // values.
+
     /// `untranscribed()` reads and caches cleaned text before redaction. The
     /// cache must not preserve the original lexical value after typed content
     /// is replaced.
+    /// Guards: Replacing lexical content also removes the original cleaned spelling.
+    /// Kind: boundary
+    /// Not a type: Sanitization replaces lexical spelling through one mutable Word owner and
+    ///   derives cleaned text from the resulting structure. PlaceholderState issues the replacement
+    ///   token rather than accepting arbitrary replacement strings. The private-name word must
+    ///   expose worda through both raw and cleaned text after mutation.
+    /// State: [redact-word-state]
+    /// Concurrency: [redact-word-isolation]
     #[test]
     fn lexical_redaction_cannot_retain_untrusted_cleaned_text() {
         let mut word = Word::new(
             talkbank_model::Location::Unlocated,
-            talkbank_model::WordText::from(talkbank_model::non_empty_literal!("private-name")),
+            talkbank_model::WordText::from(talkbank_model::word_text!("private-name")),
         );
         let mut state = PlaceholderState::new();
 
@@ -128,6 +90,14 @@ mod tests {
     /// Derived JSON spelling must serialize the complete typed
     /// word, not just its lexical leaves, or privacy redaction would silently
     /// discard category and suffix markers from that representation.
+    /// Guards: Lexical redaction preserves a native filler category and its source marker.
+    /// Kind: boundary
+    /// Not a type: Sanitization replaces lexical spelling through one mutable Word owner and
+    ///   derives cleaned text from the resulting structure. PlaceholderState issues the replacement
+    ///   token rather than accepting arbitrary replacement strings. The actually parsed
+    ///   ampersand-minus word must serialize as &-worda after replacement.
+    /// State: [redact-word-state]
+    /// Concurrency: [redact-word-isolation]
     #[test]
     fn derived_spelling_preserves_nonlexical_word_markers() {
         // PARSED, not fabricated. The pair `("&-private-name", "private-name")`
@@ -138,11 +108,12 @@ mod tests {
         // actually make.
         let parser = TreeSitterParser::new().expect("the grammar is linked in");
         let mut word = parser
-            .parse_word("&-private-name")
+            .parse_word("&-private-name", 0, &talkbank_model::NullErrorSink)
+            .into_option()
             .expect("`&-private-name` is a word this grammar admits");
         assert_eq!(
-            word.category,
-            Some(WordCategory::Filler),
+            word.category(),
+            Some(&WordCategory::Filler),
             "the `&-` prefix is what makes this a filler; the fabrication used \
              to assert it by hand"
         );

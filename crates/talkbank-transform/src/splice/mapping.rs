@@ -3,6 +3,9 @@
 use super::engine::{EditProvenance, EditTarget, Replacement, SpliceEdit, SpliceError};
 use talkbank_model::Span;
 
+mod offsets;
+use offsets::{MappedPrefix, OffsetOverflow};
+
 /// One edit's immutable original and resulting byte coordinates.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MappedEdit {
@@ -31,10 +34,64 @@ impl MappedEdit {
     }
 }
 
-/// `base + added`, refused rather than wrapped.
-fn advance(base: usize, added: usize) -> Result<usize, SpliceError> {
-    base.checked_add(added)
-        .ok_or(SpliceError::OffsetOverflow { base, added })
+impl From<OffsetOverflow> for SpliceError {
+    fn from(OffsetOverflow { base, added }: OffsetOverflow) -> Self {
+        Self::OffsetOverflow { base, added }
+    }
+}
+
+/// Candidate edits whose bounds and UTF-8 boundaries were checked on this source.
+struct BoundedEdits<'source, 'edits> {
+    source: BoundedSource<'source>,
+    edits: &'edits [SpliceEdit],
+}
+
+impl<'source, 'edits> BoundedEdits<'source, 'edits> {
+    fn admit(source: &'source str, edits: &'edits [SpliceEdit]) -> Result<Self, SpliceError> {
+        let source = BoundedSource::admit(source);
+        for edit in edits {
+            source.validate(edit)?;
+        }
+        Ok(Self { source, edits })
+    }
+
+    fn map(self) -> Result<MappedPlan<'source>, SpliceError> {
+        let Self { source, edits } = self;
+        let mut sorted: Vec<&SpliceEdit> = edits.iter().collect();
+        sorted.sort_unstable_by_key(|edit| edit.target().start_offset());
+        let mut mapped: Vec<MappedEdit> = Vec::with_capacity(sorted.len());
+        let mut prefix = MappedPrefix::empty();
+        for edit in sorted {
+            let original = match *edit.target() {
+                EditTarget::Replace(span) => span,
+                EditTarget::InsertAt(offset) => Span::at(offset),
+            };
+            let start = original.start();
+            if let Some(previous) = mapped.last()
+                && (previous.original.start() == start || start < prefix.source_end())
+            {
+                return Err(SpliceError::Overlap {
+                    earlier: previous.provenance.clone(),
+                    later: edit.provenance().clone(),
+                });
+            }
+            let (next, output) =
+                prefix.extend(start, original.end(), edit.replacement().as_str().len())?;
+            mapped.push(MappedEdit {
+                original,
+                spliced: Span::new(output.start, output.end),
+                provenance: edit.provenance().clone(),
+                replacement: edit.replacement().clone(),
+            });
+            prefix = next;
+        }
+        let output_len = prefix.finish(source.len)?;
+        Ok(MappedPlan {
+            source,
+            mapped,
+            output_len,
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -91,9 +148,23 @@ impl<'source> BoundedSource<'source> {
 /// The internal assembly and byte verifier take this owner, never a separately
 /// replaceable source and site slice.
 ///
-/// ```compile_fail
+/// Every field is private, so no caller outside the crate can write the
+/// literal, even with a value of the right type for each field (E0451, a
+/// private field):
+///
+/// Guards: a source-bound mapping cannot be forged from independent fields.
+/// Kind: contract
+/// Not a type: this compiler control pins a public capability restriction because the external struct-literal caller must remain rejected when the private geometry/source representation changes.
+/// State: an isolated downstream caller is compiled with typed parameters or a struct literal, without runtime resources.
+/// Concurrency: none, the compiler checks one caller.
+///
+/// ```compile_fail,E0451
 /// use talkbank_transform::splice::MappedPlan;
-/// let forged = MappedPlan { source: "", mapped: Vec::new(), output_len: 0 };
+/// let forged: MappedPlan<'static> = MappedPlan {
+///     source: todo!(),
+///     mapped: todo!(),
+///     output_len: 0,
+/// };
 /// ```
 #[derive(Debug)]
 pub struct MappedPlan<'source> {
@@ -153,61 +224,27 @@ pub fn mapped_edit_sites<'source>(
     source: &'source str,
     edits: &[SpliceEdit],
 ) -> Result<MappedPlan<'source>, SpliceError> {
-    let source = BoundedSource::admit(source);
-    for edit in edits {
-        source.validate(edit)?;
-    }
-    let mut sorted: Vec<&SpliceEdit> = edits.iter().collect();
-    sorted.sort_unstable_by_key(|edit| edit.target().start_offset());
-    let mut mapped = Vec::with_capacity(sorted.len());
-    let mut cursor = 0;
-    // Bytes removed and inserted so far. Tracked separately so offsets stay
-    // unsigned: every removed byte lies before the current edit's start.
-    let mut removed = 0usize;
-    let mut added = 0usize;
-    let mut previous: Option<&SpliceEdit> = None;
-    for edit in sorted {
-        let start = edit.target().start_offset();
-        let end = edit.target().end_offset();
-        if let Some(previous_edit) = previous
-            && (previous_edit.target().start_offset() == start || start < cursor)
-        {
-            return Err(SpliceError::Overlap {
-                earlier: previous_edit.provenance().clone(),
-                later: edit.provenance().clone(),
-            });
-        }
-        let replacement_len = edit.replacement().as_str().len();
-        let spliced_start = advance(start - removed, added)?;
-        let spliced_end = advance(spliced_start, replacement_len)?;
-        mapped.push(MappedEdit {
-            original: Span::new(start, end),
-            spliced: Span::new(spliced_start, spliced_end),
-            provenance: edit.provenance().clone(),
-            replacement: edit.replacement().clone(),
-        });
-        removed += end - start;
-        added = advance(added, replacement_len)?;
-        cursor = end;
-        previous = Some(edit);
-    }
-    let output_len = advance(source.len - removed, added)?;
-    Ok(MappedPlan {
-        source,
-        mapped,
-        output_len,
-    })
+    BoundedEdits::admit(source, edits)?.map()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Guards: the mapping adapter exports the public overflow variant and the original operands.
+    /// Kind: boundary
+    /// Not a type: the coordinate proof establishes the private failure payload. The
+    ///   public error conversion separately chooses the variant and field order.
+    /// State: pure numeric input represents an insertion at the machine-width limit.
+    ///   No string or parser is needed to reach this conversion.
+    /// Concurrency: none
     #[test]
     fn spliced_offsets_refuse_overflow_instead_of_wrapping() {
-        assert_eq!(advance(3, 4).unwrap(), 7);
+        let prefix = MappedPrefix::empty();
         assert!(matches!(
-            advance(usize::MAX, 1),
+            prefix
+                .extend(usize::MAX, usize::MAX, 1)
+                .map_err(SpliceError::from),
             Err(SpliceError::OffsetOverflow {
                 base: usize::MAX,
                 added: 1

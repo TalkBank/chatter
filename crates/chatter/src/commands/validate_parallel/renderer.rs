@@ -5,7 +5,7 @@
 
 use super::json_records::{
     CacheRecord, FileRecord, JsonRecord, NoticeRecord, RoundtripTotals, StopRecord, SummaryCounts,
-    SummaryOutcome, SummaryRecord, WireDiagnostic, WireLossCause, wire_path,
+    SummaryOutcome, SummaryRecord, WireDiagnostic, WireFinding, WireLossCause, wire_path,
 };
 use super::shared::{
     InterruptReport, RunNotice, incomplete_sentence, nothing_found_sentence, stop_sentence,
@@ -18,7 +18,7 @@ use std::path::Path;
 use indicatif::ProgressStyle;
 
 use super::{StreamedPresentation, Verbosity};
-use crate::output::{CASCADING_HINT, print_errors, should_show_cascading_hint};
+use crate::output::{CASCADING_HINT, print_shown_errors, should_show_cascading_hint};
 use crate::progress::ProgressThrottle;
 use talkbank_transform::validation_runner::{
     AbortReason, CacheUse, FileCompleteEvent, FileDiagnostics, FileStatus, RunEnding,
@@ -246,6 +246,12 @@ impl TextRenderer {
         outln!("Total files: {}", stats.total_files());
         outln!("Valid: {}", stats.valid_files());
         outln!("Invalid: {}", stats.invalid_files());
+        if stats.unverified_files() > 0 {
+            outln!(
+                "Not verified (alignment skipped, no errors found): {}",
+                stats.unverified_files()
+            );
+        }
         if stats.internal_failures() > 0 {
             outln!(
                 "Internal failures (validity undetermined): {}",
@@ -328,16 +334,34 @@ impl ValidationRenderer for TextRenderer {
 
         if let Some(shown) = file.status.shown() {
             self.clear_progress();
-            print_errors(&file.path, shown.source, shown.errors);
+            print_shown_errors(&file.path, shown);
             if let Verbosity::Normal = self.verbosity
-                && should_show_cascading_hint(shown.errors)
+                && should_show_cascading_hint(shown.errors())
             {
                 eprintln!("{}", CASCADING_HINT);
             }
         }
 
         match &file.status {
-            FileStatus::Valid { .. } | FileStatus::Invalid { .. } => {}
+            FileStatus::Valid { .. } | FileStatus::Unverified { .. } => {}
+            FileStatus::Invalid { diagnostics } => {
+                // The verdict stands when presentation hid every error: say
+                // so, rather than list nothing for an invalid file.
+                let shown_errors = diagnostics
+                    .shown()
+                    .errors()
+                    .iter()
+                    .filter(|error| error.is_error())
+                    .count();
+                if shown_errors == 0 {
+                    self.clear_progress();
+                    eprintln!(
+                        "✗ {} (invalid: {} error(s), none shown)",
+                        file.path.display(),
+                        diagnostics.error_count()
+                    );
+                }
+            }
             FileStatus::InternalFailure { failure, .. } => {
                 self.clear_progress();
                 eprintln!("✗ {} ({failure})", file.path.display());
@@ -579,15 +603,10 @@ fn json_summary<'a>(summary: SummaryContext<'a>, end: &RunEnding) -> Option<Json
     }))
 }
 
-/// The wire form of `errors`.
-fn wire_diagnostics(errors: &[talkbank_model::ParseError]) -> Vec<WireDiagnostic<'_>> {
-    errors.iter().map(WireDiagnostic::of).collect()
-}
-
 /// The wire form of a file's warnings, empty when it showed none.
 fn wire_warnings(warnings: Option<&FileDiagnostics>) -> Vec<WireDiagnostic<'_>> {
     match warnings {
-        Some(warnings) => wire_diagnostics(warnings.errors()),
+        Some(warnings) => WireDiagnostic::all(warnings.positioned()),
         None => Vec::new(),
     }
 }
@@ -602,17 +621,16 @@ fn file_record(file: &FileCompleteEvent) -> JsonRecord<'_> {
             cache_hit: matches!(file.cache, CacheUse::Hit),
             warnings: wire_warnings(warnings.as_ref()),
         },
+        FileStatus::Unverified { warnings } => FileRecord::Unverified {
+            file: wire_path(&file.path),
+            cache_hit: matches!(file.cache, CacheUse::Hit),
+            warnings: wire_warnings(warnings.as_ref()),
+        },
         FileStatus::Invalid { diagnostics } => FileRecord::Invalid {
             file: wire_path(&file.path),
             error_count: diagnostics.error_count().get(),
-            errors: wire_diagnostics(diagnostics.shown().errors()),
-            note: match should_show_cascading_hint(diagnostics.shown().errors()) {
-                true => Some(
-                    "Some additional checks may not have run because of structural errors. \
-                     Fix the structural errors first, then re-validate.",
-                ),
-                false => None,
-            },
+            errors: WireDiagnostic::all(diagnostics.shown().positioned()),
+            note: super::json_records::cascading_note(diagnostics.shown().errors()),
         },
         FileStatus::RoundtripFailed {
             reason,
@@ -625,12 +643,13 @@ fn file_record(file: &FileCompleteEvent) -> JsonRecord<'_> {
             warnings: wire_warnings(warnings.as_ref()),
         },
         // The failure owns the diagnostics of its attempt: one record, never
-        // an invalid-file record beside it. A wire diagnostic carries no
-        // location, so a reparse failure's evidence is safe to list too.
+        // an invalid-file record beside it. Its evidence is listed as bare
+        // findings, without positions, because a reparse failure's
+        // diagnostics point into serialized intermediate text.
         FileStatus::InternalFailure { failure, .. } => FileRecord::InternalFailure {
             file: wire_path(&file.path),
             error: failure.to_string(),
-            errors: wire_diagnostics(failure.diagnostics()),
+            errors: failure.diagnostics().iter().map(WireFinding::of).collect(),
         },
         FileStatus::ReadError { message } => FileRecord::ReadError {
             file: wire_path(&file.path),
@@ -645,12 +664,19 @@ mod tests {
 
     /// A tool failure is one `internal_failure` record that keeps its
     /// attempt's diagnostics, and it fails the file.
+    /// Guards: an internal failure retains its E001 evidence, as an error, without claiming validity
+    /// Kind: wire
+    /// Not a type: CompletedDiagnostics routes intrinsic tool failure into
+    ///   FileStatus::InternalFailure, and E001's severity is derived from its kind; the renderer
+    ///   receives that closed outcome. Actual serde payload and wording must preserve the
+    ///   failed-tool outcome.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn internal_failure_json_preserves_evidence_without_a_validity_record() {
         let failure =
             talkbank_model::CompletedDiagnostics::admit(vec![talkbank_model::ParseError::at_span(
                 talkbank_model::ErrorCode::InternalError,
-                talkbank_model::Severity::Warning,
                 talkbank_model::Span::new(0, 1),
                 "fault",
             )])
@@ -666,7 +692,7 @@ mod tests {
         let record = serde_json::to_value(file_record(&file)).expect("records serialize");
         assert_eq!(record["type"], "file");
         assert_eq!(record["status"], "internal_failure");
-        assert_eq!(record["errors"][0]["severity"], "Warning");
+        assert_eq!(record["errors"][0]["severity"], "Error");
         assert_eq!(record["errors"][0]["code"], "E001");
         assert!(
             record["error"]

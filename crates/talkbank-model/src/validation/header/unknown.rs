@@ -1,11 +1,11 @@
 //! Handling for unknown/malformed headers during validation.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Comment_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Warning_Header>
 
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
+use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
 
 /// Reports unknown or malformed header labels.
 ///
@@ -21,14 +21,13 @@ pub(super) fn check_unknown_header(
     location: crate::Location,
     errors: &impl ErrorSink,
 ) {
-    let mut message = format!("Unknown or malformed header: {}", text);
+    let mut message = format!("Unknown or malformed header: {text}");
     if let Some(reason) = parse_reason {
-        message.push_str(&format!(" ({})", reason));
+        message.push_str(&format!(" ({reason})"));
     }
 
     let mut error = ParseError::new(
         ErrorCode::UnknownHeader,
-        Severity::Error,
         DiagnosticLocation::from(location),
         ErrorContext::new(text, crate::Span::new(0, text.len()), "unknown_header"),
         message,
@@ -38,7 +37,7 @@ pub(super) fn check_unknown_header(
         error = error.with_suggestion(fix);
     } else {
         error = error.with_suggestion(
-            "Check the CHAT manual for valid header types: https://talkbank.org/0info/manuals/CHAT.html#File_Headers",
+            "Check the CHAT manual for valid header types: https://talkbank.org/0info/manuals/CHAT.html#Headers",
         );
     }
 

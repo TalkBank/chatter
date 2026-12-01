@@ -23,11 +23,11 @@ fn check_authored_stress_and_overlap(parser: &impl ChatParser) {
         let stress: Vec<_> = word
             .content()
             .iter()
-            .filter_map(|content| match content {
-                WordContent::StressMarker(marker) => {
-                    Some((marker.marker_type, marker.location.span().unwrap()))
-                }
-                _ => None,
+            .filter_map(|content| {
+                let WordContent::StressMarker(marker) = content else {
+                    return None;
+                };
+                Some((marker.marker_type, marker.location.span().unwrap()))
             })
             .collect();
         assert_eq!(
@@ -50,15 +50,15 @@ fn check_authored_stress_and_overlap(parser: &impl ChatParser) {
         let mut observed = Vec::new();
         for utterance in file.utterances() {
             for content in &utterance.main.content.content {
-                match content {
-                    UtteranceContent::OverlapPoint(point) => observed.push(point),
-                    UtteranceContent::Word(word) => {
-                        observed.extend(word.content().iter().filter_map(|item| match item {
-                            WordContent::OverlapPoint(point) => Some(point),
-                            _ => None,
-                        }));
-                    }
-                    _ => {}
+                if let UtteranceContent::OverlapPoint(point) = content {
+                    observed.push(point);
+                } else if let UtteranceContent::Word(word) = content {
+                    observed.extend(word.content().iter().filter_map(|item| {
+                        let WordContent::OverlapPoint(point) = item else {
+                            return None;
+                        };
+                        Some(point)
+                    }));
                 }
             }
         }
@@ -99,6 +99,13 @@ fn check_authored_stress_and_overlap(parser: &impl ChatParser) {
     }
 }
 
+/// Guards: authored stress and twelve overlap markers preserve kinds indices and spans
+/// Kind: contract
+/// Not a type: Closed stress/overlap kinds and admitted overlap indices retain structural meaning,
+///   while located model values retain exact byte origin. Actual UTF-8 symbol bytes and independent
+///   source geometry remain native parser obligations.
+/// State: none
+/// Concurrency: none
 #[test]
 fn authored_stress_and_overlap_kinds_retain_indices_and_locations() {
     check_authored_stress_and_overlap(&talkbank_parser::TreeSitterParser::new().unwrap());

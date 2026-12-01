@@ -59,7 +59,7 @@ impl WriteChat for GraTierType {
     /// tier-kind definitions.
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         match self {
-            GraTierType::Gra => w.write_str("%gra"),
+            Self::Gra => w.write_str("%gra"),
         }
     }
 }

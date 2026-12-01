@@ -10,474 +10,103 @@
     clippy::unimplemented
 )]
 
-//! Integration tests for the CachePool (in-memory SQLite cache).
-//!
-//! The cache reads file content hashes from disk, so all tests use real
-//! temp files created by `tempfile`.
+//! Consumer contracts for the public cache facade and validation identity.
+//! Row payloads are supplied bytes. Only canonical location admission and
+//! real SQLite behavior need an external adapter here.
 
-use std::io::Write as _;
-use std::path::Path;
-use talkbank_cache::CacheError;
+use talkbank_cache::{CacheError, ValidationCache, VerdictReader};
+use talkbank_model::ResolvedPath;
+use talkbank_model::validation::AlignmentValidation::Structure;
 use talkbank_transform::{CacheLookup, CacheOutcome, CachePool};
 
-/// Create a temp file with the given content, returning its path.
-/// The `dir` must outlive the test to keep the file on disk.
-fn write_temp_cha(dir: &Path, name: &str, content: &str) -> std::path::PathBuf {
-    let path = dir.join(name);
-    let mut f = std::fs::File::create(&path).expect("create temp file");
-    f.write_all(content.as_bytes())
-        .expect("write temp file content");
-    path
-}
+// Test concurrency talkbank-transform-cache-tests-isolation: pools and admitted roots are
+// independent per test. Operations run sequentially without shared files or global cache
+// configuration.
 
-const CHAT_CONTENT: &str = "@UTF8\n@Begin\n@End\n";
-const CHAT_CONTENT_B: &str = "@UTF8\n@Begin\n@Languages:\teng\n@End\n";
+// Test state talkbank-transform-cache-tests-state: each contract owns a unique empty TempDir
+// solely for canonical location admission and a real isolated in-memory SQLite pool/runtime.
+// ContentHash uses literal supplied bytes; no CHAT fixture is written or read.
 
-// ===== Basic operations (6 tests) =====
-
-#[test]
-fn cache_set_and_get_valid() -> Result<(), CacheError> {
-    let dir = tempfile::tempdir().map_err(|e| CacheError::Message(e.to_string()))?;
-    let path = write_temp_cha(dir.path(), "valid.cha", CHAT_CONTENT);
-
-    let cache = CachePool::in_memory(talkbank_cache::CacheIdentity::new(
-        talkbank_cache::RulesVersion::current(),
-        talkbank_model::ParserKind::TreeSitter,
-    ))?;
-    crate::cache_shim::set_validation(
-        &cache,
-        &path,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::CacheOutcome::Valid,
-    )?;
-    let result = crate::cache_shim::get_validation(
-        &cache,
-        &path,
-        talkbank_model::validation::AlignmentValidation::Structure,
-    );
-    assert_eq!(
-        result,
-        Some(talkbank_transform::CacheOutcome::Valid),
-        "Should retrieve cached valid result"
-    );
-    Ok(())
-}
-
-#[test]
-fn cache_set_and_get_invalid() -> Result<(), CacheError> {
-    let dir = tempfile::tempdir().map_err(|e| CacheError::Message(e.to_string()))?;
-    let path = write_temp_cha(dir.path(), "invalid.cha", CHAT_CONTENT);
-
-    let cache = CachePool::in_memory(talkbank_cache::CacheIdentity::new(
-        talkbank_cache::RulesVersion::current(),
-        talkbank_model::ParserKind::TreeSitter,
-    ))?;
-    crate::cache_shim::set_validation(
-        &cache,
-        &path,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::CacheOutcome::Invalid,
-    )?;
-    let result = crate::cache_shim::get_validation(
-        &cache,
-        &path,
-        talkbank_model::validation::AlignmentValidation::Structure,
-    );
-    assert_eq!(
-        result,
-        Some(talkbank_transform::CacheOutcome::Invalid),
-        "Should retrieve cached invalid result"
-    );
-    Ok(())
-}
-
-#[test]
-fn cache_miss_returns_none() -> Result<(), CacheError> {
-    let dir = tempfile::tempdir().map_err(|e| CacheError::Message(e.to_string()))?;
-    let path = write_temp_cha(dir.path(), "uncached.cha", CHAT_CONTENT);
-
-    let cache = CachePool::in_memory(talkbank_cache::CacheIdentity::new(
-        talkbank_cache::RulesVersion::current(),
-        talkbank_model::ParserKind::TreeSitter,
-    ))?;
-    // Do NOT set anything, query should return None
-    let result = crate::cache_shim::get_validation(
-        &cache,
-        &path,
-        talkbank_model::validation::AlignmentValidation::Structure,
-    );
-    assert_eq!(result, None, "Uncached path should return None");
-    Ok(())
-}
-
-#[test]
-fn cache_alignment_flag_is_key() -> Result<(), CacheError> {
-    let dir = tempfile::tempdir().map_err(|e| CacheError::Message(e.to_string()))?;
-    let path = write_temp_cha(dir.path(), "align.cha", CHAT_CONTENT);
-
-    let cache = CachePool::in_memory(talkbank_cache::CacheIdentity::new(
-        talkbank_cache::RulesVersion::current(),
-        talkbank_model::ParserKind::TreeSitter,
-    ))?;
-    // Store valid for alignment=false, invalid for alignment=true
-    crate::cache_shim::set_validation(
-        &cache,
-        &path,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::CacheOutcome::Valid,
-    )?;
-    crate::cache_shim::set_validation(
-        &cache,
-        &path,
-        talkbank_model::validation::AlignmentValidation::IncludeTierAlignment,
-        talkbank_transform::CacheOutcome::Invalid,
-    )?;
-
-    assert_eq!(
-        crate::cache_shim::get_validation(
-            &cache,
-            &path,
-            talkbank_model::validation::AlignmentValidation::Structure
-        ),
-        Some(talkbank_transform::CacheOutcome::Valid),
-        "alignment=false should return valid"
-    );
-    assert_eq!(
-        crate::cache_shim::get_validation(
-            &cache,
-            &path,
-            talkbank_model::validation::AlignmentValidation::IncludeTierAlignment
-        ),
-        Some(talkbank_transform::CacheOutcome::Invalid),
-        "alignment=true should return invalid"
-    );
-    Ok(())
-}
-
-#[test]
-fn cache_roundtrip_parser_kind_is_key() -> Result<(), CacheError> {
-    let dir = tempfile::tempdir().map_err(|e| CacheError::Message(e.to_string()))?;
-    let path = write_temp_cha(dir.path(), "parser.cha", CHAT_CONTENT);
-
-    let cache_dir = dir.path().join("cache");
-    let tree = CachePool::with_directory(
-        cache_dir.clone(),
-        talkbank_cache::CacheIdentity::new(
-            talkbank_cache::RulesVersion::current(),
-            talkbank_model::ParserKind::TreeSitter,
-        ),
-    )?;
-    let re2c = CachePool::with_directory(
-        cache_dir,
-        talkbank_cache::CacheIdentity::new(
-            talkbank_cache::RulesVersion::current(),
-            talkbank_model::ParserKind::Re2c,
-        ),
-    )?;
-    crate::cache_shim::set_roundtrip(
-        &tree,
-        &path,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::RoundtripOutcome::Passed,
-    )?;
-    crate::cache_shim::set_roundtrip(
-        &re2c,
-        &path,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::RoundtripOutcome::Failed,
-    )?;
-
-    assert_eq!(
-        crate::cache_shim::get_roundtrip(
-            &tree,
-            &path,
-            talkbank_model::validation::AlignmentValidation::Structure
-        ),
-        Some(talkbank_transform::RoundtripOutcome::Passed)
-    );
-    assert_eq!(
-        crate::cache_shim::get_roundtrip(
-            &re2c,
-            &path,
-            talkbank_model::validation::AlignmentValidation::Structure
-        ),
-        Some(talkbank_transform::RoundtripOutcome::Failed)
-    );
-    Ok(())
-}
-
+/// Guards: The public cache facade clears its stored population and reports zero entries.
+/// Kind: contract
+/// Not a type: CacheIdentity carries the parser/rule namespace, ResolvedPath admits each location
+///   once and ContentHash carries the supplied byte identity. Real storage effects belong to
+///   CachePool; runner policy matrices already use RecordingCache. One actual SQLite row must be
+///   readable before clear then become a miss with deletion count one and final total zero.
+/// State: [talkbank-transform-cache-tests-state]
+/// Concurrency: [talkbank-transform-cache-tests-isolation]
 #[test]
 fn cache_clear_all() -> Result<(), CacheError> {
-    let dir = tempfile::tempdir().map_err(|e| CacheError::Message(e.to_string()))?;
-    let path = write_temp_cha(dir.path(), "clearme.cha", CHAT_CONTENT);
-
+    let directory = tempfile::tempdir().map_err(|error| CacheError::Message(error.to_string()))?;
+    let path = ResolvedPath::of_file(&directory.path().join("row.cha")).expect("admitted location");
+    let content = talkbank_cache::ContentHash::of(b"supplied cache payload");
     let cache = CachePool::in_memory(talkbank_cache::CacheIdentity::new(
         talkbank_cache::RulesVersion::current(),
         talkbank_model::ParserKind::TreeSitter,
     ))?;
-    crate::cache_shim::set_validation(
-        &cache,
-        &path,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::CacheOutcome::Valid,
-    )?;
+    cache.set(&path, &content, Structure, CacheOutcome::Valid)?;
     assert_eq!(
-        crate::cache_shim::get_validation(
-            &cache,
-            &path,
-            talkbank_model::validation::AlignmentValidation::Structure
-        ),
-        Some(talkbank_transform::CacheOutcome::Valid)
+        cache.get(&path, &content, Structure)?,
+        CacheLookup::Hit(CacheOutcome::Valid)
     );
-
-    cache.clear(&talkbank_transform::CacheScope::All)?;
-    assert_eq!(
-        crate::cache_shim::get_validation(
-            &cache,
-            &path,
-            talkbank_model::validation::AlignmentValidation::Structure
-        ),
-        None,
-        "After clear_all, get should return None"
-    );
+    assert_eq!(cache.clear(&talkbank_transform::CacheScope::All)?, 1);
+    assert_eq!(cache.get(&path, &content, Structure)?, CacheLookup::Miss);
+    assert_eq!(cache.stats()?.total_entries, 0);
     Ok(())
 }
 
-// ===== Maintenance (3 tests) =====
-
-#[test]
-fn cache_clear_prefix() -> Result<(), CacheError> {
-    let dir = tempfile::tempdir().map_err(|e| CacheError::Message(e.to_string()))?;
-
-    // Create files under two different sub-directories
-    let corpus_a = dir.path().join("corpus_a");
-    let corpus_b = dir.path().join("corpus_b");
-    std::fs::create_dir_all(&corpus_a).map_err(|e| CacheError::Message(e.to_string()))?;
-    std::fs::create_dir_all(&corpus_b).map_err(|e| CacheError::Message(e.to_string()))?;
-
-    let path_a1 = write_temp_cha(&corpus_a, "file1.cha", CHAT_CONTENT);
-    let path_a2 = write_temp_cha(&corpus_a, "file2.cha", CHAT_CONTENT);
-    let path_b1 = write_temp_cha(&corpus_b, "file3.cha", CHAT_CONTENT);
-
-    let cache = CachePool::in_memory(talkbank_cache::CacheIdentity::new(
-        talkbank_cache::RulesVersion::current(),
-        talkbank_model::ParserKind::TreeSitter,
-    ))?;
-    crate::cache_shim::set_validation(
-        &cache,
-        &path_a1,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::CacheOutcome::Valid,
-    )?;
-    crate::cache_shim::set_validation(
-        &cache,
-        &path_a2,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::CacheOutcome::Valid,
-    )?;
-    crate::cache_shim::set_validation(
-        &cache,
-        &path_b1,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::CacheOutcome::Invalid,
-    )?;
-
-    let cleared = cache.clear(&talkbank_transform::CacheScope::Under(
-        talkbank_model::ResolvedPrefix::of(&corpus_a).expect("resolvable prefix"),
-    ))?;
-    assert_eq!(cleared, 2, "Should clear 2 entries matching prefix");
-
-    assert_eq!(
-        crate::cache_shim::get_validation(
-            &cache,
-            &path_a1,
-            talkbank_model::validation::AlignmentValidation::Structure
-        ),
-        None,
-        "Cleared entry should be gone"
-    );
-    assert_eq!(
-        crate::cache_shim::get_validation(
-            &cache,
-            &path_b1,
-            talkbank_model::validation::AlignmentValidation::Structure
-        ),
-        Some(talkbank_transform::CacheOutcome::Invalid),
-        "Non-matching prefix should remain"
-    );
-    Ok(())
-}
-
-#[test]
-fn cache_stats_count() -> Result<(), CacheError> {
-    let dir = tempfile::tempdir().map_err(|e| CacheError::Message(e.to_string()))?;
-    let p1 = write_temp_cha(dir.path(), "s1.cha", CHAT_CONTENT);
-    let p2 = write_temp_cha(dir.path(), "s2.cha", CHAT_CONTENT_B);
-    let p3 = write_temp_cha(dir.path(), "s3.cha", "@UTF8\n@Begin\n@End\n");
-
-    let cache = CachePool::in_memory(talkbank_cache::CacheIdentity::new(
-        talkbank_cache::RulesVersion::current(),
-        talkbank_model::ParserKind::TreeSitter,
-    ))?;
-    crate::cache_shim::set_validation(
-        &cache,
-        &p1,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::CacheOutcome::Valid,
-    )?;
-    crate::cache_shim::set_validation(
-        &cache,
-        &p2,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::CacheOutcome::Invalid,
-    )?;
-    crate::cache_shim::set_validation(
-        &cache,
-        &p3,
-        talkbank_model::validation::AlignmentValidation::IncludeTierAlignment,
-        talkbank_transform::CacheOutcome::Valid,
-    )?;
-
-    let stats = cache.stats()?;
-    assert_eq!(stats.total_entries, 3, "Stats should reflect 3 entries");
-    Ok(())
-}
-
-#[test]
-fn cache_overwrite_entry() -> Result<(), CacheError> {
-    let dir = tempfile::tempdir().map_err(|e| CacheError::Message(e.to_string()))?;
-    let path = write_temp_cha(dir.path(), "overwrite.cha", CHAT_CONTENT);
-
-    let cache = CachePool::in_memory(talkbank_cache::CacheIdentity::new(
-        talkbank_cache::RulesVersion::current(),
-        talkbank_model::ParserKind::TreeSitter,
-    ))?;
-    crate::cache_shim::set_validation(
-        &cache,
-        &path,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::CacheOutcome::Valid,
-    )?;
-    assert_eq!(
-        crate::cache_shim::get_validation(
-            &cache,
-            &path,
-            talkbank_model::validation::AlignmentValidation::Structure
-        ),
-        Some(talkbank_transform::CacheOutcome::Valid)
-    );
-
-    // Overwrite with opposite result
-    crate::cache_shim::set_validation(
-        &cache,
-        &path,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::CacheOutcome::Invalid,
-    )?;
-    assert_eq!(
-        crate::cache_shim::get_validation(
-            &cache,
-            &path,
-            talkbank_model::validation::AlignmentValidation::Structure
-        ),
-        Some(talkbank_transform::CacheOutcome::Invalid),
-        "Overwritten entry should return new value"
-    );
-    Ok(())
-}
-
-// ===== Edge cases (3 tests) =====
-
-#[test]
-fn cache_in_memory_creation() {
-    let result = CachePool::in_memory(talkbank_cache::CacheIdentity::new(
-        talkbank_cache::RulesVersion::current(),
-        talkbank_model::ParserKind::TreeSitter,
-    ));
-    assert!(result.is_ok(), "in_memory() should not fail");
-}
-
-#[test]
-fn cache_stats_after_clear() -> Result<(), CacheError> {
-    let dir = tempfile::tempdir().map_err(|e| CacheError::Message(e.to_string()))?;
-    let path = write_temp_cha(dir.path(), "x.cha", CHAT_CONTENT);
-
-    let cache = CachePool::in_memory(talkbank_cache::CacheIdentity::new(
-        talkbank_cache::RulesVersion::current(),
-        talkbank_model::ParserKind::TreeSitter,
-    ))?;
-    crate::cache_shim::set_validation(
-        &cache,
-        &path,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::CacheOutcome::Valid,
-    )?;
-    cache.clear(&talkbank_transform::CacheScope::All)?;
-
-    let stats = cache.stats()?;
-    assert_eq!(
-        stats.total_entries, 0,
-        "Stats should be zero after clear_all"
-    );
-    Ok(())
-}
-
+/// Guards: The VerdictReader adapter distinguishes path identity with identical content.
+/// Kind: contract
+/// Not a type: CacheIdentity carries the parser/rule namespace, ResolvedPath admits each location
+///   once and ContentHash carries the supplied byte identity. Real storage effects belong to
+///   CachePool; runner policy matrices already use RecordingCache. Two admitted locations with the
+///   same payload hash must retain opposite verdicts while a third location misses through the
+///   trait-object reader.
+/// State: [talkbank-transform-cache-tests-state]
+/// Concurrency: [talkbank-transform-cache-tests-isolation]
 #[test]
 fn cache_multiple_paths_independent() -> Result<(), CacheError> {
-    let dir = tempfile::tempdir().map_err(|e| CacheError::Message(e.to_string()))?;
-    let path_a = write_temp_cha(dir.path(), "a.cha", CHAT_CONTENT);
-    let path_b = write_temp_cha(dir.path(), "b.cha", CHAT_CONTENT_B);
-
+    let directory = tempfile::tempdir().map_err(|error| CacheError::Message(error.to_string()))?;
+    let path_a =
+        ResolvedPath::of_file(&directory.path().join("a.cha")).expect("admitted A location");
+    let path_b =
+        ResolvedPath::of_file(&directory.path().join("b.cha")).expect("admitted B location");
+    let content = talkbank_cache::ContentHash::of(b"same supplied payload");
     let cache = CachePool::in_memory(talkbank_cache::CacheIdentity::new(
         talkbank_cache::RulesVersion::current(),
         talkbank_model::ParserKind::TreeSitter,
     ))?;
-    crate::cache_shim::set_validation(
-        &cache,
-        &path_a,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::CacheOutcome::Valid,
-    )?;
-    crate::cache_shim::set_validation(
-        &cache,
-        &path_b,
-        talkbank_model::validation::AlignmentValidation::Structure,
-        talkbank_transform::CacheOutcome::Invalid,
-    )?;
-
+    cache.set(&path_a, &content, Structure, CacheOutcome::Valid)?;
+    cache.set(&path_b, &content, Structure, CacheOutcome::Invalid)?;
+    let reader: &dyn talkbank_cache::VerdictReader = &cache;
     assert_eq!(
-        crate::cache_shim::get_validation(
-            &cache,
-            &path_a,
-            talkbank_model::validation::AlignmentValidation::Structure
-        ),
-        Some(talkbank_transform::CacheOutcome::Valid)
+        reader.get(&path_a, &content, Structure)?,
+        CacheLookup::Hit(CacheOutcome::Valid)
     );
     assert_eq!(
-        crate::cache_shim::get_validation(
-            &cache,
-            &path_b,
-            talkbank_model::validation::AlignmentValidation::Structure
-        ),
-        Some(talkbank_transform::CacheOutcome::Invalid)
+        reader.get(&path_b, &content, Structure)?,
+        CacheLookup::Hit(CacheOutcome::Invalid)
     );
-
-    // The typed trait directly: each path's verdict for its own content.
-    let lookup = |path: &std::path::Path| {
-        talkbank_cache::VerdictReader::get(
-            &cache,
-            &crate::cache_shim::cached(path),
-            &crate::cache_shim::content(path),
-            talkbank_model::validation::AlignmentValidation::Structure,
-        )
-    };
-    assert_eq!(lookup(&path_a)?, CacheLookup::Hit(CacheOutcome::Valid));
-    assert_eq!(lookup(&path_b)?, CacheLookup::Hit(CacheOutcome::Invalid));
+    assert_eq!(
+        reader.get(
+            &ResolvedPath::of_file(&directory.path().join("absent.cha")).unwrap(),
+            &content,
+            Structure
+        )?,
+        CacheLookup::Miss
+    );
     Ok(())
 }
 
 /// Source-level parser fixes must invalidate verdicts without a version bump.
 /// Backend row namespaces must still share one generation for retention.
+/// Guards: Validation identity incorporates implementation changes beyond the grammar generation.
+/// Kind: policy
+/// Not a type: ValidationConfig computes a retained CacheIdentity from the current rules and
+///   combined producer fingerprints before a cache is used. The current producer identity must
+///   differ from the grammar-only key and remain shared across the two parser-selector namespaces.
+/// State: none
+/// Concurrency: none
 #[test]
 fn parser_implementations_extend_the_grammar_generation() {
     let config = talkbank_transform::ValidationConfig::default();

@@ -53,11 +53,11 @@
 //! - [CA Overlaps (Overlap Points)](https://talkbank.org/0info/manuals/CHAT.html#CA_Overlaps)
 //! - [Top Begin Overlap Delimiter](https://talkbank.org/0info/manuals/CHAT.html#TopBeginOverlap_Delimiter)
 //! - [Bottom Begin Overlap Delimiter](https://talkbank.org/0info/manuals/CHAT.html#BottomBeginOverlap_Delimiter)
-//! - [Overlap Markers [>]/[<]](https://talkbank.org/0info/manuals/CHAT.html#OverlapPrecedes_Scope)
+//! - [Overlap Markers [>]/[<]](<https://talkbank.org/0info/manuals/CHAT.html#OverlapPrecedes_Scope>)
 
 use super::WriteChat;
 use crate::validation::{Validate, ValidationContext};
-use crate::{ErrorCode, ErrorSink, ParseError, Severity};
+use crate::{ErrorCode, ErrorSink, ParseError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talkbank_derive::{SemanticEq, SpanShift};
@@ -74,10 +74,10 @@ use talkbank_derive::{SemanticEq, SpanShift};
 ///
 /// # Point Types
 ///
-/// - **TopOverlapBegin** (⌈): Start of top speaker's overlap
-/// - **TopOverlapEnd** (⌉): End of top speaker's overlap
-/// - **BottomOverlapBegin** (⌊): Start of bottom speaker's overlap
-/// - **BottomOverlapEnd** (⌋): End of bottom speaker's overlap
+/// - **`TopOverlapBegin`** (⌈): Start of top speaker's overlap
+/// - **`TopOverlapEnd`** (⌉): End of top speaker's overlap
+/// - **`BottomOverlapBegin`** (⌊): Start of bottom speaker's overlap
+/// - **`BottomOverlapEnd`** (⌋): End of bottom speaker's overlap
 ///
 /// # Simple Example
 ///
@@ -171,7 +171,8 @@ impl OverlapIndex {
     ///
     /// Matches the `.get()` convention the crate already uses for scalar
     /// newtypes (`MorItemCount`, `MorAlignableWordCount`, `OverlapMarkerIndex`).
-    pub fn get(self) -> u32 {
+    #[must_use]
+    pub const fn get(self) -> u32 {
         self.0
     }
 
@@ -179,7 +180,8 @@ impl OverlapIndex {
     ///
     /// Construction is intentionally permissive so parser paths can preserve
     /// source values and report context-rich diagnostics later.
-    pub fn new(index: u32) -> Self {
+    #[must_use]
+    pub const fn new(index: u32) -> Self {
         Self(index)
     }
 }
@@ -237,7 +239,6 @@ impl Validate for OverlapIndex {
             errors.report(
                 ParseError::new(
                     ErrorCode::InvalidOverlapIndex,
-                    Severity::Error,
                     location,
                     None,
                     format!("Overlap index {} is invalid", self.0),
@@ -268,7 +269,8 @@ impl OverlapPoint {
     ///
     /// Opening overlap markers should NOT have a space after them in serialization.
     /// Example: `⌈very⌉` not `⌈ very⌉`
-    pub fn is_opening(&self) -> bool {
+    #[must_use]
+    pub const fn is_opening(&self) -> bool {
         matches!(
             self.kind,
             OverlapPointKind::TopOverlapBegin | OverlapPointKind::BottomOverlapBegin
@@ -279,7 +281,8 @@ impl OverlapPoint {
     ///
     /// Closing overlap markers should NOT have a space before them in serialization.
     /// Example: `⌈very⌉` not `⌈very ⌉`
-    pub fn is_closing(&self) -> bool {
+    #[must_use]
+    pub const fn is_closing(&self) -> bool {
         matches!(
             self.kind,
             OverlapPointKind::TopOverlapEnd | OverlapPointKind::BottomOverlapEnd
@@ -287,7 +290,7 @@ impl OverlapPoint {
     }
 
     /// Returns delimiter glyph without numeric suffix.
-    fn base_char(&self) -> &'static str {
+    const fn base_char(&self) -> &'static str {
         match self.kind {
             OverlapPointKind::TopOverlapBegin => "\u{2308}", // ⌈
             OverlapPointKind::TopOverlapEnd => "\u{2309}",   // ⌉
@@ -297,7 +300,8 @@ impl OverlapPoint {
     }
 
     /// Returns optional disambiguation index.
-    pub fn index(&self) -> Option<OverlapIndex> {
+    #[must_use]
+    pub const fn index(&self) -> Option<OverlapIndex> {
         self.index
     }
 }

@@ -13,8 +13,8 @@ The book owns the contributor workflow and system overview:
 These satellites cover specific authoring tasks:
 
 - [Error and construct formats](ERROR_SPEC_FORMAT.md)
-- [Writing error specs](WRITING_ERROR_SPECS.md)
-- [Curating construct candidates](CURATION_WORKFLOW.md)
+- [Writing rule examples](WRITING_ERROR_SPECS.md)
+- [Curating examples from candidates](CURATION_WORKFLOW.md)
 - [Alignment rules](ALIGNMENT_RULES.md)
 - [Grammar patterns](GRAMMAR_PATTERNS.md)
 - [CHAT-to-JSON pipeline](CHAT_TO_JSON_PIPELINE.md)

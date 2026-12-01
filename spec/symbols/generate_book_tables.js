@@ -9,13 +9,12 @@
 // were labelled pitch registers (they are faster and slower). Nothing could
 // notice, because a markdown table is gated by nothing.
 
-const path = require('node:path');
+const { emitGenerated } = require('./generated_output.js');
 const {
   PARSE_ROLES,
   failWith,
   loadRegistry,
   lookupOrFail,
-  writeGenerated,
 } = require('./registry.js');
 
 const fail = failWith('book table generation failed');
@@ -77,11 +76,9 @@ ${sections}`;
 
 function main() {
   const { repoRoot, symbols } = loadRegistry();
-  writeGenerated(
-    repoRoot,
-    path.join(repoRoot, 'book', 'src', 'chat-format', 'generated', 'ca-symbols.md'),
-    render(symbols),
-  );
+  emitGenerated(repoRoot, process.argv.slice(2), [
+    ['book/src/chat-format/generated/ca-symbols.md', render(symbols)],
+  ]);
 }
 
 main();

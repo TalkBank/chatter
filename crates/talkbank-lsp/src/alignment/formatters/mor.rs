@@ -6,7 +6,7 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use super::pos::get_pos_description;
 use talkbank_model::model::{Mor, MorWord, WriteChat};

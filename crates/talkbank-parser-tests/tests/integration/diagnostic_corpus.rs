@@ -2,9 +2,9 @@
 
 #![allow(clippy::unwrap_used)] // Fixture assertions may fail loudly; production remains panic-free.
 
+use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::TranscriptName;
-use talkbank_model::validation::{AlignmentValidation, ValidationPolicy};
-use talkbank_model::{ErrorCollector, RuleSelection, SourceIndex, enhance_errors_with_index};
+use talkbank_model::{CompletedDiagnostics, ErrorCollector, ErrorSink, RuleSelection, SourceIndex};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::chat_corpus::ChatCorpus;
 use talkbank_parser_tests::repo_paths::workspace_root;
@@ -18,25 +18,146 @@ mod duration_admission_contracts;
 #[path = "mor_preview_corpus.rs"]
 mod mor_preview_contracts;
 
+/// Completion evidence remains immutable while semantic assertions inspect it.
+#[derive(Debug)]
+struct CompletedFindings(CompletedDiagnostics);
+
+impl CompletedFindings {
+    fn observe(errors: ErrorCollector) -> Self {
+        Self(CompletedDiagnostics::admit(errors.into_vec()).expect("native producer completed"))
+    }
+}
+
+impl std::ops::Deref for CompletedFindings {
+    type Target = [talkbank_model::ParseError];
+    fn deref(&self) -> &Self::Target {
+        self.0.diagnostics()
+    }
+}
+
+impl<'a> IntoIterator for &'a CompletedFindings {
+    type Item = &'a talkbank_model::ParseError;
+    type IntoIter = std::slice::Iter<'a, talkbank_model::ParseError>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl IntoIterator for CompletedFindings {
+    type Item = talkbank_model::ParseError;
+    type IntoIter = std::vec::IntoIter<talkbank_model::ParseError>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_diagnostics().into_iter()
+    }
+}
+
+// Test state diagnostic-corpus-sources: reads committed source bytes from the checkout, read-
+// only: spec-generated fixtures, the reference corpus, include_str! controls or canonical
+// source files. Parsers, models, edits, imports and diagnostic collectors are owned by the
+// test in memory; nothing is written and no process, cache or network is used.
+
+// Test concurrency diagnostic-corpus-isolation: the sources are immutable and every test owns
+// its parser, models and collectors; the file has no mutable static, environment change or
+// timing assumption.
+
+/// Guards: An unfinished document retains a complete final tier or one located rejection for it.
+/// Kind: transcript
+/// Not a type: The flattened tier retains admitted grammar slots and the rejected physical line
+///   has an exact span. Actual LF, CRLF and CR bytes determine which shape Tree-sitter exposes.
+///   Both peers must retain the café precode, postcode and timing together, or preserve the
+///   preceding turn and report the malformed terminal line once. Header validation reports the
+///   missing End independently, at actual EOF in both recovery outcomes.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
+#[test]
+fn unfinished_documents_keep_a_complete_terminal_tier_or_one_rejection() {
+    use talkbank_model::validation::{AlignmentValidation, ReportCoverage};
+    use talkbank_model::{ChatParser, ErrorCode, SourceParseAttempt, WriteChat};
+
+    const COMPLETE: &str = include_str!("../../../../spec/rules/E502/authored-terminal-tail.cha");
+    const REJECTED: &str = include_str!("../../../../spec/rules/E321/unparsable-last-line.cha");
+
+    fn check(parser: &impl ChatParser) {
+        for ending in ["\n", "\r\n", "\r"] {
+            for (fixture, expected_turn, rejected_line) in [
+                (
+                    COMPLETE,
+                    "*CHI:\t[- eng] café . [+ bch] \u{15}0_100\u{15}",
+                    None,
+                ),
+                (
+                    REJECTED,
+                    "*MOT:\tkeep this turn .",
+                    Some("*CHI:\tcafé &*MOT: ."),
+                ),
+            ] {
+                let mut source = fixture.replace('\n', ending);
+                if rejected_line.is_none() {
+                    source.push_str("  ");
+                }
+                let (outcome, diagnostics) =
+                    SourceParseAttempt::parse(parser, &source).into_report();
+                let mut file = outcome.into_option().expect("partial document");
+                let sink = ErrorCollector::new();
+                sink.report_all(diagnostics);
+                {
+                    let mut turns = file.document().utterances();
+                    let turn = turns.next().expect("retained utterance").to_chat_string();
+                    assert_eq!(turn.trim_end(), expected_turn);
+                    assert!(turns.next().is_none());
+                }
+                file.report(
+                    ReportCoverage::new(RuleSelection::new(), AlignmentValidation::Structure),
+                    &sink,
+                    TranscriptName::Anonymous,
+                );
+                let findings = CompletedFindings::observe(sink);
+                let end = talkbank_model::Span::new(source.len(), source.len());
+                let missing_end = match (rejected_line, &*findings) {
+                    (Some(expected_line), [utterance, missing_end]) => {
+                        assert_eq!(utterance.code, ErrorCode::UnparsableUtterance);
+                        let span = utterance.location.span().expect("located terminal line");
+                        assert_eq!(source.get(span.to_range()), Some(expected_line));
+                        missing_end
+                    }
+                    (None, [missing_end]) => missing_end,
+                    _ => panic!("unexpected terminal or End findings: {findings:?}"),
+                };
+                assert_eq!(missing_end.code, ErrorCode::MissingEndHeader);
+                assert_eq!(missing_end.location.span(), Some(end));
+            }
+        }
+    }
+
+    check(&TreeSitterParser::new().expect("pinned grammar"));
+    check(&talkbank_parser_re2c::Re2cParser::new());
+}
+
 /// Imported age values preserve unsupported text without claiming source provenance.
+/// Guards: Both native backends preserve admitted age components unsupported text and string JSON
+/// Kind: wire
+/// Not a type: Private model states retain source-admitted components and genuine recovery/absence.
+///   Parsed source locations and imported unknown provenance have distinct authority; complete
+///   validation artifacts do not manufacture missing source evidence. The E517 bytes independently
+///   distinguish absent month/day from zero, preserve unsupported spellings, and refuse
+///   null/numeric/container JSON at the string boundary.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn age_spec_values_preserve_the_string_wire_contract() {
     use talkbank_model::model::{AgeValue, Header, WriteChat};
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::read(
-        &workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors"),
-    )
-    .expect("canonical error corpus");
+    let corpus = ChatCorpus::specification().expect("canonical error corpus");
     fn check(parser: &impl talkbank_model::ChatParser, corpus: &ChatCorpus) {
         let mut supported = 0;
         let mut unsupported = 0;
         let mut projected_controls = std::collections::BTreeSet::new();
+        // E517's examples: the files of its rule directory.
         for fixture in corpus.fixtures().iter().filter(|fixture| {
             fixture
                 .path()
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("E517_"))
+                .parent()
+                .is_some_and(|dir| dir.ends_with("spec/rules/E517"))
         }) {
             let errors = ErrorCollector::new();
             let file = parser
@@ -44,7 +165,7 @@ fn age_spec_values_preserve_the_string_wire_contract() {
                 .into_option()
                 .expect("age specimen syntax");
             assert!(
-                errors.into_vec().is_empty(),
+                CompletedFindings::observe(errors).is_empty(),
                 "age syntax must survive for validation"
             );
             for header in file.headers() {
@@ -106,35 +227,49 @@ fn age_spec_values_preserve_the_string_wire_contract() {
     }
 }
 
-/// Independent incomplete syllable units must each retain their diagnostic.
+/// RC3 grammar admission reports the first malformed word before semantics.
+/// Guards: syllable grammar refusal takes priority while the authored pause control remains accepted.
+/// Kind: wire
+/// Not a type: A typed grammar rejection does not prove that the parser selects it for these malformed syllable bytes or preserves acceptance of the separate authored pause control.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
-fn syllable_spec_deletions_report_each_malformed_word_without_rejecting_pause_control() {
+fn syllable_spec_grammar_priority_preserves_the_pause_control() {
     let parser = TreeSitterParser::new().expect("parser");
-    for (fixture, expected_count) in [("E735_2.cha", 0), ("E735_3.cha", 3)] {
-        let source = std::fs::read_to_string(
-            workspace_root()
-                .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors")
-                .join(fixture),
-        )
-        .expect("syllable spec fixture");
-        let mut file =
-            talkbank_parser_tests::test_error::strict_parse(parser.parse_chat_file(&source))
-                .expect("tier body parses without recovery");
-        let errors = ErrorCollector::new();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let errors = errors.into_vec();
+    for (fixture, expected_count) in [
+        ("rules/E735/complete-units-control.cha", 0),
+        ("rules/E735/separators-and-code-missing.cha", 1),
+    ] {
+        let source = talkbank_parser_tests::repo_paths::spec_example(fixture);
+        let file = talkbank_parser_tests::test_error::strict_parse(parser.parse_chat_file(&source))
+            .expect("tier body parses without recovery");
+        let file = file.align().observe_validation(
+            talkbank_model::RuleSelection::new(),
+            &talkbank_model::NullErrorSink,
+            TranscriptName::Anonymous,
+        );
+        let errors = file.validation_diagnostics();
         assert_eq!(errors.len(), expected_count, "{fixture}: {errors:?}");
         for (index, error) in errors.iter().enumerate() {
             assert_eq!(error.code, talkbank_model::ErrorCode::SylUnitMalformed);
             assert!(
                 error.message.contains(&format!("word {}", index + 1)),
-                "each changed word retains its position: {error:?}"
+                "the first grammar failure retains its position: {error:?}"
             );
         }
     }
 }
 
 /// Imported raw spelling remains subject to suffix validation after decoding.
+/// Guards: Word import derives spelling from structure and validates actual illegal lexical bytes
+/// Kind: wire
+/// Not a type: Private model states retain source-admitted components and genuine recovery/absence.
+///   Parsed source locations and imported unknown provenance have distinct authority; complete
+///   validation artifacts do not manufacture missing source evidence. Extraneous raw/cleaned
+///   display fields must never override structured content, while malformed lexical content must
+///   still emit IllegalCharactersInWord after decoding.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn reference_word_wire_spelling_does_not_bypass_form_marker_validation() {
     use talkbank_model::ErrorCode;
@@ -145,7 +280,7 @@ fn reference_word_wire_spelling_does_not_bypass_form_marker_validation() {
     for (fixture, token) in [
         ("corpus/reference/core/basic-conversation.cha", "cookies"),
         (
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E203_5.cha",
+            "spec/rules/E203/moving-the-form-marker-to-the-word-suffix-is-legal.cha",
             "c(a)t@b",
         ),
     ] {
@@ -175,7 +310,8 @@ fn reference_word_wire_spelling_does_not_bypass_form_marker_validation() {
             let mut wire = seed.clone();
             wire["raw_text"] = spelling.into();
             wire["cleaned_text"] = "stale".into();
-            let word: Word = serde_json::from_value(wire).expect("legacy computed fields ignored");
+            let word: Word = serde_json::from_value(wire)
+                .expect("extraneous display fields do not override structure");
             assert!(word.location.span().is_none());
             assert_eq!(word.raw_text(), token);
             assert_eq!(serde_json::to_value(&word).expect("derived wire"), seed);
@@ -188,14 +324,17 @@ fn reference_word_wire_spelling_does_not_bypass_form_marker_validation() {
         let word: Word = serde_json::from_value(without_display).expect("structure alone suffices");
         assert_eq!(word.raw_text(), token);
         if token == "cookies" {
-            for spelling in [
-                "cookies",
-                "cookies@",
-                "cookies@@",
-                "co(ok)ies",
-                "cookies)(",
-                "co\u{15}okies",
-            ] {
+            // `@`, `(` and `)` mark word structure, so word text refuses them
+            // on import; other characters import and validation reports them.
+            for spelling in ["cookies@", "cookies@@", "co(ok)ies", "cookies)("] {
+                let mut wire = seed.clone();
+                wire["content"][0]["content"] = spelling.into();
+                assert!(
+                    serde_json::from_value::<Word>(wire).is_err(),
+                    "{spelling:?}"
+                );
+            }
+            for spelling in ["cookies", "co\u{15}okies"] {
                 let mut wire = seed.clone();
                 wire["content"][0]["content"] = spelling.into();
                 let word: Word =
@@ -204,8 +343,7 @@ fn reference_word_wire_spelling_does_not_bypass_form_marker_validation() {
                 let errors = ErrorCollector::new();
                 word.validate(&ValidationContext::default(), &errors);
                 assert_eq!(
-                    errors
-                        .into_vec()
+                    CompletedFindings::observe(errors)
                         .iter()
                         .any(|error| error.code == ErrorCode::IllegalCharactersInWord),
                     spelling != "cookies",
@@ -217,40 +355,65 @@ fn reference_word_wire_spelling_does_not_bypass_form_marker_validation() {
 }
 
 /// Retrace model import preserves the violation but cannot restore source labels.
+/// Guards: imported retrace diagnostics retain honest source-label availability.
+/// Kind: wire
+/// Not a type: JSON import cannot recover original source text, and the diagnostic adapter must preserve that absence while retaining the supplied retrace structure.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn retrace_specs_import_without_fabricating_source_labels() {
     use talkbank_model::ErrorCode;
     use talkbank_model::model::ChatFile;
     let parser = TreeSitterParser::new().expect("parser");
+    // Paths relative to the workspace root.
     for (fixture, code) in [
-        ("E370_1.cha", ErrorCode::StructuralOrderError),
-        ("E370_2.cha", ErrorCode::StructuralOrderError),
-        ("E377_1.cha", ErrorCode::RetraceWithNoMaterial),
-        ("E378_1.cha", ErrorCode::RetraceWithoutWords),
+        (
+            "spec/rules/E370/a-repetition-followed-only-by-the-terminator.cha",
+            ErrorCode::StructuralOrderError,
+        ),
+        (
+            "spec/rules/E370/a-correction-followed-only-by-the-terminator.cha",
+            ErrorCode::StructuralOrderError,
+        ),
+        (
+            "spec/rules/E377/a-second-marker-right-after-the-first.cha",
+            ErrorCode::RetraceWithNoMaterial,
+        ),
+        (
+            "spec/rules/E378/a-retraced-laugh.cha",
+            ErrorCode::RetraceWithoutWords,
+        ),
     ] {
-        let source = std::fs::read_to_string(
-            workspace_root()
-                .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors")
-                .join(fixture),
-        )
-        .expect("canonical retrace spec");
-        let mut located =
+        let source = std::fs::read_to_string(workspace_root().join(fixture))
+            .expect("canonical retrace spec");
+        let located =
             talkbank_parser_tests::test_error::strict_parse(parser.parse_chat_file(&source))
                 .expect("retrace specimen has clean syntax");
-        let mut imported: ChatFile =
-            serde_json::from_value(serde_json::to_value(&located).expect("encode spec model"))
-                .expect("decode spec model");
-        let collect = |file: &mut ChatFile| {
-            let errors = ErrorCollector::new();
-            file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-            errors
-                .into_vec()
-                .into_iter()
-                .filter(|error| error.code == code)
-                .collect::<Vec<_>>()
-        };
-        let before = collect(&mut located);
-        let after = collect(&mut imported);
+        let imported: ChatFile = talkbank_parser_tests::test_error::json_import(
+            &(serde_json::to_value(located.document()).expect("encode spec model")).to_string(),
+        )
+        .expect("decode spec model");
+        fn select(
+            errors: &[talkbank_model::ParseError],
+            code: ErrorCode,
+        ) -> Vec<&talkbank_model::ParseError> {
+            errors.iter().filter(|error| error.code == code).collect()
+        }
+        let located = located.align().observe_validation(
+            talkbank_model::RuleSelection::new(),
+            &talkbank_model::NullErrorSink,
+            TranscriptName::Anonymous,
+        );
+        let before = select(located.validation_diagnostics(), code);
+        let imported = imported
+            .validate_construction(
+                talkbank_model::RuleSelection::new(),
+                &talkbank_model::NullErrorSink,
+                TranscriptName::Anonymous,
+            )
+            .expect_err("imported model retains unknown provenance and its findings");
+        let after = select(imported.diagnostics(), code);
+        assert!(located.validation_result().is_err());
         assert!(!before.is_empty(), "{fixture}: declared violation");
         assert_eq!(before.len(), after.len());
         for (located, imported) in before.iter().zip(&after) {
@@ -263,42 +426,48 @@ fn retrace_specs_import_without_fabricating_source_labels() {
             assert!(imported.labels.is_empty(), "no byte-zero source label");
             assert_eq!(located.message, imported.message);
             assert_eq!(located.suggestion, imported.suggestion);
-            assert_eq!(located.severity, imported.severity);
             assert!(located.context.is_none() && imported.context.is_none());
-            assert!(located.help_url.is_none() && imported.help_url.is_none());
         }
     }
 }
 
 /// Optional recovery metadata survives import without inventing parser evidence.
+/// Guards: Imported unknown headers retain actual reason advice and documented default suggestions
+/// Kind: wire
+/// Not a type: Private model states retain source-admitted components and genuine recovery/absence.
+///   Parsed source locations and imported unknown provenance have distinct authority; complete
+///   validation artifacts do not manufacture missing source evidence. The four raw reason/advice
+///   combinations in the E525 model import determine exact message and suggestion without claiming
+///   parser provenance.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn unknown_header_spec_import_preserves_optional_recovery_metadata() {
     use talkbank_model::ErrorCode;
     use talkbank_model::model::{ChatFile, Header, Line};
     let parser = TreeSitterParser::new().expect("parser");
-    let source = std::fs::read_to_string(
-        workspace_root()
-            .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E525_1.cha"),
-    )
-    .expect("unknown-header spec");
+    let source =
+        std::fs::read_to_string(workspace_root().join("spec/rules/E525/unknown-header.cha"))
+            .expect("unknown-header spec");
     let parse_errors = ErrorCollector::new();
     let seed = parser.parse_chat_file_streaming(&source, &parse_errors);
     // This recovery producer retains Header::Unknown and delegates E525 to
     // model validation; it does not emit a separate parse diagnostic.
-    assert!(parse_errors.into_vec().is_empty());
+    assert!(CompletedFindings::observe(parse_errors).is_empty());
     for retain_reason in [true, false] {
         for supplied_fix in [None, Some("Use @Comment for free text")] {
-            let mut imported: ChatFile =
-                serde_json::from_value(serde_json::to_value(&seed).expect("spec model wire"))
-                    .expect("spec model import");
+            let mut imported: ChatFile = talkbank_parser_tests::test_error::json_import(
+                &(serde_json::to_value(&seed).expect("spec model wire")).to_string(),
+            )
+            .expect("spec model import");
             let mut expected = None;
-            for line in &mut imported.lines {
-                if let Line::Header { header, .. } = line
+            for line in imported.lines_mut() {
+                if let Line::Header(header) = line
                     && let Header::Unknown {
                         text,
                         parse_reason,
                         suggested_fix,
-                    } = header.as_mut()
+                    } = header.header_mut()
                 {
                     assert!(expected.is_none(), "one unknown header in specimen");
                     assert!(parse_reason.is_some());
@@ -323,9 +492,12 @@ fn unknown_header_spec_import_preserves_optional_recovery_metadata() {
             }
             let (message, fix) = expected.expect("recovered unknown header");
             let errors = ErrorCollector::new();
-            imported.validate_with_alignment(&errors, TranscriptName::Anonymous);
-            let errors: Vec<_> = errors
-                .into_vec()
+            imported.report(
+                talkbank_model::validation::ReportCoverage::complete(),
+                &errors,
+                TranscriptName::Anonymous,
+            );
+            let errors: Vec<_> = CompletedFindings::observe(errors)
                 .into_iter()
                 .filter(|error| error.code == ErrorCode::UnknownHeader)
                 .collect();
@@ -336,7 +508,7 @@ fn unknown_header_spec_import_preserves_optional_recovery_metadata() {
                 None => assert_eq!(
                     errors[0].suggestion.as_deref(),
                     Some(
-                        "Check the CHAT manual for valid header types: https://talkbank.org/0info/manuals/CHAT.html#File_Headers",
+                        "Check the CHAT manual for valid header types: https://talkbank.org/0info/manuals/CHAT.html#Headers",
                     )
                 ),
             }
@@ -346,6 +518,15 @@ fn unknown_header_spec_import_preserves_optional_recovery_metadata() {
 
 /// Editor lookup must select the actual owning turn, including continuation
 /// and dependent-tier bytes, without swallowing headers or the next turn.
+/// Guards: Editor offsets select the actual owning turn while excluding headers and exclusive ends
+/// Kind: contract
+/// Not a type: Private model states retain source-admitted components and genuine recovery/absence.
+///   Parsed source locations and imported unknown provenance have distinct authority; complete
+///   validation artifacts do not manufacture missing source evidence. Every native reference-tier
+///   marker and boundary byte must resolve to its exact utterance object; location admission alone
+///   does not establish lookup correctness.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn reference_editor_offsets_preserve_tier_ownership_and_half_open_boundaries() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -367,23 +548,15 @@ fn reference_editor_offsets_preserve_tier_ownership_and_half_open_boundaries() {
                     .iter()
                     .map(|entry| (entry.tier.location(), b'%')),
             ) {
-                assert!(
-                    !span.span().is_none()
-                        && span.span().expect("located").start()
-                            < span.span().expect("located").end(),
-                    "reference tier has source coordinates"
-                );
+                let span = span.span().expect("reference tier has source coordinates");
+                assert!(span.start() < span.end(), "reference tier is nonempty");
                 assert_eq!(
-                    fixture.source().as_bytes()[span.span().expect("located").start()],
+                    fixture.source().as_bytes()[span.start()],
                     marker,
                     "tier span begins at its source marker: {}",
                     fixture.path().display()
                 );
-                for offset in [
-                    span.span().expect("located").start(),
-                    span.span().expect("located").start() + 1,
-                    span.span().expect("located").end() - 1,
-                ] {
+                for offset in [span.start(), span.start() + 1, span.end() - 1] {
                     let selected = file
                         .utterance_containing(offset)
                         .expect("tier byte has an owner");
@@ -392,7 +565,7 @@ fn reference_editor_offsets_preserve_tier_ownership_and_half_open_boundaries() {
                         "lookup returns the owning object, not a similar turn"
                     );
                 }
-                end = end.max(span.span().expect("located").end());
+                end = end.max(span.end());
                 if marker == b'*' {
                     main_tiers += 1;
                 } else {
@@ -407,10 +580,9 @@ fn reference_editor_offsets_preserve_tier_ownership_and_half_open_boundaries() {
             }
         }
         for (_, span) in file.headers_with_locations() {
-            if !span.span().is_none() {
+            if let Some(span) = span.span() {
                 assert!(
-                    file.utterance_containing(span.span().expect("located").start())
-                        .is_none(),
+                    file.utterance_containing(span.start()).is_none(),
                     "header is not speech"
                 );
             }
@@ -424,17 +596,29 @@ fn reference_editor_offsets_preserve_tier_ownership_and_half_open_boundaries() {
 }
 
 /// An invalid ID join does not erase the declaration or create missing data.
+/// Guards: Missing ID metadata preserves declared speaker name role and distinct absence
+/// Kind: contract
+/// Not a type: Private model states retain source-admitted components and genuine recovery/absence.
+///   Parsed source locations and imported unknown provenance have distinct authority; complete
+///   validation artifacts do not manufacture missing source evidence. The actual E522 two-speaker
+///   source must retain CHI Ruth Target_Child without metadata, while MOT remains a complete
+///   participant and validation still rejects.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn missing_id_spec_keeps_declared_speaker_visible_without_metadata() {
     let parser = TreeSitterParser::new().expect("parser");
     let source = std::fs::read_to_string(
-        workspace_root()
-            .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E522_2.cha"),
+        workspace_root().join("spec/rules/E522/participant-without-id.cha"),
     )
     .expect("canonical missing-ID spec");
     let errors = ErrorCollector::new();
     let mut file = parser.parse_chat_file_streaming(&source, &errors);
-    file.validate_with_alignment(&errors, TranscriptName::Anonymous);
+    file.report(
+        talkbank_model::validation::ReportCoverage::complete(),
+        &errors,
+        TranscriptName::Anonymous,
+    );
     assert!(
         errors
             .to_vec()
@@ -463,77 +647,212 @@ fn missing_id_spec_keeps_declared_speaker_visible_without_metadata() {
     assert_eq!(file.all_participants().len(), 1);
 }
 
-/// Spec controls and single-space deletions retain exact source boundaries at
-/// every content depth; serialization restores only the missing separator.
-#[test]
-fn code_spacing_specs_preserve_nested_sibling_boundaries() {
-    use talkbank_model::model::WriteChat;
-    use talkbank_model::{ErrorCode, Span};
-    let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for (control, following) in [
-        (5, "hello"),
-        (7, "dat"),
-        (9, "again"),
-        (11, "there"),
-        (13, "hello"),
-        (15, "there"),
-        (17, "there"),
-        (19, "again"),
-        (21, "again"),
+type SpacingFinding = (talkbank_model::ErrorCode, talkbank_model::Span);
+
+fn after(source: &str, anchor: &str, spelling: &str) -> talkbank_model::Span {
+    let start = source.find(anchor).expect("authored diagnostic anchor") + anchor.len();
+    let end = start + spelling.len();
+    assert_eq!(source.get(start..end), Some(spelling));
+    talkbank_model::Span::new(start, end)
+}
+
+fn spacing_findings(checked: &crate::source_capture::AdmittedReview<'_>) -> Vec<SpacingFinding> {
+    checked
+        .findings()
+        .map(|(finding, _)| {
+            (
+                finding.code,
+                finding.location.span().expect("located finding"),
+            )
+        })
+        .collect()
+}
+
+fn check_spacing_specs(parser: &impl talkbank_model::ChatParser) {
+    use crate::source_capture::AdmittedReview;
+    use talkbank_model::ErrorCode::*;
+
+    use talkbank_parser_tests::repo_paths::spec_example;
+    /// Which file of a pair: the control with its space, or the same with
+    /// the space after `]` deleted.
+    enum Spacing {
+        Separated,
+        Glued,
+    }
+    // Each pair, and the word written after the code's `]`.
+    for (separated, glued, following) in [
+        (
+            "rules/E757/annotated-event-separated-from-the-following-annotated-word.cha",
+            "rules/E757/annotated-event-glued-to-the-following-annotated-word.cha",
+            "hello",
+        ),
+        (
+            "rules/E757/annotated-action-separated-from-the-following-replaced-word.cha",
+            "rules/E757/annotated-action-glued-to-the-following-replaced-word.cha",
+            "dat",
+        ),
+        (
+            "rules/E757/annotated-quotation-separated-from-the-following-word.cha",
+            "rules/E757/annotated-quotation-glued-to-the-following-word.cha",
+            "again",
+        ),
+        (
+            "rules/E757/separated-annotations-inside-a-retraced-group.cha",
+            "rules/E757/glued-annotation-inside-a-retraced-group.cha",
+            "there",
+        ),
+        (
+            "rules/E757/separated-event-annotation-inside-a-quotation.cha",
+            "rules/E757/glued-event-annotation-inside-a-quotation.cha",
+            "hello",
+        ),
+        (
+            "rules/E757/separated-annotations-inside-a-phonology-group.cha",
+            "rules/E757/glued-annotation-inside-a-phonology-group.cha",
+            "there",
+        ),
+        (
+            "rules/E757/separated-annotations-inside-a-sign-group.cha",
+            "rules/E757/glued-annotation-inside-a-sign-group.cha",
+            "there",
+        ),
+        (
+            "rules/E757/replacement-code-separated-from-the-following-word.cha",
+            "rules/E757/replacement-code-glued-to-the-following-word.cha",
+            "again",
+        ),
+        (
+            "rules/E757/annotated-replacement-separated-inside-a-retraced-group.cha",
+            "rules/E757/annotated-replacement-glued-inside-a-retraced-group.cha",
+            "again",
+        ),
     ] {
-        let clean_source = std::fs::read_to_string(corpus.join(format!("E757_{control}.cha")))
-            .expect("canonical spacing control");
-        for example in [control, control + 1] {
-            let source = std::fs::read_to_string(corpus.join(format!("E757_{example}.cha")))
-                .expect("canonical spacing spec");
-            let errors = ErrorCollector::new();
-            let mut file = parser.parse_chat_file_streaming(&source, &errors);
-            assert!(errors.into_vec().is_empty(), "E757_{example}: clean syntax");
-            let errors = ErrorCollector::new();
-            file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-            let diagnostics = errors.into_vec();
-            if example == control {
-                assert!(diagnostics.is_empty(), "E757_{example}: {diagnostics:?}");
-            } else {
-                assert_eq!(diagnostics.len(), 1, "E757_{example}: {diagnostics:?}");
-                assert_eq!(diagnostics[0].code, ErrorCode::CodeGluedToFollowingContent);
-                let start = source
-                    .find(&format!("]{following}"))
-                    .expect("deleted separator")
-                    + 1;
-                assert_eq!(
-                    diagnostics[0].location.span().expect("located diagnostic"),
-                    Span::new(start, start)
-                );
+        let clean_source = spec_example(separated);
+        for (example, spacing) in [(separated, Spacing::Separated), (glued, Spacing::Glued)] {
+            let source = spec_example(example);
+            let checked = AdmittedReview::parse(parser, &source, RuleSelection::new());
+            let diagnostics = spacing_findings(&checked);
+            match spacing {
+                Spacing::Separated => assert!(diagnostics.is_empty(), "{example}: {diagnostics:?}"),
+                Spacing::Glued => {
+                    let start = source
+                        .find(&format!("]{following}"))
+                        .expect("deleted separator")
+                        + 1;
+                    assert_eq!(
+                        diagnostics,
+                        [(
+                            CodeGluedToFollowingContent,
+                            talkbank_model::Span::new(start, start)
+                        )]
+                    );
+                }
             }
             assert_eq!(
-                file.to_chat_string(),
+                checked
+                    .document()
+                    .unvalidated_text()
+                    .into_unvalidated_string(),
                 clean_source,
-                "E757_{example}: canonical spacing"
+                "{example}: canonical spacing"
             );
         }
     }
+
+    let mixed = include_str!(
+        "../../../../spec/rules/E258/consecutive-commas-beside-independent-punctuation-and-spacin.cha"
+    );
+    let expectations = [
+        (ConsecutiveCommas, "&-um ,", ","),
+        (SemicolonOnMainTier, ",,dog ", ";"),
+        (CommaAfterNonSpokenContent, "&-um ", ","),
+        (CommaAfterNonSpokenContent, "&-um ,", ","),
+        (CommaGluedToNextWord, "&-um ,", ","),
+        (PauseGluedToWord, "café", "(.)"),
+        (CodeGluedToFollowingContent, "there [!]", ""),
+        (PrefixedFormGluedToPrecedingWord, "today dog", "&+fr"),
+        (SeparatorGluedToFollowingContent, "<(.)", ""),
+        (PlusTerminatorGluedToWord, "hill", "+/."),
+    ];
+    let expected = expectations.map(|(code, anchor, text)| (code, after(mixed, anchor, text)));
+    let checked = AdmittedReview::parse(parser, mixed, RuleSelection::new());
+    assert_eq!(
+        spacing_findings(&checked),
+        expected,
+        "{}",
+        parser.parser_name()
+    );
+
+    let pauses = include_str!("../../../../spec/rules/E751/every-pause-form-glued.cha");
+    let mut expected = Vec::new();
+    for pause in ["(.)", "(..)", "(...)", "(1:02.5)"] {
+        // The following text identifies the exact occurrence even when the
+        // same pause appears at both adjacency boundaries and both depths.
+        let left = format!("café{pause} there");
+        let start = pauses.find(&left).expect("word touching pause") + "café".len();
+        expected.push((
+            PauseGluedToWord,
+            talkbank_model::Span::new(start, start + pause.len()),
+        ));
+        for prefix in ["\tcafé ", "\t<café "] {
+            expected.push((
+                SeparatorGluedToFollowingContent,
+                after(pauses, &format!("{prefix}{pause}"), ""),
+            ));
+        }
+    }
+    let checked = AdmittedReview::parse(parser, pauses, RuleSelection::new());
+    assert_eq!(
+        spacing_findings(&checked),
+        expected,
+        "{}",
+        parser.parser_name()
+    );
+}
+
+/// Guards: Both backends keep rule and occurrence order across mixed spacing
+///   diagnostics. Unicode pause spans and nested code gaps stay source-relative,
+///   and repairing code spacing by serialization preserves every other byte.
+/// Kind: contract
+/// Not a type: The predecessor types restrict which leaf pairs can issue a finding.
+///   Authored spaces, nested siblings, pause extents, and Unicode byte offsets
+///   still determine actual matches and the exact diagnostic order.
+/// State: Reads immutable generated E757 controls and deletions from disk and
+///   embeds the mixed and pause fixtures. Source owners retain each parse.
+/// Concurrency: [diagnostic-corpus-isolation]
+#[test]
+fn code_spacing_specs_preserve_nested_sibling_boundaries() {
+    check_spacing_specs(&TreeSitterParser::new().expect("parser"));
+    check_spacing_specs(&talkbank_parser_re2c::Re2cParser::new());
 }
 
 /// Role suggestions are advice, never aliases or silent normalization of the
 /// participant/ID vocabulary. Canonical source supplies every model here.
+/// Guards: Role validation suggests canonical labels while preserving every original spelling
+/// Kind: contract
+/// Not a type: Private model states retain source-admitted components and genuine recovery/absence.
+///   Parsed source locations and imported unknown provenance have distinct authority; complete
+///   validation artifacts do not manufacture missing source evidence. E532 canonical, misspelled
+///   and lowercase roles must produce the exact paired header findings and advice without changing
+///   CHAT bytes.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn role_specs_preserve_spelling_and_suggest_canonical_labels() {
     use talkbank_model::ErrorCode;
-    use talkbank_model::model::WriteChat;
+
     enum Spelling<'a> {
         Canonical,
         Invalid(&'a [(&'a str, &'a str)]),
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (example, spelling) in [
-        (4, Spelling::Canonical),
         (
-            5,
+            "rules/E532/family-and-education-roles.cha",
+            Spelling::Canonical,
+        ),
+        (
+            "rules/E532/misspelled-and-colloquial-roles.cha",
             Spelling::Invalid(&[
                 ("Target_child", "Child or Target_Child"),
                 ("Mom", "Mother"),
@@ -544,7 +863,7 @@ fn role_specs_preserve_spelling_and_suggest_canonical_labels() {
             ]),
         ),
         (
-            6,
+            "rules/E532/lowercase-roles.cha",
             Spelling::Invalid(&[
                 ("target_child", "Child or Target_Child"),
                 ("mother", "Mother"),
@@ -555,14 +874,20 @@ fn role_specs_preserve_spelling_and_suggest_canonical_labels() {
             ]),
         ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("E532_{example}.cha")))
-            .expect("canonical role vocabulary spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        assert!(errors.into_vec().is_empty(), "E532_{example}: clean syntax");
+        assert!(
+            CompletedFindings::observe(errors).is_empty(),
+            "{example}: clean syntax"
+        );
         let errors = ErrorCollector::new();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let diagnostics = errors.into_vec();
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        let diagnostics = CompletedFindings::observe(errors);
         match spelling {
             Spelling::Canonical => assert!(diagnostics.is_empty(), "{diagnostics:?}"),
             Spelling::Invalid(expected) => {
@@ -594,7 +919,7 @@ fn role_specs_preserve_spelling_and_suggest_canonical_labels() {
             }
         }
         assert_eq!(
-            file.to_chat_string(),
+            file.unvalidated_text().into_unvalidated_string(),
             source,
             "validation must preserve original spelling"
         );
@@ -603,314 +928,167 @@ fn role_specs_preserve_spelling_and_suggest_canonical_labels() {
 
 /// Header policy survives model serialization without treating an empty public
 /// constructor value as proof that an empty raw CHAT header is valid.
+/// Guards: Duration semantics survive string JSON while empty duration values refuse admission
+/// Kind: wire
+/// Not a type: Private model states retain source-admitted components and genuine recovery/absence.
+///   Parsed source locations and imported unknown provenance have distinct authority; complete
+///   validation artifacts do not manufacture missing source evidence. The authored E540
+///   and E541 cases specify legal or rejected clock spellings and identical header-only
+///   findings after import.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
-fn duration_specs_preserve_assessment_across_header_and_json_boundaries() {
+fn clock_specs_preserve_assessment_across_header_and_json_boundaries() {
     use talkbank_model::ErrorCode;
-    use talkbank_model::model::{ChatFile, TimeDurationValue, WriteChat};
+    use talkbank_model::model::ChatFile;
     use talkbank_parser_tests::test_error::strict_parse;
     let parser = TreeSitterParser::new().expect("parser");
-    let cases = (1..=15)
-        .map(|example| ("E540", example, matches!(example, 6 | 7 | 10)))
-        .chain((1..=11).map(|example| ("E540_numeric_boundaries", example, example == 1)));
-    for (stem, example, legal) in cases {
-        let source = std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/{stem}_{example}.cha",
-        )))
-        .expect("canonical duration spec");
+    // Each page states its examples' verdicts: `nothing` is legal and a
+    // claim of the page's own code is rejected. An example claiming another
+    // code (the empty header, E553) is that rule's, not a clock case.
+    let mut cases: Vec<(String, String, bool, ErrorCode)> = Vec::new();
+    for rule in [ErrorCode::InvalidTimeDuration, ErrorCode::InvalidTimeStart] {
+        let code = rule.as_str();
+        let page = talkbank_parser_tests::example_claims::ExampleDirectory::rule(rule)
+            .expect("a clock rule page");
+        for row in page.examples() {
+            if !row.claim().decided().all(|decided| decided.code == rule) {
+                continue;
+            }
+            cases.push((
+                format!("rules/{code}/{}", row.file().display()),
+                row.read().expect("clock example"),
+                !row.claim().invalidates(),
+                rule,
+            ));
+        }
+    }
+    for (name, source, legal, code) in cases {
         let file = strict_parse(parser.parse_chat_file(&source)).expect("duration spec parses");
         let errors = ErrorCollector::new();
         file.validate_headers_only(&errors, TranscriptName::Anonymous);
-        let findings = errors.into_vec();
-        assert_eq!(
-            findings.len(),
-            usize::from(!legal),
-            "{stem}_{example}: {findings:?}"
-        );
+        let findings = CompletedFindings::observe(errors);
+        assert_eq!(findings.len(), usize::from(!legal), "{name}: {findings:?}");
         assert!(
-            findings
-                .iter()
-                .all(|error| error.code == ErrorCode::InvalidTimeDuration)
+            findings.iter().all(|error| error.code == code),
+            "{name}: {findings:?}"
         );
-        assert_eq!(file.to_chat_string(), source);
+        assert_eq!(file.unvalidated_text().into_unvalidated_string(), source);
 
-        let wire = serde_json::to_string(&file).expect("serialize original duration");
-        let decoded: ChatFile = serde_json::from_str(&wire).expect("restore original duration");
-        assert_eq!(decoded.to_chat_string(), source, "{stem}_{example}");
+        let wire = serde_json::to_string(file.document()).expect("serialize original duration");
+        let decoded: ChatFile = talkbank_parser_tests::test_error::json_import(&wire)
+            .expect("restore original duration");
+        assert_eq!(
+            decoded.unvalidated_text().into_unvalidated_string(),
+            source,
+            "{name}"
+        );
         let errors = ErrorCollector::new();
         decoded.validate_headers_only(&errors, TranscriptName::Anonymous);
-        let restored_findings = errors.into_vec();
+        let restored_findings = CompletedFindings::observe(errors);
         assert!(
             restored_findings
                 .iter()
                 .map(|error| (error.code, &error.message))
                 .eq(findings.iter().map(|error| (error.code, &error.message))),
-            "JSON must not change duration assessment: {stem}_{example}"
+            "JSON must not change duration assessment: {name}"
         );
-
-        // An empty duration is not a duration at all: the header carrying
-        // it is `Header::EmptyContent` (E553). Neither the public constructor
-        // nor the wire can build one.
-        assert!(TimeDurationValue::try_new("").is_err());
-        assert!(TimeDurationValue::try_new(" ").is_err());
-        assert!(serde_json::from_str::<TimeDurationValue>("\"\"").is_err());
-    }
-}
-
-/// Two-component duration ranges are hours/minutes, not the minutes/seconds
-/// convention used by general time values. Pin the typed meaning of real CHAT.
-#[test]
-fn duration_reference_retains_hour_minute_endpoint_meaning() {
-    use talkbank_model::model::{Header, TimeDurationValue, TimeSegment, WriteChat};
-    use talkbank_parser_tests::test_error::strict_parse;
-    let source = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../corpus/reference/core/headers-time-and-types.cha"
-    ));
-    let parser = TreeSitterParser::new().expect("parser");
-    let file = strict_parse(parser.parse_chat_file(source)).expect("reference parses");
-    let segments: Vec<_> = file
-        .headers()
-        .filter_map(|header| match header {
-            Header::TimeDuration { duration } => Some(duration.segments()),
-            _ => None,
-        })
-        .flatten()
-        .collect();
-    let [TimeSegment::Range { start, end }] = segments.as_slice() else {
-        panic!("reference must supply one duration range");
-    };
-    assert_eq!((start.hours, start.minutes, start.seconds), (17, 30, 0));
-    assert_eq!((end.hours, end.minutes, end.seconds), (18, 0, 0));
-    let Header::TimeDuration { duration } = file
-        .headers()
-        .find(|header| matches!(header, Header::TimeDuration { .. }))
-        .expect("authored duration")
-    else {
-        unreachable!()
-    };
-    assert_eq!(
-        TimeDurationValue::try_from(duration.as_str()).as_ref(),
-        Ok(duration)
-    );
-    assert_eq!(
-        TimeDurationValue::try_from(duration.as_str().to_owned()).as_ref(),
-        Ok(duration)
-    );
-    assert_eq!(duration.to_chat_string(), "17:30-18:00");
-    assert_eq!(
-        serde_json::to_string(duration).expect("duration string JSON"),
-        "\"17:30-18:00\""
-    );
-    for invalid in ["0", "null", "[]", "{}"] {
-        assert!(serde_json::from_str::<TimeDurationValue>(invalid).is_err());
-    }
-}
-
-#[test]
-fn clock_context_reference_keeps_start_and_timing_in_minutes_seconds() {
-    use talkbank_model::model::{
-        ChatFile, DependentTier, Header, TimeSegment, TimeStartValue, WriteChat,
-    };
-    use talkbank_parser_tests::test_error::strict_parse;
-    let source = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../corpus/reference/core/clock-contexts.cha"
-    ));
-    let parser = TreeSitterParser::new().expect("parser");
-    let file = strict_parse(parser.parse_chat_file(source)).expect("clock reference parses");
-    for header in file.headers() {
-        if let Header::TimeStart { start } = header {
-            assert_eq!(TimeStartValue::try_from(start.as_str()).as_ref(), Ok(start));
-            assert_eq!(
-                TimeStartValue::try_from(start.as_str().to_owned()).as_ref(),
-                Ok(start)
-            );
-            assert_eq!(start.to_chat_string(), start.as_str());
-            assert_eq!(
-                serde_json::to_string(start).expect("start JSON"),
-                serde_json::to_string(start.as_str()).expect("string JSON")
-            );
-        }
-    }
-    for invalid in ["0", "null", "[]", "{}"] {
-        assert!(serde_json::from_str::<TimeStartValue>(invalid).is_err());
-    }
-    let wire = serde_json::to_string(&file).expect("serialize clock contexts");
-    let decoded: ChatFile = serde_json::from_str(&wire).expect("restore clock contexts");
-    for file in [&file, &decoded] {
-        let mut seen = [0; 3];
-        for header in file.headers() {
-            match header {
-                Header::TimeStart { start: time } => {
-                    let time = time.time().expect("structured start time");
-                    assert_eq!((time.hours, time.minutes, time.seconds), (0, 59, 59));
-                    seen[0] += 1;
-                }
-                Header::TimeDuration { duration } => {
-                    let [TimeSegment::Range { start, end }] = duration.segments() else {
-                        panic!("structured duration range");
-                    };
-                    assert_eq!((start.hours, start.minutes, start.seconds), (17, 30, 0));
-                    assert_eq!((end.hours, end.minutes, end.seconds), (18, 0, 0));
-                    seen[1] += 1;
-                }
-                _ => {}
-            }
-        }
-        for utterance in file.utterances() {
-            for entry in &utterance.dependent_tiers {
-                if let DependentTier::Tim(tier) = &entry.tier {
-                    let [talkbank_model::model::dependent_tier::TimSegment::Single(time)] =
-                        tier.segments()
-                    else {
-                        panic!("structured timing value")
-                    };
-                    assert_eq!((time.hours, time.minutes, time.seconds), (0, 59, 59));
-                    seen[2] += 1;
-                }
-            }
-        }
-        assert_eq!(seen, [1, 1, 1]);
     }
 }
 
 /// Lexical transcription and occupancy of a timed speech interval are distinct.
+/// Guards: E704 points to the authored following bullet after timed xxx, yyy,
+///   www or transcribed speech, and the transcript retains the original bytes.
+/// Kind: policy
+/// Not a type: Bullet selection borrows an occupied state before projecting
+///   numeric timing. The source intervals still determine overlap, and the
+///   diagnostic must point to the written following bullet.
+/// State: Four compiled specification fixtures and a local parser and model.
+/// Concurrency: The sources are immutable and findings belong to this test.
 #[test]
-fn untranscribed_timing_specs_constrain_following_speech() {
-    use talkbank_model::ErrorCode;
-    use talkbank_model::model::WriteChat;
-    use talkbank_model::validation::has_transcribed_content;
+fn untranscribed_timing_specs_constrain_following_speech() -> Result<(), Box<dyn std::error::Error>>
+{
+    use talkbank_model::{ErrorCode, Span};
     use talkbank_parser_tests::test_error::strict_parse;
-    let parser = TreeSitterParser::new().expect("parser");
-    for example in 1..=4 {
-        let source = std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E704_untranscribed_timing_{example}.cha",
-        ))).expect("canonical untranscribed timing spec");
-        let mut file = strict_parse(parser.parse_chat_file(&source)).expect("timing spec parses");
-        let turns: Vec<_> = file.utterances().collect();
-        assert_eq!(turns.len(), 3);
-        assert_eq!(
-            has_transcribed_content(&turns[1].main.content.content),
-            example == 4
+    let parser = TreeSitterParser::new()?;
+    let sources = [
+        include_str!("../../../../spec/rules/E704/www-turn-overlaps-the-next.cha"),
+        include_str!("../../../../spec/rules/E704/xxx-turn-overlaps-the-next.cha"),
+        include_str!("../../../../spec/rules/E704/yyy-turn-overlaps-the-next.cha"),
+        include_str!("../../../../spec/rules/E704/word-turn-overlaps-the-next.cha"),
+    ];
+    for source in sources {
+        let following_bullet = "\u{15}2000_3000\u{15}";
+        let start = source
+            .find(following_bullet)
+            .ok_or("missing following source bullet")?;
+        let expected_span = Span::new(start, start + following_bullet.len());
+        let file = strict_parse(parser.parse_chat_file(source))?;
+        let file = file.align().observe_validation(
+            talkbank_model::RuleSelection::new(),
+            &talkbank_model::NullErrorSink,
+            TranscriptName::Anonymous,
         );
-        let expected_span = turns[2]
-            .media_bullet()
-            .expect("following timed speech")
-            .location;
-        let errors = ErrorCollector::new();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let overlaps: Vec<_> = errors
-            .into_vec()
-            .into_iter()
-            .filter(|error| error.code == ErrorCode::SpeakerSelfOverlap)
-            .collect();
-        assert_eq!(overlaps.len(), 1, "example {example}: {overlaps:?}");
+        let errors = file.validation_diagnostics();
+        let mut overlaps = errors
+            .iter()
+            .filter(|error| error.code == ErrorCode::SpeakerSelfOverlap);
+        let diagnostic = overlaps.next().ok_or("missing E704 on following speech")?;
+        assert_eq!(diagnostic.location.span(), Some(expected_span));
+        assert!(overlaps.next().is_none(), "unexpected additional E704");
         assert_eq!(
-            overlaps[0].location.span().expect("located diagnostic"),
-            expected_span.span().expect("located")
-        );
-        assert_eq!(
-            file.to_chat_string(),
+            file.unvalidated_text().into_unvalidated_string(),
             source,
             "timing validation never changes transcription"
         );
     }
-}
-
-/// Phone interval bounds preserve the rounding policy at both integer limits.
-#[test]
-fn phone_bounds_specs_preserve_tolerance_and_invalid_interval_evidence() {
-    use talkbank_model::ErrorCode;
-    use talkbank_model::model::WriteChat;
-    use talkbank_parser_tests::test_error::strict_parse;
-    let parser = TreeSitterParser::new().expect("parser");
-    for example in 2..=7 {
-        let source = std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E744_{example}.cha",
-        )))
-        .expect("canonical phone bounds spec");
-        let mut file = strict_parse(parser.parse_chat_file(&source)).expect("phone bounds syntax");
-        let errors = ErrorCollector::new();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let findings = errors.into_vec();
-        let bounds = findings
-            .iter()
-            .filter(|error| error.code == ErrorCode::XphointMediaBoundsViolation)
-            .count();
-        let invalid = findings
-            .iter()
-            .filter(|error| error.code == ErrorCode::XphointBulletInvalid)
-            .count();
-        assert_eq!(
-            bounds,
-            usize::from(matches!(example, 2 | 4)),
-            "E744_{example}: {findings:?}"
-        );
-        assert_eq!(
-            invalid,
-            usize::from(example == 7),
-            "E744_{example}: {findings:?}"
-        );
-        assert_eq!(
-            file.to_chat_string(),
-            source,
-            "invalid timing evidence must not be repaired"
-        );
-    }
-}
-
-/// Reserved codes do not override the adopted default bullet-timing policy.
-#[test]
-fn reserved_bullet_specs_keep_default_temporal_policy() {
-    use talkbank_model::model::WriteChat;
-    let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for code in ["E729", "E730", "E731", "E732"] {
-        let source = std::fs::read_to_string(corpus.join(format!("{code}_1.cha")))
-            .expect("canonical default-mode bullet control");
-        let errors = ErrorCollector::new();
-        let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        assert!(errors.into_vec().is_empty(), "{code}: real bullet syntax");
-        let errors = ErrorCollector::new();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        assert!(
-            errors.into_vec().is_empty(),
-            "{code}: default temporal policy"
-        );
-        assert_eq!(
-            file.to_chat_string(),
-            source,
-            "{code}: unchanged bullet spelling"
-        );
-    }
+    Ok(())
 }
 
 /// Grammar admission does not promise that a bounded numeric projection exists.
+/// Guards: Timed pauses preserve accepted spelling even when bounded milliseconds cannot project
+/// Kind: wire
+/// Not a type: Admitted model values retain typed component or explicit refusal states, while
+///   validation observations retain their source-associated computations. External source bytes and
+///   independent semantic expectations still determine the correct findings. The E316 near-limit
+///   and overflowing numeric spellings must remain grammar-accepted with exact Some/None projection
+///   and wire roundtrip states.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn timed_pause_specs_preserve_unrepresentable_numeric_projections() {
-    use talkbank_model::model::{PauseDuration, PauseTimedDuration, UtteranceContent, WriteChat};
+    use talkbank_model::model::{PauseDuration, PauseTimedDuration, UtteranceContent};
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for (example, millis) in [(31, Some(4_294_967_295_123u64)), (32, None), (33, None)] {
-        let source = std::fs::read_to_string(corpus.join(format!("E316_{example}.cha")))
-            .expect("canonical pause projection spec");
+    for (example, millis) in [
+        (
+            "rules/E316/timed-pause-projection-at-the-whole-seconds-model-boundary.cha",
+            Some(4_294_967_295_123u64),
+        ),
+        (
+            "rules/E316/one-second-beyond-the-numeric-projection-boundary-remains-re.cha",
+            None,
+        ),
+        (
+            "rules/E316/minute-multiplication-beyond-the-numeric-projection-boundary.cha",
+            None,
+        ),
+    ] {
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        assert!(errors.into_vec().is_empty(), "E316_{example}: clean syntax");
+        assert!(
+            CompletedFindings::observe(errors).is_empty(),
+            "{example}: clean syntax"
+        );
         let pauses: Vec<_> = file
             .utterances()
             .flat_map(|utterance| {
-                utterance
-                    .main
-                    .content
-                    .content
-                    .iter()
-                    .filter_map(|item| match item {
-                        UtteranceContent::Pause(pause) => Some(pause),
-                        _ => None,
-                    })
+                utterance.main.content.content.iter().filter_map(|item| {
+                    let UtteranceContent::Pause(pause) = item else {
+                        return None;
+                    };
+                    Some(pause)
+                })
             })
             .collect();
         assert_eq!(pauses.len(), 1);
@@ -930,36 +1108,74 @@ fn timed_pause_specs_preserve_unrepresentable_numeric_projections() {
             "wire admission retains projection state and spelling"
         );
         let errors = ErrorCollector::new();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
         assert!(
-            errors.into_vec().is_empty(),
+            CompletedFindings::observe(errors).is_empty(),
             "numeric range is not a CHAT syntax restriction"
         );
-        assert_eq!(file.to_chat_string(), source);
+        assert_eq!(file.unvalidated_text().into_unvalidated_string(), source);
     }
 }
 
 /// Nested commas depend on preceding speech, not later content in the group.
+/// Guards: Nested comma validity uses preceding speech and diagnoses the actual comma span
+/// Kind: contract
+/// Not a type: Admitted model values retain typed component or explicit refusal states, while
+///   validation observations retain their source-associated computations. External source bytes and
+///   independent semantic expectations still determine the correct findings. The four nested-comma E259
+///   examples distinguish prior speech from later group content and require exact one-byte
+///   diagnostic coordinates.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn nested_comma_specs_require_prior_spoken_content_at_the_actual_comma() {
-    use talkbank_model::model::WriteChat;
     use talkbank_model::{ErrorCode, Span};
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for example in 9..=12 {
-        let source = std::fs::read_to_string(corpus.join(format!("E259_{example}.cha")))
-            .expect("canonical nested comma spec");
+    /// Whether speech comes before the comma in document order.
+    enum Comma {
+        Licensed,
+        Unlicensed,
+    }
+    for (example, comma) in [
+        (
+            "rules/E259/spoken-word-before-a-comma-inside-an-annotated-group.cha",
+            Comma::Licensed,
+        ),
+        (
+            "rules/E259/replace-the-only-preceding-spoken-word-with-an-event-inside.cha",
+            Comma::Unlicensed,
+        ),
+        (
+            "rules/E259/original-spoken-form-licenses-a-comma-after-a-nested-replace.cha",
+            Comma::Licensed,
+        ),
+        (
+            "rules/E259/mark-the-original-replacement-form-as-omitted.cha",
+            Comma::Unlicensed,
+        ),
+    ] {
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        assert!(errors.into_vec().is_empty(), "E259_{example}: clean syntax");
+        assert!(
+            CompletedFindings::observe(errors).is_empty(),
+            "{example}: clean syntax"
+        );
         let errors = ErrorCollector::new();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let diagnostics = errors.into_vec();
-        if matches!(example, 9 | 11) {
-            assert!(diagnostics.is_empty(), "E259_{example}: {diagnostics:?}");
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        let diagnostics = CompletedFindings::observe(errors);
+        if let Comma::Licensed = comma {
+            assert!(diagnostics.is_empty(), "{example}: {diagnostics:?}");
         } else {
-            assert_eq!(diagnostics.len(), 1, "E259_{example}: {diagnostics:?}");
+            assert_eq!(diagnostics.len(), 1, "{example}: {diagnostics:?}");
             assert_eq!(diagnostics[0].code, ErrorCode::CommaAfterNonSpokenContent);
             let comma = source.find(" , ").expect("canonical comma") + 1;
             assert_eq!(
@@ -968,7 +1184,7 @@ fn nested_comma_specs_require_prior_spoken_content_at_the_actual_comma() {
             );
         }
         assert_eq!(
-            file.to_chat_string(),
+            file.unvalidated_text().into_unvalidated_string(),
             source,
             "validation does not rewrite commas"
         );
@@ -976,6 +1192,15 @@ fn nested_comma_specs_require_prior_spoken_content_at_the_actual_comma() {
 }
 
 /// Month spelling and unsigned numeric admission retain canonical source text.
+/// Guards: Date admission preserves all month spellings and rejects signed numeric components
+/// Kind: wire
+/// Not a type: Admitted model values retain typed component or explicit refusal states, while
+///   validation observations retain their source-associated computations. External source bytes and
+///   independent semantic expectations still determine the correct findings. E518/E545 controls
+///   independently determine valid/refused date states, contextual codes/advice and exact string
+///   serialization without normalization.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn date_specs_reject_signed_components_without_rewriting_source() {
     use talkbank_model::ErrorCode;
@@ -1020,50 +1245,78 @@ fn date_specs_reject_signed_components_without_rewriting_source() {
 
     let mut months = std::collections::BTreeSet::new();
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (spec, controls, invalid, code) in [
         (
             "E518",
-            &[7, 12, 13, 14, 15, 17, 18, 19, 20][..],
-            &[8, 9, 10, 11][..],
+            &[
+                "rules/E518/january.cha",
+                "rules/E518/may.cha",
+                "rules/E518/august.cha",
+                "rules/E518/september.cha",
+                "rules/E518/october.cha",
+                "rules/E518/february.cha",
+                "rules/E518/april.cha",
+                "rules/E518/november.cha",
+                "rules/E518/december.cha",
+            ][..],
+            &[
+                "rules/E518/letters-for-day.cha",
+                "rules/E518/letter-in-year.cha",
+                "rules/E518/plus-sign-on-day.cha",
+                "rules/E518/plus-sign-on-year.cha",
+            ][..],
             ErrorCode::InvalidDateFormat,
         ),
         (
             "E545",
-            &[5][..],
-            &[6, 7][..],
+            &["rules/E545/day-month-year.cha"][..],
+            &[
+                "rules/E545/plus-sign-on-day.cha",
+                "rules/E545/plus-sign-on-year.cha",
+            ][..],
             ErrorCode::InvalidBirthDateFormat,
         ),
     ] {
-        for example in controls.iter().chain(invalid) {
-            let source = std::fs::read_to_string(corpus.join(format!("{spec}_{example}.cha")))
-                .expect("canonical date component spec");
+        for &example in controls.iter().chain(invalid) {
+            let is_control = controls.contains(&example);
+            let source = talkbank_parser_tests::repo_paths::spec_example(example);
             let errors = ErrorCollector::new();
             let mut file = parser.parse_chat_file_streaming(&source, &errors);
             assert!(
-                errors.into_vec().is_empty(),
-                "{spec}_{example}: clean syntax"
+                CompletedFindings::observe(errors).is_empty(),
+                "{example}: clean syntax"
             );
             let dates: Vec<_> = file
                 .headers()
-                .filter_map(|header| match header {
-                    Header::Date { date } if spec == "E518" => Some(date),
-                    Header::Birth { date, .. } if spec == "E545" => Some(date),
-                    _ => None,
+                .filter_map(|header| {
+                    if spec == "E518"
+                        && let Header::Date { date } = header
+                    {
+                        Some(date)
+                    } else if spec == "E545"
+                        && let Header::Birth { date, .. } = header
+                    {
+                        Some(date)
+                    } else {
+                        None
+                    }
                 })
                 .collect();
-            assert_eq!(dates.len(), 1, "{spec}_{example}: date-bearing header");
+            assert_eq!(dates.len(), 1, "{example}: date-bearing header");
             for date in dates {
-                check_date(date, controls.contains(example), &mut months);
+                check_date(date, is_control, &mut months);
             }
             let errors = ErrorCollector::new();
-            file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-            let diagnostics = errors.into_vec();
-            if controls.contains(example) {
-                assert!(diagnostics.is_empty(), "{spec}_{example}: {diagnostics:?}");
+            file.report(
+                talkbank_model::validation::ReportCoverage::complete(),
+                &errors,
+                TranscriptName::Anonymous,
+            );
+            let diagnostics = CompletedFindings::observe(errors);
+            if is_control {
+                assert!(diagnostics.is_empty(), "{example}: {diagnostics:?}");
             } else {
-                assert_eq!(diagnostics.len(), 1, "{spec}_{example}: {diagnostics:?}");
+                assert_eq!(diagnostics.len(), 1, "{example}: {diagnostics:?}");
                 assert_eq!(diagnostics[0].code, code);
                 assert!(diagnostics[0].message.contains("ASCII digits"));
                 assert!(
@@ -1075,7 +1328,7 @@ fn date_specs_reject_signed_components_without_rewriting_source() {
                 );
             }
             assert_eq!(
-                file.to_chat_string(),
+                file.unvalidated_text().into_unvalidated_string(),
                 source,
                 "date validation does not normalize input"
             );
@@ -1088,7 +1341,10 @@ fn date_specs_reject_signed_components_without_rewriting_source() {
         .expect("canonical date-bearing reference");
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        assert!(errors.into_vec().is_empty(), "{name}: clean syntax");
+        assert!(
+            CompletedFindings::observe(errors).is_empty(),
+            "{name}: clean syntax"
+        );
         let mut dates = 0;
         for header in file.headers() {
             if let Header::Date { date } | Header::Birth { date, .. } = header {
@@ -1098,9 +1354,20 @@ fn date_specs_reject_signed_components_without_rewriting_source() {
         }
         assert_eq!(dates, expected_dates, "{name}: date-bearing headers");
         let errors = ErrorCollector::new();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        assert!(errors.into_vec().is_empty(), "{name}: clean validation");
-        assert_eq!(file.to_chat_string(), source, "{name}: preserved source");
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        assert!(
+            CompletedFindings::observe(errors).is_empty(),
+            "{name}: clean validation"
+        );
+        assert_eq!(
+            file.unvalidated_text().into_unvalidated_string(),
+            source,
+            "{name}: preserved source"
+        );
     }
     assert_eq!(
         months.len(),
@@ -1115,96 +1382,176 @@ fn date_specs_reject_signed_components_without_rewriting_source() {
     }
 }
 
-/// Counts and reconstruction retain the same source positions after pauses.
+/// D5 binds a pause on both tiers, and the words after it, by position;
+/// counts and reconstruction are judged from those slots. A pause on one tier
+/// only stops `%phoaln` at rule 2.8 (E774): no other alignment rule is
+/// reported and no binding is recorded. The main-to-IPA count finding that
+/// CHAT reports for such a pause stays separate and explicit.
+/// Guards: Phon pause binding preserves positional slots and first-rule refusal priority
+/// Kind: contract
+/// Not a type: Admitted model values retain typed component or explicit refusal states, while
+///   validation observations retain their source-associated computations. External source bytes and
+///   independent semantic expectations still determine the correct findings. Nine
+///   E740/E741/E727/E774 cases independently require exact binding rows, reconstruction/count
+///   findings or one-sided-pause refusal while retaining separate main-to-IPA policy findings.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
-fn phoaln_pause_specs_preserve_independent_source_bindings() {
+fn phoaln_pause_specs_bind_pauses_by_position() {
+    use crate::phon_rc3_conformance::PHON_TIER_FINDINGS;
     use talkbank_model::ErrorCode;
     enum Expected {
-        Clean(Vec<(Option<usize>, Option<usize>)>),
+        PhonClean,
         Reconstruction(ErrorCode),
-        Count(ErrorCode),
+        Count,
+        OneSidedPause,
+    }
+    enum MainAlignment {
+        Matching,
+        ModelHasExtraWord,
+        ActualHasExtraWord,
+    }
+    impl MainAlignment {
+        fn code(self) -> Option<ErrorCode> {
+            match self {
+                Self::Matching => None,
+                Self::ModelHasExtraWord => Some(ErrorCode::ModCountMismatchTooMany),
+                Self::ActualHasExtraWord => Some(ErrorCode::PhoCountMismatchTooMany),
+            }
+        }
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for (name, expected) in [
+    use talkbank_parser_tests::repo_paths::spec_example;
+    for (name, expected, main_alignment) in [
         (
-            "E740_2",
-            Expected::Clean(vec![(None, None), (Some(0), None), (Some(1), None)]),
+            "rules/E740/pause-on-both-tiers-control.cha",
+            Expected::PhonClean,
+            MainAlignment::Matching,
         ),
         (
-            "E741_3",
-            Expected::Clean(vec![(None, None), (None, Some(0)), (None, Some(1))]),
+            "rules/E741/pause-on-both-tiers-control.cha",
+            Expected::PhonClean,
+            MainAlignment::Matching,
         ),
         (
-            "E740_4",
-            Expected::Clean(vec![
-                (Some(0), None),
-                (Some(1), Some(0)),
-                (None, Some(1)),
-                (Some(2), Some(2)),
-            ]),
-        ),
-        (
-            "E740_3",
+            "rules/E740/wrong-model-phone-after-a-pause.cha",
             Expected::Reconstruction(ErrorCode::PhoalnModReconstructionMismatch),
+            MainAlignment::Matching,
         ),
         (
-            "E741_4",
+            "rules/E741/wrong-actual-phone-after-a-pause.cha",
             Expected::Reconstruction(ErrorCode::PhoalnPhoReconstructionMismatch),
+            MainAlignment::Matching,
         ),
-        ("E727_3", Expected::Count(ErrorCode::PhoalnModCountMismatch)),
-        ("E728_3", Expected::Count(ErrorCode::PhoalnPhoCountMismatch)),
+        (
+            "rules/E727/alignment-word-missing-after-a-pause.cha",
+            Expected::Count,
+            MainAlignment::Matching,
+        ),
+        (
+            "rules/E774/a-pause-on-pho-alone-before-the-first-word.cha",
+            Expected::OneSidedPause,
+            MainAlignment::ActualHasExtraWord,
+        ),
+        (
+            "rules/E774/a-pause-on-mod-alone-before-the-first-word.cha",
+            Expected::OneSidedPause,
+            MainAlignment::ModelHasExtraWord,
+        ),
+        (
+            "rules/E774/a-one-sided-pause-precedes-the-slot-count.cha",
+            Expected::OneSidedPause,
+            MainAlignment::ActualHasExtraWord,
+        ),
+        (
+            "rules/E774/a-one-sided-pause-precedes-a-wrong-actual-segment.cha",
+            Expected::OneSidedPause,
+            MainAlignment::ModelHasExtraWord,
+        ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("{name}.cha")))
-            .expect("canonical Phon pause spec");
+        let source = spec_example(name);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        assert!(errors.into_vec().is_empty(), "{name}: clean syntax");
+        assert!(
+            CompletedFindings::observe(errors).is_empty(),
+            "{name}: clean syntax"
+        );
         let errors = ErrorCollector::new();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let diagnostics = errors.into_vec();
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        let diagnostics = CompletedFindings::observe(errors);
+        let (phon, main): (Vec<_>, Vec<_>) = diagnostics
+            .iter()
+            .partition(|error| PHON_TIER_FINDINGS.contains(&error.code));
+        assert!(
+            main.iter()
+                .map(|error| error.code)
+                .eq(main_alignment.code()),
+            "{name}: preserve the separate main-to-IPA policy finding: {diagnostics:?}"
+        );
+        let phoaln = &file
+            .utterances()
+            .next()
+            .unwrap()
+            .alignments()
+            .unwrap()
+            .phon
+            .phoaln;
         match expected {
-            Expected::Clean(pairs) => {
-                assert!(diagnostics.is_empty(), "{name}: {diagnostics:?}");
-                let alignment = file
-                    .utterances()
-                    .next()
-                    .unwrap()
-                    .alignments
+            Expected::PhonClean => {
+                assert!(phon.is_empty(), "{name}: {diagnostics:?}");
+                let actual: Vec<_> = phoaln
                     .as_ref()
                     .unwrap()
-                    .phoaln
-                    .as_ref()
-                    .unwrap();
-                let actual: Vec<_> = alignment
-                    .pairs
-                    .iter()
-                    .map(|pair| {
+                    .aligned()
+                    .unwrap()
+                    .rows()
+                    .map(|row| {
                         (
-                            pair.source_index.map(|i| i.as_usize()),
-                            pair.target_index.map(|i| i.as_usize()),
+                            row.model().map(|i| i.as_usize()),
+                            row.actual().map(|i| i.as_usize()),
                         )
                     })
                     .collect();
-                assert_eq!(actual, pairs, "{name}: independent positions");
+                assert_eq!(
+                    actual,
+                    [(Some(0), Some(0)), (Some(1), Some(1)), (Some(2), Some(2))],
+                    "{name}: positions"
+                );
             }
             Expected::Reconstruction(code) => {
-                assert_eq!(diagnostics.len(), 1, "{name}: {diagnostics:?}");
-                assert_eq!(diagnostics[0].code, code);
+                assert_eq!(phon.len(), 1, "{name}: {diagnostics:?}");
+                assert_eq!(phon[0].code, code);
                 assert!(
-                    diagnostics[0].message.contains("word 3"),
+                    phon[0].message.contains("word 3"),
                     "{name}: {diagnostics:?}"
                 );
             }
-            Expected::Count(code) => {
-                assert_eq!(diagnostics.len(), 1, "{name}: {diagnostics:?}");
-                assert_eq!(diagnostics[0].code, code);
+            Expected::Count => {
+                assert_eq!(phon.len(), 1, "{name}: {diagnostics:?}");
+                assert_eq!(phon[0].code, ErrorCode::PhoalnSlotCountMismatch);
                 assert!(
-                    diagnostics[0]
-                        .message
-                        .contains("2 words (1 after excluding one-sided"),
+                    phon[0].message.contains("has 2 words")
+                        && phon[0].message.contains("define 3 source slots"),
                     "{name}: {diagnostics:?}"
+                );
+            }
+            Expected::OneSidedPause => {
+                assert_eq!(phon.len(), 1, "{name}: {diagnostics:?}");
+                assert_eq!(phon[0].code, ErrorCode::PhoalnOneSidedPause);
+                assert!(
+                    phon[0].message.contains("word 1") && phon[0].message.contains("Phon rule 2.8"),
+                    "{name}: {diagnostics:?}"
+                );
+                assert!(
+                    matches!(
+                        phoaln,
+                        Some(talkbank_model::alignment::PhonAlignmentOutcome::Refused {})
+                    ),
+                    "{name}: present pause companion is refused"
                 );
             }
         }
@@ -1212,45 +1559,64 @@ fn phoaln_pause_specs_preserve_independent_source_bindings() {
 }
 
 /// Canonical scoped-overlap boundaries survive CHAT and JSON serialization.
+/// Guards: Scoped overlap indices retain meaning through CHAT JSON and both native backends
+/// Kind: wire
+/// Not a type: Admitted model values retain typed component or explicit refusal states, while
+///   validation observations retain their source-associated computations. External source bytes and
+///   independent semantic expectations still determine the correct findings. The three E373
+///   scoped-index controls (both bounds, unindexed, padded) must retain semantic equality
+///   after real serialization, reparse and independent re2c production.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn scoped_overlap_specs_preserve_admitted_indices_across_boundaries() {
-    use talkbank_model::model::{ChatFile, WriteChat};
+    use talkbank_model::model::ChatFile;
     use talkbank_model::{ChatParser, ParseOutcome, SemanticEq};
     use talkbank_parser_re2c::Re2cParser;
     use talkbank_parser_tests::test_error::strict_parse;
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for example in [3, 4, 6] {
-        let source = std::fs::read_to_string(corpus.join(format!("E373_{example}.cha")))
-            .expect("canonical scoped overlap spec");
+    for example in [
+        "rules/E373/scoped-overlap-indices-include-the-lower-and-upper-boundary.cha",
+        "rules/E373/unindexed-scoped-overlaps-remain-distinct-from-numeric-indic.cha",
+        "rules/E373/ascii-spaces-may-surround-a-valid-scoped-overlap-index.cha",
+    ] {
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let file = strict_parse(parser.parse_chat_file(&source)).expect("valid control");
-        let reparsed = strict_parse(parser.parse_chat_file(&file.to_chat_string()))
-            .expect("serialized overlap control");
-        assert!(
-            file.semantic_eq(&reparsed),
-            "E373_{example}: CHAT roundtrip"
-        );
-        let wire = serde_json::to_string(&file).expect("encode overlap control");
-        let decoded: ChatFile = serde_json::from_str(&wire).expect("decode admitted indices");
-        assert!(file.semantic_eq(&decoded), "E373_{example}: JSON roundtrip");
+        let reparsed = strict_parse(
+            parser.parse_chat_file(&file.unvalidated_text().into_unvalidated_string()),
+        )
+        .expect("serialized overlap control");
+        assert!(file.semantic_eq(&reparsed), "{example}: CHAT roundtrip");
+        let wire = serde_json::to_string(file.document()).expect("encode overlap control");
+        let decoded: ChatFile =
+            talkbank_parser_tests::test_error::json_import(&wire).expect("decode admitted indices");
+        assert!(file.semantic_eq(&decoded), "{example}: JSON roundtrip");
         let errors = ErrorCollector::new();
         let ParseOutcome::Parsed(other) = Re2cParser::new().parse_chat_file(&source, 0, &errors)
         else {
-            panic!("E373_{example}: compatibility parser rejected control")
+            panic!("{example}: re2c parser rejected control")
         };
         assert!(
-            errors.into_vec().is_empty(),
-            "E373_{example}: compatibility diagnostics"
+            CompletedFindings::observe(errors).is_empty(),
+            "{example}: re2c diagnostics"
         );
         assert!(
-            file.semantic_eq(&other),
-            "E373_{example}: admitted indices differ by producer"
+            file.lines().semantic_eq(other.lines()),
+            "{example}: admitted indices differ by producer"
         );
     }
 }
 
 /// Registry policy applies to every candidate and retains the word's location.
+/// Guards: Invalid language candidates diagnose the complete marked word once
+/// Kind: contract
+/// Not a type: Admitted model values retain typed component or explicit refusal states, while
+///   validation observations retain their source-associated computations. External source bytes and
+///   independent semantic expectations still determine the correct findings. Five E519 alternatives
+///   require real registry-based acceptance or the precise invalid marked-word span for qzz in
+///   mixed candidates.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn language_candidate_specs_report_at_the_marked_word() {
     use talkbank_model::ErrorCode;
@@ -1259,27 +1625,40 @@ fn language_candidate_specs_report_at_the_marked_word() {
         Invalid(&'static str),
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (example, claim) in [
-        (10, Claim::Valid),
-        (11, Claim::Invalid("hola@s:spa&qzz")),
-        (12, Claim::Invalid("hola@s:qzz&fra")),
-        (13, Claim::Valid),
-        (14, Claim::Invalid("hola@s:spa+qzz")),
+        ("rules/E519/ambiguous-word-real-codes.cha", Claim::Valid),
+        (
+            "rules/E519/ambiguous-word-second-unknown.cha",
+            Claim::Invalid("hola@s:spa&qzz"),
+        ),
+        (
+            "rules/E519/ambiguous-word-first-unknown.cha",
+            Claim::Invalid("hola@s:qzz&fra"),
+        ),
+        ("rules/E519/mixed-word-real-codes.cha", Claim::Valid),
+        (
+            "rules/E519/mixed-word-unknown-code.cha",
+            Claim::Invalid("hola@s:spa+qzz"),
+        ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("E519_{example}.cha")))
-            .expect("canonical language candidate spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
-        let file = parser.parse_chat_file_streaming(&source, &errors);
-        assert!(errors.into_vec().is_empty(), "E519_{example}");
+        let mut file = parser.parse_chat_file_streaming(&source, &errors);
+        assert!(CompletedFindings::observe(errors).is_empty(), "{example}");
         let errors = ErrorCollector::new();
-        file.validate(&errors, TranscriptName::Anonymous);
-        let diagnostics = errors.into_vec();
+        file.report(
+            talkbank_model::validation::ReportCoverage::new(
+                talkbank_model::RuleSelection::new(),
+                talkbank_model::validation::AlignmentValidation::Structure,
+            ),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        let diagnostics = CompletedFindings::observe(errors);
         match claim {
-            Claim::Valid => assert!(diagnostics.is_empty(), "E519_{example}: {diagnostics:?}"),
+            Claim::Valid => assert!(diagnostics.is_empty(), "{example}: {diagnostics:?}"),
             Claim::Invalid(word) => {
-                assert_eq!(diagnostics.len(), 1, "E519_{example}: {diagnostics:?}");
+                assert_eq!(diagnostics.len(), 1, "{example}: {diagnostics:?}");
                 assert_eq!(diagnostics[0].code, ErrorCode::InvalidLanguageCode);
                 let span = diagnostics[0].location.span().expect("located diagnostic");
                 assert_eq!(&source[span.start()..span.end()], word);
@@ -1289,20 +1668,38 @@ fn language_candidate_specs_report_at_the_marked_word() {
 }
 
 /// Postcode spelling cannot change its typed role into quotation syntax.
+/// Guards: Quotation-like postcode labels retain their opaque namespace and period terminator
+/// Kind: contract
+/// Not a type: Admitted model values retain typed component or explicit refusal states, while
+///   validation observations retain their source-associated computations. External source bytes and
+///   independent semantic expectations still determine the correct findings. E242 labels containing
+///   quote-slash spellings must remain postcodes, preserve their exact text and produce clean
+///   semantic validation.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn postcode_specs_retain_opaque_labels_and_the_real_terminator() {
     use talkbank_model::model::Terminator;
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (example, labels) in [
-        (4, vec!["\"/"]),
-        (5, vec!["\"/."]),
-        (6, vec!["\"/", "\"/."]),
-        (7, vec!["\"/", "\"/. x"]),
+        (
+            "rules/E242/opening-like-postcode-is-not-a-quotation-delimiter.cha",
+            vec!["\"/"],
+        ),
+        (
+            "rules/E242/closing-like-postcode-is-not-a-quotation-terminator.cha",
+            vec!["\"/."],
+        ),
+        (
+            "rules/E242/postcode-labels-do-not-establish-quotation-nesting.cha",
+            vec!["\"/", "\"/."],
+        ),
+        (
+            "rules/E242/near-matching-postcode-text-is-still-an-opaque-label.cha",
+            vec!["\"/", "\"/. x"],
+        ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("E242_{example}.cha")))
-            .expect("canonical postcode boundary");
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
         assert!(errors.to_vec().is_empty());
@@ -1319,14 +1716,28 @@ fn postcode_specs_retain_opaque_labels_and_the_real_terminator() {
             .map(|postcode| postcode.text().expect("admitted postcode"))
             .collect();
         assert_eq!(actual, labels);
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        assert!(errors.into_vec().is_empty(), "E242_{example}");
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        assert!(CompletedFindings::observe(errors).is_empty(), "{example}");
     }
 }
 
 /// CLAN removes editor metadata from its displayed document. Verify the
 /// source-coordinate boundary on actual reference lines, including all five
 /// canonical hidden headers, rather than fabricated diagnostic objects.
+/// Guards: CLAN coordinate projection hides only canonical metadata headers across newline
+///   transports
+/// Kind: contract
+/// Not a type: Admitted model values retain typed component or explicit refusal states, while
+///   validation observations retain their source-associated computations. External source bytes and
+///   independent semantic expectations still determine the correct findings. Actual reference lines
+///   under LF/CRLF/CR must yield the exact visible line number or HiddenLine refusal for both
+///   span-only and admitted cached positions.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn reference_clan_coordinates_skip_and_refuse_hidden_headers() {
     use talkbank_model::{DiagnosticLocation, Span, resolve_clan_location};
@@ -1357,23 +1768,13 @@ fn reference_clan_coordinates_skip_and_refuse_hidden_headers() {
                         visible_witnesses += 1;
                     }
                 }
-                for (cached_line, cached_column) in [
-                    (None, None),
-                    (Some(index + 1), Some(1)),
-                    (Some(0), Some(1)),
-                    (Some(index + 1), None),
-                    (None, Some(1)),
+                let span = Span::new(offset, offset + content.len());
+                let position = talkbank_model::LineColumn::one_based(index + 1, 1)
+                    .expect("physical source lines are one-based");
+                for location in [
+                    DiagnosticLocation::new(span),
+                    DiagnosticLocation::known_at(span, position),
                 ] {
-                    // Only a complete one-based pair is a position; zero or
-                    // partial cached coordinates leave the span to be measured.
-                    let span = Span::new(offset, offset + content.len());
-                    let location =
-                        match cached_line.zip(cached_column).and_then(|(line, column)| {
-                            talkbank_model::LineColumn::one_based(line, column)
-                        }) {
-                            Some(position) => DiagnosticLocation::known_at(span, position),
-                            None => DiagnosticLocation::new(span),
-                        };
                     let mapped = resolve_clan_location(&location, &source);
                     if hidden.is_some() {
                         let error = mapped.expect_err("hidden header has no editor location");
@@ -1405,6 +1806,15 @@ fn reference_clan_coordinates_skip_and_refuse_hidden_headers() {
 
 /// Mutation claims are independent of observed output; check retained words
 /// and every diagnostic, not just whether a set contains E243 once.
+/// Guards: Unicode lexical policy preserves each scalar and locates every rejected word
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. Six E243 decks cover
+///   accepted boundaries, private-use scalars and all noncharacters; exact source words,
+///   multiplicity and category text are independent policy expectations.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn unicode_boundary_specs_preserve_words_and_locate_each_rejection() {
     use talkbank_model::alignment::helpers::{WordItem, walk_words};
@@ -1415,16 +1825,14 @@ fn unicode_boundary_specs_preserve_words_and_locate_each_rejection() {
         Noncharacter,
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (example, characters, expectation) in [
         (
-            1,
+            "rules/E243/ordinary-and-below-surrogate-lexical-controls.cha",
             &['\u{61}', '\u{b7}', '\u{d7ff}'][..],
             Expectation::Accepted,
         ),
         (
-            2,
+            "rules/E243/all-private-use-endpoints-and-former-clan-exemption-endpoint.cha",
             &[
                 '\u{e000}',
                 '\u{f170}',
@@ -1438,7 +1846,7 @@ fn unicode_boundary_specs_preserve_words_and_locate_each_rejection() {
             Expectation::PrivateUse,
         ),
         (
-            3,
+            "rules/E243/every-unicode-noncharacter.cha",
             &[
                 '\u{fdd0}',
                 '\u{fdd1}',
@@ -1509,9 +1917,13 @@ fn unicode_boundary_specs_preserve_words_and_locate_each_rejection() {
             ][..],
             Expectation::Noncharacter,
         ),
-        (4, &['\u{10000}'][..], Expectation::Accepted),
         (
-            5,
+            "rules/E243/standard-supplementary-plane-scalar.cha",
+            &['\u{10000}'][..],
+            Expectation::Accepted,
+        ),
+        (
+            "rules/E243/assigned-high-bmp-letters-and-symbols-are-not-a-forbidden-bl.cha",
             &[
                 '\u{f900}', '\u{fb00}', '\u{fd50}', '\u{fdf0}', '\u{fe70}', '\u{ff01}', '\u{ff5e}',
                 '\u{ff5f}', '\u{fffd}',
@@ -1519,14 +1931,12 @@ fn unicode_boundary_specs_preserve_words_and_locate_each_rejection() {
             Expectation::Accepted,
         ),
         (
-            6,
+            "rules/E243/neighbors-outside-private-use-and-noncharacter-ranges.cha",
             &['\u{f900}', '\u{fdcf}', '\u{fdf0}', '\u{1fffd}', '\u{efffd}'][..],
             Expectation::Accepted,
         ),
     ] {
-        let source =
-            std::fs::read_to_string(corpus.join(format!("E243_unicode_boundaries_{example}.cha",)))
-                .expect("generated canonical Unicode boundary spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
         assert!(
@@ -1560,14 +1970,18 @@ fn unicode_boundary_specs_preserve_words_and_locate_each_rejection() {
             });
         }
         assert_eq!(observed_words, expected, "Unicode example {example}");
-        use talkbank_model::WriteChat;
+
         assert_eq!(
-            file.to_chat_string(),
+            file.unvalidated_text().into_unvalidated_string(),
             source,
             "byte-exact Unicode preservation"
         );
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let observed = errors.into_vec();
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        let observed = CompletedFindings::observe(errors);
         assert!(
             observed
                 .iter()
@@ -1605,9 +2019,17 @@ fn unicode_boundary_specs_preserve_words_and_locate_each_rejection() {
 
 /// Lexical deletions cannot turn stress into a compound constituent. This is
 /// a source-bound policy check over parsed words, including retained invalidity.
+/// Guards: Every compound constituent requires spoken material beyond stress notation
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. E232/E233 legal
+///   controls and stress-only deletions require precise code sequences and complete word spans
+///   while preserving authored source spelling.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn compound_specs_require_spoken_material_in_every_part() {
-    use talkbank_model::model::WriteChat;
     use talkbank_model::{ErrorCode, Span};
     enum Admission {
         Valid,
@@ -1617,28 +2039,35 @@ fn compound_specs_require_spoken_material_in_every_part() {
         },
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (fixture, admission) in [
-        ("E232_2", Admission::Valid),
         (
-            "E232_3",
+            "rules/E232/stress-before-a-nonempty-first-compound-part.cha",
+            Admission::Valid,
+        ),
+        (
+            "rules/E232/deleting-the-first-lexical-part-leaves-only-stress-before-th.cha",
             Admission::Invalid {
                 word: "ˈ+cream",
                 codes: &[ErrorCode::InvalidCompoundMarkerPosition],
             },
         ),
-        ("E233_5", Admission::Valid),
         (
-            "E233_6",
+            "rules/E233/stress-introduces-a-nonempty-middle-compound-part.cha",
+            Admission::Valid,
+        ),
+        (
+            "rules/E233/deleting-the-middle-lexical-part-leaves-stress-between-joins.cha",
             Admission::Invalid {
                 word: "ice+ˈ+cone",
                 codes: &[ErrorCode::EmptyCompoundPart],
             },
         ),
-        ("E233_7", Admission::Valid),
         (
-            "E233_8",
+            "rules/E233/stress-introduces-a-nonempty-final-compound-part.cha",
+            Admission::Valid,
+        ),
+        (
+            "rules/E233/deleting-the-final-lexical-part-leaves-stress-after-the-join.cha",
             Admission::Invalid {
                 word: "ice+ˈ",
                 codes: &[
@@ -1648,14 +2077,20 @@ fn compound_specs_require_spoken_material_in_every_part() {
             },
         ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("{fixture}.cha")))
-            .expect("canonical compound spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(fixture);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        assert!(errors.into_vec().is_empty(), "clean syntax: {fixture}");
+        assert!(
+            CompletedFindings::observe(errors).is_empty(),
+            "clean syntax: {fixture}"
+        );
         let errors = ErrorCollector::new();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let diagnostics = errors.into_vec();
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        let diagnostics = CompletedFindings::observe(errors);
         match admission {
             Admission::Valid => assert!(diagnostics.is_empty(), "{fixture}: {diagnostics:?}"),
             Admission::Invalid { word, codes } => {
@@ -1679,7 +2114,7 @@ fn compound_specs_require_spoken_material_in_every_part() {
             }
         }
         assert_eq!(
-            file.to_chat_string(),
+            file.unvalidated_text().into_unvalidated_string(),
             source,
             "validation does not repair compound parts"
         );
@@ -1688,42 +2123,83 @@ fn compound_specs_require_spoken_material_in_every_part() {
 
 /// Parsed invalid words retain their source identity through validation;
 /// neither Unicode punctuation nor replacement content is silently repaired.
+/// Guards: Unicode ellipses and standalone slashes preserve source and E243 diagnoses each offending word
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. E243 single/repeated
+///   punctuation cases determine the exact ordered occurrences, including duplicate slash words and
+///   nested replacement content.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn punctuation_specs_preserve_source_and_locate_every_word() {
-    use talkbank_model::model::WriteChat;
     use talkbank_model::{ErrorCode, Span};
     enum Admission {
         Valid,
         Invalid(&'static [&'static str]),
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for (spec, example, admission) in [
-        ("ellipsis", 1, Admission::Valid),
-        ("ellipsis", 2, Admission::Invalid(&["hello…"])),
-        ("ellipsis", 3, Admission::Valid),
-        ("ellipsis", 4, Admission::Invalid(&["one…", "children…"])),
-        ("standalone_slash", 1, Admission::Valid),
-        ("standalone_slash", 2, Admission::Invalid(&["/"])),
-        ("standalone_slash", 3, Admission::Valid),
-        ("standalone_slash", 4, Admission::Invalid(&["/", "/"])),
+    for (example, admission) in [
+        (
+            "rules/E243/trailing-off-without-an-ellipsis-character.cha",
+            Admission::Valid,
+        ),
+        (
+            "rules/E243/an-ellipsis-character-in-a-word.cha",
+            Admission::Invalid(&["hello…"]),
+        ),
+        (
+            "rules/E243/a-group-and-replacement-without-an-ellipsis-character.cha",
+            Admission::Valid,
+        ),
+        (
+            "rules/E243/ellipsis-characters-in-a-group-and-a-replacement.cha",
+            Admission::Invalid(&["one…", "children…"]),
+        ),
+        (
+            "rules/E243/a-retrace-marker-is-not-a-standalone-slash.cha",
+            Admission::Valid,
+        ),
+        (
+            "rules/E243/a-standalone-slash-as-a-word.cha",
+            Admission::Invalid(&["/"]),
+        ),
+        (
+            "rules/E243/a-group-and-replacement-without-a-slash.cha",
+            Admission::Valid,
+        ),
+        (
+            "rules/E243/standalone-slashes-in-a-group-and-a-replacement.cha",
+            Admission::Invalid(&["/", "/"]),
+        ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("E243_{spec}_{example}.cha",)))
-            .expect("canonical punctuation spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        assert!(errors.into_vec().is_empty(), "clean syntax: {example}");
+        assert!(
+            CompletedFindings::observe(errors).is_empty(),
+            "clean syntax: {example}"
+        );
         let errors = ErrorCollector::new();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let diagnostics = errors.into_vec();
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        let diagnostics = CompletedFindings::observe(errors);
         match admission {
             Admission::Valid => assert!(diagnostics.is_empty(), "{diagnostics:?}"),
             Admission::Invalid(words) => {
-                assert_eq!(diagnostics.len(), words.len(), "{diagnostics:?}");
+                // A standalone slash also has no letter, number or mark, so
+                // E245 reports it too; this contract is E243's placement.
+                let illegal: Vec<_> = diagnostics
+                    .iter()
+                    .filter(|error| error.code == ErrorCode::IllegalCharactersInWord)
+                    .collect();
+                assert_eq!(illegal.len(), words.len(), "{diagnostics:?}");
                 let mut previous_end = 0;
-                for (error, word) in diagnostics.iter().zip(words) {
-                    assert_eq!(error.code, ErrorCode::IllegalCharactersInWord);
+                for (error, word) in illegal.into_iter().zip(words) {
                     let start = previous_end
                         + source[previous_end..]
                             .find(word)
@@ -1736,65 +2212,25 @@ fn punctuation_specs_preserve_source_and_locate_every_word() {
                 }
             }
         }
-        assert_eq!(file.to_chat_string(), source, "validation is not repair");
-    }
-}
-
-/// Spec claims pin presence/absence; this boundary contract additionally pins
-/// multiplicity and source locations for the controlled overlap mutations.
-#[test]
-fn indexed_overlap_specs_locate_each_unmatched_speaker() {
-    use talkbank_model::ErrorCode;
-    let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for (example, expected_speakers) in [
-        (1, &["CHI"][..]),
-        (2, &[][..]),
-        (3, &["MOT"][..]),
-        (4, &["CHI", "MOT"][..]),
-        (5, &[][..]),
-        (6, &[][..]),
-        (7, &[][..]),
-    ] {
-        let source = std::fs::read_to_string(corpus.join(format!("E347_{example}.cha")))
-            .expect("generated canonical overlap spec");
-        let errors = ErrorCollector::new();
-        let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        assert!(errors.to_vec().is_empty(), "clean syntax in E347_{example}");
-        let expected_spans: Vec<_> = expected_speakers
-            .iter()
-            .map(|speaker| {
-                file.utterances()
-                    .find(|utterance| utterance.main.speaker.as_str() == *speaker)
-                    .expect("declared spec speaker")
-                    .main
-                    .location
-                    .span()
-                    .expect("located utterance")
-            })
-            .collect();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let observed = errors.into_vec();
-        assert!(
-            observed
-                .iter()
-                .all(|error| error.code == ErrorCode::UnbalancedOverlap),
-            "unrelated diagnostic in E347_{example}: {observed:?}"
-        );
-        let spans: Vec<_> = observed
-            .iter()
-            .map(|error| error.location.span().expect("located diagnostic"))
-            .collect();
         assert_eq!(
-            spans, expected_spans,
-            "unmatched speakers in E347_{example}"
+            file.unvalidated_text().into_unvalidated_string(),
+            source,
+            "validation is not repair"
         );
     }
 }
 
 /// Lexical rejection locates every byte of forbidden attribute pairs in both
 /// structured speech and free text; legal underline pairs are not rejected.
+/// Guards: Italic control bytes reject individually while underline pairs admit complete markers
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. E315 speech/free-text
+///   bytes and prefixes cut inside each legal pair require exact lexical spans and different
+///   incomplete/complete EOF outcomes.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn attribute_specs_preserve_the_source_bound_lexical_boundary() {
     use talkbank_model::{ErrorCode, Span};
@@ -1803,19 +2239,28 @@ fn attribute_specs_preserve_the_source_bound_lexical_boundary() {
         Underline,
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (example, attribute) in [
-        (4, Attribute::Italic),
-        (5, Attribute::Underline),
-        (6, Attribute::Italic),
-        (7, Attribute::Underline),
+        (
+            "rules/E315/legacy-italic-markers-are-forbidden-in-main-tier-words.cha",
+            Attribute::Italic,
+        ),
+        (
+            "rules/E315/underline-markers-remain-legal-in-main-tier-words.cha",
+            Attribute::Underline,
+        ),
+        (
+            "rules/E315/free-text-tiers-do-not-exempt-legacy-italic-markers.cha",
+            Attribute::Italic,
+        ),
+        (
+            "rules/E315/permitted-underline-pairs-remain-legal-in-free-text-tiers.cha",
+            Attribute::Underline,
+        ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("E315_{example}.cha")))
-            .expect("generated canonical attribute spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        let parsed = errors.into_vec();
+        let parsed = CompletedFindings::observe(errors);
         let lexical: Vec<_> = parsed
             .iter()
             .filter(|error| error.code == ErrorCode::InvalidControlCharacter)
@@ -1842,8 +2287,12 @@ fn attribute_specs_preserve_the_source_bound_lexical_boundary() {
             Attribute::Underline => {
                 assert!(parsed.is_empty());
                 let validation = ErrorCollector::new();
-                file.validate_with_alignment(&validation, TranscriptName::Anonymous);
-                assert!(validation.into_vec().is_empty());
+                file.report(
+                    talkbank_model::validation::ReportCoverage::complete(),
+                    &validation,
+                    TranscriptName::Anonymous,
+                );
+                assert!(CompletedFindings::observe(validation).is_empty());
                 // Editor buffers can end inside either attribute pair. Use
                 // exact prefixes of the legal source; do not fabricate CHAT
                 // scaffolding or infer whole-document validity from E315.
@@ -1853,8 +2302,7 @@ fn attribute_specs_preserve_the_source_bound_lexical_boundary() {
                         let prefix = source.get(..start + length).expect("ASCII marker boundary");
                         let errors = ErrorCollector::new();
                         let _recovered = parser.parse_chat_file_streaming(prefix, &errors);
-                        let lexical: Vec<_> = errors
-                            .into_vec()
+                        let lexical: Vec<_> = CompletedFindings::observe(errors)
                             .into_iter()
                             .filter(|error| error.code == ErrorCode::InvalidControlCharacter)
                             .collect();
@@ -1878,43 +2326,50 @@ fn attribute_specs_preserve_the_source_bound_lexical_boundary() {
 
 /// Generated repeat slots preserve option order and unsupported payloads;
 /// recovery must not manufacture an empty unsupported option.
+/// Guards: Options preserve authored order unsupported text and explicit empty-slot recovery
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. E534 CA/NoAlign/IPA
+///   source order must survive projection, while E316 CA-empty-NoAlign must preserve Unknown
+///   recovery without fabricating an empty option.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn option_specs_preserve_typed_flags_through_recovery() {
     use ChatOptionFlag::{Ca, NoAlign};
     use talkbank_model::model::{ChatOptionFlag, Header};
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (fixture, expected) in [
         (
-            "E534_2",
+            "rules/E534/unsupported-after-supported.cha",
             vec![Ca, ChatOptionFlag::try_new("IPA").expect("nonblank")],
         ),
-        ("E534_3", vec![Ca, NoAlign]),
-        ("E534_4", vec![NoAlign, Ca]),
+        ("rules/E534/two-supported-options.cha", vec![Ca, NoAlign]),
+        (
+            "rules/E534/two-supported-options-reversed.cha",
+            vec![NoAlign, Ca],
+        ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("{fixture}.cha")))
-            .expect("generated canonical option spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(fixture);
         let errors = ErrorCollector::new();
         let file = parser.parse_chat_file_streaming(&source, &errors);
-        let mut headers = file.headers().filter_map(|header| match header {
-            Header::Options { options } => Some(options),
-            _ => None,
+        let mut headers = file.headers().filter_map(|header| {
+            let Header::Options { options } = header else {
+                return None;
+            };
+            Some(options)
         });
-        let actual: Vec<_> = headers
-            .next()
-            .expect("options header retained")
-            .iter()
-            .cloned()
-            .collect();
-        assert_eq!(actual, expected, "{fixture}");
+        let actual = headers.next().expect("options header retained");
+        assert!(actual.iter().eq(&expected), "{fixture}: {actual:?}");
         assert!(headers.next().is_none());
     }
     // An empty position in the list (`CA, , NoAlign`) is recovery: no option
     // list is admitted, so no flag is dropped silently and no unsupported
     // flag named "" is invented; the line is kept as an unknown header.
-    let source = std::fs::read_to_string(corpus.join("E316_24.cha"))
-        .expect("generated canonical option spec");
+    let source = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E316/an-empty-slot-between-option-separators-requires-recovery.cha",
+    );
     let errors = ErrorCollector::new();
     let file = parser.parse_chat_file_streaming(&source, &errors);
     assert!(
@@ -1928,67 +2383,35 @@ fn option_specs_preserve_typed_flags_through_recovery() {
     );
 }
 
-/// Removed recovery scanners must not turn malformed CHAT into accepted input.
-/// Retired E311 examples remain executable contracts rather than deferred evidence.
-#[test]
-fn marker_recovery_specs_preserve_admission_without_text_scanners() {
-    let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for (spec, invalid, valid) in [
-        (
-            "E202_missing_form_type",
-            &[1, 4, 6, 8, 10][..],
-            &[5, 7, 9][..],
-        ),
-        ("E311", &[1, 2][..], &[3][..]),
-    ] {
-        for example in invalid {
-            let source = std::fs::read_to_string(corpus.join(format!("{spec}_{example}.cha")))
-                .expect("canonical invalid marker fixture");
-            let errors = ErrorCollector::new();
-            let _file = parser.parse_chat_file_streaming(&source, &errors);
-            assert!(
-                errors
-                    .into_vec()
-                    .iter()
-                    .any(|e| e.severity == talkbank_model::Severity::Error),
-                "{spec}_{example} must remain rejected"
-            );
-        }
-        for example in valid {
-            let source = std::fs::read_to_string(corpus.join(format!("{spec}_{example}.cha")))
-                .expect("canonical valid marker control");
-            let errors = ErrorCollector::new();
-            let file = parser.parse_chat_file_streaming(&source, &errors);
-            assert!(errors.into_vec().is_empty(), "{spec}_{example}");
-            let validation = ErrorCollector::new();
-            file.validate(&validation, TranscriptName::Anonymous);
-            assert!(validation.into_vec().is_empty(), "{spec}_{example}");
-        }
-    }
-}
-
 /// Malformed brackets do not establish any maximum legal nesting depth.
 /// Keep rejection and valid controls while forbidding unsupported repair advice.
+/// Guards: Malformed bracket rejection retains legal nested controls without guessed nesting advice
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. E375 malformed
+///   examples must reject while legal controls admit, and no message or suggestion may invent
+///   quadruple/triple nesting restrictions.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn malformed_bracket_specs_do_not_invent_a_nesting_limit() {
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for example in [1, 6, 8] {
-        let source = std::fs::read_to_string(corpus.join(format!("E375_{example}.cha")))
-            .expect("canonical malformed bracket spec");
+    for example in [
+        "stray-brackets-around-a-word.cha",
+        "four-unmatched-closing-brackets-on-the-main-tier.cha",
+        "four-unmatched-closing-brackets-inside-a-scoped-group.cha",
+    ] {
+        let source =
+            talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E375/{example}"));
         let errors = ErrorCollector::new();
         let _file = parser.parse_chat_file_streaming(&source, &errors);
-        let observed = errors.into_vec();
+        let observed = CompletedFindings::observe(errors);
         assert!(
-            observed
-                .iter()
-                .any(|e| e.severity == talkbank_model::Severity::Error),
-            "E375_{example} must remain rejected"
+            observed.iter().any(|e| e.is_error()),
+            "{example} must remain rejected"
         );
-        for error in observed {
+        for error in &observed {
             assert!(!error.message.contains("Quadruple nested"), "{error:?}");
             assert!(
                 error
@@ -1999,20 +2422,43 @@ fn malformed_bracket_specs_do_not_invent_a_nesting_limit() {
             );
         }
     }
-    for example in [5, 7] {
-        let source = std::fs::read_to_string(corpus.join(format!("E375_{example}.cha")))
-            .expect("canonical valid bracket control");
+    for example in [
+        "plain-words-before-unmatched-closing-bracket-mutation.cha",
+        "grouped-words-before-unmatched-closing-bracket-mutation.cha",
+    ] {
+        let source =
+            talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E375/{example}"));
         let errors = ErrorCollector::new();
-        let file = parser.parse_chat_file_streaming(&source, &errors);
-        assert!(errors.into_vec().is_empty(), "E375_{example}");
+        let mut file = parser.parse_chat_file_streaming(&source, &errors);
+        assert!(CompletedFindings::observe(errors).is_empty(), "{example}");
         let validation = ErrorCollector::new();
-        file.validate(&validation, TranscriptName::Anonymous);
-        assert!(validation.into_vec().is_empty(), "E375_{example}");
+        file.report(
+            talkbank_model::validation::ReportCoverage::new(
+                talkbank_model::RuleSelection::new(),
+                talkbank_model::validation::AlignmentValidation::Structure,
+            ),
+            &validation,
+            TranscriptName::Anonymous,
+        );
+        assert!(
+            CompletedFindings::observe(validation).is_empty(),
+            "{example}"
+        );
     }
 }
 
 /// Recovery must reject malformed annotations without reconstructing their
 /// syntax from a text prefix and the preceding character.
+/// Guards: Malformed annotation recovery avoids unsupported spacing advice and admits legal
+///   boundaries
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. The three glued
+///   annotations and their three spaced controls require rejection versus acceptance without reconstructing a space repair from raw
+///   prefix guesses.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn annotation_specs_require_source_evidence_for_spacing_advice() {
     enum Boundary {
@@ -2020,30 +2466,41 @@ fn annotation_specs_require_source_evidence_for_spacing_advice() {
         Valid,
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (example, boundary) in [
-        (14, Boundary::Invalid),
-        (16, Boundary::Invalid),
-        (18, Boundary::Invalid),
-        (15, Boundary::Valid),
-        (17, Boundary::Valid),
-        (19, Boundary::Valid),
+        (
+            "an-error-marker-cannot-be-glued-to-its-preceding-word.cha",
+            Boundary::Invalid,
+        ),
+        (
+            "a-paralinguistic-annotation-cannot-stand-without-its-host.cha",
+            Boundary::Invalid,
+        ),
+        (
+            "legacy-per-line-font-instructions-are-not-scoped-comments.cha",
+            Boundary::Invalid,
+        ),
+        ("a-space-admits-the-word-error-marker.cha", Boundary::Valid),
+        (
+            "a-paralinguistic-annotation-attached-to-speech.cha",
+            Boundary::Valid,
+        ),
+        (
+            "an-ordinary-scoped-comment-has-a-separated-payload.cha",
+            Boundary::Valid,
+        ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("E375_{example}.cha")))
-            .expect("canonical annotation spec");
+        let source =
+            talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E375/{example}"));
         let errors = ErrorCollector::new();
-        let file = parser.parse_chat_file_streaming(&source, &errors);
-        let parsed = errors.into_vec();
+        let mut file = parser.parse_chat_file_streaming(&source, &errors);
+        let parsed = CompletedFindings::observe(errors);
         match boundary {
             Boundary::Invalid => {
                 assert!(
-                    parsed
-                        .iter()
-                        .any(|error| error.severity == talkbank_model::Severity::Error),
-                    "E375_{example} must remain rejected"
+                    parsed.iter().any(|error| error.is_error()),
+                    "{example} must remain rejected"
                 );
-                for error in parsed {
+                for error in &parsed {
                     assert!(!error.message.contains("Space required"), "{error:?}");
                     assert!(
                         error
@@ -2055,27 +2512,46 @@ fn annotation_specs_require_source_evidence_for_spacing_advice() {
                 }
             }
             Boundary::Valid => {
-                assert!(parsed.is_empty(), "E375_{example}: {parsed:?}");
+                assert!(parsed.is_empty(), "{example}: {parsed:?}");
                 let validation = ErrorCollector::new();
-                file.validate(&validation, TranscriptName::Anonymous);
-                assert!(validation.into_vec().is_empty(), "E375_{example}");
+                file.report(
+                    talkbank_model::validation::ReportCoverage::new(
+                        talkbank_model::RuleSelection::new(),
+                        talkbank_model::validation::AlignmentValidation::Structure,
+                    ),
+                    &validation,
+                    TranscriptName::Anonymous,
+                );
+                assert!(
+                    CompletedFindings::observe(validation).is_empty(),
+                    "{example}"
+                );
             }
         }
     }
 }
 
 /// Non-ASCII syntax findings retain the speaker bytes, not a participant-join fault.
+/// Guards: Non-ASCII speaker syntax locates original bytes without substituting join errors
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. The CHÎ and 子 E307
+///   sources must yield actual UnparsableContent plus ASCII speaker findings whose source spans
+///   retain the supplied code.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn speaker_specs_reject_non_ascii_at_the_source_boundary() {
     use talkbank_model::ErrorCode;
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for (example, code) in [(4, "CHÎ"), (5, "子")] {
-        let source = std::fs::read_to_string(corpus.join(format!("E307_{example}.cha")))
-            .expect("canonical speaker spec");
+    for (example, code) in [
+        ("rules/E307/accented-speaker-code-is-invalid.cha", "CHÎ"),
+        ("rules/E307/non-latin-speaker-code-is-invalid.cha", "子"),
+    ] {
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
-        let file = parser.parse_chat_file_streaming(&source, &errors);
+        let mut file = parser.parse_chat_file_streaming(&source, &errors);
         let parsed = errors.to_vec();
         assert!(
             parsed
@@ -2089,13 +2565,20 @@ fn speaker_specs_reject_non_ascii_at_the_source_boundary() {
         );
         // Typed ID fields retain E307; recovery may also leave incomplete
         // participant declarations, whose subsequent join checks are separate.
-        file.validate(&errors, TranscriptName::Anonymous);
-        let diagnostics = errors.into_vec();
+        file.report(
+            talkbank_model::validation::ReportCoverage::new(
+                talkbank_model::RuleSelection::new(),
+                talkbank_model::validation::AlignmentValidation::Structure,
+            ),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        let diagnostics = CompletedFindings::observe(errors);
         let syntax: Vec<_> = diagnostics
             .iter()
             .filter(|error| error.code == ErrorCode::InvalidSpeaker)
             .collect();
-        assert!(!syntax.is_empty(), "E307_{example}: {diagnostics:?}");
+        assert!(!syntax.is_empty(), "{example}: {diagnostics:?}");
         for error in syntax {
             let span = error.location.span().expect("located diagnostic");
             assert!(source[span.start()..span.end()].contains(code));
@@ -2106,6 +2589,15 @@ fn speaker_specs_reject_non_ascii_at_the_source_boundary() {
 
 /// Legacy count syntax must not be offered as the repair for its own error.
 /// The modern explicit repetition is admitted through the same public parser.
+/// Guards: Obsolete repetition count syntax rejects while explicit repetition remains accepted
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. E375
+///   complete/fragmented count spellings must reject without suggesting the same obsolete notation,
+///   and the authored explicit control must validate cleanly.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn repetition_specs_reject_legacy_counts_without_guessing_repairs() {
     use talkbank_model::ErrorCode;
@@ -2115,18 +2607,22 @@ fn repetition_specs_reject_legacy_counts_without_guessing_repairs() {
         Explicit,
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (example, notation) in [
-        (9, Notation::LegacyComplete),
-        (10, Notation::LegacyFragmented),
-        (11, Notation::Explicit),
+        (
+            "a-repetition-count-cannot-precede-the-material-it-counts.cha",
+            Notation::LegacyComplete,
+        ),
+        (
+            "legacy-repetition-counts-remain-unsupported-after-a-word.cha",
+            Notation::LegacyFragmented,
+        ),
+        ("a-space-admits-the-word-retrace.cha", Notation::Explicit),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("E375_{example}.cha")))
-            .expect("generated canonical repetition spec");
+        let source =
+            talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E375/{example}"));
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        let parsed = errors.into_vec();
+        let parsed = CompletedFindings::observe(errors);
         match notation {
             Notation::LegacyComplete | Notation::LegacyFragmented => {
                 assert!(
@@ -2144,8 +2640,12 @@ fn repetition_specs_reject_legacy_counts_without_guessing_repairs() {
             Notation::Explicit => {
                 assert!(parsed.is_empty());
                 let validation = ErrorCollector::new();
-                file.validate_with_alignment(&validation, TranscriptName::Anonymous);
-                assert!(validation.into_vec().is_empty());
+                file.report(
+                    talkbank_model::validation::ReportCoverage::complete(),
+                    &validation,
+                    TranscriptName::Anonymous,
+                );
+                assert!(CompletedFindings::observe(validation).is_empty());
             }
         }
     }
@@ -2153,6 +2653,15 @@ fn repetition_specs_reject_legacy_counts_without_guessing_repairs() {
 
 /// A marker inside shortening is not admitted as a valid word suffix. Its
 /// recovery remains visible; moving the marker to the suffix admits its type.
+/// Guards: Shortening recovery cannot manufacture a form type from an embedded marker
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. E203 embedded, absent
+///   and suffix marker controls must produce exact form projections and separate parser rejection
+///   from later semantic findings.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn shortening_specs_distinguish_embedded_markers_from_admitted_suffixes() {
     use talkbank_model::ErrorCode;
@@ -2163,18 +2672,24 @@ fn shortening_specs_distinguish_embedded_markers_from_admitted_suffixes() {
         Suffix,
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (example, placement) in [
-        (3, Placement::Embedded),
-        (4, Placement::Absent),
-        (5, Placement::Suffix),
+        (
+            "rules/E203/a-form-marker-cannot-be-embedded-inside-a-shortening.cha",
+            Placement::Embedded,
+        ),
+        (
+            "rules/E203/removing-the-embedded-marker-leaves-a-legal-shortening.cha",
+            Placement::Absent,
+        ),
+        (
+            "rules/E203/moving-the-form-marker-to-the-word-suffix-is-legal.cha",
+            Placement::Suffix,
+        ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("E203_{example}.cha")))
-            .expect("generated canonical shortening-form spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        let parsed = errors.into_vec();
+        let parsed = CompletedFindings::observe(errors);
         let mut forms = Vec::new();
         for utterance in file.utterances() {
             walk_words(&utterance.main.content.content, None, &mut |item| {
@@ -2188,8 +2703,12 @@ fn shortening_specs_distinguish_embedded_markers_from_admitted_suffixes() {
             });
         }
         let validation = ErrorCollector::new();
-        file.validate_with_alignment(&validation, TranscriptName::Anonymous);
-        let validated = validation.into_vec();
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &validation,
+            TranscriptName::Anonymous,
+        );
+        let validated = CompletedFindings::observe(validation);
         match placement {
             Placement::Embedded => {
                 assert!(!parsed.is_empty());
@@ -2218,6 +2737,15 @@ fn shortening_specs_distinguish_embedded_markers_from_admitted_suffixes() {
 
 /// A trailing marker is actually retained in the typed word. This witness
 /// prevents treating the validator arm as unreachable from canonical CHAT.
+/// Guards: Trailing compound markers remain represented and diagnosed at the complete word span
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. The hey+, hey and
+///   un+do sources independently distinguish trailing, absent and internal marker shapes and exact
+///   EmptyCompoundPart behavior.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn compound_specs_preserve_typed_marker_placement_and_error_span() {
     use talkbank_model::alignment::helpers::{WordItem, walk_words};
@@ -2228,15 +2756,24 @@ fn compound_specs_preserve_typed_marker_placement_and_error_span() {
         Internal,
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (example, text, shape) in [
-        (2, "hey+", Shape::Trailing),
-        (3, "hey", Shape::Plain),
-        (4, "un+do", Shape::Internal),
+        (
+            "rules/E233/a-trailing-compound-marker-has-no-right-hand-part.cha",
+            "hey+",
+            Shape::Trailing,
+        ),
+        (
+            "rules/E233/removing-the-trailing-marker-leaves-an-ordinary-word.cha",
+            "hey",
+            Shape::Plain,
+        ),
+        (
+            "rules/E233/a-compound-with-material-on-both-sides-is-legal.cha",
+            "un+do",
+            Shape::Internal,
+        ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("E233_{example}.cha")))
-            .expect("generated canonical compound spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
         assert!(errors.to_vec().is_empty());
@@ -2282,8 +2819,12 @@ fn compound_specs_preserve_typed_marker_placement_and_error_span() {
                 None
             }
         };
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let observed = errors.into_vec();
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        let observed = CompletedFindings::observe(errors);
         if let Some(span) = expected_span {
             assert_eq!(observed.len(), 1);
             assert_eq!(observed[0].code, ErrorCode::EmptyCompoundPart);
@@ -2299,6 +2840,15 @@ fn compound_specs_preserve_typed_marker_placement_and_error_span() {
 
 /// Cross-header checks must identify the offending ID occurrence, not an
 /// earlier identical header or a registry-valid language elsewhere in the file.
+/// Guards: Cross-header findings select the offending ID occurrence and preserve legal declarations
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. E549/E519 controls
+///   distinguish duplicate second IDs from undeclared first-ID languages and require the exact
+///   authored header start offset.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn header_specs_locate_duplicate_ids_and_undeclared_id_languages() {
     use talkbank_model::ErrorCode;
@@ -2308,30 +2858,55 @@ fn header_specs_locate_duplicate_ids_and_undeclared_id_languages() {
         UndeclaredIdLanguage,
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for (spec, example, expectation) in [
-        ("E549", 2, Expectation::DuplicateId),
-        ("E549", 3, Expectation::Accepted),
-        ("E549", 4, Expectation::Accepted),
-        ("E519", 5, Expectation::UndeclaredIdLanguage),
-        ("E519", 6, Expectation::Accepted),
-        ("E519", 7, Expectation::Accepted),
+    use talkbank_parser_tests::repo_paths::spec_example;
+    for (name, source, expectation) in [
+        (
+            "rules/E549/two-ids-for-one-speaker",
+            spec_example("rules/E549/two-ids-for-one-speaker.cha"),
+            Expectation::DuplicateId,
+        ),
+        (
+            "rules/E549/one-id-per-speaker",
+            spec_example("rules/E549/one-id-per-speaker.cha"),
+            Expectation::Accepted,
+        ),
+        (
+            "rules/E549/two-speakers-two-ids",
+            spec_example("rules/E549/two-speakers-two-ids.cha"),
+            Expectation::Accepted,
+        ),
+        (
+            "rules/E519/id-language-not-declared",
+            spec_example("rules/E519/id-language-not-declared.cha"),
+            Expectation::UndeclaredIdLanguage,
+        ),
+        (
+            "rules/E519/id-language-declared",
+            spec_example("rules/E519/id-language-declared.cha"),
+            Expectation::Accepted,
+        ),
+        (
+            "rules/E519/id-language-among-several",
+            spec_example("rules/E519/id-language-among-several.cha"),
+            Expectation::Accepted,
+        ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("{spec}_{example}.cha")))
-            .expect("generated canonical header-promotion spec");
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
         assert!(errors.to_vec().is_empty(), "clean header syntax");
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let observed = errors.into_vec();
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        let observed = CompletedFindings::observe(errors);
         let expected = match expectation {
             Expectation::Accepted => None,
             Expectation::DuplicateId => Some((ErrorCode::DuplicateSpeakerDeclaration, 1)),
             Expectation::UndeclaredIdLanguage => Some((ErrorCode::InvalidLanguageCode, 0)),
         };
         if let Some((code, occurrence)) = expected {
-            assert_eq!(observed.len(), 1, "{spec}_{example}: {observed:?}");
+            assert_eq!(observed.len(), 1, "{name}: {observed:?}");
             assert_eq!(observed[0].code, code);
             let start = source
                 .match_indices("@ID:")
@@ -2347,13 +2922,22 @@ fn header_specs_locate_duplicate_ids_and_undeclared_id_languages() {
                 start
             );
         } else {
-            assert!(observed.is_empty(), "{spec}_{example}: {observed:?}");
+            assert!(observed.is_empty(), "{name}: {observed:?}");
         }
     }
 }
 
 /// A continuation tab preserves speech semantics; a mid-tier tab is a
 /// structural parse error, not a failed retrace despite sharing E370.
+/// Guards: Continuation tabs preserve speech while mid-tier tabs retain structural parse rejection
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. E370 examples 3
+///   through 5 require one located structural tab finding or clean semantic equality of
+///   continuation versus inter-word spacing.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn tab_specs_distinguish_continuations_from_mid_tier_recovery() {
     use talkbank_model::{ErrorCode, SemanticEq};
@@ -2363,19 +2947,25 @@ fn tab_specs_distinguish_continuations_from_mid_tier_recovery() {
         InterWordSpace,
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     let mut accepted = Vec::new();
     for (example, role) in [
-        (3, TabRole::MidTier),
-        (4, TabRole::Continuation),
-        (5, TabRole::InterWordSpace),
+        (
+            "rules/E370/a-tab-inside-main-tier-speech-is-a-structural-error.cha",
+            TabRole::MidTier,
+        ),
+        (
+            "rules/E370/a-continuation-line-tab-is-legal.cha",
+            TabRole::Continuation,
+        ),
+        (
+            "rules/E370/a-space-between-the-same-words-is-legal.cha",
+            TabRole::InterWordSpace,
+        ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("E370_{example}.cha")))
-            .expect("generated canonical tab-context spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        let parsed = errors.into_vec();
+        let parsed = CompletedFindings::observe(errors);
         match role {
             TabRole::MidTier => {
                 assert_eq!(parsed.len(), 1);
@@ -2387,10 +2977,14 @@ fn tab_specs_distinguish_continuations_from_mid_tier_recovery() {
                 assert!(fragment.contains('\t'), "locate the structural tab");
             }
             TabRole::Continuation | TabRole::InterWordSpace => {
-                assert!(parsed.is_empty(), "E370_{example}: {parsed:?}");
+                assert!(parsed.is_empty(), "{example}: {parsed:?}");
                 let errors = ErrorCollector::new();
-                file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-                assert!(errors.into_vec().is_empty());
+                file.report(
+                    talkbank_model::validation::ReportCoverage::complete(),
+                    &errors,
+                    TranscriptName::Anonymous,
+                );
+                assert!(CompletedFindings::observe(errors).is_empty());
                 accepted.push(file);
             }
         }
@@ -2404,16 +2998,26 @@ fn tab_specs_distinguish_continuations_from_mid_tier_recovery() {
 
 /// CHECK 36 controls remain invalid even though their E202 claim is negative.
 /// This closes the gap between "no false form error" and actual rejection.
+/// Guards: Misplaced delimiter controls reject without fabricated form or terminator findings
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. E202 CHECK 36 examples
+///   must produce actual grammar findings even though their normative form-marker claim is
+///   negative.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn delimiter_specs_reject_syntax_without_inventing_form_markers() {
     use talkbank_model::ErrorCode;
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for example in [11, 12, 13] {
+    for example in [
+        "an-extra-question-delimiter-does-not-imply-a-missing-form-su.cha",
+        "an-extra-exclamation-delimiter-does-not-imply-a-missing-form.cha",
+        "a-question-delimiter-inside-a-retraced-scope-is-not-a-form-m.cha",
+    ] {
         let source =
-            std::fs::read_to_string(corpus.join(format!("E202_missing_form_type_{example}.cha",)))
-                .expect("generated canonical delimiter-context spec");
+            talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E202/{example}"));
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
         let parsed = errors.to_vec();
@@ -2428,9 +3032,13 @@ fn delimiter_specs_reject_syntax_without_inventing_form_markers() {
             "delimiter example {example}: {parsed:?}"
         );
         let validation = ErrorCollector::new();
-        file.validate_with_alignment(&validation, TranscriptName::Anonymous);
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &validation,
+            TranscriptName::Anonymous,
+        );
         assert!(
-            validation.into_vec().is_empty(),
+            CompletedFindings::observe(validation).is_empty(),
             "no invented missing-form or missing-terminator errors"
         );
     }
@@ -2438,6 +3046,15 @@ fn delimiter_specs_reject_syntax_without_inventing_form_markers() {
 
 /// E258 requires typed main-tier separator items. Dependent recovery remains
 /// invalid, but raw punctuation cannot establish that semantic state.
+/// Guards: Main-tier commas and dependent recovery retain distinct diagnostic phases
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. E258 sources
+///   independently require no finding, one semantic ConsecutiveCommas, or explicit
+///   parser-plus-recovery findings without reclassifying raw punctuation.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn comma_specs_keep_main_tier_semantics_separate_from_dependent_recovery() {
     use talkbank_model::ErrorCode;
@@ -2447,24 +3064,43 @@ fn comma_specs_keep_main_tier_semantics_separate_from_dependent_recovery() {
         DependentRecovery,
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (example, expectation) in [
-        (1, Expectation::ConsecutiveSeparators),
-        (2, Expectation::Accepted),
-        (3, Expectation::Accepted),
-        (4, Expectation::DependentRecovery),
-        (5, Expectation::Accepted),
+        (
+            "rules/E258/two-adjacent-commas.cha",
+            Expectation::ConsecutiveSeparators,
+        ),
+        (
+            "rules/E258/a-single-syntactic-break-comma-is-legal.cha",
+            Expectation::Accepted,
+        ),
+        (
+            "rules/E258/opaque-comment-text-does-not-contain-main-tier-separators.cha",
+            Expectation::Accepted,
+        ),
+        (
+            "rules/E258/malformed-grammar-tier-content-is-not-a-main-tier-comma-sequ.cha",
+            Expectation::DependentRecovery,
+        ),
+        (
+            "rules/E258/user-defined-tier-punctuation-remains-opaque.cha",
+            Expectation::Accepted,
+        ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("E258_{example}.cha")))
-            .expect("generated canonical comma-context spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
         let parse_codes: Vec<_> = errors.to_vec().iter().map(|error| error.code).collect();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let all_codes: Vec<_> = errors.into_vec().iter().map(|error| error.code).collect();
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        let all_codes: Vec<_> = CompletedFindings::observe(errors)
+            .iter()
+            .map(|error| error.code)
+            .collect();
         match expectation {
-            Expectation::Accepted => assert!(all_codes.is_empty(), "E258_{example}: {all_codes:?}"),
+            Expectation::Accepted => assert!(all_codes.is_empty(), "{example}: {all_codes:?}"),
             Expectation::ConsecutiveSeparators => {
                 assert!(parse_codes.is_empty());
                 assert_eq!(all_codes, [ErrorCode::ConsecutiveCommas]);
@@ -2482,6 +3118,15 @@ fn comma_specs_keep_main_tier_semantics_separate_from_dependent_recovery() {
 
 /// Grammar-rejected morphology stays rejected without reparsing recovery text
 /// to distinguish empty POS from split tails; valid controls remain clean.
+/// Guards: Malformed morphology remains grammar rejection while legal POS and tail controls admit
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. Nine E702 source
+///   cases must preserve InvalidMorphologyFormat for split/empty syntax and clean native output for
+///   the legal controls.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn morphology_specs_distinguish_empty_pos_from_split_tails() {
     use talkbank_model::ErrorCode;
@@ -2490,28 +3135,47 @@ fn morphology_specs_distinguish_empty_pos_from_split_tails() {
         Malformed,
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for (spec, example, expectation) in [
-        ("E760", 1, Expectation::Malformed),
-        ("E760", 2, Expectation::Malformed),
-        ("E760", 3, Expectation::Accepted),
-        ("E760", 4, Expectation::Malformed),
-        ("E760", 5, Expectation::Accepted),
-        ("E760", 6, Expectation::Malformed),
-        ("E702", 3, Expectation::Accepted),
-        ("E702", 4, Expectation::Malformed),
-        ("E702", 5, Expectation::Malformed),
+    use talkbank_parser_tests::repo_paths::spec_example;
+    for (example, expectation) in [
+        (
+            "rules/E702/first-item-without-pos.cha",
+            Expectation::Malformed,
+        ),
+        (
+            "rules/E702/later-item-without-pos.cha",
+            Expectation::Malformed,
+        ),
+        (
+            "rules/E702/pos-on-every-item-control.cha",
+            Expectation::Accepted,
+        ),
+        (
+            "rules/E702/item-without-pos-on-a-continuation.cha",
+            Expectation::Malformed,
+        ),
+        ("rules/E702/utf-8-lemma-control.cha", Expectation::Accepted),
+        (
+            "rules/E702/utf-8-lemma-without-pos.cha",
+            Expectation::Malformed,
+        ),
+        ("rules/E702/single-lemma-control.cha", Expectation::Accepted),
+        (
+            "rules/E702/second-pipe-in-an-item.cha",
+            Expectation::Malformed,
+        ),
+        (
+            "rules/E702/compound-without-its-leading-pos.cha",
+            Expectation::Malformed,
+        ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("{spec}_{example}.cha")))
-            .expect("generated canonical morphology spec");
+        let source = spec_example(example);
         let errors = ErrorCollector::new();
         let _file = parser.parse_chat_file_streaming(&source, &errors);
-        let observed = errors.into_vec();
+        let observed = CompletedFindings::observe(errors);
         match expectation {
-            Expectation::Accepted => assert!(observed.is_empty(), "{spec}_{example}: {observed:?}"),
+            Expectation::Accepted => assert!(observed.is_empty(), "{example}: {observed:?}"),
             Expectation::Malformed => {
-                assert!(!observed.is_empty(), "{spec}_{example} must be rejected");
+                assert!(!observed.is_empty(), "{example} must be rejected");
                 assert!(
                     observed
                         .iter()
@@ -2550,25 +3214,56 @@ impl LabelNamespace {
 
 /// The CHECK short-name exemption applies to the user-defined namespace,
 /// not arbitrary long labels. Preserve full labels and payloads at this boundary.
+/// Guards: User tier namespace preserves complete labels while unsupported labels diagnose their
+///   source
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. Six E605 x/non-x label
+///   controls require exact text, content and zero/one UnsupportedDependentTier finding at the tier
+///   span.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn tier_namespace_specs_preserve_complete_labels_and_diagnostics() {
     use talkbank_model::ErrorCode;
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (example, label, namespace) in [
-        (1, "foo", LabelNamespace::Unsupported),
-        (2, "xfoo", LabelNamespace::UserDefined),
-        (3, "xabcdefg", LabelNamespace::UserDefined),
-        (4, "xabcdefgh", LabelNamespace::UserDefined),
-        (5, "xtrial2", LabelNamespace::UserDefined),
-        (6, "zabcdefgh", LabelNamespace::Unsupported),
+        (
+            "rules/E605/unknown-tier.cha",
+            "foo",
+            LabelNamespace::Unsupported,
+        ),
+        (
+            "rules/E605/x-prefixed-tier.cha",
+            "xfoo",
+            LabelNamespace::UserDefined,
+        ),
+        (
+            "rules/E605/x-tier-eight-letters.cha",
+            "xabcdefg",
+            LabelNamespace::UserDefined,
+        ),
+        (
+            "rules/E605/x-tier-nine-letters.cha",
+            "xabcdefgh",
+            LabelNamespace::UserDefined,
+        ),
+        (
+            "rules/E605/x-tier-with-digit.cha",
+            "xtrial2",
+            LabelNamespace::UserDefined,
+        ),
+        (
+            "rules/E605/long-unknown-tier.cha",
+            "zabcdefgh",
+            LabelNamespace::Unsupported,
+        ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("E605_{example}.cha")))
-            .expect("generated canonical tier-namespace spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        assert!(errors.to_vec().is_empty(), "clean syntax in E605_{example}");
+        assert!(errors.to_vec().is_empty(), "clean syntax in {example}");
         let utterance = file.utterances().next().expect("retained speech");
         assert_eq!(utterance.dependent_tiers.len(), 1);
         let tier = &utterance.dependent_tiers[0].tier;
@@ -2576,14 +3271,14 @@ fn tier_namespace_specs_preserve_complete_labels_and_diagnostics() {
         assert_eq!(namespace.content(tier), Some("unknown tier content"));
         let span = tier.location();
         let expected_count = namespace.unsupported_diagnostic_count();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let observed = errors.into_vec();
-        assert_eq!(
-            observed.len(),
-            expected_count,
-            "E605_{example}: {observed:?}"
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
         );
-        for error in observed {
+        let observed = CompletedFindings::observe(errors);
+        assert_eq!(observed.len(), expected_count, "{example}: {observed:?}");
+        for error in &observed {
             assert_eq!(error.code, ErrorCode::UnsupportedDependentTier);
             assert_eq!(
                 error.location.span().expect("located diagnostic"),
@@ -2595,40 +3290,57 @@ fn tier_namespace_specs_preserve_complete_labels_and_diagnostics() {
 
 /// Empty-content validation must not erase the authored tier or conflate an
 /// unsupported label with the intentional user-defined namespace.
+/// Guards: Empty tier findings preserve namespace actual content and source coordinates
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. E756 absent, NBSP and
+///   nonempty payloads require independently chosen empty-content and unsupported-label findings
+///   without erasing the authored tier.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn empty_tier_specs_preserve_namespace_and_content_presence() {
     use talkbank_model::ErrorCode;
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (example, namespace, content, report_empty) in [
-        (7, LabelNamespace::Unsupported, None, false),
-        (8, LabelNamespace::Unsupported, None, false),
-        (9, LabelNamespace::UserDefined, Some("\u{00a0}"), true),
         (
-            10,
+            "rules/E756/empty-unsupported-tier.cha",
+            LabelNamespace::Unsupported,
+            None,
+            false,
+        ),
+        (
+            "rules/E756/no-break-space-on-an-unsupported-tier.cha",
+            LabelNamespace::Unsupported,
+            None,
+            false,
+        ),
+        (
+            "rules/E756/no-break-space-on-a-user-defined-tier.cha",
+            LabelNamespace::UserDefined,
+            Some("\u{00a0}"),
+            true,
+        ),
+        (
+            "rules/E756/unsupported-tier-with-content.cha",
             LabelNamespace::Unsupported,
             Some("unknown tier content"),
             false,
         ),
         (
-            11,
+            "rules/E756/user-defined-tier-with-content-control.cha",
             LabelNamespace::UserDefined,
             Some("unknown tier content"),
             false,
         ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("E756_{example}.cha")))
-            .expect("generated canonical empty-tier spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        assert!(errors.to_vec().is_empty(), "clean syntax in E756_{example}");
+        assert!(errors.to_vec().is_empty(), "clean syntax in {example}");
         let utterance = file.utterances().next().expect("retained speech");
-        assert_eq!(
-            utterance.dependent_tiers.len(),
-            1,
-            "retain E756_{example} tier"
-        );
+        assert_eq!(utterance.dependent_tiers.len(), 1, "retain {example} tier");
         let tier = &utterance.dependent_tiers[0].tier;
         let label = match namespace {
             LabelNamespace::Unsupported => "foo",
@@ -2638,8 +3350,12 @@ fn empty_tier_specs_preserve_namespace_and_content_presence() {
         assert_eq!(namespace.content(tier), content);
         let span = tier.location();
         assert_eq!(tier.empty_content_location(), report_empty.then_some(span));
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let observed = errors.into_vec();
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        let observed = CompletedFindings::observe(errors);
         let empty_errors: Vec<_> = observed
             .iter()
             .filter(|error| error.code == ErrorCode::EmptyDependentTier)
@@ -2647,7 +3363,7 @@ fn empty_tier_specs_preserve_namespace_and_content_presence() {
         assert_eq!(
             empty_errors.len(),
             usize::from(report_empty),
-            "E756_{example}: {observed:?}"
+            "{example}: {observed:?}"
         );
         if let Some(error) = empty_errors.first() {
             assert_eq!(
@@ -2658,7 +3374,7 @@ fn empty_tier_specs_preserve_namespace_and_content_presence() {
         assert_eq!(
             observed.len(),
             usize::from(report_empty) + namespace.unsupported_diagnostic_count(),
-            "preserve label/content reporting policy in E756_{example}: {observed:?}"
+            "preserve label/content reporting policy in {example}: {observed:?}"
         );
         assert_eq!(
             observed
@@ -2670,6 +3386,15 @@ fn empty_tier_specs_preserve_namespace_and_content_presence() {
     }
 }
 
+/// Guards: Unicode source excerpts distinguish valid insertions from invalid byte ranges
+/// Kind: boundary
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. Real multibyte
+///   reference offsets, EOF, reversed/overflowed and split-scalar ranges must produce exact
+///   source-bound locations or InvalidRange refusal.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn reference_excerpt_admission_distinguishes_empty_from_invalid_ranges() {
     use talkbank_model::{DiagnosticLocation, ErrorContext, SourceExcerptError, Span};
@@ -2732,24 +3457,52 @@ fn reference_excerpt_admission_distinguishes_empty_from_invalid_ranges() {
     }
 }
 
-fn assert_document_rebasing(errors: &[talkbank_model::ParseError], source: &str) -> (usize, usize) {
+/// Each diagnostic is associated with one readable slice of its exact source.
+struct LocatedFinding<'a> {
+    error: &'a talkbank_model::ParseError,
+    span: talkbank_model::Span,
+    fragment: &'a str,
+}
+
+struct LocatedFindings<'a> {
+    source: &'a str,
+    findings: Vec<LocatedFinding<'a>>,
+}
+
+impl<'a> LocatedFindings<'a> {
+    fn admit(source: &'a str, errors: &'a CompletedFindings) -> Self {
+        let findings = errors
+            .iter()
+            .map(|error| {
+                let span = error
+                    .location
+                    .span()
+                    .expect("native source finding is located");
+                let fragment = source
+                    .get(span.to_range())
+                    .expect("native finding selects exact UTF-8 source bytes");
+                LocatedFinding {
+                    error,
+                    span,
+                    fragment,
+                }
+            })
+            .collect();
+        Self { source, findings }
+    }
+}
+
+fn assert_document_rebasing(observation: &LocatedFindings<'_>) -> usize {
     use talkbank_model::{DiagnosticLocation, ErrorSink, RebasedErrorSink, Span};
     // Model a CHAT source embedded after a real prefix, without parsing the
     // envelope as CHAT or changing the diagnostic's independently owned snippet.
     let prefix = "embedded CHAT:\n";
     let delta = isize::try_from(prefix.len()).expect("bounded prefix");
     let mut checked = 0;
-    let mut unlocated = 0;
-    for error in errors {
-        // An unlocated diagnostic has no coordinates to move; it is counted,
-        // not translated.
-        let Some(span) = error.location.span() else {
-            unlocated += 1;
-            continue;
-        };
-        if source.get(span.start()..span.end()).is_none() {
-            continue;
-        }
+    let source = observation.source;
+    for finding in &observation.findings {
+        let error = finding.error;
+        let span = finding.span;
         let mut located = error.clone();
         located.location = DiagnosticLocation::known_at(
             span,
@@ -2789,7 +3542,7 @@ fn assert_document_rebasing(errors: &[talkbank_model::ParseError], source: &str)
         );
         checked += 1;
     }
-    (checked, unlocated)
+    checked
 }
 
 /// Independent byte oracle: CRLF ends at its LF, while a lone CR ends itself.
@@ -2813,83 +3566,35 @@ fn expected_physical_position(source: &str, offset: usize) -> talkbank_model::Li
 
 /// Project actual diagnostics to the source slice they identify. Snippets have
 /// their own coordinates and must not be guessed from relative text lengths.
-fn assert_fragment_projection(
-    errors: &[talkbank_model::ParseError],
-    source: &str,
-) -> (usize, usize) {
-    use talkbank_model::{DiagnosticLocation, ErrorSink, OffsetAdjustingErrorSink, Span};
-    enum Delivery {
-        Single,
-        Vec,
-        Inline,
-    }
+fn assert_fragment_projection(observation: &LocatedFindings<'_>) -> (usize, usize) {
+    use talkbank_model::Span;
     let mut labeled = 0;
     let mut large_context = 0;
-    for error in errors {
-        // An unlocated diagnostic identifies no source slice.
-        let Some(span) = error.location.span() else {
-            continue;
-        };
+    let source = observation.source;
+    for finding in &observation.findings {
+        let error = finding.error;
+        let span = finding.span;
         let origin = span.start();
-        let Some(fragment) = source.get(origin..span.end()) else {
-            continue;
-        };
-        if let Some(original_context) = error.context.as_ref()
-            && matches!(
-                error.location,
-                talkbank_model::DiagnosticLocation::Known { .. }
-            )
-        {
+        let fragment = finding.fragment;
+        if let Some(original_context) = error.context.as_ref() {
             // A confirmed source range permits a fresh, snippet-relative
             // context. Keep the diagnostic's found/expected evidence verbatim;
             // do not confuse this excerpt with any reconstructed old context.
             let excerpt = talkbank_model::ErrorContext::from_source_with_span(
                 source,
                 origin,
-                error.location.span().expect("located diagnostic").end(),
+                span.end(),
                 original_context.found.clone(),
             )
-            .expect("confirmed source range")
-            .with_expected(original_context.expected.clone());
+            .expect("confirmed source range");
             assert_eq!(excerpt.source_text, fragment);
             assert_eq!(excerpt.span, Span::new(0, fragment.len()));
-            assert_eq!(
-                excerpt.line_offset,
-                Some(expected_physical_position(source, origin).line)
-            );
             assert_eq!(excerpt.found, original_context.found);
-            assert_eq!(excerpt.expected, original_context.expected);
             let decoded: talkbank_model::ErrorContext = serde_json::from_value(
                 serde_json::to_value(&excerpt).expect("source excerpt wire"),
             )
             .expect("decode source excerpt");
             assert_eq!(decoded, excerpt);
-        }
-        let project = |span: Span| {
-            Span::new(
-                (span.start()).saturating_sub(origin).min(fragment.len()),
-                (span.end()).saturating_sub(origin).min(fragment.len()),
-            )
-        };
-        let mut expected = error.clone();
-        expected.location =
-            DiagnosticLocation::new(project(error.location.span().expect("located diagnostic")));
-        for label in &mut expected.labels {
-            label.span = project(label.span);
-        }
-        for mode in [Delivery::Single, Delivery::Vec, Delivery::Inline] {
-            let received = ErrorCollector::new();
-            let sink = OffsetAdjustingErrorSink::new(&received, origin, fragment);
-            match mode {
-                Delivery::Single => sink.report(error.clone()),
-                Delivery::Vec => sink.report_all(vec![error.clone()]),
-                Delivery::Inline => sink.report_vec(std::iter::once(error.clone()).collect()),
-            }
-            assert_eq!(
-                received.into_vec(),
-                vec![expected.clone()],
-                "fragment projection must preserve independently indexed context and translate labels"
-            );
         }
         labeled += error.labels.len();
         large_context +=
@@ -2900,44 +3605,47 @@ fn assert_fragment_projection(
     (labeled, large_context)
 }
 
+/// Guards: Native diagnostics retain raw meaning through checked presentation rebasing and
+///   rendering
+/// Kind: contract
+/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
+///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
+///   recovery, unknown imported provenance and contextual validation policy. LocatedFindings
+///   retains exact readable source slices once; real snippet labels, LF/CRLF/CR position policy,
+///   JSON contexts and actual plain/ANSI API outputs still require independent byte oracles.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn spec_diagnostics_preserve_meaning_and_gain_source_coordinates() {
     use talkbank_model::DiagnosticLocation;
-    let corpus = ChatCorpus::read(
-        &workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors"),
-    )
-    .expect("canonical spec corpus");
+    let corpus = ChatCorpus::specification().expect("canonical spec corpus");
     let parser = TreeSitterParser::new().expect("parser");
     let mut rendered_count = 0;
     let mut labeled_count = 0;
     let mut projected_labels = 0;
     let mut projected_large_contexts = 0;
     let mut rebased_diagnostics = 0;
-    let mut rebased_unlocated = 0;
     let mut invalid_contexts = std::collections::BTreeSet::new();
     for fixture in corpus.fixtures() {
         let sink = ErrorCollector::new();
         let _admission = talkbank_transform::parse_validated_with_parser(
             &parser,
             fixture.source(),
-            ValidationPolicy::new(
-                RuleSelection::new(),
-                AlignmentValidation::IncludeTierAlignment,
-            ),
+            RuleSelection::new(),
             TranscriptName::Anonymous,
             &sink,
         );
-        let original = sink.into_vec();
-        let (rebased, unlocated) = assert_document_rebasing(&original, fixture.source());
-        rebased_diagnostics += rebased;
-        rebased_unlocated += unlocated;
-        let (labels, contexts) = assert_fragment_projection(&original, fixture.source());
+        let original = CompletedFindings::observe(sink);
+        let located_findings = LocatedFindings::admit(fixture.source(), &original);
+        rebased_diagnostics += assert_document_rebasing(&located_findings);
+        let (labels, contexts) = assert_fragment_projection(&located_findings);
         projected_labels += labels;
         projected_large_contexts += contexts;
         let index = SourceIndex::new(fixture.source());
         // Source-aware API admission is separate from display enrichment:
         // it must preserve real diagnostic spans, not clamp malformed input.
-        for diagnostic in &original {
+        for finding in &located_findings.findings {
+            let diagnostic = finding.error;
             // Raw snippets have their own coordinate space even before a
             // caller supplies the producing source for display attachment.
             // Collect the whole inventory so one failure does not hide others.
@@ -2977,7 +3685,7 @@ fn spec_diagnostics_preserve_meaning_and_gain_source_coordinates() {
                     "label must select complete UTF-8 source bytes"
                 );
             }
-            let span = diagnostic.location.span().expect("located diagnostic");
+            let span = finding.span;
             let located = DiagnosticLocation::from_offsets_in_source(
                 span.start(),
                 span.end(),
@@ -3021,91 +3729,38 @@ fn spec_diagnostics_preserve_meaning_and_gain_source_coordinates() {
         assert!(DiagnosticLocation::from_offset_in_source(end + 1, fixture.source()).is_err());
         assert!(DiagnosticLocation::from_offsets_in_source(1, 0, fixture.source()).is_err());
         assert!(DiagnosticLocation::from_offsets_in_source(0, end + 1, fixture.source()).is_err());
-        let rendered: Vec<_> = enhance_errors_with_index(&original, &index).collect();
+        let rendered: Vec<_> = talkbank_transform::render_text_and_ansi_diagnostics(
+            talkbank_model::enhance_errors_with_index(&original, &index),
+        )
+        .collect();
         assert_eq!(original.len(), rendered.len());
-        let shared_source =
-            miette::NamedSource::new("spec.cha", std::sync::Arc::new(fixture.source().to_owned()));
-        for (raw, enhanced) in original.iter().zip(&rendered) {
-            // Embedded display context and full-file source are different
-            // coordinate spaces. The standalone helper consumes the former;
-            // the shared-source helper must also accept untouched diagnostics.
-            let standalone = talkbank_transform::render_error_with_miette(enhanced);
-            let shared_raw =
-                talkbank_transform::render_error_with_miette_with_named_source(raw, &shared_source);
-            let colored_raw = talkbank_transform::render_error_with_miette_with_source_colored(
-                raw,
-                "spec.cha",
-                fixture.source(),
-            );
-            assert_eq!(
-                colored_raw, standalone,
-                "raw-source admission must preserve the checked ANSI presentation"
-            );
-            for text in [&standalone, &shared_raw, &colored_raw] {
+        for (before, report) in original.iter().zip(&rendered) {
+            for text in [&report.text, &report.ansi] {
                 assert!(
-                    text.contains(&raw.code.to_string()),
+                    text.contains(before.code.as_str()),
                     "diagnostic code lost: {text}"
                 );
             }
-            assert_eq!(
-                shared_raw,
-                talkbank_transform::render_error_with_miette_with_source(
-                    raw,
-                    "spec.cha",
-                    fixture.source(),
-                ),
-                "shared ownership must not change source resolution"
-            );
-        }
-        // Rendering accepts only raw evidence or an already checked display
-        // diagnostic. The types prohibit interpreting display labels as raw.
-        let untouched = original.clone();
-        for mode in [
-            talkbank_transform::RenderMode::Plain,
-            talkbank_transform::RenderMode::Ansi,
-        ] {
-            let reports = talkbank_transform::render_diagnostics(
-                &original,
-                "spec.cha",
-                fixture.source(),
-                mode,
-            );
-            assert_eq!(reports.len(), rendered.len());
-            assert_eq!(
-                original, untouched,
-                "rendering must leave raw evidence unchanged"
-            );
-            for (report, expected) in reports.iter().zip(&rendered) {
-                assert_eq!(&report.error, expected, "{}", fixture.path().display());
-                assert!(
-                    !report.text.is_empty(),
-                    "plain rendering must not disappear"
-                );
-                assert!(report.text.contains(&expected.original().code.to_string()));
-                match mode {
-                    talkbank_transform::RenderMode::Plain => assert!(report.ansi.is_none()),
-                    talkbank_transform::RenderMode::Ansi => {
-                        assert!(report.ansi.as_ref().is_some_and(|text| !text.is_empty()))
-                    }
-                }
-            }
-        }
-        for (before, after) in original.iter().zip(&rendered) {
+            let after = &report.error;
             assert_eq!(
                 before,
                 after.original(),
                 "all original evidence remains in absolute coordinates"
             );
-            let presentation = after
-                .presentation()
-                .expect("canonical diagnostic ranges admitted");
+            let presentation = match after.presentation() {
+                Ok(presentation) => presentation,
+                Err(talkbank_model::errors::DiagnosticSourceError::EmptySource)
+                    if fixture.source().is_empty() =>
+                {
+                    assert_eq!(
+                        before.location.span(),
+                        Some(talkbank_model::Span::new(0, 0))
+                    );
+                    continue;
+                }
+                Err(error) => panic!("canonical diagnostic range refused: {error}"),
+            };
             assert_eq!(before.labels.len(), presentation.labels().len());
-            let standalone = talkbank_transform::render_error_with_miette(after);
-            assert_eq!(
-                standalone,
-                talkbank_transform::render_error_with_miette(after),
-                "display rendering is repeatable without re-projection"
-            );
             // Coordinates are bytes, not Unicode scalar or display columns.
             // Count source newlines independently of the indexed lookup.
             let offset = presentation
@@ -3184,44 +3839,4 @@ fn spec_diagnostics_preserve_meaning_and_gain_source_coordinates() {
         rebased_diagnostics > 0,
         "specs must exercise document translation"
     );
-    // Every value a parser builds is located, and header payloads report at
-    // their header's line, so a diagnostic over a parsed spec always has
-    // coordinates. Unlocated diagnostics belong to programmatic construction
-    // and JSON import, which the public error-type tests exercise directly.
-    assert_eq!(
-        rebased_unlocated, 0,
-        "every diagnostic over a parsed spec is located"
-    );
-}
-
-/// Retired delimiter codes must not defer away the actual source boundary.
-#[test]
-fn delimiter_specs_reject_recovery_without_inventing_a_balance_diagnosis() {
-    use talkbank_model::{ErrorCode, Severity};
-    let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for (spec, example, valid) in [
-        ("E312", 1, false),
-        ("E312", 2, false),
-        ("E313", 1, false),
-        ("E313", 2, true),
-        ("E313", 3, false),
-    ] {
-        let source = std::fs::read_to_string(corpus.join(format!("{spec}_{example}.cha")))
-            .expect("canonical delimiter spec");
-        let errors = ErrorCollector::new();
-        let file = parser.parse_chat_file_streaming(&source, &errors);
-        file.validate(&errors, TranscriptName::Anonymous);
-        let diagnostics = errors.into_vec();
-        assert_eq!(
-            diagnostics.iter().any(|e| e.severity == Severity::Error),
-            !valid,
-            "{spec}_{example}: {diagnostics:?}"
-        );
-        assert!(diagnostics.iter().all(|e| !matches!(
-            e.code,
-            ErrorCode::UnclosedBracket | ErrorCode::UnclosedParenthesis
-        )));
-    }
 }

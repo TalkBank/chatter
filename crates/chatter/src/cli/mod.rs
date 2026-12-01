@@ -6,9 +6,9 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 pub(crate) mod args;
 pub(crate) mod catalog;
@@ -18,8 +18,7 @@ mod run;
 pub use args::{
     AlignmentTier, CacheCommands, CheckCommands, ClearMode, ClearScope, Cli, Commands,
     ConvertCommands, DebugCommands, ExperimentalCommands, FixMode, Flag, FlagMode, InspectCommands,
-    JoinRetraceScope, LogFormat, NormalizeCheckArgs, OutputFormat, ReviewCommands, SpeakerCommands,
-    ToJsonCheckArgs, TuiMode,
+    JoinRetraceScope, LogFormat, OutputFormat, ReviewCommands, SpeakerCommands, TuiMode,
 };
 pub use logging::init_tracing;
 pub use run::run;

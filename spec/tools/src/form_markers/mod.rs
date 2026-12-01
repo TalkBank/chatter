@@ -1,4 +1,4 @@
-//! The CHAT special-form-marker registry, and the four artifacts derived from
+//! The CHAT special-form-marker registry, and the three artifacts derived from
 //! it.
 //!
 //! # What this replaced
@@ -20,60 +20,137 @@
 //! # The shape of the cure
 //!
 //! One owner, [`registry`], and renderers, [`render`], that produce each site
-//! from it. The gate below asserts that every committed artifact equals what
-//! the renderer produces, and it calls the RENDERER, not a second description
-//! of the output, so there is nothing for the gate itself to drift from.
+//! from it. The publication command and currency gate consume the same
+//! rendered set.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, ensure};
+
+use crate::artifacts::{GeneratedFiles, Ownership};
+use crate::owned_output::PublicationPlan;
+use crate::repo_paths::RepoRoot;
 
 pub mod registry;
 pub mod render;
 
-#[cfg(test)]
-mod tests {
-    use super::registry::FormMarkerRegistry;
-    use super::registry::RegistryError;
-    use super::render;
-    use crate::repo_paths::{self, RepoRoot};
+/// All form-marker outputs rendered from one checkout's admitted registry.
+pub struct RenderedFormMarkers<'repo> {
+    root: &'repo RepoRoot,
+    marker_count: usize,
+    files: GeneratedFiles,
+}
 
-    /// The checkout under test.
-    fn root() -> RepoRoot {
-        RepoRoot::resolve(None).expect(repo_paths::NOT_A_CHECKOUT)
-    }
-
-    fn load() -> FormMarkerRegistry {
-        FormMarkerRegistry::load(root().as_path()).expect("the committed registry must be valid")
-    }
-
-    /// THE GATE. Every site that carries the marker inventory must equal what
-    /// the registry says it should be.
-    ///
-    /// Iterates `render::OUTPUTS`, the same list the generator binary writes,
-    /// so the gate cannot check a different set of files from the set that is
-    /// produced. Pairing path with renderer by hand in both places was the
-    /// first version, and it type-checked with the wrong renderer.
-    ///
-    /// Proven to fail: deleting a row from the registry, or a line from any of
-    /// the committed files, fails this test naming that file.
-    ///
-    /// NOTE this test lives in the `spec/` workspace, so `just test` does NOT
-    /// run it. It runs under `just test-spec`, `just test-all` and CI.
-    #[test]
-    fn generated_form_marker_sites_are_current() {
-        let registry = load();
-        for output in render::OUTPUTS {
-            let rendered = (output.render)(&registry)
-                .unwrap_or_else(|error| panic!("rendering {}: {error}", output.what));
-            let full = root().join(output.path);
-            let committed = std::fs::read_to_string(&full)
-                .unwrap_or_else(|error| panic!("cannot read {}: {error}", full.display()));
-            assert_eq!(
-                committed, rendered,
-                "{} is stale ({}). Regenerate with `just form-markers-gen`, and if that \
-                 changes the model's shape or doc comments, regenerate the JSON Schema in the \
-                 same commit.",
-                output.path, output.what
+impl<'repo> RenderedFormMarkers<'repo> {
+    /// Render the complete set before admitting any destination for writing.
+    pub fn load(root: &'repo RepoRoot) -> Result<Self> {
+        let registry = registry::FormMarkerRegistry::load(root.as_path()).with_context(|| {
+            format!(
+                "loading the form-marker registry under {}",
+                root.as_path().display()
+            )
+        })?;
+        let mut files = GeneratedFiles::new();
+        for site in render::OUTPUTS {
+            let rendered =
+                (site.render)(&registry).with_context(|| format!("rendering {}", site.what))?;
+            ensure!(
+                files.insert(site.path.into(), rendered).is_none(),
+                "duplicate form-marker output {}",
+                site.path
             );
         }
+        Ok(Self {
+            root,
+            marker_count: registry.markers().len(),
+            files,
+        })
     }
+
+    /// Number of markers in the registry that produced these outputs.
+    pub fn marker_count(&self) -> usize {
+        self.marker_count
+    }
+
+    /// Observe all named destinations and atomically install changed files.
+    pub fn publish(self) -> Result<PublishedFormMarkers<'repo>> {
+        let plan =
+            PublicationPlan::prepare(self.root.as_path(), Ownership::NamedFiles, &self.files)
+                .context("preparing form-marker outputs")?;
+        let mut written = HashSet::new();
+        plan.publish(|path| {
+            written.insert(path);
+        })?
+        .retire()?;
+        Ok(PublishedFormMarkers {
+            root: self.root,
+            written,
+        })
+    }
+}
+
+/// A completed publication with the paths actually installed by this run.
+pub struct PublishedFormMarkers<'repo> {
+    root: &'repo RepoRoot,
+    written: HashSet<PathBuf>,
+}
+
+impl PublishedFormMarkers<'_> {
+    /// Report each site in registry order, including unchanged outputs.
+    pub fn reports(&self) -> impl Iterator<Item = String> + '_ {
+        render::OUTPUTS.iter().map(|site| {
+            let status = if self.written.contains(&self.root.join(site.path)) {
+                "written:  "
+            } else {
+                "unchanged:"
+            };
+            format!("  {status} {} ({})", site.path, site.what)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RenderedFormMarkers;
+    use super::registry::FormMarkerRegistry;
+    use super::registry::RegistryError;
+    use crate::repo_paths::RepoRoot;
+    use anyhow::{Context, Result};
+    use std::path::Path;
+
+    /// Guards: Every committed form-marker artifact equals the bytes admitted for publication.
+    /// Kind: contract
+    /// Not a type: RenderedFormMarkers binds all three paths to the renderers and source registry.
+    ///   The actual committed bytes can drift independently of that complete rendered set.
+    /// State: Reads the checked-in source and three outputs. The Rust renderer uses rustfmt.
+    /// Concurrency: The test borrows the checkout read-only and owns its rendered bytes.
+    #[test]
+    fn generated_form_marker_sites_are_current() -> Result<()> {
+        let root = RepoRoot::resolve(None)?;
+        let outputs = RenderedFormMarkers::load(&root)?;
+        for (relative, rendered) in outputs.files {
+            let full = root.join(&relative);
+            let committed = std::fs::read_to_string(&full)
+                .with_context(|| format!("reading {}", full.display()))?;
+            assert_eq!(
+                committed,
+                rendered,
+                "{} is stale. Regenerate with `just form-markers-gen`, and if that \
+                 changes the model's shape or doc comments, regenerate the JSON Schema in the \
+                 same commit.",
+                relative.display()
+            );
+        }
+        Ok(())
+    }
+
+    // Test concurrency tools-form-markers-isolation: local registries/reports and immutable input
+    // files; generator checks do not publish output.
+
+    // Test state tools-form-markers-state: registry/currency contracts read actual immutable
+    // registry/artifacts; symbol currency invokes real read-only Node checks. Refusal rows use in-
+    // memory JSON/report text.
 
     /// The committed registry parses, and holds the markers the corpus
     /// authority sanctions in `depfile.cut`.
@@ -81,9 +158,16 @@ mod tests {
     /// This is a POLICY test, not an invariant one: it says which markers CHAT
     /// has, which no type can decide. It is the one assertion here that a
     /// reader of a future diff should stop and think about.
+    /// Guards: current registry matches the adjudicated marker vocabulary
+    /// Kind: policy
+    /// Not a type: A unique registry can still admit the wrong vocabulary. The actual authored
+    ///   codes must match the corpus authority's current policy.
+    /// State: [tools-form-markers-state]
+    /// Concurrency: [tools-form-markers-isolation]
     #[test]
-    fn committed_registry_matches_the_sanctioned_set() {
-        let registry = load();
+    fn committed_registry_matches_the_sanctioned_set() -> Result<()> {
+        let root = RepoRoot::resolve(None)?;
+        let registry = FormMarkerRegistry::load(root.as_path())?;
         let markers: Vec<&str> = registry
             .markers()
             .iter()
@@ -100,12 +184,19 @@ mod tests {
              authority in 2024 and must not come back; `@s` is the language suffix, which is a \
              separate construct."
         );
+        Ok(())
     }
 
     /// Two rows cannot claim the same marker. This one survives typing: no
     /// type can see its neighbours.
+    /// Guards: duplicate b marker cannot enter the registry
+    /// Kind: boundary
+    /// Not a type: An admitted registry gives each marker one owner. Raw JSON can repeat the
+    ///   same marker under distinct Rust variants.
+    /// State: [tools-form-markers-state]
+    /// Concurrency: [tools-form-markers-isolation]
     #[test]
-    fn duplicate_markers_are_refused() {
+    fn duplicate_markers_are_refused() -> Result<()> {
         let json = r#"{
             "version": 1,
             "description": "seeded",
@@ -119,17 +210,20 @@ mod tests {
                  "example_note": null, "label": "forbidden"}
             ]
         }"#;
-        let error = FormMarkerRegistry::from_json(json).expect_err("a duplicate must be refused");
+        let Err(error) = FormMarkerRegistry::from_json(json) else {
+            anyhow::bail!("registry admitted a duplicate marker");
+        };
         assert!(
             matches!(
                 error,
                 RegistryError::Duplicate {
                     field: "marker",
-                    ..
-                }
+                    ref value,
+                } if value == "b"
             ),
             "expected a duplicate-marker error, got: {error}"
         );
+        Ok(())
     }
 
     /// The newtypes' `TryFrom` must actually run during deserialization.
@@ -138,8 +232,14 @@ mod tests {
     /// dropped without any compile error: the field would still be a
     /// `MarkerCode`, and every invariant it advertises would silently stop
     /// being checked. This tests the WIRING, not the predicate.
+    /// Guards: @B cannot bypass marker grammar through JSON
+    /// Kind: wire
+    /// Not a type: MarkerCode owns the lowercase grammar once admitted. External JSON can
+    ///   still supply `@B`, so decoding must route the field through the checked constructor.
+    /// State: [tools-form-markers-state]
+    /// Concurrency: [tools-form-markers-isolation]
     #[test]
-    fn marker_code_invariant_is_enforced_through_serde() {
+    fn marker_code_invariant_is_enforced_through_serde() -> Result<()> {
         let json = r#"{
             "version": 1,
             "description": "seeded",
@@ -150,141 +250,139 @@ mod tests {
                  "example_note": null, "label": "forbidden"}
             ]
         }"#;
-        let error =
-            FormMarkerRegistry::from_json(json).expect_err("`@B` is not a valid marker code");
+        let Err(error) = FormMarkerRegistry::from_json(json) else {
+            anyhow::bail!("registry admitted a marker outside its lexical grammar");
+        };
         assert!(
             error.to_string().contains("@B"),
             "the error should quote the offending code, got: {error}"
         );
+        Ok(())
     }
 
-    /// The OTHER registry in `spec/` is gated too.
-    ///
-    /// `spec/symbols/symbol_registry.json` generates three files (a JS module
-    /// the grammar imports, and two Rust symbol-set modules) and had ZERO drift
-    /// protection: no test compared any of them against the registry, and
-    /// neither `just symbols-gen` nor its validator ran in CI, so a hand-edit
-    /// to a generated symbol set was undetectable. By the form-marker
-    /// registry's own argument that is the older and larger hole, so it is
-    /// closed here rather than left as an observation.
-    ///
-    /// This runs the REAL generators in `--check` mode rather than
-    /// re-describing their output, for the same reason the form-marker gate
-    /// calls its renderers: a second description is a second thing to drift.
-    /// They are still JS, so this shells out; porting them to Rust is a
-    /// separate decision, and the gate should not wait on it.
-    ///
-    /// Adding this immediately found live drift: the Rust outputs were
-    /// rustfmt-wrapped in the tree and unwrapped by the generator, so `just
-    /// fmt` and `just symbols-gen` each undid the other. The generator now
-    /// formats its Rust output, exactly as `render_rust` does here.
-    ///
-    /// The script list is DISCOVERED, not written down. It used to name two
-    /// generators, so the two added on 2026-08-20 (the CA types and the book
-    /// tables) would have been ungated by omission, which is how a gate quietly
-    /// stops covering the thing it is named for. Any `spec/symbols/generate_*.js`
-    /// is now in scope the moment it exists.
+    /// Guards: A Rust keyword or an unknown nested label field cannot enter form-marker rendering.
+    /// Kind: wire
+    /// Not a type: VariantName and LabelPolicy carry the renderable shape after admission.
+    ///   The JSON reader still has to route arbitrary external bytes through those boundaries.
+    /// State: Each raw row is loaded from an in-memory registry with its own source.
+    /// Concurrency: The bad rows share no mutable state.
     #[test]
-    fn generated_symbol_sets_are_current() {
-        let symbols_dir = root().join("spec").join("symbols");
-        let mut scripts: Vec<String> = std::fs::read_dir(&symbols_dir)
-            .unwrap_or_else(|error| panic!("cannot read {}: {error}", symbols_dir.display()))
-            .filter_map(|entry| entry.ok())
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| name.starts_with("generate_") && name.ends_with(".js"))
-            .collect();
+    fn unrenderable_form_marker_rows_are_refused() -> Result<()> {
+        use serde_json::json;
+
+        let mut admitted = Vec::new();
+        for (variant, label, expected) in [
+            ("Self", json!("forbidden"), "variant name"),
+            (
+                "B",
+                json!({"required": {"example_label": "tag", "old_label": "retired"}}),
+                "old_label",
+            ),
+        ] {
+            let source = json!({
+                "version": 1,
+                "description": "fixture",
+                "authorities": {},
+                "markers": [{
+                    "marker": "b",
+                    "variant": variant,
+                    "gloss": "Babbling",
+                    "example_stem": "abame",
+                    "label": label
+                }]
+            });
+            match FormMarkerRegistry::from_json(&source.to_string()) {
+                Ok(_) => admitted.push(expected),
+                Err(RegistryError::Parse { source }) => {
+                    assert!(source.to_string().contains(expected), "{source}");
+                }
+                Err(error) => anyhow::bail!("unexpected registry refusal: {error}"),
+            }
+        }
+        anyhow::ensure!(admitted.is_empty(), "registry admitted {admitted:?}");
+        Ok(())
+    }
+
+    /// Guards: Every discovered Node generator checks current artifacts and names an output.
+    /// Kind: contract
+    /// Not a type: Discovery happens in the actual checkout. A successful subprocess must
+    ///   attest to an artifact in its own report, and the committed bytes can drift.
+    /// State: Runs the repository's Node generators with their real inputs in read-only check
+    ///   mode. Rust outputs are checked through the generator's actual rustfmt invocation.
+    /// Concurrency: Each command owns its output and only reads from the checkout.
+    #[test]
+    fn generated_symbol_sets_are_current() -> Result<()> {
+        let root = RepoRoot::resolve(None)?;
+        let symbols_dir = root.join("spec").join("symbols");
+        let mut scripts = Vec::new();
+        for entry in std::fs::read_dir(&symbols_dir)? {
+            let entry = entry?;
+            let file_name = entry.file_name();
+            let Some(name) = file_name.to_str() else {
+                continue;
+            };
+            if name.starts_with("generate_") && name.ends_with(".js") {
+                let path = entry.path();
+                anyhow::ensure!(
+                    entry.file_type()?.is_file(),
+                    "generator is not a file: {}",
+                    path.display()
+                );
+                scripts.push(path);
+            }
+        }
         scripts.sort();
+        let Some((first, rest)) = scripts.split_first() else {
+            anyhow::bail!("no symbol generators found in {}", symbols_dir.display());
+        };
 
-        // Each successful process must supply its own nonempty artifact report.
-        // Aggregating first lets a silent generator borrow another's evidence.
-        let mut reports = Vec::new();
-
-        for script in &scripts {
-            let path = symbols_dir.join(script);
+        for script in std::iter::once(first).chain(rest) {
             let output = std::process::Command::new("node")
-                .arg(&path)
+                .arg(script)
                 .arg("--check")
                 .output()
-                .unwrap_or_else(|error| panic!("cannot run node for {}: {error}", path.display()));
-            assert!(
+                .with_context(|| format!("running node for {}", script.display()))?;
+            anyhow::ensure!(
                 output.status.success(),
-                "{script} reports the symbol-set outputs stale. Regenerate with \
-                 `just symbols-gen`.\n{}",
-                String::from_utf8_lossy(&output.stderr)
+                "symbol generator {} failed check mode: {}",
+                script.display(),
+                String::from_utf8_lossy(&output.stderr),
             );
-            reports.push((
-                script.as_str(),
-                String::from_utf8_lossy(&output.stdout).into_owned(),
-            ));
+            check_symbol_report(script, &String::from_utf8(output.stdout)?)?;
         }
-
-        verified_symbol_artifacts(
-            reports
-                .iter()
-                .map(|(script, report)| (*script, report.as_str())),
-        )
-        .expect("every symbol generator must report checked artifacts");
+        Ok(())
     }
 
-    fn verified_symbol_artifacts<'a>(
-        reports: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) -> Result<std::num::NonZeroUsize, String> {
-        let mut total = 0usize;
-        for (script, report) in reports {
-            let count = report
-                .lines()
-                .filter_map(|line| line.strip_prefix("current: "))
-                .filter(|path| !path.trim().is_empty())
-                .count();
-            let verified = std::num::NonZeroUsize::new(count)
-                .ok_or_else(|| format!("{script} reported no checked artifacts"))?;
-            total = total
-                .checked_add(verified.get())
-                .ok_or_else(|| "artifact report count overflow".to_owned())?;
-        }
-        std::num::NonZeroUsize::new(total)
-            .ok_or_else(|| "no symbol generators reported checked artifacts".to_owned())
-    }
-
-    #[test]
-    fn symbol_reports_require_evidence_from_each_generator() {
-        let reports = [
-            (
-                "generate_sets.js",
-                "current: grammar/src/generated_symbol_sets.js\n",
-            ),
-            ("generate_types.js", ""),
-        ];
-        let error = verified_symbol_artifacts(reports)
-            .expect_err("a silent generator must not borrow another generator's evidence");
-        assert!(error.contains("generate_types.js"), "{error}");
-    }
-
-    #[test]
-    fn symbol_reports_reject_empty_discovery_and_unnamed_artifacts() {
-        assert!(verified_symbol_artifacts([]).is_err());
-        for report in ["", "finished successfully\n", "current:\n", "current: \t\n"] {
-            let error = verified_symbol_artifacts([("generate_empty.js", report)])
-                .expect_err("success without a named checked artifact is not evidence");
-            assert!(error.contains("generate_empty.js"), "{error}");
-        }
-    }
-
-    #[test]
-    fn symbol_reports_accept_multiple_generators_and_artifacts() {
-        let reports = [
-            (
-                "generate_sets.js",
-                "current: grammar/src/generated_symbol_sets.js\ncurrent: model.rs\n",
-            ),
-            ("generate_types.js", "checking types\ncurrent: types.rs\n"),
-        ];
-        assert_eq!(
-            verified_symbol_artifacts(reports)
-                .expect("complete reports")
-                .get(),
-            3
+    /// The report is admitted while the producing command is still its sole owner.
+    fn check_symbol_report(generator: &Path, report: &str) -> Result<()> {
+        let named = report
+            .lines()
+            .filter_map(|line| line.strip_prefix("current: "))
+            .any(|path| !path.trim().is_empty());
+        anyhow::ensure!(
+            named,
+            "{} reported no checked artifact",
+            generator.display()
         );
+        Ok(())
+    }
+
+    /// Guards: Raw stdout cannot establish currency with an unnamed artifact.
+    /// Kind: wire
+    /// Not a type: Each invocation checks its own report. External output can still omit
+    ///   the current line or give it an empty artifact name.
+    /// State: Raw report strings in memory.
+    /// Concurrency: Each case owns its observation.
+    #[test]
+    fn symbol_reports_reject_unnamed_artifacts() -> Result<()> {
+        let generator = Path::new("generate_empty.js");
+        for report in ["", "finished successfully\n", "current:\n", "current: \t\n"] {
+            let Err(error) = check_symbol_report(generator, report) else {
+                anyhow::bail!("generator without an artifact was admitted: {report:?}");
+            };
+            assert!(error.to_string().contains("generate_empty.js"), "{error}");
+        }
+        Ok(())
     }
 
     /// An unknown field is a rename that missed a site, so it fails rather than
@@ -293,8 +391,14 @@ mod tests {
     /// This is how the `example_meaning` to `example_note` rename was caught
     /// while this registry was being built: without it, a renamed field reads
     /// as an absent one and every site silently loses the text.
+    /// Guards: stale example_meaning key fails strict registry decoding
+    /// Kind: wire
+    /// Not a type: The admitted row contains the current example-note field. External JSON can
+    ///   still supply the retired key, which must cause decoding to fail rather than drop text.
+    /// State: [tools-form-markers-state]
+    /// Concurrency: [tools-form-markers-isolation]
     #[test]
-    fn unknown_fields_are_refused() {
+    fn unknown_fields_are_refused() -> Result<()> {
         let json = r#"{
             "version": 1,
             "description": "seeded",
@@ -306,6 +410,10 @@ mod tests {
                  "example_meaning": "stale name"}
             ]
         }"#;
-        FormMarkerRegistry::from_json(json).expect_err("an unknown field must be refused");
+        let Err(RegistryError::Parse { source }) = FormMarkerRegistry::from_json(json) else {
+            anyhow::bail!("marker row did not fail strict decoding");
+        };
+        assert!(source.to_string().contains("example_meaning"), "{source}");
+        Ok(())
     }
 }

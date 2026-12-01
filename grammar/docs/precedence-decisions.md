@@ -133,7 +133,7 @@ const WORD_SEGMENT_FORBIDDEN_REST = WORD_SEGMENT_FORBIDDEN_REST_BASE
 `0` is excluded from the first character only (omission prefix).
 `200` and `h0me` can be recognized as lexical segments because `0` can occur
 in non-initial positions. Recognition is not validity: digit/language policy
-has its own [E220 specification](../../spec/errors/E220.md).
+has its own [E220 rule page](../../spec/rules/E220/README.md).
 
 ### Historical note
 

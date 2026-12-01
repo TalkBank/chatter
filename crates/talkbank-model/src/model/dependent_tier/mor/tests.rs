@@ -10,67 +10,49 @@
 use super::*;
 use crate::WriteChat;
 
-/// Builds a single-chunk `%mor` item.
-#[test]
-fn test_mor_simple_word() {
-    let word = MorWord::new(PosCategory::new("pron"), "I");
-    let mor = Mor::new(word);
-
-    assert_eq!(mor.count_chunks(), 1);
-    assert!(mor.post_clitics.is_empty());
-}
-
-/// Adds one post-clitic chunk to a `%mor` item.
-#[test]
-fn test_mor_with_post_clitic() {
-    let main_word = MorWord::new(PosCategory::new("pron"), "it");
-    let post_word =
-        MorWord::new(PosCategory::new("aux"), "be").with_feature(MorFeature::new("Fin"));
-
-    let mor = Mor::new(main_word).with_post_clitic(post_word);
-
-    assert_eq!(mor.count_chunks(), 2); // main + post-clitic
-    assert_eq!(mor.post_clitics.len(), 1);
-}
-
 /// Serializes a `%mor` item with inflectional features.
+/// Guards: A plural noun item writes its POS lemma and feature separators.
+/// Kind: wire
+/// Not a type: Owned typed POS stem and ordered feature payloads define morphology item
+///   composition. The noun dog Plur inputs must serialize exactly noun-pipe-dog-hyphen-Plur.
+/// State: none
+/// Concurrency: none
 #[test]
-fn test_mor_write_chat() {
-    let word = MorWord::new(PosCategory::new("noun"), "dog").with_feature(MorFeature::new("Plur"));
+fn test_mor_write_chat() -> Result<(), Box<dyn std::error::Error>> {
+    let word = MorWord::new(
+        PosCategory::from(crate::pos_category!("noun")),
+        MorStem::new("dog")?,
+    )
+    .with_features(MorFeatures::from_written(["Plur"])?);
     let mor = Mor::new(word);
     assert_eq!(mor.to_chat_string(), "noun|dog-Plur");
+    Ok(())
 }
 
 /// Serializes `%mor` item plus post-clitic in CHAT format.
+/// Guards: Post-clitic morphology preserves feature order and tilde attachment.
+/// Kind: wire
+/// Not a type: Owned typed POS stem and ordered feature payloads define morphology item
+///   composition. The pronoun and auxiliary payloads must emit their complete ordered feature
+///   strings with one tilde.
+/// State: none
+/// Concurrency: none
 #[test]
-fn test_mor_write_chat_with_post_clitic() {
-    let main = MorWord::new(PosCategory::new("pron"), "she")
-        .with_feature(MorFeature::new("Prs"))
-        .with_feature(MorFeature::new("Nom"))
-        .with_feature(MorFeature::new("S3"));
-    let post = MorWord::new(PosCategory::new("aux"), "be")
-        .with_feature(MorFeature::new("Fin"))
-        .with_feature(MorFeature::new("Ind"))
-        .with_feature(MorFeature::new("Pres"))
-        .with_feature(MorFeature::new("S3"));
+fn test_mor_write_chat_with_post_clitic() -> Result<(), Box<dyn std::error::Error>> {
+    let main = MorWord::new(
+        PosCategory::from(crate::pos_category!("pron")),
+        MorStem::new("she")?,
+    )
+    .with_features(MorFeatures::from_written(["Prs", "Nom", "S3"])?);
+    let post = MorWord::new(
+        PosCategory::from(crate::pos_category!("aux")),
+        MorStem::new("be")?,
+    )
+    .with_features(MorFeatures::from_written(["Fin", "Ind", "Pres", "S3"])?);
     let mor = Mor::new(main).with_post_clitic(post);
     assert_eq!(
         mor.to_chat_string(),
         "pron|she-Prs-Nom-S3~aux|be-Fin-Ind-Pres-S3"
     );
-}
-
-/// Preserves feature ordering on `MorWord`.
-#[test]
-fn test_mor_word_features() {
-    let word = MorWord::new(PosCategory::new("verb"), "run")
-        .with_feature(MorFeature::new("Fin"))
-        .with_feature(MorFeature::new("Ind"))
-        .with_feature(MorFeature::new("Pres"))
-        .with_feature(MorFeature::new("S3"));
-
-    assert_eq!(word.pos.as_str(), "verb");
-    assert_eq!(word.lemma.as_str(), "run");
-    assert_eq!(word.features.len(), 4);
-    assert_eq!(word.features[0].value(), "Fin");
+    Ok(())
 }

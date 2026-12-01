@@ -1,16 +1,20 @@
 //! Derived metadata pipelines attached to `Utterance`.
 //!
-//! This module hosts computations that augment parsed utterances with runtime
-//! metadata used by validation, diagnostics, and downstream tooling.
-//! Input is the parsed utterance (`main` + dependent tiers); output is stored
-//! on runtime metadata fields in [`crate::model::Utterance`].
+//! Alignment computations remain attached to their utterance owner. Language
+//! analysis returns a completed immutable observation borrowing its inputs.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Languages_Header>
 
 mod alignment;
 mod language;
-#[cfg(test)]
-mod tests;
+
+pub(crate) use alignment::{
+    PhoalnSlots, PhoalnWordBinding, RecoveredTier, SourceSlotCount, recovered_tiers_warning,
+};
+
+pub use language::{DocumentLanguages, ResolvedUtteranceLanguages};
+
+pub(crate) use language::UtteranceLanguageInput;

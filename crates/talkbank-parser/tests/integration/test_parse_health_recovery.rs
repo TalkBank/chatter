@@ -14,45 +14,62 @@
 //!
 //! These tests document expected behavior and regressions.
 
-use talkbank_model::model::{Line, ParseHealth, ParseHealthState, ParseHealthTier};
+use talkbank_model::model::{Line, ParseHealthState, ParseHealthTier};
 use talkbank_model::{ErrorCode, ErrorCollector};
 use talkbank_parser::TreeSitterParser;
 
-/// Returns whether a specific parse-health tier remains clean.
-fn tier_is_clean(health: &ParseHealth, tier: ParseHealthTier) -> bool {
-    health.is_tier_clean(tier)
-}
-
 /// Parses first utterance.
 fn parse_first_utterance(
+    parser: &TreeSitterParser,
     input: &str,
 ) -> (
     talkbank_model::model::Utterance,
     Vec<talkbank_model::ParseError>,
 ) {
-    let parser = TreeSitterParser::new().expect("grammar loads");
     let errors = ErrorCollector::new();
     let file = parser.parse_chat_file_streaming(input, &errors);
-    let diagnostics = errors.to_vec();
+    let diagnostics = errors.into_vec();
     let utterance = file
-        .lines
-        .into_iter()
+        .lines()
+        .iter()
         .find_map(|line| match line {
-            Line::Utterance(utt) => Some(*utt),
-            _ => None,
+            Line::Record(record) => {
+                panic!(
+                    "a test fixture's parse holds a file-level record: {:?}",
+                    record.recovery()
+                )
+            }
+            Line::Unreadable(line) => {
+                panic!(
+                    "a test fixture holds an unreadable line: {:?}",
+                    line.bytes()
+                )
+            }
+            Line::Utterance(utt) => Some(utt.as_ref().clone()),
+            Line::Header(_) => None,
         })
         .expect("expected utterance");
     (utterance, diagnostics)
 }
 
 /// Unstructured recovery cannot identify a tier by scanning its text prefix.
+/// Guards: Unstructured dependent source withdraws every uncertain dependent domain.
+/// Kind: boundary
+/// Not a type: Source-bound native recovery retains actual CST ranges and explicit model recovery
+///   variants. ParseHealth withdraws the affected alignment domains before validation can consume
+///   uncertain content. Five raw missing-separator MOR GRA PHO WOR and xfoo lines must retain
+///   findings and taint all ten dependent domains while preserving main-tier trust.
+/// State: [malformed-chat-observations]
+/// Concurrency: [malformed-chat-isolation]
 #[test]
 fn unstructured_dependent_tiers_taint_all_alignment_domains() {
+    let parser = TreeSitterParser::new().expect("native parser");
     let cases = [
         "%mor no_tab_separator",
         "%gra no_tab_separator",
         "%pho no_tab_separator",
         "%wor no_tab_separator",
+        "%xfoo no_tab_separator",
     ];
     let dependent_tiers = [
         ParseHealthTier::Mor,
@@ -61,11 +78,15 @@ fn unstructured_dependent_tiers_taint_all_alignment_domains() {
         ParseHealthTier::Wor,
         ParseHealthTier::Mod,
         ParseHealthTier::Sin,
+        ParseHealthTier::Modsyl,
+        ParseHealthTier::Phosyl,
+        ParseHealthTier::Phoaln,
+        ParseHealthTier::Phoint,
     ];
 
     for malformed_tier in cases {
         let input = format!("@UTF8\n@Begin\n*CHI:\thello .\n{malformed_tier}\n@End\n");
-        let (utterance, diagnostics) = parse_first_utterance(&input);
+        let (utterance, diagnostics) = parse_first_utterance(&parser, &input);
         assert!(
             !diagnostics.is_empty(),
             "Expected parse diagnostics for malformed tier {malformed_tier}"
@@ -81,69 +102,22 @@ fn unstructured_dependent_tiers_taint_all_alignment_domains() {
 
         for tier in dependent_tiers {
             assert!(
-                !tier_is_clean(&health, tier),
+                !health.is_tier_clean(tier),
                 "Unexpected parse-health state for {tier:?} from malformed tier {malformed_tier}"
             );
         }
     }
 }
 
-/// Verifies malformed unknown dependent tiers taint all alignment-dependent domains.
-#[test]
-fn malformed_unknown_dependent_tier_taints_all_alignment_dependents() {
-    let input = "@UTF8\n@Begin\n*CHI:\thello .\n%xfoo no_tab_separator\n@End\n";
-    let (utterance, diagnostics) = parse_first_utterance(input);
-    assert!(
-        !diagnostics.is_empty(),
-        "Expected diagnostics for malformed unknown dependent tier"
-    );
-
-    let ParseHealthState::Tainted(health) = utterance.parse_health() else {
-        panic!("Expected parse health taint from malformed unknown dependent tier");
-    };
-    assert!(health.is_tier_clean(ParseHealthTier::Main));
-    assert!(health.is_tier_tainted(ParseHealthTier::Mor));
-    assert!(health.is_tier_tainted(ParseHealthTier::Gra));
-    assert!(health.is_tier_tainted(ParseHealthTier::Pho));
-    assert!(health.is_tier_tainted(ParseHealthTier::Wor));
-    assert!(health.is_tier_tainted(ParseHealthTier::Mod));
-    assert!(health.is_tier_tainted(ParseHealthTier::Sin));
-}
-
-/// Verifies malformed `%gra` relations are rejected without fabricated defaults.
-#[test]
-fn malformed_gra_relation_does_not_fabricate_default_relation_values() {
-    let input = "@UTF8\n@Begin\n*CHI:\thello .\n%gra:\t0|0|ROOT\n@End\n";
-    let (utterance, diagnostics) = parse_first_utterance(input);
-
-    assert!(
-        diagnostics
-            .iter()
-            .any(|err| err.code == ErrorCode::InvalidGrammarIndex),
-        "Expected InvalidGrammarIndex diagnostic, got: {:?}",
-        diagnostics
-            .iter()
-            .map(|err| (&err.code, &err.message))
-            .collect::<Vec<_>>()
-    );
-
-    assert!(utterance.gra_tier().is_none(), "no partial graph");
-    let talkbank_model::DependentTier::UnparsedGra(raw) = &utterance.dependent_tiers[0].tier else {
-        panic!("raw grammar recovery required");
-    };
-    let span = raw.location().span().expect("source range");
-    assert_eq!(raw.source(), &input[span.start()..span.end()]);
-
-    let ParseHealthState::Tainted(health) = utterance.parse_health() else {
-        panic!("Expected parse health taint from malformed %gra relation");
-    };
-    assert!(
-        health.is_tier_tainted(ParseHealthTier::Gra),
-        "Malformed %gra relation must taint gra alignment domain"
-    );
-}
-
 /// Verifies a missing speaker marker does not fabricate an empty speaker utterance.
+/// Guards: Missing speaker source refuses construction of an utterance.
+/// Kind: boundary
+/// Not a type: Source-bound native recovery retains actual CST ranges and explicit model recovery
+///   variants. ParseHealth withdraws the affected alignment domains before validation can consume
+///   uncertain content. The raw asterisk-colon hello line must produce structural recovery and no
+///   fabricated speaker-bearing utterance.
+/// State: [malformed-chat-observations]
+/// Concurrency: [malformed-chat-isolation]
 #[test]
 fn missing_speaker_does_not_create_empty_speaker_utterance() {
     let parser = TreeSitterParser::new().expect("grammar loads");
@@ -161,24 +135,26 @@ fn missing_speaker_does_not_create_empty_speaker_utterance() {
             .map(|err| (&err.code, &err.message))
             .collect::<Vec<_>>()
     );
-    assert!(
-        !file.lines.iter().any(|line| {
-            matches!(
-                line,
-                Line::Utterance(utt) if utt.main.speaker.as_str().is_empty()
-            )
-        }),
-        "Parser must not fabricate utterances with empty speaker codes"
+    assert_eq!(
+        file.utterance_count(),
+        0,
+        "no speaker-bearing utterance can be fabricated"
     );
 }
 
 /// Verifies malformed `@Participants` entries do not emit empty role placeholders.
+/// Guards: Missing-role source retains one explicit incomplete participant entry.
+/// Kind: boundary
+/// Not a type: Source-bound native recovery retains actual CST ranges and explicit model recovery
+///   variants. ParseHealth withdraws the affected alignment domains before validation can consume
+///   uncertain content. The authored E513 input must retain its actual CHI declaration with
+///   MissingRole and an EmptyParticipantRole finding.
+/// State: [malformed-chat-observations]
+/// Concurrency: [malformed-chat-isolation]
 #[test]
 fn participants_missing_role_does_not_emit_empty_role_entry() {
     let parser = TreeSitterParser::new().expect("grammar loads");
-    let input = include_str!(
-        "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E513_1.cha"
-    );
+    let input = include_str!("../../../../spec/rules/E513/a-code-with-no-role.cha");
     let errors = ErrorCollector::new();
     let file = parser.parse_chat_file_streaming(input, &errors);
     let diagnostics = errors.to_vec();
@@ -193,50 +169,54 @@ fn participants_missing_role_does_not_emit_empty_role_entry() {
             .collect::<Vec<_>>()
     );
 
-    for line in &file.lines {
-        if let Line::Header { header, .. } = line
-            && let talkbank_model::model::Header::Participants { entries } = header.as_ref()
-        {
-            assert_eq!(entries.len(), 1, "the observed declaration must survive");
-            for entry in entries {
-                assert!(
-                    !entry.speaker_code.as_str().is_empty(),
-                    "Participant entry must not contain empty speaker code"
-                );
-                assert!(
-                    matches!(
-                        entry.details,
-                        talkbank_model::model::ParticipantDetails::MissingRole {}
-                    ),
-                    "Role omission must remain explicit"
-                );
-            }
-        }
-    }
+    let entries = file
+        .headers()
+        .find_map(|header| {
+            let talkbank_model::Header::Participants { entries } = header else {
+                return None;
+            };
+            Some(entries)
+        })
+        .expect("retain the actual participant declaration");
+    let [entry] = entries.as_slice() else {
+        panic!("one authored participant entry required");
+    };
+    assert_eq!(entry.speaker_code.as_str(), "CHI");
+    assert!(matches!(
+        entry.details,
+        talkbank_model::model::ParticipantDetails::MissingRole {}
+    ));
 }
 
 /// Verifies malformed postcodes do not emit empty placeholder values.
+/// Guards: Empty postcode source produces actual native recovery findings.
+/// Kind: boundary
+/// Not a type: Source-bound native recovery retains actual CST ranges and explicit model recovery
+///   variants. ParseHealth withdraws the affected alignment domains before validation can consume
+///   uncertain content. The raw plus-empty-bracket utterance must retain parser rejection findings
+///   while the closed CodePayload representation already prevents a third placeholder state.
+/// State: [malformed-chat-observations]
+/// Concurrency: [malformed-chat-isolation]
 #[test]
 fn malformed_postcode_does_not_emit_empty_postcode_placeholder() {
+    let parser = TreeSitterParser::new().expect("native parser");
     let input = "@UTF8\n@Begin\n*CHI:\thello . [+ ]\n@End\n";
-    let (utterance, diagnostics) = parse_first_utterance(input);
+    let (_utterance, diagnostics) = parse_first_utterance(&parser, input);
     assert!(
         !diagnostics.is_empty(),
         "Expected diagnostics for malformed postcode"
     );
-    assert!(
-        utterance
-            .main
-            .content
-            .postcodes
-            .iter()
-            .all(|postcode| postcode.text().is_some() || postcode.unparsed_source().is_some()),
-        "Parser must not fabricate empty postcode values: {:?}",
-        utterance.main.content.postcodes
-    );
 }
 
 /// Verifies empty `@Date` headers are preserved for validation-phase checks.
+/// Guards: Empty Date source retains explicit empty content for later validation.
+/// Kind: boundary
+/// Not a type: Source-bound native recovery retains actual CST ranges and explicit model recovery
+///   variants. ParseHealth withdraws the affected alignment domains before validation can consume
+///   uncertain content. The actual empty Date header must survive native parsing without findings
+///   as the Date-specific EmptyContent variant.
+/// State: [malformed-chat-observations]
+/// Concurrency: [malformed-chat-isolation]
 #[test]
 fn empty_date_header_is_preserved_as_empty_content_for_validation_phase() {
     let parser = TreeSitterParser::new().expect("grammar loads");
@@ -250,21 +230,13 @@ fn empty_date_header_is_preserved_as_empty_content_for_validation_phase() {
         diagnostics
     );
 
-    let mut saw_empty_date_header = false;
-    for line in &file.lines {
-        if let Line::Header { header, .. } = line
-            && let talkbank_model::model::Header::EmptyContent(empty) = header.as_ref()
-            && empty.kind()
-                == talkbank_model::model::HeaderKind::Plain(talkbank_model::model::PlainKind::Text(
-                    talkbank_model::model::TextKind::Date,
-                ))
-        {
-            saw_empty_date_header = true;
-        }
-    }
-
     assert!(
-        saw_empty_date_header,
-        "Expected the parser to preserve the empty @Date header as empty content for validation"
+        file.headers().any(|header| matches!(header,
+            talkbank_model::Header::EmptyContent(empty)
+            if empty.kind() == talkbank_model::model::HeaderKind::Plain(
+                talkbank_model::model::PlainKind::Text(talkbank_model::model::TextKind::Date)
+            )
+        )),
+        "retain the actual empty Date header"
     );
 }

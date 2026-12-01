@@ -1,284 +1,132 @@
-//! Legacy main-tier and utterance fragment parity tests against the reference corpus.
-//!
-//! These tests ensure `parse_main_tier()` and `parse_utterance()` match the same
-//! parser's whole-file AST on real utterances drawn from the sacred reference corpus.
-//!
-//! This is still useful for auditing synthetic fragment behavior, but it should
-//! not be treated as the long-term oracle for direct-parser fragment semantics.
-
-use std::fs;
-use std::path::PathBuf;
-
-use talkbank_model::ChatOptionFlag;
-use talkbank_model::ErrorCollector;
-use talkbank_model::model::{Line, SemanticEq};
-use talkbank_model::{FragmentSemanticContext, ParseOutcome};
+//! Whole-file and fragment agreement with the originating typed CHAT options.
+use super::observation::CleanFragment;
+use talkbank_model::ChatParser;
+use talkbank_model::model::SemanticEq;
+use talkbank_model::{CompletedDiagnostics, ErrorCollector, FragmentSemanticContext, ParseOutcome};
+use talkbank_parser::TreeSitterParser;
+use talkbank_parser_tests::chat_corpus::ChatCorpus;
 use talkbank_parser_tests::test_error::TestError;
 
-use super::parser_impl::parser_suite;
+// Test concurrency parser-suite-main-and-utterance-roundtrip-isolation: shared immutable fixture
+// admission uses OnceLock; each contextual observation has its own parser result, semantic context
+// and findings.
 
-fn reference_root() -> PathBuf {
-    let mut full = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("crates/talkbank-parser-tests");
-    full.push("../../corpus/reference");
-    full
-}
+// Test state parser-suite-main-and-utterance-roundtrip-state: immutable canonical reference files
+// for whole-file controls; literal fragment bytes and local native parser for the CA policy pair.
 
-fn reference_file(path: &str) -> PathBuf {
-    let mut full = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("crates/talkbank-parser-tests");
-    full.push(path);
-    full
-}
-
-fn collect_reference_files() -> Result<Vec<PathBuf>, TestError> {
-    let mut files = Vec::new();
-    for entry in walkdir::WalkDir::new(reference_root()) {
-        let entry = entry.map_err(|err| TestError::Failure(format!("walkdir failure: {err}")))?;
-        if entry.file_type().is_file() && entry.path().extension().is_some_and(|ext| ext == "cha") {
-            files.push(entry.into_path());
-        }
-    }
-    files.sort();
-    Ok(files)
-}
-
-fn relative_display(path: &std::path::Path) -> String {
-    let root = reference_root();
-    path.strip_prefix(&root)
-        .unwrap_or(path)
-        .display()
-        .to_string()
-}
-
-fn source_uses_file_context_options(source: &str) -> bool {
-    source.lines().any(|line| line.starts_with("@Options:\t"))
-}
-
+/// Guards: Every reference main tier preserves its originating typed context
+/// Kind: contract
+/// Not a type: ChatFixture retains its exact source and a shared CleanTreeSitterFixture, which
+///   privately admits zero native findings. Consumers borrow headers and tiers from that owner;
+///   CleanFragment admits each distinct fragment operation with its own complete findings.
+///   Main-tier context is derived from the originating file's typed options instead of raw text or
+///   a skip flag. Actual source turns in all 167 files, including the 21 formerly skipped
+///   option-bearing files, must retain their semantic content through contextual fragment parsing.
+/// State: [parser-suite-main-and-utterance-roundtrip-state]
+/// Concurrency: [parser-suite-main-and-utterance-roundtrip-isolation]
 #[test]
 fn reference_main_tiers_roundtrip_for_every_parser() -> Result<(), TestError> {
-    let files = collect_reference_files()?;
-
-    for parser in parser_suite()? {
-        for path in &files {
-            let source = fs::read_to_string(path).map_err(|err| {
-                TestError::Failure(format!("failed to read {}: {err}", path.display()))
+    let parser = TreeSitterParser::new()?;
+    let corpus = ChatCorpus::reference()?;
+    let mut turns = 0;
+    for fixture in corpus.fixtures() {
+        let file = fixture
+            .parsed_tree_sitter(&parser)
+            .expect("admitted reference");
+        let context = FragmentSemanticContext::from_flags(file.option_flags());
+        for utterance in file.utterances() {
+            let source = utterance.main.to_chat();
+            let observed = CleanFragment::observe(&source, |text, errors| {
+                parser.parse_main_tier_with_context(text, 0, &context, errors)
             })?;
-
-            // `parse_main_tier()` is a context-free fragment API. Files with
-            // `@Options:` can change whole-file main-tier semantics (for example
-            // CA omission normalization), so they are audited separately rather
-            // than being treated as parity failures here.
-            if source_uses_file_context_options(&source) {
-                continue;
-            }
-
-            let file_errors = ErrorCollector::new();
-            let parsed_file = match parser.parse_chat_file_fragment(&source, 0, &file_errors) {
-                ParseOutcome::Parsed(file) => file,
-                ParseOutcome::Rejected => {
-                    return Err(TestError::Failure(format!(
-                        "[{}] rejected whole-file parse for {}",
-                        "tree-sitter",
-                        path.display()
-                    )));
-                }
-            };
-
-            if !file_errors.is_empty() {
-                return Err(TestError::Failure(format!(
-                    "[{}] whole-file parse errors for {}: {:?}",
-                    "tree-sitter",
-                    path.display(),
-                    file_errors.to_vec()
-                )));
-            }
-
-            for utterance in parsed_file.utterances() {
-                let main_line = utterance.main.to_chat();
-                let main_errors = ErrorCollector::new();
-                let reparsed = match parser.parse_main_tier_fragment(&main_line, 0, &main_errors) {
-                    ParseOutcome::Parsed(main) => main,
-                    ParseOutcome::Rejected => {
-                        return Err(TestError::Failure(format!(
-                            "[{}] parse_main_tier rejected `{}` from {}",
-                            "tree-sitter",
-                            main_line,
-                            relative_display(path)
-                        )));
-                    }
-                };
-
-                if !main_errors.is_empty() {
-                    return Err(TestError::Failure(format!(
-                        "[{}] parse_main_tier errors for `{}` from {}: {:?}",
-                        "tree-sitter",
-                        main_line,
-                        relative_display(path),
-                        main_errors.to_vec()
-                    )));
-                }
-
-                if !utterance.main.semantic_eq(&reparsed) {
-                    return Err(TestError::Failure(format!(
-                        "[{}] parse_main_tier semantic mismatch for `{}` from {}",
-                        "tree-sitter",
-                        main_line,
-                        relative_display(path)
-                    )));
-                }
-            }
+            assert!(
+                utterance.main.semantic_eq(observed.value()),
+                "{}: {source}",
+                fixture.path().display()
+            );
+            turns += 1;
         }
     }
-
+    assert!(turns > 0, "reference population contains actual turns");
+    eprintln!("contextual reference main tiers: {turns}");
     Ok(())
 }
 
+/// Guards: Reference utterances preserve complete payload through fragment parsing
+/// Kind: contract
+/// Not a type: ChatFixture retains its exact source and a shared CleanTreeSitterFixture, which
+///   privately admits zero native findings. Consumers borrow headers and tiers from that owner;
+///   CleanFragment admits each distinct fragment operation with its own complete findings.
+///   Main-tier context is derived from the originating file's typed options instead of raw text or
+///   a skip flag. The five named reference files exercise actual main, dependent, timing and
+///   interstitial-header associations in the public utterance API.
+/// State: [parser-suite-main-and-utterance-roundtrip-state]
+/// Concurrency: [parser-suite-main-and-utterance-roundtrip-isolation]
 #[test]
 fn reference_utterances_roundtrip_for_every_parser() -> Result<(), TestError> {
-    let files = [
-        "../../corpus/reference/core/basic-conversation.cha",
-        "../../corpus/reference/core/headers-comments.cha",
-        "../../corpus/reference/content/media-bullets.cha",
-        "../../corpus/reference/tiers/multi-tier-utterance.cha",
-        "../../corpus/reference/tiers/mor-gra.cha",
-    ];
-
-    for parser in parser_suite()? {
-        for relative_path in files {
-            let path = reference_file(relative_path);
-            let source = fs::read_to_string(&path).map_err(|err| {
-                TestError::Failure(format!("failed to read {}: {err}", path.display()))
+    let parser = TreeSitterParser::new()?;
+    let corpus = ChatCorpus::reference()?;
+    for relative in [
+        "core/basic-conversation.cha",
+        "core/headers-comments.cha",
+        "content/media-bullets.cha",
+        "tiers/multi-tier-utterance.cha",
+        "tiers/mor-gra.cha",
+    ] {
+        let fixture = corpus
+            .fixtures()
+            .iter()
+            .find(|fixture| fixture.path().ends_with(relative))
+            .expect("registered utterance source");
+        let file = fixture
+            .parsed_tree_sitter(&parser)
+            .expect("admitted reference");
+        for utterance in file.utterances() {
+            let source = utterance.to_chat();
+            let observed = CleanFragment::observe(&source, |text, errors| {
+                parser.parse_utterance(text, 0, errors)
             })?;
-
-            let file_errors = ErrorCollector::new();
-            let parsed_file = match parser.parse_chat_file_fragment(&source, 0, &file_errors) {
-                ParseOutcome::Parsed(file) => file,
-                ParseOutcome::Rejected => {
-                    return Err(TestError::Failure(format!(
-                        "[{}] rejected whole-file parse for {}",
-                        "tree-sitter",
-                        path.display()
-                    )));
-                }
-            };
-
-            if !file_errors.is_empty() {
-                return Err(TestError::Failure(format!(
-                    "[{}] whole-file parse errors for {}: {:?}",
-                    "tree-sitter",
-                    path.display(),
-                    file_errors.to_vec()
-                )));
-            }
-
-            for line in &parsed_file.lines {
-                let Line::Utterance(utterance) = line else {
-                    continue;
-                };
-
-                let utterance_text = utterance.to_chat();
-                let utterance_errors = ErrorCollector::new();
-                let reparsed =
-                    match parser.parse_utterance_fragment(&utterance_text, 0, &utterance_errors) {
-                        ParseOutcome::Parsed(utterance) => utterance,
-                        ParseOutcome::Rejected => {
-                            return Err(TestError::Failure(format!(
-                                "[{}] parse_utterance rejected `{}` from {}",
-                                "tree-sitter",
-                                utterance_text,
-                                path.display()
-                            )));
-                        }
-                    };
-
-                if !utterance_errors.is_empty() {
-                    return Err(TestError::Failure(format!(
-                        "[{}] parse_utterance errors for `{}` from {}: {:?}",
-                        "tree-sitter",
-                        utterance_text,
-                        path.display(),
-                        utterance_errors.to_vec()
-                    )));
-                }
-
-                if !utterance.as_ref().semantic_eq(&reparsed) {
-                    return Err(TestError::Failure(format!(
-                        "[{}] parse_utterance semantic mismatch for `{}` from {}",
-                        "tree-sitter",
-                        utterance_text,
-                        path.display()
-                    )));
-                }
-            }
+            assert!(
+                utterance.semantic_eq(observed.value()),
+                "{}: {source}",
+                fixture.path().display()
+            );
         }
     }
-
     Ok(())
 }
 
+/// Guards: CA omission bytes require context at the fragment boundary
+/// Kind: policy
+/// Not a type: ChatFixture retains its exact source and a shared CleanTreeSitterFixture, which
+///   privately admits zero native findings. Consumers borrow headers and tiers from that owner;
+///   CleanFragment admits each distinct fragment operation with its own complete findings.
+///   Main-tier context is derived from the originating file's typed options instead of raw text or
+///   a skip flag. The concrete parenthesized-word input must refuse context-free interpretation and
+///   report an ordinary completed finding.
+/// State: [parser-suite-main-and-utterance-roundtrip-state]
+/// Concurrency: [parser-suite-main-and-utterance-roundtrip-isolation]
 #[test]
 fn main_tier_ca_omission_requires_file_context_for_every_parser() -> Result<(), TestError> {
     let input = "*CHI:\t(word) .";
+    let parser = TreeSitterParser::new()?;
+    let errors = ErrorCollector::new();
+    let parsed = parser.parse_main_tier(input, 0, &errors);
+    let completed = CompletedDiagnostics::admit(errors.into_vec()).expect("CA producer completed");
+    assert!(
+        matches!(parsed, ParseOutcome::Rejected),
+        "CA shorthand needs context"
+    );
+    assert!(
+        !completed.diagnostics().is_empty(),
+        "context refusal reports an ordinary finding"
+    );
 
-    for parser in parser_suite()? {
-        let errors = ErrorCollector::new();
-        let parsed = parser.parse_main_tier_fragment(input, 0, &errors);
-
-        if !parsed.is_rejected() {
-            return Err(TestError::Failure(format!(
-                "[{}] parse_main_tier unexpectedly accepted CA-omission fragment without file context",
-                "tree-sitter"
-            )));
-        }
-
-        if errors.is_empty() {
-            return Err(TestError::Failure(format!(
-                "[{}] parse_main_tier rejected CA-omission fragment without reporting an error",
-                "tree-sitter"
-            )));
-        }
-    }
-
-    Ok(())
-}
-
-#[test]
-fn main_tier_ca_omission_parses_with_ca_context_for_every_parser() -> Result<(), TestError> {
-    let input = "*CHI:\t(word) .";
-    let context = FragmentSemanticContext::new().with_option_flag(ChatOptionFlag::Ca);
-
-    for parser in parser_suite()? {
-        let errors = ErrorCollector::new();
-        let parsed = match parser.parse_main_tier_fragment_with_context(input, 0, &context, &errors)
-        {
-            ParseOutcome::Parsed(main) => main,
-            ParseOutcome::Rejected => {
-                return Err(TestError::Failure(format!(
-                    "[{}] parse_main_tier_with_context rejected CA-omission fragment with CA context",
-                    "tree-sitter"
-                )));
-            }
-        };
-
-        if !errors.is_empty() {
-            return Err(TestError::Failure(format!(
-                "[{}] parse_main_tier_with_context reported errors with CA context: {:?}",
-                "tree-sitter",
-                errors.to_vec()
-            )));
-        }
-
-        let serialized = parsed.to_chat();
-        if serialized != input {
-            return Err(TestError::Failure(format!(
-                "[{}] parse_main_tier_with_context roundtrip mismatch: expected `{}`, got `{}`",
-                "tree-sitter", input, serialized
-            )));
-        }
-    }
-
+    let context =
+        FragmentSemanticContext::for_mode(talkbank_model::validation::ConversationMode::Ca);
+    let admitted = CleanFragment::observe(input, |source, errors| {
+        parser.parse_main_tier_with_context(source, 0, &context, errors)
+    })?;
+    assert_eq!(admitted.value().to_chat(), admitted.source());
     Ok(())
 }

@@ -1,36 +1,14 @@
 //! @ID header parsing
 //!
-//! **Grammar Rule** (tree-sitter-talkbank/grammar.js):
-//! ```javascript
-//! id_header: $ => seq(
-//!     token('@ID:\t'),
-//!     $.id_contents,
-//!     $.newline
-//! )
-//!
-//! id_contents: $ => seq(
-//!     optional($.id_languages), // Position 0; model validation requires nonempty
-//!     '|',                   // Position 1
-//!     optional($.id_corpus), // Position 2
-//!     '|',                   // Position 3
-//!     $.id_speaker,          // Position 4
-//!     '|',                   // Position 5
-//!     optional($.id_age),    // Position 6
-//!     '|',                   // Position 7
-//!     optional($.id_sex),    // Position 8
-//!     '|',                   // Position 9
-//!     optional($.id_group),  // Position 10
-//!     '|',                   // Position 11
-//!     optional($.id_ses),    // Position 12
-//!     '|',                   // Position 13
-//!     $.id_role,             // Position 14
-//!     '|',                   // Position 15
-//!     optional($.id_education), // Position 16
-//!     '|',                   // Position 17
-//!     optional($.id_custom_field), // Position 18
-//!     '|'                    // Position 19
-//! )
-//! ```
+//! **Grammar Rule** (`grammar/grammar.js`, `id_contents`): ten
+//! pipe-terminated fields. The languages field is optional. Every optional
+//! later field is written as
+//! `optional($.whitespaces), optional(seq($.id_<field>, optional($.whitespaces)))`
+//! before its pipe; the required speaker and role are
+//! `optional($.whitespaces), $.id_<field>, optional($.whitespaces)` with a
+//! trimmed token that may be empty. Padding around a field is consumed as
+//! whitespace and the field text arrives trimmed. The generated carrier positions are named
+//! in `parse.rs`, one constant per field.
 //!
 //! # Related CHAT Manual Sections
 //!

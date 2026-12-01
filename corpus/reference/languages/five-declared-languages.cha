@@ -1,0 +1,12 @@
+@UTF8
+@Begin
+@Languages:	eng, spa, fra, deu, ita
+@Participants:	CHI Target_Child
+@ID:	eng,spa,fra,deu,ita|sample|CHI|||||Target_Child|||
+@Comment:	One speaker uses each of the five languages in the declaration.
+*CHI:	good morning .
+*CHI:	[- spa] buenos días .
+*CHI:	[- fra] bonjour .
+*CHI:	[- deu] guten Morgen .
+*CHI:	[- ita] buongiorno .
+@End

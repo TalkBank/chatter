@@ -1,0 +1,1904 @@
+; Dependent tiers the generated construct corpus no longer reaches: every
+; standard text and code tier, a user-defined tier, %com with continuation
+; lines, %mor features and clitics, %gra, %pho with groups and pauses, and a
+; timed %wor. Meaning is specified by the notation examples (dependent-tiers,
+; comment-tier, mor-tier, gra-tier, pho-tier); this case pins tree shape.
+============================================================
+tiers: every dependent tier kind
+============================================================
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+@Media:	g, audio
+*CHI:	look here .
+%add:	MOT
+*CHI:	this one .
+%cod:	codeA
+%err:	target lexical retrieval
+*CHI:	can I go ?
+%spa:	request
+%coh:	refers back to the ball
+*CHI:	here .
+%gpx:	reaches toward caregiver
+%def:	here=location
+*CHI:	I goed there .
+%alt:	I went there
+*CHI:	hello there .
+%flo:	hello there .
+%ort:	hello there
+%mod:	həloʊ ðɛɹ
+*CHI:	bonjour .
+%eng:	hello
+%gls:	HELLO
+*CHI:	hello .
+%sin:	wave
+*CHI:	bye .
+%sin:	0
+*CHI:	look .
+%act:	points to toy
+%sit:	child stacking blocks
+*MOT:	yeah .
+%par:	laughing softly
+%fac:	raised eyebrows
+*CHI:	I go there .
+%exp:	inferred from gesture
+%int:	rising contour
+*CHI:	hello .
+%tim:	17:30-18:00
+*CHI:	that one .
+%xgco:	gesture coded outcome
+*CHI:	hello .
+%com:	Mot und Cla reden .
+	 00:45:00
+*CHI:	hello .
+%com:	"foo" isn't just <5> now
+*CHI:	hello .
+%com:	TTHIS can (happen) in "quotes" or even with !! sometimes.
+*CHI:	hello .
+%com:	a-a-and - -- we get *** /this\ or #{this} with @^ +  and the rest.
+*CHI:	hello .
+%com:	then there is IPA ɟɮɬːɟɮːɬʉɨɤθ and so on
+*CHI:	hello .
+%com:	and there are the CA characters ↓↑∆∇t☺ and so on (see manual)
+*CHI:	Mommy's the hero .
+%mor:	propn|Mommy~aux|be-Fin-Ind-Pres-S3 det|the-Def-Art noun|hero .
+*CHI:	ice_cream .
+%mor:	noun|ice_cream .
+*MOT:	the people are making cakes .
+%mor:	det|the-Def-Art noun|people aux|be-Fin-Ind-Pres-S3 verb|make-Part-Pres noun|cake-Plur .
+*CHI:	cookies .
+%mor:	noun|cookie-Number=Plur .
+*CHI:	what ?
+%mor:	pron|what-Acc-Int,Rel ?
+*CHI:	&-uh .
+%mor:	.
+*CHI:	we'd've .
+%mor:	pron:pers|we-Nom-S1~aux|have-Tense=Past~aux|have-Fin-Mood=Ind .
+*CHI:	where's your cup ?
+%mor:	adv|where~aux|be-Fin-Ind-Pres-S3 pron|you-Prs-Gen-S2 noun|cup ?
+%gra:	1|2|ADVMOD 2|0|ROOT 3|4|NMOD-POSS 4|2|NSUBJ 5|2|PUNCT
+*CHI:	Mommy .
+%mor:	propn|Mommy .
+%gra:	1|0|ROOT 2|1|PUNCT
+*CHI:	I need bandaids .
+%mor:	pron|I-Prs-Nom-S1 verb|need-Fin-Ind-Pres noun|bandaid-Plur .
+%gra:	1|2|NSUBJ 2|0|ROOT 3|2|OBJ 4|2|PUNCT
+*CHI:	foo+bar .
+%pho:	foo+bar
+*CHI:	‹a b› c .
+%pho:	‹a b› c
+*CHI:	mais c'est ça .
+%pho:	mɛ sɛ sa
+*CHI:	wow (..) kids .
+%pho:	wow (..) kijz
+*CHI:	ma kja .
+%pho:	ma¹⁵ kjaꜞ
+*CHI:	a b c .
+%pho:	a b c
+*CHI:	word . 0_500
+%wor:	word 0_500 .
+@End
+
+---
+
+(source_file
+  (full_document
+    (utf8_header
+      (newline))
+    (begin_header
+      (newline))
+    (line
+      (languages_header
+        (languages_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (languages_contents
+          (language_code))
+        (newline)))
+    (line
+      (participants_header
+        (participants_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (participants_contents
+          (participant
+            code: (speaker)
+            (participant_word_separator)
+            (participant_word))
+          (comma)
+          (whitespaces)
+          (participant
+            code: (speaker)
+            (participant_word_separator)
+            (participant_word)))
+        (newline)))
+    (line
+      (id_header
+        (id_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (id_contents
+          (id_languages
+            (id_language
+              (language_code)))
+          (pipe)
+          (id_corpus)
+          (pipe)
+          (id_speaker)
+          (pipe)
+          (pipe)
+          (pipe)
+          (pipe)
+          (pipe)
+          (id_role)
+          (pipe)
+          (pipe)
+          (pipe))
+        (newline)))
+    (line
+      (id_header
+        (id_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (id_contents
+          (id_languages
+            (id_language
+              (language_code)))
+          (pipe)
+          (id_corpus)
+          (pipe)
+          (id_speaker)
+          (pipe)
+          (pipe)
+          (pipe)
+          (pipe)
+          (pipe)
+          (id_role)
+          (pipe)
+          (pipe)
+          (pipe))
+        (newline)))
+    (line
+      (media_header
+        (media_prefix)
+        (value_header_sep
+          (colon)
+          (tab))
+        (media_contents
+          (media_filename)
+          (comma)
+          (whitespaces)
+          (media_type
+            (audio_value)))
+        (newline)))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (add_dependent_tier
+          (add_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (cod_dependent_tier
+          (cod_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))
+        (err_dependent_tier
+          (err_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (question)
+              (newline))))
+        (spa_dependent_tier
+          (spa_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))
+        (coh_dependent_tier
+          (coh_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (gpx_dependent_tier
+          (gpx_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))
+        (def_dependent_tier
+          (def_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (alt_dependent_tier
+          (alt_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (flo_dependent_tier
+          (flo_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))
+        (ort_dependent_tier
+          (ort_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))
+        (mod_dependent_tier
+          (mod_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (pho_groups
+            (pho_group
+              (pho_words
+                (pho_word)))
+            (pho_group_separator)
+            (pho_group
+              (pho_words
+                (pho_word))))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (eng_dependent_tier
+          (eng_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))
+        (gls_dependent_tier
+          (gls_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (sin_dependent_tier
+          (sin_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (sin_groups
+            (sin_group
+              (sin_word)))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (sin_dependent_tier
+          (sin_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (sin_groups
+            (sin_group
+              (sin_word
+                (zero))))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (act_dependent_tier
+          (act_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))
+        (sit_dependent_tier
+          (sit_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (par_dependent_tier
+          (par_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))
+        (fac_dependent_tier
+          (fac_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (exp_dependent_tier
+          (exp_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))
+        (int_dependent_tier
+          (int_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (tim_dependent_tier
+          (tim_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (x_dependent_tier
+          (x_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (com_dependent_tier
+          (com_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets_and_pics
+            (text_segment)
+            (continuation)
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (com_dependent_tier
+          (com_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets_and_pics
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (com_dependent_tier
+          (com_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets_and_pics
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (com_dependent_tier
+          (com_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets_and_pics
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (com_dependent_tier
+          (com_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets_and_pics
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (com_dependent_tier
+          (com_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (text_with_bullets_and_pics
+            (text_segment))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (mor_dependent_tier
+          (mor_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (mor_contents
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma))
+              post_clitics: (mor_post_clitic
+                (tilde)
+                (mor_word
+                  (mor_pos)
+                  (pipe)
+                  (mor_lemma)
+                  (mor_feature
+                    (hyphen)
+                    (mor_feature_value))
+                  (mor_feature
+                    (hyphen)
+                    (mor_feature_value))
+                  (mor_feature
+                    (hyphen)
+                    (mor_feature_value))
+                  (mor_feature
+                    (hyphen)
+                    (mor_feature_value)))))
+            (mor_item_separator)
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))))
+            (mor_item_separator)
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)))
+            (mor_terminator_separator)
+            (period))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment)
+                        (underscore)
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (mor_dependent_tier
+          (mor_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (mor_contents
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)))
+            (mor_terminator_separator)
+            (period))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (mor_dependent_tier
+          (mor_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (mor_contents
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))))
+            (mor_item_separator)
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)))
+            (mor_item_separator)
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))))
+            (mor_item_separator)
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))))
+            (mor_item_separator)
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))))
+            (mor_terminator_separator)
+            (period))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (mor_dependent_tier
+          (mor_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (mor_contents
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))))
+            (mor_terminator_separator)
+            (period))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (question)
+              (newline))))
+        (mor_dependent_tier
+          (mor_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (mor_contents
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))))
+            (mor_terminator_separator)
+            (question))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_prefix)
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (mor_dependent_tier
+          (mor_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (mor_contents
+            (period))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (mor_dependent_tier
+          (mor_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (mor_contents
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value)))
+              post_clitics: (mor_post_clitic
+                (tilde)
+                (mor_word
+                  (mor_pos)
+                  (pipe)
+                  (mor_lemma)
+                  (mor_feature
+                    (hyphen)
+                    (mor_feature_value))))
+              post_clitics: (mor_post_clitic
+                (tilde)
+                (mor_word
+                  (mor_pos)
+                  (pipe)
+                  (mor_lemma)
+                  (mor_feature
+                    (hyphen)
+                    (mor_feature_value))
+                  (mor_feature
+                    (hyphen)
+                    (mor_feature_value)))))
+            (mor_terminator_separator)
+            (period))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (question)
+              (newline))))
+        (mor_dependent_tier
+          (mor_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (mor_contents
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma))
+              post_clitics: (mor_post_clitic
+                (tilde)
+                (mor_word
+                  (mor_pos)
+                  (pipe)
+                  (mor_lemma)
+                  (mor_feature
+                    (hyphen)
+                    (mor_feature_value))
+                  (mor_feature
+                    (hyphen)
+                    (mor_feature_value))
+                  (mor_feature
+                    (hyphen)
+                    (mor_feature_value))
+                  (mor_feature
+                    (hyphen)
+                    (mor_feature_value)))))
+            (mor_item_separator)
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))))
+            (mor_item_separator)
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)))
+            (mor_terminator_separator)
+            (question))
+          (newline))
+        (gra_dependent_tier
+          (gra_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (gra_contents
+            (gra_relation
+              index: (gra_index)
+              (pipe)
+              head: (gra_head)
+              (pipe)
+              relation: (gra_relation_name))
+            (whitespaces)
+            (gra_relation
+              index: (gra_index)
+              (pipe)
+              head: (gra_head)
+              (pipe)
+              relation: (gra_relation_name))
+            (whitespaces)
+            (gra_relation
+              index: (gra_index)
+              (pipe)
+              head: (gra_head)
+              (pipe)
+              relation: (gra_relation_name))
+            (whitespaces)
+            (gra_relation
+              index: (gra_index)
+              (pipe)
+              head: (gra_head)
+              (pipe)
+              relation: (gra_relation_name))
+            (whitespaces)
+            (gra_relation
+              index: (gra_index)
+              (pipe)
+              head: (gra_head)
+              (pipe)
+              relation: (gra_relation_name)))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (mor_dependent_tier
+          (mor_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (mor_contents
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)))
+            (mor_terminator_separator)
+            (period))
+          (newline))
+        (gra_dependent_tier
+          (gra_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (gra_contents
+            (gra_relation
+              index: (gra_index)
+              (pipe)
+              head: (gra_head)
+              (pipe)
+              relation: (gra_relation_name))
+            (whitespaces)
+            (gra_relation
+              index: (gra_index)
+              (pipe)
+              head: (gra_head)
+              (pipe)
+              relation: (gra_relation_name)))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (mor_dependent_tier
+          (mor_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (mor_contents
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))))
+            (mor_item_separator)
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))))
+            (mor_item_separator)
+            (mor_content
+              main: (mor_word
+                (mor_pos)
+                (pipe)
+                (mor_lemma)
+                (mor_feature
+                  (hyphen)
+                  (mor_feature_value))))
+            (mor_terminator_separator)
+            (period))
+          (newline))
+        (gra_dependent_tier
+          (gra_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (gra_contents
+            (gra_relation
+              index: (gra_index)
+              (pipe)
+              head: (gra_head)
+              (pipe)
+              relation: (gra_relation_name))
+            (whitespaces)
+            (gra_relation
+              index: (gra_index)
+              (pipe)
+              head: (gra_head)
+              (pipe)
+              relation: (gra_relation_name))
+            (whitespaces)
+            (gra_relation
+              index: (gra_index)
+              (pipe)
+              head: (gra_head)
+              (pipe)
+              relation: (gra_relation_name))
+            (whitespaces)
+            (gra_relation
+              index: (gra_index)
+              (pipe)
+              head: (gra_head)
+              (pipe)
+              relation: (gra_relation_name)))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment)
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (pho_dependent_tier
+          (pho_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (pho_groups
+            (pho_group
+              (pho_words
+                (pho_word))))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (main_pho_group
+                  (pho_begin_group)
+                  (contents
+                    (content_item
+                      (base_content_item
+                        (word_with_optional_annotations
+                          word: (standalone_word
+                            (word_body
+                              (word_segment))))))
+                    (whitespaces)
+                    (content_item
+                      (base_content_item
+                        (word_with_optional_annotations
+                          word: (standalone_word
+                            (word_body
+                              (word_segment)))))))
+                  (pho_end_group)))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (pho_dependent_tier
+          (pho_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (pho_groups
+            (pho_group
+              (pho_begin_group)
+              (pho_grouped_content
+                (pho_words
+                  (pho_word))
+                (pho_word_separator)
+                (pho_words
+                  (pho_word)))
+              (pho_end_group))
+            (pho_group_separator)
+            (pho_group
+              (pho_words
+                (pho_word))))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (pho_dependent_tier
+          (pho_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (pho_groups
+            (pho_group
+              (pho_words
+                (pho_word)))
+            (pho_group_separator)
+            (pho_group
+              (pho_words
+                (pho_word)))
+            (pho_group_separator)
+            (pho_group
+              (pho_words
+                (pho_word))))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (pause_token)))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (pho_dependent_tier
+          (pho_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (pho_groups
+            (pho_group
+              (pho_words
+                (pho_word)))
+            (pho_group_separator)
+            (pho_group
+              (pho_words
+                (pho_word)))
+            (pho_group_separator)
+            (pho_group
+              (pho_words
+                (pho_word))))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (pho_dependent_tier
+          (pho_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (pho_groups
+            (pho_group
+              (pho_words
+                (pho_word)))
+            (pho_group_separator)
+            (pho_group
+              (pho_words
+                (pho_word))))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (newline))))
+        (pho_dependent_tier
+          (pho_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (pho_groups
+            (pho_group
+              (pho_words
+                (pho_word)))
+            (pho_group_separator)
+            (pho_group
+              (pho_words
+                (pho_word)))
+            (pho_group_separator)
+            (pho_group
+              (pho_words
+                (pho_word))))
+          (newline))))
+    (line
+      (utterance
+        (main_tier
+          (star)
+          speaker: (speaker)
+          (colon)
+          (tab)
+          (tier_body
+            content: (contents
+              (content_item
+                (base_content_item
+                  (word_with_optional_annotations
+                    word: (standalone_word
+                      (word_body
+                        (word_segment))))))
+              (whitespaces))
+            ending: (utterance_end
+              (period)
+              (bullet_separator)
+              (bullet
+                (bullet_start)
+                start_time: (bullet_timestamp)
+                end_time: (bullet_timestamp)
+                (bullet_end))
+              (newline))))
+        (wor_dependent_tier
+          (wor_tier_prefix)
+          (tier_sep
+            (colon)
+            (tab))
+          (wor_tier_body
+            (wor_word_item
+              (standalone_word
+                (word_body
+                  (word_segment))))
+            (wor_item_separator)
+            (bullet
+              (bullet_start)
+              start_time: (bullet_timestamp)
+              end_time: (bullet_timestamp)
+              (bullet_end))
+            (whitespaces)
+            (period)
+            (newline)))))
+    (end_header
+      (newline))))

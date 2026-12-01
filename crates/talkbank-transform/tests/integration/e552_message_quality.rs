@@ -78,13 +78,27 @@ fn e552_message(rel_fixture: &str) -> String {
     only_e552_message(&errors, rel_fixture)
 }
 
+// Test concurrency talkbank-transform-e552-message-quality-isolation: fixture reads and finding
+// batches are local and immutable without environment edits or GUI resources.
+
+// Test state talkbank-transform-e552-message-quality-state: each control reads one committed
+// diagnostic fixture through the existing checkout-root helper and observes its actual
+// parsed/validated message.
+
 /// %wor-only timing: the message must say the evidence lives in the %wor tier
 /// and offer BOTH remedies (the stale-%wor one first, since a user who sees no
 /// bullets needs to be told where they are).
+/// Guards: WOR-only timing advice names its actual evidence and both remedies.
+/// Kind: policy
+/// Not a type: The parsed/validated diagnostic carries the actual timing evidence before
+///   user-facing remedy selection. A timing proof does not establish acoustic linkage or select
+///   advice wording by itself. The supplied E552 WOR fixture must name the WOR tier and removal
+///   options without asserting definitive media linkage.
+/// State: [talkbank-transform-e552-message-quality-state]
+/// Concurrency: [talkbank-transform-e552-message-quality-isolation]
 #[test]
 fn wor_only_timing_message_names_the_wor_tier_and_both_remedies() {
-    let msg =
-        e552_message("tests/error_corpus/validation_errors/E552_unlinked_with_wor_timing.cha");
+    let msg = e552_message("spec/rules/E552/bullet-on-wor-tier.cha");
     assert!(
         msg.contains("%wor"),
         "message must name the %wor tier as the timing evidence, got: {msg}"
@@ -100,6 +114,14 @@ fn wor_only_timing_message_names_the_wor_tier_and_both_remedies() {
 }
 
 /// Main-tier bullets: the classic CHECK-124 case keeps its direct advice.
+/// Guards: Main-tier timing retains the remove-unlinked remedy.
+/// Kind: policy
+/// Not a type: The parsed/validated diagnostic carries the actual timing evidence before
+///   user-facing remedy selection. A timing proof does not establish acoustic linkage or select
+///   advice wording by itself. The supplied main-bullet parity fixture's E552 message must retain
+///   the explicit remove-unlinked advice.
+/// State: [talkbank-transform-e552-message-quality-state]
+/// Concurrency: [talkbank-transform-e552-message-quality-isolation]
 #[test]
 fn main_bullet_timing_message_keeps_remove_unlinked_advice() {
     let msg = e552_message(

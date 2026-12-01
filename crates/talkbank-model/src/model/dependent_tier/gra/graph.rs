@@ -55,16 +55,12 @@ impl ObservedGraGraph {
     pub(super) fn from_relations(relations: &[GrammaticalRelation]) -> Self {
         let mut builder = GraphBuilder::default();
         for relation in relations {
-            let Ok(word) = relation.index_as_semantic() else {
-                // Head zero denotes the virtual root, never dependent zero.
-                // No edge can enter this invalid dependent, so it cannot be
-                // part of a cycle. The original relation remains in the model.
-                continue;
-            };
-            match relation.head_ref() {
+            let word = relation.index();
+            match relation.head() {
                 GraHeadRef::Root => {}
                 GraHeadRef::Word(head)
-                    if head == word && relation.relation.as_str().eq_ignore_ascii_case("ROOT") => {}
+                    if head == word
+                        && relation.relation().as_str().eq_ignore_ascii_case("ROOT") => {}
                 GraHeadRef::Word(head) => builder.connect(word, head),
             }
         }
@@ -117,74 +113,58 @@ impl ObservedGraGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::dependent_tier::gra::test_relation;
 
     /// Constructor-level scale control: no recursive call stack and no vector
     /// sized by an authored index. CHAT parsing is exercised by the spec suite.
+    /// Guards: Long sparse graphs preserve acyclic and cyclic classifications without recursive
+    ///   traversal.
+    /// Kind: measurement
+    /// Not a type: `ObservedGraGraph` consumes raw adjacency into a closed cycle-evidence result
+    ///   using iterative traversal. A 25000-edge chain with u32-MAX labels exercises real
+    ///   allocation shape and a late back edge.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn long_chains_and_sparse_indices_preserve_cycle_evidence() {
+    fn long_chains_and_sparse_indices_preserve_cycle_evidence()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut chain = (1..=25_000)
-            .map(|index| GrammaticalRelation::new(index, index + 1, "DEP".try_into().unwrap()))
-            .collect::<Vec<_>>();
-        chain.push(GrammaticalRelation::new(
-            25_001,
-            usize::MAX,
-            "DEP".try_into().unwrap(),
-        ));
-        chain.push(GrammaticalRelation::new(
-            usize::MAX,
-            0,
-            "ROOT".try_into().unwrap(),
-        ));
+            .map(|index| test_relation(index, index + 1, "DEP"))
+            .collect::<Result<Vec<_>, _>>()?;
+        chain.push(test_relation(25_001, u32::MAX, "DEP")?);
+        chain.push(test_relation(u32::MAX, 0, "ROOT")?);
         assert_eq!(
             ObservedGraGraph::from_relations(&chain).classify(),
             CycleEvidence::Absent
         );
-        chain.push(GrammaticalRelation::new(
-            usize::MAX,
-            1,
-            "DEP".try_into().unwrap(),
-        ));
+        chain.push(test_relation(u32::MAX, 1, "DEP")?);
         assert_eq!(
             ObservedGraGraph::from_relations(&chain).classify(),
             CycleEvidence::Present
         );
+        Ok(())
     }
 
+    /// Guards: Repeated converging edges remain acyclic graph evidence.
+    /// Kind: policy
+    /// Not a type: `ObservedGraGraph` consumes raw adjacency into a closed cycle-evidence result
+    ///   using iterative traversal. The observed duplicate 1-to-2 edge must be distinguished from
+    ///   an active-path back edge.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn repeated_acyclic_edges_do_not_become_back_edges() {
+    fn repeated_acyclic_edges_do_not_become_back_edges() -> Result<(), Box<dyn std::error::Error>> {
         let relations = [
-            GrammaticalRelation::new(1, 2, "DEP".try_into().unwrap()),
-            GrammaticalRelation::new(1, 3, "DEP".try_into().unwrap()),
-            GrammaticalRelation::new(1, 2, "DEP".try_into().unwrap()),
-            GrammaticalRelation::new(2, 3, "DEP".try_into().unwrap()),
-            GrammaticalRelation::new(3, 0, "ROOT".try_into().unwrap()),
+            test_relation(1, 2, "DEP")?,
+            test_relation(1, 3, "DEP")?,
+            test_relation(1, 2, "DEP")?,
+            test_relation(2, 3, "DEP")?,
+            test_relation(3, 0, "ROOT")?,
         ];
         assert_eq!(
             ObservedGraGraph::from_relations(&relations).classify(),
             CycleEvidence::Absent
         );
-    }
-
-    /// Raw construction/import may contain dependent zero, but head zero is
-    /// always a virtual root, never an incoming edge to that invalid dependent.
-    #[test]
-    fn dependent_zero_does_not_conflate_the_virtual_root_with_a_word() {
-        let acyclic = [
-            GrammaticalRelation::new(0, 1, "DEP".try_into().unwrap()),
-            GrammaticalRelation::new(1, 0, "DEP".try_into().unwrap()),
-        ];
-        assert_eq!(
-            ObservedGraGraph::from_relations(&acyclic).classify(),
-            CycleEvidence::Absent
-        );
-        let cyclic = [
-            GrammaticalRelation::new(0, 1, "DEP".try_into().unwrap()),
-            GrammaticalRelation::new(1, 2, "DEP".try_into().unwrap()),
-            GrammaticalRelation::new(2, 1, "DEP".try_into().unwrap()),
-        ];
-        assert_eq!(
-            ObservedGraGraph::from_relations(&cyclic).classify(),
-            CycleEvidence::Present
-        );
+        Ok(())
     }
 }

@@ -1,0 +1,12 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*CHI:	can I +//?
+%mor:	aux|can-Fin-Ind-Pres pron|I-Prs-Nom-S1 +//?
+%wor:	can I +//?
+*CHI:	may I go ?
+%mor:	aux|may-Fin-Ind-Pres pron|I-Prs-Nom-S1 verb|go-Inf ?
+@End

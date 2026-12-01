@@ -21,7 +21,20 @@ impl<'ast> Visit<'ast> for ActiveTypeParameters {
     fn visit_type(&mut self, ty: &'ast syn::Type) {
         match ty {
             syn::Type::Macro(_) | syn::Type::Verbatim(_) => self.opaque = true,
-            _ => syn::visit::visit_type(self, ty),
+            syn::Type::Array(_)
+            | syn::Type::FnPtr(_)
+            | syn::Type::Group(_)
+            | syn::Type::ImplTrait(_)
+            | syn::Type::Infer(_)
+            | syn::Type::Never(_)
+            | syn::Type::Paren(_)
+            | syn::Type::Path(_)
+            | syn::Type::Ptr(_)
+            | syn::Type::Reference(_)
+            | syn::Type::Slice(_)
+            | syn::Type::TraitObject(_)
+            | syn::Type::Tuple(_)
+            | _ => syn::visit::visit_type(self, ty),
         }
     }
 
@@ -62,7 +75,7 @@ fn shift_generics(input: &InputPlan<Shift>) -> syn::Generics {
 }
 
 /// Reconstruct all fields, retaining opaque fields without cloning them.
-fn mapped_fields(fields: &FieldsPlan, constructor: TokenStream, map: &syn::Ident) -> TokenStream {
+fn mapped_fields(fields: &FieldsPlan, constructor: &TokenStream, map: &syn::Ident) -> TokenStream {
     let bindings = fields
         .fields
         .iter()
@@ -99,45 +112,20 @@ fn mapped_fields(fields: &FieldsPlan, constructor: TokenStream, map: &syn::Ident
     }
 }
 
-/// Emit span movement without binding user names as locals.
+/// Emit the consuming span map without binding user names as locals.
 pub(crate) fn impl_span_shift(input: &InputPlan<Shift>) -> TokenStream {
     let name = &input.name;
-    let offset = &input.bindings.offset;
-    let delta = &input.bindings.delta;
     let map = &input.bindings.map;
     let error = &input.bindings.map_error;
     let generics = shift_generics(input);
     let (impl_generics, _, where_clause) = generics.split_for_impl();
     let ty_generics = TypeArguments::new(&generics);
-    let body = match &input.body {
-        BodyPlan::Enum(variants) if variants.is_empty() => {
-            quote! { let _ = (#offset, #delta); match *self {} }
-        }
-        BodyPlan::Struct(fields) => {
-            let shifts = fields.active().map(|field| {
-                let member = &field.member;
-                quote! { ::talkbank_model::SpanShift::shift_spans_after(&mut self.#member, #offset, #delta); }
-            });
-            quote! { #(#shifts)* }
-        }
-        BodyPlan::Enum(variants) => {
-            let arms = variants.iter().map(|variant| {
-                let pattern = variant.fields.pattern(&variant.name, false, false);
-                let shifts = variant.fields.active().map(|field| {
-                    let binding = &field.left;
-                    quote! { ::talkbank_model::SpanShift::shift_spans_after(#binding, #offset, #delta); }
-                });
-                quote! { #pattern => { #(#shifts)* } }
-            });
-            quote! { match self { #(#arms,)* } }
-        }
-    };
     let map_arms = match &input.body {
-        BodyPlan::Struct(fields) => mapped_fields(fields, quote! { Self }, map),
+        BodyPlan::Struct(fields) => mapped_fields(fields, &quote! { Self }, map),
         BodyPlan::Enum(variants) => {
             let arms = variants.iter().map(|variant| {
                 let variant_name = &variant.name;
-                mapped_fields(&variant.fields, quote! { Self::#variant_name }, map)
+                mapped_fields(&variant.fields, &quote! { Self::#variant_name }, map)
             });
             quote! { #(#arms,)* }
         }
@@ -145,7 +133,6 @@ pub(crate) fn impl_span_shift(input: &InputPlan<Shift>) -> TokenStream {
     quote! {
         #[allow(non_upper_case_globals, non_camel_case_types)] // Generic declarations were linted on the input type.
         impl #impl_generics ::talkbank_model::SpanShift for #name #ty_generics #where_clause {
-            fn shift_spans_after(&mut self, #offset: ::core::primitive::usize, #delta: ::core::primitive::isize) { #body }
             fn try_map_spans<#error>(
                 self,
                 #map: &mut impl ::core::ops::FnMut(::talkbank_model::Span) -> ::core::result::Result<::talkbank_model::Span, #error>,
@@ -161,8 +148,16 @@ mod tests {
     use super::*;
     use quote::ToTokens;
 
+    /// Guards: Shift bounds follow active nested associated and opaque field types.
+    /// Kind: contract
+    /// Not a type: A Shift input plan retains field participation and inferred active generic
+    ///   dependencies. Generated Rust syntax must preserve declared lifetimes defaults where
+    ///   clauses and conservative opaque-macro bounds.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn generic_bounds_follow_active_field_types_and_preserve_declared_constraints() {
+    fn generic_bounds_follow_active_field_types_and_preserve_declared_constraints()
+    -> Result<(), Box<dyn std::error::Error>> {
         for (source, expected) in [
             (
                 "struct Node<T, U> { values: Vec<Option<T>>, #[span_shift(skip)] cache: U }",
@@ -189,9 +184,12 @@ mod tests {
                 "struct Node<T: ::talkbank_model::SpanShift> { }",
             ),
         ] {
-            let input = InputPlan::<Shift>::admit(syn::parse_str(source).expect("input syntax"))
-                .expect("valid shift plan");
-            let expected: syn::DeriveInput = syn::parse_str(expected).expect("expected syntax");
+            let input = InputPlan::<Shift>::admit(
+                syn::parse_str(source).map_err(|error| format!("input syntax: {error:?}"))?,
+            )
+            .map_err(|error| format!("valid shift plan: {error:?}"))?;
+            let expected: syn::DeriveInput =
+                syn::parse_str(expected).map_err(|error| format!("expected syntax: {error:?}"))?;
             let actual = shift_generics(&input);
             // syn synthesizes a colon when printing a newly populated bounds
             // list; compare emitted syntax, not optional punctuation storage.
@@ -202,5 +200,6 @@ mod tests {
             );
             assert_eq!(actual.where_clause, expected.generics.where_clause);
         }
+        Ok(())
     }
 }

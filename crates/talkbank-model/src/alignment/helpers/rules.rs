@@ -6,7 +6,11 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Word_Timing_Tier>
 
-use crate::model::{ContentAnnotation, ReplacedWord, Separator, Word, WordCategory};
+use crate::model::content::word::WordRole;
+use crate::model::dependent_tier::wor::WorSeparator;
+use crate::model::{
+    ChatWriter, ContentAnnotation, NonEmptyStr, ReplacedWord, Separator, Word, WriteChat,
+};
 
 use super::domain::TierDomain;
 
@@ -26,183 +30,185 @@ pub fn annotations_have_alignment_ignore(annotations: &[ContentAnnotation]) -> b
 /// Retrace markers are no longer `ContentAnnotation` variants; they are
 /// handled as first-class `Retrace` content variants at the `UtteranceContent`
 /// and `BracketedItem` level.
-fn is_alignment_ignore_annotation(annotation: &ContentAnnotation) -> bool {
+const fn is_alignment_ignore_annotation(annotation: &ContentAnnotation) -> bool {
     matches!(annotation, ContentAnnotation::Exclude)
 }
 
-/// Return whether a word participates in alignment for the target domain.
+/// A word and the nonempty spelling selected by a tier's eligibility rule.
 ///
-/// The canonical domain gate. It depends on the WORD and the target tier, and
-/// on nothing about the containers the word sits inside. `%wor` membership once
-/// depended on retrace ancestry and deliberately no longer does: `%wor` models
-/// spoken main-tier word slots directly, inside a retrace or not.
-///
-/// That invariant is what lets a single traversal call one leaf predicate, so
-/// do not reintroduce a container-context argument here.
-pub fn counts_for_tier(word: &Word, domain: TierDomain) -> bool {
-    admit_text_for_tier(word, domain).is_some()
+/// The projection borrows the producing word's cache; the immutable loan
+/// prevents edits while the source and admitted text travel together.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TierWord<'word> {
+    word: &'word Word,
+    text: NonEmptyStr<'word>,
 }
 
-/// Keep lexical non-emptiness as evidence when a consumer needs to build text.
-pub(crate) fn admit_text_for_tier(
-    word: &Word,
-    domain: TierDomain,
-) -> Option<crate::model::NonEmptyStr<'_>> {
-    let Ok(text) = crate::model::NonEmptyStr::new(word.cleaned_text()) else {
-        return None;
-    };
-
-    if word
-        .category
-        .as_ref()
-        .is_some_and(WordCategory::is_omission)
-    {
-        return None;
+impl<'word> TierWord<'word> {
+    /// Select this word for the given tier and retain its lexical evidence.
+    #[must_use]
+    pub fn admit(word: &'word Word, domain: TierDomain) -> Option<Self> {
+        let text = match word.authored_role() {
+            crate::model::AuthoredWordRole::Untranscribed(marker) => match domain {
+                TierDomain::Mor | TierDomain::Wor => return None,
+                TierDomain::Pho | TierDomain::Sin => marker.canonical_text(),
+            },
+            crate::model::AuthoredWordRole::Lexical(_)
+            | crate::model::AuthoredWordRole::Vocalization(_)
+            | crate::model::AuthoredWordRole::Omission(_)
+            | crate::model::AuthoredWordRole::Recovery(_) => {
+                TierWordCandidate::select(word, domain)?.project()?
+            }
+        };
+        Some(Self { word, text })
     }
 
-    let included = match domain {
-        // %mor = linguistic/morphological content (excludes ALL fragments, untranscribed)
-        TierDomain::Mor => is_linguistic_content(word),
+    /// The word that produced the admitted spelling.
+    #[must_use]
+    pub const fn word(self) -> &'word Word {
+        self.word
+    }
 
-        // %wor = word-level timing over spoken main-tier word slots.
-        //
-        // %wor is a timing-annotation tier: it records word-level start/end
-        // bullets for tokens the FA engine can meaningfully anchor to audio.
-        //
-        // Excluded:
-        // - Untranscribed (`xxx`, `yyy`, `www`): no known phoneme sequence;
-        //   CTC alignment cannot produce timings for unknown material.
-        // - Phonological fragments (`&+`, WordCategory::PhonologicalFragment):
-        //   incomplete phoneme sequences.
-        // - Nonwords (`&~`, WordCategory::Nonword): interactional/gestural
-        //   sounds without stable phonemic content.
-        //
-        // Included:
-        // - Regular words and fillers (`&-`, WordCategory::Filler): stable,
-        //   alignable phoneme sequences.
-        //
-        // This matches the BA2-era reference: `&+` and `&~` classified as
-        // `TokenType.ANNOT` (excluded), while `&-` was `TokenType.FP`
-        // (included). See the BA2 `formats/chat/lexer.py` `__handle` method.
-        TierDomain::Wor => {
-            !is_wor_timing_token(word)
-                && word.untranscribed().is_none()
-                && !is_wor_excluded_category(word)
+    /// The admitted nonempty spelling, ready for output.
+    #[must_use]
+    pub const fn text(self) -> NonEmptyStr<'word> {
+        self.text
+    }
+}
+
+/// A role selected by the tier before it requests cleaned text. Each
+/// surviving candidate retains the same source word and its spelling rule.
+enum TierWordCandidate<'word> {
+    Spoken(&'word Word),
+    Lexical(&'word Word),
+    WorUnprefixed(&'word Word),
+}
+
+impl<'word> TierWordCandidate<'word> {
+    fn select(word: &'word Word, domain: TierDomain) -> Option<Self> {
+        use WordRole::{Filler, Omission, Unprefixed, Vocalization};
+
+        match (domain, word.authored_role().tier_role()) {
+            (_, Omission)
+            | (TierDomain::Mor, Filler | Vocalization)
+            | (TierDomain::Wor, Vocalization) => None,
+            (TierDomain::Pho | TierDomain::Sin, Unprefixed | Filler | Vocalization) => {
+                Some(Self::Spoken(word))
+            }
+            (TierDomain::Mor, Unprefixed) | (TierDomain::Wor, Filler) => {
+                // The written filler prefix already excludes a timing token.
+                Some(Self::Lexical(word))
+            }
+            (TierDomain::Wor, Unprefixed) => Some(Self::WorUnprefixed(word)),
         }
-
-        // %pho and %sin include everything that was phonologically/gesturally produced
-        // This includes fragments, untranscribed material, etc.
-        TierDomain::Pho | TierDomain::Sin => true,
-    };
-    included.then_some(text)
-}
-
-/// Return whether a word category is excluded from `%wor`.
-///
-/// Excluded: phonological fragments (`&+`) and nonwords (`&~`).
-/// NOT excluded: fillers (`&-`), which have stable, alignable phoneme sequences.
-///
-/// This matches the BA2-era reference: both `&+` and `&~` were
-/// `TokenType.ANNOT` (excluded from `phonated_words`), while `&-` was
-/// `TokenType.FP` (included). See the BA2 `formats/chat/lexer.py`
-/// `__handle` method.
-fn is_wor_excluded_category(word: &Word) -> bool {
-    matches!(
-        word.category,
-        Some(WordCategory::Nonword | WordCategory::PhonologicalFragment)
-    )
-}
-
-/// Return whether the word category is fragment-like for strict domains.
-///
-/// Fragment-like categories are filtered only in stricter domains like `%mor`.
-///
-/// This is [`crate::model::WordMaterial::Sound`] under an alignment-side name:
-/// `%mor` tags words, and a rendering of a noise is not one. Delegating rather
-/// than listing the three categories again keeps it in step with the lexical
-/// rules asking the same question; it was one of four hand-written copies.
-fn is_fragment_like(word: &Word) -> bool {
-    matches!(word.material(), crate::model::WordMaterial::Sound)
-}
-
-/// Return whether a word contributes linguistic content for `%mor` alignment.
-///
-/// Excludes:
-/// - All fragments: &-markers, nonwords, fillers, phonological fragments
-/// - Untranscribed material: xxx, yyy, www
-fn is_linguistic_content(word: &Word) -> bool {
-    !is_fragment_like(word) && word.untranscribed().is_none()
-}
-
-/// Return whether a word's complete spelling has the ASCII `digits_digits` shape.
-///
-/// The filtered lexical policy excludes this shape even for independently
-/// constructed or recovered words. This is not bullet parsing or interval
-/// validation: endpoint order and numeric range do not affect membership.
-fn is_wor_timing_token(word: &Word) -> bool {
-    let spelling = word.raw_text();
-    let raw = spelling.as_bytes();
-    let Some(split_at) = raw.iter().position(|&byte| byte == b'_') else {
-        return false;
-    };
-    if split_at == 0 || split_at + 1 >= raw.len() || raw[split_at + 1..].contains(&b'_') {
-        return false;
     }
 
-    raw[..split_at].iter().all(|byte| byte.is_ascii_digit())
-        && raw[split_at + 1..].iter().all(|byte| byte.is_ascii_digit())
+    fn project(self) -> Option<NonEmptyStr<'word>> {
+        match self {
+            Self::Spoken(word) => word.nonempty_cleaned_text(),
+            Self::Lexical(word) => word.lexical_cleaned_text(),
+            Self::WorUnprefixed(word) => word
+                .lexical_cleaned_text()
+                .filter(|_| !is_wor_timing_token(word)),
+        }
+    }
 }
 
-/// Return whether a replaced word should align in `%pho`/`%sin` domains.
+/// Recognize the entire written `digits_digits` shape without materializing
+/// an owned word. This observes spelling, independently of timestamp validity.
+fn is_wor_timing_token(word: &Word) -> bool {
+    let mut shape = TimingSpelling::Start;
+    word.write_chat(&mut shape).is_ok() && matches!(shape, TimingSpelling::Right)
+}
+
+enum TimingSpelling {
+    Start,
+    Left,
+    Underscore,
+    Right,
+}
+
+struct NonTimingSpelling;
+
+impl ChatWriter for TimingSpelling {
+    type Error = NonTimingSpelling;
+
+    fn write_str(&mut self, text: &str) -> Result<(), Self::Error> {
+        for byte in text.bytes() {
+            *self = match (&*self, byte) {
+                (Self::Start | Self::Left, b'0'..=b'9') => Self::Left,
+                (Self::Left, b'_') => Self::Underscore,
+                (Self::Underscore | Self::Right, b'0'..=b'9') => Self::Right,
+                (Self::Start | Self::Left | Self::Underscore | Self::Right, _) => {
+                    return Err(NonTimingSpelling);
+                }
+            };
+        }
+        Ok(())
+    }
+}
+
+/// The spoken original selected from a replacement for `%pho` or `%sin`.
+///
+/// Its source loan retains the replacement and its original word. This choice
+/// is admitted by authored role and can carry empty cleaned text.
+#[derive(Clone, Copy, Debug)]
+pub struct SpokenOriginal<'word>(&'word ReplacedWord);
+
+impl<'word> SpokenOriginal<'word> {
+    /// The original word belonging to this replacement.
+    #[must_use]
+    pub const fn word(self) -> &'word Word {
+        &self.0.word
+    }
+}
+
+/// Select the spoken original of a replacement by its authored role.
 ///
 /// Omissions never align. Fragment-like words are excluded when a replacement
 /// exists. `ReplacedWord` proves its replacement has at least one word; no
 /// independent boolean or empty-alternative fallback can contradict that fact.
-pub fn should_align_replaced_word_in_pho_sin(replaced: &ReplacedWord) -> bool {
-    if replaced
-        .word
-        .category
-        .as_ref()
-        .is_some_and(WordCategory::is_omission)
-    {
-        return false;
+pub fn spoken_replacement(replaced: &ReplacedWord) -> Option<SpokenOriginal<'_>> {
+    match replaced.word.authored_role().tier_role() {
+        WordRole::Unprefixed => Some(SpokenOriginal(replaced)),
+        WordRole::Omission | WordRole::Filler | WordRole::Vocalization => None,
     }
-
-    if is_fragment_like(&replaced.word) {
-        return false;
-    }
-
-    true
 }
 
 /// Return whether the separator contributes a `%mor` tag-marker item.
 ///
 /// These separators map to explicit `%mor` symbols and therefore count as
 /// alignable units in morphological alignment.
-pub fn is_tag_marker_separator(sep: &Separator) -> bool {
+#[must_use]
+pub const fn is_tag_marker_separator(sep: &Separator) -> bool {
     // Tag markers that have corresponding %mor items:
     // - Tag („) -> end|end
     // - Vocative (‡) -> beg|beg
     // - Comma (,) -> cm|cm (used as tag marker in some corpora)
-    matches!(
-        sep,
-        Separator::Tag { .. } | Separator::Vocative { .. } | Separator::Comma { .. }
-    )
+    WorSeparator::from_main(sep).is_some()
 }
 
 #[cfg(test)]
 mod tests {
     use crate::Location;
     use crate::alignment::WorSlotMembershipPolicy;
-    use crate::model::{Word, WordText};
+    use crate::model::Word;
 
     enum SpellingControl {
         TimingLike(&'static str),
         Lexical(&'static str),
     }
 
+    /// Guards: Only ASCII digit underscore digit spellings leave the lexical population.
+    /// Kind: policy
+    /// Not a type: Membership policy consumes Word spelling without claiming a validated media
+    ///   interval. Reversed huge malformed and Unicode-digit spellings distinguish slot membership
+    ///   from timestamp admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn wor_membership_classifies_spelling_without_admitting_timestamps() {
+    fn wor_membership_classifies_spelling_without_admitting_timestamps()
+    -> Result<(), crate::model::AdjacentRunLeaves> {
         // These are independent model API inputs, not claims that a parser
         // admits each spelling as valid CHAT or that any interval is valid.
         for control in [
@@ -221,9 +227,21 @@ mod tests {
                 SpellingControl::TimingLike(text) => (text, false),
                 SpellingControl::Lexical(text) => (text, true),
             };
-            let word = Word::new(
+            // Each `_` is a linkage join item, as a parser reads it.
+            let mut items = Vec::new();
+            for (index, run) in text.split('_').enumerate() {
+                if index > 0 {
+                    items.push(crate::model::Join::Linkage.unlocated_item());
+                }
+                if let Ok(run) = crate::model::WordText::new(run) {
+                    items.push(crate::model::WordContent::Text(run));
+                }
+            }
+            let word = Word::from_marked_content(
                 Location::Unlocated,
-                WordText::new(text).expect("nonempty input"),
+                crate::model::WordContents::new(items)?,
+                None,
+                None,
             );
             assert_eq!(
                 WorSlotMembershipPolicy::FilteredLexicalV1.admits(&word),
@@ -231,5 +249,6 @@ mod tests {
                 "{text}"
             );
         }
+        Ok(())
     }
 }

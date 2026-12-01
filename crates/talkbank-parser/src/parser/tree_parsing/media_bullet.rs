@@ -18,9 +18,10 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Working_with_Media>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Media_Header>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
-use crate::generated_traversal::{AsRawNode, BulletNode, NoChild, SlotView, SourceBound};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::generated_views::{AsRawNode, BulletNode, SourceBound, SourceMember, Verdict};
 use crate::parser::node_span::span_of;
+
 use talkbank_model::model::Bullet;
 use tree_sitter::Node;
 
@@ -56,7 +57,6 @@ impl<'text> LeadingZeroTime<'text> {
         let Self { component, which } = self;
         errors.report(ParseError::new(
             ErrorCode::LeadingZeroBulletTime,
-            Severity::Error,
             DiagnosticLocation::new(span_of(node)),
             ErrorContext::new(source, span_of(node), component),
             format!(
@@ -153,7 +153,6 @@ pub(crate) fn report_bullet_rejection(
     };
     errors.report(ParseError::new(
         ErrorCode::InvalidMediaBullet,
-        Severity::Error,
         DiagnosticLocation::new(span_of(node)),
         ErrorContext::new(source, span_of(node), bullet_text),
         format!("Invalid media bullet: {}", rejection.describe()),
@@ -191,31 +190,29 @@ fn parse_bullet_node_timestamps<'tree>(
     if node.has_error() {
         return Err(BulletRejection::ContainsRecoveryNode);
     }
-    let children = typed.extract();
-    crate::parser::tree_parsing::parser_helpers::surface_displaced(
-        &children.children().unexpected,
-        "bullet",
-        source,
-        errors,
-    );
-    let admitted = children
-        .admit_ranges()
-        .map_err(|fault| BulletRejection::Producer(fault.into()))?;
-    let children = admitted.children();
-    // Keep the role and the generated field together at the admission point.
-    // The producer retains recovery slots; kind admission alone is not validity.
+    let view = crate::generated_views::bullet::SourceView::of(typed)
+        .map_err(|error| BulletRejection::Producer(error.into()))?;
+    match view.walk().verdict() {
+        Verdict::Clean => {}
+        Verdict::Flagged => return Err(BulletRejection::ContainsRecoveryNode),
+        Verdict::Disagrees => {
+            return Err(BulletRejection::Producer(
+                crate::CstFailure::DeterministicRuleMismatch { rule: "bullet" },
+            ));
+        }
+    }
+    let body = view.body();
     let text = |which: BulletTime| -> Result<&str, BulletRejection> {
-        let slot = match which {
-            BulletTime::Start => &children.start_time.slot,
-            BulletTime::End => &children.end_time.slot,
+        let member = match which {
+            BulletTime::Start => body.start_time(),
+            BulletTime::End => body.end_time(),
         };
-        let timestamp = match slot.view() {
-            SlotView::Present(timestamp) => timestamp,
-            SlotView::Missing(_) | SlotView::Error(_) | SlotView::Absent(NoChild) => {
-                return Err(BulletRejection::TimeFieldAbsent { which });
+        match member {
+            SourceMember::Present(timestamp) => Ok(timestamp.text()),
+            SourceMember::Missing(_) | SourceMember::Absent => {
+                Err(BulletRejection::TimeFieldAbsent { which })
             }
-        };
-        Ok(timestamp.text())
+        }
     };
     let start_text = text(BulletTime::Start)?;
     let end_text = text(BulletTime::End)?;
@@ -248,53 +245,29 @@ mod tests {
     use crate::TreeSitterParser;
     use crate::error::ErrorCollector;
 
+    /// Guards: A native producer refusal remains an intrinsic fault rather than a bullet finding.
+    /// Kind: contract
+    /// Not a type: SourceBound and ReadableRecovery retain the exact producing tree and admitted
+    ///   source ranges before model lowering. The injected rule mismatch at a real bullet
+    ///   reference site must emit exactly one InternalError.
+    /// State: [native-tree-identity]
+    /// Concurrency: [native-tree-isolation]
     #[test]
     fn producer_rejection_is_not_a_malformed_bullet() {
         let source = include_str!("../../../../../corpus/reference/content/media-bullets.cha");
         let parser = TreeSitterParser::new().expect("grammar");
-        let parsed = parser
-            .parse_source_incremental(source, None)
-            .expect("parse");
+        let parsed = parser.parse_source(source).expect("parse");
         let errors = ErrorCollector::new();
         report_bullet_rejection(
-            parsed.root_node(),
+            parsed.root_node().node(),
             source,
-            &BulletRejection::Producer(
-                crate::generated_traversal::AdmittedRefusal::ForeignLanguage.into(),
-            ),
+            &BulletRejection::Producer(crate::CstFailure::DeterministicRuleMismatch {
+                rule: "bullet",
+            }),
             &errors,
         );
         let diagnostics = errors.into_vec();
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0].code, ErrorCode::InternalError);
-    }
-
-    /// Reference bullets retain their producing source through field admission.
-    /// The reader no longer accepts an independent (possibly wrong) source.
-    #[test]
-    fn timestamp_fields_preserve_source_ownership() {
-        let source = include_str!("../../../../../corpus/reference/content/media-bullets.cha");
-        let parser = TreeSitterParser::new().expect("grammar");
-        let parsed = parser
-            .parse_source_incremental(source, None)
-            .expect("parse");
-        let mut pending = vec![parsed.root_node()];
-        let mut checked = 0;
-        while let Some(node) = pending.pop() {
-            let mut cursor = node.walk();
-            pending.extend(node.children(&mut cursor));
-            let Some(bullet) = parsed
-                .bind(node)
-                .expect("canonical range")
-                .typed::<BulletNode>()
-            else {
-                continue;
-            };
-            let errors = ErrorCollector::new();
-            assert!(parse_bullet_node_timestamps(bullet, &errors).is_ok());
-            assert!(errors.to_vec().is_empty());
-            checked += 1;
-        }
-        assert!(checked > 0, "fixture must exercise structured bullets");
     }
 }

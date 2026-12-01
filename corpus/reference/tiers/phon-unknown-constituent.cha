@@ -9,7 +9,7 @@
 %mod:	* juw mij ʃow juw
 %pho:	ə jɑ mij ʃɔ ij
 %com:	Not sure what the input is.
-%xmodsyl:	*:U j:Ou:Nw:C m:Oi:Nj:C ʃ:Oo:Nw:C j:Ou:Nw:C
-%xphosyl:	ə:N j:Oɑ:N m:Oi:Nj:C ʃ:Oɔ:N i:Nj:C
-%xphoaln:	*↔∅,∅↔ə j↔j,u↔ɑ,w↔∅ m↔m,i↔i,j↔j ʃ↔ʃ,o↔ɔ,w↔∅ j↔∅,u↔i,w↔j
+%modsyl:	*:U j:Ou:Nw:C m:Oi:Nj:C ʃ:Oo:Nw:C j:Ou:Nw:C
+%phosyl:	ə:N j:Oɑ:N m:Oi:Nj:C ʃ:Oɔ:N i:Nj:C
+%phoaln:	*↔∅,∅↔ə j↔j,u↔ɑ,w↔∅ m↔m,i↔i,j↔j ʃ↔ʃ,o↔ɔ,w↔∅ j↔∅,u↔i,w↔j
 @End

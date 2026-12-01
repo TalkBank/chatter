@@ -30,5 +30,14 @@ fn main() -> ExitCode {
     }
     println!();
 
-    report.outcome().into_exit_code()
+    match report.into_result() {
+        Ok(verdict) => {
+            println!("{verdict}");
+            ExitCode::SUCCESS
+        }
+        Err(problem) => {
+            eprintln!("{problem}");
+            ExitCode::FAILURE
+        }
+    }
 }

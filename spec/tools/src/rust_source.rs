@@ -24,11 +24,6 @@
 //! call this one. It already differs, passing no `--quiet`. Only porting those
 //! generators into this crate would remove it.
 //!
-//! The root workspace's conformance inventory generator
-//! (`talkbank-parser-tests`'s `conformance_inventory`) runs no formatter: it
-//! writes its final layout itself, so its currency test depends on no
-//! installed tool.
-//!
 //! The edition is pinned here and owned by `Cargo.toml`. If the workspace moves
 //! edition, `just fmt` and every generator will format differently and the
 //! currency gates will fail reporting staleness; update both together.

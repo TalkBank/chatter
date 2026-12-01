@@ -1,0 +1,102 @@
+---
+source: crates/talkbank-parser-re2c/src/ast/native_tests/fixtures.rs
+expression: model
+---
+speaker:
+  Speaker: CHI
+tier_body:
+  linkers: []
+  langcode: ~
+  contents:
+    - Retrace:
+        body:
+          Enclosed:
+            - open: "<"
+              close: ">"
+            - - Word:
+                  category: ~
+                  body:
+                    - Text: put
+                  form_marker: ~
+                  lang: ~
+                  pos_tag: ~
+                  annotations: []
+                  raw_text: put
+              - Retrace:
+                  body:
+                    Enclosed:
+                      - open: "<"
+                        close: ">"
+                      - - Word:
+                            category: ~
+                            body:
+                              - Text: it
+                            form_marker: ~
+                            lang: ~
+                            pos_tag: ~
+                            annotations: []
+                            raw_text: it
+                        - Word:
+                            category: ~
+                            body:
+                              - Text: here
+                            form_marker: ~
+                            lang: ~
+                            pos_tag: ~
+                            annotations: []
+                            raw_text: here
+                  kind: repetition
+                  marker: "[/]"
+                  annotations: []
+              - Word:
+                  category: ~
+                  body:
+                    - Text: it
+                  form_marker: ~
+                  lang: ~
+                  pos_tag: ~
+                  annotations: []
+                  raw_text: it
+              - Word:
+                  category: ~
+                  body:
+                    - Text: here
+                  form_marker: ~
+                  lang: ~
+                  pos_tag: ~
+                  annotations: []
+                  raw_text: here
+        kind: retracing
+        marker: "[//]"
+        annotations: []
+    - Word:
+        category: ~
+        body:
+          - Text: place
+        form_marker: ~
+        lang: ~
+        pos_tag: ~
+        annotations: []
+        raw_text: place
+    - Word:
+        category: ~
+        body:
+          - Text: it
+        form_marker: ~
+        lang: ~
+        pos_tag: ~
+        annotations: []
+        raw_text: it
+    - Word:
+        category: ~
+        body:
+          - Text: there
+        form_marker: ~
+        lang: ~
+        pos_tag: ~
+        annotations: []
+        raw_text: there
+  terminator:
+    type: period
+  postcodes: []
+  media_bullet: ~

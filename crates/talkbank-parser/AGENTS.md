@@ -12,31 +12,33 @@ The Tree-sitter CHAT backend: its grammar's CST lowered into
 `talkbank-model` values. `api/` is the public surface (`TreeSitterParser`,
 `ChatParser` impl, fragment entry points, `fragment.rs` rebasing); `parser/`
 is the lowering (`chat_file_parser/`, `tree_parsing/`, `tier_parsers/`,
-`typed_cst/`); `generated_traversal.rs` and `node_types.rs` are generated.
+`typed_cst.rs`); `generated_views.rs` and `node_types.rs` are generated.
 Architecture: [parsing](../../book/src/architecture/parsing.md),
 [parser-model contracts](../../book/src/architecture/parser-model-contracts.md),
 [parser backends](../../book/src/architecture/parser-backends.md).
 Both parsers have equal standing in shared-model design; Tree-sitter was
 prototyped first, not granted ownership of its syntax or recovery types.
 
-## Generated typed traversal
+## Generated source-bound views
 
-- Production lowering consumes the generated typed traversal (`NodeSlot`,
-  the `*ChildrenRule` descriptors, `SourceSlotView`). Hand-walking
-  `node.kind()` and classifying ERROR-node text are banned; the remaining
-  `.kind()` sites outside generated code are the typed-traversal migration's
-  residue (row 9 of the correctness architecture), to be retired, not grown.
-- The traversal and the C metadata bridge come from tree-sitter-grammar-utils,
-  pinned at `tsgu-revision`. **When this crate needs a capability the
-  generated module lacks, improve the generator**: a descriptor, a proof, a
-  slot shape or an accessor belongs in tsgu, never in a hand edit of generated
-  output and never in a consumer that re-derives what the generator knows.
-  Commit tsgu, pin, regenerate through `just traversal-gen` and
-  `just conformance-gen`, then commit the migrated consumers; the module
-  header carries the generator's revision, so the order is not optional.
-- `generated_traversal_is_current` hashes the grammar contract; a passing
-  check proves what it hashes and nothing else. A generator API change requires
-  consumer migration even when the grammar is unchanged.
+- Production lowering uses the deterministic views in `generated_views.rs`.
+  Enter through `ParsedSource::root`, source-bound children or selected members.
+  Carry the checked `SourceSlice` into kind and model admission. Never build a
+  second child placement walker or infer a rule from ERROR-node text.
+- The pinned TSGU producer owns the views module and the runtime it is built
+  against: the source owners, classifiers, placement kernel and edit
+  arithmetic live in the vendored `vendor/tsgu-runtime` and
+  `vendor/tsgu-kernel`, which the module re-exports whole. Improve missing
+  generator capabilities in TSGU and regenerate through `just traversal-gen`;
+  never edit the module or a vendored file. The module records its producer
+  commit as `PRODUCER_REVISION`.
+- A node or slice carries its admitted grammar. Build a rule's view from its
+  kind wrapper (`slice.typed::<rule::Node>()`, then `rule::SourceView::of`);
+  do not thread a grammar handle or classify by kind name.
+- Use the ordinary rule view for a node of that kind, including a node with
+  native recovery. An actual ERROR in the document position must be admitted
+  as `ErrorSource` before constructing its recovered document view. Preserve
+  listed recovery evidence and siblings at the scope that owns them.
 
 ## Locations
 
@@ -69,7 +71,7 @@ prototyped first, not granted ownership of its syntax or recovery types.
 - Header content reaches the model only through
   `parser_helpers/header_slots.rs`: `HeaderSite::complete_body` is the one
   decision that the header holds no ERROR, and only its `CompleteBody` proof
-  lets `read_body` (or `read_empty_body`, a gem's bare form, the `@Types`
+  lets `read_view_body` (or `read_empty_body`, a gem's bare form, the `@Types`
   field group) lower content or the empty state. A header holding an ERROR is
   kept as `Header::Unknown` with its text, never built from the part of a
   body before the ERROR. Do not add a header reader that bypasses that proof.
@@ -80,6 +82,16 @@ prototyped first, not granted ownership of its syntax or recovery types.
 - CA arrows and TCU markers remain separators, linkers remain linkers; no
   conversion pass promotes them to terminators
   ([CA terminator resolution](../../book/src/architecture/parser-and-grammar/ca-terminator-resolution.md)).
+
+## Replacement ownership
+
+`LoweredAdmission<Plan>` carries the decided plan with its model and producing
+source. Word-timing replacement consumes `WordTimingCandidate<State>` through
+validation, rejection planning and completed repair. Keep source, parser
+findings, tier maps and model outcomes in that owner. Receipt insertion carries
+the required validation phase, so later rounds use the completed observation.
+The [word-timing ownership graph](../../book/src/architecture/wor-timing.md#rejected-model-repair-ownership)
+records the remaining native bounds and span obligations.
 
 ## Verification
 

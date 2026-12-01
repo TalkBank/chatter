@@ -1,13 +1,13 @@
 //! Structural roundtrip property tests for %mor tiers.
 //!
 //! Generates valid %mor content strings from components (POS, lemma, features,
-//! clitics) and verifies parse → serialize → reparse stability across both parsers.
+//! clitics) and verifies parse → serialize → reparse stability through the native parser.
 
 use proptest::prelude::*;
-use talkbank_model::ErrorCollector;
+use talkbank_model::WriteChat;
 use talkbank_parser::TreeSitterParser;
 
-use super::slow_test_config;
+use super::{FragmentObservation, slow_test_config};
 
 /// Strategy for POS categories (common UD tags).
 fn pos_tag() -> impl Strategy<Value = &'static str> {
@@ -73,86 +73,94 @@ fn mor_item_str() -> impl Strategy<Value = String> {
     })
 }
 
-/// Strategy for a full mor tier content string (1-5 items + optional terminator).
+/// Complete MOR source carries its required terminator after one or more items.
 fn mor_content() -> impl Strategy<Value = String> {
     (
         prop::collection::vec(mor_item_str(), 1..5),
-        prop::option::of(prop_oneof![Just("."), Just("?"), Just("!")]),
+        prop_oneof![Just("."), Just("?"), Just("!")],
     )
         .prop_map(|(items, term)| {
             let mut s = items.join(" ");
-            if let Some(t) = term {
-                s.push(' ');
-                s.push_str(t);
-            }
+            s.push(' ');
+            s.push_str(term);
             s
         })
-}
-
-/// Helper: parse mor tier content with the tree-sitter parser.
-fn parse_mor(input: &str) -> Option<String> {
-    let ts = TreeSitterParser::new().ok()?;
-    let errors = ErrorCollector::new();
-    let parsed = ts.parse_mor_tier_fragment(input, 0, &errors);
-    parsed.into_option().map(|tier| tier.to_content())
 }
 
 proptest! {
     #![proptest_config(slow_test_config())]
 
     /// Single mor word roundtrips.
+    /// Guards: Generated single morphology words preserve exact lexical serialization.
+    /// Kind: contract
+    /// Not a type: FragmentObservation carries the exact native source with its admitted model and
+    ///   exposes shared read-only operations. Concrete constructors select the word main MOR or GRA
+    ///   entry, and refusal or findings prevent a positive observation. Selected POS categories
+    ///   alphabetic lemmas and feature sequences must admit through the actual MOR-word entry and
+    ///   retain their source spelling.
+    /// State: [proptest-samples-declared-syntactic-state]
+    /// Concurrency: [native-state-fragment-observations-isolation]
     #[test]
     fn single_mor_word_roundtrip(word in mor_word_str()) {
-        if let Some(output) = parse_mor(&word) {
-            prop_assert_eq!(
-                &output, &word,
-                "[tree-sitter] roundtrip: '{}' -> '{}'",
-                word, output
-            );
-        }
+        let parser = TreeSitterParser::new().map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let observed = FragmentObservation::parse_mor_word(&parser, &word)?;
+        let output = observed.model().to_chat_string();
+        prop_assert_eq!(output.as_str(), observed.source());
     }
 
     /// Mor word with clitic roundtrips.
+    /// Guards: Generated clitic morphology items preserve complete tier content.
+    /// Kind: contract
+    /// Not a type: FragmentObservation carries the exact native source with its admitted model and
+    ///   exposes shared read-only operations. Concrete constructors select the word main MOR or GRA
+    ///   entry, and refusal or findings prevent a positive observation. An actual generated main
+    ///   word with optional post-clitic and required period must admit without findings and retain
+    ///   the full item encoding.
+    /// State: [proptest-samples-declared-syntactic-state]
+    /// Concurrency: [native-state-fragment-observations-isolation]
     #[test]
     fn mor_clitic_roundtrip(item in mor_item_str()) {
-        if let Some(output) = parse_mor(&item) {
-            prop_assert_eq!(
-                &output, &item,
-                "[tree-sitter] roundtrip: '{}' -> '{}'",
-                item, output
-            );
-        }
+        let parser = TreeSitterParser::new().map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let content = format!("{item} .");
+        let observed = FragmentObservation::parse_mor(&parser, &content)?;
+        let output = observed.model().to_content();
+        prop_assert_eq!(output.as_str(), observed.source());
     }
 
     /// Full mor tier content roundtrips.
+    /// Guards: Generated morphology tier source preserves every item and required terminator.
+    /// Kind: contract
+    /// Not a type: FragmentObservation carries the exact native source with its admitted model and
+    ///   exposes shared read-only operations. Concrete constructors select the word main MOR or GRA
+    ///   entry, and refusal or findings prevent a positive observation. One-to-four generated
+    ///   morphology items and a required selected terminator must admit and serialize exactly with
+    ///   no findings.
+    /// State: [proptest-samples-declared-syntactic-state]
+    /// Concurrency: [native-state-fragment-observations-isolation]
     #[test]
     fn mor_tier_content_roundtrip(content in mor_content()) {
-        if let Some(output) = parse_mor(&content) {
-            prop_assert_eq!(
-                &output, &content,
-                "[tree-sitter] roundtrip: '{}' -> '{}'",
-                content, output
-            );
-        }
+        let parser = TreeSitterParser::new().map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let observed = FragmentObservation::parse_mor(&parser, &content)?;
+        let output = observed.model().to_content();
+        prop_assert_eq!(output.as_str(), observed.source());
     }
 
     /// Double roundtrip is stable for mor tiers.
+    /// Guards: Generated morphology serialization reaches a native fixed point.
+    /// Kind: contract
+    /// Not a type: FragmentObservation carries the exact native source with its admitted model and
+    ///   exposes shared read-only operations. Concrete constructors select the word main MOR or GRA
+    ///   entry, and refusal or findings prevent a positive observation. Complete generated
+    ///   morphology content must admit without findings at both passes and preserve identical
+    ///   second-pass writer content.
+    /// State: [proptest-samples-declared-syntactic-state]
+    /// Concurrency: [native-state-fragment-observations-isolation]
     #[test]
     fn mor_double_roundtrip_stable(content in mor_content()) {
-        if let Ok(ts) = TreeSitterParser::new() {
-            let e1 = ErrorCollector::new();
-            if let Some(tier1) = ts.parse_mor_tier_fragment(&content, 0, &e1).into_option() {
-                let chat1 = tier1.to_content();
-                let e2 = ErrorCollector::new();
-                if let Some(tier2) = ts.parse_mor_tier_fragment(&chat1, 0, &e2).into_option() {
-                    let chat2 = tier2.to_content();
-                    prop_assert_eq!(
-                        &chat1, &chat2,
-                        "double roundtrip unstable: '{}' -> '{}' -> '{}'",
-                        content, chat1, chat2
-                    );
-                }
-            }
-        }
+        let parser = TreeSitterParser::new().map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let observed = FragmentObservation::parse_mor(&parser, &content)?;
+        let output = observed.model().to_content();
+        let second = FragmentObservation::parse_mor(&parser, &output)?;
+        prop_assert_eq!(second.model().to_content(), output);
     }
 }

@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*MOT:	the people are making cakes .
+%mor:	det|the-Def-Art noun|people aux|be-Fin-Ind-Pres-S3 verb|make-Part-Pres noun|cake-Plur .
+@End

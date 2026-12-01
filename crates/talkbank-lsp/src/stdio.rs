@@ -4,13 +4,11 @@
 //! parked until another frame or EOF. Observe completed protocol transitions at
 //! the service boundary so an editor need not close stdin to stop the process.
 
-use std::future::Future;
-use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use tokio::sync::watch;
 use tower_lsp::jsonrpc::{Request, Response};
-use tower_lsp::{ExitedError, LspService, Server};
+use tower_lsp::{ExitedError, LspService, LspServiceBuilder, Server};
 use tower_service::Service;
 
 use crate::backend::Backend;
@@ -50,39 +48,68 @@ struct LifecycleService {
     state: watch::Sender<SessionState>,
 }
 
+enum LifecycleRequest {
+    Shutdown,
+    Exit,
+}
+
+impl LifecycleRequest {
+    fn classify(request: &Request) -> Option<Self> {
+        match request.method() {
+            "shutdown" if request.id().is_some() => Some(Self::Shutdown),
+            "exit" if request.id().is_none() => Some(Self::Exit),
+            _ => None,
+        }
+    }
+
+    fn complete(self, response: Option<&Response>, state: &watch::Sender<SessionState>) {
+        match self {
+            Self::Shutdown => {
+                if response.is_some_and(|reply| reply.error().is_none()) {
+                    state.send_modify(SessionState::complete_shutdown);
+                }
+            }
+            Self::Exit => {
+                if response.is_none() {
+                    state.send_modify(SessionState::exit);
+                }
+            }
+        }
+    }
+}
+
 impl Service<Request> for LifecycleService {
     type Response = Option<Response>;
     type Error = ExitedError;
-    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
+    type Future = <LspService<Backend> as Service<Request>>::Future;
 
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         self.inner.poll_ready(cx)
     }
 
     fn call(&mut self, request: Request) -> Self::Future {
-        let shutdown = request.method() == "shutdown" && request.id().is_some();
-        let exit = request.method() == "exit" && request.id().is_none();
+        let lifecycle = LifecycleRequest::classify(&request);
         let future = self.inner.call(request);
+        let Some(lifecycle) = lifecycle else {
+            return future;
+        };
         let state = self.state.clone();
         Box::pin(async move {
             let response = future.await?;
-            if shutdown
-                && response
-                    .as_ref()
-                    .is_some_and(|reply| reply.error().is_none())
-            {
-                // A rejected shutdown cannot authorize a successful process exit.
-                state.send_modify(SessionState::complete_shutdown);
-            } else if exit && response.is_none() {
-                state.send_modify(SessionState::exit);
-            }
+            lifecycle.complete(response.as_ref(), &state);
             Ok(response)
         })
     }
 }
 
 pub(super) async fn serve() -> std::io::Result<()> {
-    let (inner, socket) = LspService::new(Backend::new);
+    serve_with(|builder| builder).await
+}
+
+pub(super) async fn serve_with(
+    configure: impl FnOnce(LspServiceBuilder<Backend>) -> LspServiceBuilder<Backend>,
+) -> std::io::Result<()> {
+    let (inner, socket) = configure(LspService::build(Backend::new)).finish();
     let (state, mut lifecycle) = watch::channel(SessionState::Running);
     let service = LifecycleService { inner, state };
     let server = Server::new(tokio::io::stdin(), tokio::io::stdout(), socket).serve(service);

@@ -322,10 +322,19 @@ mod tests {
     /// The system message must name every required JSON output key so the
     /// model knows exactly what to produce. These names match `output.rs`
     /// byte-for-byte.
+    /// Guards: The system prompt names every required judgment field and its current version.
+    /// Kind: boundary
+    /// Not a type: JudgmentRequest holds typed context labels and sampled speech before the pure
+    ///   renderer produces role-tagged messages and a version. The compiler carries those input
+    ///   meanings; the message protocol remains a text contract. Rendered message zero must have
+    ///   System role, the six required JSON keys and version v2.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn system_message_names_all_required_json_keys() {
         let request = minimal_request();
-        let (messages, _) = render_messages(&request);
+        let (messages, version) = render_messages(&request);
+        assert_eq!(version.0, "v2");
         let system_content = &messages[0].content;
         assert_eq!(
             messages[0].role,
@@ -349,6 +358,14 @@ mod tests {
 
     /// The user message must include the donor speaker code and at least one
     /// sampled utterance token so the model has real transcript evidence.
+    /// Guards: The user prompt retains donor identity and actual sampled speech.
+    /// Kind: boundary
+    /// Not a type: JudgmentRequest holds typed context labels and sampled speech before the pure
+    ///   renderer produces role-tagged messages and a version. The compiler carries those input
+    ///   meanings; the message protocol remains a text contract. Rendered message one must have
+    ///   User role and include PAR1 and the supplied dog token.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn user_message_contains_speaker_codes_and_sampled_text() {
         let request = minimal_request();
@@ -368,6 +385,14 @@ mod tests {
 
     /// When age_months is Some the user message must contain the
     /// "child_age_months:" line.
+    /// Guards: Known child age renders the appropriate developmental hint.
+    /// Kind: boundary
+    /// Not a type: JudgmentRequest holds typed context labels and sampled speech before the pure
+    ///   renderer produces role-tagged messages and a version. The compiler carries those input
+    ///   meanings; the message protocol remains a text contract. The explicit 24-month request must
+    ///   render child_age_months and the early multiword phrase.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn developmental_stage_line_present_when_age_known() {
         let request = minimal_request(); // has age_months: Some(24)
@@ -385,6 +410,14 @@ mod tests {
     }
 
     /// When age_months is None the "child_age_months:" line must be OMITTED.
+    /// Guards: Unknown child age does not invent an age line.
+    /// Kind: boundary
+    /// Not a type: JudgmentRequest holds typed context labels and sampled speech before the pure
+    ///   renderer produces role-tagged messages and a version. The compiler carries those input
+    ///   meanings; the message protocol remains a text contract. The None age payload must omit
+    ///   child_age_months from the actual user message.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn developmental_stage_line_absent_when_age_unknown() {
         let mut request = minimal_request();
@@ -399,6 +432,14 @@ mod tests {
 
     /// When no sample type is declared the rendered value must be the literal
     /// string "unknown".
+    /// Guards: Absent sample metadata renders its explicit unknown representation.
+    /// Kind: boundary
+    /// Not a type: JudgmentRequest holds typed context labels and sampled speech before the pure
+    ///   renderer produces role-tagged messages and a version. The compiler carries those input
+    ///   meanings; the message protocol remains a text contract. The None sample-type payload must
+    ///   produce the literal sample_type unknown field value.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn sample_type_renders_unknown_when_absent() {
         let mut request = minimal_request();
@@ -411,22 +452,16 @@ mod tests {
         );
     }
 
-    /// render_messages must return the current prompt version tag. The
-    /// literal is asserted (not `CURRENT_PROMPT_VERSION`, which would be a
-    /// tautology) so that bumping the prompt version requires a deliberate
-    /// matching edit here, keeping provenance-staleness reasoning honest.
-    #[test]
-    fn returns_current_prompt_version() {
-        let request = minimal_request();
-        let (_, version) = render_messages(&request);
-        assert_eq!(
-            version.0, "v2",
-            "returned PromptVersion must equal the current prompt-template version literal"
-        );
-    }
-
     /// The free-vocabulary context labels must reach the user message
     /// verbatim: no chatter-side vocabulary mapping may rewrite them.
+    /// Guards: Admitted sample role and consent labels retain their supplied spellings.
+    /// Kind: boundary
+    /// Not a type: JudgmentRequest holds typed context labels and sampled speech before the pure
+    ///   renderer produces role-tagged messages and a version. The compiler carries those input
+    ///   meanings; the message protocol remains a text contract. The user message must contain
+    ///   clinician interview, Investigator and audio only in their respective context fields.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn context_labels_render_verbatim() {
         let request = minimal_request();

@@ -1,38 +1,11 @@
-# header_languages, 17 samples extracted from $TALKBANK_DATA/*-data
-# Each entry is separated by a blank line.
-# Lines may include tab-continuations (multi-physical-line entries).
+# Synthetic CHAT fragments.
 
 @Languages:	eng
 
-@Languages:	nld
-
-@Languages:	dan
-
-@Languages:	jpn
-
-@Languages:	deu
-
-@Languages:	kor
+@Languages:	eng, spa
 
 @Languages:	fra
 
-@Languages:	spa
+@Languages:	deu, eng, fra
 
-@Languages:	vec , hrv
-
-@Languages:	ita , vec , hrv
-
-@Languages:	cat, spa
-
-@Languages:	cat
-
-@Languages:	eng, spa
-
-@Languages:	tur
-
-@Languages:	ces, deu
-
-@Languages:	ces
-
-@Languages:	deu, ita
-
+@Languages:	zho

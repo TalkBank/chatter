@@ -18,37 +18,38 @@ pub enum ParseOutcome<T> {
 impl<T> ParseOutcome<T> {
     /// Create a `Parsed` outcome wrapping the given value.
     #[inline]
-    pub fn parsed(value: T) -> Self {
+    pub const fn parsed(value: T) -> Self {
         Self::Parsed(value)
     }
 
     /// Create a `Rejected` outcome.
     #[inline]
-    pub fn rejected() -> Self {
+    #[must_use]
+    pub const fn rejected() -> Self {
         Self::Rejected
     }
 
     /// Returns `true` if this outcome contains a parsed value.
     #[inline]
-    pub fn is_parsed(&self) -> bool {
+    pub const fn is_parsed(&self) -> bool {
         matches!(self, Self::Parsed(_))
     }
 
     /// Returns `true` if parsing was rejected.
     #[inline]
-    pub fn is_rejected(&self) -> bool {
+    pub const fn is_rejected(&self) -> bool {
         matches!(self, Self::Rejected)
     }
 
     /// Alias for [`is_parsed`](Self::is_parsed).
     #[inline]
-    pub fn is_some(&self) -> bool {
+    pub const fn is_some(&self) -> bool {
         self.is_parsed()
     }
 
     /// Alias for [`is_rejected`](Self::is_rejected).
     #[inline]
-    pub fn is_none(&self) -> bool {
+    pub const fn is_none(&self) -> bool {
         self.is_rejected()
     }
 
@@ -63,7 +64,7 @@ impl<T> ParseOutcome<T> {
 
     /// Convert to a reference-based outcome.
     #[inline]
-    pub fn as_ref(&self) -> ParseOutcome<&T> {
+    pub const fn as_ref(&self) -> ParseOutcome<&T> {
         match self {
             Self::Parsed(value) => ParseOutcome::Parsed(value),
             Self::Rejected => ParseOutcome::Rejected,

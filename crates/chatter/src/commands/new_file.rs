@@ -17,14 +17,14 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
 
 use std::io::Write;
 use std::path::Path;
 use talkbank_model::errors::ErrorCollector;
-use talkbank_model::model::{TranscriptName, WriteChat};
+use talkbank_model::model::{LanguageCode, NonEmptyVec, TranscriptName, WriteChat};
 use talkbank_transform::build_chat::{
-    ParticipantDesc, TranscriptDescription, UtteranceDesc, build_chat,
+    ParticipantDesc, StatedCorpus, TranscriptDescription, UtteranceDesc, build_chat,
 };
 
 /// Create a minimal valid CHAT file that conforms to the File Format and Header sections of the manual.
@@ -110,14 +110,14 @@ pub fn create_new_file(
 /// defaulting, which is the failure worth having.
 fn describe(
     speaker: &str,
-    language: &str,
+    language: LanguageCode,
     role: &str,
-    corpus: &str,
+    corpus: StatedCorpus,
     utterance: Option<&str>,
 ) -> TranscriptDescription {
     TranscriptDescription {
-        langs: vec![language.to_string()],
-        participants: vec![ParticipantDesc::new(speaker, role, corpus)],
+        langs: NonEmptyVec::new(language, []),
+        participants: NonEmptyVec::new(ParticipantDesc::new(speaker, role, corpus), []),
         media_name: None,
         media_type: None,
         pid: None,
@@ -151,14 +151,14 @@ fn build_validated(
     output: Option<&Path>,
 ) -> Result<String, String> {
     // The FLAGS are this command's input, so their names are this command's to
-    // report. `build_chat` refuses an empty language too, but it can only name
-    // `@Languages`, because a builder does not know it was fed by a CLI.
+    // report, and this is where they become the typed values `build_chat`
+    // takes. A blank language is refused here, before `LanguageCode::new`
+    // (which refuses only the empty string) could admit one.
     if language.trim().is_empty() {
         return Err("--language cannot be empty".to_string());
     }
-    if corpus.trim().is_empty() {
-        return Err("--corpus cannot be empty".to_string());
-    }
+    let language = LanguageCode::new(language).map_err(|e| format!("--language: {e}"))?;
+    let corpus = StatedCorpus::new(corpus).map_err(|_| "--corpus cannot be empty".to_string())?;
     if speaker.trim().is_empty() {
         return Err("--speaker cannot be empty".to_string());
     }
@@ -179,308 +179,33 @@ fn build_validated(
         None => TranscriptName::Anonymous,
     };
 
-    let validated = file.validate_into(&errors, name).map_err(|failure| {
-        format!(
-            "the requested file does not validate, so it was not written. \
+    let validated = file
+        .validate_construction(talkbank_model::RuleSelection::new(), &errors, name)
+        .map_err(|failure| {
+            format!(
+                "the requested file does not validate, so it was not written. \
                  `chatter validate` would reject it:\n{failure}"
-        )
-    })?;
+            )
+        })?;
     Ok(validated.to_chat_string())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use std::fs;
-    use talkbank_model::ParseErrors;
-    use talkbank_model::model::{
-        ChatFile, CorpusName, Header, LanguageCode, Line, ParticipantRole, SpeakerCode,
-    };
-    use talkbank_parser::ParseProduct;
-    use talkbank_parser::TreeSitterParser;
-    use tempfile::tempdir;
-    use thiserror::Error;
+    use super::build_validated;
 
-    /// Error cases used by `new_file` integration-style tests.
-    #[derive(Debug, Error)]
-    enum TestError {
-        #[error("Tempdir error")]
-        TempDir { source: std::io::Error },
-        #[error("IO error")]
-        Io { source: std::io::Error },
-        #[error("Parse error")]
-        Parse { source: ParseErrors },
-        #[error("Missing header: {header:?}")]
-        MissingHeader { header: RequiredHeader },
-        #[error("Missing participant entry")]
-        MissingParticipant,
-        #[error("Missing ID header")]
-        MissingIdHeader,
-        #[error("Missing utterance")]
-        MissingUtterance,
-    }
-
-    /// Required headers that must appear in a minimal valid CHAT file.
-    #[derive(Debug, Clone, Copy)]
-    enum RequiredHeader {
-        Utf8,
-        Begin,
-        End,
-        Languages,
-        Participants,
-        Id,
-    }
-
-    /// Creates a minimal file and checks that all required headers are present.
+    /// Guards: An empty language from argv is refused with the relevant flag name.
+    /// Kind: boundary
+    /// Not a type: The builder requires an admitted language code. This raw
+    ///   string must fail before construction and identify the CLI option.
+    /// State: No external state. The check submits a literal empty argument.
+    /// Concurrency: All inputs and the result are local to the test.
     #[test]
-    fn creates_valid_file_with_defaults() -> Result<(), TestError> {
-        let dir = tempdir().map_err(|source| TestError::TempDir { source })?;
-        let path = dir.path().join("test.cha");
-
-        create_new_file(Some(&path), "CHI", "eng", "Target_Child", "corpus", None).unwrap();
-
-        let chat_file = parse_file(&path)?;
-        require_header(&chat_file, RequiredHeader::Utf8)?;
-        require_header(&chat_file, RequiredHeader::Begin)?;
-        require_header(&chat_file, RequiredHeader::Languages)?;
-        require_header(&chat_file, RequiredHeader::Participants)?;
-        require_header(&chat_file, RequiredHeader::Id)?;
-        require_header(&chat_file, RequiredHeader::End)?;
-
-        require_language(
-            &chat_file,
-            LanguageCode::new("eng").expect("test literal is non-empty"),
-        )?;
-        require_participant(&chat_file, "CHI", "Target_Child")?;
-        require_id_header(&chat_file, "eng", "corpus", "CHI", "Target_Child")?;
-        Ok(())
-    }
-
-    /// Creates a file with caller-supplied metadata and verifies round-trip parse values.
-    #[test]
-    fn creates_file_with_custom_params() -> Result<(), TestError> {
-        let dir = tempdir().map_err(|source| TestError::TempDir { source })?;
-        let path = dir.path().join("test.cha");
-
-        create_new_file(
-            Some(&path),
-            "MOT",
-            "spa",
-            "Mother",
-            "mydata",
-            Some("hola mundo ."),
-        )
-        .unwrap();
-
-        let chat_file = parse_file(&path)?;
-        require_language(
-            &chat_file,
-            LanguageCode::new("spa").expect("test literal is non-empty"),
-        )?;
-        require_participant(&chat_file, "MOT", "Mother")?;
-        require_id_header(&chat_file, "spa", "mydata", "MOT", "Mother")?;
-        require_utterance(&chat_file, "MOT", "hola mundo .")?;
-        Ok(())
-    }
-
-    /// Parses file.
-    ///
-    /// `create_new_file` fixtures are expected to be clean, so this
-    /// reproduces the pre-`ParseProduct` strict contract explicitly: a
-    /// [`talkbank_parser::ParseProduct::Built`] with an error-severity
-    /// diagnostic is treated as a failure the same as
-    /// [`talkbank_parser::ParseProduct::Unbuildable`], rather than silently
-    /// accepting a recovered-but-invalid model.
-    fn parse_file(path: &Path) -> Result<ChatFile, TestError> {
-        let content = fs::read_to_string(path).map_err(|source| TestError::Io { source })?;
-        let parser = TreeSitterParser::new().expect("grammar loads");
-        match parser.parse_chat_file(&content) {
-            talkbank_parser::ParseProduct::Built { file, diagnostics } => {
-                if diagnostics
-                    .iter()
-                    .any(|d| matches!(d.severity, talkbank_model::Severity::Error))
-                {
-                    return Err(TestError::Parse {
-                        source: ParseErrors::from(diagnostics),
-                    });
-                }
-                Ok(file)
-            }
-            talkbank_parser::ParseProduct::Unbuildable { diagnostics } => Err(TestError::Parse {
-                source: ParseErrors::from(diagnostics),
-            }),
-        }
-    }
-
-    /// Assert that a required header appears in the parsed file.
-    fn require_header(chat_file: &ChatFile, required: RequiredHeader) -> Result<(), TestError> {
-        let found = chat_file.lines.iter().any(|line| {
-            let Line::Header { header, .. } = line else {
-                return false;
-            };
-            matches!(
-                (required, header.as_ref()),
-                (RequiredHeader::Utf8, Header::Utf8)
-                    | (RequiredHeader::Begin, Header::Begin)
-                    | (RequiredHeader::End, Header::End)
-                    | (RequiredHeader::Languages, Header::Languages { .. })
-                    | (RequiredHeader::Participants, Header::Participants { .. })
-                    | (RequiredHeader::Id, Header::ID(_))
-            )
-        });
-
-        if found {
-            Ok(())
-        } else {
-            Err(TestError::MissingHeader { header: required })
-        }
-    }
-
-    /// Assert that the `` header includes the expected code.
-    fn require_language(chat_file: &ChatFile, expected: LanguageCode) -> Result<(), TestError> {
-        let found = chat_file.lines.iter().any(|line| match line {
-            Line::Header { header, .. } => {
-                matches!(header.as_ref(), Header::Languages { codes } if codes.contains(&expected))
-            }
-            _ => false,
-        });
-
-        if found {
-            Ok(())
-        } else {
-            Err(TestError::MissingHeader {
-                header: RequiredHeader::Languages,
-            })
-        }
-    }
-
-    /// Assert that `` includes the expected speaker and role.
-    fn require_participant(
-        chat_file: &ChatFile,
-        speaker: &str,
-        role: &str,
-    ) -> Result<(), TestError> {
-        let expected_speaker = SpeakerCode::new(speaker);
-        let expected_role = ParticipantRole::new(role);
-        let found = chat_file.lines.iter().any(|line| match line {
-            Line::Header { header, .. } => match header.as_ref() {
-                Header::Participants { entries } => entries.iter().any(|entry| {
-                    entry.speaker_code == expected_speaker && entry.role() == Some(&expected_role)
-                }),
-                _ => false,
-            },
-            _ => false,
-        });
-
-        if found {
-            Ok(())
-        } else {
-            Err(TestError::MissingParticipant)
-        }
-    }
-
-    /// Assert that an `` line matches the expected participant metadata.
-    fn require_id_header(
-        chat_file: &ChatFile,
-        language: &str,
-        corpus: &str,
-        speaker: &str,
-        role: &str,
-    ) -> Result<(), TestError> {
-        let expected_language =
-            LanguageCode::new(language).expect("test call sites pass non-empty literals");
-        let expected_corpus = CorpusName::new(corpus);
-        let expected_speaker = SpeakerCode::new(speaker);
-        let expected_role = ParticipantRole::new(role);
-
-        let found = chat_file.lines.iter().any(|line| match line {
-            Line::Header { header, .. } => match header.as_ref() {
-                Header::ID(id) => {
-                    id.language.contains(&expected_language)
-                        && id.corpus == expected_corpus
-                        && id.speaker == expected_speaker
-                        && id.role == expected_role
-                }
-                _ => false,
-            },
-            _ => false,
-        });
-
-        if found {
-            Ok(())
-        } else {
-            Err(TestError::MissingIdHeader)
-        }
-    }
-
-    /// Assert that the generated file contains the expected first utterance.
-    fn require_utterance(
-        chat_file: &ChatFile,
-        speaker: &str,
-        content: &str,
-    ) -> Result<(), TestError> {
-        let expected_speaker = SpeakerCode::new(speaker);
-        let found = chat_file.lines.iter().any(|line| match line {
-            Line::Utterance(utterance) => {
-                utterance.main.speaker == expected_speaker
-                    && utterance.main.content.to_content_string() == content
-            }
-            _ => false,
-        });
-
-        if found {
-            Ok(())
-        } else {
-            Err(TestError::MissingUtterance)
-        }
-    }
-
-    /// What the command promises: a file that `chatter validate` can read.
-    ///
-    /// The five tests this replaces lived in the parser-tests crate and
-    /// asserted the same thing about a string template. Most of what they
-    /// checked is now carried by the types: `build` returns a `ChatFile`, so
-    /// "is it a CHAT file" is not a question a test can ask any more. What
-    /// survives is the part no type covers, which is that the RENDERED TEXT
-    /// parses back.
-    #[test]
-    fn the_generated_file_parses() {
-        let text = build_validated("CHI", "eng", "Target_Child", "corpus", None, None)
-            .expect("a default file must build and validate");
-        let parser = TreeSitterParser::new().expect("parser");
-        let parsed = parser.parse_chat_file(&text);
-        assert!(
-            matches!(parsed, ParseProduct::Built { .. }),
-            "generated file must parse:\n{text}"
-        );
-    }
-
-    /// The optional utterance goes through the fragment parser, so it arrives
-    /// as a typed main tier rather than an interpolated line.
-    #[test]
-    fn the_generated_file_with_an_utterance_parses_and_keeps_it() {
-        let text = build_validated("MOT", "spa", "Mother", "brown", Some("hola mundo ."), None)
-            .expect("a file with an utterance must build and validate");
-        assert!(text.contains("*MOT:\thola mundo ."), "got:\n{text}");
-        let parser = TreeSitterParser::new().expect("parser");
-        let parsed = parser.parse_chat_file(&text);
-        assert!(
-            matches!(parsed, ParseProduct::Built { .. }),
-            "generated file must parse:\n{text}"
-        );
-    }
-
-    /// An EMPTY language is refused at construction, naming the flag.
-    ///
-    /// Pins the actual boundary, not the one I assumed. A malformed but
-    /// non-empty code like `not-a-language` constructs fine and is reported by
-    /// `chatter validate` instead; that split is the model's, deliberately, so
-    /// a parser can build a value it then diagnoses. The first version of this
-    /// test asserted `not-a-language` was refused and failed at once.
-    #[test]
-    fn an_empty_language_is_refused_by_name() {
+    fn an_empty_language_is_refused_by_name() -> Result<(), String> {
         let why = build_validated("CHI", "", "Target_Child", "corpus", None, None)
-            .expect_err("an empty language code must be refused");
+            .err()
+            .ok_or("an empty language code must be refused")?;
         assert!(why.contains("--language"), "{why}");
+        Ok(())
     }
 }

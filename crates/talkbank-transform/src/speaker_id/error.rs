@@ -4,8 +4,7 @@ use talkbank_model::SpeakerCode;
 
 use crate::PipelineError;
 
-use super::identify::DonorMatchReport;
-use super::types::ConfidenceThreshold;
+use super::identify::{ConfidenceMatch, RefusedConfidence};
 
 /// Errors that can arise from the speaker-id operation.
 ///
@@ -59,19 +58,11 @@ pub enum SpeakerIdError {
     #[error(
         "speaker-id below confidence threshold (margin {margin}, threshold {threshold}); \
          scores={scores:?}",
-        margin = report.margin(),
-        scores = report.scores_to_serializable(),
+        margin = .0.margin(),
+        threshold = .0.threshold(),
+        scores = .0.scores_to_serializable(),
     )]
-    LowConfidence {
-        /// The full match report, the winner the algorithm
-        /// *would* have picked, the per-speaker scores, and the
-        /// margin. Operators inspecting a low-confidence refusal
-        /// (or `--write-pending` recording the would-have-been
-        /// decision) need every field.
-        report: DonorMatchReport,
-        /// The threshold the call was made with, echoed verbatim.
-        threshold: ConfidenceThreshold,
-    },
+    LowConfidence(ConfidenceMatch<RefusedConfidence>),
 
     /// Override-file replay: the requested session ID is not present
     /// in the override file. The available IDs are surfaced so the

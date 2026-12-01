@@ -8,7 +8,6 @@ Err(
         errors: [
             ParseError {
                 code: InvalidWordFormat,
-                severity: Error,
                 location: Known {
                     span: Span {
                         start: 0,
@@ -23,17 +22,12 @@ Err(
                             start: 0,
                             end: 6,
                         },
-                        expected: [],
                         found: "hello@",
-                        line_offset: None,
                     },
                 ),
                 labels: [],
                 message: "Word input contains unparsable content",
                 suggestion: None,
-                help_url: Some(
-                    "https://talkbank.org/errors/E212",
-                ),
             },
         ],
     },

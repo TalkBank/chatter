@@ -1,16 +1,63 @@
-use crate::alignment::location_of;
-use crate::{ErrorCode, ErrorLabel, ParseError, Severity};
+use crate::alignment::{join_with_and, location_of, unknown_alignment_warning};
+use crate::model::{NonEmptyVec, ParseHealthState, ParseHealthTier};
+use crate::{ErrorCode, ErrorLabel, Location, ParseError};
 
-/// Build a warning emitted when parse-health taint blocks one alignment pass.
-/// The spans are as for [`location_of`].
-pub(super) fn skipped_alignment_warning(
+/// One tier of an alignment between two single tiers: its label, where it
+/// is, and the parse-health domain that says whether it was recovered.
+pub(crate) struct TierSide<'a> {
+    pub(crate) label: &'a str,
+    pub(crate) location: Location,
+    pub(crate) tier: ParseHealthTier,
+}
+
+/// The warning that replaces an alignment between two single tiers when
+/// parse health does not vouch for it.
+///
+/// Unknown provenance and recovery are different facts and get different
+/// wording; the match is on the health state itself, so a new state must
+/// choose its wording here.
+///
+/// The Phon companion bindings do not come through here: a companion reads
+/// one or two source tiers, and its warning names exactly the tiers that
+/// were recovered ([`recovered_tiers_warning`]).
+pub(crate) fn blocked_alignment_warning(
+    health: ParseHealthState,
+    alignment_name: &str,
+    left: TierSide<'_>,
+    right: TierSide<'_>,
+) -> ParseError {
+    match health {
+        ParseHealthState::Unknown => unknown_alignment_warning(
+            alignment_name,
+            left.label,
+            left.location,
+            right.label,
+            Some(right.location),
+        ),
+        ParseHealthState::Clean | ParseHealthState::Constructed | ParseHealthState::Tainted(_) => {
+            skipped_alignment_warning(
+                alignment_name,
+                left.label,
+                health.is_tier_clean(left.tier),
+                left.location,
+                right.label,
+                health.is_tier_clean(right.tier),
+                right.location,
+            )
+        }
+    }
+}
+
+/// Build a warning emitted when parse-health taint blocks one alignment pass
+/// between two single tiers. The spans are as for [`location_of`].
+fn skipped_alignment_warning(
     alignment_name: &str,
     left_label: &str,
     left_clean: bool,
-    left_location: crate::Location,
+    left_location: Location,
     right_label: &str,
     right_clean: bool,
-    right_location: Option<crate::Location>,
+    right_location: Location,
 ) -> ParseError {
     let tainted = match (!left_clean, !right_clean) {
         (true, true) => format!("{left_label} and {right_label}"),
@@ -19,84 +66,78 @@ pub(super) fn skipped_alignment_warning(
         (false, false) => "an internal parse-health gate".to_string(),
     };
 
-    let location = location_of(left_location, right_location);
-    let mut error = ParseError::at_location(
-        ErrorCode::TierValidationError,
-        Severity::Warning,
-        location,
-        format!(
-            "Tier validation warning: skipped {} alignment because {} had parse errors during recovery",
-            alignment_name, tainted
-        ),
-    )
-    .with_suggestion("Fix parse errors in the affected tier(s) first, then rerun validation");
-
+    let mut error = skipped_warning(
+        alignment_name,
+        &tainted,
+        location_of(left_location, Some(right_location)),
+    );
     if !left_clean && let Some(left_span) = left_location.span() {
         error.labels.push(ErrorLabel::new(left_span, left_label));
     }
-    if !right_clean && let Some(right_span) = right_location.and_then(crate::Location::span) {
+    if !right_clean && let Some(right_span) = right_location.span() {
         error.labels.push(ErrorLabel::new(right_span, right_label));
     }
 
     error
 }
 
-pub(super) fn build_count_mismatch_error(
-    source_count: usize,
-    source_location: crate::Location,
-    source_label: &str,
-    target_count: usize,
-    _target_location: crate::Location,
-    target_label: &str,
-    code: ErrorCode,
+/// The skipped-alignment warning itself: one wording, whoever names the
+/// recovered tiers.
+fn skipped_warning(
+    alignment_name: &str,
+    recovered: &str,
+    location: impl Into<crate::DiagnosticLocation>,
 ) -> ParseError {
     ParseError::at_location(
-        code,
-        Severity::Error,
-        source_location,
+        ErrorCode::AlignmentNotChecked,
+        location,
         format!(
-            "{} has {} words but {} has {}: word counts must match",
-            source_label, source_count, target_label, target_count
+            "Tier validation warning: skipped {alignment_name} alignment because {recovered} had parse errors during recovery"
         ),
     )
-    .with_suggestion(format!(
-        "Ensure {} and {} have the same number of words",
-        source_label, target_label
-    ))
+    .with_suggestion("Fix parse errors in the affected tier(s) first, then rerun validation")
 }
 
-/// Build the `%xphoaln` ↔ `%mod`/`%pho` word-count mismatch (E727/E728),
-/// accounting for one-sided pause words.
+/// A tier that parse recovery touched, as a warning names and marks it.
+pub(crate) struct RecoveredTier {
+    /// How the warning names the tier, such as `%mod tier`.
+    pub(crate) label: String,
+    /// Where that tier is.
+    pub(crate) location: Location,
+}
+
+/// The warning that replaces a binding of several tiers when some of them
+/// were recovered from parse damage.
 ///
-/// Greg Hedlund's spec (§2 rule 5): a pause word present on only one of
-/// `%mod`/`%pho` forms its own `%xphoaln` alignment word and consumes no
-/// word slot on the tier that lacks it, so `%xphoaln`'s raw word count may
-/// legitimately exceed either source tier's count. `effective_count` is the
-/// count after excluding words that consume no slot on `target_label`; the
-/// message reports both numbers so it never looks like it disagrees with
-/// what the tier literally contains.
-pub(super) fn build_phoaln_count_mismatch_error(
-    phoaln_raw_count: usize,
-    effective_count: usize,
-    location: crate::Location,
-    target_count: usize,
-    target_label: &str,
-    code: ErrorCode,
+/// `recovered` lists exactly the recovered tiers, at least one: each is
+/// named in the message and marked at its own span. `primary` is where the
+/// warning points first (the tier the binding is computed for); when it has
+/// no span the first located recovered tier is used.
+pub(crate) fn recovered_tiers_warning(
+    alignment_name: &str,
+    primary: Location,
+    recovered: &NonEmptyVec<RecoveredTier>,
 ) -> ParseError {
-    let detail = if effective_count == phoaln_raw_count {
-        format!(
-            "%xphoaln has {phoaln_raw_count} words but {target_label} has {target_count}: \
-             word counts must match"
-        )
-    } else {
-        format!(
-            "%xphoaln has {phoaln_raw_count} words ({effective_count} after excluding one-sided \
-             pause words that consume no {target_label} slot) but {target_label} has \
-             {target_count}: word counts must match"
-        )
-    };
-    ParseError::at_location(code, Severity::Error, location, detail).with_suggestion(format!(
-        "Ensure %xphoaln aligns one-to-one with {target_label}, accounting for any one-sided \
-         pause words"
-    ))
+    // "A", "A and B", "A, B and C"; the list is nonempty by its type.
+    let labels: Vec<&str> = recovered
+        .as_slice()
+        .iter()
+        .map(|tier| tier.label.as_str())
+        .collect();
+    let names = join_with_and(&labels);
+
+    let location = location_of(
+        primary,
+        recovered
+            .iter()
+            .map(|tier| tier.location)
+            .find(|location| location.span().is_some()),
+    );
+    let mut error = skipped_warning(alignment_name, &names, location);
+    for tier in recovered {
+        if let Some(span) = tier.location.span() {
+            error.labels.push(ErrorLabel::new(span, &tier.label));
+        }
+    }
+    error
 }

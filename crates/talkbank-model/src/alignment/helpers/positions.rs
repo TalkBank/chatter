@@ -1,15 +1,18 @@
 //! Typed payloads emitted by the single positional alignment traversal.
 #![deny(clippy::wildcard_enum_match_arm)]
 
-use crate::model::{Action, Annotated, Pause, Separator, Word};
+use crate::model::{Action, Annotated, Pause, ReplacedWord, Separator, Word};
 
 use super::count::TierPosition;
 use super::descent::AtomicUnit;
 use super::domain::PositionalDomain;
 use super::measurement::{AtomicFor, Mor, Pho, Sin, TraversalDomain};
+use super::position_word::{MorWord, SelectedWord, SpokenWord};
 use super::rules::is_tag_marker_separator;
 use super::to_chat_display_string as to_string;
+use std::ops::ControlFlow;
 
+#[derive(Clone, Copy)]
 pub(super) enum PositionLeaf<'a> {
     Separator(&'a Separator),
     Pause(&'a Pause),
@@ -17,6 +20,7 @@ pub(super) enum PositionLeaf<'a> {
     AnnotatedAction(&'a Annotated<Action>),
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum SignAction<'a> {
     Plain(&'a Action),
     Annotated(&'a Annotated<Action>),
@@ -26,28 +30,59 @@ pub(super) enum SignAction<'a> {
 /// particular, a phonology position has no representation for a sign action.
 pub(super) trait PositionDomain: TraversalDomain + Copy {
     type Other<'a>;
+    type Word<'a>: Copy;
+    fn authored_word(word: SelectedWord<'_, Self>) -> Self::Word<'_>;
+    fn display_word<'a>(word: Self::Word<'a>) -> &'a Word;
+    fn emit_replaced<'a, B>(
+        entry: &'a ReplacedWord,
+        sink: &mut impl FnMut(AlignablePosition<'a, Self>) -> ControlFlow<B>,
+    ) -> ControlFlow<B>;
     const POSITIONAL: PositionalDomain;
     /// Emit only admitted payloads; the traversal does not re-test a domain's
     /// admission result or manufacture a position for an excluded leaf.
-    fn emit_leaf<'a>(leaf: PositionLeaf<'a>, sink: &mut impl FnMut(AlignablePosition<'a, Self>));
+    fn emit_leaf<'a, B>(
+        leaf: PositionLeaf<'a>,
+        sink: &mut impl FnMut(AlignablePosition<'a, Self>) -> ControlFlow<B>,
+    ) -> ControlFlow<B>;
     fn render_atomic(atomic: AtomicFor<'_, Self>) -> TierPosition;
     fn render_other(other: Self::Other<'_>) -> TierPosition;
 }
 
 impl PositionDomain for Mor {
     type Other<'a> = &'a Separator;
+    type Word<'a> = MorWord<'a>;
+    fn authored_word(word: SelectedWord<'_, Self>) -> MorWord<'_> {
+        MorWord::Authored(word)
+    }
+    fn display_word<'a>(word: Self::Word<'a>) -> &'a Word {
+        word.selected().word()
+    }
+    fn emit_replaced<'a, B>(
+        entry: &'a ReplacedWord,
+        sink: &mut impl FnMut(AlignablePosition<'a, Self>) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        for correction in MorWord::corrections(entry) {
+            sink(AlignablePosition::Word(correction))?;
+        }
+        ControlFlow::Continue(())
+    }
+
     const POSITIONAL: PositionalDomain = PositionalDomain::Mor;
 
-    fn emit_leaf<'a>(leaf: PositionLeaf<'a>, sink: &mut impl FnMut(AlignablePosition<'a, Self>)) {
+    fn emit_leaf<'a, B>(
+        leaf: PositionLeaf<'a>,
+        sink: &mut impl FnMut(AlignablePosition<'a, Self>) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
         match leaf {
             PositionLeaf::Separator(sep) => {
                 if is_tag_marker_separator(sep) {
-                    sink(AlignablePosition::Other(sep));
+                    sink(AlignablePosition::Other(sep))?;
                 }
             }
             PositionLeaf::Pause(_) | PositionLeaf::Action(_) | PositionLeaf::AnnotatedAction(_) => {
             }
         }
+        ControlFlow::Continue(())
     }
 
     fn render_atomic(never: AtomicFor<'_, Self>) -> TierPosition {
@@ -64,15 +99,33 @@ impl PositionDomain for Mor {
 
 impl PositionDomain for Pho {
     type Other<'a> = &'a Pause;
+    type Word<'a> = SpokenWord<'a, Self>;
+    fn authored_word(word: SelectedWord<'_, Self>) -> SpokenWord<'_, Self> {
+        SpokenWord::authored(word)
+    }
+    fn display_word<'a>(word: Self::Word<'a>) -> &'a Word {
+        word.word()
+    }
+    fn emit_replaced<'a, B>(
+        entry: &'a ReplacedWord,
+        sink: &mut impl FnMut(AlignablePosition<'a, Self>) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        emit_spoken_replacement(entry, sink)
+    }
+
     const POSITIONAL: PositionalDomain = PositionalDomain::Pho;
 
-    fn emit_leaf<'a>(leaf: PositionLeaf<'a>, sink: &mut impl FnMut(AlignablePosition<'a, Self>)) {
+    fn emit_leaf<'a, B>(
+        leaf: PositionLeaf<'a>,
+        sink: &mut impl FnMut(AlignablePosition<'a, Self>) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
         match leaf {
-            PositionLeaf::Pause(pause) => sink(AlignablePosition::Other(pause)),
+            PositionLeaf::Pause(pause) => sink(AlignablePosition::Other(pause))?,
             PositionLeaf::Separator(_)
             | PositionLeaf::Action(_)
             | PositionLeaf::AnnotatedAction(_) => {}
         }
+        ControlFlow::Continue(())
     }
 
     fn render_atomic(group: AtomicFor<'_, Self>) -> TierPosition {
@@ -89,18 +142,36 @@ impl PositionDomain for Pho {
 
 impl PositionDomain for Sin {
     type Other<'a> = SignAction<'a>;
+    type Word<'a> = SpokenWord<'a, Self>;
+    fn authored_word(word: SelectedWord<'_, Self>) -> SpokenWord<'_, Self> {
+        SpokenWord::authored(word)
+    }
+    fn display_word<'a>(word: Self::Word<'a>) -> &'a Word {
+        word.word()
+    }
+    fn emit_replaced<'a, B>(
+        entry: &'a ReplacedWord,
+        sink: &mut impl FnMut(AlignablePosition<'a, Self>) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        emit_spoken_replacement(entry, sink)
+    }
+
     const POSITIONAL: PositionalDomain = PositionalDomain::Sin;
 
-    fn emit_leaf<'a>(leaf: PositionLeaf<'a>, sink: &mut impl FnMut(AlignablePosition<'a, Self>)) {
+    fn emit_leaf<'a, B>(
+        leaf: PositionLeaf<'a>,
+        sink: &mut impl FnMut(AlignablePosition<'a, Self>) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
         match leaf {
             PositionLeaf::Action(action) => {
-                sink(AlignablePosition::Other(SignAction::Plain(action)))
+                sink(AlignablePosition::Other(SignAction::Plain(action)))?;
             }
             PositionLeaf::AnnotatedAction(action) => {
-                sink(AlignablePosition::Other(SignAction::Annotated(action)))
+                sink(AlignablePosition::Other(SignAction::Annotated(action)))?;
             }
             PositionLeaf::Separator(_) | PositionLeaf::Pause(_) => {}
         }
+        ControlFlow::Continue(())
     }
 
     fn render_atomic(group: AtomicFor<'_, Self>) -> TierPosition {
@@ -119,6 +190,19 @@ impl PositionDomain for Sin {
     }
 }
 
+fn emit_spoken_replacement<'a, D, B>(
+    entry: &'a ReplacedWord,
+    sink: &mut impl FnMut(AlignablePosition<'a, D>) -> ControlFlow<B>,
+) -> ControlFlow<B>
+where
+    D: PositionDomain<Word<'a> = SpokenWord<'a, D>>,
+{
+    if let Some(word) = SpokenWord::from_replacement(entry) {
+        sink(AlignablePosition::Word(word))?;
+    }
+    ControlFlow::Continue(())
+}
+
 fn render_atomic(unit: AtomicUnit<'_>) -> TierPosition {
     TierPosition {
         text: unit.display_text(),
@@ -128,7 +212,7 @@ fn render_atomic(unit: AtomicUnit<'_>) -> TierPosition {
 
 /// Producer-selected positions; counts and display are sinks on the same walk.
 pub(super) enum AlignablePosition<'a, D: PositionDomain> {
-    Word(&'a Word),
+    Word(D::Word<'a>),
     Atomic(AtomicFor<'a, D>),
     Other(D::Other<'a>),
 }
@@ -137,11 +221,27 @@ impl<D: PositionDomain> AlignablePosition<'_, D> {
     pub(super) fn into_tier_position(self) -> TierPosition {
         match self {
             Self::Word(word) => TierPosition {
-                text: to_string(word),
+                text: to_string(D::display_word(word)),
                 description: None,
             },
             Self::Atomic(atomic) => D::render_atomic(atomic),
             Self::Other(other) => D::render_other(other),
         }
+    }
+}
+
+impl<'a, D: PositionDomain> Copy for AlignablePosition<'a, D>
+where
+    AtomicFor<'a, D>: Copy,
+    D::Other<'a>: Copy,
+{
+}
+impl<'a, D: PositionDomain> Clone for AlignablePosition<'a, D>
+where
+    AtomicFor<'a, D>: Copy,
+    D::Other<'a>: Copy,
+{
+    fn clone(&self) -> Self {
+        *self
     }
 }

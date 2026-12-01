@@ -1,7 +1,7 @@
 # Form Marker Registry
 
 **Status:** Current
-**Last updated:** 2026-09-05 13:46 EDT
+**Last updated:** [Git history](https://github.com/TalkBank/chatter/commits/main/spec/form_markers/README.md)
 
 `form_marker_registry.json` is the single owner of the CHAT special-form marker
 set: the `@` suffix a word can carry (`gumma@c`, `b@l`, `word@z:rtfd`).
@@ -17,6 +17,11 @@ set: the `@` suffix a word can carry (`gumma@c`, `b@l`, `word@z:rtfd`).
 ```bash
 just form-markers-gen
 ```
+
+The command renders all three outputs and checks their destinations before
+writing. Each changed file is installed atomically. Remove any path
+obstruction named by the command and rerun it. A successful run reports
+each file as written or unchanged.
 
 Two follow-ups the generator cannot do, and says so on every run:
 
@@ -35,10 +40,8 @@ to the vendored `lexer.rs`, has no automated check at all; see the follow-up
 above.
 
 `generated_form_marker_sites_are_current` in `spec/tools/src/form_markers/`
-iterates `render::OUTPUTS`, the same list the generator writes, and asserts each
-committed artifact equals what its renderer produces. It calls the RENDERER, not
-a second description of the output, so the gate has nothing of its own to drift
-from.
+uses the same complete rendering as the generator. It asserts that each
+committed artifact equals the bytes the generator would publish.
 
 It lives in the `spec/` workspace, which `just test` does NOT reach: it runs
 under `just test-spec`, `just test-all` and CI
@@ -71,7 +74,11 @@ evidence in the commit message.
    `*@z:*`.
 2. **The CHAT manual's "Special Form Markers" table**
    (<https://talkbank.org/0info/manuals/CHAT.html#Special_Form_Markers>) for
-   MEANINGS, with a per-marker anchor for each. Fetch it; do not trust a gloss
+   meanings it documents. Verify that a per-marker anchor still points to the
+   entry. A row with no matching entry uses `manual_anchor: null` and renders
+   its authored gloss without a manual citation. The
+   [word internals chapter](../../book/src/chat-format/word-internals.md#u-phonetic-forms-are-typed-phonetic-content)
+   describes Chatter's `@u` phonetic spelling. Fetch the table; do not trust a gloss
    already in the codebase. On 2026-08-11 six of them were fabricated, each a
    plausible expansion of the marker's letters rather than its meaning: `@k`
    read "kinship" (it is "kana", multiple letters), `@sl` read "slang" (it is

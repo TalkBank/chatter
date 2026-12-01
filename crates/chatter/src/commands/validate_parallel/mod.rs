@@ -247,9 +247,8 @@ pub struct ValidateDirectoryOptions {
     pub execution: ValidationExecution,
     /// Presentation mode for the validation stream.
     pub presentation: ValidationPresentation,
-    /// Error codes to suppress, already resolved from the `--suppress`
-    /// values (named groups expanded to their member codes).
-    pub suppress: crate::commands::error_codes::SuppressedCodes,
+    /// Error codes to suppress: the `--suppress` values, sorted, each once.
+    pub suppress: talkbank_transform::SuppressedCodes,
     /// Facts to say before the run starts, through the renderer.
     pub notices: Vec<RunNotice>,
 }
@@ -303,9 +302,22 @@ mod watch_tests {
     use super::*;
     use talkbank_transform::{RunEnding, ValidationConfig, ValidationRun};
 
+    // Test concurrency commands-validate-parallel-isolation: local admission and awaited worker
+    // completion; unique missing-path fixture.
+
+    // Test state commands-validate-parallel-state: presentation matrices are pure values; watched-
+    // file adapter reads a real immutable canonical source and an isolated missing temporary path.
+
     /// A watched file goes through the runner's one-file pipeline: a
     /// reference transcript passes, and a path that vanished mid-edit is the
     /// runner's read error, a complete run that does not pass.
+    /// Guards: watched canonical source passes while vanished source is one failed file
+    /// Kind: contract
+    /// Not a type: ValidationPresentation and PresentationConflict classify raw requested modes
+    ///   before execution; ValidationRun carries the selected config and runner ending. Real file
+    ///   reads and worker completion must reach the shared runner rather than a watch-local path.
+    /// State: [commands-validate-parallel-state]
+    /// Concurrency: [commands-validate-parallel-isolation]
     #[test]
     fn a_watched_file_is_validated_by_the_runner() {
         let root = talkbank_repo::root()
@@ -348,6 +360,13 @@ mod presentation_tests {
     /// old precedence opened the TUI for `--format json` on a terminal.
     /// `Auto` for them does not consult the terminal at all, so this holds
     /// in a test with no terminal and on one alike.
+    /// Guards: JSON audit and quiet select streamed presentations
+    /// Kind: policy
+    /// Not a type: ValidationPresentation and PresentationConflict classify raw requested modes
+    ///   before execution; ValidationRun carries the selected config and runner ending. Mode
+    ///   precedence remains semantic policy over pre-admission arguments.
+    /// State: [commands-validate-parallel-state]
+    /// Concurrency: [commands-validate-parallel-isolation]
     #[test]
     fn json_and_audit_never_become_the_tui() {
         assert!(matches!(
@@ -371,6 +390,13 @@ mod presentation_tests {
     }
 
     /// Flags naming two surfaces are a usage error, never a silent winner.
+    /// Guards: quiet JSON and forced incompatible TUI requests refuse before execution
+    /// Kind: boundary
+    /// Not a type: ValidationPresentation and PresentationConflict classify raw requested modes
+    ///   before execution; ValidationRun carries the selected config and runner ending. Raw
+    ///   selectors can conflict before the exclusive presentation variant exists.
+    /// State: [commands-validate-parallel-state]
+    /// Concurrency: [commands-validate-parallel-isolation]
     #[test]
     fn conflicting_flags_are_refused() {
         assert_eq!(

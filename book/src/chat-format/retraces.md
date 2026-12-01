@@ -165,7 +165,7 @@ flowchart LR
         BC2 --> W2
     end
 
-    WOA -->|"parse_word_content()\n(word.rs)"| RET
+    WOA -->|"parse_word_content()<br/>(word.rs)"| RET
 ```
 
 `parse_word_content()` first builds the word or replaced-word core, then calls
@@ -181,12 +181,12 @@ Retraces interact differently with each dependent tier domain:
 
 ```mermaid
 flowchart TD
-    RT["Retrace node\n(e.g. 'tika@u [: kitty] [* p:n] [//]')"]
+    RT["Retrace node<br/>(e.g. 'tika@u [: kitty] [* p:n] [//]')"]
 
-    RT -->|"Mor domain"| SKIP["SKIP\n(return 0)\nNot morphologically analyzed"]
-    RT -->|"Pho domain"| COUNT["COUNT\nPhonologically produced"]
-    RT -->|"Sin domain"| COUNT2["COUNT\nGesturally produced"]
-    RT -->|"Wor domain"| COUNT3["RECURSE\napply FilteredLexicalV1 leaf rule"]
+    RT -->|"Mor domain"| SKIP["SKIP<br/>(return 0)<br/>Not morphologically analyzed"]
+    RT -->|"Pho domain"| COUNT["COUNT<br/>Phonologically produced"]
+    RT -->|"Sin domain"| COUNT2["COUNT<br/>Gesturally produced"]
+    RT -->|"Wor domain"| COUNT3["RECURSE<br/>apply FilteredLexicalV1 leaf rule"]
 
     style SKIP fill:#faa,stroke:#333
     style COUNT fill:#afa,stroke:#333

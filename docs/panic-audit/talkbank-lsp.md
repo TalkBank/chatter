@@ -1,7 +1,7 @@
 # Panic audit: talkbank-lsp
 
 **Status:** Reference
-**Last updated:** 2026-09-06 23:24 EDT
+**Last updated:** [Git history](https://github.com/TalkBank/chatter/commits/main/docs/panic-audit/talkbank-lsp.md)
 
 See [README](README.md) for the shared policy. This review covers the
 explicit initialization and execute-command routing panic surfaces. It does
@@ -35,6 +35,6 @@ existing test-only allowances.
 ## Verification
 
 The library tests exercise request decoding and language services. Strict
-Clippy checks the production panic policy; the full release/push gate also
+Clippy checks the production panic policy in the push gate, which also
 runs the existing stdio protocol suite. See [README](README.md#verification)
 for the shared verification policy.

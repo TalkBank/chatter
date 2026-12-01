@@ -70,6 +70,21 @@ with `DraftOrderReview` records. Those records are not generated transcript
 comments, and successful model validation does not settle their ordering.
 See the [user guide](../chatter/user-guide/merge.md) for this distinction.
 
+```mermaid
+flowchart LR
+    Frontier["Compare admitted source frontiers"]
+    Frontier --> Ordered["Known ordering"] --> Emit["Advance the selected source"]
+    Frontier --> Ambiguous["Unresolved utterance or section order"]
+    Ambiguous --> Draft["Flagged draft records the unresolved frontier"] --> Emit
+    Ambiguous --> Strict["Strict merge returns an ordering error"]
+    Frontier --> Conflict["Conflicting evidence returns an error"]
+```
+
+`DraftOrderReason` carries only ordering ambiguities. A conflict between
+explicit correspondence and timing takes the fatal frontier route for both
+policies. The flagged route records the ambiguity at the current output
+utterance boundary and advances the reference source.
+
 ## Admission and selection
 
 Declared donor languages must be a subset of the reference declarations.

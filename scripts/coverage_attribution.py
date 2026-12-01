@@ -69,9 +69,10 @@ import hashlib
 import json
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, NotRequired, TypedDict
+from typing import Annotated, NotRequired, TypedDict, Protocol, TextIO
 
 from pydantic import Field, TypeAdapter
 
@@ -132,24 +133,53 @@ RANGES = TypeAdapter(dict[str, RangeEvidence])
 # Derived from the one property that distinguishes a generated file from a file
 # ABOUT generation: the marker appears in its HEADER. A name-based rule cannot
 # make that distinction, and the repository's shell predicate does not:
-# `generated_*.rs` also matches `generated_traversal_current.rs`, a
+# `generated_*.rs` also matches `generated_views_current.rs`, a
 # hand-written test OF the generated traversal.
 GENERATED_HEADER_LINES = 8
 GENERATED_MARKER = re.compile(r"@generated|DO NOT EDIT|do not edit", re.IGNORECASE)
 
 
-def is_generated(repo_root: Path, rel: str) -> bool:
-    """Whether `rel` says in its own header that a generator wrote it."""
-    path = repo_root / rel
-    try:
-        with path.open(encoding="utf-8", errors="replace") as handle:
-            head = "".join(next(handle, "") for _ in range(GENERATED_HEADER_LINES))
-    except OSError:
-        # A path in the export that is not in the tree is not a generated file;
-        # it is a stale export or a path outside the repository, and either way
-        # the caller wants to see it rather than have it silently dropped.
-        return False
-    return bool(GENERATED_MARKER.search(head))
+class CoverageFiles(Protocol):
+    """Explicit file effects shared by native execution and deterministic doubles."""
+
+    def read_text(self, path: Path) -> str: ...
+    def read_bytes(self, path: Path) -> bytes: ...
+    def write_text(self, path: Path, text: str) -> None: ...
+    def header(self, path: Path) -> str: ...
+
+
+class NativeCoverageFiles:
+    def read_text(self, path: Path) -> str:
+        return path.read_text(encoding="utf-8")
+
+    def read_bytes(self, path: Path) -> bytes:
+        return path.read_bytes()
+
+    def write_text(self, path: Path, text: str) -> None:
+        path.write_text(text, encoding="utf-8")
+
+    def header(self, path: Path) -> str:
+        try:
+            with path.open(encoding="utf-8", errors="replace") as handle:
+                return "".join(next(handle, "") for _ in range(GENERATED_HEADER_LINES))
+        except OSError:
+            # Missing/stale source must remain visible, never excluded as generated.
+            return ""
+
+
+class CoverageSources:
+    """Retain each generated-source observation once per immutable report run."""
+
+    def __init__(self, header: Callable[[str], str]) -> None:
+        self._header = header
+        self._generated: dict[str, bool] = {}
+
+    def is_generated(self, relative: str) -> bool:
+        if relative not in self._generated:
+            self._generated[relative] = bool(
+                GENERATED_MARKER.search(self._header(relative))
+            )
+        return self._generated[relative]
 
 
 # Rust v0 mangled names are a sequence of length-prefixed identifiers. Full
@@ -225,7 +255,7 @@ REGION_KIND_CODE = 0
 
 
 def build_rows(
-    export: CoverageExport, repo_root: Path, scope: str
+    export: CoverageExport, sources: CoverageSources, scope: str
 ) -> tuple[dict[tuple[str, int, int], FunctionRow], list[str]]:
     """Merged rows, plus any file where this disagrees with llvm-cov itself.
 
@@ -264,7 +294,7 @@ def build_rows(
         if not filenames or not filenames[0].startswith(scope):
             continue
         file = filenames[0]
-        if is_generated(repo_root, file):
+        if sources.is_generated(file):
             continue
         regions = [r for r in function.get("regions", []) if r[7] == REGION_KIND_CODE]
         if not regions:
@@ -294,7 +324,7 @@ def build_rows(
             if (
                 region_file not in measured_files
                 or not region_file.startswith(scope)
-                or is_generated(repo_root, region_file)
+                or sources.is_generated(region_file)
             ):
                 continue
             # The full span, not the start: `if c { a } else { b }` puts two
@@ -328,7 +358,7 @@ def build_rows(
         mine[file] = (got + covered, total + count)
     for file_entry in data.get("files", []):
         file = relative(file_entry["filename"])
-        if not file.startswith(scope) or is_generated(repo_root, file):
+        if not file.startswith(scope) or sources.is_generated(file):
             continue
         theirs = file_entry["summary"]["regions"]
         got, total = mine.get(file, (0, 0))
@@ -343,7 +373,7 @@ def build_rows(
 
 def covered_positions(
     export: CoverageExport,
-    repo_root: Path,
+    sources: CoverageSources,
     scope: str,
     exclude: set[tuple[str, int, int, int, int]] | None = None,
 ) -> set[tuple[str, int, int, int, int]]:
@@ -375,7 +405,7 @@ def covered_positions(
             if (
                 region_file not in measured_files
                 or not region_file.startswith(scope)
-                or is_generated(repo_root, region_file)
+                or sources.is_generated(region_file)
             ):
                 continue
             at = (region_file, region[0], region[1], region[2], region[3])
@@ -385,7 +415,7 @@ def covered_positions(
 
 
 def region_spans(
-    export: CoverageExport, repo_root: Path, scope: str
+    export: CoverageExport, sources: CoverageSources, scope: str
 ) -> tuple[set[tuple[str, int, int, int, int]], set[tuple[str, int, int, int, int]]]:
     """(every region span in `scope`, the covered subset), from ONE walk.
 
@@ -413,7 +443,7 @@ def region_spans(
             if (
                 region_file not in measured_files
                 or not region_file.startswith(scope)
-                or is_generated(repo_root, region_file)
+                or sources.is_generated(region_file)
             ):
                 continue
             at = (region_file, region[0], region[1], region[2], region[3])
@@ -430,7 +460,7 @@ def relative(path: str) -> str:
 
 
 def branch_outcomes(
-    export: CoverageExport, repo_root: Path, scope: str
+    export: CoverageExport, sources: CoverageSources, scope: str
 ) -> dict[RegionSpan, tuple[bool, bool]]:
     """Independent true/false outcomes, unioned by complete source span.
 
@@ -449,7 +479,7 @@ def branch_outcomes(
             if (
                 file not in measured_files
                 or not file.startswith(scope)
-                or is_generated(repo_root, file)
+                or sources.is_generated(file)
             ):
                 continue
             key = (file, branch[0], branch[1], branch[2], branch[3])
@@ -497,7 +527,13 @@ PROVENANCE_HELP = (
 )
 
 
-def main() -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    files: CoverageFiles | None = None,
+    stdout: TextIO | None = None,
+    stderr: TextIO | None = None,
+) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("export", type=Path, help="llvm-cov --json output")
     parser.add_argument(
@@ -540,11 +576,15 @@ def main() -> int:
         type=Path,
         help="source-bound inventory from coverage_source_ranges",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    effects = files if files is not None else NativeCoverageFiles()
+    stdout = stdout if stdout is not None else sys.stdout
+    stderr = stderr if stderr is not None else sys.stderr
 
     repo_root = Path(__file__).resolve().parent.parent
-    export = EXPORT.validate_json(args.export.read_text(), strict=True)
-    print(f"Export produced by: {args.produced_by}")
+    sources = CoverageSources(lambda relative: effects.header(repo_root / relative))
+    export = EXPORT.validate_json(effects.read_text(args.export), strict=True)
+    print(f"Export produced by: {args.produced_by}", file=stdout)
 
     # "Nothing to report" has two causes and they are opposite verdicts: the
     # scope is fully covered, or the scope is not in this export at all. The
@@ -562,15 +602,17 @@ def main() -> int:
             f"export produced with `-p <crate>` reports only that crate's own\n"
             f"files, even when its tests exercise half the workspace; use\n"
             f"`--workspace` to attribute the code under test.",
-            file=sys.stderr,
+            file=stderr,
         )
         return 2
 
     fabrication_only: set[RegionSpan] = set()
     if args.fabrication_floor:
-        floor = EXPORT.validate_json(args.fabrication_floor.read_text(), strict=True)
-        fabricated = covered_positions(floor, repo_root, args.scope)
-        full = covered_positions(export, repo_root, args.scope)
+        floor = EXPORT.validate_json(
+            effects.read_text(args.fabrication_floor), strict=True
+        )
+        fabricated = covered_positions(floor, sources, args.scope)
+        full = covered_positions(export, sources, args.scope)
         # Covered in the fabricating run, and covered in the full run ONLY
         # because the fabricating tests are part of it. The full run is a
         # superset, so the discriminator is what the REST of the suite reaches:
@@ -586,38 +628,43 @@ def main() -> int:
         # fabricating tests excluded from the RUN but not from the REPORT, and
         # then it is `fabricated - that`. Pass it as --without-fabrication.
         only_rest = full - fabricated
-        print(f"FABRICATION EXPOSURE under {args.scope}:")
-        print(f"  {len(full)} region(s) covered by the full suite")
+        print(f"FABRICATION EXPOSURE under {args.scope}:", file=stdout)
+        print(f"  {len(full)} region(s) covered by the full suite", file=stdout)
         print(
             f"  {len(fabricated)} of them are reached by the fabricating tests, "
             f"an UPPER BOUND of {100 * len(fabricated) / len(full):.1f}% on how "
-            f"much of this coverage could rest on a model no parse produces"
+            f"much of this coverage could rest on a model no parse produces",
+            file=stdout,
         )
         print(
             f"  {len(only_rest)} are reached by the rest of the suite and NOT by "
-            f"the selected tests; this alone does not establish parse-backed coverage"
+            f"the selected tests; this alone does not establish parse-backed coverage",
+            file=stdout,
         )
         if args.without_fabrication:
             without = covered_positions(
-                EXPORT.validate_json(args.without_fabrication.read_text(), strict=True),
-                repo_root,
+                EXPORT.validate_json(
+                    effects.read_text(args.without_fabrication), strict=True
+                ),
+                sources,
                 args.scope,
             )
             fabrication_only = fabricated - without
             print(
                 f"  {len(fabrication_only)} are reached ONLY by fabricating "
                 f"tests, exactly: {100 * len(fabrication_only) / len(full):.1f}% "
-                f"of this scope's covered regions require test-contract attribution"
+                f"of this scope's covered regions require test-contract attribution",
+                file=stdout,
             )
-        print()
+        print(file=stdout)
 
-    rows, disagreements = build_rows(export, repo_root, args.scope)
+    rows, disagreements = build_rows(export, sources, args.scope)
     test_sources = None
     if args.test_ranges:
         test_sources = {
-            file: TestSource((repo_root / file).read_bytes(), evidence)
+            file: TestSource(effects.read_bytes(repo_root / file), evidence)
             for file, evidence in RANGES.validate_json(
-                args.test_ranges.read_text(), strict=True
+                effects.read_text(args.test_ranges), strict=True
             ).items()
         }
         test_starts = sum(
@@ -627,9 +674,10 @@ def main() -> int:
         )
         total_starts = sum(len(row.uncovered_region_starts) for row in rows.values())
         print(
-            f"Uncovered region starts: {test_starts} explicit inline tests; {total_starts - test_starts} production or unclassified"
+            f"Uncovered region starts: {test_starts} explicit inline tests; {total_starts - test_starts} production or unclassified",
+            file=stdout,
         )
-    branches = branch_outcomes(export, repo_root, args.scope)
+    branches = branch_outcomes(export, sources, args.scope)
     missing_branches = [
         {
             "file": span[0],
@@ -649,10 +697,13 @@ def main() -> int:
         if not reached
     ]
     print(
-        f"{len(missing_branches)} uncovered true/false outcomes across {len(branches)} source-union branch sites"
+        f"{len(missing_branches)} uncovered true/false outcomes across {len(branches)} source-union branch sites",
+        file=stdout,
     )
     if args.branches_json:
-        args.branches_json.write_text(json.dumps(missing_branches, indent=2) + "\n")
+        effects.write_text(
+            args.branches_json, json.dumps(missing_branches, indent=2) + "\n"
+        )
     # THREE BUCKETS, never two. A file this tool and llvm-cov disagree about is
     # neither reported nor silently folded in: it is named and excluded, with
     # its numbers, so a reader can see the size of what is not being claimed.
@@ -664,46 +715,59 @@ def main() -> int:
         print(
             f"EXCLUDED, {len(disagreements)} file(s) where this tool's region "
             f"arithmetic disagrees with llvm-cov's own summary. Not reported "
-            f"below, and not claimed either way:"
+            f"below, and not claimed either way:",
+            file=stdout,
         )
         for line in disagreements:
-            print(f"  {line}")
-        print()
+            print(f"  {line}", file=stdout)
+        print(file=stdout)
 
     if not rows:
         if disagreements:
             print(
-                "No attributable residual rows; excluded files prevent a completeness claim."
+                "No attributable residual rows; excluded files prevent a completeness claim.",
+                file=stdout,
             )
             return 2
         if args.json:
-            args.json.write_text("[]\n")
+            effects.write_text(args.json, "[]\n")
         print(
-            f"{measured} file(s) under {args.scope} measured; no uncovered source-union code regions"
+            f"{measured} file(s) under {args.scope} measured; no uncovered source-union code regions",
+            file=stdout,
         )
         print(
-            "This is not a completeness claim for LLVM line, region or branch summaries."
+            "This is not a completeness claim for LLVM line, region or branch summaries.",
+            file=stdout,
         )
         return 0
 
     dead = [r for r in rows.values() if r.ratio == 1.0]
     partial = [r for r in rows.values() if r.ratio < 1.0]
-    print(f"{len(rows)} function(s) with uncovered regions under {args.scope}")
+    print(
+        f"{len(rows)} function(s) with uncovered regions under {args.scope}",
+        file=stdout,
+    )
     print(
         f"  {len(dead)} entirely unreached (ratio 1.00): delete candidates, or "
-        f"nothing in the suite calls them"
+        f"nothing in the suite calls them",
+        file=stdout,
     )
-    print(f"  {len(partial)} partially reached: fixture candidates")
-    print()
+    print(f"  {len(partial)} partially reached: fixture candidates", file=stdout)
+    print(file=stdout)
 
-    print("ENTIRELY UNREACHED, largest first. A function nothing runs is the")
-    print("cheapest verdict to assign: it is dead code or it is missing a caller.")
+    print(
+        "ENTIRELY UNREACHED, largest first. A function nothing runs is the", file=stdout
+    )
+    print(
+        "cheapest verdict to assign: it is dead code or it is missing a caller.",
+        file=stdout,
+    )
     for row in sorted(dead, key=lambda r: -r.total)[: args.limit]:
-        print(f"  {row.total:5} regions  {row.path:50} {row.file}")
+        print(f"  {row.total:5} regions  {row.path:50} {row.file}", file=stdout)
 
-    print()
-    print("PARTIALLY REACHED, most uncovered region starts first.")
-    print("These are source regions, not LLVM true/false branch outcomes.")
+    print(file=stdout)
+    print("PARTIALLY REACHED, most uncovered region starts first.", file=stdout)
+    print("These are source regions, not LLVM true/false branch outcomes.", file=stdout)
     for row in sorted(partial, key=lambda r: -len(r.uncovered_region_starts))[
         : args.limit
     ]:
@@ -715,11 +779,13 @@ def main() -> int:
         )
         print(
             f"  {len(row.uncovered_region_starts):4} region starts  {row.ratio:4.2f}  {row.path:40} "
-            f"{row.file}  at {where}"
+            f"{row.file}  at {where}",
+            file=stdout,
         )
 
     if args.json:
-        args.json.write_text(
+        effects.write_text(
+            args.json,
             json.dumps(
                 [
                     {
@@ -744,9 +810,9 @@ def main() -> int:
                 ],
                 indent=2,
             )
-            + "\n"
+            + "\n",
         )
-        print(f"\nrows written to {args.json}")
+        print(f"\nrows written to {args.json}", file=stdout)
     return 2 if disagreements else 0
 
 

@@ -42,10 +42,9 @@
 //! should not be able to.
 
 use talkbank_model::alignment::{
-    CorroboratedWorTimings, WorAdjacentTimingRelation, WorSlotMembershipPolicy, WorSlotTiming,
-    WorTimingBinding, WorTimingCorrespondence, WorTimingSequence, WorTimingSequenceIssue,
-    WorTimingSidecar, assess_wor_timing_sequence, bind_wor_timing, corroborate_wor_timing,
-    resolve_wor_timing_sidecar,
+    CorroboratedWorTimings, WorSlotMembershipPolicy, WorSlotTiming, WorTimingBinding,
+    WorTimingCorrespondence, WorTimingSequence, WorTimingSequenceIssue, WorTimingSidecar,
+    assess_wor_timing_sequence, bind_wor_timing, corroborate_wor_timing,
 };
 use talkbank_model::model::{Utterance, UtteranceContent};
 use talkbank_parser_tests::from_source::{Media, SingleSpeaker};
@@ -80,15 +79,6 @@ fn utterance(main: &str, wor: Option<&str>) -> Result<Utterance, TestError> {
     .utterance(&[])
 }
 
-/// The legacy count sidecar for a parsed pair.
-fn sidecar(main: &str, wor: &str) -> Result<WorTimingSidecar, TestError> {
-    let utterance = utterance(main, Some(wor))?;
-    let wor = utterance
-        .wor_tier()
-        .ok_or_else(|| TestError::Failure("the fixture built no %wor tier".into()))?;
-    Ok(resolve_wor_timing_sidecar(&utterance.main, wor))
-}
-
 /// Bind and corroborate a parsed pair, refusing anything short of
 /// `Corroborated` as a fixture fault rather than a finding.
 fn corroborated(utterance: &Utterance) -> Result<CorroboratedWorTimings<'_>, TestError> {
@@ -110,44 +100,6 @@ fn corroborated(utterance: &Utterance) -> Result<CorroboratedWorTimings<'_>, Tes
 /// An adjacency relation projected onto plain values, since the slot and
 /// duration newtypes cannot be constructed here.
 #[derive(Debug, PartialEq, Eq)]
-enum Adjacency {
-    Gap(usize, usize, u64),
-    Touching(usize, usize),
-    Overlap(usize, usize, u64),
-    BackwardStart(usize, usize, u64),
-}
-
-fn adjacencies(relations: &[WorAdjacentTimingRelation]) -> Vec<Adjacency> {
-    relations
-        .iter()
-        .map(|relation| match *relation {
-            WorAdjacentTimingRelation::Gap {
-                previous_slot,
-                current_slot,
-                duration,
-            } => Adjacency::Gap(previous_slot.get(), current_slot.get(), duration.get()),
-            WorAdjacentTimingRelation::Touching {
-                previous_slot,
-                current_slot,
-            } => Adjacency::Touching(previous_slot.get(), current_slot.get()),
-            WorAdjacentTimingRelation::Overlap {
-                previous_slot,
-                current_slot,
-                duration,
-            } => Adjacency::Overlap(previous_slot.get(), current_slot.get(), duration.get()),
-            WorAdjacentTimingRelation::BackwardStart {
-                previous_slot,
-                current_slot,
-                regression,
-            } => {
-                Adjacency::BackwardStart(previous_slot.get(), current_slot.get(), regression.get())
-            }
-        })
-        .collect()
-}
-
-/// A sequence issue projected onto plain values, for the same reason.
-#[derive(Debug, PartialEq, Eq)]
 enum Issue {
     Unaligned(usize),
     NonPositiveInterval(usize, u64, u64),
@@ -167,88 +119,304 @@ fn issues(issues: &[WorTimingSequenceIssue]) -> Vec<Issue> {
 
 // ── resolve_wor_timing_sidecar ──────────────────────────────────────────
 
-/// Perfect count match yields `Positional`.
+/// Guards: Parsed authored timing tiers report and bind the same word population whether the
+///   tier writes an xxx slot or omits it, and a written xxx binds as a stretch with its own
+///   interval: a complete supplied run, omission, untimed markers, ambiguous placement, drift.
+///   yyy and www have the same slot as xxx, each binding only a written marker of its own kind.
+///   An xxx carrying a language marker, a form marker or a part-of-speech tag, on both tiers or
+///   on the timing tier alone, is the same stretch and not a third word; that regressed once,
+///   when the two tiers classified such a word differently. Each tier writes back as CHAT and
+///   through JSON exactly as authored, marker and tag included.
+/// Kind: contract
+/// Not a type: A stretch is a different type from a word slot at every phase, and one proof
+///   classifies a word for both tiers, so no assertion here separates them or compares the two
+///   sides. Only parsing the authored source can establish that both backends build the stretch
+///   item, which repeated marker a written bullet belongs to, whether its bound offsets equal
+///   the recorded ones and whether the written bytes survive both writers.
+/// State: none. Compiled authored CHAT bytes.
+/// Concurrency: none. Each backend admits its own borrowed fixture.
 #[test]
-fn positional_when_counts_match() -> Result<(), TestError> {
-    let wor = format!("hello {} world {} .", bullet(1, 2), bullet(3, 4));
-    assert_eq!(
-        sidecar("hello world .", &wor)?,
-        WorTimingSidecar::Positional { count: 2 }
-    );
-    Ok(())
-}
+fn authored_timing_counts_supply_both_metadata_views() -> Result<(), TestError> {
+    use talkbank_model::alignment::WorUntranscribedPlacement;
+    use talkbank_model::model::TranscriptName;
+    use talkbank_model::{ChatParser, RuleSelection, SourceParseAttempt, WriteChat};
 
-/// Main longer than `%wor` yields `Drifted` (not an error).
-///
-/// Drift is the common case after a transcript edit without re-running
-/// `align`.
-#[test]
-fn drifted_when_main_longer() -> Result<(), TestError> {
-    let wor = format!("one {} two {} .", bullet(1, 2), bullet(3, 4));
-    assert_eq!(
-        sidecar("one two three .", &wor)?,
-        WorTimingSidecar::Drifted {
-            main_count: 3,
-            wor_count: 2
-        }
-    );
-    Ok(())
-}
+    enum Expected {
+        Placed {
+            display: &'static [&'static str],
+            supplied: &'static [Option<(u64, u64)>],
+        },
+        Refused {
+            main_count: usize,
+            wor_count: usize,
+            reason: Option<WorUntranscribedPlacement>,
+        },
+    }
 
-/// `%wor` longer than main yields `Drifted` symmetrically.
-#[test]
-fn drifted_when_wor_longer() -> Result<(), TestError> {
-    let wor = format!("one {} extra {} .", bullet(1, 2), bullet(3, 4));
-    assert_eq!(
-        sidecar("one .", &wor)?,
-        WorTimingSidecar::Drifted {
-            main_count: 1,
-            wor_count: 2
-        }
-    );
-    Ok(())
-}
+    struct Case {
+        source: &'static str,
+        name: &'static str,
+        expected: Expected,
+    }
 
-/// Zero eligible slots on both sides is still `Positional` with count 0.
-///
-/// The original held an EMPTY main tier, which no parse produces. An
-/// event-only utterance has zero Wor-domain slots, and the parser accepts a
-/// `%wor` tier holding only a terminator beside it.
-#[test]
-fn positional_when_both_empty() -> Result<(), TestError> {
-    assert_eq!(
-        sidecar("&=laughs .", ".")?,
-        WorTimingSidecar::Positional { count: 0 }
-    );
-    Ok(())
-}
+    fn observe(parser: &impl ChatParser, case: &Case) -> Result<(), TestError> {
+        let fail = |stage: &str| TestError::Failure(format!("{}: {stage}", case.name));
+        let name = TranscriptName::for_path(std::path::Path::new(case.name));
+        let valid = SourceParseAttempt::parse(parser, case.source)
+            .admit()
+            .map_err(|_| fail("authored fixture did not parse"))?
+            .align()
+            .validated(RuleSelection::new(), &talkbank_model::NullErrorSink, name)
+            .map_err(|_| fail("authored fixture did not validate"))?;
+        let utterance = valid
+            .document()
+            .utterances()
+            .next()
+            .ok_or_else(|| fail("missing turn"))?;
+        let metadata = utterance
+            .alignments()
+            .ok_or_else(|| fail("missing computed alignments"))?;
+        let wor = utterance
+            .wor_tier()
+            .ok_or_else(|| fail("missing supplied word tier"))?;
+        let written = case
+            .source
+            .lines()
+            .find(|line| line.starts_with("%wor:"))
+            .ok_or_else(|| fail("missing authored word tier line"))?;
+        assert_eq!(wor.to_chat_string(), written, "{}", case.name);
+        let exported = serde_json::to_value(wor).map_err(|_| fail("word tier JSON export"))?;
+        let imported: talkbank_model::WorTier =
+            serde_json::from_value(exported).map_err(|_| fail("word tier JSON import"))?;
+        assert_eq!(imported.to_chat_string(), written, "{}", case.name);
+        let projection = utterance.main.wor_projection();
+        let (sidecar, main_count, wor_count) = match case.expected {
+            Expected::Placed { display, supplied } => {
+                assert_eq!(
+                    projection.generate_tier().untranscribed_stretches().count(),
+                    0,
+                    "{}: a parsed main-tier marker carries no time, so none is generated",
+                    case.name
+                );
+                assert_eq!(wor.word_count(), display.len(), "{}", case.name);
+                let binding = projection
+                    .bind_present_timing(wor)
+                    .map_err(|err| TestError::Failure(format!("{}: {err:?}", case.name)))?;
+                let WorTimingCorrespondence::Corroborated(corroborated) =
+                    corroborate_wor_timing(binding)
+                else {
+                    return Err(fail("authored slot spelling failed corroboration"));
+                };
+                let actual = corroborated
+                    .slots()
+                    .iter()
+                    .map(|slot| slot.main_text())
+                    .collect::<Vec<_>>();
+                assert_eq!(actual, display, "{}", case.name);
+                let intervals = corroborated
+                    .untranscribed_stretches()
+                    .iter()
+                    .map(|stretch| {
+                        stretch
+                            .interval()
+                            .map(|interval| (interval.start().get(), interval.end().get()))
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(intervals, supplied, "{}", case.name);
+                if !supplied.is_empty() && display.is_empty() {
+                    // A stretch is no word slot: a tier of stretches alone
+                    // has no word timing at all.
+                    assert!(matches!(
+                        assess_wor_timing_sequence(corroborated),
+                        WorTimingSequence::Empty(_)
+                    ));
+                } else if !supplied.is_empty() {
+                    // Every word of these fixtures is timed: a stretch, timed
+                    // or not, leaves the word sequence complete.
+                    let WorTimingSequence::Complete(complete) =
+                        assess_wor_timing_sequence(corroborated)
+                    else {
+                        return Err(fail("a written stretch rejected complete word timing"));
+                    };
+                    assert_eq!(complete.slots().len(), display.len(), "{}", case.name);
+                    assert_eq!(
+                        complete.untranscribed_stretches().len(),
+                        supplied.len(),
+                        "{}",
+                        case.name
+                    );
+                    assert_eq!(
+                        (complete.hull().start().get(), complete.hull().end().get()),
+                        (0, 300),
+                        "{}: the hull is of words",
+                        case.name
+                    );
+                }
+                let count = display.len();
+                (WorTimingSidecar::Positional { count }, count, count)
+            }
+            Expected::Refused {
+                main_count,
+                wor_count,
+                reason,
+            } => {
+                let Err(refusal) = projection.bind_present_timing(wor) else {
+                    return Err(fail("unplaced sidecar granted timing slots"));
+                };
+                assert_eq!(refusal.untranscribed_placement(), reason, "{}", case.name);
+                let sidecar = match reason {
+                    Some(reason) => WorTimingSidecar::UnplacedUntranscribed {
+                        main_count,
+                        wor_count,
+                        reason,
+                    },
+                    None => WorTimingSidecar::Drifted {
+                        main_count,
+                        wor_count,
+                    },
+                };
+                (sidecar, main_count, wor_count)
+            }
+        };
+        assert_eq!(
+            metadata.wor_timings.as_ref(),
+            Some(&sidecar),
+            "{}",
+            case.name
+        );
+        assert_eq!(
+            (metadata.units.main_wor.len(), metadata.units.wor.len()),
+            (main_count, wor_count),
+            "{}",
+            case.name,
+        );
+        Ok(())
+    }
 
-/// A timed filler aligns positionally: `&-dt` on the main tier is one Wor
-/// slot, and `%wor` carries one timed token for it.
-///
-/// From `alignment/location_tests.rs`, where it was the OCSC field-report
-/// shape, hand-built; here the filler is parsed as one.
-#[test]
-fn positional_when_a_filler_is_timed() -> Result<(), TestError> {
-    let wor = format!("dt {} there {} .", bullet(0, 120), bullet(120, 260));
-    assert_eq!(
-        sidecar("&-dt there .", &wor)?,
-        WorTimingSidecar::Positional { count: 2 }
-    );
-    let parsed = utterance("&-dt there .", Some(&wor))?;
-    let matched = parsed
-        .main
-        .wor_projection()
-        .bind_present_timing(parsed.wor_tier().expect("fixture has a WOR tier"))
-        .expect("filler slots must count-match");
-    assert_eq!(
-        matched
-            .main_display_texts()
-            .map(|text| text.as_str())
-            .collect::<Vec<_>>(),
-        ["dt", "there"],
-        "admitted display text omits the category marker without losing the filler slot"
-    );
+    macro_rules! case {
+        ($source:literal, $expected:expr) => {
+            Case {
+                source: include_str!(concat!("../../../../spec/notation/word-timing/", $source)),
+                name: $source,
+                expected: $expected,
+            }
+        };
+        ($source:literal, $display:expr, $supplied:expr) => {
+            case!(
+                $source,
+                Expected::Placed {
+                    display: $display,
+                    supplied: $supplied
+                }
+            )
+        };
+        ($source:literal, $main:literal, $wor:literal, $reason:expr) => {
+            case!(
+                $source,
+                Expected::Refused {
+                    main_count: $main,
+                    wor_count: $wor,
+                    reason: $reason
+                }
+            )
+        };
+    }
+
+    let tree = talkbank_parser::TreeSitterParser::new()?;
+    let native = talkbank_parser_re2c::Re2cParser::new();
+    for case in [
+        case!(
+            "word-timing-through-retrace-and-replacement.cha",
+            &["I", "um", "want", "I", "wanna", "go"],
+            &[]
+        ),
+        case!("word-timing-sidecar-with-fewer-words.cha", 3, 2, None),
+        case!("word-timing-sidecar-with-extra-words.cha", 1, 2, None),
+        case!("event-without-a-timed-word.cha", &[], &[]),
+        case!(
+            "supplied-unintelligible-interval.cha",
+            &["one", "two"],
+            &[Some((100, 200))]
+        ),
+        case!("omitted-unintelligible-slot.cha", &["one", "two"], &[]),
+        case!("unintelligible-only-utterance.cha", &[], &[Some((0, 100))]),
+        case!("untimed-unintelligible-slot.cha", &["one", "two"], &[None]),
+        case!(
+            "language-marked-unintelligible-slot.cha",
+            &["hello", "world"],
+            &[Some((100, 200))]
+        ),
+        case!(
+            "form-marked-unintelligible-slot.cha",
+            &["hello", "world"],
+            &[Some((100, 200))]
+        ),
+        case!(
+            "tagged-unintelligible-slot.cha",
+            &["hello", "world"],
+            &[Some((100, 200))]
+        ),
+        case!(
+            "unintelligible-slot-marked-only-on-the-sidecar.cha",
+            &["hello", "world"],
+            &[Some((100, 200))]
+        ),
+        case!(
+            "timed-phonetic-slot.cha",
+            &["one", "two"],
+            &[Some((100, 200))]
+        ),
+        case!(
+            "timed-untranscribed-slot.cha",
+            &["one", "two"],
+            &[Some((100, 200))]
+        ),
+        case!("untimed-phonetic-slot.cha", &["one", "two"], &[None]),
+        case!("untimed-untranscribed-slot.cha", &["one", "two"], &[None]),
+        case!("omitted-phonetic-slot.cha", &["one", "two"], &[]),
+        case!("omitted-untranscribed-slot.cha", &["one", "two"], &[]),
+        case!(
+            "language-marked-phonetic-slot.cha",
+            &["one", "two"],
+            &[Some((100, 200))]
+        ),
+        case!(
+            "form-marked-untranscribed-slot.cha",
+            &["one", "two"],
+            &[Some((100, 200))]
+        ),
+        case!(
+            "three-kinds-of-untranscribed-slot.cha",
+            &["one", "two"],
+            &[Some((100, 150)), Some((150, 200)), Some((200, 250))]
+        ),
+        case!(
+            "untranscribed-slot-of-another-kind.cha",
+            2,
+            3,
+            Some(WorUntranscribedPlacement::Unmatched)
+        ),
+        case!(
+            "two-supplied-unintelligible-intervals.cha",
+            &["one", "two"],
+            &[Some((100, 200)), Some((200, 250))]
+        ),
+        case!(
+            "ambiguous-unintelligible-slot.cha",
+            2,
+            3,
+            Some(WorUntranscribedPlacement::Ambiguous)
+        ),
+        case!(
+            "unmatched-unintelligible-slot.cha",
+            2,
+            3,
+            Some(WorUntranscribedPlacement::Unmatched)
+        ),
+    ] {
+        observe(&tree, &case)?;
+        observe(&native, &case)?;
+    }
     Ok(())
 }
 
@@ -256,6 +424,13 @@ fn positional_when_a_filler_is_timed() -> Result<(), TestError> {
 
 /// A `%wor` word with no bullet is an explicitly UNALIGNED slot, not a
 /// missing one.
+/// Guards: An untimed matched word remains explicitly unaligned.
+/// Kind: policy
+/// Not a type: WorTimingBinding, CorroboratedWorTimings and WorTimingSequence restrict subsequent
+///   operations to the admitted phase. These tests exercise the admitting projection on parsed
+///   source. The source's second word lacks a bullet and must retain slot identity one.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn corroborated_timings_represent_an_unaligned_slot_explicitly() -> Result<(), TestError> {
     let wor = format!("one {} two .", bullet(10, 20));
@@ -270,6 +445,14 @@ fn corroborated_timings_represent_an_unaligned_slot_explicitly() -> Result<(), T
 
 /// Unequal counts drift and expose no slots, however many `%wor` words
 /// carry timing.
+/// Guards: Both timing entry points report the complete drift counts.
+/// Kind: contract
+/// Not a type: WorTimingBinding, CorroboratedWorTimings and WorTimingSequence restrict subsequent
+///   operations to the admitted phase. These tests exercise the admitting projection on parsed
+///   source. The two-versus-one parsed pair must refuse count admission through each public entry
+///   point.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn drifted_timings_cannot_expose_partially_zipped_slots() -> Result<(), TestError> {
     let wor = format!("ignored {} .", bullet(10, 20));
@@ -292,6 +475,14 @@ fn drifted_timings_cannot_expose_partially_zipped_slots() -> Result<(), TestErro
 
 /// An absent `%wor` tier is `Missing`; a present tier with zero slots binds
 /// as count-matched at zero. The two are different states.
+/// Guards: Missing and present-empty WOR produce distinct binding payloads.
+/// Kind: policy
+/// Not a type: WorTimingBinding, CorroboratedWorTimings and WorTimingSequence restrict subsequent
+///   operations to the admitted phase. These tests exercise the admitting projection on parsed
+///   source. The absent tier records one main slot, while the event-only present tier admits zero
+///   slots.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn missing_wor_is_not_conflated_with_an_empty_count_matched_tier() -> Result<(), TestError> {
     let without = utterance("one .", None)?;
@@ -325,37 +516,15 @@ fn missing_wor_is_not_conflated_with_an_empty_count_matched_tier() -> Result<(),
 
 // ── assess_wor_timing_sequence ──────────────────────────────────────────
 
-/// Complete positive timings expose the hull, per-slot durations, and the
-/// gap and touching relations between neighbours.
-#[test]
-fn complete_timing_sequence_exposes_binding_hull_and_gap_geometry() -> Result<(), TestError> {
-    let wor = format!(
-        "one {} two {} three {} .",
-        bullet(10, 20),
-        bullet(25, 40),
-        bullet(40, 50)
-    );
-    let utterance = utterance("one two three .", Some(&wor))?;
-    let bound = corroborated(&utterance)?;
-    let WorTimingSequence::Complete(complete) = assess_wor_timing_sequence(bound) else {
-        return Err(TestError::Failure(
-            "complete positive timings must be admitted".into(),
-        ));
-    };
-    assert_eq!(complete.hull().start().get(), 10);
-    assert_eq!(complete.hull().end().get(), 50);
-    assert_eq!(complete.hull().duration().get(), 40);
-    assert_eq!(complete.slots().first().main_text(), "one");
-    assert_eq!(complete.slots().following()[1].timing().end().get(), 50);
-    assert_eq!(complete.slots().following()[1].duration().get(), 10);
-    assert_eq!(
-        adjacencies(complete.adjacencies()),
-        [Adjacency::Gap(0, 1, 5), Adjacency::Touching(1, 2)]
-    );
-    Ok(())
-}
-
 /// Zero slots is `Empty`, a state with no hull, distinct from `Complete`.
+/// Guards: Zero eligible slots produce the empty sequence state.
+/// Kind: policy
+/// Not a type: WorTimingBinding, CorroboratedWorTimings and WorTimingSequence restrict subsequent
+///   operations to the admitted phase. These tests exercise the admitting projection on parsed
+///   source. An event plus punctuation-only WOR has no interval from which to construct a timing
+///   hull.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn empty_count_matched_sequence_is_distinct_from_complete_timing() -> Result<(), TestError> {
     let utterance = utterance("&=laughs .", Some("."))?;
@@ -372,6 +541,14 @@ fn empty_count_matched_sequence_is_distinct_from_complete_timing() -> Result<(),
 /// A missing bullet and a zero-duration bullet each reject the sequence,
 /// naming the slot. `30_30` also fails CHAT validation with E362; the consumer
 /// independently refuses the parsed invalid interval at its own boundary.
+/// Guards: Missing and zero-duration timings retain distinct rejected slot issues.
+/// Kind: policy
+/// Not a type: WorTimingBinding, CorroboratedWorTimings and WorTimingSequence restrict subsequent
+///   operations to the admitted phase. These tests exercise the admitting projection on parsed
+///   source. The authored missing middle bullet and 30..30 last bullet must report indices one and
+///   two.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn incomplete_and_nonpositive_timings_are_rejected_with_slot_identity() -> Result<(), TestError> {
     let wor = format!("one {} two three {} .", bullet(10, 20), bullet(30, 30));
@@ -395,57 +572,30 @@ fn incomplete_and_nonpositive_timings_are_rejected_with_slot_identity() -> Resul
     Ok(())
 }
 
-/// Overlapping positive intervals keep a hull and report the overlap.
-#[test]
-fn overlapping_adjacent_word_intervals_keep_a_hull_and_expose_geometry() -> Result<(), TestError> {
-    let wor = format!("one {} two {} .", bullet(10, 30), bullet(25, 40));
-    let utterance = utterance("one two .", Some(&wor))?;
-    let bound = corroborated(&utterance)?;
-    let WorTimingSequence::Complete(complete) = assess_wor_timing_sequence(bound) else {
-        return Err(TestError::Failure(
-            "positive overlapping intervals still have a location hull".into(),
-        ));
-    };
-    assert_eq!(complete.hull().start().get(), 10);
-    assert_eq!(complete.hull().end().get(), 40);
-    assert_eq!(
-        adjacencies(complete.adjacencies()),
-        [Adjacency::Overlap(0, 1, 5)]
-    );
-    Ok(())
-}
-
-/// A later word starting before its predecessor is a distinct relation, and
-/// the hull is min/max rather than first/last.
-#[test]
-fn backwards_start_uses_min_max_hull_and_a_distinct_relation() -> Result<(), TestError> {
-    let wor = format!("one {} two {} .", bullet(30, 40), bullet(10, 20));
-    let utterance = utterance("one two .", Some(&wor))?;
-    let bound = corroborated(&utterance)?;
-    let WorTimingSequence::Complete(complete) = assess_wor_timing_sequence(bound) else {
-        return Err(TestError::Failure(
-            "positive backwards intervals still have a location hull".into(),
-        ));
-    };
-    assert_eq!(complete.hull().start().get(), 10);
-    assert_eq!(complete.hull().end().get(), 40);
-    assert_eq!(
-        adjacencies(complete.adjacencies()),
-        [Adjacency::BackwardStart(0, 1, 20)]
-    );
-    Ok(())
-}
-
 // ── corroborate_wor_timing, the lexical check after a count match ───────
 //
 // From `alignment/wor/correspondence/tests.rs`, over parsed tiers now.
 
 /// A same-count edit to the main tier cannot reuse the old `%wor` timing:
 /// count matched, corroboration refused, the mismatch named by slot.
+/// Guards: Equal counts with lexical drift retain the exact unmatched slot texts.
+/// Kind: policy
+/// Not a type: WorTimingBinding, CorroboratedWorTimings and WorTimingSequence restrict subsequent
+///   operations to the admitted phase. The timed sidecar still needs to
+///   corroborate the edited main-tier source. Both changes must be retained
+///   even when an unchanged word follows the first refusal.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn a_same_count_edit_cannot_expose_timings_without_corroboration() -> Result<(), TestError> {
-    let wor = format!("one {} two {} .", bullet(10, 20), bullet(21, 30));
-    let utterance = utterance("one changed .", Some(&wor))?;
+    let wor = format!(
+        "one {} two {} three {} four {} .",
+        bullet(10, 20),
+        bullet(21, 30),
+        bullet(31, 40),
+        bullet(41, 50),
+    );
+    let utterance = utterance("one changed three replaced .", Some(&wor))?;
     let WorTimingBinding::CountMatched(count_matched) =
         bind_wor_timing(&utterance.main, utterance.wor_tier())
     else {
@@ -460,15 +610,31 @@ fn a_same_count_edit_cannot_expose_timings_without_corroboration() -> Result<(),
             "same-count lexical drift must fail closed".into(),
         ));
     };
-    assert_eq!(uncorroborated.mismatches().len(), 1);
-    assert_eq!(uncorroborated.mismatches()[0].slot().get(), 1);
-    assert_eq!(uncorroborated.mismatches()[0].main_text(), "changed");
-    assert_eq!(uncorroborated.mismatches()[0].wor_text(), "two");
+    let mismatches: Vec<_> = uncorroborated
+        .mismatches()
+        .iter()
+        .map(|mismatch| {
+            (
+                mismatch.slot().get(),
+                mismatch.main_text(),
+                mismatch.wor_text(),
+            )
+        })
+        .collect();
+    assert_eq!(mismatches, [(1, "changed", "two"), (3, "replaced", "four")]);
     Ok(())
 }
 
 /// The canonical display text of a filler (`um` for `&-um`) corroborates,
 /// and the slot still points at the main-tier word, not at the `%wor` copy.
+/// Guards: Filler display normalization preserves the actual parsed word reference.
+/// Kind: contract
+/// Not a type: WorTimingBinding, CorroboratedWorTimings and WorTimingSequence restrict subsequent
+///   operations to the admitted phase. These tests exercise the admitting projection on parsed
+///   source. The &-um source corroborates um while the carried slot still borrows that original
+///   Word allocation.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn a_fillers_display_text_corroborates_without_replacing_the_word() -> Result<(), TestError> {
     let wor = format!("um {} there {} .", bullet(10, 20), bullet(21, 30));
@@ -484,22 +650,5 @@ fn a_fillers_display_text_corroborates_without_replacing_the_word() -> Result<()
         bound.slots()[0].main_word(),
         main_word.as_ref()
     ));
-    Ok(())
-}
-
-/// Only a corroborated binding can be assessed as a sequence, and a complete
-/// one yields its hull.
-#[test]
-fn only_corroborated_timings_reach_sequence_assessment() -> Result<(), TestError> {
-    let wor = format!("one {} two {} .", bullet(10, 20), bullet(25, 40));
-    let utterance = utterance("one two .", Some(&wor))?;
-    let bound = corroborated(&utterance)?;
-    let WorTimingSequence::Complete(complete) = assess_wor_timing_sequence(bound) else {
-        return Err(TestError::Failure(
-            "complete corroborated timing must be admitted".into(),
-        ));
-    };
-    assert_eq!(complete.hull().start().get(), 10);
-    assert_eq!(complete.hull().end().get(), 40);
     Ok(())
 }

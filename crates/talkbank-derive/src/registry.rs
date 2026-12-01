@@ -127,16 +127,16 @@ pub(crate) struct RegistryVariant {
 }
 
 impl RegistryVariant {
-    pub(crate) fn name(&self) -> &Ident {
+    pub(crate) const fn name(&self) -> &Ident {
         &self.name
     }
-    pub(crate) fn code(&self) -> &LitStr {
+    pub(crate) const fn code(&self) -> &LitStr {
         &self.code.literal
     }
     pub(crate) fn attributes(&self) -> &[Attribute] {
         &self.attributes
     }
-    pub(crate) fn configuration(&self) -> &Configuration {
+    pub(crate) const fn configuration(&self) -> &Configuration {
         &self.configuration
     }
 }
@@ -290,16 +290,16 @@ impl OrderedVariants {
 pub(crate) struct CompleteRegistry(RegistryParts);
 
 impl CompleteRegistry {
-    pub(crate) fn name(&self) -> &Ident {
+    pub(crate) const fn name(&self) -> &Ident {
         &self.0.name
     }
-    pub(crate) fn visibility(&self) -> &Visibility {
+    pub(crate) const fn visibility(&self) -> &Visibility {
         &self.0.visibility
     }
     pub(crate) fn attributes(&self) -> &[Attribute] {
         &self.0.attributes
     }
-    pub(crate) fn configuration(&self) -> &Configuration {
+    pub(crate) const fn configuration(&self) -> &Configuration {
         &self.0.configuration
     }
     pub(crate) fn variants(&self) -> &[RegistryVariant] {

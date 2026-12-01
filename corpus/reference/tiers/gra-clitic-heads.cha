@@ -1,0 +1,14 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Child
+@ID:	eng|corpus|CHI|||||Child|||
+@Comment:	The post-clitic heads a lexical chunk in the first turn. In the second,
+	a post-clitic points forward across an item boundary to another auxiliary.
+*CHI:	she'll sing .
+%mor:	pron|she~aux|will verb|sing .
+%gra:	1|2|NSUBJ 2|0|ROOT 3|2|XCOMP 4|2|PUNCT
+*CHI:	we've been waiting .
+%mor:	pron|we~aux|have aux|be verb|wait .
+%gra:	1|4|NSUBJ 2|3|AUX 3|4|AUX 4|0|ROOT 5|4|PUNCT
+@End

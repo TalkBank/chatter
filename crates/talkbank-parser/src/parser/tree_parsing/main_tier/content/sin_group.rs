@@ -3,15 +3,16 @@
 //!
 //! CHAT reference anchors:
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Sign_Group>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 use crate::error::ErrorSink;
-use crate::generated_traversal::{AsRawNode, MainSinGroupNode, SlotView, SourceBound};
+use crate::generated_views::{AsRawNode, MainSinGroupNode, SourceBound};
 use crate::model::UtteranceContent;
+use crate::parser::typed_cst::report_admission;
 use talkbank_model::ParseOutcome;
 
-use super::group::{contents_of, parse_group_contents};
-use super::recovery::surface_main_tier_sink;
+use super::group::lower_bracketed_contents;
+use super::recovery::{Bracketed, Flank};
 
 /// Parse a `main_sin_group` node into `UtteranceContent::SinGroup`.
 ///
@@ -21,33 +22,35 @@ use super::recovery::surface_main_tier_sink;
 pub(crate) fn parse_sin_group_content<'tree>(
     typed: SourceBound<'tree, '_, MainSinGroupNode<'tree>>,
     errors: &impl ErrorSink,
+) -> Bracketed<UtteranceContent> {
+    let mut past = Flank::none();
+    let outcome = parse_sin_group_content_inner(typed, errors, &mut past);
+    Bracketed::new(outcome, past)
+}
+
+/// [`parse_sin_group_content`], placing the stretches beside the item in `past`.
+fn parse_sin_group_content_inner<'tree>(
+    typed: SourceBound<'tree, '_, MainSinGroupNode<'tree>>,
+    errors: &impl ErrorSink,
+    past: &mut Flank,
 ) -> ParseOutcome<UtteranceContent> {
-    let source = typed.source();
-    let Ok(associated) = crate::parser::typed_cst::report_admission(
-        crate::parser::typed_cst::extract_inner(typed)
-            .and_then(|children| children.admit_ranges().map_err(Into::into)),
-        typed.raw_node(),
-        source,
+    const RULE: &str = "main_sin_group";
+    let view = crate::generated_views::main_sin_group::SourceView::of(typed)
+        .map_err(crate::CstFailure::from);
+    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+        return ParseOutcome::Rejected;
+    };
+    let fields = view.body();
+    let ParseOutcome::Parsed(bracketed) = lower_bracketed_contents(
+        view.walk(),
+        fields.contents(),
+        fields.sin_end_group(),
+        RULE,
         errors,
+        past,
     ) else {
         return ParseOutcome::Rejected;
     };
-    let children = associated.children();
-
-    let SlotView::Present(contents) = children.child_1.slot.view();
-    let group_items = match contents_of(*contents, errors) {
-        Some(contents) => parse_group_contents(&contents, errors),
-        None => ParseOutcome::Rejected,
-    };
-    surface_main_tier_sink(children, source, errors);
-
-    let ParseOutcome::Parsed(group_items) = group_items else {
-        return ParseOutcome::Rejected;
-    };
-    if group_items.is_empty() {
-        return ParseOutcome::rejected();
-    }
-    let bracketed = crate::model::BracketedContent::new(group_items);
     ParseOutcome::parsed(UtteranceContent::SinGroup(crate::model::SinGroup::new(
         crate::parser::node_span::span_of(typed.raw_node()),
         bracketed,

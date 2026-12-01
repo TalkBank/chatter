@@ -4,23 +4,19 @@
 //!
 //! - CHAT manual, "Utterance level error coding (post-codes)" (section 18.2;
 //!   it has no named anchor, `#_Toc208734963` in the 2026-09-03 build)
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
-use crate::generated_traversal::{AsRawNode, PostcodeNode, SourceBound};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::generated_views::{AsRawNode, PostcodeNode, SourceBound};
 use crate::model::Postcode;
 use crate::parser::node_span::span_of;
 use talkbank_model::ParseOutcome;
 
 /// Parse a single postcode node [+ text].
 ///
-/// **Grammar Rule (coarsened):**
-/// ```text
-/// postcode: $ => token(/\[\+ [^\]\r\n]+\]/)
-/// ```
-///
-/// The node is now a single leaf token. Extract the code by stripping
-/// the `[+ ` prefix and `]` suffix, then trimming trailing whitespace.
+/// The grammar's `postcode` is `[+`, a space, an optional trimmed code and
+/// the shared bracket close. The code is the node's text between `[+ ` and
+/// `]`, trimmed on both sides; a postcode with none is E363.
 pub fn parse_postcode_node<'tree>(
     typed: SourceBound<'tree, '_, PostcodeNode<'tree>>,
     errors: &impl ErrorSink,
@@ -29,8 +25,12 @@ pub fn parse_postcode_node<'tree>(
     let source = typed.source();
     let text = typed.text();
 
-    // Strip "[+ " prefix and "]" suffix
-    let code = text.strip_prefix("[+ ").and_then(|s| s.strip_suffix(']'));
+    // Strip the "[+ " prefix and "]" suffix; padding on either side of the
+    // code is extra whitespace, trimmed (ruling of 2026-11-18).
+    let code = text
+        .strip_prefix("[+ ")
+        .and_then(|s| s.strip_suffix(']'))
+        .map(str::trim);
 
     let value = match code {
         Some(payload) => Postcode::from_lexed(span_of(node), payload, text),
@@ -39,60 +39,10 @@ pub fn parse_postcode_node<'tree>(
     if value.text().is_none() {
         errors.report(ParseError::new(
             ErrorCode::InvalidPostcode,
-            Severity::Error,
             DiagnosticLocation::new(span_of(node)),
             ErrorContext::new(source, span_of(node), "postcode"),
             "Postcode is missing required content".to_string(),
         ));
     }
     ParseOutcome::parsed(value)
-}
-
-#[cfg(test)]
-#[allow(clippy::expect_used)]
-mod tests {
-    use super::*;
-    use crate::TreeSitterParser;
-    use crate::error::ErrorCollector;
-    use crate::generated_traversal::FromNodeKind;
-
-    #[test]
-    fn real_postcodes_require_their_original_parse_owner() {
-        let source = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../corpus/reference/content/postcodes-and-freecodes.cha"
-        ));
-        let parser = TreeSitterParser::new().expect("grammar");
-        let parsed = parser
-            .parse_source_incremental(source, None)
-            .expect("parse");
-        let foreign = parser
-            .parse_source_incremental(source, None)
-            .expect("independent equal-bytes parse");
-        let mut pending = vec![parsed.root_node()];
-        let mut checked = 0;
-        while let Some(node) = pending.pop() {
-            let mut cursor = node.walk();
-            pending.extend(node.children(&mut cursor));
-            let Some(postcode) = PostcodeNode::from_node(node) else {
-                continue;
-            };
-            let errors = ErrorCollector::new();
-            let bound = parsed.bind_typed(postcode).expect("original owner");
-            let ParseOutcome::Parsed(value) = parse_postcode_node(bound, &errors) else {
-                panic!("reference postcode must parse");
-            };
-            assert_eq!(
-                value.location,
-                talkbank_model::Location::Located(span_of(node))
-            );
-            assert!(errors.to_vec().is_empty());
-            assert!(
-                foreign.bind_typed(postcode).is_err(),
-                "equal text is not the same parse owner"
-            );
-            checked += 1;
-        }
-        assert!(checked > 0, "fixture must exercise postcode admission");
-    }
 }

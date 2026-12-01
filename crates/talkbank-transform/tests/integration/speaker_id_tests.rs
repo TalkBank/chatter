@@ -25,13 +25,13 @@
 use std::collections::{BTreeMap, HashMap};
 
 use talkbank_model::ParseValidateOptions;
+use talkbank_model::model::TranscriptName;
 use talkbank_model::{ParticipantRole, SpeakerCode};
 use talkbank_transform::parse_and_validate;
-use talkbank_transform::recorded_time::RecordedTime;
 use talkbank_transform::speaker_id::{
-    Confidence, ConfidenceField, DEFAULT_CONFIDENCE_THRESHOLD, DecisionEngine, EndpointUrl,
-    InsertedRoleSpec, JudgmentProvenance, MappingSpec, MergeOverride, ModelId, OverrideFile,
-    PromptVersion, SpeakerAssignment, SpeakerIdError, apply_mapping, identify_mapping,
+    Confidence, ConfidenceField, DEFAULT_CONFIDENCE_THRESHOLD, EndpointUrl, InsertedRoleSpec,
+    JudgmentProvenance, MappingSpec, MergeOverride, ModelId, OverrideFile, PromptVersion,
+    SpeakerAssignment, SpeakerIdError, apply_mapping, identify_mapping,
 };
 
 /// Build a one-entry mapping renaming `PAR1` → `INV:Investigator`.
@@ -75,15 +75,21 @@ const FIX_RICH_PAR1: &str = "@UTF8
 /// prefix appears verbatim in the relabeled output, with `*INV:\t`
 /// substituted in. Markup, time bullets, error codes, filled-pause
 /// markers, and dependent tiers all round-trip unchanged.
+///
+/// Guards: A speaker rename preserves rich spoken annotations timing and contributor comments.
+/// Kind: policy
+/// Not a type: SpeakerRename admits code transitions and RankedDonors owns an actual
+///   winner/runner-up pair before building DonorMatchReport. Counted lexical evidence travels with
+///   each score through ranking, and fixed RecordedTime values avoid irrelevant wall-clock
+///   observations in authored record controls. The supplied PAR1 turn must become INV with its
+///   exact content/timing and original com line while removing the old main-tier prefix.
+/// State: none
+/// Concurrency: none
 #[test]
 fn apply_mapping_byte_stable_except_prefix() {
-    let options = ParseValidateOptions::default();
     let mapping = par1_to_inv();
-    let relabeled = apply_mapping(FIX_RICH_PAR1, &mapping, options).expect("apply_mapping ok");
-
-    if std::env::var("TB_TEST_VERBOSE").is_ok() {
-        eprintln!("=== relabeled output ===\n{relabeled}=== end ===");
-    }
+    let relabeled = apply_mapping(FIX_RICH_PAR1, TranscriptName::Anonymous, &mapping)
+        .expect("apply_mapping ok");
 
     // The *PAR1 prefix is gone; the *INV prefix takes its place; the
     // utterance content after the prefix is preserved byte-stable
@@ -133,16 +139,25 @@ const FIX_PARTICIPANTS_FULL_ENTRY: &str = "@UTF8
 /// matches the contract in `speaker-id.md`: "the @Participants
 /// entry's code and role-tag tokens are rewritten; any intervening
 /// tokens (corpus ID, participant name) are preserved."
+///
+/// Guards: Speaker rename updates participant code/role while preserving the existing name.
+/// Kind: policy
+/// Not a type: SpeakerRename admits code transitions and RankedDonors owns an actual
+///   winner/runner-up pair before building DonorMatchReport. Counted lexical evidence travels with
+///   each score through ranking, and fixed RecordedTime values avoid irrelevant wall-clock
+///   observations in authored record controls. The supplied full participant entry must become code
+///   INV name Adam role Investigator in that order without the old code/role.
+/// State: none
+/// Concurrency: none
 #[test]
 fn apply_mapping_rewrites_participants() {
-    let options = ParseValidateOptions::default();
     let mapping = par1_to_inv();
-    let relabeled =
-        apply_mapping(FIX_PARTICIPANTS_FULL_ENTRY, &mapping, options).expect("apply_mapping ok");
-
-    if std::env::var("TB_TEST_VERBOSE").is_ok() {
-        eprintln!("=== relabeled output ===\n{relabeled}=== end ===");
-    }
+    let relabeled = apply_mapping(
+        FIX_PARTICIPANTS_FULL_ENTRY,
+        TranscriptName::Anonymous,
+        &mapping,
+    )
+    .expect("apply_mapping ok");
 
     let participants_line = relabeled
         .lines()
@@ -195,7 +210,7 @@ fn apply_mapping_rewrites_participants() {
 ///
 /// ```text
 /// @ID:  language|corpus|speaker|age|sex|group|ses|role|education|custom|
-///       eng     |fluencybank|PAR1|3;06.|female|exp|low|Participant|college|note|
+///       eng     |fluencybank|PAR1|3;06.|female|exp|MC|Participant|college|note|
 /// ```
 ///
 /// Per the contract, the rewrite touches field 3 (code) and field 8
@@ -204,7 +219,7 @@ const FIX_ID_FULL_FIELDS: &str = "@UTF8
 @Begin
 @Languages:\teng
 @Participants:\tPAR1 Participant
-@ID:\teng|fluencybank|PAR1|3;06.|female|exp|low|Participant|college|note|
+@ID:\teng|fluencybank|PAR1|3;06.|female|exp|MC|Participant|college|note|
 @Media:\tid_rewrite, audio
 *PAR1:\thello . \u{15}0_1000\u{15}
 @End
@@ -214,15 +229,21 @@ const FIX_ID_FULL_FIELDS: &str = "@UTF8
 /// rewritten from the `Rename` payload; every other field
 /// (language, corpus, age, sex, group, SES, education, custom) is
 /// preserved from the input row.
+///
+/// Guards: Speaker rename changes only the code and role fields in ID metadata.
+/// Kind: wire
+/// Not a type: SpeakerRename admits code transitions and RankedDonors owns an actual
+///   winner/runner-up pair before building DonorMatchReport. Counted lexical evidence travels with
+///   each score through ranking, and fixed RecordedTime values avoid irrelevant wall-clock
+///   observations in authored record controls. The supplied full ID row must serialize to the exact
+///   expected row preserving every other demographic field.
+/// State: none
+/// Concurrency: none
 #[test]
 fn apply_mapping_rewrites_id() {
-    let options = ParseValidateOptions::default();
     let mapping = par1_to_inv();
-    let relabeled = apply_mapping(FIX_ID_FULL_FIELDS, &mapping, options).expect("apply_mapping ok");
-
-    if std::env::var("TB_TEST_VERBOSE").is_ok() {
-        eprintln!("=== relabeled output ===\n{relabeled}=== end ===");
-    }
+    let relabeled = apply_mapping(FIX_ID_FULL_FIELDS, TranscriptName::Anonymous, &mapping)
+        .expect("apply_mapping ok");
 
     let id_line = relabeled
         .lines()
@@ -232,7 +253,7 @@ fn apply_mapping_rewrites_id() {
     // The whole expected line, asserted as a single substring so the
     // test fails loudly if ANY non-rewritten field changes (the
     // operator gets a single diff instead of nine separate asserts).
-    let expected = "@ID:\teng|fluencybank|INV|3;06.|female|exp|low|Investigator|college|note|";
+    let expected = "@ID:\teng|fluencybank|INV|3;06.|female|exp|MC|Investigator|college|note|";
     assert_eq!(
         id_line, expected,
         "relabeled @ID row should rewrite only fields 3+8 (code+role) and preserve all other \
@@ -284,6 +305,17 @@ const FIX_DONOR_CLEAN_WINNER: &str = "@UTF8
 /// (where, frog, go, jar, fell) and PAR1 does not (tell, about,
 /// picture, yes, good). The winner is the donor speaker the merge
 /// pipeline will DROP (the reference authoritatively covers them).
+///
+/// Guards: Reference-mode ranking retains the decisive donor and its full counted support.
+/// Kind: policy
+/// Not a type: SpeakerRename admits code transitions and RankedDonors owns an actual
+///   winner/runner-up pair before building DonorMatchReport. Counted lexical evidence travels with
+///   each score through ranking, and fixed RecordedTime values avoid irrelevant wall-clock
+///   observations in authored record controls. The supplied frog reference/donor pair must select
+///   PAR0 with all four token totals fifteen score one and margin at least three, carrying PAR1
+///   support too.
+/// State: none
+/// Concurrency: none
 #[test]
 fn identify_mapping_clean_winner() {
     let options = ParseValidateOptions::default();
@@ -295,15 +327,6 @@ fn identify_mapping_clean_winner() {
     let report = identify_mapping(&reference, &anchor, &donor, DEFAULT_CONFIDENCE_THRESHOLD)
         .expect("identify_mapping ok");
 
-    if std::env::var("TB_TEST_VERBOSE").is_ok() {
-        eprintln!(
-            "=== identify_mapping report ===\nwinner: {:?}\nmargin: {}\nscores: {:?}\n=== end ===",
-            report.winner(),
-            report.margin(),
-            report.lexical_evidence().collect::<Vec<_>>()
-        );
-    }
-
     // PAR0 (child lexicon, matches CHI) wins.
     assert_eq!(
         report.winner(),
@@ -313,37 +336,13 @@ fn identify_mapping_clean_winner() {
     );
 
     // Both donor speakers got scored.
-    assert!(
-        report.evidence_for(&SpeakerCode::new("PAR0")).is_some(),
-        "scores should include PAR0; got: {:?}",
-        report.lexical_evidence().collect::<Vec<_>>()
-    );
-    assert!(
-        report.evidence_for(&SpeakerCode::new("PAR1")).is_some(),
-        "scores should include PAR1; got: {:?}",
-        report.lexical_evidence().collect::<Vec<_>>()
-    );
-
-    // PAR0's score is strictly greater than PAR1's.
-    let par0_score = report
-        .evidence_for(&SpeakerCode::new("PAR0"))
-        .expect("PAR0 was ranked")
-        .score();
-    let par1_score = report
-        .evidence_for(&SpeakerCode::new("PAR1"))
-        .expect("PAR1 was ranked")
-        .score();
-    assert!(
-        par0_score > par1_score,
-        "PAR0 score ({par0_score}) should beat PAR1 score ({par1_score})"
-    );
-
-    // The report retains the absolute lexical support from which each
-    // Jaccard score was derived. A ratio by itself cannot distinguish a
-    // one-token accident from a complete transcript match.
     let par0_evidence = report
         .evidence_for(&SpeakerCode::new("PAR0"))
-        .expect("PAR0 evidence is retained");
+        .expect("PAR0 ranked support");
+    let par1_evidence = report
+        .evidence_for(&SpeakerCode::new("PAR1"))
+        .expect("PAR1 ranked support");
+    assert!(par0_evidence.score() > par1_evidence.score());
     assert_eq!(par0_evidence.reference_tokens(), 15);
     assert_eq!(par0_evidence.donor_tokens(), 15);
     assert_eq!(par0_evidence.shared_tokens(), 15);
@@ -409,6 +408,17 @@ const FIX_DONOR_BORDERLINE: &str = "@UTF8
 /// operator can inspect the borderline and decide whether to lower
 /// the threshold, supply explicit `--mapping`, or load a saved
 /// override.
+///
+/// Guards: Borderline source speech retains both positive donor supports in refusal
+/// Kind: policy
+/// Not a type: Completed ranked evidence consumes into ConfidenceMatch<RefusedConfidence> at the
+///   actual threshold comparison. The refused owner retains the full report and threshold, removing
+///   redundant runtime rechecks of its already established margin and copied threshold. The actual
+///   authored pond transcripts must take the refused confidence branch and retain positive lexical
+///   scores for both donor speakers, selecting a semantic outcome beyond the structural
+///   phantom-state guarantee.
+/// State: Compiled-in authored CHAT inputs with local parsed and ranked evidence.
+/// Concurrency: none
 #[test]
 fn identify_mapping_borderline_refuses() {
     let options = ParseValidateOptions::default();
@@ -419,67 +429,45 @@ fn identify_mapping_borderline_refuses() {
     let err = identify_mapping(&reference, &anchor, &donor, DEFAULT_CONFIDENCE_THRESHOLD)
         .expect_err("borderline fixture should fail confidence-threshold check");
 
-    match err {
-        SpeakerIdError::LowConfidence { report, threshold } => {
-            if std::env::var("TB_TEST_VERBOSE").is_ok() {
-                eprintln!(
-                    "=== borderline report ===\nwinner: {:?}\nmargin: {}\nthreshold: {threshold}\nscores: {:?}\n=== end ===",
-                    report.winner(),
-                    report.margin(),
-                    report.lexical_evidence().collect::<Vec<_>>()
-                );
-            }
-            // Margin is strictly below the threshold (the whole point
-            // of refusing).
-            assert!(
-                !report.margin().meets(threshold),
-                "margin ({}) should not meet threshold ({threshold})",
-                report.margin()
-            );
-            // Threshold echoed verbatim from the call.
-            assert_eq!(
-                threshold, DEFAULT_CONFIDENCE_THRESHOLD,
-                "threshold in error should echo the parameter"
-            );
-            // Both donor speakers scored, the operator can inspect.
-            assert!(
-                report.evidence_for(&SpeakerCode::new("PAR0")).is_some()
-                    && report.evidence_for(&SpeakerCode::new("PAR1")).is_some(),
-                "scores should include both donor speakers; got: {:?}",
-                report.lexical_evidence().collect::<Vec<_>>()
-            );
-            // Both got a non-zero score; they really are borderline,
-            // not one zero / one positive.
-            for (spk, evidence) in report.lexical_evidence() {
-                let score = evidence.score();
-                assert!(
-                    score.value() > 0.0,
-                    "borderline speaker {spk} should have a positive score, got {score}"
-                );
-            }
-            // A winner exists even on the refusal path, the operator
-            // (or `--write-pending`) needs to know which speaker the
-            // algorithm WOULD have picked.
-            assert!(
-                report.evidence_for(report.winner()).is_some(),
-                "winner {:?} should be one of the scored donor speakers",
-                report.winner()
-            );
-        }
-        other => panic!("expected SpeakerIdError::LowConfidence, got: {other:?}"),
+    let SpeakerIdError::LowConfidence(report) = err else {
+        panic!("expected SpeakerIdError::LowConfidence, got: {err:?}");
+    };
+    // Both donor speakers scored, the operator can inspect.
+    assert!(
+        report.evidence_for(&SpeakerCode::new("PAR0")).is_some()
+            && report.evidence_for(&SpeakerCode::new("PAR1")).is_some(),
+        "scores should include both donor speakers; got: {:?}",
+        report.lexical_evidence().collect::<Vec<_>>()
+    );
+    // Both got a non-zero score; they really are borderline,
+    // not one zero / one positive.
+    for (spk, evidence) in report.lexical_evidence() {
+        let score = evidence.score();
+        assert!(
+            score.value() > 0.0,
+            "borderline speaker {spk} should have a positive score, got {score}"
+        );
     }
+    // A winner exists even on the refusal path, the operator
+    // (or `--write-pending`) needs to know which speaker the
+    // algorithm WOULD have picked.
 }
 
-// Task 4: back-compat + round-trip tests for decision provenance.
-
-/// A pre-provenance override file (no engine/judgment fields) must
-/// still read, defaulting engine=Deterministic and judgment=None.
-/// Adding provenance fields needed no schema-version bump (optional
-/// fields with defaults are backward-compatible within a version).
+/// Historical override records without engine evidence must reject.
+///
+/// Guards: Override wire admission requires explicit decision-engine provenance.
+/// Kind: wire
+/// Not a type: SpeakerRename admits code transitions and RankedDonors owns an actual
+///   winner/runner-up pair before building DonorMatchReport. Counted lexical evidence travels with
+///   each score through ranking, and fixed RecordedTime values avoid irrelevant wall-clock
+///   observations in authored record controls. The supplied otherwise populated version-three TOML
+///   lacking engine must be refused at decoding.
+/// State: none
+/// Concurrency: none
 #[test]
-fn legacy_override_without_engine_reads_as_deterministic() {
+fn override_without_engine_is_rejected() {
     let toml = r#"
-schema_version = 2
+schema_version = 3
 
 [S01-1]
 mode = "auto"
@@ -494,13 +482,20 @@ tag = "Investigator"
 PAR0 = "rename"
 PAR1 = "drop"
 "#;
-    let file: OverrideFile = toml::from_str(toml).unwrap();
-    let entry = file.get("S01-1").expect("entry present");
-    assert_eq!(entry.engine, DecisionEngine::Deterministic);
-    assert!(entry.judgment.is_none());
+    assert!(toml::from_str::<OverrideFile>(toml).is_err());
 }
 
 /// An entry with an LLM judgment block round-trips through TOML.
+///
+/// Guards: Authored advisory provenance preserves its TOML wire fields.
+/// Kind: wire
+/// Not a type: SpeakerRename admits code transitions and RankedDonors owns an actual
+///   winner/runner-up pair before building DonorMatchReport. Counted lexical evidence travels with
+///   each score through ranking, and fixed RecordedTime values avoid irrelevant wall-clock
+///   observations in authored record controls. The supplied model endpoint prompt version
+///   confidence decision and reasoning must survive TOML serialization/admission exactly.
+/// State: none
+/// Concurrency: none
 #[test]
 fn llm_judgment_block_round_trips() {
     let prov = JudgmentProvenance {
@@ -520,6 +515,17 @@ fn llm_judgment_block_round_trips() {
 
 /// The audit query returns only entries whose engine is Llm. On a
 /// purely deterministic file it is empty.
+///
+/// Guards: Engine filtering returns supplied LLM records while excluding deterministic records.
+/// Kind: policy
+/// Not a type: SpeakerRename admits code transitions and RankedDonors owns an actual
+///   winner/runner-up pair before building DonorMatchReport. Counted lexical evidence travels with
+///   each score through ranking, and fixed RecordedTime values avoid irrelevant wall-clock
+///   observations in authored record controls. The authored legal LLM-with-provenance record must
+///   be the sole selected session beside a deterministic record; this does not assert a live
+///   provider judgment.
+/// State: none
+/// Concurrency: none
 #[test]
 fn llm_entries_filters_by_engine() {
     let mut file = OverrideFile::default();
@@ -552,8 +558,22 @@ fn llm_entries_filters_by_engine() {
         &report,
         adult_roles,
         "test-operator".to_string(),
-        RecordedTime::now(),
+        "2026-01-15T17:30:00Z".parse().unwrap(),
     );
+    let llm_entry = MergeOverride {
+        engine: talkbank_transform::speaker_id::DecisionEngine::Llm,
+        judgment: Some(JudgmentProvenance {
+            model: ModelId("test-model".into()),
+            endpoint: EndpointUrl("http://localhost/v1".into()),
+            prompt_version: PromptVersion("v1".into()),
+            confidence: BTreeMap::new(),
+            merge_applicable: true,
+            reasoning: "authored filter input".into(),
+        }),
+        ..entry.clone()
+    };
     file.upsert("det-1".to_string(), entry);
-    assert_eq!(file.llm_entries().count(), 0);
+    file.upsert("llm-1".into(), llm_entry);
+    let entries: Vec<_> = file.llm_entries().map(|(session, _)| session).collect();
+    assert_eq!(entries, ["llm-1"]);
 }

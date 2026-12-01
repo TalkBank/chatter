@@ -1,246 +1,141 @@
-// Test code: the panic-family clippy lints are relaxed by policy
-// (assertions and fixture unwraps are the testing idiom); the
-// workspace [lints] table holds production code to deny.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented
-)]
-
-//! Integration tests for `chatter sanity-scan`.
-//!
-//! User contract: a post-merge scan that reads merged CHAT files
-//! produced by `chatter batch` (alongside the override file that
-//! pass-1 wrote) and flags sessions where the anchor's mean
-//! utterance word count exceeds an inserted speaker's by the
-//! configured ratio. Flagged sessions become
-//! `SanityScanMisclassification` pending-adjudication entries with
-//! a swapped suggested mapping.
-
-use std::fs;
-use talkbank_parser_tests::test_error::TestError;
-use tempfile::tempdir;
+//! Native sanity-scan admission, alias protection and typed review publication.
 
 use crate::common::CliHarness;
+use std::collections::BTreeMap;
+use talkbank_parser_tests::test_error::TestError;
+use talkbank_transform::adjudication::PendingKindData;
+use talkbank_transform::speaker_id::{DecisionEngine, InsertedRoleSpec, SpeakerAction};
+#[path = "sanity_scan_fixture.rs"]
+mod fixture;
+use fixture::{Alias, Missing, ProtectedInput, missing, ready};
 
+// Test concurrency chatter-sanity-scan-tests-isolation: each test owns mutable files native
+// children and observations. Alias attempts consume and return the same admitted refusal world
+// before another attempt. The immutable source bytes initialize once. Native completion precedes
+// all readback.
+
+/// Guards: Native scan refuses each missing required source without claiming completion or changing
+///   review bytes
+/// Kind: contract
+/// Not a type: PreparedScan owns actual written input bytes their directory and the isolated
+///   adapter. Consuming native execution retains that same input phase in ObservedScan. Only a
+///   complete Ready observation can admit typed PublishedReview after exact status and current-file
+///   decoding. Alias observations retain their actual protected inputs across consuming refusal and
+///   restoration.  Missing merged directory decisions file and selected transcript are three
+///   distinct real filesystem admission failures. Actual status one empty stdout and complete
+///   protected-file readback retain each native effect obligation.
+/// State: One isolated CliHarness and one owned directory per missing-input case hold actual
+///   decision and pending files. The expected missing directory decisions or transcript remain
+///   outside fixture admission. Complete written snapshots are read after each child. No CHAT
+///   parsing network clock or process-wide environment mutation is needed to establish these early
+///   filesystem refusals.
+/// Concurrency: [chatter-sanity-scan-tests-isolation]
 #[test]
 fn scan_missing_inputs_never_claim_complete_or_change_pending() {
-    enum Missing {
-        Directory,
-        Decisions,
-        Transcript,
-    }
     let harness = CliHarness::new().unwrap();
-    for missing in [Missing::Directory, Missing::Decisions, Missing::Transcript] {
-        let dir = tempdir().unwrap();
-        let merged = dir.path().join("merged");
-        let decisions = dir.path().join("overrides.toml");
-        let pending = dir.path().join("pending.toml");
-        match missing {
-            Missing::Directory => {
-                fs::write(&decisions, "schema_version = 2\n").unwrap();
-            }
-            Missing::Decisions => {
-                fs::create_dir(&merged).unwrap();
-            }
-            Missing::Transcript => {
-                fs::create_dir(&merged).unwrap();
-                fs::write(&decisions, FIX_OVERRIDE_PASS1_AUTO).unwrap();
-            }
-        }
-        fs::write(&pending, "schema_version = 2\nentries = []\n").unwrap();
-        harness
-            .chatter_cmd()
-            .args(["experimental", "speakers", "scan"])
-            .arg(&merged)
-            .arg("--override-file")
-            .arg(&decisions)
-            .args(["--anchor", "CHI", "--write-pending"])
-            .arg(&pending)
-            .assert()
-            .code(1)
-            .stdout("");
-        assert_eq!(
-            fs::read_to_string(&pending).unwrap(),
-            "schema_version = 2\nentries = []\n"
-        );
+    for input in [Missing::Directory, Missing::Decisions, Missing::Transcript] {
+        missing(&harness, input).run().missing_refusal();
     }
 }
-
+/// Guards: Actual pending destinations cannot alias either decision or transcript inputs
+/// Kind: contract
+/// Not a type: PreparedScan owns actual written input bytes their directory and the isolated
+///   adapter. Consuming native execution retains that same input phase in ObservedScan. Only a
+///   complete Ready observation can admit typed PublishedReview after exact status and current-file
+///   decoding. Alias observations retain their actual protected inputs across consuming refusal and
+///   restoration.  Direct and hardlink spellings for both source roles must fail native alias
+///   identity admission with status one empty stdout and full input preservation after every
+///   command. Filesystem inode observations remain external to the request graph.
+/// State: One isolated CliHarness and owned directory retain a complete public reference transcript
+///   and the exact decision source. Direct paths and two real hardlinks exercise native inode
+///   identity. Both complete inputs are read after every refusal. The same world is consumed and
+///   restored between attempts. No network or clock assertion is required.
+/// Concurrency: [chatter-sanity-scan-tests-isolation]
 #[test]
 fn scan_pending_aliases_cannot_replace_decisions_or_transcripts() {
     let harness = CliHarness::new().unwrap();
-    let dir = tempdir().unwrap();
-    let merged = dir.path().join("merged");
-    fs::create_dir(&merged).unwrap();
-    let transcript = merged.join("session-misclass.cha");
-    let decisions = dir.path().join("overrides.toml");
-    fs::write(&transcript, FIX_MERGED_INVERTED_MLU).unwrap();
-    fs::write(&decisions, FIX_OVERRIDE_PASS1_AUTO).unwrap();
-    for source in [&decisions, &transcript] {
-        let alias = dir.path().join("pending-alias.toml");
-        fs::hard_link(source, &alias).unwrap();
-        for destination in [source, &alias] {
-            harness
-                .chatter_cmd()
-                .args(["experimental", "speakers", "scan"])
-                .arg(&merged)
-                .arg("--override-file")
-                .arg(&decisions)
-                .args(["--anchor", "CHI", "--write-pending"])
-                .arg(destination)
-                .assert()
-                .code(1)
-                .stdout("")
-                .stderr(predicates::str::contains("output aliases input"));
-        }
-        fs::remove_file(alias).unwrap();
+    let mut request = ready(&harness);
+    for input in [ProtectedInput::Decisions, ProtectedInput::Transcript] {
+        // Both real spellings share one completed world without rewriting its sources.
+        request = request.alias(input, Alias::Direct).run().alias_refusal();
     }
-    assert_eq!(
-        fs::read_to_string(transcript).unwrap(),
-        FIX_MERGED_INVERTED_MLU
-    );
-    assert_eq!(
-        fs::read_to_string(decisions).unwrap(),
-        FIX_OVERRIDE_PASS1_AUTO
-    );
+    for input in [ProtectedInput::Decisions, ProtectedInput::Transcript] {
+        request = request.alias(input, Alias::Hardlink).run().alias_refusal();
+    }
 }
-
-/// Invalid heuristic parameters must fail before any input or output I/O.
+/// Guards: Raw NaN fails native argument admission before any scan or review effect
+/// Kind: boundary
+/// Not a type: PreparedScan owns actual written input bytes their directory and the isolated
+///   adapter. Consuming native execution retains that same input phase in ObservedScan. Only a
+///   complete Ready observation can admit typed PublishedReview after exact status and current-file
+///   decoding. Alias observations retain their actual protected inputs across consuming refusal and
+///   restoration.  The existing pure constructor and FromStr matrix covers infinities signed zeros
+///   negative one and malformed text. One actual NaN CLI spelling must route to status two
+///   threshold diagnostics empty stdout unchanged pending bytes and still-absent required inputs.
+/// State: One isolated CliHarness and owned directory hold actual protected pending bytes while
+///   required inputs are absent. The real CLI parser must reject raw NaN before scan admission.
+///   Complete pending readback and both still-missing input paths are observed after the child. No
+///   CHAT parser provider network clock or process-wide environment mutation is required.
+/// Concurrency: [chatter-sanity-scan-tests-isolation]
 #[test]
 fn sanity_scan_rejects_invalid_threshold_before_io() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let pending = dir.path().join("pending.toml");
-    let original = "# preserve review evidence\nschema_version = 2\nentries = []\n";
-    fs::write(&pending, original)?;
-    for threshold in ["NaN", "inf", "-inf", "0", "-0", "-1"] {
-        harness
-            .chatter_cmd()
-            .args(["experimental", "speakers", "scan"])
-            .arg(dir.path().join("missing-inputs"))
-            .arg("--override-file")
-            .arg(dir.path().join("missing-overrides.toml"))
-            .arg("--anchor")
-            .arg("CHI")
-            .arg(format!("--threshold={threshold}"))
-            .arg("--write-pending")
-            .arg(&pending)
-            .assert()
-            .code(2)
-            .stderr(predicates::str::contains("threshold"));
-        assert_eq!(fs::read_to_string(&pending)?, original);
-    }
+    fixture::invalid_threshold(&harness)
+        .run()
+        .threshold_refusal();
     Ok(())
 }
-
-/// A merged CHAT file with inverted MLU asymmetry: CHI has long
-/// utterances (>5 words each) and INV has short ones (1-2 words).
-/// Mean ratio CHI:INV ≈ 4×, well above the default 1.5× threshold.
-/// Models the case where pass-1 confidently mapped the wrong donor
-/// speaker as the anchor's match, child-like donor utterances got
-/// renamed to INV while adult-like donor utterances got dropped in
-/// favor of the (mis-coded) reference CHI.
-const FIX_MERGED_INVERTED_MLU: &str = "@UTF8
-@Begin
-@Languages:\teng
-@Participants:\tCHI Target_Child, INV Investigator
-@ID:\teng|fakecorpus|CHI|3;06.||||Target_Child|||
-@ID:\teng|fakecorpus|INV|||||Investigator|||
-*CHI:\tthe dog ran across the field very quickly today .
-*CHI:\tI went to school yesterday and then I had a nice lunch with my best friend .
-*CHI:\twe played outside for a long time before going home to have dinner .
-*INV:\tdog .
-*INV:\tyes .
-*INV:\tmore ?
-*INV:\twhat .
-@End
-";
-
-/// Pre-existing override file produced by pass-1 reference mode.
-/// The auto-decision picked PAR0 as the winner (mapped to drop) and
-/// renamed PAR1 to INV, but the sanity scan will detect that this
-/// looks inverted and suggest swapping.
-const FIX_OVERRIDE_PASS1_AUTO: &str = "schema_version = 2
-
-[session-misclass]
-mode = \"auto\"
-adult_roles = { PAR1 = { code = \"INV\", tag = \"Investigator\" } }
-mapping = { PAR0 = \"drop\", PAR1 = \"rename\" }
-operator = \"pass1-auto\"
-decided_at = \"2026-05-28T11:00:00Z\"
-";
-
-/// `chatter sanity-scan` on a merged-dir + override-file containing
-/// one auto-decided session with inverted anchor/inserted MLU writes
-/// a `SanityScanMisclassification` pending entry whose suggested
-/// mapping swaps the original (PAR0 = rename, PAR1 = drop).
+/// Guards: Native scan publishes the exact source-derived advisory swap and role assignment
+/// Kind: journey
+/// Not a type: PreparedScan owns actual written input bytes their directory and the isolated
+///   adapter. Consuming native execution retains that same input phase in ObservedScan. Only a
+///   complete Ready observation can admit typed PublishedReview after exact status and current-file
+///   decoding. Alias observations retain their actual protected inputs across consuming refusal and
+///   restoration.  The complete phonological-group reference yields authored means five and three.
+///   Actual default threshold routing status four summary and strict pending-file readback must
+///   preserve both exact swap actions the full adult-role map reason means engine and absent
+///   unrelated score or judgment fields.
+/// State: One isolated CliHarness and owned directory hold exact decision bytes and a complete
+///   public phonological-group reference copied without content changes. Native parsing counting
+///   report publication and strict pending TOML decoding qualify the actual command. Production
+///   review creation records its real clock through RecordedTime without asserting a wall-clock
+///   value. Source snapshots remain unchanged. No network provider or process-wide environment
+///   mutation is required.
+/// Concurrency: [chatter-sanity-scan-tests-isolation]
 #[test]
 fn sanity_scan_flags_inverted_mlu() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let merged_dir = dir.path().join("merged");
-    let overrides_path = dir.path().join("overrides.toml");
-    let pending_path = dir.path().join("pending.toml");
-    fs::create_dir_all(&merged_dir)?;
-    fs::write(
-        merged_dir.join("session-misclass.cha"),
-        FIX_MERGED_INVERTED_MLU,
-    )?;
-    fs::write(&overrides_path, FIX_OVERRIDE_PASS1_AUTO)?;
-
-    harness
-        .chatter_cmd()
-        .args(["experimental", "speakers", "scan"])
-        .arg(&merged_dir)
-        .arg("--override-file")
-        .arg(&overrides_path)
-        .arg("--anchor")
-        .arg("CHI")
-        .arg("--threshold")
-        .arg("1.5")
-        .arg("--write-pending")
-        .arg(&pending_path)
-        .assert()
-        // Exit code 4 mirrors speaker-id low-confidence: scan
-        // completed but flagged at least one session that needs
-        // operator adjudication.
-        .code(4)
-        .stdout(predicates::str::contains(
-            "1 auto-decided session(s) scanned; 1 flagged",
-        ));
-
-    assert!(
-        pending_path.exists(),
-        "pending file should be written when the scan flags a session: {}",
-        pending_path.display()
+    let review = ready(&harness).run().published();
+    let entry = review.entry();
+    assert_eq!(entry.session_id, "session-misclass");
+    assert_eq!(entry.engine, DecisionEngine::Deterministic);
+    assert_eq!(entry.threshold_used, Some(1.5));
+    assert!(entry.scores.is_empty());
+    assert!(entry.margin.is_none() && entry.judgment.is_none());
+    let PendingKindData::SanityScanMisclassification { suggested, reason } = &entry.data else {
+        panic!("native scan must publish its own review kind");
+    };
+    assert_eq!(
+        suggested.mapping,
+        BTreeMap::from([
+            ("CHI".to_owned(), SpeakerAction::Rename),
+            ("MOT".to_owned(), SpeakerAction::Drop)
+        ])
     );
-    let pending_text = fs::read_to_string(&pending_path)?;
-    assert!(
-        pending_text.contains("sanity-scan-misclassification"),
-        "pending entry should carry the sanity-scan-misclassification kind discriminator:\n\
-         {pending_text}"
+    assert_eq!(
+        suggested.adult_roles,
+        BTreeMap::from([(
+            "CHI".to_owned(),
+            InsertedRoleSpec {
+                code: "MOT".to_owned(),
+                tag: "Mother".to_owned(),
+                specific_role: None
+            }
+        )])
     );
     assert!(
-        pending_text.contains("session-misclass"),
-        "pending entry should carry the session_id of the flagged session:\n{pending_text}"
-    );
-    // The suggested mapping should be the swap of the override's
-    // mapping: PAR0 was drop → suggested rename; PAR1 was rename →
-    // suggested drop.
-    assert!(
-        pending_text.contains("PAR0") && pending_text.contains("PAR1"),
-        "pending entry should reference both PAR0 and PAR1 in its suggested mapping:\n\
-         {pending_text}"
-    );
-    // The suggested.inserted_role should ride through from the
-    // override entry.
-    assert!(
-        pending_text.contains("INV") && pending_text.contains("Investigator"),
-        "pending entry should carry the inserted_role from the override:\n{pending_text}"
+        reason.contains("5.00") && reason.contains("3.00"),
+        "{reason}"
     );
     Ok(())
 }

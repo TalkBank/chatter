@@ -1,8 +1,7 @@
 //! Serialization and display implementations for [`Word`].
 //!
-//! Contains the custom [`Serialize`] impl (with computed fields), the
-//! [`JsonSchema`] proxy struct, [`WriteChat`] (CHAT surface form), and
-//! [`Display`].
+//! Shares one borrowed JSON projection between [`Serialize`] and
+//! [`JsonSchema`], and streams the CHAT surface form through [`WriteChat`].
 
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -29,64 +28,8 @@ impl Serialize for WordSpelling<'_> {
 }
 
 impl Serialize for Word {
-    /// Serializes Word to JSON with computed fields (`cleaned_text`, `untranscribed`).
-    ///
-    /// This hand-written impl replaces `#[derive(Serialize)]` so that:
-    /// - `span` is always omitted (byte offsets are useless to JSON consumers)
-    /// - `cleaned_text` is emitted as a computed string (NLP-ready text)
-    /// - `untranscribed` is emitted when the word is xxx/yyy/www
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-
-        // Count fields: raw_text + cleaned_text + content are always present
-        let mut field_count = 3;
-        if self.word_id.is_some() {
-            field_count += 1;
-        }
-        if self.category.is_some() {
-            field_count += 1;
-        }
-        if self.suffix.is_some() {
-            field_count += 1;
-        }
-        if self.part_of_speech.is_some() {
-            field_count += 1;
-        }
-        if self.inline_bullet.is_some() {
-            field_count += 1;
-        }
-        let untranscribed = self.untranscribed();
-        if untranscribed.is_some() {
-            field_count += 1;
-        }
-
-        let mut state = serializer.serialize_struct("Word", field_count)?;
-
-        if let Some(ref id) = self.word_id {
-            state.serialize_field("word_id", id)?;
-        }
-        state.serialize_field("raw_text", &WordSpelling(self))?;
-        state.serialize_field("cleaned_text", self.cleaned_text())?;
-        state.serialize_field("content", self.content())?;
-        if let Some(ref cat) = self.category {
-            state.serialize_field("category", cat)?;
-        }
-        match &self.suffix {
-            Some(WordSuffix::Form(form)) => state.serialize_field("form_type", form)?,
-            Some(WordSuffix::Language(language)) => state.serialize_field("lang", language)?,
-            None => {}
-        }
-        if let Some(ref pos) = self.part_of_speech {
-            state.serialize_field("part_of_speech", pos)?;
-        }
-        if let Some(ref bullet) = self.inline_bullet {
-            state.serialize_field("inline_bullet", bullet)?;
-        }
-        if let Some(ref ut) = untranscribed {
-            state.serialize_field("untranscribed", ut)?;
-        }
-
-        state.end()
+        WordJson::of(self).serialize(serializer)
     }
 }
 
@@ -95,63 +38,84 @@ impl Serialize for Word {
 /// Words are the fundamental units of CHAT transcripts. They can be simple dictionary
 /// forms, compounds, cliticizations, or include special markers indicating dialectal
 /// variations, child-invented forms, and other linguistic phenomena.
-// NOTE: This struct mirrors Word's Serialize output for JsonSchema generation.
-// It must be kept in sync with the manual `impl Serialize for Word` above.
-#[derive(JsonSchema)]
-#[schemars(rename = "Word")]
-#[allow(dead_code)] // Fields are only read by the JsonSchema derive macro
-struct WordJsonSchema {
+#[derive(Serialize, JsonSchema)]
+#[serde(rename = "Word")]
+struct WordJson<'word> {
     /// Unique identifier for tier alignment.
-    #[schemars(skip_serializing_if = "Option::is_none")]
-    word_id: Option<smol_str::SmolStr>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    word_id: Option<&'word smol_str::SmolStr>,
 
     /// Current CHAT spelling derived from structure, including all markers.
-    raw_text: smol_str::SmolStr,
+    #[schemars(with = "smol_str::SmolStr")]
+    raw_text: WordSpelling<'word>,
 
     /// Cleaned text suitable for downstream NLP.
     ///
     /// Computed from structured content by concatenating `Text` and `Shortening`
     /// elements (e.g., `sit(ting)` → `sitting`). Excludes prosodic markers,
     /// lengthening, stress, CA elements, and overlap points.
-    cleaned_text: String,
+    cleaned_text: &'word str,
 
     /// Structured content breakdown.
-    content: WordContents,
+    #[schemars(with = "WordContents")]
+    content: &'word [WordContent],
 
     /// Word category prefix.
-    #[schemars(skip_serializing_if = "Option::is_none")]
-    category: Option<WordCategory>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    category: Option<&'word WordCategory>,
 
     /// Form type marker (@b, @c, @z:custom, etc.).
-    #[schemars(skip_serializing_if = "Option::is_none")]
-    form_type: Option<FormType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    form_type: Option<&'word FormType>,
 
     /// Language-specific marker (@s or @s:code).
-    #[schemars(skip_serializing_if = "Option::is_none")]
-    lang: Option<WordLanguageMarker>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lang: Option<&'word WordLanguageMarker>,
 
     /// Part-of-speech tag ($adj, $n, $v, etc.).
-    #[schemars(skip_serializing_if = "Option::is_none")]
-    part_of_speech: Option<super::pos_tag::WordPosTag>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    part_of_speech: Option<&'word super::pos_tag::WordPosTag>,
 
     /// Inline timing bullet parsed directly from %wor tier.
-    #[schemars(skip_serializing_if = "Option::is_none")]
-    inline_bullet: Option<Bullet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inline_bullet: Option<&'word Bullet>,
 
     /// Untranscribed status classification (xxx → unintelligible, yyy → phonetic, www → untranscribed).
     ///
     /// Present only when the word is one of the three canonical untranscribed markers.
-    #[schemars(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     untranscribed: Option<UntranscribedStatus>,
+}
+
+impl<'word> WordJson<'word> {
+    fn of(word: &'word Word) -> Self {
+        let (form_type, lang) = match word.suffix() {
+            Some(WordSuffix::Form(form)) => (Some(form), None),
+            Some(WordSuffix::Language(lang)) => (None, Some(lang)),
+            None => (None, None),
+        };
+        Self {
+            word_id: word.word_id.as_ref(),
+            raw_text: WordSpelling(word),
+            cleaned_text: word.cleaned_text(),
+            content: word.content(),
+            category: word.category(),
+            form_type,
+            lang,
+            part_of_speech: word.part_of_speech.as_ref(),
+            inline_bullet: word.inline_bullet.as_ref(),
+            untranscribed: word.untranscribed(),
+        }
+    }
 }
 
 impl JsonSchema for Word {
     fn schema_name() -> std::borrow::Cow<'static, str> {
-        WordJsonSchema::schema_name()
+        WordJson::schema_name()
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let mut schema = WordJsonSchema::json_schema(generator);
+        let mut schema = WordJson::json_schema(generator);
         // The wire keeps its historical separate property names, while the
         // model owns a single suffix. Explicit null is equivalent to absence.
         schema.insert(
@@ -171,11 +135,12 @@ impl JsonSchema for Word {
 impl WriteChat for Word {
     /// Serializes a word token with category/form/language/POS markers in CHAT order.
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
-        if let Some(ref cat) = self.category {
-            cat.write_chat(w)?;
+        let category = self.category();
+        if let Some(category) = category {
+            category.write_chat(w)?;
         }
 
-        let wrap_ca_omission = matches!(self.category, Some(WordCategory::CAOmission));
+        let wrap_ca_omission = matches!(category, Some(WordCategory::CAOmission));
 
         for item in self.content() {
             // CA normalization replaces the single lexical shortening with
@@ -192,7 +157,7 @@ impl WriteChat for Word {
             }
         }
 
-        if let Some(suffix) = &self.suffix {
+        if let Some(suffix) = self.suffix() {
             suffix.write_chat(w)?;
         }
 

@@ -25,6 +25,7 @@ use std::path::{Component, Path, PathBuf};
 /// (`std::fs::canonicalize`), or, for a directory that no longer exists,
 /// its deepest existing ancestor resolved and the missing rest appended as
 /// written.
+///
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ResolvedDirectory(PathBuf);
 
@@ -76,7 +77,7 @@ impl ResolvedDirectory {
             (Some(Component::Normal(component)), None) if component == name => {
                 Ok(ResolvedPath(self.0.join(name)))
             }
-            (Some(_), _) | (None, _) => Err(io::Error::new(
+            (Some(_) | None, _) => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "a file name must be one plain path component",
             )),
@@ -84,6 +85,7 @@ impl ResolvedDirectory {
     }
 
     /// The directory's resolved path.
+    #[must_use]
     pub fn as_path(&self) -> &Path {
         &self.0
     }
@@ -124,6 +126,7 @@ impl ResolvedPath {
     }
 
     /// The resolved path.
+    #[must_use]
     pub fn as_path(&self) -> &Path {
         &self.0
     }
@@ -155,6 +158,7 @@ impl ResolvedPrefix {
     }
 
     /// The resolved prefix.
+    #[must_use]
     pub fn as_path(&self) -> &Path {
         &self.0
     }

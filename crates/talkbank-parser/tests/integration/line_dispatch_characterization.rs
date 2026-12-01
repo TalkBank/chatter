@@ -46,7 +46,7 @@
 //!   `analyze_line_error(error_node, line_node, ...)` call as the old
 //!   `is_error()` branch (identical arguments, identical path). That code
 //!   path is structurally equivalent between old and new; divergence would
-//!   surface in the gate tests (`reference_corpus_parses`, `roundtrip_reference_corpus`,
+//!   surface in the gate tests (`roundtrip_reference_corpus`,
 //!   `chatter_matches_check`) which run against the full error corpus.
 //! - The `Missing(_)` and `Absent` arms map to the old `is_missing() ->
 //!   continue` path (no diagnostic), which is also covered by the gate tests.
@@ -149,6 +149,10 @@ junk line here
 
 /// A stable tag for each `Header` variant, used to assert line structure
 /// without depending on header-payload internals.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "headers these line-structure assertions do not name collapse to one tag"
+)]
 fn header_tag(h: &Header) -> &'static str {
     match h {
         Header::Utf8 => "Utf8",
@@ -167,7 +171,12 @@ fn line_tags(chat_lines: &[Line]) -> Vec<String> {
     chat_lines
         .iter()
         .map(|l| match l {
-            Line::Header { header, .. } => format!("Header({})", header_tag(header)),
+            Line::Record(record) => format!("Record({:?})", record.recovery()),
+            Line::Unreadable(line) => match line.bytes() {
+                talkbank_model::UnreadableBytes::Written(text) => format!("Unreadable({text:?})"),
+                talkbank_model::UnreadableBytes::Blank => "Unreadable(blank)".to_owned(),
+            },
+            Line::Header(header) => format!("Header({})", header_tag(header.header())),
             Line::Utterance(_) => "Utterance".to_string(),
         })
         .collect()
@@ -191,7 +200,7 @@ fn parse_lines_and_diags(input: &str) -> (Vec<String>, Vec<Diag>) {
             )
         })
         .collect();
-    (line_tags(chat.lines.as_slice()), diags)
+    (line_tags(chat.lines().as_slice()), diags)
 }
 
 // ---------------------------------------------------------------------------
@@ -205,6 +214,14 @@ fn parse_lines_and_diags(input: &str) -> (Vec<String>, Vec<Diag>) {
 /// It also covers the document ENTRYPOINT: both go through
 /// `parse_chat_file_streaming`, so a separate entry-point copy of this case
 /// could not fail without this one failing too.
+/// Guards: Valid document source retains exact header and utterance ordering.
+/// Kind: boundary
+/// Not a type: Native source observations retain the producing source model and completed
+///   diagnostics. Closed header line and tier alternatives carry their structural identity after
+///   actual lexical admission. The declared minimal comment-bearing document must produce its eight
+///   expected line kinds without native findings.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn valid_file_parses_to_expected_line_structure_and_zero_diagnostics() {
     let (tags, diags) = parse_lines_and_diags(VALID_MINIMAL);
@@ -234,11 +251,22 @@ fn valid_file_parses_to_expected_line_structure_and_zero_diagnostics() {
 /// the pinned message. This pins the `Present(BlankLine(_))` arm.
 ///
 /// Diagnostic captured by running the pre-migration parser on `WITH_BLANK_LINE`.
+/// Guards: A genuine blank source line reports its exact native extent.
+/// Kind: boundary
+/// Not a type: Native source observations retain the producing source model and completed
+///   diagnostics. Closed header line and tier alternatives carry their structural identity after
+///   actual lexical admission. The authored empty line must be one blank unreadable line, preserve both
+///   utterances and emit exactly one E747 over bytes ninety-eight through ninety-nine. A blank
+///   line the model dropped would let its JSON import as valid CHAT.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn blank_line_between_utterances_produces_e747() {
     let (tags, diags) = parse_lines_and_diags(WITH_BLANK_LINE);
 
-    // The blank line contributes NO line to the model (no Line pushed for it).
+    // The blank line is kept as the blank unreadable node, between
+    // the two utterances, so the writer writes it back and JSON import
+    // refuses the lenient parse.
     assert_eq!(
         tags,
         vec![
@@ -248,10 +276,11 @@ fn blank_line_between_utterances_produces_e747() {
             "Header(Participants)",
             "Header(ID)",
             "Utterance",
+            "Unreadable(blank)",
             "Utterance",
             "Header(End)",
         ],
-        "blank line must not contribute a model Line; both utterances must appear"
+        "the blank line is one blank unreadable line; both utterances must appear"
     );
 
     let e747: Vec<&(String, usize, usize, String)> =
@@ -261,8 +290,7 @@ fn blank_line_between_utterances_produces_e747() {
         1,
         "exactly one E747 expected for a single blank line, got: {diags:?}"
     );
-    let (code, start, end, msg) = e747[0];
-    assert_eq!(code.as_str(), "E747");
+    let (_code, start, end, msg) = e747[0];
     assert_eq!(
         (*start, *end),
         (98, 99),
@@ -282,11 +310,20 @@ fn blank_line_between_utterances_produces_e747() {
 ///
 /// Diagnostic captured by running the pre-migration parser on
 /// `WITH_UNSUPPORTED_LINE`.
+/// Guards: Unsupported source lines retain their exact skip diagnostic.
+/// Kind: boundary
+/// Not a type: Native source observations retain the producing source model and completed
+///   diagnostics. Closed header line and tier alternatives carry their structural identity after
+///   actual lexical admission. The raw junk-line-here source must be kept as one unreadable line and emit one
+///   E326 over bytes one-hundred-one through one-hundred-sixteen with its trimmed text.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn unsupported_line_produces_e326() {
     let (tags, diags) = parse_lines_and_diags(WITH_UNSUPPORTED_LINE);
 
-    // The unsupported line is skipped; no Line pushed for it.
+    // The unsupported line is kept as written, as an unreadable line, so
+    // a lenient parse keeps its bytes.
     assert_eq!(
         tags,
         vec![
@@ -296,9 +333,10 @@ fn unsupported_line_produces_e326() {
             "Header(Participants)",
             "Header(ID)",
             "Utterance",
+            "Unreadable(\"junk line here\")",
             "Header(End)",
         ],
-        "unsupported line must not contribute a model Line"
+        "an unsupported line is kept as an unreadable line"
     );
 
     let e326: Vec<&(String, usize, usize, String)> =
@@ -308,8 +346,7 @@ fn unsupported_line_produces_e326() {
         1,
         "exactly one E326 expected for a single unsupported line, got: {diags:?}"
     );
-    let (code, start, end, msg) = e326[0];
-    assert_eq!(code.as_str(), "E326");
+    let (_code, start, end, msg) = e326[0];
     assert_eq!(
         (*start, *end),
         (101, 116),

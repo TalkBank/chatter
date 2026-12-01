@@ -13,6 +13,7 @@
 //! whole-tree pass rejects the malformed suffix (E316) and the line is kept
 //! as an unknown header (E525), the same under both parsers.
 
+use talkbank_model::model::ReadChatFile;
 use talkbank_model::model::{
     GemKind, GemLabel, Header, HeaderKind, Line, PlainKind, WrittenSeparator,
 };
@@ -29,11 +30,11 @@ fn gem_header(line: &str, codes: &[&str]) -> Result<Option<Header>, TestError> {
     );
     let file = parsed_document(&source, codes, Rules::Default)?;
     Ok(file
-        .lines
-        .into_iter()
+        .lines()
+        .iter()
         .filter_map(|entry| match entry {
-            Line::Header { header, .. } => Some(*header),
-            _ => None,
+            Line::Header(header) => Some(header.header().clone()),
+            Line::Utterance(_) | Line::Unreadable(_) | Line::Record(_) => None,
         })
         .find(|header| matches!(header.kind(), HeaderKind::Plain(PlainKind::Gem(_)))))
 }
@@ -47,6 +48,15 @@ fn label(text: &str) -> Option<GemLabel> {
     Some(GemLabel::try_new(text).expect("a nonempty label"))
 }
 
+/// Guards: Paired gems preserve their UTF-8 label and parsed geometry while wire imports remain
+///   unlocated.
+/// Kind: wire
+/// Not a type: Parsed header observations retain source locations, while JSON intentionally
+///   re-enters the unlocated raw model state. GemState carries the current open pair through
+///   observation. The compiled morning café play reference must produce one completed pair and
+///   serialize without fabricating source proof.
+/// State: none
+/// Concurrency: none
 #[test]
 fn paired_gems_retain_source_locations_and_unlocated_wire_state() -> Result<(), TestError> {
     use talkbank_model::Location;
@@ -56,20 +66,27 @@ fn paired_gems_retain_source_locations_and_unlocated_wire_state() -> Result<(), 
         include_str!("../../../../corpus/reference/edge-cases/multiline-paired-gems.cha");
     let file = parsed_document(SOURCE, &[], Rules::Default)?;
     let wire = serde_json::to_string(&file).expect("AST wire");
-    let decoded: ChatFile = serde_json::from_str(&wire).expect("AST wire readback");
+    let decoded: ChatFile =
+        talkbank_parser_tests::test_error::json_import(&wire).expect("AST wire readback");
     enum ExpectedLocations {
         Source,
         Unlocated,
     }
     for (source_file, expected) in [
-        (&file, ExpectedLocations::Source),
-        (&decoded, ExpectedLocations::Unlocated),
+        (
+            talkbank_model::ChatFileRef::from(file.document()),
+            ExpectedLocations::Source,
+        ),
+        (
+            talkbank_model::ChatFileRef::from(&decoded),
+            ExpectedLocations::Unlocated,
+        ),
     ] {
         let mut state = GemState::new();
         let mut pairs = Vec::new();
         for (header, location) in source_file.headers_with_locations() {
             match state.observe(header, location) {
-                None | Some(GemEvent::Opened) => {}
+                None | Some(GemEvent::Opened(_)) => {}
                 Some(GemEvent::Closed(pair)) => pairs.push(pair),
                 event => panic!("clean reference has an unexpected gem event: {event:?}"),
             }
@@ -103,6 +120,15 @@ fn paired_gems_retain_source_locations_and_unlocated_wire_state() -> Result<(), 
 
 /// A gem label is the typed `free_text` read and nothing else: a header
 /// with no label text has `None`, never a label sliced from raw text.
+/// Guards: Gem labels come only from their observed free-text slot and empty content remains
+///   explicit.
+/// Kind: contract
+/// Not a type: Parsed header observations retain source locations, while JSON intentionally
+///   re-enters the unlocated raw model state. GemState carries the current open pair through
+///   observation. Six actual G Bg Eg spellings distinguish folded labels empty content and
+///   malformed separators at parsing.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_gem_label_is_read_only_from_its_free_text_position() -> Result<(), TestError> {
     let rows: [(&str, &[&str], Option<Header>); 6] = [

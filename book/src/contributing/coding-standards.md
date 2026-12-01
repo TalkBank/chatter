@@ -7,7 +7,7 @@
 
 - **Edition**: 2024
 - **Formatting**: `cargo fmt` before every commit
-- **Linting**: clippy is release-time, not per push and not per edit. Stated in full under Rust Conventions below; do not restate it here, because this file already carried the policy twice and the two copies claimed different things.
+- **Linting**: clippy runs in the pre-push gate and per-push CI, not per edit. Stated in full under Rust Conventions below; do not restate it here, because this file already carried the policy twice and the two copies claimed different things.
 
 ## Error Handling
 
@@ -63,8 +63,8 @@ Preferred crates:
 
 Never hand-edit generated artifacts:
 - `parser.c`: generated from `grammar.js`
-- `grammar/test/corpus/generated/`: generated from specs; `manual/` is authored
-- `crates/talkbank-parser-tests/tests/integration/generated/`: generated from specs
+- `docs/errors/`: generated from the rule pages
+- `crates/talkbank-parser-tests/tests/integration/generated/`: generated from the reference corpus
 - `crates/talkbank-model/src/generated/symbol_sets.rs`: generated from symbol registry
 
 Always regenerate from source inputs.
@@ -79,10 +79,10 @@ Always regenerate from source inputs.
 - Use the scoped commands in [Developer Verification Checks](dev-checks.md).
   `just test` selects workspace test binaries with `--tests`; doctests are
   separate in that recipe, not inherently excluded by bare `cargo test`.
-- **Clippy is release-time**, in `just release-lint` and in
-  `release-lint.yml` on a tag, never per push and never per edit: each
-  pass can require additional compilation. The recipe covers both Cargo
-  workspaces and a feature-off build; its Clippy commands carry `-D warnings`, so
+- **Clippy runs in the pre-push gate and per-push CI** (`just clippy`,
+  `just clippy-spec`), never per edit. The recipes cover all targets of both
+  Cargo workspaces; `just release-lint` adds a feature-off build. The Clippy
+  commands carry `-D warnings`, so
   ANY finding is red, not only a violation of the panic family the
   workspace `[lints]` table denies; test code relaxes that family via
   in-source attributes. A finding you intend to keep gets a scoped
@@ -225,6 +225,20 @@ Always regenerate from source inputs.
 - Newtypes must document valid values, units, and meaningful
   operations.
 - Enum variants must document when each variant applies.
+
+The book gate checks Rust and schema links against the reviewed CHAT manual
+revision in `crates/talkbank-derive/references/chat-manual-anchors.txt`. To refresh the index, run
+`python3 scripts/check_chat_manual_anchors.py extract <manual-checkout> <full-revision>`
+and review the generated index and link changes together. The extractor reads
+the HTML from the selected Git object and records the byte digest.
+
+Use `#[chat_model(construct("Manual_Anchor", "grammar_node"))]` for a
+reviewed CHAT construct and `#[chat_model(infrastructure)]` for a
+support type. The attribute validates both references at compilation and
+adds them to rustdoc. Regenerate the named grammar node reference index
+with `just model-doc-grammar-gen` after a grammar shape change. It runs as
+part of `just regen`. The book gate checks the committed index against the
+grammar node inventory.
 
 ### File Size Limits
 

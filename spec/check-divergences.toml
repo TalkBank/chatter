@@ -1,0 +1,314 @@
+# Examples Chatter accepts although CLAN CHECK rejects them.
+#
+# Accepting invalid CHAT is the worst outcome a validator can have, and CHECK
+# is a very good first approximation to validity. So every example that
+# Chatter accepts and CHECK rejects needs a stated reason here: a maintainer
+# ruling, or the CHECK parity manifest entry
+# (crates/talkbank-parser-tests/tests/check_parity/manifest.json) recording
+# the divergence. The harness test every_example_chatter_accepts_is_accepted_by_check
+# (`just examples-check`) fails on an unlisted case and on a listed example
+# that no longer is one. Examples Chatter rejects and CHECK accepts are not
+# listed: Chatter may be stricter than CHECK.
+#
+# [[divergence]]
+# example = "notation/x/y.cha"   # relative to spec/
+# reason = "ruling or manifest entry"
+
+# A pause on both Phon source tiers pairs with itself on %phoaln, written
+# `(.)↔(.)`: the Phon CHAT tiers specification's own example (1.0 draft at
+# commit c9fc8966, section 2, "A pause is one slot, and pairs with itself").
+# Chatter validates the Phon tiers from that specification, a maintainer
+# ruling. CLAN CHECK does not model %phoaln and applies its main-tier rule
+# against a pause glued to a word (its error 57) to the `↔(`.
+[[divergence]]
+example = "rules/E727/pause-on-both-tiers-control.cha"
+reason = "Phon CHAT tiers specification, section 2: a pause pairs with itself on %phoaln; CHECK 57 reads the pair as a glued pause"
+
+[[divergence]]
+example = "rules/E727/timed-pause-control.cha"
+reason = "Phon CHAT tiers specification, section 2: a timed pause pairs with itself on %phoaln; CHECK 57 reads the pair as a glued pause"
+
+[[divergence]]
+example = "rules/E727/minutes-and-seconds-pause-control.cha"
+reason = "Phon CHAT tiers specification, section 2: a timed pause pairs with itself on %phoaln; CHECK 57 reads the pair as a glued pause"
+
+[[divergence]]
+example = "rules/E735/pauses-on-every-tier-control.cha"
+reason = "Phon CHAT tiers specification, section 2: a pause pairs with itself on %phoaln; CHECK 57 reads the pair as a glued pause"
+
+[[divergence]]
+example = "rules/E740/pause-on-both-tiers-control.cha"
+reason = "Phon CHAT tiers specification, section 2: a pause pairs with itself on %phoaln; CHECK 57 reads the pair as a glued pause"
+
+[[divergence]]
+example = "rules/E740/large-timed-pause-control.cha"
+reason = "Phon CHAT tiers specification, section 2: a timed pause pairs with itself on %phoaln; CHECK 57 reads the pair as a glued pause"
+
+[[divergence]]
+example = "rules/E741/pause-on-both-tiers-control.cha"
+reason = "Phon CHAT tiers specification, section 2: a pause pairs with itself on %phoaln; CHECK 57 reads the pair as a glued pause"
+
+[[divergence]]
+example = "rules/E741/large-minutes-and-seconds-pause-control.cha"
+reason = "Phon CHAT tiers specification, section 2: a timed pause pairs with itself on %phoaln; CHECK 57 reads the pair as a glued pause"
+
+# The %phoint word separator ` / ` is the Phon CHAT tiers specification's
+# own grammar (section 3, rule 3.1); CHECK's depfile does not declare it.
+[[divergence]]
+example = "rules/E743/one-millisecond-overlap-control.cha"
+reason = "Phon CHAT tiers specification, section 3: ` / ` separates %phoint words; CHECK 11 and 48 do not know the separator"
+
+[[divergence]]
+example = "rules/E743/gap-between-groups-control.cha"
+reason = "Phon CHAT tiers specification, section 3: ` / ` separates %phoint words; CHECK 11 and 48 do not know the separator"
+
+# The intra-word pause `^` is a timed element on %phoint (Phon CHAT tiers
+# specification, definition D4 and section 3); CHECK's depfile does not
+# declare it there.
+[[divergence]]
+example = "rules/E745/timed-geminate-and-utterance-pause.cha"
+reason = "Phon CHAT tiers specification, section 3: grouped %phoint uses the slash separator, which CHECK 11 and 48 reject"
+
+[[divergence]]
+example = "rules/E745/grouped-actual-phones-with-two-word-interval-groups.cha"
+reason = "Phon CHAT tiers specification, section 3: grouped %phoint uses the slash separator, which CHECK 11 and 48 reject"
+
+[[divergence]]
+example = "rules/E745/a-timed-wildcard-phone.cha"
+reason = "Phon CHAT tiers specification, D4: a standalone wildcard supplies an element on %phoint, but CHECK 11 rejects the asterisk there"
+
+[[divergence]]
+example = "rules/E745/marks-and-intra-word-pause-control.cha"
+reason = "Phon CHAT tiers specification, D4: the intra-word pause ^ is a timed element on %phoint; CHECK 11 does not know it there"
+
+[[divergence]]
+example = "rules/E774/a-pause-on-the-main-line-mod-and-pho-is-one-slot.cha"
+reason = "Phon CHAT tiers specification, section 2: a pause pairs with itself on %phoaln; CHECK 57 reads the pair as a glued pause"
+
+# Assigned characters outside the private-use and noncharacter ranges are
+# lexical text: U+10000, assigned high-BMP letters and symbols, and the
+# neighbors of the forbidden ranges. CLAN CHECK rejects them (its error 86);
+# the CHECK parity manifest entry CHECK_086_private_use_char.cha records
+# that rejection as an intentional divergence.
+[[divergence]]
+example = "rules/E243/standard-supplementary-plane-scalar.cha"
+reason = "check_parity manifest CHECK_086_private_use_char.cha: CHECK's U+10000 rejection is an intentional divergence"
+
+[[divergence]]
+example = "rules/E243/assigned-high-bmp-letters-and-symbols-are-not-a-forbidden-bl.cha"
+reason = "check_parity manifest CHECK_086_private_use_char.cha: ordinary assigned high-BMP characters are not rejected"
+
+[[divergence]]
+example = "rules/E243/neighbors-outside-private-use-and-noncharacter-ranges.cha"
+reason = "check_parity manifest CHECK_086_private_use_char.cha: only private-use scalars and noncharacters are rejected, not their neighbors"
+
+# A word with tone digits inside an enclosing `[@s:zho]` group is governed by
+# that group's language, which permits the digits. CLAN CHECK does not apply
+# the enclosing language and rejects the digits (its error 47); the CHECK
+# parity manifest entry CHECK_047_number_in_word.cha records this.
+[[divergence]]
+example = "rules/E220/enclosing-language-governs-a-word-and-comma-while-an-own-mar.cha"
+reason = "check_parity manifest CHECK_047_number_in_word.cha: Chatter accepts the zho-span control under its governing-language policy"
+
+# A symbol standing alone in a free-text header (@Transcriber, @Location,
+# @Situation) is prose. CLAN CHECK applies its main-tier word check, where
+# `&` and `+` begin special forms, and reports error 11. Chatter accepts it.
+
+[[divergence]]
+example = "notation/free-text-headers/ampersand-between-transcribers.cha"
+reason = "free-text header content is prose; CHECK 11 applies its main-tier word symbols to it"
+
+[[divergence]]
+example = "notation/free-text-headers/ampersand-in-a-location.cha"
+reason = "free-text header content is prose; CHECK 11 applies its main-tier word symbols to it"
+
+[[divergence]]
+example = "notation/free-text-headers/plus-in-a-situation.cha"
+reason = "free-text header content is prose; CHECK 11 applies its main-tier word symbols to it"
+
+# A freecode closing a quotation, `“hello [^ note]”`. CLAN CHECK accepts a
+# freecode closing an angle, phonological or sign group, and rejects only
+# this one (its error 19), by its check on what precedes a closing quotation
+# mark. Chatter accepts it.
+[[divergence]]
+example = "rules/E316/a-nonempty-freecode-on-a-quotation.cha"
+reason = "a freecode may close any group; CHECK 19 rejects only the quotation, by its check on what precedes a closing quotation mark"
+
+# A freecode opening a group, `<[^ pw1] you> [//]`. The CHAT manual describes
+# `[^ text]` as a local event at the exact place where it occurs, and a
+# transcript puts one first in a group to attach it to the material that
+# follows inside the group; moved outside, it could attach to the preceding
+# word. CLAN CHECK accepts a freecode before a group and after a word inside
+# one, and rejects it directly after any group's opening mark by a spacing
+# check (its error 161). Chatter accepts it and keeps it where it is written.
+
+[[divergence]]
+example = "notation/freecodes/opening-a-retraced-group.cha"
+reason = "a freecode is a local event where it is written and may open a retraced group; CHECK 161 is a spacing check on [ after the opening mark"
+
+[[divergence]]
+example = "notation/freecodes/opening-an-angle-group.cha"
+reason = "a freecode is a local event where it is written and may open an angle group; CHECK 161 is a spacing check on [ after the opening mark"
+
+[[divergence]]
+example = "notation/freecodes/opening-a-quotation.cha"
+reason = "a freecode is a local event where it is written and may open a quotation; CHECK 161 is a spacing check on [ after the opening mark"
+
+[[divergence]]
+example = "notation/freecodes/opening-a-phonological-group.cha"
+reason = "a freecode is a local event where it is written and may open a phonological group; CHECK 161 is a spacing check on [ after the opening mark"
+
+[[divergence]]
+example = "notation/freecodes/opening-a-sign-group.cha"
+reason = "a freecode is a local event where it is written and may open a sign group; CHECK 161 is a spacing check on [ after the opening mark"
+
+# The largest representable bullet, 18446744073709551614_18446744073709551615
+# ms, on a main tier and its %phoint interval. Its start is smaller than its
+# end, yet CLAN CHECK reports that the BEG mark must be smaller than the END
+# mark (its error 82): its own integer overflow at these values. Chatter accepts it.
+[[divergence]]
+example = "rules/E744/representable-maximum-endpoint-does-not-overflow-tolerance.cha"
+reason = "start precedes end; CHECK 82 is its own integer overflow at the largest bullet values"
+
+# An annotation closing a quotation, `“<hello> [?]”`. CLAN CHECK rejects any
+# `]` directly before a closing quotation mark (its error 19) and accepts the
+# same annotation with a word after it, the same check as the freecode
+# closing a quotation above. Chatter accepts it.
+[[divergence]]
+example = "rules/E371/nested-groups-without-a-pause.cha"
+reason = "an annotation may close a quotation; CHECK 19 rejects any ] before a closing quotation mark"
+
+[[divergence]]
+example = "rules/E342/an-annotated-inner-scope-inside-a-quotation.cha"
+reason = "an annotation may close a quotation; CHECK 19 rejects any ] before a closing quotation mark"
+
+# A filler lengthened with three colons, `&-uh:::`. CLAN CHECK accepts three
+# colons on an ordinary word and two on a filler, and rejects three on a
+# filler or nonword (its error 48); lengthening means the same on every
+# word. Chatter accepts it.
+[[divergence]]
+example = "rules/E246/a-filler-with-three-colons.cha"
+reason = "lengthening means the same on a filler as on any word; CHECK 48 caps it at two colons only on & forms"
+
+# An interposed word opening a quotation, a phonological or a sign group,
+# `“&*MOT:hello”`. CLAN CHECK accepts an interposed word opening an angle
+# group, at the start of an utterance and anywhere later inside these same
+# groups, and rejects it only directly after the opening mark (its errors
+# 66 and 48), where it does not read `&` as the start of a word. Chatter accepts it.
+
+[[divergence]]
+example = "rules/E220/quotation-legal.cha"
+reason = "an interposed word may open a quotation; CHECK 66 and 48 do not read & as a word start right after the opening mark"
+
+[[divergence]]
+example = "rules/E220/phonological-legal.cha"
+reason = "an interposed word may open a phonological group; CHECK 66 and 48 do not read & as a word start right after the opening mark"
+
+[[divergence]]
+example = "rules/E220/sign-legal.cha"
+reason = "an interposed word may open a sign group; CHECK 66 and 48 do not read & as a word start right after the opening mark"
+
+# A bare `@G`, with no colon. The CHAT manual: `@G` "can either be used alone
+# without a colon or else used with a colon followed by a tab". CLAN CHECK
+# requires the colon and label (its error 2). Chatter accepts it.
+[[divergence]]
+example = "rules/E530/bare-lazy-gem-markers-outside-explicit-scopes.cha"
+reason = "the CHAT manual allows @G alone without a colon (G Header); CHECK 2 requires one"
+
+# A `@Media` name and transcript name that are canonically equal (the same
+# NFC form) but not both spelled in NFC. W109 is registered as a warning
+# (kind Style): the names name the same media. CLAN CHECK compares the bytes
+# and reports a mismatch (its error 157). Chatter keeps it a warning; whether a normalization mismatch should
+# be an error is an open question about warning kinds.
+
+[[divergence]]
+example = "rules/W109/decomposed-transcript-name.cha"
+reason = "W109 is a Style warning: the names are NFC-equal; CHECK 157 compares bytes"
+
+[[divergence]]
+example = "rules/W109/decomposed-media-name.cha"
+reason = "W109 is a Style warning: the names are NFC-equal; CHECK 157 compares bytes"
+
+[[divergence]]
+example = "rules/W109/both-decomposed-in-different-orders.cha"
+reason = "W109 is a Style warning: the names are NFC-equal; CHECK 157 compares bytes"
+
+[[divergence]]
+example = "rules/W109/case-and-normalization-differ.cha"
+reason = "The NFC names match under ASCII case comparison. Chatter reports the independent W109 and W110 warnings; CHECK 157 rejects the decomposed bytes"
+
+# A header continued onto a tab-initial line is one logical header, like a
+# continued tier: CHECK accepts continued @Comment, @Situation and
+# @Participants headers, and rejects only a continued @Languages, with its
+# opening-order error (61, "@Participants: tier is expected here") at the
+# continuation line. Chatter reads every continued header the same way.
+[[divergence]]
+example = "rules/E501/one-continued-language-declaration.cha"
+reason = "a header may continue onto a tab-initial line; CHECK 61 reads a continued @Languages as a second opening header, though it accepts continued @Participants"
+
+# A tab inside free text (@Comment, %com) is part of the prose: the
+# whitespace rules apply to structured lines only (whitespace policy,
+# 2026-11-19: free-text tiers and headers are text, outside any whitespace
+# policy). CLAN CHECK 132 rejects any tab that does not begin a line.
+[[divergence]]
+example = "notation/free-text-tabs/a-tab-inside-a-comment-header.cha"
+reason = "whitespace policy: free text is outside the whitespace rules; CHECK 132 rejects a tab that does not begin a line"
+
+[[divergence]]
+example = "notation/free-text-tabs/a-tab-inside-a-comment-tier.cha"
+reason = "whitespace policy: free text is outside the whitespace rules; CHECK 132 rejects a tab that does not begin a line"
+
+# An interposed word may carry any word prefix. CHECK accepts `&*INV:&-uh`,
+# `&*INV:&~hmm`, `&*INV:0is` and a non-interposed `&+sh`, and reports its
+# errors 19 and 11 only for a fragment inside an interposition: an
+# inconsistency in its handling of `+` as a delimiter, not a rule.
+[[divergence]]
+example = "notation/interposed-words/fragment.cha"
+reason = "every word prefix is allowed in an interposed word, as CHECK itself accepts for `&-`, `&~` and `0`; CHECK 19 and 11 on `&+` inside `&*SPK:` come from its handling of `+` as a delimiter inside the token, not from a CHAT rule"
+
+# CLAN CHECK pairs `<` and `>` on every dependent tier as it does the scope
+# brackets of the main tier (its error 25, "Unmatched > found on the tier").
+# On a text and code tier such as %coh the angle brackets scope nothing: the
+# CHAT manual's Cohesion Tier gives the tier no syntax of its own, and an
+# arrow between two references is ordinary code text there.
+[[divergence]]
+example = "notation/dependent-tiers/cohesion-arrow.cha"
+reason = "a `>` on %coh scopes nothing: the CHAT manual gives the cohesion tier no syntax; CHECK 25 applies the main tier's angle-bracket pairing to every tier"
+
+# CLAN CHECK reports its error 48 for `$` anywhere but the start of a token
+# on every dependent tier it has no special reading for, %com included, and
+# quoting the characters does not avoid it. `$` begins a code on coding
+# tiers; %com is free text in the transcriber's own words, which Chatter
+# keeps exactly as written and reads no notation in.
+[[divergence]]
+example = "notation/comment-tier/dollar-sign.cha"
+reason = "%com is free text with no CHAT notation in it; CHECK 48 applies its code-token reading of `$` to every tier, %com included, and quoting does not avoid it"
+
+# Free text that starts on a continuation line. CHECK 31 ("Missing text after
+# the colon") reads the tier's first line alone, so it reports a `%com` whose
+# text is all on the continuation, while it accepts the same shape on a main
+# tier, a header and a `%x` tier. The text is there; free text is outside the
+# whitespace rules. A structured tier (`%mor`, `%gra`, `%pho`, `%mod`, `%sin`,
+# `%wor`) beginning on a continuation stays an error (E316), as CHECK has it.
+[[divergence]]
+example = "notation/comment-tier/a-comment-begun-on-a-continuation-line.cha"
+reason = "whitespace policy: free text may begin on a continuation line, as CHECK itself accepts on main tiers, headers and %x tiers; CHECK 31 reads only the tier's first line"
+
+# A header value that begins on a continuation line. A continuation line is
+# legal throughout CHAT, and CHECK accepts the shape on `@ID`, `@Date`,
+# `@Media`, `@Options` and every other value header. On `@Languages` and
+# `@Participants` it reads only the header's first line: a `@Languages` with
+# nothing on its first line is a missing opening header to it (61), and an
+# empty first `@Participants` line leaves every speaker undeclared (18, 142).
+# The same CHECK limitation as a `%com` begun on a continuation line.
+[[divergence]]
+example = "notation/headers/languages-begun-on-a-continuation-line.cha"
+reason = "a header value may begin on a continuation line, as CHECK itself accepts on @ID and every other value header; CHECK 61 reads only the first line of @Languages"
+
+[[divergence]]
+example = "notation/headers/participants-begun-on-a-continuation-line.cha"
+reason = "a header value may begin on a continuation line, as CHECK itself accepts on @ID and every other value header; CHECK 18 and 142 read only the first line of @Participants"
+
+[[divergence]]
+example = "rules/E519/undetermined-and-east-nyala.cha"
+reason = "nle is an active ISO 639-3 identifier for East Nyala (https://iso639-3.sil.org/code/nle); CHECK 18-Nov-2026 lacks it in ISO-639.cut and rejects the declaration and precode with error 121"

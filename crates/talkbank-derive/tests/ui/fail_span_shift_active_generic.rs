@@ -9,6 +9,6 @@ struct Active<T> {
 }
 
 fn main() {
-    let mut node = Active { value: Frozen };
-    node.shift_spans_after(0, 1);
+    let node = Active { value: Frozen };
+    let _ = node.try_map_spans(&mut |span| Ok::<_, ()>(span));
 }

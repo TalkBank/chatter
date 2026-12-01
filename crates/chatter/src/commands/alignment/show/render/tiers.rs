@@ -1,190 +1,253 @@
-//! Per-tier alignment rendering for `%mor`, `%gra`, `%pho`, and `%sin`.
-//!
-//! Each `render_*` function prints the aligned pairs for one tier on one
-//! utterance, using the extraction helpers from [`crate::commands::alignment::helpers`]
-//! to convert model indices to display text. Unresolved indices show `???`.
-//! All renderers return `(shown, errors)` counts for the orchestrator's totals.
-//!
-//! # Related CHAT Manual Sections
-//!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! Source-bound alignment selection and domain-indexed display.
 
 use super::super::AlignmentView;
+use crate::cli::AlignmentTier;
 use std::marker::PhantomData;
 use talkbank_model::ParseError;
 use talkbank_model::alignment::helpers::{PositionalDomain, TierPosition, collect_tier_items};
 use talkbank_model::alignment::{
-    AlignmentPair, GraIndex, MainWordIndex, MorChunkIndex, MorItemIndex, PhoItemIndex, SinItemIndex,
+    AlignmentPair, GraPairing, GraPairingUnavailable, MainTierAlignment, MainWordIndex,
+    MorAlignment, MorItemIndex, PhoAlignment, PhoItemIndex, SinAlignment, SinItemIndex,
+    TierAlignmentResult,
 };
-use talkbank_model::model::WriteChat;
+use talkbank_model::model::{Mor, PhoItem, SinItem, WriteChat};
 use talkbank_model::{AlignmentSet, Utterance};
 
-use crate::commands::alignment::helpers::{
-    get_gra_relation_text, get_mor_item_text, get_pho_form_text, get_sin_item_text,
-};
-
-/// Render main-to-%mor alignments for one utterance.
-pub(super) fn render_main_to_mor(
-    utterance: &Utterance,
-    utterance_index: usize,
-    alignments: &AlignmentSet,
-    view: AlignmentView,
-) -> crate::exit_codes::CommandResult<(usize, usize)> {
-    let main_to_mor = match &alignments.mor {
-        Some(alignment) => alignment,
-        None => return Ok((0, 0)),
-    };
-
-    let main = MainDisplay::<MorItemIndex>::new(&utterance.main);
-
-    if let AlignmentView::Compact = view {
-        out!("Utt#{} Main→Mor: ", utterance_index + 1);
-        for (i, pair) in main_to_mor.pairs.iter().enumerate() {
-            if i > 0 {
-                out!(", ");
-            }
-            let main_text = main.for_pair(pair);
-            let mor_text = mor_text(utterance, pair.target_index);
-            out!("\"{}\" → \"{}\"", main_text, mor_text);
-        }
-        outln!();
-    } else {
-        outln!("Main → %mor alignment:");
-        for pair in &main_to_mor.pairs {
-            let main_text = main.for_pair(pair);
-            let mor_text = mor_text(utterance, pair.target_index);
-            outln!("  \"{}\" → \"{}\"", main_text, mor_text);
-        }
+/// One actual utterance and its attached completed relationship inventory.
+struct AlignmentInput<'u> {
+    utterance: &'u Utterance,
+    alignments: &'u AlignmentSet,
+}
+impl<'u> AlignmentInput<'u> {
+    fn of(utterance: &'u Utterance) -> Option<Self> {
+        Some(Self {
+            utterance,
+            alignments: utterance.alignments()?,
+        })
     }
-
-    let errors = render_errors(&main_to_mor.errors, view)?;
-    Ok((1, errors))
+    fn select(&self, tier: AlignmentTier) -> Option<SelectedTier<'u>> {
+        let selected = match tier {
+            AlignmentTier::Mor => Tier::Mor(MainAlignment::<MorItemIndex>::of(self)?),
+            AlignmentTier::Pho => Tier::Pho(MainAlignment::<PhoItemIndex>::of(self)?),
+            AlignmentTier::Sin => Tier::Sin(MainAlignment::<SinItemIndex>::of(self)?),
+            AlignmentTier::Gra => {
+                self.alignments.gra.as_ref()?;
+                Tier::Gra(self.utterance.gra_pairing())
+            }
+        };
+        Some(SelectedTier(selected))
+    }
 }
 
-/// Render %mor-to-%gra alignments for one utterance.
-pub(super) fn render_mor_to_gra(
-    utterance: &Utterance,
-    utterance_index: usize,
-    alignments: &AlignmentSet,
+/// A selected domain carries its required relationship, so rendering cannot
+/// repeat presence checks or independently pair source and metadata.
+struct SelectedTier<'u>(Tier<'u>);
+enum Tier<'u> {
+    Mor(MainAlignment<'u, MorItemIndex>),
+    Gra(Result<GraPairing<'u>, GraPairingUnavailable>),
+    Pho(MainAlignment<'u, PhoItemIndex>),
+    Sin(MainAlignment<'u, SinItemIndex>),
+}
+impl SelectedTier<'_> {
+    fn render(
+        self,
+        ordinal: usize,
+        view: AlignmentView,
+    ) -> crate::exit_codes::CommandResult<(usize, usize)> {
+        match self.0 {
+            Tier::Mor(table) => table.render(ordinal, view),
+            Tier::Gra(pairing) => render_gra(pairing, ordinal, view),
+            Tier::Pho(table) => table.render(ordinal, view),
+            Tier::Sin(table) => table.render(ordinal, view),
+        }
+    }
+}
+
+enum Selection<'u> {
+    All,
+    One(SelectedTier<'u>),
+}
+/// Admission retains the exact source owner through filtered or complete output.
+pub(super) struct UtteranceDisplay<'u> {
+    input: AlignmentInput<'u>,
+    selection: Selection<'u>,
+}
+impl<'u> UtteranceDisplay<'u> {
+    pub(super) fn admit(utterance: &'u Utterance, filter: Option<AlignmentTier>) -> Option<Self> {
+        let input = AlignmentInput::of(utterance)?;
+        let selection = match filter {
+            None => Selection::All,
+            Some(tier) => Selection::One(input.select(tier)?),
+        };
+        Some(Self { input, selection })
+    }
+    pub(super) fn render(
+        self,
+        ordinal: usize,
+        view: AlignmentView,
+    ) -> crate::exit_codes::CommandResult<(usize, usize)> {
+        if let AlignmentView::Full = view {
+            super::header::render_utterance_header(
+                ordinal,
+                self.input.utterance.main.speaker.as_str(),
+                &self.input.utterance.main.content.to_content_string(),
+            )?;
+        }
+        let (shown, errors) = match self.selection {
+            Selection::One(tier) => tier.render(ordinal, view)?,
+            Selection::All => {
+                let mut shown = 0;
+                let mut errors = 0;
+                for kind in [
+                    AlignmentTier::Mor,
+                    AlignmentTier::Gra,
+                    AlignmentTier::Pho,
+                    AlignmentTier::Sin,
+                ] {
+                    if let Some(tier) = self.input.select(kind) {
+                        let (count, findings) = tier.render(ordinal, view)?;
+                        shown += count;
+                        errors += findings;
+                    }
+                }
+                (shown, errors)
+            }
+        };
+        if shown == 0 && matches!(view, AlignmentView::Full) {
+            outln!("  (No alignments for selected tier type)");
+        }
+        Ok((shown, errors))
+    }
+}
+
+trait MainDomain: Sized + Copy + From<usize> + Into<usize> + PartialEq {
+    type Alignment: MainTierAlignment<Target = Self, Pair = AlignmentPair<MainWordIndex, Self>>;
+    type Item: WriteChat;
+    const DOMAIN: PositionalDomain;
+    const NAME: &'static str;
+    const PREFIX: &'static str;
+    fn alignment(set: &AlignmentSet) -> Option<&Self::Alignment>;
+    fn item(utterance: &Utterance, index: Self) -> Option<&Self::Item>;
+}
+impl MainDomain for MorItemIndex {
+    type Alignment = MorAlignment;
+    type Item = Mor;
+    const DOMAIN: PositionalDomain = PositionalDomain::Mor;
+    const NAME: &'static str = "Mor";
+    const PREFIX: &'static str = "%mor";
+    fn alignment(set: &AlignmentSet) -> Option<&Self::Alignment> {
+        set.mor.as_ref()
+    }
+    fn item(utterance: &Utterance, index: Self) -> Option<&Self::Item> {
+        utterance.mor_tier()?.item(index)
+    }
+}
+impl MainDomain for PhoItemIndex {
+    type Alignment = PhoAlignment;
+    type Item = PhoItem;
+    const DOMAIN: PositionalDomain = PositionalDomain::Pho;
+    const NAME: &'static str = "Pho";
+    const PREFIX: &'static str = "%pho";
+    fn alignment(set: &AlignmentSet) -> Option<&Self::Alignment> {
+        set.pho.as_ref()
+    }
+    fn item(utterance: &Utterance, index: Self) -> Option<&Self::Item> {
+        utterance.pho_item(index)
+    }
+}
+impl MainDomain for SinItemIndex {
+    type Alignment = SinAlignment;
+    type Item = SinItem;
+    const DOMAIN: PositionalDomain = PositionalDomain::Sin;
+    const NAME: &'static str = "Sin";
+    const PREFIX: &'static str = "%sin";
+    fn alignment(set: &AlignmentSet) -> Option<&Self::Alignment> {
+        set.sin.as_ref()
+    }
+    fn item(utterance: &Utterance, index: Self) -> Option<&Self::Item> {
+        utterance.sin_tier()?.item(index)
+    }
+}
+struct MainAlignment<'u, D: MainDomain> {
+    utterance: &'u Utterance,
+    alignment: &'u D::Alignment,
+}
+impl<'u, D: MainDomain> MainAlignment<'u, D> {
+    fn of(input: &AlignmentInput<'u>) -> Option<Self> {
+        Some(Self {
+            utterance: input.utterance,
+            alignment: D::alignment(input.alignments)?,
+        })
+    }
+    fn render(
+        self,
+        ordinal: usize,
+        view: AlignmentView,
+    ) -> crate::exit_codes::CommandResult<(usize, usize)> {
+        let main = MainDisplay::<D>::new(&self.utterance.main);
+        match view {
+            AlignmentView::Compact => {
+                out!("Utt#{} Main→{}: ", ordinal + 1, D::NAME);
+                for (index, pair) in self.alignment.pairs().enumerate() {
+                    if index > 0 {
+                        out!(", ");
+                    }
+                    let target = self.target_text(pair.target_index);
+                    out!("\"{}\" → \"{}\"", main.for_pair(&pair), target);
+                }
+                outln!();
+            }
+            AlignmentView::Full => {
+                outln!("Main → {} alignment:", D::PREFIX);
+                for pair in self.alignment.pairs() {
+                    let target = self.target_text(pair.target_index);
+                    outln!("  \"{}\" → \"{}\"", main.for_pair(&pair), target);
+                }
+            }
+        }
+        Ok((1, render_errors(self.alignment.errors(), view)?))
+    }
+    fn target_text(&self, index: Option<D>) -> String {
+        index
+            .and_then(|index| D::item(self.utterance, index))
+            .map(WriteChat::to_chat_string)
+            .unwrap_or_else(|| "???".to_owned())
+    }
+}
+
+fn render_gra(
+    pairing: Result<GraPairing<'_>, GraPairingUnavailable>,
+    ordinal: usize,
     view: AlignmentView,
 ) -> crate::exit_codes::CommandResult<(usize, usize)> {
-    let mor_to_gra = match &alignments.gra {
-        Some(alignment) => alignment,
-        None => return Ok((0, 0)),
+    let table = match pairing {
+        Ok(pairing) => pairing.into_table(),
+        Err(_) => return Ok((0, 0)),
     };
-
     if let AlignmentView::Compact = view {
-        out!("Utt#{} Mor→Gra: ", utterance_index + 1);
-        for (i, pair) in mor_to_gra.pairs.iter().enumerate() {
-            if i > 0 {
+        out!("Utt#{} Mor→Gra: ", ordinal + 1);
+        for (index, row) in table.rows().enumerate() {
+            if index > 0 {
                 out!(", ");
             }
-            let mor_text = mor_chunk_text(utterance, pair.mor_chunk_index);
-            let gra_text = gra_text(utterance, pair.gra_index);
-            out!("\"{}\" → \"{}\"", mor_text, gra_text);
+            out!(
+                "\"{}\" → \"{}\"",
+                RowText(row.source()),
+                RowText(row.relation())
+            );
         }
         outln!();
     } else {
         outln!("%mor → %gra alignment:");
-        for pair in &mor_to_gra.pairs {
-            let mor_text = mor_chunk_text(utterance, pair.mor_chunk_index);
-            let gra_text = gra_text(utterance, pair.gra_index);
-            outln!("  \"{}\" → \"{}\"", mor_text, gra_text);
+        for row in table.rows() {
+            outln!(
+                "  \"{}\" → \"{}\"",
+                RowText(row.source()),
+                RowText(row.relation())
+            );
         }
     }
-
-    let errors = render_errors(&mor_to_gra.errors, view)?;
-    Ok((1, errors))
-}
-
-/// Render main-to-%pho alignments for one utterance.
-pub(super) fn render_main_to_pho(
-    utterance: &Utterance,
-    utterance_index: usize,
-    alignments: &AlignmentSet,
-    view: AlignmentView,
-) -> crate::exit_codes::CommandResult<(usize, usize)> {
-    let main_to_pho = match &alignments.pho {
-        Some(alignment) => alignment,
-        None => return Ok((0, 0)),
-    };
-
-    let main = MainDisplay::<PhoItemIndex>::new(&utterance.main);
-
-    if let AlignmentView::Compact = view {
-        out!("Utt#{} Main→Pho: ", utterance_index + 1);
-        for (i, pair) in main_to_pho.pairs.iter().enumerate() {
-            if i > 0 {
-                out!(", ");
-            }
-            let main_text = main.for_pair(pair);
-            let pho_text = pho_text(utterance, pair.target_index);
-            out!("\"{}\" → \"{}\"", main_text, pho_text);
-        }
-        outln!();
-    } else {
-        outln!("Main → %pho alignment:");
-        for pair in &main_to_pho.pairs {
-            let main_text = main.for_pair(pair);
-            let pho_text = pho_text(utterance, pair.target_index);
-            outln!("  \"{}\" → \"{}\"", main_text, pho_text);
-        }
-    }
-
-    let errors = render_errors(&main_to_pho.errors, view)?;
-    Ok((1, errors))
-}
-
-/// Render main-to-%sin alignments for one utterance.
-pub(super) fn render_main_to_sin(
-    utterance: &Utterance,
-    utterance_index: usize,
-    alignments: &AlignmentSet,
-    view: AlignmentView,
-) -> crate::exit_codes::CommandResult<(usize, usize)> {
-    let main_to_sin = match &alignments.sin {
-        Some(alignment) => alignment,
-        None => return Ok((0, 0)),
-    };
-
-    let main = MainDisplay::<SinItemIndex>::new(&utterance.main);
-
-    if let AlignmentView::Compact = view {
-        out!("Utt#{} Main→Sin: ", utterance_index + 1);
-        for (i, pair) in main_to_sin.pairs.iter().enumerate() {
-            if i > 0 {
-                out!(", ");
-            }
-            let main_text = main.for_pair(pair);
-            let sin_text = sin_text(utterance, pair.target_index);
-            out!("\"{}\" → \"{}\"", main_text, sin_text);
-        }
-        outln!();
-    } else {
-        outln!("Main → %sin alignment:");
-        for pair in &main_to_sin.pairs {
-            let main_text = main.for_pair(pair);
-            let sin_text = sin_text(utterance, pair.target_index);
-            outln!("  \"{}\" → \"{}\"", main_text, sin_text);
-        }
-    }
-
-    let errors = render_errors(&main_to_sin.errors, view)?;
-    Ok((1, errors))
-}
-
-/// The target index selects the shared main-tier projection domain.
-trait MainDomain {
-    const DOMAIN: PositionalDomain;
-}
-impl MainDomain for MorItemIndex {
-    const DOMAIN: PositionalDomain = PositionalDomain::Mor;
-}
-impl MainDomain for PhoItemIndex {
-    const DOMAIN: PositionalDomain = PositionalDomain::Pho;
-}
-impl MainDomain for SinItemIndex {
-    const DOMAIN: PositionalDomain = PositionalDomain::Sin;
+    Ok((1, render_errors(table.errors(), view)?))
 }
 
 /// A display sequence can only consume alignment pairs from its own domain.
@@ -199,70 +262,23 @@ impl<T: MainDomain> MainDisplay<T> {
             domain: PhantomData,
         }
     }
-    fn for_pair(&self, pair: &AlignmentPair<MainWordIndex, T>) -> String {
+    fn for_pair(&self, pair: &AlignmentPair<MainWordIndex, T>) -> &str {
         pair.source_index
             .and_then(|index| self.positions.get(index.as_usize()))
-            .map(|position| position.text.clone())
-            .unwrap_or_else(|| "???".to_string())
+            .map(|position| position.text.as_str())
+            .unwrap_or("???")
     }
 }
 
-/// GRA indices address MOR chunks, including clitics and the terminator.
-fn mor_chunk_text(utterance: &Utterance, index: Option<MorChunkIndex>) -> String {
-    index
-        .and_then(|index| utterance.mor_tier()?.chunk_at(index.as_usize()))
-        .map(|chunk| match chunk {
-            talkbank_model::model::MorChunk::Main(item) => item.main.to_chat_string(),
-            talkbank_model::model::MorChunk::PostClitic(_, word) => word.to_chat_string(),
-            talkbank_model::model::MorChunk::Terminator(terminator) => terminator.to_chat_string(),
-        })
-        .unwrap_or_else(|| "???".to_string())
-}
-
-/// Render a %mor item for an alignment index (or `???` when missing).
-fn mor_text(utterance: &Utterance, index: Option<MorItemIndex>) -> String {
-    index
-        .and_then(|idx| {
-            utterance
-                .mor_tier()
-                .and_then(|m| get_mor_item_text(m, idx.as_usize()))
-        })
-        .unwrap_or_else(|| "???".to_string())
-}
-
-/// Render a %gra relation for an alignment index (or `???` when missing).
-fn gra_text(utterance: &Utterance, index: Option<GraIndex>) -> String {
-    index
-        .and_then(|idx| {
-            utterance
-                .gra_tier()
-                .and_then(|g| get_gra_relation_text(g, idx.as_usize()))
-        })
-        .unwrap_or_else(|| "???".to_string())
-}
-
-/// Render a %pho item for an alignment index (or `???` when missing).
-fn pho_text(utterance: &Utterance, index: Option<PhoItemIndex>) -> String {
-    index
-        .and_then(|idx| {
-            utterance
-                .pho()
-                .as_ref()
-                .and_then(|p| get_pho_form_text(p, idx.as_usize()))
-        })
-        .unwrap_or_else(|| "???".to_string())
-}
-
-/// Render a %sin item for an alignment index (or `???` when missing).
-fn sin_text(utterance: &Utterance, index: Option<SinItemIndex>) -> String {
-    index
-        .and_then(|idx| {
-            utterance
-                .sin()
-                .as_ref()
-                .and_then(|s| get_sin_item_text(s, idx.as_usize()))
-        })
-        .unwrap_or_else(|| "???".to_string())
+/// A missing display side has explicit presentation spelling.
+struct RowText<T>(Option<T>);
+impl<T: std::fmt::Display> std::fmt::Display for RowText<T> {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0 {
+            Some(value) => value.fmt(out),
+            None => out.write_str("???"),
+        }
+    }
 }
 
 /// Print alignment errors for a tier pair and return the count.

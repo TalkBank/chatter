@@ -23,14 +23,32 @@
 //! same tree with coarser reporting and, when the corpus is absent, pass while
 //! testing nothing.
 
+use talkbank_model::ChatParser;
 use talkbank_model::SemanticEq;
 use talkbank_parser::TreeSitterParser;
+use talkbank_parser_tests::test_error::FragmentResults;
 
 fn ts() -> TreeSitterParser {
     TreeSitterParser::new().expect("grammar loads")
 }
 
+// Test state re2c-model-study-input: native parsers run in memory on literal source bytes; two
+// spec-driven tests also read one committed E208 or E316 fixture, read-only, to keep their
+// reviewed claim bytes.
+
+// Test concurrency re2c-model-study-isolation: each test owns its parsers, collectors and
+// models; checkout inputs are read-only, and no test changes the environment (one locates the
+// checkout through talkbank_repo::root, which reads CHATTER_REPO_ROOT or the current directory).
+
 /// Reference replacements retain word structure and full-file source coordinates.
+/// Guards: Reference replacements retain lexical structure and exact source spans.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The rocking+horse a+er b children replacements must slice their authored
+///   full-file bytes.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn reference_replacement_words_are_structural_and_source_bound() {
     use talkbank_model::{ChatParser, ErrorCollector, ParseOutcome, UtteranceContent, WriteChat};
@@ -62,50 +80,26 @@ fn reference_replacement_words_are_structural_and_source_bound() {
     assert_eq!(words, ["rocking+horse", "a+er", "b", "children"]);
 }
 
-/// The historical empty-alternative spec must fail before model validation.
-#[test]
-fn empty_replacement_spec_is_rejected_by_re2c_grammar() {
-    use talkbank_model::{ChatParser, ErrorCollector};
-    let root = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .as_path();
-    let specs = talkbank_parser_tests::error_specs::load(root).unwrap();
-    let spec = specs
-        .iter()
-        .find(|spec| spec.filename == "E208.md")
-        .unwrap();
-    assert_eq!(
-        spec.examples().len(),
-        2,
-        "invalid spelling and its legal control"
-    );
-    let parser = talkbank_parser_re2c::Re2cParser::new();
-    for example in spec.examples() {
-        let errors = ErrorCollector::new();
-        let _ = parser.parse_chat_file(example.chat.as_str(), 0, &errors);
-        if matches!(
-            example.claim,
-            talkbank_spec_vocabulary::frontmatter::Claim::Legal
-        ) {
-            assert!(
-                errors.is_empty(),
-                "legal replacement rejected: {:?}",
-                errors.to_vec()
-            );
-        } else {
-            assert!(errors.has_errors(), "empty replacement silently accepted");
-        }
-    }
-}
-
 // ═══════════════════════════════════════════════════════════════
 // Word equivalence tests (not ignored; these run in CI)
 // ═══════════════════════════════════════════════════════════════
 
+/// Guards: Simple word conversion agrees across backends and retains source placement.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The hello byte string must produce equal semantics and the complete zero-origin
+///   source span.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn word_equivalence_simple() {
-    let ts_word = ts().parse_word("hello").unwrap();
+    let ts_word = ts().word_result("hello").unwrap();
     let re2c_word = re2c_word("hello");
+    assert_eq!(
+        re2c_word.location,
+        talkbank_model::Location::Located(talkbank_model::Span::new(0, "hello".len()))
+    );
     assert!(
         ts_word.semantic_eq(&re2c_word),
         "simple word mismatch:\n  ts:   {}\n  re2c: {}",
@@ -114,9 +108,16 @@ fn word_equivalence_simple() {
     );
 }
 
+/// Guards: Compound word conversion agrees across independent backends.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The ice+cream plus marker must retain equal shared-model structure.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn word_equivalence_compound() {
-    let ts_word = ts().parse_word("ice+cream").unwrap();
+    let ts_word = ts().word_result("ice+cream").unwrap();
     let re2c_word = re2c_word("ice+cream");
     assert!(
         ts_word.semantic_eq(&re2c_word),
@@ -126,6 +127,14 @@ fn word_equivalence_compound() {
     );
 }
 
+/// Guards: Long colon runs preserve counts through both parser backends.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. Counts 1 2 255 256 257 and 1024 exercise native scanning width and exact CHAT
+///   serialization.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn word_equivalence_lengthening() {
     use talkbank_model::{ChatParser, ErrorCollector, ParseOutcome};
@@ -140,13 +149,23 @@ fn word_equivalence_lengthening() {
         let ParseOutcome::Parsed(re2c_word) = re2c.parse_word(&input, 0, &errors) else {
             panic!("re2c rejected a lengthening run of {count}");
         };
-        let ts_word = tree_sitter.parse_word(&input).unwrap();
+        let ts_word = talkbank_parser_tests::test_error::fragment_result(|errors| {
+            tree_sitter.parse_word(&input, 0, errors)
+        })
+        .unwrap();
         assert_eq!(re2c_word.to_chat(), input, "re2c lost lengthening");
         assert_eq!(ts_word.to_chat(), input, "tree-sitter lost lengthening");
         assert!(ts_word.semantic_eq(&re2c_word), "count={count}");
     }
 }
 
+/// Guards: Lengthening JSON refuses zero and preserves admitted default and long counts.
+/// Kind: wire
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. Raw zero absent and 256 count objects exercise serde admission and colon output.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn lengthening_json_requires_a_nonzero_count() {
     use talkbank_model::{WordLengthening, WriteChat};
@@ -162,9 +181,16 @@ fn lengthening_json_requires_a_nonzero_count() {
     assert_eq!(serde_json::to_value(long).unwrap()["count"], 256);
 }
 
+/// Guards: Form-marked words preserve equal semantics across parser backends.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The mama@f suffix bytes exercise actual native form-marker extraction.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn word_equivalence_form_marker() {
-    let ts_word = ts().parse_word("mama@f").unwrap();
+    let ts_word = ts().word_result("mama@f").unwrap();
     let re2c_word = re2c_word("mama@f");
     assert!(
         ts_word.semantic_eq(&re2c_word),
@@ -174,9 +200,16 @@ fn word_equivalence_form_marker() {
     );
 }
 
+/// Guards: Parenthesized shortening preserves equal semantics across parser backends.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The be-cause shortening bytes determine the selected shared-model components.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn word_equivalence_shortening() {
-    let ts_word = ts().parse_word("(be)cause").unwrap();
+    let ts_word = ts().word_result("(be)cause").unwrap();
     let re2c_word = re2c_word("(be)cause");
     assert!(
         ts_word.semantic_eq(&re2c_word),
@@ -186,9 +219,16 @@ fn word_equivalence_shortening() {
     );
 }
 
+/// Guards: Filler-prefixed words preserve equal semantics across parser backends.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The &-um bytes exercise native prefix classification.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn word_equivalence_filler() {
-    let ts_word = ts().parse_word("&-um").unwrap();
+    let ts_word = ts().word_result("&-um").unwrap();
     let re2c_word = re2c_word("&-um");
     assert!(
         ts_word.semantic_eq(&re2c_word),
@@ -198,9 +238,16 @@ fn word_equivalence_filler() {
     );
 }
 
+/// Guards: Explicit language suffixes preserve equal semantics across parser backends.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The hao3@s:zho bytes exercise scoped language admission.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn word_equivalence_lang_suffix() {
-    let ts_word = ts().parse_word("hao3@s:zho").unwrap();
+    let ts_word = ts().word_result("hao3@s:zho").unwrap();
     let re2c_word = re2c_word("hao3@s:zho");
     assert!(
         ts_word.semantic_eq(&re2c_word),
@@ -214,30 +261,19 @@ fn word_equivalence_lang_suffix() {
 // Main tier structure verification
 // ═══════════════════════════════════════════════════════════════
 
-#[test]
-fn main_tier_retrace_structure() {
-    // Verify our parser produces Retrace for "the the [/] dog ."
-    let mt = talkbank_parser_re2c::parser::parse_main_tier("*CHI:\tthe the [/] dog .\n").unwrap();
-    let has_retrace = mt
-        .tier_body
-        .contents
-        .iter()
-        .any(|c| matches!(c, talkbank_parser_re2c::ast::ContentItem::Retrace(_)));
-    assert!(
-        has_retrace,
-        "expected Retrace in: {:?}",
-        mt.tier_body.contents
-    );
-}
-
+/// Guards: Complete main-tier conversion preserves basic two-word semantics.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The hello world line exercises independent grammar and converter composition.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn main_tier_equivalence_simple() {
     let input = "*CHI:\thello world .\n";
-    let ts_mt = ts().parse_main_tier(input).unwrap();
-    let line = talkbank_parser_re2c::parser::parse_main_tier_with_source(input).unwrap();
+    let ts_mt = ts().main_tier_result(input).unwrap();
     let conversion_errors = talkbank_model::ErrorCollector::new();
-    let re2c_mt =
-        talkbank_parser_re2c::convert::main_tier_to_model(&line.main_tier, &conversion_errors);
+    let re2c_mt = crate::re2c_main_tier(input, &conversion_errors);
     assert!(conversion_errors.into_vec().is_empty());
     assert!(
         ts_mt.semantic_eq(&re2c_mt),
@@ -247,14 +283,19 @@ fn main_tier_equivalence_simple() {
     );
 }
 
+/// Guards: Complete main-tier conversion agrees for retraced content.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The repeated the retrace bytes must produce equal shared-model ordering.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn main_tier_equivalence_retrace() {
     let input = "*CHI:\tthe the [/] dog .\n";
-    let ts_mt = ts().parse_main_tier(input).unwrap();
-    let line = talkbank_parser_re2c::parser::parse_main_tier_with_source(input).unwrap();
+    let ts_mt = ts().main_tier_result(input).unwrap();
     let conversion_errors = talkbank_model::ErrorCollector::new();
-    let re2c_mt =
-        talkbank_parser_re2c::convert::main_tier_to_model(&line.main_tier, &conversion_errors);
+    let re2c_mt = crate::re2c_main_tier(input, &conversion_errors);
     assert!(conversion_errors.into_vec().is_empty());
     assert!(
         ts_mt.semantic_eq(&re2c_mt),
@@ -264,14 +305,20 @@ fn main_tier_equivalence_retrace() {
     );
 }
 
+/// Guards: Complete main-tier conversion agrees for an embedded compound.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The I want ice+cream line exercises compound placement within main-tier
+///   conversion.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn main_tier_equivalence_compound() {
     let input = "*CHI:\tI want ice+cream .\n";
-    let ts_mt = ts().parse_main_tier(input).unwrap();
-    let line = talkbank_parser_re2c::parser::parse_main_tier_with_source(input).unwrap();
+    let ts_mt = ts().main_tier_result(input).unwrap();
     let conversion_errors = talkbank_model::ErrorCollector::new();
-    let re2c_mt =
-        talkbank_parser_re2c::convert::main_tier_to_model(&line.main_tier, &conversion_errors);
+    let re2c_mt = crate::re2c_main_tier(input, &conversion_errors);
     assert!(conversion_errors.into_vec().is_empty());
     assert!(
         ts_mt.semantic_eq(&re2c_mt),
@@ -281,14 +328,19 @@ fn main_tier_equivalence_compound() {
     );
 }
 
+/// Guards: Complete main-tier conversion agrees for an event item.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The &=laughs main-tier source must preserve equal event semantics.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn main_tier_equivalence_event() {
     let input = "*CHI:\t&=laughs .\n";
-    let ts_mt = ts().parse_main_tier(input).unwrap();
-    let line = talkbank_parser_re2c::parser::parse_main_tier_with_source(input).unwrap();
+    let ts_mt = ts().main_tier_result(input).unwrap();
     let conversion_errors = talkbank_model::ErrorCollector::new();
-    let re2c_mt =
-        talkbank_parser_re2c::convert::main_tier_to_model(&line.main_tier, &conversion_errors);
+    let re2c_mt = crate::re2c_main_tier(input, &conversion_errors);
     assert!(conversion_errors.into_vec().is_empty());
     assert!(
         ts_mt.semantic_eq(&re2c_mt),
@@ -298,14 +350,19 @@ fn main_tier_equivalence_event() {
     );
 }
 
+/// Guards: Complete main-tier conversion agrees for an embedded short pause.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The I pause want cookies sequence must preserve pause placement.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn main_tier_equivalence_pause() {
     let input = "*CHI:\tI (.) want cookies .\n";
-    let ts_mt = ts().parse_main_tier(input).unwrap();
-    let line = talkbank_parser_re2c::parser::parse_main_tier_with_source(input).unwrap();
+    let ts_mt = ts().main_tier_result(input).unwrap();
     let conversion_errors = talkbank_model::ErrorCollector::new();
-    let re2c_mt =
-        talkbank_parser_re2c::convert::main_tier_to_model(&line.main_tier, &conversion_errors);
+    let re2c_mt = crate::re2c_main_tier(input, &conversion_errors);
     assert!(conversion_errors.into_vec().is_empty());
     assert!(
         ts_mt.semantic_eq(&re2c_mt),
@@ -315,14 +372,19 @@ fn main_tier_equivalence_pause() {
     );
 }
 
+/// Guards: Complete main-tier conversion agrees for trailing-off termination.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The I was going to the +... bytes must retain the correct terminator variant.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn main_tier_equivalence_trailing_off() {
     let input = "*CHI:\tI was going to the +...\n";
-    let ts_mt = ts().parse_main_tier(input).unwrap();
-    let line = talkbank_parser_re2c::parser::parse_main_tier_with_source(input).unwrap();
+    let ts_mt = ts().main_tier_result(input).unwrap();
     let conversion_errors = talkbank_model::ErrorCollector::new();
-    let re2c_mt =
-        talkbank_parser_re2c::convert::main_tier_to_model(&line.main_tier, &conversion_errors);
+    let re2c_mt = crate::re2c_main_tier(input, &conversion_errors);
     assert!(conversion_errors.into_vec().is_empty());
     assert!(
         ts_mt.semantic_eq(&re2c_mt),
@@ -332,12 +394,21 @@ fn main_tier_equivalence_trailing_off() {
     );
 }
 
+/// Guards: MOR fragment conversion agrees across native parser backends.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The pro I verb want noun cookie plural bytes exercise actual grammar-model
+///   agreement.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn mor_tier_equivalence() {
     let input = "pro|I v|want n|cookie-PL .\n";
     let errors = talkbank_model::errors::ErrorCollector::new();
-    let ts_result = ts().parse_mor_tier_fragment(input, 0, &errors);
-    let re2c_tier = talkbank_parser_re2c::parser::parse_mor_tier(input)
+    let ts_result = ts().parse_mor_tier(input, 0, &errors);
+    let re2c_tier = talkbank_parser_re2c::Re2cParser
+        .parse_mor_tier(input, 0, &talkbank_model::NullErrorSink)
         .into_option()
         .expect("native MOR tier parses directly to shared model");
     if let talkbank_model::ParseOutcome::Parsed(ts_tier) = ts_result {
@@ -352,12 +423,20 @@ fn mor_tier_equivalence() {
     }
 }
 
+/// Guards: GRA fragment conversion agrees across native parser backends.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The SUBJ ROOT OBJ relation triples exercise native dependency parsing.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn gra_tier_equivalence() {
     let input = "1|2|SUBJ 2|0|ROOT 3|2|OBJ\n";
     let errors = talkbank_model::errors::ErrorCollector::new();
-    let ts_result = ts().parse_gra_tier_fragment(input, 0, &errors);
-    let re2c_tier = talkbank_parser_re2c::parser::parse_gra_tier_with_errors(input, &errors)
+    let ts_result = ts().parse_gra_tier(input, 0, &errors);
+    let re2c_tier = talkbank_parser_re2c::Re2cParser
+        .parse_gra_tier(input, 0, &errors)
         .into_option()
         .expect("a well formed GRA body parses");
     if let talkbank_model::ParseOutcome::Parsed(ts_tier) = ts_result {
@@ -376,58 +455,16 @@ fn gra_tier_equivalence() {
 // Full file equivalence
 /// Parse a word using our re2c parser and convert to model Word.
 fn re2c_word(input: &str) -> talkbank_model::model::Word {
-    let parsed = talkbank_parser_re2c::parser::parse_word(input).expect("re2c parse_word");
-    talkbank_parser_re2c::convert::word_from_parsed(&parsed)
-}
-
-/// Diff a single file's parse between TreeSitter and Re2c. Standard
-/// drill-in tool when `categorize_divergences` flags a file: writes both
-/// parsers' JSON to `/tmp/re2c_compare_{ts,re2c}.json` and prints
-/// `semantic_eq:`. Used during the P12 parity-push workflow.
-///
-///     TB_DIFF_FILE=/path/to/file.cha cargo test --offline \
-///         -p talkbank-parser-re2c --tests --release \
-///         study_diff_one_file -- --ignored --nocapture
-#[test]
-#[ignore = "a developer probe over one file named by TB_DIFF_FILE; asserts \
-           nothing without it. Run with --ignored --nocapture."]
-fn study_diff_one_file() {
-    use talkbank_model::ChatParser;
-    use talkbank_model::ErrorCollector;
-    use talkbank_model::ParseOutcome;
-    use talkbank_parser_re2c::Re2cParser;
-
-    let path = std::env::var("TB_DIFF_FILE").expect("set TB_DIFF_FILE=path");
-    let content = std::fs::read_to_string(&path).unwrap();
-    let tsp = ts();
-    let re2c = Re2cParser::new();
-    let errs = ErrorCollector::new();
-    // Streaming variant returns the recovered ChatFile even when TS emits
-    // diagnostics, matching what categorize_divergences and the
-    // equivalence_reference_corpus oracle use.
-    let ts_errors = ErrorCollector::new();
-    let ts_file = tsp.parse_chat_file_streaming(&content, &ts_errors);
-    let re2c_out = re2c.parse_chat_file(&content, 0, &errs);
-    let re2c_file = match re2c_out {
-        ParseOutcome::Parsed(f) => f,
-        _ => panic!("re2c rejected"),
-    };
-    let eq = ts_file.semantic_eq(&re2c_file);
-    eprintln!("semantic_eq: {eq}");
-    let ts_json = serde_json::to_string_pretty(&ts_file).unwrap();
-    let re2c_json = serde_json::to_string_pretty(&re2c_file).unwrap();
-    std::fs::write("/tmp/re2c_compare_ts.json", &ts_json).unwrap();
-    std::fs::write("/tmp/re2c_compare_re2c.json", &re2c_json).unwrap();
-    eprintln!(
-        "wrote /tmp/re2c_compare_ts.json + /tmp/re2c_compare_re2c.json (run: diff /tmp/re2c_compare_ts.json /tmp/re2c_compare_re2c.json)"
-    );
+    talkbank_parser_re2c::Re2cParser
+        .word_result(input)
+        .expect("re2c word fragment")
 }
 
 /// Both backends place every main-tier item at the same source span.
 ///
 /// Pins the half of the picture that is correct, so the comparison below has a
 /// fixed reference. Written while establishing why `E258` (consecutive commas)
-/// is silent under re2c: that rule reads `comma_span()`, which FILTERS OUT
+/// is silent under re2c: that rule's comma lookup then FILTERED OUT
 /// `Span::DUMMY`, so a dummy span switches the check off with no diagnostic.
 /// Before the fix, re2c reported `Span::DUMMY` for all four items on this
 /// input, through the whole-file path as well as the fragment API, so every
@@ -435,6 +472,14 @@ fn study_diff_one_file() {
 ///
 /// Words were fixed in the same arc: `WordWithAnnotations::raw_text` IS the
 /// word's slice of the source, so `span_of` places it directly.
+/// Guards: Both backends place all words and comma separators in the original file.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The hello double-comma world bytes must produce four located items with
+///   identical geometry.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn whole_file_spans_are_reported() {
     let src = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n\
@@ -450,13 +495,17 @@ fn whole_file_spans_are_reported() {
         panic!("re2c must parse this input");
     };
 
-    let item_spans = |f: &talkbank_model::ChatFile| -> Vec<talkbank_model::Location> {
+    let item_spans = |f: &talkbank_model::ReadOnlyChatFile| -> Vec<talkbank_model::Location> {
         f.utterances()
             .flat_map(|u| u.main.content.content.iter())
-            .filter_map(|item| match item {
-                talkbank_model::model::UtteranceContent::Separator(sep) => Some(sep.location()),
-                talkbank_model::model::UtteranceContent::Word(w) => Some(w.location),
-                _ => None,
+            .filter_map(|item| {
+                if let talkbank_model::model::UtteranceContent::Separator(sep) = item {
+                    Some(sep.location())
+                } else if let talkbank_model::model::UtteranceContent::Word(w) = item {
+                    Some(w.location)
+                } else {
+                    None
+                }
             })
             .collect()
     };
@@ -482,29 +531,33 @@ fn whole_file_spans_are_reported() {
 /// A word with internal structure must be placed too, not just a plain one,
 /// and placed where tree-sitter places it. `whole_file_spans_are_reported`
 /// cannot see this: every word in its input is a plain token.
+/// Guards: Both backends place shortening words across multiple lexical tokens.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The fixed the he(l)lo world source replaces the ambient probe override and must
+///   retain identical word geometry.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn multi_token_words_are_placed_too() {
-    let input =
-        std::env::var("PROBE_INPUT").unwrap_or_else(|_| "*CHI:\tthe he(l)lo world .\n".to_string());
-    let input = input.as_str();
-    let ts_mt = ts().parse_main_tier(input).unwrap();
-    let line = talkbank_parser_re2c::parser::parse_main_tier_with_source(input).unwrap();
+    let input = "*CHI:\tthe he(l)lo world .\n";
+    let ts_mt = ts().main_tier_result(input).unwrap();
     let conversion_errors = talkbank_model::ErrorCollector::new();
-    let re2c_mt =
-        talkbank_parser_re2c::convert::main_tier_to_model(&line.main_tier, &conversion_errors);
+    let re2c_mt = crate::re2c_main_tier(input, &conversion_errors);
     assert!(conversion_errors.into_vec().is_empty());
     let spans = |mt: &talkbank_model::model::MainTier| -> Vec<talkbank_model::Location> {
         mt.content
             .content
             .iter()
-            .filter_map(|i| match i {
-                talkbank_model::model::UtteranceContent::Word(w) => Some(w.location),
-                _ => None,
+            .filter_map(|i| {
+                let talkbank_model::model::UtteranceContent::Word(w) = i else {
+                    return None;
+                };
+                Some(w.location)
             })
             .collect()
     };
-    println!("ts:   {:?}", spans(&ts_mt));
-    println!("re2c: {:?}", spans(&re2c_mt));
     assert_eq!(
         spans(&re2c_mt),
         spans(&ts_mt),
@@ -516,7 +569,7 @@ fn multi_token_words_are_placed_too() {
 ///
 /// # A separate native-quality question
 ///
-/// The one-way error comparison retains complete findings but does not require
+/// The same-verdict error comparison retains complete findings but does not require
 /// diagnostic count identity. This native regression separately forbids a
 /// redundant diagnostic from two producers for the same fault.
 ///
@@ -531,6 +584,14 @@ fn multi_token_words_are_placed_too() {
 ///
 /// A mirror is therefore only correct while its model rule is genuinely
 /// unreachable, and this test is what notices when that stops being true.
+/// Guards: Parse and model validation report each single-fault diagnostic once.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. Six malformed adjacency byte strings must reach a model and reveal duplicate
+///   reporting across native and model producers.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn re2c_reports_no_diagnostic_twice() {
     use std::collections::BTreeMap;
@@ -558,10 +619,20 @@ fn re2c_reports_no_diagnostic_twice() {
         // is that a parser mirror and a model rule can BOTH fire; a test below
         // that boundary sees one of the two and passes.
         let errors = talkbank_model::errors::ErrorCollector::new();
-        if let talkbank_model::ParseOutcome::Parsed(file) = re2c.parse_chat_file(&src, 0, &errors) {
-            // `Anonymous`: these are test strings, so filename rules do not run.
-            file.validate(&errors, talkbank_model::model::TranscriptName::Anonymous);
-        }
+        let talkbank_model::ParseOutcome::Parsed(mut file) = re2c.parse_chat_file(&src, 0, &errors)
+        else {
+            panic!(
+                "{label}: model admission is required before checking parse plus validation findings"
+            );
+        };
+        file.report(
+            talkbank_model::validation::ReportCoverage::new(
+                talkbank_model::RuleSelection::new(),
+                talkbank_model::validation::AlignmentValidation::Structure,
+            ),
+            &errors,
+            talkbank_model::model::TranscriptName::Anonymous,
+        );
         let mut counts: BTreeMap<talkbank_model::ErrorCode, usize> = BTreeMap::new();
         for e in errors.into_vec() {
             *counts.entry(e.code).or_insert(0) += 1;
@@ -581,90 +652,83 @@ fn re2c_reports_no_diagnostic_twice() {
     );
 }
 
-#[test]
-fn word_fragment_conversion_retains_caller_source_span() {
-    let input = String::from("hello");
-    let word = re2c_word(&input);
-    assert_eq!(
-        word.location,
-        talkbank_model::Location::Located(talkbank_model::Span::new(0, input.len()))
-    );
-}
-
 /// Word-body markers are placed at their own bytes: the lengthening run and
 /// the compound marker inside `ba::ll+y` carry the spans of `::` and `+`.
+/// Guards: Lengthening and compound markers retain their own source lexemes.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. The `ba::ll+y` bytes must give the two-colon span and one-plus span independently
+///   of the whole word.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn word_body_markers_are_placed_at_their_lexemes() {
     let input = "*CHI:\tba::ll+y .\n";
-    let line = talkbank_parser_re2c::parser::parse_main_tier_with_source(input).unwrap();
     let conversion_errors = talkbank_model::ErrorCollector::new();
-    let mt = talkbank_parser_re2c::convert::main_tier_to_model(&line.main_tier, &conversion_errors);
+    let mt = crate::re2c_main_tier(input, &conversion_errors);
     assert!(conversion_errors.into_vec().is_empty());
     let word = mt
         .content
         .content
         .iter()
-        .find_map(|item| match item {
-            talkbank_model::model::UtteranceContent::Word(w) => Some(w),
-            _ => None,
+        .find_map(|item| {
+            let talkbank_model::model::UtteranceContent::Word(w) = item else {
+                return None;
+            };
+            Some(w)
         })
         .expect("one word");
     let colons = input.find("::").unwrap();
     let plus = input.find('+').unwrap();
     let mut seen_lengthening = false;
     let mut seen_compound = false;
-    for content in word.content().iter() {
-        match content {
-            talkbank_model::model::WordContent::Lengthening(run) => {
-                assert_eq!(run.count.get(), 2);
-                assert_eq!(
-                    run.location,
-                    talkbank_model::Location::Located(talkbank_model::Span::new(
-                        colons,
-                        colons + 2
-                    ))
-                );
-                seen_lengthening = true;
-            }
-            talkbank_model::model::WordContent::CompoundMarker(marker) => {
-                assert_eq!(
-                    marker.location,
-                    talkbank_model::Location::Located(talkbank_model::Span::new(plus, plus + 1))
-                );
-                seen_compound = true;
-            }
-            _ => {}
+    for content in word.content() {
+        if let talkbank_model::model::WordContent::Lengthening(run) = content {
+            assert_eq!(run.count.get(), 2);
+            assert_eq!(
+                run.location,
+                talkbank_model::Location::Located(talkbank_model::Span::new(colons, colons + 2))
+            );
+            seen_lengthening = true;
+        } else if let talkbank_model::model::WordContent::CompoundMarker(marker) = content {
+            assert_eq!(
+                marker.location,
+                talkbank_model::Location::Located(talkbank_model::Span::new(plus, plus + 1))
+            );
+            seen_compound = true;
         }
     }
     assert!(seen_lengthening && seen_compound, "{:?}", word.content());
 }
 
 /// Marker-only authored examples reject at the lexical word boundary.
+/// Guards: Marker-only source is rejected at both word and main-tier admission.
+/// Kind: contract
+/// Not a type: Source-bound native entry points issue models after parsing and the generated shared
+///   model variants restrict subsequent operations. Cross-backend agreement remains an observed
+///   grammar fact. Four authored E316 marker-only specimens must fail the raw grammar boundary.
+/// State: [re2c-model-study-input]
+/// Concurrency: [re2c-model-study-isolation]
 #[test]
 fn marker_only_specs_cannot_construct_lexical_words() {
-    let specs = talkbank_parser_tests::error_specs::load(
-        talkbank_parser_tests::repo_paths::workspace_root(),
-    )
-    .unwrap();
-    let spec = specs
-        .iter()
-        .find(|spec| spec.filename == "E316_marker_only.md")
-        .unwrap();
-    assert_eq!(spec.examples().len(), 4);
-    for example in spec.examples() {
-        let main = example
-            .chat
-            .as_str()
-            .lines()
-            .find(|line| line.starts_with('*'))
-            .unwrap();
+    for name in [
+        "clitic-marker-without-lexical-material.cha",
+        "fragment-prefix-and-clitic-marker-without-lexical-material.cha",
+        "pitch-marker-without-lexical-material.cha",
+        "ca-delimiters-and-pitch-markers-without-lexical-material.cha",
+    ] {
+        let source = talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E316/{name}"));
+        let main = source.lines().find(|line| line.starts_with('*')).unwrap();
         assert!(
-            talkbank_parser_re2c::parser::parse_main_tier_with_source(main).is_none(),
+            talkbank_parser_re2c::Re2cParser
+                .main_tier_result(main)
+                .is_err(),
             "marker-only main tier admitted: {main}"
         );
         let body = main.split_once('\t').unwrap().1.strip_suffix(" .").unwrap();
         assert!(
-            talkbank_parser_re2c::parser::parse_word(body).is_none(),
+            talkbank_parser_re2c::Re2cParser.word_result(body).is_err(),
             "marker-only word admitted: {body}"
         );
     }

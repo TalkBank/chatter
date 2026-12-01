@@ -27,6 +27,7 @@ use std::marker::PhantomData;
 /// let forged: UnsupportedSpelling<MediaType> = UnsupportedSpelling::unmatched_by_vocabulary(todo!());
 /// ```
 #[derive(talkbank_derive::SemanticEq, talkbank_derive::SpanShift)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct UnsupportedSpelling<V> {
     text: NonEmptyString,
     /// The vocabulary is a marker: no meaning, no span.
@@ -47,6 +48,7 @@ impl<V> UnsupportedSpelling<V> {
     }
 
     /// The text as written.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         self.text.as_str()
     }

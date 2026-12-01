@@ -5,8 +5,6 @@ use super::{
     source_findings,
 };
 use crate::fixture_utils::LineEnding;
-use talkbank_parser_tests::{error_specs, repo_paths};
-use talkbank_spec_vocabulary::frontmatter::Claim;
 
 #[derive(Clone, Copy)]
 enum Expected {
@@ -14,63 +12,130 @@ enum Expected {
     Error,
 }
 
-fn check(
-    label: &str,
-    input: &str,
-    sample: super::Sample,
-    expected: Expected,
-    failures: &mut Vec<String>,
-) {
-    source_findings(label, input, &sample, failures);
+fn check(label: &str, sample: super::Sample<'_>, expected: Expected, failures: &mut Vec<String>) {
+    source_findings(label, &sample, failures);
     match expected {
         Expected::Clean => clean(label, &sample, failures),
         Expected::Error => {
+            let origin = sample.origin();
             let [tree_sitter, re2c] = sample.reports;
             let report = CaseReport {
                 label: SpecLabel::new(label, ExampleOrdinal::from_zero_based(0)),
                 tree_sitter,
                 re2c,
             };
-            if !matches!(report.detection(), Detection::Reported) {
-                failures.push(format!("{label} at {}: {}", sample.origin, report.detail()));
+            if !matches!(report.detection(), Detection::BothRejected) {
+                failures.push(format!("{label} at {}: {}", origin, report.detail()));
             }
         }
     }
 }
 
+/// Guards: Misplaced annotations retain errors through public fragment routes
+/// Kind: contract
+/// Not a type: The admitted specification population and private `SpecCorpus` construction
+///   carry admitted names, examples and rule selection. Native parse findings remain associated
+///   with the invocation until completion.  Authored orphan replacement annotations and a lexical
+///   word with attached syntax must trigger the main utterance and standalone-word boundaries.
+/// State: [spec-examples-reference]
+/// Concurrency: [spec-examples-once]
 #[test]
 fn annotation_positions_are_not_silently_dropped_by_fragment_apis() -> Result<(), String> {
-    let specs = error_specs::load(repo_paths::workspace_root())?;
-    let spec = specs
-        .iter()
-        .find(|spec| spec.filename == "E316_annotation_positions.md")
-        .ok_or("annotation position specification missing")?;
+    // Each authored example isolates one fault on one main tier. The first
+    // is also the word control below.
+    let examples = [
+        (
+            "word-replacement-precedes-its-scoped-annotation.cha",
+            Expected::Clean,
+        ),
+        ("event-accepts-a-scoped-annotation.cha", Expected::Clean),
+        ("action-accepts-a-scoped-annotation.cha", Expected::Clean),
+        ("group-accepts-a-scoped-annotation.cha", Expected::Clean),
+        ("quotation-accepts-a-scoped-annotation.cha", Expected::Clean),
+        ("language-precode-precedes-content.cha", Expected::Clean),
+        ("postcode-follows-the-terminator.cha", Expected::Clean),
+        ("language-precode-after-word.cha", Expected::Error),
+        ("postcode-before-terminator-after-word.cha", Expected::Error),
+        ("language-precode-after-event.cha", Expected::Error),
+        (
+            "postcode-before-terminator-after-event.cha",
+            Expected::Error,
+        ),
+        ("language-precode-after-action.cha", Expected::Error),
+        (
+            "postcode-before-terminator-after-action.cha",
+            Expected::Error,
+        ),
+        (
+            "language-precode-after-annotated-group.cha",
+            Expected::Error,
+        ),
+        (
+            "postcode-before-terminator-after-annotated-group.cha",
+            Expected::Error,
+        ),
+        ("language-precode-after-quotation.cha", Expected::Error),
+        (
+            "postcode-before-terminator-after-quotation.cha",
+            Expected::Error,
+        ),
+        ("replacement-cannot-attach-to-event.cha", Expected::Error),
+        ("replacement-cannot-attach-to-action.cha", Expected::Error),
+        (
+            "replacement-cannot-attach-to-annotated-group.cha",
+            Expected::Error,
+        ),
+        (
+            "replacement-cannot-attach-to-quotation.cha",
+            Expected::Error,
+        ),
+        (
+            "replacement-cannot-follow-a-scoped-word-annotation.cha",
+            Expected::Error,
+        ),
+        ("a-word-cannot-carry-two-replacements.cha", Expected::Error),
+        (
+            "a-glued-word-annotation-lacks-required-whitespace.cha",
+            Expected::Error,
+        ),
+        (
+            "a-glued-replacement-lacks-required-whitespace.cha",
+            Expected::Error,
+        ),
+        (
+            "a-glued-event-annotation-lacks-required-whitespace.cha",
+            Expected::Error,
+        ),
+        (
+            "a-glued-action-annotation-lacks-required-whitespace.cha",
+            Expected::Error,
+        ),
+        (
+            "a-glued-group-annotation-lacks-required-whitespace.cha",
+            Expected::Error,
+        ),
+    ];
     let primary = talkbank_parser::TreeSitterParser::new().map_err(|error| error.to_string())?;
     let native = talkbank_parser_re2c::Re2cParser::new();
     let mut failures = Vec::new();
     let mut observed = 0;
-    for (index, example) in spec.examples().iter().enumerate() {
+    for (name, expected) in examples {
+        let source = talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E316/{name}"));
         // This specification deliberately gives each isolated fault one main
         // tier. Select those exact source bytes, retaining the authored newline.
-        let mut mains = example
-            .chat
-            .as_str()
+        let mut mains = source
             .split_inclusive('\n')
             .filter(|line| line.starts_with("*CHI:\t"));
         let main = mains.next().ok_or("missing authored main tier")?;
         if mains.next().is_some() {
             return Err("annotation position case must have one main tier".to_owned());
         }
-        let expected = match example.claim {
-            Claim::Legal => Expected::Clean,
-            Claim::Violates | Claim::SubsumedBy(_) => Expected::Error,
-        };
         for ending in LineEnding::ALL {
             let input = ending.apply(main);
             for api in [Api::Main, Api::Utterance] {
-                let label = format!("{} example {} {api:?} {ending:?}", spec.filename, index + 1);
+                let label = format!("{name} {api:?} {ending:?}");
                 for sample in parse_pair((&primary, &native), api, Invocation::Implicit, &input) {
-                    check(&label, &input, sample, expected, &mut failures);
+                    check(&label, sample, expected, &mut failures);
                     observed += 1;
                 }
             }
@@ -78,12 +143,8 @@ fn annotation_positions_are_not_silently_dropped_by_fragment_apis() -> Result<()
     }
     // A legal word WITH attached syntax is still not a standalone lexical word.
     // Select both controls from the first authored example, not a new transcript.
-    let source = spec
-        .examples()
-        .first()
-        .ok_or("empty annotation specification")?
-        .chat
-        .as_str();
+    let source =
+        talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E316/{}", examples[0].0));
     let line = source
         .split_inclusive('\n')
         .find(|line| line.starts_with("*CHI:\t"))
@@ -99,7 +160,6 @@ fn annotation_positions_are_not_silently_dropped_by_fragment_apis() -> Result<()
         for sample in parse_pair((&primary, &native), Api::Word, Invocation::Implicit, input) {
             check(
                 "standalone word excludes attached annotations",
-                input,
                 sample,
                 expected,
                 &mut failures,

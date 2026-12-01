@@ -10,9 +10,9 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 pub(crate) mod cst_assertions;
 pub(crate) mod error_analysis;
@@ -22,17 +22,15 @@ pub(crate) mod node_dispatch;
 
 // Re-export commonly used functions
 #[allow(unused_imports)]
-pub(crate) use cst_assertions::{
-    check_not_missing, expect_delimiter, extract_utf8_text, find_child_by_kind,
-};
-pub(crate) use error_analysis::{analyze_dependent_tier_error, analyze_error_node};
+pub(crate) use cst_assertions::{check_not_missing, extract_utf8_text, find_child_by_kind};
+pub(crate) use error_analysis::{analyze_dependent_tier_error_with_context, analyze_error_node};
 pub(crate) use error_checking::{
-    check_for_errors_recursive_with_context, collect_recovery_nodes, is_recovery, surface_displaced,
+    collect_recovery_nodes, surface_displaced_node, surface_source_displaced,
+    surface_view_displaced,
 };
 pub(crate) use header_slots::{
-    Body, ContentReadError, ContentSlot, HeaderSite, find_header_separator, read_admitted_content,
-    read_body, read_empty_body, read_source_content, unknown_header_from_node,
-    unsupported_header_from_node,
+    Body, ContentReadError, ContentSlot, HeaderSite, read_empty_body, read_view_body,
+    read_view_content, unsupported_header_from_node,
 };
 // The CA helpers dispatch through the GENERATED `from_char` tables. The word
 // converter is their caller: until 2026-09-09 it carried its own copies of

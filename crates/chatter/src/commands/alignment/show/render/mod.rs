@@ -7,12 +7,12 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use super::AlignmentView;
 use std::path::Path;
 
-use talkbank_model::{AlignmentSet, ChatFile};
+use talkbank_model::model::ReadChatFile;
 
 use crate::cli::AlignmentTier;
 
@@ -28,7 +28,7 @@ mod tiers;
 /// summary consistent with the manual’s reporting format, which also highlights whether validation failed before rendering.
 pub(super) fn render_alignments(
     input: &Path,
-    chat_file: &ChatFile,
+    chat_file: &(impl ReadChatFile + ?Sized),
     tier_filter: Option<AlignmentTier>,
     view: AlignmentView,
     had_validation_errors: bool,
@@ -38,57 +38,12 @@ pub(super) fn render_alignments(
     let mut totals = RenderTotals::default();
 
     for (utt_idx, utterance) in chat_file.utterances().enumerate() {
-        let alignments = match &utterance.alignments {
-            Some(alignments) => alignments,
-            None => continue,
-        };
-
-        if !should_display_for_filter(tier_filter, alignments) {
+        let Some(display) = tiers::UtteranceDisplay::admit(utterance, tier_filter) else {
             continue;
-        }
-
-        let main_content = utterance.main.content.to_content_string();
-        if let AlignmentView::Full = view {
-            header::render_utterance_header(
-                utt_idx,
-                utterance.main.speaker.as_str(),
-                &main_content,
-            )?;
-        }
-
-        let mut shown_alignments = 0;
-
-        if should_render_tier(tier_filter, AlignmentTier::Mor) {
-            let (shown, errors) = tiers::render_main_to_mor(utterance, utt_idx, alignments, view)?;
-            shown_alignments += shown;
-            totals.total_alignments += shown;
-            totals.total_errors += errors;
-        }
-
-        if should_render_tier(tier_filter, AlignmentTier::Gra) {
-            let (shown, errors) = tiers::render_mor_to_gra(utterance, utt_idx, alignments, view)?;
-            shown_alignments += shown;
-            totals.total_alignments += shown;
-            totals.total_errors += errors;
-        }
-
-        if should_render_tier(tier_filter, AlignmentTier::Pho) {
-            let (shown, errors) = tiers::render_main_to_pho(utterance, utt_idx, alignments, view)?;
-            shown_alignments += shown;
-            totals.total_alignments += shown;
-            totals.total_errors += errors;
-        }
-
-        if should_render_tier(tier_filter, AlignmentTier::Sin) {
-            let (shown, errors) = tiers::render_main_to_sin(utterance, utt_idx, alignments, view)?;
-            shown_alignments += shown;
-            totals.total_alignments += shown;
-            totals.total_errors += errors;
-        }
-
-        if shown_alignments == 0 && matches!(view, AlignmentView::Full) {
-            outln!("  (No alignments for selected tier type)");
-        }
+        };
+        let (shown, errors) = display.render(utt_idx, view)?;
+        totals.total_alignments += shown;
+        totals.total_errors += errors;
     }
 
     summary::render_summary(input, tier_filter, &totals, had_validation_errors)?;
@@ -103,111 +58,4 @@ pub(super) fn render_alignments(
 struct RenderTotals {
     total_alignments: usize,
     total_errors: usize,
-}
-
-/// Returns `true` when this utterance has alignment data for the selected filter.
-/// Determine whether we should print an utterance given the selected tier filter.
-///
-/// The `AlignmentTier` filter is a developer convenience (Main Tier, %mor, %gra, %pho, %sin), echoing the CLI
-/// documentation that instructs users to isolate a single dependent tier when hunting for misalignments.
-fn should_display_for_filter(
-    tier_filter: Option<AlignmentTier>,
-    alignments: &AlignmentSet,
-) -> bool {
-    match tier_filter {
-        None => true,
-        Some(AlignmentTier::Mor) => alignments.mor.is_some(),
-        Some(AlignmentTier::Gra) => alignments.gra.is_some(),
-        Some(AlignmentTier::Pho) => alignments.pho.is_some(),
-        Some(AlignmentTier::Sin) => alignments.sin.is_some(),
-    }
-}
-
-/// Returns `true` when the requested tier should be rendered for this view.
-/// Check whether the requested tier should be rendered for this view.
-fn should_render_tier(tier_filter: Option<AlignmentTier>, tier: AlignmentTier) -> bool {
-    match tier_filter {
-        None => true,
-        Some(filter) => filter == tier,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn display_filter_none_accepts_any_alignment_set() {
-        let alignments = AlignmentSet::default();
-        assert!(should_display_for_filter(None, &alignments));
-    }
-
-    #[test]
-    fn display_filter_checks_selected_tier_presence() {
-        let mut alignments = AlignmentSet::default();
-
-        assert!(!should_display_for_filter(
-            Some(AlignmentTier::Mor),
-            &alignments
-        ));
-        assert!(!should_display_for_filter(
-            Some(AlignmentTier::Gra),
-            &alignments
-        ));
-        assert!(!should_display_for_filter(
-            Some(AlignmentTier::Pho),
-            &alignments
-        ));
-        assert!(!should_display_for_filter(
-            Some(AlignmentTier::Sin),
-            &alignments
-        ));
-
-        alignments.mor = Some(Default::default());
-        alignments.gra = Some(Default::default());
-        alignments.pho = Some(Default::default());
-        alignments.sin = Some(Default::default());
-
-        assert!(should_display_for_filter(
-            Some(AlignmentTier::Mor),
-            &alignments
-        ));
-        assert!(should_display_for_filter(
-            Some(AlignmentTier::Gra),
-            &alignments
-        ));
-        assert!(should_display_for_filter(
-            Some(AlignmentTier::Pho),
-            &alignments
-        ));
-        assert!(should_display_for_filter(
-            Some(AlignmentTier::Sin),
-            &alignments
-        ));
-    }
-
-    #[test]
-    fn render_tier_respects_filter() {
-        assert!(should_render_tier(None, AlignmentTier::Mor));
-        assert!(should_render_tier(None, AlignmentTier::Gra));
-        assert!(should_render_tier(None, AlignmentTier::Pho));
-        assert!(should_render_tier(None, AlignmentTier::Sin));
-
-        assert!(should_render_tier(
-            Some(AlignmentTier::Mor),
-            AlignmentTier::Mor
-        ));
-        assert!(!should_render_tier(
-            Some(AlignmentTier::Mor),
-            AlignmentTier::Gra
-        ));
-        assert!(!should_render_tier(
-            Some(AlignmentTier::Mor),
-            AlignmentTier::Pho
-        ));
-        assert!(!should_render_tier(
-            Some(AlignmentTier::Mor),
-            AlignmentTier::Sin
-        ));
-    }
 }

@@ -1,8 +1,8 @@
 //! `SemanticDiff` implementations for scalar and string-like types.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //!
 //! These impls provide leaf-level comparisons used by all higher-level model
 //! diffs. They intentionally report `ValueMismatch` only, leaving structural
@@ -68,8 +68,8 @@ impl SemanticDiff for String {
             report.push_with_context(
                 path,
                 SemanticDiffKind::ValueMismatch,
-                format!("{:?}", self),
-                format!("{:?}", other),
+                format!("{self:?}"),
+                format!("{other:?}"),
                 ctx,
             );
         }
@@ -89,8 +89,8 @@ impl SemanticDiff for smol_str::SmolStr {
             report.push_with_context(
                 path,
                 SemanticDiffKind::ValueMismatch,
-                format!("{:?}", self),
-                format!("{:?}", other),
+                format!("{self:?}"),
+                format!("{other:?}"),
                 ctx,
             );
         }
@@ -110,8 +110,8 @@ impl SemanticDiff for str {
             report.push_with_context(
                 path,
                 SemanticDiffKind::ValueMismatch,
-                format!("{:?}", self),
-                format!("{:?}", other),
+                format!("{self:?}"),
+                format!("{other:?}"),
                 ctx,
             );
         }
@@ -131,15 +131,15 @@ impl SemanticDiff for &str {
             report.push_with_context(
                 path,
                 SemanticDiffKind::ValueMismatch,
-                format!("{:?}", self),
-                format!("{:?}", other),
+                format!("{self:?}"),
+                format!("{other:?}"),
                 ctx,
             );
         }
     }
 }
 
-impl<'a> SemanticDiff for Cow<'a, str> {
+impl SemanticDiff for Cow<'_, str> {
     /// Compares `Cow<str>` values by normalized borrowed view.
     fn semantic_diff_into(
         &self,
@@ -199,6 +199,8 @@ impl_semantic_diff_scalar!(
     u64,
     usize,
     std::num::NonZeroUsize,
+    crate::alignment::indices::SemanticWordIndex1,
+    crate::alignment::indices::GraHeadRef,
     i8,
     i16,
     i32,

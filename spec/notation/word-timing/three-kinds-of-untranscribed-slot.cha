@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	three-kinds-of-untranscribed-slot, audio
+*CHI:	one xxx yyy www two .
+%wor:	one 0_100 xxx 100_150 yyy 150_200 www 200_250 two 250_300 .
+@End

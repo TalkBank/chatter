@@ -43,6 +43,7 @@ impl TimeValue {
     /// and `99:99:99`, while accepting `23:59:59`. A well-formed shape can still
     /// carry an out-of-range component, so this is checked separately from the
     /// depfile-pattern (shape) check.
+    #[must_use]
     pub fn is_in_clock_range(&self) -> bool {
         self.hours <= 23
             && self.minutes <= 59
@@ -108,6 +109,10 @@ enum TimeDurationState {
         /// Structured time segments extracted from the text.
         #[span_shift(skip)]
         segments: ParsedDurationSegments,
+        /// Policy facts computed when the segments were admitted.
+        #[semantic_eq(skip)]
+        #[span_shift(skip)]
+        assessment: HeaderTimeAssessment,
         /// Original text preserved for roundtrip.
         #[semantic_eq(skip)]
         #[span_shift(skip)]
@@ -124,7 +129,7 @@ pub(crate) struct InvalidTimeDuration<'a> {
 }
 
 impl<'a> InvalidTimeDuration<'a> {
-    pub(crate) fn into_text(self) -> &'a str {
+    pub(crate) const fn into_text(self) -> &'a str {
         self.text
     }
 }
@@ -132,14 +137,12 @@ impl<'a> InvalidTimeDuration<'a> {
 impl TimeDurationValue {
     /// Assess shape and clock range, issuing a refusal for an invalid value.
     pub(crate) fn invalidity(&self) -> Option<InvalidTimeDuration<'_>> {
-        let text = self.as_str();
-        let invalid = match &self.state {
-            TimeDurationState::Unsupported(_) => true,
-            TimeDurationState::Parsed { .. } => {
-                self.violates_depfile_pattern() || self.has_out_of_range_component()
-            }
+        let text = match &self.state {
+            TimeDurationState::Parsed { assessment, .. } if assessment.accepted() => return None,
+            TimeDurationState::Parsed { raw, .. } => raw.as_str(),
+            TimeDurationState::Unsupported(raw) => raw.as_str(),
         };
-        invalid.then_some(InvalidTimeDuration { text })
+        Some(InvalidTimeDuration { text })
     }
 
     /// Parse CHAT time duration content.
@@ -148,10 +151,12 @@ impl TimeDurationValue {
     /// nothing after its colon is `Header::EmptyContent`, never this value.
     /// Every comma-separated segment must parse; an empty or malformed segment
     /// retains the entire value as unsupported rather than exposing a partial list.
+    #[must_use]
     pub fn from_content(value: HeaderText<'_>) -> Self {
         let state = match ParsedDurationSegments::parse(value.as_str()) {
-            Some(segments) => TimeDurationState::Parsed {
+            Some((segments, assessment)) => TimeDurationState::Parsed {
                 segments,
+                assessment,
                 raw: SmolStr::from(value.as_str()),
             },
             None => TimeDurationState::Unsupported(value.as_non_empty().into_owned()),
@@ -160,6 +165,7 @@ impl TimeDurationValue {
     }
 
     /// Returns the time duration as a string.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match &self.state {
             TimeDurationState::Parsed { raw, .. } => raw.as_str(),
@@ -168,6 +174,7 @@ impl TimeDurationValue {
     }
 
     /// Returns the structured segments (empty for unsupported text).
+    #[must_use]
     pub fn segments(&self) -> &[TimeSegment] {
         match &self.state {
             TimeDurationState::Parsed { segments, .. } => segments.as_slice(),
@@ -180,13 +187,18 @@ impl TimeDurationValue {
     /// (`HH:MM:SS`) yet carry impossible values like `99:99:99`; CLAN flags
     /// these as error 35 ("illegal time representation"), so this is a separate
     /// check from [`violates_depfile_pattern`](Self::violates_depfile_pattern).
-    pub fn has_out_of_range_component(&self) -> bool {
-        self.segments().iter().any(|segment| match segment {
-            TimeSegment::Single(time) => !time.is_in_clock_range(),
-            TimeSegment::Range { start, end } => {
-                !start.is_in_clock_range() || !end.is_in_clock_range()
+    #[must_use]
+    pub const fn has_out_of_range_component(&self) -> bool {
+        matches!(
+            &self.state,
+            TimeDurationState::Parsed {
+                assessment: HeaderTimeAssessment {
+                    bounds: ClockBounds::OutOfRange,
+                    ..
+                },
+                ..
             }
-        })
+        )
     }
 
     /// Returns true when a structurally-parseable duration does not match
@@ -205,82 +217,90 @@ impl TimeDurationValue {
     ///
     /// Anything else, semicolon separator, comma-joined multi-segment
     /// values, `MM:SS` two-component form, is rejected by CLAN CHECK,
-    /// and this predicate mirrors that. `Unsupported` is caught by
-    /// `has_validation_issue()` so this method returns `false` for it
-    /// to avoid double-reporting.
+    /// and this predicate mirrors that. Unsupported text has no parsed shape,
+    /// so this method returns `false` for it.
     ///
-    /// Component widths are not fixed (`\d+`, not `\d{2}`) because
-    /// real corpora use both `1:30` and `01:30`; depfile.cut's slots
-    /// admit any digit count.
-    pub fn violates_depfile_pattern(&self) -> bool {
-        let TimeDurationState::Parsed { raw, .. } = &self.state else {
-            return false;
-        };
-        !matches_duration_depfile(raw.as_str())
+    /// The clock template accepts both one-digit and two-digit components.
+    #[must_use]
+    pub const fn violates_depfile_pattern(&self) -> bool {
+        matches!(
+            &self.state,
+            TimeDurationState::Parsed {
+                assessment: HeaderTimeAssessment {
+                    template: TemplateFit::Outside,
+                    ..
+                },
+                ..
+            }
+        )
     }
 }
 
-/// Single-time form `HH:MM:SS`, the `@t<hh:mm:ss>` template.
-fn is_hms_strict(s: &str) -> bool {
-    let mut parts = s.split(':');
-    let Some(h) = parts.next() else { return false };
-    let Some(m) = parts.next() else { return false };
-    let Some(sec) = parts.next() else {
-        return false;
-    };
-    if parts.next().is_some() {
-        return false;
-    }
-    all_ascii_digits(h) && all_ascii_digits(m) && all_ascii_digits(sec)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum TemplateFit {
+    Fits,
+    Outside,
 }
 
-/// Two-component form `HH:MM`, used on one side of an
-/// `HH:MM-HH:MM` range.
-fn is_hm_strict(s: &str) -> bool {
-    let mut parts = s.split(':');
-    let Some(h) = parts.next() else { return false };
-    let Some(m) = parts.next() else { return false };
-    if parts.next().is_some() {
-        return false;
-    }
-    all_ascii_digits(h) && all_ascii_digits(m)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ClockBounds {
+    InRange,
+    OutOfRange,
 }
 
-fn all_ascii_digits(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+impl ClockBounds {
+    fn of(value: TimeValue) -> Self {
+        if value.is_in_clock_range() {
+            Self::InRange
+        } else {
+            Self::OutOfRange
+        }
+    }
+
+    const fn combine(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::InRange, Self::InRange) => Self::InRange,
+            (Self::OutOfRange, _) | (_, Self::OutOfRange) => Self::OutOfRange,
+        }
+    }
 }
 
-fn matches_duration_depfile(raw: &str) -> bool {
-    // HH:MM:SS
-    if is_hms_strict(raw) {
-        return true;
+/// The template and component bounds are independent facts about parsed text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct HeaderTimeAssessment {
+    template: TemplateFit,
+    bounds: ClockBounds,
+}
+
+impl HeaderTimeAssessment {
+    const fn accepted(self) -> bool {
+        matches!(
+            self,
+            Self {
+                template: TemplateFit::Fits,
+                bounds: ClockBounds::InRange
+            }
+        )
     }
-    // HH:MM-HH:MM or HH:MM:SS-HH:MM:SS, a single hyphen at top level
-    // with matching component shapes on both sides. Not semicolon,
-    // not comma.
-    if let Some((left, right)) = raw.split_once('-')
-        && !right.contains('-')
-    {
-        return (is_hm_strict(left) && is_hm_strict(right))
-            || (is_hms_strict(left) && is_hms_strict(right));
-    }
-    false
 }
 
 /// Parse comma-separated time segments from a duration string.
 /// Complete, nonempty segment admission. No mutable view can empty this proof.
 #[derive(Clone, PartialEq, Eq, Hash, SemanticEq)]
-struct ParsedDurationSegments(Vec<TimeSegment>);
+struct ParsedDurationSegments(Box<[TimeSegment]>);
 
 impl ParsedDurationSegments {
-    fn parse(duration: &str) -> Option<Self> {
+    fn parse(duration: &str) -> Option<(Self, HeaderTimeAssessment)> {
         let mut parts = duration.split(',');
-        let first = parse_duration_segment(parts.next()?)?;
+        let (first, mut assessment) = parse_duration_segment(parts.next()?)?;
         let mut segments = vec![first];
         for part in parts {
-            segments.push(parse_duration_segment(part)?);
+            let (segment, observed) = parse_duration_segment(part)?;
+            assessment.template = TemplateFit::Outside;
+            assessment.bounds = assessment.bounds.combine(observed.bounds);
+            segments.push(segment);
         }
-        Some(Self(segments))
+        Some((Self(segments.into_boxed_slice()), assessment))
     }
 
     fn as_slice(&self) -> &[TimeSegment] {
@@ -294,29 +314,68 @@ impl std::fmt::Debug for ParsedDurationSegments {
     }
 }
 
-fn parse_duration_segment(segment: &str) -> Option<TimeSegment> {
-    let segment = segment.trim();
-    if let Some((left, right)) = segment.split_once('-') {
-        Some(TimeSegment::Range {
-            start: parse_time_value_with_pair(left, TimePairMeaning::HoursMinutes)?,
-            end: parse_time_value_with_pair(right, TimePairMeaning::HoursMinutes)?,
-        })
-    } else if let Some((left, right)) = segment.split_once(';') {
-        Some(TimeSegment::Range {
-            start: parse_time_value_with_pair(left, TimePairMeaning::HoursMinutes)?,
-            end: parse_time_value_with_pair(right, TimePairMeaning::HoursMinutes)?,
-        })
+fn parse_duration_segment(text: &str) -> Option<(TimeSegment, HeaderTimeAssessment)> {
+    let segment = text.trim();
+    let outer_fit = if segment.len() == text.len() {
+        TemplateFit::Fits
     } else {
-        parse_time_value(segment).map(TimeSegment::Single)
+        TemplateFit::Outside
+    };
+    if let Some((left, right)) = segment.split_once('-') {
+        return parse_duration_range(left, right, outer_fit);
     }
+    if let Some((left, right)) = segment.split_once(';') {
+        return parse_duration_range(left, right, TemplateFit::Outside);
+    }
+    let point = HeaderTimeReading::parse(segment, TimePairMeaning::MinutesSeconds)?;
+    let template = match point.spelling {
+        TimeSpelling::ThreeFields => outer_fit,
+        TimeSpelling::TwoFields | TimeSpelling::Outside => TemplateFit::Outside,
+    };
+    Some((
+        TimeSegment::Single(point.value),
+        HeaderTimeAssessment {
+            template,
+            bounds: ClockBounds::of(point.value),
+        },
+    ))
+}
+
+fn parse_duration_range(
+    left: &str,
+    right: &str,
+    outer_fit: TemplateFit,
+) -> Option<(TimeSegment, HeaderTimeAssessment)> {
+    let start = HeaderTimeReading::parse(left, TimePairMeaning::HoursMinutes)?;
+    let end = HeaderTimeReading::parse(right, TimePairMeaning::HoursMinutes)?;
+    let template = match (start.spelling, end.spelling) {
+        (TimeSpelling::TwoFields, TimeSpelling::TwoFields)
+        | (TimeSpelling::ThreeFields, TimeSpelling::ThreeFields) => outer_fit,
+        (TimeSpelling::Outside, _)
+        | (_, TimeSpelling::Outside)
+        | (TimeSpelling::TwoFields, TimeSpelling::ThreeFields)
+        | (TimeSpelling::ThreeFields, TimeSpelling::TwoFields) => TemplateFit::Outside,
+    };
+    Some((
+        TimeSegment::Range {
+            start: start.value,
+            end: end.value,
+        },
+        HeaderTimeAssessment {
+            template,
+            bounds: ClockBounds::of(start.value).combine(ClockBounds::of(end.value)),
+        },
+    ))
 }
 
 /// Parse a single `HH:MM:SS`, `MM:SS`, bare `SS`, or any with `.mmm` millis.
 ///
 /// depfile.cut defines `@t<ss>` (bare seconds) as valid for `%tim`, so we
 /// accept 1-part, 2-part, and 3-part time values.
+#[must_use]
 pub(crate) fn parse_time_value(s: &str) -> Option<TimeValue> {
-    parse_time_value_with_pair(s, TimePairMeaning::MinutesSeconds)
+    let point = WrittenTimePoint::parse(s, |field| field.parse().ok())?;
+    Some(point.into_time(TimePairMeaning::MinutesSeconds, std::convert::identity))
 }
 
 /// The owning time field selects the meaning before components are constructed.
@@ -327,55 +386,130 @@ enum TimePairMeaning {
     MinutesSeconds,
 }
 
-fn parse_time_value_with_pair(s: &str, pair: TimePairMeaning) -> Option<TimeValue> {
-    let (hms_part, millis) = if let Some((hms, ms)) = s.split_once('.') {
-        let millis: u32 = ms.parse().ok()?;
-        (hms, Some(millis))
-    } else {
-        (s, None)
-    };
+/// The numeric point and the shape of the source that produced it.
+struct HeaderTimeReading {
+    value: TimeValue,
+    spelling: TimeSpelling,
+}
 
-    let parts: Vec<&str> = hms_part.split(':').collect();
-    match parts.len() {
-        1 => {
-            let seconds: u32 = parts[0].parse().ok()?;
-            Some(TimeValue {
-                hours: 0,
-                minutes: 0,
-                seconds,
-                millis,
-            })
+impl HeaderTimeReading {
+    fn parse(text: &str, pair: TimePairMeaning) -> Option<Self> {
+        let point = WrittenTimePoint::parse(text, HeaderTimeField::read)?;
+        Some(Self {
+            spelling: point.spelling(),
+            value: point.into_time(pair, |field| field.value),
+        })
+    }
+}
+
+/// Header-eligible arities, or a point outside all header templates.
+#[derive(Clone, Copy)]
+enum TimeSpelling {
+    TwoFields,
+    ThreeFields,
+    Outside,
+}
+
+impl TimeSpelling {
+    fn with_fields<const N: usize>(self, fields: [&HeaderTimeField; N]) -> Self {
+        if fields
+            .into_iter()
+            .all(|field| field.fit == TemplateFit::Fits)
+        {
+            self
+        } else {
+            Self::Outside
         }
-        2 => {
-            let first: u32 = parts[0].parse().ok()?;
-            let second: u32 = parts[1].parse().ok()?;
-            Some(match pair {
-                TimePairMeaning::HoursMinutes => TimeValue {
-                    hours: first,
-                    minutes: second,
-                    seconds: 0,
-                    millis,
-                },
-                TimePairMeaning::MinutesSeconds => TimeValue {
-                    hours: 0,
-                    minutes: first,
-                    seconds: second,
-                    millis,
-                },
-            })
+    }
+}
+
+/// The numeric field and its fit to the header template, read from one token.
+struct HeaderTimeField {
+    value: u32,
+    fit: TemplateFit,
+}
+
+impl HeaderTimeField {
+    fn read(field: &str) -> Option<Self> {
+        let value = field.parse().ok()?;
+        // A successful u32 conversion has only ASCII digits and an optional
+        // plus sign. The CHECK clock template accepts one or two digits.
+        let fit = if field.starts_with('+') || field.len() > 2 {
+            TemplateFit::Outside
+        } else {
+            TemplateFit::Fits
+        };
+        Some(Self { value, fit })
+    }
+}
+
+/// A complete point read with the field evidence its destination requests.
+struct WrittenTimePoint<Field> {
+    components: TimeComponents<Field>,
+    millis: Option<u32>,
+}
+
+/// Complete components, admitted before assigning field-specific units.
+enum TimeComponents<Field> {
+    Seconds(Field),
+    Pair(Field, Field),
+    HoursMinutesSeconds(Field, Field, Field),
+}
+
+impl<Field> WrittenTimePoint<Field> {
+    fn parse(text: &str, read: impl Fn(&str) -> Option<Field>) -> Option<Self> {
+        let (fields, millis) = match text.split_once('.') {
+            Some((fields, millis)) => (fields, Some(millis.parse().ok()?)),
+            None => (text, None),
+        };
+        let mut parts = fields.split(':');
+        let leading = read(parts.next()?)?;
+        let components = match (parts.next(), parts.next(), parts.next()) {
+            (None, None, None) => TimeComponents::Seconds(leading),
+            (Some(second), None, None) => TimeComponents::Pair(leading, read(second)?),
+            (Some(second), Some(third), None) => {
+                TimeComponents::HoursMinutesSeconds(leading, read(second)?, read(third)?)
+            }
+            _ => return None,
+        };
+        Some(Self { components, millis })
+    }
+
+    fn into_time(self, pair: TimePairMeaning, value: impl Fn(Field) -> u32) -> TimeValue {
+        let Self { components, millis } = self;
+        let (hours, minutes, seconds) = match components {
+            TimeComponents::Seconds(seconds) => (0, 0, value(seconds)),
+            TimeComponents::Pair(first, second) => match pair {
+                TimePairMeaning::HoursMinutes => (value(first), value(second), 0),
+                TimePairMeaning::MinutesSeconds => (0, value(first), value(second)),
+            },
+            TimeComponents::HoursMinutesSeconds(hours, minutes, seconds) => {
+                (value(hours), value(minutes), value(seconds))
+            }
+        };
+        TimeValue {
+            hours,
+            minutes,
+            seconds,
+            millis,
         }
-        3 => {
-            let hours: u32 = parts[0].parse().ok()?;
-            let minutes: u32 = parts[1].parse().ok()?;
-            let seconds: u32 = parts[2].parse().ok()?;
-            Some(TimeValue {
-                hours,
-                minutes,
-                seconds,
-                millis,
-            })
+    }
+}
+
+impl WrittenTimePoint<HeaderTimeField> {
+    fn spelling(&self) -> TimeSpelling {
+        if self.millis.is_some() {
+            return TimeSpelling::Outside;
         }
-        _ => None,
+        match &self.components {
+            TimeComponents::Seconds(_) => TimeSpelling::Outside,
+            TimeComponents::Pair(first, second) => {
+                TimeSpelling::TwoFields.with_fields([first, second])
+            }
+            TimeComponents::HoursMinutesSeconds(hours, minutes, seconds) => {
+                TimeSpelling::ThreeFields.with_fields([hours, minutes, seconds])
+            }
+        }
     }
 }
 
@@ -421,18 +555,13 @@ impl crate::model::ValidationTagged for TimeStartValue {
 enum TimeStartState {
     /// Successfully parsed time start.
     Parsed {
-        /// Hours component.
+        /// The numeric point admitted from the source.
         #[span_shift(skip)]
-        hours: u32,
-        /// Minutes component.
+        clock: TimeValue,
+        /// Policy facts computed as the point was admitted.
+        #[semantic_eq(skip)]
         #[span_shift(skip)]
-        minutes: u32,
-        /// Seconds component.
-        #[span_shift(skip)]
-        seconds: u32,
-        /// Optional milliseconds component.
-        #[span_shift(skip)]
-        millis: Option<u32>,
+        assessment: HeaderTimeAssessment,
         /// Original text preserved for roundtrip.
         #[semantic_eq(skip)]
         #[span_shift(skip)]
@@ -449,7 +578,7 @@ pub(crate) struct InvalidTimeStart<'a> {
 }
 
 impl<'a> InvalidTimeStart<'a> {
-    pub(crate) fn into_text(self) -> &'a str {
+    pub(crate) const fn into_text(self) -> &'a str {
         self.text
     }
 }
@@ -457,26 +586,12 @@ impl<'a> InvalidTimeStart<'a> {
 impl TimeStartValue {
     /// Assess syntax and clock bounds without discarding recovery text.
     pub(crate) fn invalidity(&self) -> Option<InvalidTimeStart<'_>> {
-        let text = self.as_str();
-        let invalid = match &self.state {
-            TimeStartState::Unsupported(_) => true,
-            TimeStartState::Parsed {
-                hours,
-                minutes,
-                seconds,
-                millis,
-                ..
-            } => {
-                let clock = TimeValue {
-                    hours: *hours,
-                    minutes: *minutes,
-                    seconds: *seconds,
-                    millis: *millis,
-                };
-                self.violates_depfile_pattern() || !clock.is_in_clock_range()
-            }
+        let text = match &self.state {
+            TimeStartState::Parsed { assessment, .. } if assessment.accepted() => return None,
+            TimeStartState::Parsed { raw, .. } => raw.as_str(),
+            TimeStartState::Unsupported(raw) => raw.as_str(),
         };
-        invalid.then_some(InvalidTimeStart { text })
+        Some(InvalidTimeStart { text })
     }
 
     /// Parse CHAT time start content (`MM:SS`, `HH:MM:SS`, or either with
@@ -484,13 +599,19 @@ impl TimeStartValue {
     ///
     /// The text is parsed or retained as unsupported; a start header with
     /// nothing after its colon is `Header::EmptyContent`, never this value.
+    #[must_use]
     pub fn from_content(value: HeaderText<'_>) -> Self {
-        let state = match parse_time_value(value.as_str()) {
-            Some(tv) => TimeStartState::Parsed {
-                hours: tv.hours,
-                minutes: tv.minutes,
-                seconds: tv.seconds,
-                millis: tv.millis,
+        let state = match HeaderTimeReading::parse(value.as_str(), TimePairMeaning::MinutesSeconds)
+        {
+            Some(reading) => TimeStartState::Parsed {
+                clock: reading.value,
+                assessment: HeaderTimeAssessment {
+                    template: match reading.spelling {
+                        TimeSpelling::TwoFields | TimeSpelling::ThreeFields => TemplateFit::Fits,
+                        TimeSpelling::Outside => TemplateFit::Outside,
+                    },
+                    bounds: ClockBounds::of(reading.value),
+                },
                 raw: SmolStr::from(value.as_str()),
             },
             None => TimeStartState::Unsupported(value.as_non_empty().into_owned()),
@@ -500,25 +621,16 @@ impl TimeStartValue {
 
     /// Parsed components, absent for unsupported text.
     /// The returned copy cannot change the source value's classification.
-    pub fn time(&self) -> Option<TimeValue> {
+    #[must_use]
+    pub const fn time(&self) -> Option<TimeValue> {
         match &self.state {
-            TimeStartState::Parsed {
-                hours,
-                minutes,
-                seconds,
-                millis,
-                ..
-            } => Some(TimeValue {
-                hours: *hours,
-                minutes: *minutes,
-                seconds: *seconds,
-                millis: *millis,
-            }),
+            TimeStartState::Parsed { clock, .. } => Some(*clock),
             TimeStartState::Unsupported(_) => None,
         }
     }
 
     /// Returns the time start as a string.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match &self.state {
             TimeStartState::Parsed { raw, .. } => raw.as_str(),
@@ -540,26 +652,20 @@ impl TimeStartValue {
     /// - `MM:SS`
     ///
     /// Anything else, millisecond suffix, range form, bare seconds,
-    /// is rejected by CLAN CHECK. `Unsupported` is already caught by
-    /// `has_validation_issue()`, so this method returns `false` for
-    /// it to avoid double-reporting.
-    pub fn violates_depfile_pattern(&self) -> bool {
-        let TimeStartState::Parsed { raw, .. } = &self.state else {
-            return false;
-        };
-        let raw = raw.as_str();
-        // HH:MM:SS or MM:SS, no dots, no hyphens, exactly 2 or 3
-        // colon-separated numeric components.
-        if raw.contains('.') || raw.contains('-') {
-            return true;
-        }
-        if is_hms_strict(raw) {
-            return false;
-        }
-        if is_hm_strict(raw) {
-            return false;
-        }
-        true
+    /// is rejected by CLAN CHECK. Unsupported text has no parsed shape,
+    /// so this method returns `false` for it.
+    #[must_use]
+    pub const fn violates_depfile_pattern(&self) -> bool {
+        matches!(
+            &self.state,
+            TimeStartState::Parsed {
+                assessment: HeaderTimeAssessment {
+                    template: TemplateFit::Outside,
+                    ..
+                },
+                ..
+            }
+        )
     }
 }
 

@@ -9,10 +9,11 @@ toolchain, native dependencies and package-specific first checks. A full
 workspace build includes the desktop app and its platform prerequisites;
 it is not the minimum setup for every parser or documentation change.
 Regenerating derived artifacts with `just regen`, which a grammar, spec or
-registry change requires, needs two pinned generator checkouts: the
-Tree-sitter build named by `TREE_SITTER_DIR` (at `tree-sitter-revision`) and
-the traversal generator named by `TSGU_DIR` (at `tsgu-revision`). Neither
-variable has a default, and `just gate` needs `TREE_SITTER_DIR` too. Setup
+registry change requires, needs two pinned producers: the upstream
+Tree-sitter executable named by `TREE_SITTER_STOCK_CLI` (at the release in
+`tree-sitter-version`) and the traversal generator checkout named by
+`TSGU_DIR` (at `tsgu-revision`). Neither variable has a default, and
+`just gate` needs both. Setup
 and the [Grammar Workflow](book/src/contributing/grammar-workflow.md) describe
 both.
 
@@ -54,16 +55,17 @@ High-friction rules to know up front:
 - **Types are the primary documentation.** Newtype every stable
   domain boundary; never raw `String`/`&str`/`bool` at a seam.
 - **Specs are the source of truth for CHAT format behavior.** Edit
-  `spec/constructs/` or `spec/errors/`, then regenerate tests via
-  the spec-tooling workflow.
+  a notation's or a rule's example files and claim table under
+  `spec/notation/<name>/` or `spec/rules/<CODE>/` (checked as they are by
+  `just examples`).
 
 ## CI
 
 The [CI and Release guide](book/src/contributing/ci-and-release.md) describes
 the workflow roles. `just gate` is the local counterpart of per-push CI,
 including doctests, both Rust workspaces, generated-artifact checks and the
-book. Clippy and the feature-off build belong to `just release-lint`, not an
-extra gate on every edit. The workflow files and `justfile` own the exact
+book, and Clippy over both workspaces with `-D warnings`. The feature-off
+build belongs to `just release-lint`. Neither is a per-edit check. The workflow files and `justfile` own the exact
 command set; a local pass does not certify every supported platform.
 
 Before pushing, run `just gate` on the final source, then commit those same

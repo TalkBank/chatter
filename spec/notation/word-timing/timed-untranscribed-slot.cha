@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	timed-untranscribed-slot, audio
+*CHI:	one www two .
+%wor:	one 0_100 www 100_200 two 250_300 .
+@End

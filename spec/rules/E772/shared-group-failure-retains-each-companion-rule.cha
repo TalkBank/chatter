@@ -1,0 +1,14 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@Media:	shared-group-failure-retains-each-companion-rule, audio
+*CHI:	a . 0_10
+%mod:	a
+%modsyl:	a:N
+%pho:	‹a (.)›
+%phosyl:	a:N
+%phoaln:	a↔a
+%phoint:	a 0_10
+@End

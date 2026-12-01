@@ -10,3 +10,6 @@ pub mod phon_tier_labels;
 
 #[allow(missing_docs)]
 pub mod symbol_sets;
+
+/// Canonical standard-dependent-tier identities.
+pub mod dependent_tier_labels;

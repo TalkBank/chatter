@@ -19,6 +19,7 @@ use serde_json::Value;
 use talkbank_parser_tests::test_error::TestError;
 use tempfile::tempdir;
 
+use crate::common::json_output::CompletedValidation;
 use crate::common::{
     CliHarness, assert_failure, assert_success, parse_json, stderr_string, stdout_string,
     write_fixture,
@@ -63,13 +64,25 @@ fn cache_stats_json(harness: &CliHarness) -> Result<Value, TestError> {
     parse_json(&stats)
 }
 
-fn first_file_event(events: &[Value]) -> Result<&Value, TestError> {
-    events
-        .iter()
-        .find(|event| event["type"].as_str() == Some("file"))
-        .ok_or_else(|| TestError::Failure("missing file event in validation JSONL".to_string()))
-}
+// Test concurrency chatter-stateful-cli-integration-isolation: each journey is sequential within
+// isolated test roots. Unix-only link contracts use platform cfg. All environment overrides are
+// child-local.
 
+// Test state chatter-stateful-cli-integration-state: unique native harness homes, caches and
+// temporary corpus trees. Alias contracts require actual inode or symlink behavior. Cache
+// contracts deliberately retain actual SQLite for cross-process persistence.
+
+/// Guards: Audit reuses valid cache rows and reexamines invalid rows
+/// Kind: journey
+/// Not a type: CliHarness binds executable selection and isolated native state. AuditAlias closes
+///   same-path, hard-link and symbolic-link setup. Cache verdict policy already has a typed
+///   in-memory double in the runner contracts. These native journeys qualify real command wiring
+///   and SQLite/filesystem effects. CompletedValidation consumes single-file streams before
+///   exposing cache observations. Actual primed SQLite state must yield one cache hit and one miss,
+///   publish only the invalid file record and retain exactly two database entries across child
+///   processes.
+/// State: [chatter-stateful-cli-integration-state]
+/// Concurrency: [chatter-stateful-cli-integration-isolation]
 #[test]
 fn audit_mode_reuses_cached_valid_results_without_cache_writes() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -125,6 +138,16 @@ fn audit_mode_reuses_cached_valid_results_without_cache_writes() -> Result<(), T
     Ok(())
 }
 
+/// Guards: Completed audit publication replaces an existing report exactly
+/// Kind: contract
+/// Not a type: CliHarness binds executable selection and isolated native state. AuditAlias closes
+///   same-path, hard-link and symbolic-link setup. Cache verdict policy already has a typed
+///   in-memory double in the runner contracts. These native journeys qualify real command wiring
+///   and SQLite/filesystem effects. CompletedValidation consumes single-file streams before
+///   exposing cache observations. The real staged writer must replace stale report bytes with one
+///   valid E502 JSONL record after a complete invalid-corpus run.
+/// State: [chatter-stateful-cli-integration-state]
+/// Concurrency: [chatter-stateful-cli-integration-isolation]
 #[test]
 fn audit_mode_overwrites_existing_output_file() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -165,6 +188,16 @@ enum AuditAlias {
     SymbolicLink,
 }
 
+/// Guards: Unreadable source reaches native audit accounting and stderr
+/// Kind: contract
+/// Not a type: CliHarness binds executable selection and isolated native state. AuditAlias closes
+///   same-path, hard-link and symbolic-link setup. Cache verdict policy already has a typed
+///   in-memory double in the runner contracts. These native journeys qualify real command wiring
+///   and SQLite/filesystem effects. CompletedValidation consumes single-file streams before
+///   exposing cache observations. A genuinely missing source path must return exit one, name the
+///   path and read failure, publish an empty report and count one failed file in text output.
+/// State: [chatter-stateful-cli-integration-state]
+/// Concurrency: [chatter-stateful-cli-integration-isolation]
 #[test]
 fn audit_mode_reports_unreadable_input_on_stderr() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -225,23 +258,65 @@ fn audit_alias_preserves_input(alias: AuditAlias) -> Result<(), TestError> {
     Ok(())
 }
 
+/// Guards: Same-path audit destination is refused before source mutation
+/// Kind: contract
+/// Not a type: CliHarness binds executable selection and isolated native state. AuditAlias closes
+///   same-path, hard-link and symbolic-link setup. Cache verdict policy already has a typed
+///   in-memory double in the runner contracts. These native journeys qualify real command wiring
+///   and SQLite/filesystem effects. CompletedValidation consumes single-file streams before
+///   exposing cache observations. Real argument admission must reject an output path equal to the
+///   source and preserve its exact bytes before validation discovery starts.
+/// State: [chatter-stateful-cli-integration-state]
+/// Concurrency: [chatter-stateful-cli-integration-isolation]
 #[test]
 fn audit_mode_refuses_input_as_report_before_truncation() -> Result<(), TestError> {
     audit_alias_preserves_input(AuditAlias::SamePath)
 }
 
+/// Guards: Hard-linked audit destination preserves every discovered source
+/// Kind: contract
+/// Not a type: CliHarness binds executable selection and isolated native state. AuditAlias closes
+///   same-path, hard-link and symbolic-link setup. Cache verdict policy already has a typed
+///   in-memory double in the runner contracts. These native journeys qualify real command wiring
+///   and SQLite/filesystem effects. CompletedValidation consumes single-file streams before
+///   exposing cache observations. Real inode identity across a directory-discovered input and
+///   report alias must be refused before any source or alias bytes change.
+/// State: [chatter-stateful-cli-integration-state]
+/// Concurrency: [chatter-stateful-cli-integration-isolation]
 #[test]
 fn audit_mode_refuses_hard_link_to_directory_discovered_input() -> Result<(), TestError> {
     audit_alias_preserves_input(AuditAlias::HardLink)
 }
 
 #[cfg(unix)]
+/// Guards: Symbolic-link audit destination cannot truncate its target source
+/// Kind: contract
+/// Not a type: CliHarness binds executable selection and isolated native state. AuditAlias closes
+///   same-path, hard-link and symbolic-link setup. Cache verdict policy already has a typed
+///   in-memory double in the runner contracts. These native journeys qualify real command wiring
+///   and SQLite/filesystem effects. CompletedValidation consumes single-file streams before
+///   exposing cache observations. The actual Unix symlink resolution and command adapter must
+///   detect the alias and preserve target and link-read bytes before discovery.
+/// State: [chatter-stateful-cli-integration-state]
+/// Concurrency: [chatter-stateful-cli-integration-isolation]
 #[test]
 fn audit_mode_refuses_symlink_to_input() -> Result<(), TestError> {
     audit_alias_preserves_input(AuditAlias::SymbolicLink)
 }
 
 /// Cache initialization failure must preserve validation and JSON diagnostics.
+/// Guards: Unavailable cache emits structured warning without changing validation results
+/// Kind: contract
+/// Not a type: CliHarness binds executable selection and isolated native state. AuditAlias closes
+///   same-path, hard-link and symbolic-link setup. Cache verdict policy already has a typed
+///   in-memory double in the runner contracts. These native journeys qualify real command wiring
+///   and SQLite/filesystem effects. CompletedValidation consumes single-file streams before
+///   exposing cache observations. A real regular file blocking the cache directory must preserve
+///   both valid and invalid verdicts, emit one initialize warning and report zero consultations
+///   with a null hit rate. A cache double cannot qualify directory creation failure and JSON
+///   routing.
+/// State: [chatter-stateful-cli-integration-state]
+/// Concurrency: [chatter-stateful-cli-integration-isolation]
 #[test]
 fn unavailable_cache_preserves_json_validation_results() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -288,6 +363,16 @@ fn unavailable_cache_preserves_json_validation_results() -> Result<(), TestError
     Ok(())
 }
 
+/// Guards: Cache refresh clears one directory without clearing its textual neighbor
+/// Kind: journey
+/// Not a type: CliHarness binds executable selection and isolated native state. AuditAlias closes
+///   same-path, hard-link and symbolic-link setup. Cache verdict policy already has a typed
+///   in-memory double in the runner contracts. These native journeys qualify real command wiring
+///   and SQLite/filesystem effects. CompletedValidation consumes single-file streams before
+///   exposing cache observations. Real corpus and corpus-shadow paths must retain separate SQLite
+///   identities through refresh, report one clear record on stdout and remain cache hits afterward.
+/// State: [chatter-stateful-cli-integration-state]
+/// Concurrency: [chatter-stateful-cli-integration-isolation]
 #[test]
 fn validate_force_respects_directory_boundaries_for_cache_clears() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -350,8 +435,8 @@ fn validate_force_respects_directory_boundaries_for_cache_clears() -> Result<(),
         &shadow_after_force,
         "shadow file should stay cached after unrelated --force",
     );
-    let shadow_events = crate::common::parse_json_lines(&shadow_after_force.stdout)?;
-    let shadow_file = first_file_event(&shadow_events)?;
+    let shadow_events = CompletedValidation::admit(shadow_after_force)?.into_single()?;
+    let shadow_file = shadow_events.file();
     assert_eq!(shadow_file["status"].as_str(), Some("valid"));
     assert_eq!(shadow_file["cache_hit"].as_bool(), Some(true));
 
@@ -360,14 +445,25 @@ fn validate_force_respects_directory_boundaries_for_cache_clears() -> Result<(),
         &corpus_after_force,
         "forced directory should repopulate its cache entry",
     );
-    let corpus_events = crate::common::parse_json_lines(&corpus_after_force.stdout)?;
-    let corpus_file = first_file_event(&corpus_events)?;
+    let corpus_events = CompletedValidation::admit(corpus_after_force)?.into_single()?;
+    let corpus_file = corpus_events.file();
     assert_eq!(corpus_file["status"].as_str(), Some("valid"));
     assert_eq!(corpus_file["cache_hit"].as_bool(), Some(true));
 
     Ok(())
 }
 
+/// Guards: Alignment coverage retains separate persisted validation cache entries
+/// Kind: journey
+/// Not a type: CliHarness binds executable selection and isolated native state. AuditAlias closes
+///   same-path, hard-link and symbolic-link setup. Cache verdict policy already has a typed
+///   in-memory double in the runner contracts. These native journeys qualify real command wiring
+///   and SQLite/filesystem effects. CompletedValidation consumes single-file streams before
+///   exposing cache observations. The actual skip-alignment command must cache an unverified basic result
+///   while full alignment remains invalid, then reuse only the basic row. The pure cache double
+///   covers row policy while these processes qualify option wiring and persistence.
+/// State: [chatter-stateful-cli-integration-state]
+/// Concurrency: [chatter-stateful-cli-integration-isolation]
 #[test]
 fn skip_alignment_uses_distinct_cache_entries() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -377,9 +473,9 @@ fn skip_alignment_uses_distinct_cache_entries() -> Result<(), TestError> {
     let skip_alignment =
         harness.run_validate(&file_path, &["--skip-alignment", "--format", "json"])?;
     assert_success(&skip_alignment, "validate --skip-alignment --format json");
-    let skip_alignment_events = crate::common::parse_json_lines(&skip_alignment.stdout)?;
-    let skip_alignment_file = first_file_event(&skip_alignment_events)?;
-    assert_eq!(skip_alignment_file["status"].as_str(), Some("valid"));
+    let skip_alignment_events = CompletedValidation::admit(skip_alignment)?.into_single()?;
+    let skip_alignment_file = skip_alignment_events.file();
+    assert_eq!(skip_alignment_file["status"].as_str(), Some("unverified"));
     assert_eq!(skip_alignment_file["cache_hit"].as_bool(), Some(false));
 
     let stats_after_skip = cache_stats_json(&harness)?;
@@ -387,8 +483,8 @@ fn skip_alignment_uses_distinct_cache_entries() -> Result<(), TestError> {
 
     let aligned = harness.run_validate(&file_path, &["--format", "json"])?;
     assert_failure(&aligned, "validate with alignment should still fail");
-    let aligned_events = crate::common::parse_json_lines(&aligned.stdout)?;
-    let aligned_file = first_file_event(&aligned_events)?;
+    let aligned_events = CompletedValidation::admit(aligned)?.into_single()?;
+    let aligned_file = aligned_events.file();
     assert_eq!(aligned_file["status"].as_str(), Some("invalid"));
 
     let stats_after_aligned = cache_stats_json(&harness)?;
@@ -401,9 +497,12 @@ fn skip_alignment_uses_distinct_cache_entries() -> Result<(), TestError> {
         "skip-alignment should reuse its own cached validation entry",
     );
     let skip_alignment_again_events =
-        crate::common::parse_json_lines(&skip_alignment_again.stdout)?;
-    let skip_alignment_again_file = first_file_event(&skip_alignment_again_events)?;
-    assert_eq!(skip_alignment_again_file["status"].as_str(), Some("valid"));
+        CompletedValidation::admit(skip_alignment_again)?.into_single()?;
+    let skip_alignment_again_file = skip_alignment_again_events.file();
+    assert_eq!(
+        skip_alignment_again_file["status"].as_str(),
+        Some("unverified")
+    );
     assert_eq!(skip_alignment_again_file["cache_hit"].as_bool(), Some(true));
 
     Ok(())

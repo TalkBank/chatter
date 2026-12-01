@@ -33,8 +33,11 @@ fn codes_for(main_tier_line: &str) -> Vec<String> {
     if let talkbank_model::ParseOutcome::Parsed(mut chat_file) =
         parser.parse_chat_file(&source, 0, &errors)
     {
-        chat_file
-            .validate_with_alignment(&errors, talkbank_model::model::TranscriptName::Anonymous);
+        chat_file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            talkbank_model::model::TranscriptName::Anonymous,
+        );
     }
     errors
         .into_vec()
@@ -44,6 +47,13 @@ fn codes_for(main_tier_line: &str) -> Vec<String> {
 }
 
 /// A `[` inside a replacement makes the construct invalid, and re2c must say so.
+/// Guards: nested malformed replacement reports invalidity instead of silent recovery
+/// Kind: boundary
+/// Not a type: Native parsing retains explicit recovery and completed diagnostic codes; bracket
+///   shape cannot be inferred from the existence of a recovered model. Unmatched bracket bytes must
+///   emit actual native findings.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_bracket_inside_a_replacement_is_not_silently_swallowed() {
     let codes = codes_for("*CHI:\tword [: a [* b] .");
@@ -56,6 +66,13 @@ fn a_bracket_inside_a_replacement_is_not_silently_swallowed() {
 
 /// The utterance-initial case must not be diagnosed as "no preceding text",
 /// which is true of a DIFFERENT construct from the one that was written.
+/// Guards: unclosed replacement is not misdiagnosed as E759
+/// Kind: policy
+/// Not a type: Native parsing retains explicit recovery and completed diagnostic codes; bracket
+///   shape cannot be inferred from the existence of a recovered model. A well-formed annotation
+///   with no antecedent and malformed syntax have distinct diagnostic ownership.
+/// State: none
+/// Concurrency: none
 #[test]
 fn an_unclosed_replacement_is_not_reported_as_a_missing_antecedent() {
     let codes = codes_for("*CHI:\t[: unclosed replacement [* error] .");

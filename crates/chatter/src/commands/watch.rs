@@ -6,9 +6,9 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use crossbeam_channel::{Sender, select, unbounded};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -293,6 +293,15 @@ impl Watched {
 mod tests {
     use super::*;
 
+    /// Guards: selected create/remove events and monitor faults survive while foreign paths are
+    ///   ignored
+    /// Kind: contract
+    /// Not a type: WatchScope admits canonical scope and registration mode once; closed WatchEvent
+    ///   retains selected changes or native monitor failure. Actual scope canonicalization and
+    ///   notify callback values require adapter admission.
+    /// State: One temporary real file supplies canonical path identity; notify event policy uses
+    ///   typed callback observations and a local channel, not an OS watcher.
+    /// Concurrency: Owned file/channel, no shared monitor or global state.
     #[test]
     fn selected_path_events_and_monitor_errors_are_preserved() {
         let directory = tempfile::tempdir().expect("watch scope");

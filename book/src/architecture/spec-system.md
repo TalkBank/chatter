@@ -3,8 +3,8 @@
 **Status:** Current
 **Last modified:** {{git-dates:page}}
 
-`spec/` owns authored construct examples, diagnostic contracts and the code
-registry. These contracts guide implementation; observed output does not define
+`spec/` owns authored construct examples, diagnostic contracts (the rule,
+notation and gallery example directories) and the code registry. These contracts guide implementation; observed output does not define
 CHAT validity. Some tests, fixtures and error documentation are generated from
 them, alongside hand-written tests and reference data. Change a generated
 artifact's owner rather than hand-editing its output.
@@ -22,125 +22,121 @@ just spec-status
 ```
 
 It reports, derived from the same code the gates use rather than from prose:
-how many specs exist and what status they declare, how many examples are
-verified, how many are deferred, **how many assert nothing at all**, the state
-of CLAN CHECK parity, and which check covers which artifact. If this page and
+how many rule pages exist and the registry status of each one's code, how
+many example files they hold, the state of CLAN CHECK parity, and which check
+covers what. Whether each example's claim holds is `just examples`'s answer. If this page and
 that command disagree, investigate both against the source contracts. A report
 describes observations; it does not decide whether behavior is correct.
 
-## The two kinds of spec
+## The specification's sources
 
-### Construct specs, `spec/constructs/`
+Every example in the specification is a real, standalone CHAT file in an
+example directory, judged where it is. Until 2026-11-27 there was a second
+kind, fenced fragments under `spec/constructs/` with expected Tree-sitter
+trees, from which a generator wrote the grammar corpus and a Rust table
+checked only for a clean parse. Each of those constructs moved into a
+`spec/notation/` directory, where it is validated on both parsers, its
+models compared, its round trips and CLAN CHECK run, and the generator, its
+templates and its outputs were deleted. Tree-sitter's own tests are the
+hand-maintained cases under `grammar/test/corpus/manual/`, which pin the
+tree shape of every node kind the examples reach.
 
-A valid CHAT fragment and the tree it must parse to.
+### Example directories, `spec/rules/`, `spec/notation/`, `spec/gallery/`
 
-````markdown
-# languages_single
+Diagnostic contracts are real, standalone CHAT files with authored claims,
+one directory per rule or notation:
 
-@Languages header with single language code
+- `rules/<CODE>/`: the examples for one error code, invalid cases beside
+  their repairs, plus valid controls;
+- `notation/<name>/`: valid examples of one notation;
+- `gallery/`: short realistic transcripts that combine notations.
 
-## Input
+Each directory's `README.md` explains the rule or notation (a rule page's
+first line is `# <CODE>: <title>`) and holds a table whose header is exactly
+`File | What it shows | Must report`, one row per `.cha` file in the
+directory, searched recursively:
 
-```languages_header
-@Languages:	eng
+```markdown
+| File | What it shows | Must report |
+| --- | --- | --- |
+| `two-form-markers-on-one-word.cha` | Two form markers on one word | E203 line 6 |
+| `one-form-marker-before-a-part-of-speech.cha` | One form marker before a part of speech | nothing |
 ```
 
-## Expected CST
+The last cell is the claim: `nothing` (no diagnostic of any severity), or the
+decided diagnostics separated by `;`, each `E### line N` or `E### end of
+file`. A person writes every claim; no tool writes one.
+`talkbank_parser_tests::example_claims` admits a page (`ExampleDirectory::load`)
+and refuses a malformed cell, a duplicate row, a row without a file and a file
+without a row before anything runs.
 
-```cst
-(languages_header
-  (languages_prefix)
-  ...
-)
-```
+### How a claim is judged
 
-## Metadata
+The example harness
+(`cargo test -p talkbank-parser-tests --test integration example_specification`,
+or `just examples`) validates every file through the same runner `chatter
+validate` uses, once per parser, and judges each report against its claim
+(`example_claims::judge`):
 
-- **Level**: header
-- **Category**: header
-````
+- Tree-sitter must flag each place that claims an error, and report any
+  claimed warning by code and place. For a file claimed valid, reports must
+  stay at claimed places. A `nothing` claim requires silence;
+- re2c is judged by verdict only: on a file claimed invalid some error
+  anywhere in the file suffices, whatever its code or place, because
+  identical codes and places across backends are a non-goal; on a file
+  claimed valid it may report no error, and on a `nothing` claim nothing at
+  all.
 
-The `Input` fence label (`languages_header`, `main_tier`, `utterance`,
-`standalone_word`, ...) names a **template** in `spec/tools/templates/` that
-wraps the fragment in a complete CHAT file, because tree-sitter parses
-documents rather than fragments. A label with no matching `.tera` template is
-an error; add the template.
+Every example claimed `nothing` must also survive the CHAT roundtrip and a
+JSON roundtrip. Every example is also validated with CRLF and with CR line
+endings (`EndingJudgment`): an example claimed invalid must still report
+some error, whatever its codes or places, since which diagnostics report an
+invalid file is detail; any other example must report exactly what it
+reports with LF, so a `nothing` example reports nothing under every ending.
+`just examples-check` holds every example the page
+calls valid against the newest CLAN CHECK; an acceptance CHECK disputes needs
+a reason in `spec/check-divergences.toml`.
 
-For fragment specs, the current corpus emitter parses the wrapped input and
-derives its full-document CST from that parse. The generated corpus fixture
-pins this observed tree, but the emitter does not compare it with the authored
-fragment's `Expected CST` block. That block still needs review against a real
-parse; passing generated tests or artifact currency does not prove it agrees.
-Full-document specs supply their authored full CST instead.
+One population serves every reader that needs "all the spec examples":
+`example_claims::every_committed_example()` admits every page and resolves
+each example's rule profile, and the harness, the error-node oracle, the
+re2c parity corpus and the async-admission contract all read it rather than
+walking `spec/` themselves.
 
-### Error specs, `spec/errors/`
+### What comes from outside the table
 
-Diagnostic-rule examples and their claims, including invalid cases, legal
-controls and reviewed subsumption cases. Everything declared lives in
-`+++` TOML frontmatter; everything published as prose lives in the body.
-
-````markdown
-+++
-code = 'E207'
-name = 'Unknown scoped annotation marker'
-
-[[example]]
-source = 'E2xx_word_errors/E207_multiple_form_types.cha'
-level = 'word'
-claim = 'violates'
-chat = '''
-@UTF8
-@Begin
-@Languages:	eng
-@Participants:	CHI Target_Child
-@ID:	eng|corpus|CHI|||||Target_Child|||
-*CHI:	word@zz .
-@End
-'''
-+++
-
-## Description
-
-Unknown scoped annotation marker.
-````
-
-## What every field actually does
-
-The fields are not decoration. Each one changes what is checked. The
-authoritative list, with types, is `talkbank_spec_vocabulary::frontmatter`,
-which refuses an unrecognised key at load; this table says what each field
-DOES, which a type cannot.
-
-| Field | Effect |
-|-------|--------|
-| `code` | The code the spec DOCUMENTS; names the generated tests, and is resolved against `spec/codes/error-codes.toml` at load, so a spec naming an unregistered code does not load. |
-| `name` | The human-readable title used in generated error documentation. |
-| `status_note` | A human's adjudication of the code's current state. Prose, published nowhere, read by people. |
-| `example.chat` | The input itself, a whole CHAT file. Required: an example without one is not an example. |
-| `example.source` | The fixture the example came from. **Its stem NAMES the transcript**, see below. |
-| `example.title`, `example.notes` | Prose about this example, read by people. |
-| `example.claim` | What the example asserts: `violates`, `legal`, or `subsumed_by <code(s)>`. REQUIRED, and both halves are enforced (absences included), see below. |
-| `example.level` | Where THIS example's fault is (`word`, `tier`, `utterance`, `header`, `file`). Required per example: a code like E519 is violated at header level in one example and at utterance level in another, so the fault site is a fact about the example, not the code. The page's Level line renders the distinct set. |
-
-Two prose sections are published as well as read by humans:
-
-| Section | Effect |
-|---------|--------|
-| `## Description` | Published verbatim, markdown and paragraph breaks intact, as the page's description. Required. |
-| `## CHAT Rule` | Published verbatim as the page's `## CHAT Rule` section: what CHAT requires, and therefore what a maintainer must write instead. Optional; a spec without one publishes no such section. |
-| `## Expected Behavior`, `## Notes` | Prose for whoever opens the spec file. Read by no tool. |
-
-Write the RULE in `## CHAT Rule`, not a bare manual link. The pages exist so a
-data maintainer can fix a file without reading the validator's source.
+- **Rule profile.** A rule directory's examples run under the rule selection
+  its code's registry entry names (`rules = "strict_linkers"` runs them as
+  `chatter validate --strict-linkers` would); notation and gallery pages use
+  the default. The type is `talkbank_spec_vocabulary::rule_profile::RuleProfile`.
+- **Transcript names.** A file is validated under its own stem, which rules
+  about the file's own name (E531, W109, W110) compare against. Where the name
+  under test cannot be a tracked file name (a decomposed Unicode spelling, or
+  two names differing only in case), the optional `transcript-names.toml`
+  maps the file to the name it is validated under, and the harness judges a
+  copy written under that name.
+- **Known failures.** An example a parser does not yet satisfy is listed in
+  `spec/known-failures.toml` with the reason and an owner. A listed example
+  that passes fails the run until its entry is removed, so the list only
+  shrinks by being kept true.
+- **No example.** A code the registry marks `unreachable_from_chat` may have
+  a page with an empty table; any other code must list at least one file.
 
 ### `kind` and `status` are facts about a CODE, and live in the registry
 
-Both are properties of the CODE, not of a document about it, so a code with
-several spec files has one `kind` and one `status`. They live in
+Both are properties of the CODE, not of a document about it. They live in
 [`spec/codes/error-codes.toml`](#the-code-registry), one entry per code, and a
-spec reaches them through the code it names. This removes separately authored
-status/kind copies. Generated Rust still needs to be current, and declared
-implementation status still needs behavioral evidence.
+rule page reaches them through the code its directory is named for. Generated
+Rust still needs to be current, and declared implementation status still
+needs behavioral evidence: the error-code demonstration gate fails when an
+implemented code is named by no claim the harness holds, or when a code the
+registry calls not implemented, deprecated or unreachable is named by one.
+
+The old `spec/errors/*.md` pages, with `+++` TOML frontmatter and
+`[[example]]` entries, were retired on 2026-11-25, together with the fixture
+corpus generated from them and the observation snapshot of what fired on
+their examples. The claim tables are the one record of what fires on each
+example now.
 
 ## The code registry
 
@@ -172,125 +168,41 @@ RETIRED number brought back; the load error names the retirement's own
 recorded reason. Reusing a retired number such as `W210`, `W601` or `E754` is
 therefore unrepresentable.
 
-What the registry deliberately does NOT own is whether a code is DOCUMENTED.
-That is a coverage question, and `error_code_specs` asks it as one: a variant
-with no spec file is a coverage gap, not a vocabulary divergence.
+Registry loading has distinct wire and admitted representations. Private
+`CodeDefinition` values hold the decoded fields. Consuming registry admission
+checks uniqueness and retirement while moving each definition into a sealed
+`CodeEntry`. The public entry type has private fields and implements no
+deserialization. Successful `CodeRegistry` values expose the admitted entries.
+Failed admission drops partially built entries and returns its classified error.
 
-### A field has no position
-
-An example is one value that carries its own input and its own declared
-fields, so there is no fence for a field to be on the wrong side of, and no
-placement rule to remember. It is the clearest example in this system of a
-type removing a rule rather than a document restating one.
-
-### Every example carries a CLAIM, and absences are assertable
-
-Each example declares one of:
-
-```toml
-claim = 'violates'                         # the spec's code MUST appear
-claim = 'legal'                            # the spec's code MUST NOT appear
-claim = { subsumed_by = 'E316' }           # E316 appears; this code does not
-claim = { subsumed_by = ['E246', 'E249'] } # all listed appear; this code does not
+```mermaid
+flowchart TD
+    text[TOML bytes] --> definitions[Private CodeDefinition values]
+    definitions --> admission[Consuming registry admission]
+    admission --> refused[RegistryError]
+    admission --> registry[CodeRegistry]
+    registry --> entries[Registered CodeEntry values]
+    entries --> status[Runtime status admission]
+    status --> runtime[RuntimeCode]
+    entries --> docs[Documented metadata]
 ```
 
-The claim is REQUIRED: an example that asserts nothing is unwritable.
+Entry construction shares the cross-entry checking traversal. Retirement
+lookups borrow codes and reason text from the retained retirement records.
+Identifier and code lookup keys remain owned for the duration of the admission
+pass. A downstream compile-fail contract guards the public deserialization
+boundary. Raw TOML tests establish the remaining wire and cross-entry policies.
 
-Extra emitted codes are fine (one malformed line legitimately raises several
-diagnostics); the exact per-stage sets are the observation snapshot's
-business. The NEGATIVE half is assertable: `legal` and the own-code-absent
-part of `subsumed_by` assert that a code is NOT emitted. A spec whose examples
-are all `subsumed_by` is the parser-specificity worklist, verifiable against
-the snapshot; `coverage --errors` lists it.
-
-Reading a spec: `subsumed_by` is a reviewed expectation, not an instruction to
-copy whatever the parser currently emits. Read the Description, CHAT Rule and
-recorded rationale. An alternative code may be an intentional architectural
-disposition, a fixture problem or an implementation gap; its presence alone
-does not decide which. Broad parse rejection does not prove a more specific
-rule was checked. Preserve accepted dispositions unless contrary evidence
-reopens them, and adjudicate new mismatches before changing claims or code.
-
-### There is no `layer` field, and the runner is total
-
-Which stage catches a rule is not authored; it is an OBSERVATION, recorded per
-example in `spec/observations/example-diagnostics.json`. Every example is a
-fixture, and the fixture runner collects BOTH stages' codes against a real
-file, so there is no stage a declared code can hide in (some examples' codes
-are genuinely SPLIT across stages, which no per-stage harness could assert).
-Error specs have no string-based per-stage tests; the fixture runner plus the
-observation snapshot cover them.
-
-Tree-sitter corpus membership is derived from the snapshot: an example joins
-iff it produced parse-stage diagnostics, so there is structure to pin.
-
-### `status` controls implementation checking, not every regression contract
-
-| Value | Effect |
-|-------|--------|
-| `implemented` | Examples are verified. |
-| `not_implemented` | The default fixture evaluator defers implementation checking; the separate deferred-spec test checks legal/subsumption claims and refuses observed own-code emission. |
-| `deprecated`, `unreachable_from_chat` | Implementation is deferred; legal/subsumption regression claims remain checked. |
-| **absent** | REFUSED: `spec/codes/error-codes.toml` fails to load, naming the entry. |
-
-Declared per CODE, in the registry, with no default: `implemented` means
-someone decided it once for the code, rather than each of its spec files
-claiming it separately.
-
-Changing registry status to `implemented` admits its examples to the default
-claim evaluator. There are no generated per-error Rust tests to un-ignore:
-`generated_error_tests_body.rs` is a retired output. Regenerate affected
-artifacts and run the relevant claim contracts in the same change.
-
-Deferred code status is not a count of missing validation rules. Run
-`cargo run --manifest-path spec/Cargo.toml --bin spec_status -- --deferred`
-to see each authored claim beside its observed codes. This view distinguishes
-verified legal/subsumption claims and planned violation claims using the claim's
-shared evaluator. The command and deferred-spec regression test share one report
-admission: a contradicted claim or observed deferred code refuses the report,
-names the affected example and makes the command exit nonzero. A verified
-alternate diagnostic does not reactivate that code; an observed emission of
-the deferred code instead requires status review.
-
-### `source` names the transcript
-
-Some CHAT rules are about the file's own name: E531 requires the `@Media`
-header's filename to match the transcript's stem. The example runner therefore
-names each transcript after the stem of its `source`, and an example with no
-`source` is anonymous, so those rules do not run for it.
-
-The backend-parity harness also preserves this context: its input owns both
-CHAT text and the declared source path, and performs contextual validation for
-either parser. A measurement regression checks mismatching, matching, and
-anonymous source names through both backends.
-
-A `legal` claim asserts absence of this spec's own code. It does not assert that
-other rules accept the input or that parsing required no recovery. For example,
-E758's malformed-content controls retain their content diagnostics while proving
-there is no space directly after the tab. Serialization-equivalence assertions
-must distinguish clean parsing from recovery.
-
-## The observation snapshot
-
-`spec/observations/example-diagnostics.json` (generated, gated) records, for
-every example of every spec, the exact diagnostic codes the current binary
-produces, split by the stage (parse or validation) that emitted them. It
-covers every spec regardless of `status`, because an observation is not an
-assertion. A deferred rule's own code may be absent while other codes fire;
-record the actual output rather than substituting an empty observation.
-
-It is the regression instrument for the spec suite: **a diff in this file
-is a review event**, and every changed entry is adjudicated INTENDED (the
-behaviour change was the point; commit the regenerated snapshot in the same
-change) or UNINTENDED (a regression; fix the code, never the snapshot). It is
-also what makes a `subsumed by` claim verifiable and what the layer-of-capture
-question is answered from, observed rather than authored.
+What the registry deliberately does NOT own is whether a code is DOCUMENTED.
+That is a coverage question, and `error_code_specs` asks it as one: a variant
+with no `spec/rules/<CODE>/README.md` is a coverage gap, not a vocabulary
+divergence.
 
 ## What is generated, and by what
 
 `just spec-gen` regenerates the artifacts in the combined spec registry:
 `spec/tools/src/artifacts.rs` and `spec/runtime-tools/src/artifacts.rs`. The
-runtime half owns live parser/model observations and the combined book table.
+runtime half owns the combined book table.
 The source-only bootstrap writes model sources before Cargo rebuilds the runtime
 writer. The combined iterator checks both phases; the runtime writer writes only
 post-bootstrap artifacts. These registries do not cover every generated file in
@@ -299,10 +211,30 @@ invokes other producers. See [Spec Tooling](spec-tooling.md) for the compiled
 dependency and bootstrap limits; artifact iteration order alone is not a
 complete dependency proof.
 
+Within each generator or currency-check invocation, `ArtifactSources` binds
+authored inputs to one checkout. It loads only the source kinds a selected
+artifact needs. Once admitted, the registry and specifications stay available
+to every renderer in that run. Each code's error page and its index row are
+rendered from the same admitted rule page, its files in the table's order and
+the code's registry facts. Examples are judged where they are, never lowered into a copy.
+
+```mermaid
+flowchart LR
+    root[One source checkout] --> registry[Admit the code registry]
+    root --> rules[Admit rule pages and their files]
+    registry --> bootstrap[Render model sources]
+    registry --> rules
+    rules --> docs[Render pages and index]
+```
+
 {{#include generated/spec-artifacts.md}}
 
 That table is itself generated from the registry, and the currency gate keeps
 it true.
+
+A rule page's published files show each example's bytes; a file written
+with CR or CRLF endings is displayed with LF and a note saying so, while the
+committed file keeps its original bytes.
 
 Other producers sit outside this combined registry, including the separate
 form-marker and symbol registries below, schema, traversal and CHECK assessment.
@@ -315,35 +247,97 @@ that names them: `spec/symbols/symbol_registry.json` (`just symbols-gen`) and
 `spec/form_markers/form_marker_registry.json` (`just form-markers-gen`). Each
 has its own README and its own drift gate.
 
-Shared-directory artifacts (`Ownership::NamedFiles`) retain byte-identical
-outputs and delete only explicitly retired filenames. This preserves generated
-Rust inputs across no-op regeneration while leaving other producers' files
-alone. The generator reports the number of files actually written, not the
-number it expected to produce. Whole-directory artifacts additionally require the ownership capability
+The form-marker compiler admits renderable codes and Rust variant names,
+checks the exact label payload, and sorts by marker code before claiming
+unique marker, variant and anchor identities. The canonical order makes
+duplicate marker codes adjacent. The Rust, re2c and book renderers consume
+the admitted registry.
+
+```mermaid
+flowchart LR
+    json[Form-marker registry JSON] --> row[Admit each identifier and label payload]
+    row --> order[Sort by marker code]
+    order --> registry[Claim distinct codes, variant names and anchors]
+    registry --> render[Render Rust, re2c and book outputs]
+    render --> plan[Admit the owned output files]
+```
+
+Shared-directory artifacts (`Ownership::NamedFiles`) replace their named
+files only when the rendered bytes differ. The generator reports actual writes.
+Whole-directory artifacts additionally require the directory ownership capability
 described below before obsolete files may be pruned.
 
-**Generated and hand-written tests live in separate trees.**
-`grammar/test/corpus/generated/` retains unchanged files and removes obsolete
-ones through `GeneratedDir`, which requires a `.generated-output-dir` marker
-and refuses human ownership or symlinked entries;
-`grammar/test/corpus/manual/` is never written by a generator, so a
-regeneration can never destroy hand-mined corpus tests.
+**The grammar's tests are hand-written.** `grammar/test/corpus/manual/` holds
+them; no generator writes into the grammar's test tree. A whole-directory
+artifact such as `docs/errors/` is published through `GeneratedDir`, which
+requires the directory's regular `.generated-output-dir` marker and refuses
+one marked `.human-authored`:
+
+```mermaid
+flowchart LR
+    target[Observe output directory] -->|Missing| admitted[Admitted generated directory]
+    target -->|Existing directory| markers[Observe marker entries]
+    target -->|Symlink or other file| refuse[Refuse publication]
+    markers -->|Regular generated marker only| admitted
+    markers -->|Authored, absent or invalid ownership| refuse
+    admitted --> plan[Inventory obsolete files and plan replacements]
+    plan -->|Check| report[Report byte and inventory differences]
+    plan -->|Write| write[Publish each changed file atomically]
+```
+
+The named-node census admits a nonempty required catalogue after exclusions.
+It parses one reference file at a time, uses the native root’s ERROR/MISSING
+summary, and walks named kinds once with one cursor. It retains filenames
+only for observed unconditional violations. Complete node presence still
+requires a separate verdict on recovery and observed exclusions.
+
+```mermaid
+flowchart LR
+    catalog[Node-types JSON and exclusions] --> required[Admit required named kinds]
+    source[Authored reference file] --> parse[Parse once with the pinned grammar]
+    parse --> health[Observe native recovery summary]
+    parse --> kinds[Walk named kinds with one cursor]
+    required --> report[Completed census]
+    kinds --> report
+    health --> report
+    report --> verdict[Coverage and policy verdict]
+```
 
 ## What checks what
 
 | Gate | Checks | Needs |
 |---|---|---|
 | `every_generated_artifact_is_current` | outputs enumerated by the combined spec artifact registry against current rendering | |
-| `error_spec_codes` | implemented examples satisfy their claims; deferred examples retain legal/subsumption and own-code-absence checks | |
+| `example_specification` (main workspace) | every rule, notation and gallery example satisfies its claim on both parsers, with roundtrips and line-ending variants | |
+| `error codes have spec files` (main workspace gate) | every registered code has `spec/rules/<CODE>/README.md` | |
+| `error codes are demonstrated` (main workspace gate) | every implemented code is named by a held claim, and no excused status is contradicted by one | |
 | `manifest_agrees_with_clan_reference` | parity manifest against `check.cpp` | |
 | `generated_form_marker_sites_are_current` | form-marker outputs against the registry | |
 | `generated_symbol_sets_are_current` | symbol-set outputs against the registry | `node` |
 | `clan_check_grounding` | fixtures against the REAL CLAN binary | CLAN, `CHATTER_CLAN_RUN` |
 
-The first four run in CI under
-`cargo test --manifest-path spec/Cargo.toml --workspace`. `clan_check_grounding`
+The spec-side rows run in CI under
+`cargo test --manifest-path spec/Cargo.toml --workspace`; the main-workspace
+rows run under `just test`. `clan_check_grounding`
 is `#[ignore]`d and catches UPSTREAM drift; `refresh-unix-clan.sh` runs it after
 a successful CLAN sync, which is the moment it matters.
+
+The fragment deck consumes each authored occurrence and compares each
+distinct combination of exact bytes, public entry point and observed
+conversation mode once. A failure names the first authored occurrence.
+The structural header fragments are included, and a diagnostic example
+without a model exercises the fragment invocations without asserting a
+file mode. The ordinary validation worker also has an authored check
+with its default roundtrip setting, using a valid and a warning-bearing
+overlap example.
+
+```mermaid
+flowchart LR
+    claims["Authored claims and files"] --> source["Observe file and option headers"]
+    source --> cuts["Select whole files and public fragments"]
+    cuts --> identity["Deduplicate by bytes, entry point and context"]
+    identity --> peers["Compare Tree-sitter and re2c"]
+```
 
 ## CLAN CHECK assessment
 

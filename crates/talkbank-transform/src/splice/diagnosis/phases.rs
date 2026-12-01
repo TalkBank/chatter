@@ -34,6 +34,12 @@ impl<'source> SelectedRepairs<'source> {
         self.candidates.is_empty()
     }
     /// Consume into health admission against this owner's model only.
+    /// Guards: selected repair admission uses its own diagnosed model.
+    /// Kind: contract
+    /// Not a type: this compiler control pins a public capability restriction because the external caller attempts to supply another model, pinning the consuming method signature.
+    /// State: an isolated downstream caller is compiled with typed parameters or a struct literal, without runtime resources.
+    /// Concurrency: none, the compiler checks one caller.
+    ///
     /// ```compile_fail
     /// use talkbank_transform::splice::SelectedRepairs;
     /// fn substitute(selected: SelectedRepairs<'_>, other: &talkbank_model::ChatFile) {
@@ -66,6 +72,12 @@ impl<'source> AdmittedRepairs<'source> {
     }
     /// Map once against the diagnosis's input and retain verified bytes/context.
     /// No external source can substitute at this transition.
+    /// Guards: verified repair application uses the diagnosed source.
+    /// Kind: contract
+    /// Not a type: this compiler control pins a public capability restriction because the external caller attempts to substitute another source at the application edge.
+    /// State: an isolated downstream caller is compiled with typed parameters or a struct literal, without runtime resources.
+    /// Concurrency: none, the compiler checks one caller.
+    ///
     /// ```compile_fail
     /// use talkbank_transform::splice::AdmittedRepairs;
     /// fn substitute(admitted: AdmittedRepairs<'_>, other: &str) {
@@ -88,12 +100,24 @@ impl<'source> AdmittedRepairs<'source> {
 /// Byte-verified candidates carry their actual baseline diagnosis into post-check.
 /// This is still not semantic correctness or application permission.
 ///
+/// Guards: verified repair authority cannot be forged from separately supplied fields.
+/// Kind: contract
+/// Not a type: this compiler control pins a public capability restriction because the external struct-literal caller must remain rejected as the receipt changes.
+/// State: an isolated downstream caller is compiled with typed parameters or a struct literal, without runtime resources.
+/// Concurrency: none, the compiler checks one caller.
+///
 /// ```compile_fail
 /// use talkbank_transform::splice::VerifiedRepairs;
 /// let forged = VerifiedRepairs { verified: todo!(), diagnosis: todo!() };
 /// ```
 ///
 /// Raw byte verification does not issue diagnosis-associated repair authority.
+/// Guards: raw byte verification cannot acquire diagnosis-associated repair authority.
+/// Kind: contract
+/// Not a type: this compiler control pins a public capability restriction because the external conversion caller must remain rejected across changes to public conversion implementations.
+/// State: an isolated downstream caller is compiled with typed parameters or a struct literal, without runtime resources.
+/// Concurrency: none, the compiler checks one caller.
+///
 /// ```compile_fail
 /// use talkbank_transform::splice::{ByteVerifiedSplice, VerifiedRepairs};
 /// fn promote(raw: ByteVerifiedSplice<'_>) -> VerifiedRepairs<'_> { raw.into() }

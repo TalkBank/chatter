@@ -8,6 +8,15 @@ use talkbank_model::alignment::helpers::{WordItem, walk_words};
 use talkbank_model::model::TranscriptName;
 use talkbank_parser::TreeSitterParser;
 
+/// Guards: Phonetic material inside a retrace cannot be rewritten through orthographic name
+///   replacement.
+/// Kind: policy
+/// Not a type: NameMap admission binds a transcript-specific name plan to an error-free source
+///   document. WordPlan closes component replacement preserve and refusal choices while retaining
+///   structured text and source metadata. The embedded retrace fixture must expose exactly one
+///   tika@u replaced word and WordPlan must refuse its phonetic material.
+/// State: none
+/// Concurrency: none
 #[test]
 fn mapped_phonetic_word_inside_retrace_cannot_be_rewritten_as_orthography() {
     let parser = TreeSitterParser::new().unwrap();
@@ -48,6 +57,16 @@ fn mapped_phonetic_word_inside_retrace_cannot_be_rewritten_as_orthography() {
     assert_eq!(witnessed, 1);
 }
 
+/// Guards: Selective name replacement preserves lexical structure and refuses repeated
+///   pronunciation material.
+/// Kind: policy
+/// Not a type: NameMap admission binds a transcript-specific name plan to an error-free source
+///   document. WordPlan closes component replacement preserve and refusal choices while retaining
+///   structured text and source metadata. The three embedded fixtures must witness all six exact
+///   rewrites plus one repeated-material refusal and one case near miss, retaining metadata and
+///   source immutability.
+/// State: none
+/// Concurrency: none
 #[test]
 fn selective_components_preserve_structure_and_refuse_pronunciation_leaks() {
     let parser = TreeSitterParser::new().unwrap();
@@ -129,7 +148,7 @@ fn selective_components_preserve_structure_and_refuse_pronunciation_leaks() {
                     assert_eq!(rewritten.inline_bullet, word.inline_bullet);
                     assert_eq!(rewritten.form_type(), word.form_type());
                     assert_eq!(rewritten.language_marker(), word.language_marker());
-                    assert_eq!(rewritten.category, word.category);
+                    assert_eq!(rewritten.category(), word.category());
                     let again = WordPlan::assess(&rewritten, names).unwrap();
                     assert!(
                         !again

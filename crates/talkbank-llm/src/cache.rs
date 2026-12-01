@@ -82,6 +82,11 @@ impl ResponseCache {
     /// Open the cache at `path`. A missing file is an empty cache; a file
     /// that exists but does not parse as a JSON string-to-string object is
     /// [`CacheError::Corrupt`] (fail closed, never silently bypassed).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError`] when another owner holds the cache, the file cannot be
+    /// read, or its contents are [`CacheError::Corrupt`].
     pub fn open(path: CachePath) -> Result<Self, CacheError> {
         let owner = ExclusiveCache::acquire(path)?;
         let entries = match std::fs::read_to_string(owner.path()) {
@@ -119,6 +124,11 @@ impl ResponseCache {
     /// Before rename, failures preserve disk and memory. A post-rename directory
     /// sync failure returns `PublishedNotDurable`: the new entry is visible,
     /// while crash durability remains unconfirmed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError`] when the snapshot cannot be staged or published, or
+    /// `PublishedNotDurable` when it is visible but its directory sync failed.
     pub fn put(&self, key: &str, body: String) -> Result<(), CacheError> {
         PreparedSnapshot::new(self, key, body)
             .stage()?

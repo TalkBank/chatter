@@ -1,6 +1,8 @@
 //! Coordinated mutation admission over actual reference morphological tiers.
 #![allow(clippy::expect_used)]
 
+use talkbank_model::ReadChatFile as _;
+use talkbank_model::alignment::{GraHeadRef, SemanticWordIndex1};
 use talkbank_model::model::GrammaticalRelation;
 use talkbank_model::model::SemanticEq;
 use talkbank_model::model::dependent_tier::mor::{
@@ -8,16 +10,124 @@ use talkbank_model::model::dependent_tier::mor::{
     SplicedBlockError,
 };
 
+/// Guards: Splicing an authored clitic expansion rewrites the root label and preserves both
+///   earlier and later dependents through validation, CHAT rendering and JSON.
+/// Kind: transcript
+/// Not a type: Block admission proves the lexical donor graph is rooted and the splice plan
+///   owns its two checked destinations. The parsers still have to expose the authored edges,
+///   and actual output bytes must retain the intended heads and the neighboring comment.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: none, both parsers and all models and output buffers are local to this case.
+#[test]
+fn authored_root_splice_carries_dependents_through_chat_and_json() {
+    use talkbank_model::model::{DependentTier, Line, TranscriptName, WriteChat};
+    use talkbank_model::validation::ValidChatFile;
+    use talkbank_model::{ChatParser, ErrorCode, NullErrorSink, ParseProduct, RuleSelection};
+    use talkbank_parser_tests::test_error::strict_valid;
+
+    const HOST: &str = include_str!("../../../../corpus/reference/tiers/mor-gra-splice.cha");
+    const DONOR: &str =
+        include_str!("../../../../spec/rules/E722/head-zero-without-root-label.cha");
+
+    fn check(parser: &impl ChatParser) {
+        let donor = strict_parse(ParseProduct::parse(parser, DONOR))
+            .expect("E722 donor parses")
+            .align()
+            .observe_validation(
+                RuleSelection::new(),
+                &NullErrorSink,
+                TranscriptName::Anonymous,
+            );
+        let failure = donor
+            .validation_result()
+            .expect_err("donor lacks a ROOT label");
+        assert!(
+            failure
+                .diagnostics()
+                .iter()
+                .any(|finding| finding.code == ErrorCode::GraNoRoot)
+        );
+        let turn = donor.utterances().next().expect("authored donor turn");
+        let items = turn.mor_tier().expect("donor MOR").items().to_vec();
+        let count: usize = items.iter().map(Mor::count_chunks).sum();
+        let relations = turn.gra_tier().expect("donor GRA").relations()[..count].to_vec();
+        let block = SplicedBlock::new(items, relations).expect("donor lexical graph is rooted");
+
+        let original =
+            strict_valid(ParseProduct::parse(parser, HOST)).expect("authored host is valid");
+        let mut edit = original.into_editable();
+        let turn = edit
+            .lines_mut()
+            .as_mut_slice()
+            .iter_mut()
+            .find_map(|line| match line {
+                Line::Utterance(turn) => Some(turn),
+                Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => None,
+            })
+            .expect("authored host turn");
+        let [mor, gra, ..] = turn.edit_tiers().dependent_tiers.as_mut_slice() else {
+            panic!("authored host needs MOR and GRA");
+        };
+        let (DependentTier::Mor(mor), DependentTier::Gra(gra)) = (&mut mor.tier, &mut gra.tier)
+        else {
+            panic!("authored host tier order");
+        };
+        mor.splice_coordinated(
+            gra,
+            1,
+            block,
+            SpanRoot::UtteranceRoot,
+            HostRedirects::ByItem,
+        )
+        .expect("apply the admitted donor at the host root");
+
+        let valid = edit
+            .admit()
+            .expect("no recovery in the edit")
+            .validate(
+                RuleSelection::new(),
+                &NullErrorSink,
+                TranscriptName::Anonymous,
+            )
+            .expect("edited transcript validates");
+        let rendered = valid.to_chat_string();
+        assert!(rendered.contains("%mor:\tadv|today pron|we~aux|will verb|walk .\n"));
+        assert!(rendered.contains("%gra:\t1|2|ADVMOD 2|0|ROOT 3|2|AUX 4|2|XCOMP 5|2|PUNCT\n"));
+        assert!(rendered.contains("%com:\tThe root has dependents on both sides.\n"));
+        let reparsed = strict_valid(ParseProduct::parse(parser, &rendered)).expect("CHAT readback");
+        assert!(valid.document().semantic_eq(reparsed.document()));
+        let wire = talkbank_transform::to_json(&valid, talkbank_transform::JsonLayout::Compact)
+            .expect("validated JSON output");
+        let restored = ValidChatFile::from_json(&wire, TranscriptName::Anonymous)
+            .expect("validated JSON readback");
+        assert!(valid.document().semantic_eq(restored.document()));
+    }
+
+    check(&TreeSitterParser::new().expect("Tree-sitter parser"));
+    check(&talkbank_parser_re2c::Re2cParser::new());
+}
+
 /// A block of `item` alone whose first chunk is the span root and every
 /// other chunk depends on it: a valid block of the item's shape, for tests
 /// whose subject is the host, not the block.
 fn rooted_block(item: &Mor) -> SplicedBlock {
-    let relations = (1..=item.count_chunks())
+    let chunks = u32::try_from(item.count_chunks()).expect("a small item");
+    let relations = (1..=chunks)
         .map(|chunk| {
-            GrammaticalRelation::new(chunk, usize::from(chunk > 1), "DEP".try_into().unwrap())
+            GrammaticalRelation::from_numbers(
+                chunk,
+                u32::from(chunk > 1),
+                "DEP".try_into().unwrap(),
+            )
+            .expect("positive chunk")
         })
         .collect();
     SplicedBlock::new(vec![item.clone()], relations).expect("a rooted block")
+}
+
+/// The head naming 1-based host chunk `n`.
+fn word_head(n: usize) -> GraHeadRef {
+    GraHeadRef::from_raw(u32::try_from(n).expect("a small chunk"))
 }
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::{chat_corpus::ChatCorpus, test_error::strict_parse};
@@ -25,30 +135,39 @@ use talkbank_parser_tests::{chat_corpus::ChatCorpus, test_error::strict_parse};
 #[path = "morphology_counting_corpus.rs"]
 mod counting_contracts;
 
+/// Guards: a host's and its clitic's features keep their written shape (flat or keyed), key and
+///   value through both parsers, the model's JSON and CHAT rendering, so neither backend nor
+///   the wire infers a key or normalizes spelling.
+/// Kind: wire
+/// Not a type: `MorFeatures` and its feature types fix the shapes; that each backend lowers the
+///   authored bytes to the same shapes, and that the JSON and CHAT bytes come back unchanged, are
+///   facts about outside text. The refused shapes (an empty keyed value, a keyed feature before
+///   another) are E702 examples the example harness holds on both parsers.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: none
 #[test]
-fn feature_specs_preserve_main_and_clitic_values_and_independent_diagnostics() {
+fn feature_specs_preserve_main_and_clitic_values() {
     fn check(parser: &impl talkbank_model::ChatParser) {
-        use talkbank_model::model::{MorFeature, MorTier, WriteChat};
-        use talkbank_model::{ErrorCode, ErrorCollector};
-        use talkbank_parser_tests::repo_paths::workspace_root;
-        for (index, expected) in [
-            [(None, "Nom"), (None, "Pres")],
-            [(Some("Case"), "Nom"), (Some("Tense"), "Pres")],
-            [(Some("Case"), ""), (Some("Tense"), "Pres")],
-            [(Some("Case"), "Nom"), (Some("Tense"), "")],
-            [(Some("Case"), ""), (Some("Tense"), "")],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let source = std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E711_postclitic_features_{}.cha", index + 1,
-        ))).expect("canonical feature mutation");
+        use talkbank_model::ErrorCollector;
+        use talkbank_model::model::{MorFeatureRef, MorTier, WriteChat};
+        use talkbank_parser_tests::repo_paths::spec_example;
+        // Each example with the host's and the clitic's feature, as (key, value).
+        for (example, expected) in [
+            (
+                "rules/E702/host-and-clitic-flat-features-control.cha",
+                [(None, "Nom"), (None, "Pres")],
+            ),
+            (
+                "rules/E702/host-and-clitic-keyed-features-control.cha",
+                [(Some("Case"), "Nom"), (Some("Tense"), "Pres")],
+            ),
+        ] {
+            let source = spec_example(example);
             let parse_errors = ErrorCollector::new();
             let file = parser
                 .parse_chat_file(&source, 37, &parse_errors)
                 .into_option()
-                .expect("all feature variants retain syntax");
+                .expect("both feature shapes parse");
             assert!(
                 parse_errors.is_empty(),
                 "{}: {:?}",
@@ -57,151 +176,48 @@ fn feature_specs_preserve_main_and_clitic_values_and_independent_diagnostics() {
             );
             let utterance = file.utterances().next().expect("authored utterance");
             let mor = utterance.mor_tier().expect("authored morphology");
-            assert_eq!(mor.len(), 1);
-            assert_eq!(mor.count_chunks(), 3);
             let item = &mor.items()[0];
             assert_eq!(item.post_clitics.len(), 1);
             let words = [&item.main, &item.post_clitics[0]];
             for (word, (key, value)) in words.into_iter().zip(expected) {
-                assert_eq!(word.features.len(), 1);
-                let feature = &word.features[0];
-                assert_eq!(feature.key(), key);
-                assert_eq!(feature.value(), value);
-                assert_eq!(feature.is_flat(), key.is_none());
-                assert_eq!(feature.is_empty(), value.is_empty());
-                // Public constructor roundtrip from observed components must not
-                // infer a key, normalize spelling, or silently discard emptiness.
-                let rebuilt = match feature.key() {
-                    Some(key) => MorFeature::with_key_value(key, feature.value()),
-                    None => MorFeature::flat(feature.value()),
-                }
-                .expect("parsed feature components retain their shape");
-                assert!(rebuilt.semantic_eq(feature));
-                assert_eq!(feature.to_string(), feature.to_chat_string());
-                for nontext in [
-                    serde_json::Value::Null,
-                    serde_json::json!(42),
-                    serde_json::json!([]),
-                ] {
-                    assert!(
-                        serde_json::from_value::<MorFeature>(nontext).is_err(),
-                        "feature imports require a string"
-                    );
-                }
-                assert_eq!(
-                    serde_json::to_value(&rebuilt).expect("rebuilt feature"),
-                    serde_json::to_value(feature).expect("source feature")
-                );
+                let features: Vec<_> = word.features.iter().collect();
+                let observed = match features.as_slice() {
+                    [MorFeatureRef::Flat(flat)] => (None, flat.as_str()),
+                    [MorFeatureRef::Keyed(keyed)] => (Some(keyed.key()), keyed.value()),
+                    other => panic!("{example}: one feature expected, found {other:?}"),
+                };
+                assert_eq!(observed, (key, value), "{example}");
             }
-            let expected_errors = expected
-                .iter()
-                .filter(|(_, value)| value.is_empty())
-                .count();
-            let errors = ErrorCollector::new();
-            mor.validate_content(&errors);
-            let diagnostics = errors.into_vec();
-            assert_eq!(diagnostics.len(), expected_errors);
-            assert!(
-                diagnostics
-                    .iter()
-                    .all(|error| error.code == ErrorCode::MorEmptyContent)
-            );
-            assert!(
-                diagnostics
-                    .iter()
-                    .all(|error| error.location.span().expect("located diagnostic")
-                        == mor.location.span().expect("located"))
-            );
             let wire = serde_json::to_string(mor).expect("serialize morphology");
             let decoded: MorTier = serde_json::from_str(&wire).expect("decode morphology");
             assert!(decoded.semantic_eq(mor));
-            let wire_errors = ErrorCollector::new();
-            decoded.validate_content(&wire_errors);
-            assert_eq!(
-                wire_errors.into_vec().len(),
-                expected_errors,
-                "wire decoding cannot make an empty feature valid"
-            );
-            assert_eq!(
-                file.to_chat_string(),
-                source,
-                "feature validation does not rewrite invalid values"
-            );
+            assert_eq!(decoded.to_chat_string(), mor.to_chat_string());
+            assert_eq!(file.unvalidated_text().into_unvalidated_string(), source);
         }
     }
     check(&TreeSitterParser::new().expect("parser"));
     check(&talkbank_parser_re2c::Re2cParser::new());
-}
-
-/// A JSON-imported lexical payload is not a validated morphological analysis.
-#[test]
-fn clitic_json_imports_report_empty_lemma_and_pos_without_repair() {
-    use talkbank_model::{ErrorCode, ErrorCollector};
-    use talkbank_parser_tests::repo_paths::workspace_root;
-
-    #[derive(Clone, Copy)]
-    enum Target {
-        Main,
-        PostClitic,
-    }
-
-    let parser = TreeSitterParser::new().expect("parser");
-    let source = std::fs::read_to_string(workspace_root().join(
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E711_postclitic_features_2.cha",
-    )).expect("canonical keyed-feature control");
-    let file = strict_parse(parser.parse_chat_file(&source)).expect("control syntax");
-    let original = file
-        .utterances()
-        .next()
-        .expect("utterance")
-        .mor_tier()
-        .expect("morphology");
-    let control_errors = ErrorCollector::new();
-    original.validate_content(&control_errors);
-    assert!(control_errors.into_vec().is_empty());
-
-    for target in [Target::Main, Target::PostClitic] {
-        for (field, message) in [("lemma", "empty lemma"), ("pos", "empty POS category")] {
-            let mut imported = original.clone();
-            let item = &mut imported.items_mut()[0];
-            let word = match target {
-                Target::Main => &mut item.main,
-                Target::PostClitic => &mut item.post_clitics[0],
-            };
-            let mut wire = serde_json::to_value(&*word).expect("observed word JSON");
-            *wire
-                .as_object_mut()
-                .expect("word object")
-                .get_mut(field)
-                .expect("authored field") = serde_json::json!("");
-            *word =
-                serde_json::from_value(wire.clone()).expect("lexical import precedes validation");
-            assert_eq!(serde_json::to_value(&*word).expect("retained import"), wire);
-
-            let before = serde_json::to_value(&imported).expect("imported tier");
-            let errors = ErrorCollector::new();
-            imported.validate_content(&errors);
-            let findings = errors.into_vec();
-            assert_eq!(findings.len(), 1, "{field}: {findings:?}");
-            assert_eq!(findings[0].code, ErrorCode::MorEmptyContent);
-            assert_eq!(
-                findings[0].location.span().expect("located diagnostic"),
-                original.location.span().expect("located")
-            );
-            assert!(findings[0].message.contains(message));
-            assert_eq!(
-                serde_json::to_value(&imported).expect("validated import"),
-                before,
-                "validation must not repair the payload"
-            );
-        }
+    // Imported JSON shape is independent of backend and parsed word position.
+    for nontext in [
+        serde_json::Value::Null,
+        serde_json::json!(42),
+        serde_json::json!([]),
+    ] {
+        assert!(serde_json::from_value::<talkbank_model::model::MorFeature>(nontext).is_err());
     }
 }
 
+/// Guards: Clitic projection retains host identity, chunk ordering and authored GRA heads.
+/// Kind: contract
+/// Not a type: AlignedReferencePair and SplicedBlock admit counted morphology/dependency payloads
+///   before coordinated edits. Raw JSON, unchecked ranges and source-specific head relations remain
+///   admission inputs. The clitics-and-compounds source fixes five chunk roles, item starts, ROOT
+///   integer wire and out-of-range admission refusals.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: none
 #[test]
 fn reference_clitic_projection_preserves_authored_items_and_dependency_heads() {
-    use talkbank_model::SpanShift;
-    use talkbank_model::alignment::indices::{GraHeadRef, MorItemIndex, SemanticWordIndex1};
+    use talkbank_model::alignment::indices::MorItemIndex;
     use talkbank_model::model::MorChunkKind;
     use talkbank_parser_tests::repo_paths::workspace_root;
     let source = std::fs::read_to_string(
@@ -255,14 +271,10 @@ fn reference_clitic_projection_preserves_authored_items_and_dependency_heads() {
                 .as_usize(),
             start
         );
-        assert_eq!(
-            mor.governing_head_for_item(gra, item)
-                .expect("authored head"),
-            GraHeadRef::from_raw(head)
-        );
-        let mut actual = mor
+        let actual = mor
             .governing_head_for_item(gra, item)
             .expect("authored head");
+        assert_eq!(actual, GraHeadRef::from_raw(head));
         assert_eq!(actual.as_raw(), head);
         let wire = serde_json::to_string(&actual).expect("head wire format");
         assert_eq!(
@@ -276,31 +288,15 @@ fn reference_clitic_projection_preserves_authored_items_and_dependency_heads() {
         );
         match actual.word() {
             None => assert_eq!(head, 0, "ROOT is not a word index"),
-            Some(mut word) => {
-                assert_eq!(
-                    SemanticWordIndex1::try_from(head).expect("positive head"),
-                    word
-                );
-                let nonzero = std::num::NonZeroUsize::new(head).expect("word head is nonzero");
-                assert_eq!(SemanticWordIndex1::from_nonzero(nonzero), word);
+            Some(word) => {
+                assert_eq!(word.get(), head);
                 assert_eq!(word.to_string(), head.to_string());
                 assert!(mor.chunk_at(word.to_chunk_index().as_usize()).is_some());
-                word.shift_spans_after(0, 17);
-                assert_eq!(
-                    word.as_usize(),
-                    head,
-                    "source edits cannot renumber dependencies"
-                );
             }
         }
-        actual.shift_spans_after(0, -3);
-        assert_eq!(actual.as_raw(), head);
-        let mut shifted_item = item;
-        shifted_item.shift_spans_after(0, 17);
-        assert_eq!(shifted_item, item);
     }
     assert!(
-        SemanticWordIndex1::try_from(0).is_err(),
+        SemanticWordIndex1::new(0).is_err(),
         "ROOT cannot enter the word-index state"
     );
     assert!(serde_json::from_str::<SemanticWordIndex1>("0").is_err());
@@ -324,16 +320,20 @@ fn reference_clitic_projection_preserves_authored_items_and_dependency_heads() {
     }
 }
 
+/// Guards: Missing GRA slots report their semantic index and actual tier length.
+/// Kind: boundary
+/// Not a type: AlignedReferencePair and SplicedBlock admit counted morphology/dependency payloads
+///   before coordinated edits. Raw JSON, unchecked ranges and source-specific head relations remain
+///   admission inputs. Canonical error specs must positively witness missing relation slots while
+///   present slots preserve their actual head.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: none
 #[test]
 fn canonical_morphology_projection_refuses_missing_relation_slots() {
     use talkbank_model::ErrorCollector;
     use talkbank_model::alignment::indices::MorItemIndex;
     use talkbank_model::model::dependent_tier::mor::tier::CoordinatedMutationError;
-    use talkbank_parser_tests::repo_paths::workspace_root;
-    let corpus = ChatCorpus::read(
-        &workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors"),
-    )
-    .expect("canonical error specifications");
+    let corpus = ChatCorpus::specification().expect("canonical error specifications");
     let parser = TreeSitterParser::new().expect("parser");
     let mut missing = 0;
     for fixture in corpus.fixtures() {
@@ -352,14 +352,14 @@ fn canonical_morphology_projection_refuses_missing_relation_slots() {
                         head,
                         gra.relation_at_semantic_index(start)
                             .expect("present slot")
-                            .head_ref()
+                            .head()
                     ),
                     Err(CoordinatedMutationError::GraRelationMissing {
                         semantic_index,
                         gra_len,
                     }) => {
                         assert_eq!(semantic_index, start);
-                        assert_eq!(gra_len, gra.len());
+                        assert_eq!(gra_len, gra.relation_count());
                         assert!(gra.relation_at_semantic_index(start).is_none());
                         missing += 1;
                     }
@@ -390,7 +390,7 @@ impl<'a> AlignedReferencePair<'a> {
         gra: &'a talkbank_model::model::GraTier,
     ) -> Option<Self> {
         talkbank_model::alignment::align_mor_to_gra(mor, gra)
-            .errors
+            .errors()
             .is_empty()
             .then_some(Self { mor, gra })
     }
@@ -426,7 +426,7 @@ impl<'a> AlignedReferencePair<'a> {
         );
         assert!(
             talkbank_model::alignment::align_mor_to_gra(&mor, &gra)
-                .errors
+                .errors()
                 .is_empty()
         );
 
@@ -452,6 +452,14 @@ impl<'a> AlignedReferencePair<'a> {
     }
 }
 
+/// Guards: Co-construction preserves aligned reference pairs and refuses extra/missing relations.
+/// Kind: boundary
+/// Not a type: AlignedReferencePair and SplicedBlock admit counted morphology/dependency payloads
+///   before coordinated edits. Raw JSON, unchecked ranges and source-specific head relations remain
+///   admission inputs. Actual clitic pairs independently specify chunk cardinality and exact
+///   CountMismatch payloads at construction.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: none
 #[test]
 fn reference_mor_gra_co_construction_preserves_pairs_and_refuses_count_variants() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -498,7 +506,7 @@ impl DonorBlock {
         let chunks: usize = mor.items().iter().map(|item| item.count_chunks()).sum();
         if chunks == 0
             || !talkbank_model::alignment::align_mor_to_gra(mor, gra)
-                .errors
+                .errors()
                 .is_empty()
         {
             return None;
@@ -514,6 +522,14 @@ impl DonorBlock {
     }
 }
 
+/// Guards: Coordinated donor replacement preserves heads while changing chunk count.
+/// Kind: contract
+/// Not a type: AlignedReferencePair and SplicedBlock admit counted morphology/dependency payloads
+///   before coordinated edits. Raw JSON, unchecked ranges and source-specific head relations remain
+///   admission inputs. Two distinct admitted source blocks exercise both size directions, root
+///   redirection and the surviving relation labels.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: none
 #[test]
 fn reference_coordinated_replacement_grows_and_shrinks_with_admitted_donors() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -570,30 +586,38 @@ fn reference_coordinated_replacement_grows_and_shrinks_with_admitted_donors() {
         );
         assert!(
             talkbank_model::alignment::align_mor_to_gra(&mor, &gra)
-                .errors
+                .errors()
                 .is_empty(),
             "size-changing replacement must preserve mor/gra cardinality and index validity"
         );
         for (index, relation) in gra.relations().iter().enumerate() {
-            assert_eq!(relation.index, index + 1);
+            assert_eq!(relation.index().as_usize(), index + 1);
             if index < donor.chunks {
-                assert_eq!(relation.head, donor.gra.relations()[index].head);
+                assert_eq!(relation.head(), donor.gra.relations()[index].head());
             } else {
                 let original = &host.gra.relations()[index - donor.chunks + host.chunks];
-                let expected = if original.head == 0 {
-                    0
-                } else if original.head <= host.chunks {
-                    1
-                } else {
-                    original.head - host.chunks + donor.chunks
+                let expected = match original.head() {
+                    GraHeadRef::Root => GraHeadRef::Root,
+                    GraHeadRef::Word(head) if head.as_usize() <= host.chunks => word_head(1),
+                    GraHeadRef::Word(head) => {
+                        word_head(head.as_usize() - host.chunks + donor.chunks)
+                    }
                 };
-                assert_eq!(relation.head, expected);
-                assert_eq!(relation.relation, original.relation);
+                assert_eq!(relation.head(), expected);
+                assert_eq!(relation.relation(), original.relation());
             }
         }
     }
 }
 
+/// Guards: Single-item splice admission distinguishes local heads, foreign heads and wrong counts.
+/// Kind: boundary
+/// Not a type: AlignedReferencePair and SplicedBlock admit counted morphology/dependency payloads
+///   before coordinated edits. Raw JSON, unchecked ranges and source-specific head relations remain
+///   admission inputs. Reference morphology supplies real in-block/out-of-block head controls and a
+///   positive unchanged-content splice witness.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: none
 #[test]
 fn reference_single_splices_refuse_unrebased_donor_heads_and_wrong_counts() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -617,7 +641,9 @@ fn reference_single_splices_refuse_unrebased_donor_heads_and_wrong_counts() {
             let Some(relations) = original_gra.relations().get(..chunks) else {
                 continue;
             };
-            if relations.iter().any(|relation| relation.head > chunks) {
+            if relations.iter().any(
+                |relation| matches!(relation.head(), GraHeadRef::Word(head) if head.as_usize() > chunks),
+            ) {
                 // An unrebased donor head is refused where the block is
                 // built, before any splice can see it.
                 assert!(matches!(
@@ -626,7 +652,7 @@ fn reference_single_splices_refuse_unrebased_donor_heads_and_wrong_counts() {
                 ));
                 head_refusals += 1;
             } else if talkbank_model::alignment::align_mor_to_gra(original_mor, original_gra)
-                .errors
+                .errors()
                 .is_empty()
             {
                 let mut mor = original_mor.clone();
@@ -644,7 +670,7 @@ fn reference_single_splices_refuse_unrebased_donor_heads_and_wrong_counts() {
                 assert!(mor.semantic_eq(original_mor));
                 assert!(
                     talkbank_model::alignment::align_mor_to_gra(&mor, &gra)
-                        .errors
+                        .errors()
                         .is_empty()
                 );
                 single_admissions += 1;
@@ -674,14 +700,18 @@ fn reference_single_splices_refuse_unrebased_donor_heads_and_wrong_counts() {
     );
 }
 
+/// Guards: A host with too few GRA slots refuses coordinated editing atomically.
+/// Kind: boundary
+/// Not a type: AlignedReferencePair and SplicedBlock admit counted morphology/dependency payloads
+///   before coordinated edits. Raw JSON, unchecked ranges and source-specific head relations remain
+///   admission inputs. Authored error specs must witness GraTierTooShort while both original tier
+///   payloads remain equal after refusal.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: none
 #[test]
 fn spec_short_grammatical_tiers_refuse_single_splices_atomically() {
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::read(
-        &talkbank_parser_tests::repo_paths::workspace_root()
-            .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors"),
-    )
-    .expect("spec corpus");
+    let corpus = ChatCorpus::specification().expect("spec corpus");
     let mut refusals = 0;
     for fixture in corpus.fixtures() {
         let errors = talkbank_model::ErrorCollector::new();
@@ -724,6 +754,14 @@ fn spec_short_grammatical_tiers_refuse_single_splices_atomically() {
     assert!(refusals > 0, "spec data must witness a short host gra tier");
 }
 
+/// Guards: Invalid replacement ranges preserve host tiers and legal whole ranges keep heads.
+/// Kind: boundary
+/// Not a type: AlignedReferencePair and SplicedBlock admit counted morphology/dependency payloads
+///   before coordinated edits. Raw JSON, unchecked ranges and source-specific head relations remain
+///   admission inputs. Reversed, empty and beyond-end raw ranges still cross the public admission
+///   edge, alongside an admitted reference block control.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: none
 #[test]
 fn reference_coordinated_splices_refuse_invalid_ranges_atomically() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -797,20 +835,20 @@ fn reference_coordinated_splices_refuse_invalid_ranges_atomically() {
                     .enumerate()
                 {
                     if index < chunks {
-                        assert_eq!(actual.index, index + 1);
-                        assert_eq!(actual.head, original.head);
+                        assert_eq!(actual.index().as_usize(), index + 1);
+                        assert_eq!(actual.head(), original.head());
                         assert_eq!(
-                            actual.relation.as_str(),
-                            if original.head == 0 {
+                            actual.relation().as_str(),
+                            if original.head() == GraHeadRef::Root {
                                 "ROOT"
                             } else {
-                                original.relation.as_str()
+                                original.relation().as_str()
                             }
                         );
                     } else {
-                        assert_eq!(actual.index, original.index);
-                        assert_eq!(actual.head, original.head);
-                        assert_eq!(actual.relation, original.relation);
+                        assert_eq!(actual.index(), original.index());
+                        assert_eq!(actual.head(), original.head());
+                        assert_eq!(actual.relation(), original.relation());
                     }
                 }
                 witnesses += 1;

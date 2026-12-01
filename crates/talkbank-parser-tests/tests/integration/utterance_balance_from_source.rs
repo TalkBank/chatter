@@ -1,118 +1,37 @@
-// Test code: the panic-family clippy lints are relaxed by policy
-// (assertions and fixture unwraps are the testing idiom); the
-// workspace [lints] table holds production code to deny.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented
-)]
-
 //! Balance rules inside one utterance, over utterances the parser built.
 //!
-//! # What this replaces
-//!
-//! `talkbank-model`'s `validation/utterance/tests.rs` built `Utterance` values
-//! by hand and called `check_quotation_balance`, `check_ca_delimiter_balance`,
-//! `check_overlap_index_values` and `check_underline_balance` directly. That is
-//! the input stated twice, and the coverage it produced was fabrication-backed:
-//! the check ran and no CHAT text was read.
-//!
-//! # Why it moved crates, stated accurately
-//!
-//! Not because a test in `talkbank-model` cannot parse. Cargo permits a
-//! dev-dependency cycle, an integration test under `talkbank-model/tests/`
-//! links against the non-test lib, and this workspace already uses the pattern
-//! on purpose (`talkbank-derive` dev-depends on `talkbank-model`). What cannot
-//! parse is a `#[cfg(test)] mod` inside `src/`, where these tests were: the
-//! lib-test target is a second instantiation of the crate, so the parser's
-//! `Utterance` and the test's are different types. This crate is the cheaper
-//! home: it exists for parse-backed tests and already depends on every parser.
-//!
-//! # Postcodes are not quotation syntax
-//!
-//! The old E242 rows preserved an incorrect rule: interpreting opaque postcode
-//! text as quotation markers. Canonical E242 examples now cover their acceptance;
-//! actual curly-quote and cross-utterance quotation checks remain separate.
-//!
-//! # What each row asserts
-//!
-//! The predecessor asserted, per violating case, exactly ONE error, its code
-//! and a fragment of its message; each `Violates` row carries all three, and
-//! nothing else in this table's rule family may fire. A `Legal` row asserts
-//! the code is absent, and every row is refused if the FIXTURE itself failed
-//! to parse, because a rule that never ran is silent for the wrong reason.
+//! The parser must build each fixture successfully. Check emitted balance
+//! diagnostics in order, including repeated codes for different openings.
+//! Quotation is covered separately over authored quote syntax.
 
-use talkbank_model::ErrorCollector;
-use talkbank_model::model::TranscriptName;
+use talkbank_model::{ChatParser, ErrorCode, RuleSelection};
 use talkbank_parser::TreeSitterParser;
-use talkbank_parser_tests::test_error::TestError;
+use talkbank_parser_re2c::Re2cParser;
 
-/// One code the row expects, exactly once, with a fragment of its message.
-struct Fired {
-    code: &'static str,
+use crate::source_capture::AdmittedReview;
+
+/// One expected balance diagnostic, with a distinguishing message fragment.
+struct Finding {
+    code: ErrorCode,
     message: &'static str,
 }
 
-/// What a row asserts about its rule.
-enum Expect {
-    /// Every listed code fires exactly once with its fragment, and no other
-    /// code from this table's family fires.
-    Violates(&'static [Fired]),
-    /// The named code must not fire.
-    Legal(&'static str),
-}
-
-/// One utterance body and what validation must say about it.
 struct Row {
     what: &'static str,
-    /// The main-tier content after `*CHI:` and a tab, INCLUDING the
-    /// terminator and any postcode.
+    /// Main-tier content after the tab, including the terminator.
     utterance: &'static str,
-    expect: Expect,
+    findings: &'static [Finding],
 }
 
-/// Codes meaning the fixture is broken rather than the rule violated.
-const FIXTURE_FAULTS: &[&str] = &["E316", "E342", "E325", "E525", "E502", "E503", "E504"];
-
-/// Every code this table is about, so `Violates` can assert exclusivity.
-const FAMILY: &[&str] = &["E230", "E356", "E357", "E373"];
+const FAMILY: &[ErrorCode] = &[
+    ErrorCode::UnbalancedCADelimiter,
+    ErrorCode::UnmatchedUnderlineBegin,
+    ErrorCode::UnmatchedUnderlineEnd,
+    ErrorCode::InvalidOverlapIndex,
+    ErrorCode::WordOnlyRepetitionSegments,
+];
 
 const ROWS: &[Row] = &[
-    // ── CA delimiter balance (E230) ──────────────────────────────────
-    Row {
-        what: "a CA delimiter with no partner",
-        utterance: "hello\u{2206}world .",
-        expect: Expect::Violates(&[Fired {
-            code: "E230",
-            message: "\u{2206}",
-        }]),
-    },
-    Row {
-        what: "a balanced CA delimiter pair spanning words",
-        utterance: "he said \u{2206}hello there\u{2206} today .",
-        expect: Expect::Legal("E230"),
-    },
-    Row {
-        // INTERLEAVED, as the predecessor's was: two types open, then both
-        // close. Two disjoint pairs prove less than this does.
-        what: "two CA delimiter types interleaved, each balanced",
-        utterance: "he said \u{2206}\u{2207}a b\u{2206}\u{2207} today .",
-        expect: Expect::Legal("E230"),
-    },
-    Row {
-        // The shape the surviving role-analysis test in `talkbank-model` uses:
-        // one balanced pair and one unpaired delimiter of another type. Exactly
-        // one E230, naming the unpaired one and not the pair.
-        what: "a balanced pair beside an unpaired delimiter of another type",
-        utterance: "\u{b0}soft more\u{b0} \u{2206}fast .",
-        expect: Expect::Violates(&[Fired {
-            code: "E230",
-            message: "\u{2206}",
-        }]),
-    },
     // ── Underline balance (E356, E357) ───────────────────────────────
     //
     // The markers are CONTROL CHARACTERS, written as escapes throughout:
@@ -121,28 +40,23 @@ const ROWS: &[Row] = &[
     Row {
         what: "an underline that never closes",
         utterance: "hello \u{2}\u{1}world .",
-        expect: Expect::Violates(&[Fired {
-            code: "E356",
+        findings: &[Finding {
+            code: ErrorCode::UnmatchedUnderlineBegin,
             message: "Unmatched underline begin",
-        }]),
+        }],
     },
     Row {
         what: "an underline end with no begin",
         utterance: "hello \u{2}\u{2}world .",
-        expect: Expect::Violates(&[Fired {
-            code: "E357",
+        findings: &[Finding {
+            code: ErrorCode::UnmatchedUnderlineEnd,
             message: "Unmatched underline end",
-        }]),
+        }],
     },
     Row {
         what: "a balanced underline",
         utterance: "hello \u{2}\u{1}world\u{2}\u{2} again .",
-        expect: Expect::Legal("E356"),
-    },
-    Row {
-        what: "a balanced underline, on the closing rule",
-        utterance: "hello \u{2}\u{1}world\u{2}\u{2} again .",
-        expect: Expect::Legal("E357"),
+        findings: &[],
     },
     Row {
         // End, begin, end: the predecessor's shape. The first end has nothing
@@ -151,10 +65,10 @@ const ROWS: &[Row] = &[
         // and tests something else.
         what: "an underline end, then a balanced pair",
         utterance: "hello \u{2}\u{2}one \u{2}\u{1}two\u{2}\u{2} .",
-        expect: Expect::Violates(&[Fired {
-            code: "E357",
+        findings: &[Finding {
+            code: ErrorCode::UnmatchedUnderlineEnd,
             message: "Unmatched underline end",
-        }]),
+        }],
     },
     Row {
         // Begin, begin, end: the predecessor's shape. One begin is closed and
@@ -162,10 +76,10 @@ const ROWS: &[Row] = &[
         // residue.
         what: "two underlines opened and one closed",
         utterance: "hello \u{2}\u{1}one \u{2}\u{1}two\u{2}\u{2} .",
-        expect: Expect::Violates(&[Fired {
-            code: "E356",
+        findings: &[Finding {
+            code: ErrorCode::UnmatchedUnderlineBegin,
             message: "unclosed begin marker",
-        }]),
+        }],
     },
     Row {
         // Nested structures obey the same rule: the predecessor assembled a
@@ -173,15 +87,15 @@ const ROWS: &[Row] = &[
         // spells the same shape.
         what: "an underline end inside a retrace group",
         utterance: "<x\u{2}\u{2}> [//] hello .",
-        expect: Expect::Violates(&[Fired {
-            code: "E357",
+        findings: &[Finding {
+            code: ErrorCode::UnmatchedUnderlineEnd,
             message: "Unmatched underline end",
-        }]),
+        }],
     },
     Row {
         what: "a balanced underline inside a retrace group",
         utterance: "<\u{2}\u{1}x\u{2}\u{2}> [//] hello .",
-        expect: Expect::Legal("E357"),
+        findings: &[],
     },
     // ── Overlap index range (E373) ───────────────────────────────────
     //
@@ -191,105 +105,111 @@ const ROWS: &[Row] = &[
     Row {
         what: "a CA overlap index below the legal range",
         utterance: "\u{2308}1 hello \u{2309} .",
-        expect: Expect::Violates(&[Fired {
-            code: "E373",
+        findings: &[Finding {
+            code: ErrorCode::InvalidOverlapIndex,
             message: "1",
-        }]),
+        }],
     },
     Row {
         what: "a CA overlap index at the top of the legal range",
         utterance: "\u{2308}9 hello \u{2309} .",
-        expect: Expect::Legal("E373"),
+        findings: &[],
     },
 ];
 
-/// Every balance rule holds over an utterance the parser built, with the count
-/// and message each predecessor asserted.
-///
-/// SURVIVES a type change, and says which category: behaviour over real CHAT
-/// bytes at the parser-to-validator seam.
-#[test]
-fn every_balance_rule_holds_over_a_parsed_utterance() -> Result<(), TestError> {
-    let parser = TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
-    let mut wrong = Vec::new();
+type MarkupFinding = (ErrorCode, &'static str);
 
+fn check_markup_spec(parser: &impl ChatParser, source: &str, expected: &[MarkupFinding]) {
+    let checked = AdmittedReview::parse(parser, source, RuleSelection::new());
+    let findings: Vec<_> = checked
+        .findings()
+        .filter(|(finding, _)| FAMILY.contains(&finding.code))
+        .map(|(finding, text)| (finding.code, text.expect("source-owned markup location")))
+        .collect();
+    assert_eq!(findings, expected, "{}: {source}", parser.parser_name());
+}
+
+/// Guards: The shared markup scan retains the established order of unmatched
+///   underline, CA and repetition findings, with each location bound to its
+///   authored marker or word. Replacement targets pair CA delimiters only within
+///   their replacement and do not enter the repetition-stem rule. Overlap indices retain their bounds.
+/// Kind: policy
+/// Not a type: Parse admission keeps the actual words and markers together.
+///   The paired, unpaired and interleaved bytes still determine which openings
+///   survive, which spelling is a replacement target, and where findings point.
+///   The overlap outcomes depend on the authored digits.
+/// State: Authored fixtures are embedded and immutable. Each native parser
+///   and admitted review observes its own input with no writable fixture.
+/// Concurrency: All parser and diagnostic state belongs to this test.
+#[test]
+fn every_balance_rule_holds_over_a_parsed_utterance() {
+    let tree = TreeSitterParser::new().expect("Tree-sitter parser");
+    let re2c = Re2cParser::new();
+    use ErrorCode::{
+        UnbalancedCADelimiter, UnmatchedUnderlineBegin, UnmatchedUnderlineEnd,
+        WordOnlyRepetitionSegments,
+    };
+    let authored: &[(&str, &[MarkupFinding])] = &[
+        (
+            include_str!(
+                "../../../../spec/rules/E230/delete-the-closing-marker-after-a-retraced-replacement.cha"
+            ),
+            &[(UnbalancedCADelimiter, "°quiet")],
+        ),
+        (
+            include_str!(
+                "../../../../spec/rules/E230/different-delimiter-types-pair-independently.cha"
+            ),
+            &[],
+        ),
+        // A replacement's delimiters pair only within it: the spoken one is
+        // reported first, then the one the replacement left open.
+        (
+            include_str!("../../../../spec/rules/E230/a-ca-pair-split-across-a-replacement.cha"),
+            &[
+                (UnbalancedCADelimiter, "voice°"),
+                (UnbalancedCADelimiter, "°quiet"),
+            ],
+        ),
+        (
+            include_str!("../../../../spec/rules/E230/a-ca-pair-inside-a-replacement-control.cha"),
+            &[],
+        ),
+        (
+            include_str!("../../../../spec/rules/E753/repetition-among-other-markup-faults.cha"),
+            &[
+                (UnmatchedUnderlineEnd, "\u{2}\u{2}"),
+                (UnmatchedUnderlineBegin, "\u{2}\u{1}"),
+                (UnbalancedCADelimiter, "∇slow"),
+                (UnbalancedCADelimiter, "∆fast"),
+                (WordOnlyRepetitionSegments, "↫ba↫"),
+            ],
+        ),
+        (
+            include_str!("../../../../spec/rules/E753/repetition-in-a-replacement-control.cha"),
+            &[],
+        ),
+    ];
+    for (source, expected) in authored {
+        check_markup_spec(&tree, source, expected);
+        check_markup_spec(&re2c, source, expected);
+    }
     for row in ROWS {
         let source = format!(
             "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n\
              @ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\t{}\n@End\n",
             row.utterance
         );
-        let errors = ErrorCollector::new();
-        let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let reported = errors.to_vec();
-        let codes: Vec<&str> = reported.iter().map(|e| e.code.as_str()).collect();
-
-        if let Some(fault) = codes.iter().find(|code| FIXTURE_FAULTS.contains(code)) {
-            wrong.push(format!(
-                "{}: the FIXTURE is broken ({fault} fired), so the row says nothing: {codes:?}",
-                row.what
-            ));
-            continue;
-        }
-
-        match &row.expect {
-            Expect::Legal(code) => {
-                if codes.contains(code) {
-                    wrong.push(format!(
-                        "{}: is legal for {code} and reported it anyway ({codes:?})",
-                        row.what
-                    ));
-                }
-            }
-            Expect::Violates(fired) => {
-                for want in *fired {
-                    let matching: Vec<_> = reported
-                        .iter()
-                        .filter(|e| e.code.as_str() == want.code)
-                        .collect();
-                    match matching.as_slice() {
-                        [] => wrong.push(format!(
-                            "{}: expected {} and got {codes:?}",
-                            row.what, want.code
-                        )),
-                        [one] => {
-                            if !one.message.contains(want.message) {
-                                wrong.push(format!(
-                                    "{}: {}'s message does not contain {:?}: {:?}",
-                                    row.what, want.code, want.message, one.message
-                                ));
-                            }
-                        }
-                        many => wrong.push(format!(
-                            "{}: {} fired {} times; the predecessor asserted exactly one",
-                            row.what,
-                            want.code,
-                            many.len()
-                        )),
-                    }
-                }
-                let expected: Vec<&str> = fired.iter().map(|f| f.code).collect();
-                let extra: Vec<&&str> = codes
-                    .iter()
-                    .filter(|code| FAMILY.contains(code) && !expected.contains(code))
-                    .collect();
-                if !extra.is_empty() {
-                    wrong.push(format!(
-                        "{}: expected only {expected:?} from this family and also got {extra:?}",
-                        row.what
-                    ));
-                }
-            }
+        let checked = AdmittedReview::parse(&tree, &source, RuleSelection::new());
+        let findings: Vec<_> = checked
+            .findings()
+            .map(|(finding, _)| finding)
+            .filter(|finding| FAMILY.contains(&finding.code))
+            .collect();
+        assert_eq!(findings.len(), row.findings.len(), "{}", row.what);
+        for (finding, expected) in findings.into_iter().zip(row.findings) {
+            assert_eq!(finding.code, expected.code, "{}", row.what);
+            assert!(finding.message.contains(expected.message), "{}", row.what);
         }
     }
-
-    assert!(
-        wrong.is_empty(),
-        "{} of {} balance rows did not hold over a PARSED utterance:\n  {}",
-        wrong.len(),
-        ROWS.len(),
-        wrong.join("\n  ")
-    );
-    Ok(())
 }

@@ -18,6 +18,8 @@ use std::os::raw::{c_char, c_int, c_long};
 //
 // Safety note: In Rust 2024 edition, extern blocks must be marked unsafe.
 // Calling these functions is unsafe because they cross the FFI boundary.
+// Reason: send2clan C library FFI; this crate's safe API wraps each call.
+#[allow(unsafe_code)]
 unsafe extern "C" {
     /// Send file information to CLAN application.
     ///
@@ -48,7 +50,7 @@ unsafe extern "C" {
     ///
     /// # Safety
     ///
-    /// - `capabilities` must be a valid pointer to a uint32_t
+    /// - `capabilities` must be a valid pointer to a `uint32_t`
     /// - The pointed-to value will be overwritten
     pub(crate) fn send2clan_get_capabilities(capabilities: *mut u32) -> c_int;
 

@@ -38,24 +38,16 @@
 //!
 //! # The finite combination ratchet
 //!
-//! `PENDING_ATTESTATION` retains the nineteen combinations observed in a
-//! historical sample. All nineteen now have named authored controls. Evidence
-//! states remain distinct: authored examples do not
-//! discharge an attested-reference obligation. New structural coverage must be
-//! reviewed for support and document policy (separator padding is legal in CA
-//! but reports E758 otherwise).
+//! `ATTESTED_COMBINATIONS` names nineteen combinations first observed in a
+//! historical sample. The one-time corpus bootstrap of 2026-11-24 read the
+//! whole production corpus once and found every one of them in valid CHAT,
+//! which discharges the attestation they waited on, and found no combination
+//! anywhere in it that Chatter's examples do not exercise. Each keeps a named
+//! authored witness here, so losing one fails this gate.
 //!
-//! Discovery of new combinations belongs to a separately authorized corpus
-//! investigation, not this finite test. Neither an empty pending list nor a
-//! passing incidence check proves complete grammar or implementation coverage.
-//!
-//! # Attestation remains a separate obligation
-//!
-//! Retiring an entry requires a supported, legal, attested fixture with reviewed
-//! provenance and redistribution permission. Authored controls are useful for
-//! independently checking intended behavior but cannot supply that provenance.
-//! The Cantonese pair in `corpus/reference/tiers/wor.cha` is an existing example;
-//! it does not attest the independently authored ending-combination documents.
+//! Discovery is finished: nothing in Chatter's development reads the
+//! production corpora again. A passing check does not prove complete grammar
+//! or implementation coverage; that is the region-coverage target's job.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -123,18 +115,16 @@ impl CoveredPairs {
 /// the [`tree_sitter::Language`] that gives those IDs meaning.
 fn pairs_in(tree: &ReadTree, files: &[RelPath]) -> Result<CoveredPairs, String> {
     let language: tree_sitter::Language = tree_sitter_talkbank::LANGUAGE.into();
-    let mut parser = tree_sitter::Parser::new();
-    parser
-        .set_language(&language)
+    let parser = talkbank_parser::TreeSitterParser::new()
         .map_err(|e| format!("cannot load the CHAT grammar: {e}"))?;
 
     let mut pairs = BTreeSet::new();
     for file in files {
-        let source = tree.read_to_string(file).map_err(|e| e.to_string())?;
+        let source = tree.read_text(file).map_err(|e| e.to_string())?;
         let parsed = parser
-            .parse(&source, None)
-            .ok_or_else(|| format!("parse returned nothing for {file}"))?;
-        walk(parsed.root_node(), &mut pairs);
+            .parse_source(&source)
+            .map_err(|_| format!("parse returned nothing for {file}"))?;
+        walk(parsed.root_node().node(), &mut pairs);
     }
     if pairs.is_empty() {
         // An empty census is a broken measurement, not a corpus with no
@@ -204,34 +194,28 @@ fn cha_files_in(tree: &ReadTree, dir: &str) -> Result<Vec<RelPath>, String> {
     Ok(files)
 }
 
-/// Historical combinations whose attested-reference obligations remain open.
-///
-/// The retained inventory records a 400-file sample dated 2026-08-08. This
-/// gate measures current structural witnesses; it does not repeat that sample
-/// or infer validity, provenance or redistribution permission from incidence.
-///
-/// Authored coverage and attestation are different evidence states.
-/// Fixed-size storage retains all nineteen historical obligations.
-const PENDING_ATTESTATION: [PendingAttestation; 19] = [
-    PendingAttestation::mor("trailing_off"),
-    PendingAttestation::mor("interruption"),
-    PendingAttestation::mor("self_interruption"),
-    PendingAttestation::padding("main_tier"),
-    PendingAttestation::mor("trailing_off_question"),
-    PendingAttestation::mor("interrupted_question"),
-    PendingAttestation::mor("self_interrupted_question"),
-    PendingAttestation::wor("quoted_new_line"),
-    PendingAttestation::wor("self_interruption"),
-    PendingAttestation::wor("trailing_off"),
-    PendingAttestation::wor("interruption"),
-    PendingAttestation::wor("tag_marker"),
-    PendingAttestation::wor("interrupted_question"),
-    PendingAttestation::padding("tier_sep"),
-    PendingAttestation::mor("broken_question"),
-    PendingAttestation::colon(),
-    PendingAttestation::wor("trailing_off_question"),
-    PendingAttestation::wor("self_interrupted_question"),
-    PendingAttestation::mor("break_for_coding"),
+/// Combinations attested in valid production CHAT (by the 2026-11-24 corpus
+/// bootstrap), each with a named authored witness this gate requires.
+const ATTESTED_COMBINATIONS: [AttestedCombination; 19] = [
+    AttestedCombination::mor("trailing_off"),
+    AttestedCombination::mor("interruption"),
+    AttestedCombination::mor("self_interruption"),
+    AttestedCombination::padding("main_tier"),
+    AttestedCombination::mor("trailing_off_question"),
+    AttestedCombination::mor("interrupted_question"),
+    AttestedCombination::mor("self_interrupted_question"),
+    AttestedCombination::wor("quoted_new_line"),
+    AttestedCombination::wor("self_interruption"),
+    AttestedCombination::wor("trailing_off"),
+    AttestedCombination::wor("interruption"),
+    AttestedCombination::wor("tag_marker"),
+    AttestedCombination::wor("interrupted_question"),
+    AttestedCombination::padding("tier_sep"),
+    AttestedCombination::mor("broken_question"),
+    AttestedCombination::colon(),
+    AttestedCombination::wor("trailing_off_question"),
+    AttestedCombination::wor("self_interrupted_question"),
+    AttestedCombination::mor("break_for_coding"),
 ];
 
 #[derive(Clone, Copy)]
@@ -253,13 +237,13 @@ impl AuthoredReference {
     }
 }
 
-/// Every historical obligation owns an authored witness, but none is attested.
-struct PendingAttestation {
+/// An attested combination and the authored file that must witness it.
+struct AttestedCombination {
     pair: NamedConstructPair,
     reference: AuthoredReference,
 }
 
-impl PendingAttestation {
+impl AttestedCombination {
     const fn colon() -> Self {
         Self {
             pair: NamedConstructPair {
@@ -346,7 +330,7 @@ const REFERENCE_CORPUS: &str = "corpus/reference";
 const UNPROVEN: &[UnprovenRule] = &[
     UnprovenRule::new(
         "R4: a policy name that is not a grammar node kind",
-        "`resolve_named_kind` compares `PENDING_ATTESTATION` against \
+        "`resolve_named_kind` compares `ATTESTED_COMBINATIONS` against \
          `tree_sitter_talkbank::LANGUAGE`. Both are compile-time inputs: the \
          const is Rust source and the node-kind vocabulary is linked in from \
          the committed `grammar/src/parser.c`. No edit to any file the gate \
@@ -360,15 +344,14 @@ const UNPROVEN: &[UnprovenRule] = &[
     ),
     UnprovenRule::new(
         "R5's DISCOVERY direction, which the gate does not enforce",
-        "The historical list is compile-time policy. Input files cannot discover \
-         an omitted pair or justify deleting an obligation. Attestation retirement \
-         needs reviewed source evidence outside this structural gate.",
+        "The list is compile-time policy. Input files cannot discover an omitted \
+         pair; discovery was the one-time corpus bootstrap's job, and it found \
+         none outside Chatter's examples.",
     ),
     UnprovenRule::new(
         "the summary counts",
-        "The covered-pair and authored counts summarize observations, \
-         not completeness. The nineteen-entry array preserves the historical \
-         obligation inventory; no numeric threshold establishes attestation.",
+        "The covered-pair and witness counts summarize observations, \
+         not completeness; no numeric threshold is a coverage claim.",
     ),
 ];
 
@@ -419,7 +402,7 @@ impl Gate for ConstructCoverageGate {
                 return Outcome::failed(format!("cannot measure authored witnesses: {why}"));
             }
         };
-        for PendingAttestation { pair, reference } in &PENDING_ATTESTATION {
+        for AttestedCombination { pair, reference } in &ATTESTED_COMBINATIONS {
             match authored.pairs(*reference).contains_named(*pair) {
                 Ok(true) => {}
                 Ok(false) => {
@@ -432,8 +415,8 @@ impl Gate for ConstructCoverageGate {
             }
         }
         tree.clean(format!(
-            "{} construct pair(s) covered; {} named authored witness(es); {} attestation obligation(s) remain",
-            covered.len(), PENDING_ATTESTATION.len(), PENDING_ATTESTATION.len(),
+            "{} construct pair(s) covered; {} attested combination(s) keep their authored witnesses",
+            covered.len(), ATTESTED_COMBINATIONS.len(),
         ))
     }
 

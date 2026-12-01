@@ -2,8 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-use talkbank_model::errors::NullErrorSink;
-
 use super::report::OpenReport;
 use super::*;
 
@@ -130,13 +128,13 @@ pub fn run_linker_audit(
             source,
         })?;
 
-        let chat = parser.parse_chat_file_streaming(&source, &NullErrorSink);
+        let chat = super::parse_audit_input(&parser, path, &source)?;
         let utterances: Vec<&talkbank_model::Utterance> = chat
-            .lines
+            .lines()
             .iter()
             .filter_map(|line| match line {
                 Line::Utterance(u) => Some(u.as_ref()),
-                _ => None,
+                Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => None,
             })
             .collect();
 

@@ -313,7 +313,7 @@ expression: snapshot
               "type": "self_completion"
             },
             {
-              "type": "quick_uptake"
+              "type": "other_completion"
             }
           ],
           "terminator": {

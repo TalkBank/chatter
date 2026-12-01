@@ -1,9 +1,12 @@
 //! Editor notifications must produce the same diagnostics as fresh-open text.
 //! Reuse one real server and the lifecycle owner's bounded I/O and cleanup.
 
-use super::Editor;
+use super::{Editor, protocol::Publication};
 use serde_json::{Value, json};
-use tower_lsp::lsp_types::{Position, Range, SelectionRange};
+use tower_lsp::lsp_types::{
+    Diagnostic, DiagnosticSeverity, NumberOrString, Position, PublishDiagnosticsParams, Range,
+    SelectionRange,
+};
 
 const SOURCE: &str = include_str!("../../../../corpus/reference/core/basic-conversation.cha");
 const URI: &str = "file:///diagnostic-edits.cha";
@@ -26,12 +29,21 @@ mod code_actions;
 #[path = "recovery.rs"]
 mod recovery;
 
+/// Guards: An invalid edit batch loses synchronization without committing its earlier prefix.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual
+///   reversed and clamped wire ranges must return content-modified refusals until full replacement,
+///   clear invalid publications and recover cleanly after reopen.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn reversed_clamped_edit_does_not_commit_any_part_of_a_revision() {
     let mut editor = Editor::start();
     editor.initialize();
     editor.open(SOURCE);
-    assert_eq!(editor.diagnostics(), json!([]));
+    assert_eq!(editor.diagnostics(1), json!([]));
     editor.send(json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
         "textDocument":{"uri":URI,"version":2},"contentChanges":[
             {"range":{"start":{"line":0,"character":0},"end":{"line":1,"character":0}},"text":""},
@@ -68,11 +80,8 @@ fn reversed_clamped_edit_does_not_commit_any_part_of_a_revision() {
             edit_response_failures.push(format!("{method}: {response}"));
         }
     }
-    let cleared = editor.message_matching(|message| {
-        message["method"] == "textDocument/publishDiagnostics" && message["params"]["version"] == 2
-    });
-    assert_eq!(cleared["params"]["diagnostics"], json!([]));
-    let warning = editor.message_matching(|message| {
+    assert_eq!(editor.diagnostics(2), json!([]));
+    let warning = editor.notification_matching(|message| {
         message["method"] == "window/logMessage" && message["params"]["type"] == 2
     });
     assert!(
@@ -99,10 +108,7 @@ fn reversed_clamped_edit_does_not_commit_any_part_of_a_revision() {
         editor.send(json!({"jsonrpc":"2.0","id":id,"method":"textDocument/diagnostic","params":{"textDocument":{"uri":URI}}}));
         assert_eq!(editor.response(id)["error"]["code"], -32801);
     }
-    let cleared = editor.message_matching(|message| {
-        message["method"] == "textDocument/publishDiagnostics" && message["params"]["version"] == 3
-    });
-    assert_eq!(cleared["params"]["diagnostics"], json!([]));
+    assert_eq!(editor.diagnostics(3), json!([]));
     editor.send(json!({"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":URI}}}));
     for (id, method, params) in [
         (
@@ -137,25 +143,16 @@ fn reversed_clamped_edit_does_not_commit_any_part_of_a_revision() {
             .iter()
             .any(|item| item["code"] == "E503")
     );
-    let published = editor.message_matching(|message| {
-        message["method"] == "textDocument/publishDiagnostics" && message["params"]["version"] == 4
-    });
-    assert_eq!(
-        published["params"]["diagnostics"],
-        changed["result"]["items"]
-    );
+    assert_eq!(editor.diagnostics(4), changed["result"]["items"]);
     // Reopen also recovers a lost session when its version starts over.
     editor.send(json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
         "textDocument":{"uri":URI,"version":5},"contentChanges":[
             {"range":{"start":{"line":0,"character":1001},"end":{"line":0,"character":1000}},"text":"oops"}
         ]}}));
-    let cleared = editor.message_matching(|message| {
-        message["method"] == "textDocument/publishDiagnostics" && message["params"]["version"] == 5
-    });
-    assert_eq!(cleared["params"]["diagnostics"], json!([]));
+    assert_eq!(editor.diagnostics(5), json!([]));
     editor.close();
     editor.open(SOURCE);
-    assert_eq!(editor.diagnostics(), json!([]));
+    assert_eq!(editor.diagnostics(1), json!([]));
     editor.send(
         json!({"jsonrpc":"2.0","id":31,"method":"textDocument/formatting",
         "params":{"textDocument":{"uri":URI},"options":{"tabSize":4,"insertSpaces":false}}}),
@@ -179,10 +176,7 @@ fn reversed_clamped_edit_does_not_commit_any_part_of_a_revision() {
             .iter()
             .any(|range| range.start <= cursor && cursor < range.end)
     );
-    editor.send(json!({"jsonrpc":"2.0","id":2,"method":"shutdown"}));
-    assert!(editor.response(2)["error"].is_null());
-    editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-    editor.expect_exit(0);
+    editor.shutdown(2).exit();
     assert!(
         edit_response_failures.is_empty(),
         "{}",
@@ -191,17 +185,14 @@ fn reversed_clamped_edit_does_not_commit_any_part_of_a_revision() {
 }
 
 impl Editor {
-    fn diagnostics(&self) -> Value {
-        self.message_matching(|message| {
-            message["method"] == "textDocument/publishDiagnostics"
-                && message["params"]["uri"] == URI
-        })["params"]["diagnostics"]
-            .clone()
+    fn diagnostics(&mut self, version: i32) -> Value {
+        self.diagnostic_publication(URI, Publication::Revision(version))["diagnostics"].take()
     }
 
     fn close(&mut self) {
         self.send(json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":URI}}}));
-        assert_eq!(self.diagnostics(), json!([]));
+        let closed = self.diagnostic_publication(URI, Publication::Closed);
+        assert_eq!(closed["diagnostics"], json!([]));
     }
 
     fn open(&mut self, source: &str) {
@@ -212,40 +203,42 @@ impl Editor {
     }
 }
 
+/// Guards: Real missing identity facts do not authorize guessed fixes while UTF8 repair remains
+///   available.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The four
+///   actual spec publications must yield no guessed edit, followed by one exact version-one UTF8
+///   insertion from the positive specimen.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn spec_diagnostics_do_not_offer_guessed_participant_or_language_facts() {
     let mut editor = Editor::start();
     editor.initialize();
     for (source, code) in [
         (
-            include_str!(
-                "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E308_2.cha"
-            ),
+            include_str!("../../../../spec/rules/E308/speaker-not-in-participants.cha"),
             "E308",
         ),
         (
-            include_str!(
-                "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E504_1.cha"
-            ),
+            include_str!("../../../../spec/rules/E504/no-participants-header.cha"),
             "E504",
         ),
         (
-            include_str!(
-                "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E504_2.cha"
-            ),
+            include_str!("../../../../spec/rules/E504/no-languages-header.cha"),
             "E504",
         ),
         (
-            include_str!(
-                "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E507_2.cha"
-            ),
+            include_str!("../../../../spec/rules/E507/tab-and-nothing.cha"),
             // The editor reports primary-parser missing-token recovery here;
             // do not invent E507 to imitate a later validation stage.
             "E342",
         ),
     ] {
         editor.open(source);
-        let diagnostics = editor.diagnostics();
+        let diagnostics = editor.diagnostics(1);
         let diagnostic = diagnostics
             .as_array()
             .unwrap()
@@ -265,9 +258,9 @@ fn spec_diagnostics_do_not_offer_guessed_participant_or_language_facts() {
 
     // Positive control: refusal is selective, not a disabled code-action endpoint.
     editor.open(include_str!(
-        "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E503_1.cha"
+        "../../../../spec/rules/E503/no-utf8-header.cha"
     ));
-    let diagnostics = editor.diagnostics();
+    let diagnostics = editor.diagnostics(1);
     let diagnostic = diagnostics
         .as_array()
         .unwrap()
@@ -288,12 +281,98 @@ fn spec_diagnostics_do_not_offer_guessed_participant_or_language_facts() {
     assert_eq!(change["textDocument"], json!({"uri":URI,"version":1}));
     assert_eq!(change["edits"][0]["newText"], "@UTF8\n");
     editor.close();
-    editor.send(json!({"jsonrpc":"2.0","id":2,"method":"shutdown"}));
-    assert!(editor.response(2)["error"].is_null());
-    editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-    editor.expect_exit(0);
+    editor.shutdown(2).exit();
 }
 
+/// Guards: Lexical diagnostics preserve source range and severity through damage and repair.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual
+///   control-byte insertion in free text must report one E315 at line six columns ten-to-eleven on
+///   open and edit, then clear at revision three after removal.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
+#[test]
+fn lexical_diagnostics_follow_initial_open_changes_and_repair() {
+    const CONTROL: &str = include_str!(
+        "../../../../spec/rules/E315/permitted-underline-pairs-remain-legal-in-free-text-tiers.cha"
+    );
+    assert_eq!(
+        CONTROL.matches("note").count(),
+        1,
+        "authored free-text witness"
+    );
+    let offset = CONTROL.find("note").unwrap() + 2;
+    let mut damaged = CONTROL.to_owned();
+    damaged.insert(offset, '\u{1}');
+    // The original underline pairs remain legal. Only the inserted lone
+    // control between "no" and "te" is forbidden, at this authored position.
+    let expected_range = Range::new(Position::new(6, 10), Position::new(6, 11));
+    let published = |editor: &mut Editor, version: i32| -> Vec<Diagnostic> {
+        let params: PublishDiagnosticsParams = serde_json::from_value(
+            editor.diagnostic_publication(URI, Publication::Revision(version)),
+        )
+        .unwrap();
+        params.diagnostics
+    };
+
+    let mut editor = Editor::start();
+    editor.initialize();
+    editor.open(&damaged);
+    let initial = published(&mut editor, 1);
+    assert_eq!(initial.len(), 1, "one lexical fault: {initial:?}");
+    assert_eq!(initial[0].code, Some(NumberOrString::String("E315".into())));
+    assert_eq!(initial[0].severity, Some(DiagnosticSeverity::ERROR));
+    assert_eq!(initial[0].range, expected_range);
+    editor.close();
+
+    editor.open(CONTROL);
+    assert!(
+        published(&mut editor, 1).is_empty(),
+        "legal underline pairs"
+    );
+    editor.send(
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+        "textDocument":{"uri":URI,"version":2},"contentChanges":[{
+            "range":Range::new(expected_range.start, expected_range.start),"text":"\u{1}"}]}}),
+    );
+    assert_eq!(
+        published(&mut editor, 2),
+        initial,
+        "edited and initial diagnostics"
+    );
+
+    editor.send(
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+        "textDocument":{"uri":URI,"version":3},"contentChanges":[{
+            "range":expected_range,"text":""}]}}),
+    );
+    assert!(
+        published(&mut editor, 3).is_empty(),
+        "repair clears the current publication"
+    );
+    editor.send(
+        json!({"jsonrpc":"2.0","id":3,"method":"textDocument/diagnostic",
+        "params":{"textDocument":{"uri":URI}}}),
+    );
+    let restored = editor.response(3);
+    assert!(restored["error"].is_null(), "{restored}");
+    assert_eq!(restored["result"]["resultId"], "3");
+    assert_eq!(
+        restored["result"]["items"],
+        json!([]),
+        "no stale lexical diagnostic"
+    );
+    editor.close();
+    editor.shutdown(2).exit();
+}
+
+/// Guards: actual LSP pull/push diagnostics and document symbols agree after buffer edits, recovery, skipped debounce revisions and reopening.
+/// Kind: journey
+/// Not a type: revision owners retain source and computations, while JSON-RPC bytes, UTF-16 ranges, notification order and child-process publication still cross real protocol boundaries.
+/// State: one isolated real editor/server session uses the embedded reference and explicit source deletions/replacements to compare independent fresh-open results.
+/// Concurrency: the harness owns its child, pipes and notification queue; versioned requests distinguish debounced background publication from synchronous feature responses.
 #[test]
 fn edited_diagnostics_match_fresh_open() {
     let mut editor = Editor::start();
@@ -313,23 +392,23 @@ fn edited_diagnostics_match_fresh_open() {
         ),
     ] {
         editor.open(SOURCE);
-        assert_eq!(editor.diagnostics(), json!([]), "{name}: reference input");
+        assert_eq!(editor.diagnostics(1), json!([]), "{name}: reference input");
         editor.send(
             json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
             "textDocument":{"uri":URI,"version":2},"contentChanges":[change]}}),
         );
-        let edited = editor.diagnostics();
+        let edited = editor.diagnostics(2);
         assert!(
             edited.as_array().unwrap().iter().any(|d| d["code"] == code),
             "{name}: {edited}"
         );
         editor.close();
         editor.open(&source);
-        assert_eq!(edited, editor.diagnostics(), "{name}: fresh-open parity");
+        assert_eq!(edited, editor.diagnostics(1), "{name}: fresh-open parity");
         editor.close();
     }
     editor.open(SOURCE);
-    assert_eq!(editor.diagnostics(), json!([]));
+    assert_eq!(editor.diagnostics(1), json!([]));
     let final_source = SOURCE
         .strip_prefix("@UTF8\n")
         .unwrap()
@@ -351,23 +430,29 @@ fn edited_diagnostics_match_fresh_open() {
     let pulled = editor.response(5);
     assert!(pulled["error"].is_null());
     assert_eq!(pulled["result"]["resultId"], "3");
-    let edited = editor.diagnostics();
+    let edited = editor.diagnostics(3);
     assert_eq!(pulled["result"]["items"], edited, "pull during debounce");
     editor.close();
     editor.open(&final_source);
-    assert_eq!(edited, editor.diagnostics(), "skipped revision");
+    assert_eq!(edited, editor.diagnostics(1), "skipped revision");
     editor.send(json!({"jsonrpc":"2.0","id":4,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":URI}}}));
     assert_eq!(
         during_debounce["result"],
         editor.response(4)["result"],
         "request during debounce"
     );
-    editor.send(json!({"jsonrpc":"2.0","id":2,"method":"shutdown"}));
-    assert!(editor.response(2)["error"].is_null());
-    editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-    editor.expect_exit(0);
+    editor.shutdown(2).exit();
 }
 
+/// Guards: UTF-16 edits preserve neighboring emoji text and fresh selection/token geometry.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual
+///   CRLF a-emoji-b comment replacement must preserve a-emoji-X, normalize idempotently and keep
+///   actual token extents and changed selection widths within the current source.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn utf16_incremental_edit_preserves_neighboring_text() {
     let mut editor = Editor::start();
@@ -382,15 +467,22 @@ fn utf16_incremental_edit_preserves_neighboring_text() {
     editor.send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}));
     // CRLF input ensures formatting returns the current document's text.
     let source = SOURCE
-        .replace("@Begin\n", "@Begin\n@Comment:\ta😀b\n")
+        .replace("Minimal valid CHAT file with two speakers", "a😀b")
         .replace('\n', "\r\n");
+    let comment_line = u32::try_from(
+        source
+            .lines()
+            .position(|line| line == "@Comment:\ta😀b")
+            .unwrap(),
+    )
+    .unwrap();
     editor.open(&source);
-    assert_eq!(editor.diagnostics(), json!([]));
+    assert_eq!(editor.diagnostics(1), json!([]));
     // @Comment:\t occupies ten units; a + emoji occupy three UTF-16 units.
     editor.send(
         json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
         "textDocument":{"uri":URI,"version":2},"contentChanges":[{
-            "range":{"start":{"line":2,"character":13},"end":{"line":2,"character":14}},
+            "range":{"start":{"line":comment_line,"character":13},"end":{"line":comment_line,"character":14}},
             "text":"X"}]}}),
     );
     editor.send(
@@ -423,7 +515,7 @@ fn utf16_incremental_edit_preserves_neighboring_text() {
     let unchanged = editor.response(9);
     assert!(unchanged["error"].is_null(), "{unchanged}");
     assert!(unchanged["result"].is_null(), "{unchanged}");
-    assert_selection_chains(&mut editor, 12, 10, 14);
+    assert_selection_chains(&mut editor, 12, comment_line, 10, 14);
     for (id, method, params) in [
         (
             10,
@@ -468,18 +560,21 @@ fn utf16_incremental_edit_preserves_neighboring_text() {
     editor.send(
         json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
         "textDocument":{"uri":URI,"version":4},"contentChanges":[{
-            "range":{"start":{"line":2,"character":10},"end":{"line":2,"character":10}},
+            "range":{"start":{"line":comment_line,"character":10},"end":{"line":comment_line,"character":10}},
             "text":"😀 "}]}}),
     );
-    assert_selection_chains(&mut editor, 13, 13, 17);
-    editor.send(json!({"jsonrpc":"2.0","id":2,"method":"shutdown"}));
-    assert!(editor.response(2)["error"].is_null());
-    editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-    editor.expect_exit(0);
+    assert_selection_chains(&mut editor, 13, comment_line, 13, 17);
+    editor.shutdown(2).exit();
 }
 
-fn assert_selection_chains(editor: &mut Editor, id: u64, word_start: u32, word_end: u32) {
-    let positions = [Position::new(2, 2), Position::new(2, word_end - 1)];
+fn assert_selection_chains(
+    editor: &mut Editor,
+    id: u64,
+    line: u32,
+    word_start: u32,
+    word_end: u32,
+) {
+    let positions = [Position::new(line, 2), Position::new(line, word_end - 1)];
     editor.send(
         json!({"jsonrpc":"2.0","id":id,"method":"textDocument/selectionRange",
         "params":{"textDocument":{"uri":URI},"positions":positions}}),
@@ -491,11 +586,14 @@ fn assert_selection_chains(editor: &mut Editor, id: u64, word_start: u32, word_e
     assert_eq!(selections.len(), positions.len());
     assert_eq!(
         selections[0].range,
-        Range::new(Position::new(2, 0), Position::new(2, 9))
+        Range::new(Position::new(line, 0), Position::new(line, 9))
     );
     assert_eq!(
         selections[1].range,
-        Range::new(Position::new(2, word_start), Position::new(2, word_end))
+        Range::new(
+            Position::new(line, word_start),
+            Position::new(line, word_end)
+        )
     );
     let contains = |range: Range, point: Position| {
         (range.start.line, range.start.character) <= (point.line, point.character)

@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Child
+@ID:	eng|sample|CHI|||||Child|||
+@Media:	wor-timing-geometry, audio
+@Comment:	Independent word intervals touch, leave a gap, overlap and start out of order.
+*CHI:	hello world again today now . 50_1000
+%wor:	hello 100_300 world 300_600 again 650_850 today 800_1000 now 50_900 .
+@End

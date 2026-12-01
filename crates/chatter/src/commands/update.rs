@@ -1,25 +1,11 @@
-//! `chatter update`: in-process self-update via the axoupdater library.
+//! In-process self-update from the current package's official install receipt.
 //!
-//! Most CLIs self-update in place rather than shelling out to a separate updater
-//! binary; chatter does the same. It embeds axoupdater (the cargo-dist
-//! self-updater, used as a library) and, on `chatter update`, checks the latest
-//! GitHub release and replaces the running binary in place. This removes the
-//! standalone `chatter-update` program and the name-coupling that previously made
-//! `chatter update` report "not installed" on a correct install: the cargo-dist
-//! installer named the updater after the package (`talkbank-cli-update`) while the
-//! launcher only looked for `chatter-update`.
-//!
-//! axoupdater identifies the installed app from the cargo-dist install receipt
-//! (`$XDG_CONFIG_HOME/<app>/` or `~/.config/<app>/`), keyed by the cargo PACKAGE
-//! name. New installs use `CARGO_PKG_NAME`; legacy `chatter` receipts remain
-//! readable when the current receipt is absent. Once loaded, the receipt must
-//! identify this executable and the official release source, then the updater
-//! targets the current package identity. With no receipt (build-from-source or a
-//! package manager) self-update is unavailable and we say so rather than failing
-//! opaquely. The facility is experimental (the cargo-dist updater is experimental
-//! upstream).
+//! Receipt admission binds the loaded updater to its release source and this
+//! executable before it can perform network or installation effects. Source
+//! builds and package-manager installs receive a reinstall pointer when their
+//! receipt is unavailable. The cargo-dist update facility is experimental.
 
-use axoupdater::{AxoUpdater, AxoupdateError, ReleaseSourceType, UpdateResult};
+use axoupdater::{AxoUpdater, AxoupdateError, ReleaseSource, ReleaseSourceType};
 
 /// Where a user reinstalls when in-place self-update is unavailable.
 const RELEASES_URL: &str = "https://github.com/TalkBank/chatter/releases/latest";
@@ -30,12 +16,23 @@ const RELEASES_URL: &str = "https://github.com/TalkBank/chatter/releases/latest"
 /// interfere.
 const GITHUB_TOKEN_ENV: &str = "CHATTER_GITHUB_TOKEN";
 
-/// Installer identity before the registry package rename, not the binary name.
-const LEGACY_PACKAGE: &str = "chatter";
-
 /// An updater admitted from a receipt for this executable and release source.
 /// No unconfigured updater can reach the update operation through this wrapper.
-struct InstalledUpdater(AxoUpdater);
+struct InstalledUpdater<Backend>(Backend);
+
+/// The loaded receipt and its effect remain owned by the same backend.
+/// Implementations are private adapters, never caller-supplied closures.
+trait UpdateBackend: Sized {
+    fn source(&self) -> Option<&ReleaseSource>;
+    fn is_this_installation(&self) -> Result<bool, Box<AxoupdateError>>;
+    fn install(updater: InstalledUpdater<Self>) -> Result<UpdateOutcome, Box<AxoupdateError>>;
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum UpdateOutcome {
+    Updated,
+    Current,
+}
 
 #[derive(Debug, thiserror::Error)]
 enum ReceiptError {
@@ -53,44 +50,58 @@ impl From<AxoupdateError> for ReceiptError {
     }
 }
 
-impl InstalledUpdater {
+impl InstalledUpdater<AxoUpdater> {
     fn load() -> Result<Self, ReceiptError> {
         let mut updater = AxoUpdater::new_for(env!("CARGO_PKG_NAME"));
-        let receipt_name = match updater.load_receipt() {
-            Ok(_) => env!("CARGO_PKG_NAME"),
-            Err(AxoupdateError::NoReceipt { .. }) => {
-                updater.load_receipt_as(LEGACY_PACKAGE)?;
-                LEGACY_PACKAGE
-            }
-            Err(err) => return Err(err.into()),
-        };
+        updater.load_receipt()?;
+        Self::admit(updater)
+    }
+}
 
-        // Do not let an unrelated package's similarly named receipt redirect
-        // self-update. A malformed current receipt never falls back to legacy.
-        let official_source = updater.source.as_ref().is_some_and(|source| {
+impl<Backend: UpdateBackend> InstalledUpdater<Backend> {
+    fn admit(backend: Backend) -> Result<Self, ReceiptError> {
+        let official_source = backend.source().is_some_and(|source| {
             matches!(source.release_type, ReleaseSourceType::GitHub)
                 && source.owner.eq_ignore_ascii_case("TalkBank")
                 && source.name.eq_ignore_ascii_case("chatter")
-                && source.app_name == receipt_name
+                && source.app_name == env!("CARGO_PKG_NAME")
         });
         if !official_source {
             return Err(ReceiptError::UnexpectedSource);
         }
-        if !updater.check_receipt_is_for_this_executable()? {
+        if !backend.is_this_installation().map_err(ReceiptError::Load)? {
             return Err(ReceiptError::OtherInstallation);
         }
-
-        // load_receipt_as retains the legacy release identity. Change it only
-        // after admission; subsequent downloads use the current installer.
-        updater.set_name(env!("CARGO_PKG_NAME"));
-        Ok(Self(updater))
+        Ok(Self(backend))
     }
 
-    fn run(mut self) -> Result<Option<UpdateResult>, Box<AxoupdateError>> {
+    fn run(self) -> Result<UpdateOutcome, Box<AxoupdateError>> {
+        Backend::install(self)
+    }
+}
+
+impl UpdateBackend for AxoUpdater {
+    fn source(&self) -> Option<&ReleaseSource> {
+        self.source.as_ref()
+    }
+
+    fn is_this_installation(&self) -> Result<bool, Box<AxoupdateError>> {
+        self.check_receipt_is_for_this_executable()
+            .map_err(Box::new)
+    }
+
+    fn install(updater: InstalledUpdater<Self>) -> Result<UpdateOutcome, Box<AxoupdateError>> {
+        let mut backend = updater.0;
         if let Ok(token) = std::env::var(GITHUB_TOKEN_ENV) {
-            self.0.set_github_token(&token);
+            backend.set_github_token(&token);
         }
-        self.0.run_sync().map_err(Box::new)
+        backend
+            .run_sync()
+            .map(|result| match result {
+                Some(_) => UpdateOutcome::Updated,
+                None => UpdateOutcome::Current,
+            })
+            .map_err(Box::new)
     }
 }
 
@@ -115,11 +126,9 @@ pub fn run_update() -> crate::exit_codes::CommandResult {
         }
     };
 
-    // `run_sync` returns `Some(result)` when an update was installed, `None` when
-    // already on the latest release.
     match updater.run() {
-        Ok(Some(_result)) => outln!("chatter has been updated to the latest release."),
-        Ok(None) => outln!("chatter is already up to date."),
+        Ok(UpdateOutcome::Updated) => outln!("chatter has been updated to the latest release."),
+        Ok(UpdateOutcome::Current) => outln!("chatter is already up to date."),
         Err(err) => {
             eprintln!("chatter update: self-update failed: {err}");
             eprintln!("You can reinstall the latest release from:");
@@ -128,4 +137,189 @@ pub fn run_update() -> crate::exit_codes::CommandResult {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Effect {
+        Source,
+        Installation,
+        Install,
+    }
+
+    enum Installation {
+        Current,
+        Other,
+        Unreadable,
+    }
+
+    struct ScriptedUpdater {
+        source: Option<ReleaseSource>,
+        installation: Installation,
+        outcome: Result<UpdateOutcome, Box<AxoupdateError>>,
+        effects: Rc<RefCell<Vec<Effect>>>,
+    }
+
+    impl ScriptedUpdater {
+        fn official() -> Self {
+            Self {
+                source: Some(ReleaseSource {
+                    release_type: ReleaseSourceType::GitHub,
+                    owner: "tAlKbAnK".into(),
+                    name: "cHaTtEr".into(),
+                    app_name: env!("CARGO_PKG_NAME").into(),
+                }),
+                installation: Installation::Current,
+                outcome: Ok(UpdateOutcome::Current),
+                effects: Rc::new(RefCell::new(Vec::new())),
+            }
+        }
+    }
+
+    fn observation_error() -> AxoupdateError {
+        AxoupdateError::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "scripted effect refusal",
+        ))
+    }
+
+    impl UpdateBackend for ScriptedUpdater {
+        fn source(&self) -> Option<&ReleaseSource> {
+            self.effects.borrow_mut().push(Effect::Source);
+            self.source.as_ref()
+        }
+
+        fn is_this_installation(&self) -> Result<bool, Box<AxoupdateError>> {
+            self.effects.borrow_mut().push(Effect::Installation);
+            match self.installation {
+                Installation::Current => Ok(true),
+                Installation::Other => Ok(false),
+                Installation::Unreadable => Err(Box::new(observation_error())),
+            }
+        }
+
+        fn install(updater: InstalledUpdater<Self>) -> Result<UpdateOutcome, Box<AxoupdateError>> {
+            updater.0.effects.borrow_mut().push(Effect::Install);
+            updater.0.outcome
+        }
+    }
+
+    /// Guards: Receipt admission stops at the first unestablished source or installation fact.
+    /// Kind: policy
+    /// Not a type: InstalledUpdater privately retains the exact loaded backend after consuming
+    ///   admission. Execution consumes that owner. Raw release fields and fallible executable
+    ///   observations remain external values. This matrix pins official case folding, exact
+    ///   package spelling and effect ordering before any admitted execution can exist.
+    /// State: A shared typed effect double carries one source, installation observation and
+    ///   scripted result. Its owned log qualifies ordering without filesystem or network effects.
+    /// Concurrency: Each case owns its Rc log on the test thread, without global state.
+    #[test]
+    fn receipt_admission_observes_each_dependency_once() {
+        enum Refusal {
+            Source,
+            Other,
+            Unreadable,
+        }
+        let official = ScriptedUpdater::official();
+        let source = official.source.as_ref().expect("authored source");
+        let sources = [
+            None,
+            Some(ReleaseSource {
+                owner: "other".into(),
+                ..source.clone()
+            }),
+            Some(ReleaseSource {
+                name: "other".into(),
+                ..source.clone()
+            }),
+            Some(ReleaseSource {
+                app_name: "TALKBANK-CHATTER".into(),
+                ..source.clone()
+            }),
+            Some(ReleaseSource {
+                release_type: ReleaseSourceType::Axo,
+                ..source.clone()
+            }),
+        ];
+        let sources = sources.into_iter().map(|source| {
+            let mut backend = ScriptedUpdater::official();
+            backend.source = source;
+            (backend, Refusal::Source)
+        });
+        let installations = [
+            (Installation::Other, Refusal::Other),
+            (Installation::Unreadable, Refusal::Unreadable),
+        ]
+        .into_iter()
+        .map(|(installation, refusal)| {
+            let mut backend = ScriptedUpdater::official();
+            backend.installation = installation;
+            (backend, refusal)
+        });
+        let cases = sources.chain(installations);
+        for (backend, refusal) in cases {
+            let effects = Rc::clone(&backend.effects);
+            match (InstalledUpdater::admit(backend), refusal) {
+                (Err(ReceiptError::UnexpectedSource), Refusal::Source) => {
+                    assert_eq!(*effects.borrow(), [Effect::Source]);
+                }
+                (Err(ReceiptError::OtherInstallation), Refusal::Other) => {
+                    assert_eq!(*effects.borrow(), [Effect::Source, Effect::Installation]);
+                }
+                (Err(ReceiptError::Load(error)), Refusal::Unreadable) => {
+                    assert!(matches!(*error, AxoupdateError::Io(ref error)
+                        if error.kind() == std::io::ErrorKind::PermissionDenied));
+                    assert_eq!(*effects.borrow(), [Effect::Source, Effect::Installation]);
+                }
+                _ => panic!("admission did not preserve the authored refusal"),
+            }
+        }
+    }
+
+    /// Guards: An admitted updater consumes its retained effect and preserves the update result.
+    /// Kind: contract
+    /// Not a type: Consuming InstalledUpdater prevents repeated execution and receipt substitution.
+    ///   The real updater can report installed, current or failure. These effect results and their
+    ///   ordering remain runtime observations after the source and installation proof is carried.
+    /// State: The typed effect double returns each authored outcome with an owned effect log.
+    ///   No executable replacement, credentials, filesystem or network resources are used.
+    /// Concurrency: Each case has an independent Rc log and no shared mutable environment.
+    #[test]
+    fn admitted_execution_preserves_its_owned_outcome() {
+        for outcome in [
+            Ok(UpdateOutcome::Updated),
+            Ok(UpdateOutcome::Current),
+            Err(Box::new(observation_error())),
+        ] {
+            let mut backend = ScriptedUpdater::official();
+            backend.outcome = outcome;
+            let expected = backend
+                .outcome
+                .as_ref()
+                .map(|outcome| match outcome {
+                    UpdateOutcome::Updated => "updated",
+                    UpdateOutcome::Current => "current",
+                })
+                .map_err(ToString::to_string);
+            let effects = Rc::clone(&backend.effects);
+            let result = InstalledUpdater::admit(backend)
+                .expect("official current receipt")
+                .run();
+            let observed = result
+                .map(|outcome| match outcome {
+                    UpdateOutcome::Updated => "updated",
+                    UpdateOutcome::Current => "current",
+                })
+                .map_err(|error| error.to_string());
+            assert_eq!(observed, expected);
+            assert_eq!(
+                *effects.borrow(),
+                [Effect::Source, Effect::Installation, Effect::Install]
+            );
+        }
+    }
 }

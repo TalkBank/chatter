@@ -1,0 +1,13 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+@Media:	main-timing-precedes-word-evidence, audio
+@Comment:	The first turn has only word timing. The second supplies the first main-tier interval.
+*CHI:	look here .
+%wor:	look 100_250 here 260_440 .
+*MOT:	I see . 600_900
+*CHI:	there too . 1000_1400
+@End

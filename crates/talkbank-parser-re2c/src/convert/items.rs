@@ -15,7 +15,7 @@ use talkbank_model::model::*;
 // ContentItem → UtteranceContent
 // ═══════════════════════════════════════════════════════════════
 
-/// Convert a ContentItem to a model UtteranceContent.
+/// Convert a `ContentItem` to a model `UtteranceContent`.
 /// Every content item type has a proper model representation.
 pub(crate) fn content_item_to_model(
     item: &ast::ContentItem<'_>,
@@ -53,13 +53,9 @@ pub(crate) fn content_item_to_model(
                 annotation.chat_text(),
             ))
         }
+        ast::ContentItem::Unreadable(stretch) => UtteranceContent::Unreadable(stretch.clone()),
         ast::ContentItem::Retrace(r) => {
-            let kind = match r.kind {
-                crate::ast::RetraceKindParsed::Partial => RetraceKind::Partial,
-                crate::ast::RetraceKindParsed::Complete => RetraceKind::Full,
-                crate::ast::RetraceKindParsed::Multiple => RetraceKind::Multiple,
-                crate::ast::RetraceKindParsed::Reformulation => RetraceKind::Reformulation,
-            };
+            let kind = r.kind;
             let content: Vec<BracketedItem> = r
                 .body
                 .items()
@@ -210,7 +206,7 @@ impl ModelQuotation {
     }
 }
 
-/// Convert annotation tokens to model ContentAnnotation list.
+/// Convert annotation tokens to model `ContentAnnotation` list.
 pub(crate) fn annotations_to_scoped(
     annotations: &[ast::ScopedAnnotationParsed<'_>],
 ) -> Vec<ContentAnnotation> {
@@ -220,10 +216,10 @@ pub(crate) fn annotations_to_scoped(
         .collect()
 }
 
-/// Convert a word with annotations to the appropriate UtteranceContent variant.
+/// Convert a word with annotations to the appropriate `UtteranceContent` variant.
 /// - No annotations → Word
-/// - Has [: replacement] → ReplacedWord (with any other annotations as scoped)
-/// - Has other annotations → AnnotatedWord
+/// - Has [: replacement] → `ReplacedWord` (with any other annotations as scoped)
+/// - Has other annotations → `AnnotatedWord`
 pub(crate) fn word_with_annotations_to_model(w: &ast::WordWithAnnotations<'_>) -> UtteranceContent {
     let word = word_from_parsed(w);
 
@@ -372,7 +368,7 @@ pub(crate) fn bullet_from_token(
     }
 }
 
-/// Convert a content item to a BracketedItem (for inside groups/quotations/retraces).
+/// Convert a content item to a `BracketedItem` (for inside groups/quotations/retraces).
 /// Every item has a model representation, including rejected numeric bullets.
 /// Lexer diagnostics do not authorize source omission.
 ///
@@ -421,6 +417,7 @@ pub(crate) fn content_item_to_bracketed(
                 annotation.chat_text(),
             ))
         }
+        ast::ContentItem::Unreadable(stretch) => BracketedItem::Unreadable(stretch.clone()),
         ast::ContentItem::OverlapPoint { kind, index, text } => {
             BracketedItem::OverlapPoint(overlap_point(*kind, *index, super::locate(source, text)))
         }
@@ -484,7 +481,10 @@ pub(crate) fn content_item_to_bracketed(
 /// utterance means. An absent terminator is a condition the model can state
 /// and the validators already report.
 pub(crate) fn token_to_terminator(tok: &Token<'_>, source: SourceText<'_>) -> Option<Terminator> {
-    let construct = crate::parser::classify::terminator_constructor(tok.into())?;
+    use crate::parser::classify::MainTierMark;
+    let Some(MainTierMark::Terminator(construct)) = MainTierMark::of(tok) else {
+        return None;
+    };
     let span = source.span_of(tok.text())?;
     Some(construct(span))
 }
@@ -495,6 +495,14 @@ pub(crate) fn token_to_terminator(tok: &Token<'_>, source: SourceText<'_>) -> Op
 
 #[cfg(test)]
 mod tests {
+    /// Guards: Terminator conversion refuses equal-content foreign bytes and locates the actual
+    ///   owner.
+    /// Kind: boundary
+    /// Not a type: `SourceText` and token source admission withhold located terminators when a token
+    ///   belongs to another allocation. Two distinct period allocations exercise raw pointer
+    ///   provenance before any source-bound terminator exists.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn terminator_conversion_refuses_foreign_source_instead_of_unlocated() {
         use crate::{convert::token_to_terminator, source_text::SourceText, token::Token};

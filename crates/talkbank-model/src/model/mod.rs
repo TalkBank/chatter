@@ -4,17 +4,17 @@
 //!
 //! # Module Organization
 //!
-//! - `file/` - Document-level structures (ChatFile, Line, Utterance)
-//! - `header/` - @ header lines (Header, IDHeader, MediaHeader)
+//! - `file/` - Document-level structures (`ChatFile`, Line, Utterance)
+//! - `header/` - @ header lines (Header, `IDHeader`, `MediaHeader`)
 //! - `content/` - Main tier content (Word, Pause, Event, Action, etc.)
 //! - `annotation/` - Square bracket annotations `[*]`, `[: word]`, etc.
 //! - `dependent_tier/` - % dependent tiers (MOR, GRA, PHO, etc.)
 //!
 //! CHAT references:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //!
 //! # Design Principles
 //!
@@ -28,12 +28,12 @@
 //! - Avoid dummy/sentinel values in data structures; unknown states should be explicit in types
 //! - Prefer explicit domain enums over `Option` when `None` would carry ambiguous meaning
 //! - Use explicit state enums for runtime metadata (e.g., `Uncomputed` vs `Computed`)
-//! - Keep parse-origin metadata (`parse_health`, language metadata) in the model for downstream tooling
+//! - Keep parse provenance with the model and completed language analysis in immutable borrowed owners
 //! - Any new field added for parser recovery must have clear semantics and tests
 
 // Core trait for CHAT serialization
 mod chat_writer;
-pub use chat_writer::{ChatString, ChatWriter};
+pub use chat_writer::{ChatByteLen, ChatString, ChatWriter};
 
 mod write_chat;
 pub use write_chat::WriteChat;
@@ -58,18 +58,28 @@ pub mod content;
 pub mod dependent_tier;
 pub mod file;
 pub mod header;
+pub mod overlaps;
 // Standalone modules
 mod alignment_set;
+mod ascii_lowercase;
 mod intern;
 mod language_metadata;
+mod line_break;
 mod non_empty_string;
+mod non_empty_vec;
 pub mod participant;
 mod provenance;
+pub(crate) mod required_field;
+mod tier_whitespace;
 mod time;
 mod unsupported_spelling;
 
+pub use ascii_lowercase::{AsciiLowercase, AsciiLowercaseText};
+pub use line_break::canonical_line_breaks;
 // Re-export RecoveryText
 pub use non_empty_string::{EmptyText, NonEmptyLiteral, NonEmptyStr, NonEmptyString, RecoveryText};
+pub use non_empty_vec::{EmptyCollection, NonEmptyVec};
+pub use tier_whitespace::TierWhitespace;
 pub use time::MediaTiming;
 pub use unsupported_spelling::UnsupportedSpelling;
 
@@ -86,11 +96,16 @@ pub use intern::{
 
 // Re-export file types
 pub use file::{
-    ChatFile, ChatFileLines, DeclaredLanguages, DeclaredLanguagesRef, FileStem, FileStemError,
-    LanguageDeclarationError, Line, OwnedFileStem, OwnedTranscriptName, ParseHealth,
-    ParseHealthState, ParseHealthTier, RecordedTranscriptTiming, TranscriptName,
-    TranscriptTimingEvidence, Utterance, UtteranceLanguage, UtteranceLanguageMetadata,
+    ChatFile, ChatFileLines, ChatFileRef, DeclaredLanguages, DeclaredLanguagesRef,
+    DependentLowering, DocumentLanguages, FileRecordLine, FileRecovery, FileStem, FileStemError,
+    HeaderLine, HeaderRecovery, LanguageDeclarationError, LanguageSwitchRewrite, LenientChatFile,
+    Line, LineStart, LoweredTiers, OwnedFileStem, OwnedTranscriptName, ParseHealth,
+    ParseHealthState, ParseHealthTier, ReadChatFile, ReadOnlyChatFile, RecordedTranscriptTiming,
+    RecoveredParse, RecoveryFault, RecoveryRecord, ResolvedUtteranceLanguages, TranscriptName,
+    TranscriptTimingEvidence, UnheldRecovery, UnreadableBytes, UnreadableLine, UnvalidatedChatText,
+    Utterance, UtteranceLanguage, UtteranceTiers,
 };
+pub(crate) use file::{TierRecord, UnheldRegions};
 
 // Re-export participant type
 pub use participant::{
@@ -114,14 +129,17 @@ pub use header::{
     CheckedChatDate,
     ColorWordList,
     CommentContent,
+    CommentTextError,
     CorpusName,
     CustomIdField,
     DesignType,
     EducationDescription,
     EmptyHeader,
+    EmptyItemList,
     Ethnicity,
     FixedKind,
     FontSpec,
+    GemBegin,
     GemEndFailure,
     GemEvent,
     GemKind,
@@ -136,6 +154,10 @@ pub use header::{
     HeaderPrefix,
     HeaderText,
     IDHeader,
+    IdFieldsRead,
+    IdLanguageItem,
+    IdLanguageItems,
+    IdLanguages,
     InvalidPageNumber,
     InvalidTypesField,
     LanguageCode,
@@ -154,18 +176,26 @@ pub use header::{
     MediaType,
     Month,
     MultipleLanguageCodes,
+    NotOneParticipantWord,
     Number,
     PageNumber,
     ParticipantDetails,
     ParticipantEntries,
     ParticipantEntry,
+    ParticipantGap,
+    ParticipantListGap,
     ParticipantName,
+    ParticipantOverflow,
     ParticipantRole,
+    ParticipantSpacing,
+    ParticipantWord,
+    ParticipantWords,
     PidValue,
     PlainKind,
     QualifiedKind,
     RecordingQuality,
     RegisteredLanguageCode,
+    RequiredIdField,
     RoomLayoutDescription,
     SesCode,
     SesValue,
@@ -180,6 +210,7 @@ pub use header::{
     TimeSegment,
     TimeStartValue,
     TimeValue,
+    TooFewForOverflow,
     TooFewLanguageCodes,
     TranscriberName,
     Transcription,
@@ -192,6 +223,7 @@ pub use header::{
     VideoSpec,
     WarningText,
     WindowGeometry,
+    WrittenIdField,
     WrittenSeparator,
 };
 
@@ -199,6 +231,8 @@ pub use header::{
 // Crate-internal: see `content::structure` for why this is not public API.
 pub use content::{
     Action,
+    AdjacentRunLeaves,
+    AuthoredWordRole,
     BracketedContent,
     BracketedItem,
     BracketedItems,
@@ -210,6 +244,7 @@ pub use content::{
     CAElement,
     CAElementType,
     ConflictingWordSuffixes,
+    CountingPolicy,
     Event,
     EventType,
     FormLabel,
@@ -223,6 +258,8 @@ pub use content::{
     InvalidTimedPauseSpelling,
     InvalidWordPosTag,
     LanguagePrecode,
+    LeafRun,
+    LexicalSpelling,
     Linker,
     LinkerKind,
     LongFeatureBegin,
@@ -236,6 +273,7 @@ pub use content::{
     NonvocalEnd,
     NonvocalLabel,
     NonvocalSimple,
+    OmissionKind,
     OrphanAnnotation,
     OtherSpokenEvent,
     OverlapIndex,
@@ -249,19 +287,30 @@ pub use content::{
     PhoGroup,
     Postcode,
     Quotation,
+    RecoveredWordRole,
+    ReplacementCounting,
     Retrace,
+    RetraceCounting,
     RetraceKind,
     Separator,
+    ShorteningItem,
+    ShorteningMarker,
     SinGroup,
     Terminator,
+    TerminatorSpacing,
     TierContent,
     TierContentItems,
-    TierSeparator,
     TimedPause,
     UnderlineMarker,
     UnparsedBullet,
+    UnreadableContent,
+    UnreadableLastLine,
+    UnreadableStretch,
     UnspannedSwitchTarget,
+    UntranscribedStatus,
+    UntranscribedStretch,
     UtteranceContent,
+    VocalizationKind,
     // Word types
     Word,
     WordCategory,
@@ -269,23 +318,30 @@ pub use content::{
     WordCompoundMarker,
     WordContent,
     WordContents,
+    WordInclusion,
     WordLanguageMarker,
     WordLengthening,
+    WordLinkageMarker,
     WordMaterial,
     WordPhonetic,
     WordPosTag,
+    WordRecoveryKind,
     WordShortening,
     WordStressMarker,
     WordStressMarkerType,
     WordSuffix,
     WordSyllablePause,
     WordText,
-    WordUnderlineBegin,
-    WordUnderlineEnd,
+    WordTextLiteral,
+    WordTextRefusal,
 };
 pub use content::{
     AngleAnnotations, AngleRef, ContainerMut, ContentStructure, Descend, GroupKind, GroupMut,
     GroupRef, LeafContent, LeafRef, QuotationRef, RetraceRef, WordRef,
+};
+pub use content::{
+    EmptyWordPart, Join, LexicalPart, LexicalPartRefusal, Linkage, PartIndex, PartMaterial,
+    WordComposition, WordPart, WordParts, WordPartsRefusal,
 };
 
 // Re-export annotation types
@@ -297,7 +353,7 @@ pub use content::{
 pub use annotation::{
     Annotated, AnnotatedContentAnnotations, CodeSwitchSpan, ContentAnnotation,
     InvalidOverlapMarkerIndex, NoScopedAnnotations, OverlapMarkerIndex, ReplacedWord, Replacement,
-    ScopedAlternative, ScopedError, ScopedExplanation, ScopedOverlapBegin, ScopedOverlapEnd,
+    ScopedAlternative, ScopedError, ScopedExplanation, ScopedOverlapFollows, ScopedOverlapPrecedes,
     ScopedParalinguistic, ScopedPercentComment, ScopedUnknown,
 };
 
@@ -313,7 +369,11 @@ pub use dependent_tier::{
     BulletContentPicture,
     BulletContentSegment,
     BulletContentText,
+    BulletTextLiteral,
+    BulletTextSlice,
     CodTier,
+    CodingCode,
+    CodingItem,
     ComTier,
     // Dependent tier enum
     DependentTier,
@@ -321,24 +381,41 @@ pub use dependent_tier::{
     DependentTierEntry,
     DependentTierKey,
     ExpTier,
+    FlatFeature,
+    FlatFeatureRefusal,
+    // %flo read as the utterance it rewrites
+    FlowReading,
+    FreeTextBody,
     GpxTier,
+    GraFieldRejection,
     GraLowering,
+    GraNumberFields,
     GraTier,
     GraTierType,
     // GRA
     GrammaticalRelation,
     GrammaticalRelationType,
     IntTier,
+    InvalidBulletText,
     InvalidGrammaticalRelationType,
+    InvalidPictureFilename,
     InvalidUserDefinedDependentTierLabel,
+    KeyedFeature,
+    KeyedFeatureRefusal,
+    LexedMorRefusal,
     // MOR
     Mor,
     MorAnalysis,
     MorChunk,
     MorChunkKind,
+    MorChunkPosition,
     MorFeature,
-    MorFeatureShapeError,
+    MorFeatureRef,
+    MorFeatureRefusal,
+    MorFeatures,
+    MorFeaturesRefusal,
     MorStem,
+    MorStemRefusal,
     MorTier,
     MorTierType,
     MorWord,
@@ -347,10 +424,18 @@ pub use dependent_tier::{
     PhoTierType,
     // PHO
     PhoWord,
+    PhoWordError,
+    PhoWordForbidden,
     // Public fallible-parse error types (every public constructor's
     // error type must be nameable downstream; see BUG-3 2026-07-08)
     PhoalnParseError,
+    PhointParseError,
+    PictureFilename,
     PosCategory,
+    PosCategoryLiteral,
+    PosCategoryRefusal,
+    PosHead,
+    PosSubcategory,
     RecordedWorTiming,
     // SIN
     SinGroupGestures,
@@ -359,23 +444,23 @@ pub use dependent_tier::{
     SinToken,
     SitTier,
     SpaTier,
-    // Public fallible-parse error type (classify_syl_word /
-    // tokenize_syl_word); nameable downstream per BUG-3, same as its
-    // PhoalnParseError / XphointParseError siblings above.
-    SylWordError,
     TextTier,
-    UnparsedTextTier,
+    UnparsedStructuredTier,
     UnparsedTier,
+    UnparsedTierError,
+    UnreadableTextTier,
     UnsupportedDependentTier,
     UserDefinedDependentTier,
     UserDefinedDependentTierLabel,
     WorTier,
     WorTimingEvidence,
-    XphointParseError,
+    admit_lexed,
+    unlexed_mor_item,
+    unterminated_mor_body,
 };
 
 // Re-export alignment metadata
-pub use alignment_set::{AlignmentSet, AlignmentUnit, AlignmentUnits};
+pub use alignment_set::{AlignmentSet, AlignmentUnit, AlignmentUnitSequence, AlignmentUnits};
 
 // Re-export language metadata
 pub use language_metadata::{
@@ -389,100 +474,58 @@ pub use language_metadata::{
     WordLanguages,
 };
 
+pub(crate) use file::{
+    AlignedUtterances, DocumentEnd, PhoalnSlots, PhoalnWordBinding, PhonBindingTrust,
+    RecoveredPhonTier, RecoveredTier, SourceSlotCount, UtteranceCoverage, align_for_admission,
+    recovered_tiers_warning,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use talkbank_derive::ValidationTagged;
-
-    /// Demo enum used to validate `ValidationTagged` defaults/overrides.
-    #[derive(ValidationTagged)]
-    enum DemoValidationState {
-        Clean,
-        ParseError,
-        DeferredWarning,
-        #[validation_tag(error)]
-        ExplicitProblem,
-    }
-
-    /// `ValidationTagged` derives convention-based tags with explicit overrides.
-    ///
-    /// The enum fixture covers clean, warning, inferred error, and annotated error cases.
-    #[test]
-    fn test_validation_tagged_convention_and_annotation() {
-        assert_eq!(
-            DemoValidationState::Clean.validation_tag(),
-            ValidationTag::Clean
-        );
-        assert_eq!(
-            DemoValidationState::ParseError.validation_tag(),
-            ValidationTag::Error
-        );
-        assert_eq!(
-            DemoValidationState::DeferredWarning.validation_tag(),
-            ValidationTag::Warning
-        );
-        assert_eq!(
-            DemoValidationState::ExplicitProblem.validation_tag(),
-            ValidationTag::Error
-        );
-        assert!(DemoValidationState::ParseError.is_validation_error());
-        assert!(DemoValidationState::DeferredWarning.has_validation_issue());
-    }
-
-    /// Demo enum for `Unsupported` naming convention.
-    #[derive(ValidationTagged)]
-    #[allow(dead_code)]
-    enum DemoUnsupportedState {
-        Known,
-        Unsupported(String),
-    }
-
-    /// `Unsupported` variant maps to `Warning` by naming convention.
-    #[test]
-    fn test_validation_tagged_unsupported_convention() {
-        assert_eq!(
-            DemoUnsupportedState::Known.validation_tag(),
-            ValidationTag::Clean
-        );
-        assert_eq!(
-            DemoUnsupportedState::Unsupported("x".into()).validation_tag(),
-            ValidationTag::Warning
-        );
-        assert!(DemoUnsupportedState::Unsupported("x".into()).has_validation_issue());
-        assert!(DemoUnsupportedState::Unsupported("x".into()).is_validation_warning());
-        assert!(!DemoUnsupportedState::Known.has_validation_issue());
-    }
-
     /// Existing model enums with `Unsupported` get `Warning` tag via derive.
+    /// Guards: Real header models distinguish known values from unsupported recovery values.
+    /// Kind: policy
+    /// Not a type: Actual model enums retain unsupported input as explicit variants with generated
+    ///   health tags. Recording quality media type and number parse routes must feed their current
+    ///   observable health policy.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn test_existing_enums_validation_tagged() {
-        assert!(
+    fn test_existing_enums_validation_tagged() -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(
             RecordingQuality::try_new("1")
-                .expect("nonblank")
-                .validation_tag()
-                == ValidationTag::Clean
+                .map_err(|error| format!("nonblank: {error:?}"))?
+                .validation_tag(),
+            ValidationTag::Clean
         );
         assert!(
             RecordingQuality::try_new("unknown")
-                .expect("nonblank")
+                .map_err(|error| format!("nonblank: {error:?}"))?
                 .has_validation_issue()
         );
-        assert!(
+        assert_eq!(
             MediaType::try_new("audio")
-                .expect("nonblank")
-                .validation_tag()
-                == ValidationTag::Clean
+                .map_err(|error| format!("nonblank: {error:?}"))?
+                .validation_tag(),
+            ValidationTag::Clean
         );
         assert!(
             MediaType::try_new("unknown")
-                .expect("nonblank")
+                .map_err(|error| format!("nonblank: {error:?}"))?
                 .has_validation_issue()
         );
-        assert!(Number::try_new("1").expect("nonblank").validation_tag() == ValidationTag::Clean);
+        assert_eq!(
+            Number::try_new("1")
+                .map_err(|error| format!("nonblank: {error:?}"))?
+                .validation_tag(),
+            ValidationTag::Clean
+        );
         assert!(
             Number::try_new("unknown")
-                .expect("nonblank")
+                .map_err(|error| format!("nonblank: {error:?}"))?
                 .has_validation_issue()
         );
+        Ok(())
     }
 }

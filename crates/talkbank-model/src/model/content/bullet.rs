@@ -74,7 +74,9 @@ pub enum BulletSource {
 ///
 /// - [Bullets](https://talkbank.org/0info/manuals/CHAT.html#Bullets)
 /// - [Media Linking](https://talkbank.org/0info/manuals/CHAT.html#MediaLinking)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct Bullet {
     /// Start/end media offsets in milliseconds.
     #[serde(flatten)]
@@ -145,7 +147,9 @@ impl std::fmt::Display for Bullet {
 ///
 /// The source includes its delimiters. This is always invalid recovery data,
 /// including after JSON deserialization, and provides no numeric accessors.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct UnparsedBullet {
     source: smol_str::SmolStr,
     #[serde(skip, default = "crate::Location::unlocated")]
@@ -163,12 +167,14 @@ impl UnparsedBullet {
     }
 
     /// Exact rejected spelling, including delimiters.
+    #[must_use]
     pub fn source(&self) -> &str {
         &self.source
     }
 
     /// Location of the observed source, when available.
-    pub fn location(&self) -> crate::Location {
+    #[must_use]
+    pub const fn location(&self) -> crate::Location {
         self.location
     }
 }
@@ -184,12 +190,17 @@ impl WriteChat for UnparsedBullet {
 /// Absence is represented by the enclosing optional slot, never by this enum.
 /// Parsed JSON retains the existing timing shape; rejected JSON uses an explicit
 /// `unparsed` payload. Neither reading nor writing recovery admits numeric timing.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(untagged)]
 pub enum BulletState {
     /// Numerically representable timing; semantic validation remains separate.
     Parsed(Bullet),
     /// Observed source that failed numeric or syntax admission.
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
     Unparsed {
         /// Exact rejected source, never numeric timing.
         unparsed: UnparsedBullet,
@@ -198,7 +209,8 @@ pub enum BulletState {
 
 impl BulletState {
     /// Project numeric timing only from the parsed state.
-    pub fn as_parsed(&self) -> Option<&Bullet> {
+    #[must_use]
+    pub const fn as_parsed(&self) -> Option<&Bullet> {
         match self {
             Self::Parsed(bullet) => Some(bullet),
             Self::Unparsed { .. } => None,
@@ -206,7 +218,7 @@ impl BulletState {
     }
 
     /// Mutably project numeric timing only from the parsed state.
-    pub fn as_parsed_mut(&mut self) -> Option<&mut Bullet> {
+    pub const fn as_parsed_mut(&mut self) -> Option<&mut Bullet> {
         match self {
             Self::Parsed(bullet) => Some(bullet),
             Self::Unparsed { .. } => None,
@@ -222,7 +234,8 @@ impl BulletState {
     }
 
     /// Source location of either occupied state.
-    pub fn location(&self) -> crate::Location {
+    #[must_use]
+    pub const fn location(&self) -> crate::Location {
         match self {
             Self::Parsed(bullet) => bullet.location,
             Self::Unparsed { unparsed } => unparsed.location(),
@@ -234,7 +247,6 @@ impl BulletState {
         if let Self::Unparsed { unparsed } = self {
             errors.report(crate::ParseError::at_location(
                 crate::ErrorCode::InvalidMediaBullet,
-                crate::Severity::Error,
                 unparsed.location(),
                 "Unparsed media bullet cannot be used as timing",
             ));
@@ -273,6 +285,12 @@ impl std::fmt::Display for BulletState {
 mod tests {
     use super::*;
 
+    /// Guards: A 0-to-1073 bullet writes both U+0015 delimiters and decimal endpoints.
+    /// Kind: wire
+    /// Not a type: Bullet retains typed integer endpoints with a located or explicit unlocated
+    ///   origin. The exact control-character wire bytes remain a serializer obligation.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn bullet_roundtrip() {
         let bullet = Bullet::new(crate::Location::Unlocated, 0, 1073);
@@ -280,6 +298,13 @@ mod tests {
         assert_eq!(output, "\u{0015}0_1073\u{0015}");
     }
 
+    /// Guards: A zero-duration bullet writes both authored zero endpoints.
+    /// Kind: wire
+    /// Not a type: Bullet retains typed integer endpoints with a located or explicit unlocated
+    ///   origin. Representation permits semantic-invalid timing that must still serialize
+    ///   faithfully.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn bullet_zero_time_roundtrip() {
         let bullet = Bullet::new(crate::Location::Unlocated, 0, 0);

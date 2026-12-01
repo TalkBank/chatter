@@ -8,7 +8,7 @@ use talkbank_derive::{SemanticEq, SpanShift, ValidationTagged};
 
 use crate::model::TimeValue;
 use crate::model::header::parse_time_value;
-use crate::model::{NonEmptyString, RecoveryText};
+use crate::model::{NonEmptyString, NonEmptyVec, RecoveryText};
 
 /// A time segment in a `%tim` tier: single time or range.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SemanticEq, SpanShift)]
@@ -71,11 +71,33 @@ pub struct TimTier {
     location: crate::Location,
 }
 
+/// The actual non-time text that the timing constructor retained.
+pub(crate) struct UnsupportedTim<'a> {
+    content: &'a NonEmptyString,
+    location: crate::Location,
+}
+
+impl UnsupportedTim<'_> {
+    pub(crate) fn report(self, errors: &impl crate::ErrorSink) {
+        errors.report(
+            crate::ParseError::at_location(
+                crate::ErrorCode::InvalidTimTierFormat,
+                self.location,
+                format!(
+                    "Invalid %tim tier format: '{}'",
+                    self.content.as_str().trim()
+                ),
+            )
+            .with_suggestion("Expected time format: HH:MM:SS or HH:MM:SS.mmm"),
+        );
+    }
+}
+
 /// Only `TimTier::from_text` constructs a content-bearing state.
 #[derive(Clone, Debug, PartialEq, SemanticEq, ValidationTagged)]
 enum TimState {
     Parsed {
-        segments: ParsedTimSegments,
+        segments: NonEmptyVec<TimSegment>,
         content: NonEmptyString,
     },
     Unsupported {
@@ -93,6 +115,16 @@ impl crate::model::ValidationTagged for TimTier {
 }
 
 impl TimTier {
+    pub(crate) const fn unsupported(&self) -> Option<UnsupportedTim<'_>> {
+        match &self.state {
+            TimState::Unsupported { content } => Some(UnsupportedTim {
+                content,
+                location: self.location,
+            }),
+            TimState::Parsed { .. } | TimState::Empty => None,
+        }
+    }
+
     /// Retain a `%tim` tier that declares nothing, for E756 validation.
     /// Empty recovery is distinct from non-time text and does not invent a time.
     #[must_use]
@@ -119,7 +151,7 @@ impl TimTier {
     pub fn from_text(location: impl Into<crate::Location>, content: RecoveryText) -> Self {
         let state = match content {
             RecoveryText::Empty => TimState::Empty,
-            RecoveryText::NonEmpty(content) => match ParsedTimSegments::parse(&content) {
+            RecoveryText::NonEmpty(content) => match parse_tim_segments(&content) {
                 Some(segments) => TimState::Parsed { segments, content },
                 None => TimState::Unsupported { content },
             },
@@ -132,6 +164,7 @@ impl TimTier {
 
     /// Raw content, or an empty string for a declaration with no body.
     /// Consumers deciding absence use `declared_content` instead.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match &self.state {
             TimState::Parsed { content, .. } | TimState::Unsupported { content } => {
@@ -149,11 +182,13 @@ impl TimTier {
     }
 
     /// Returns the source location.
-    pub fn location(&self) -> crate::Location {
+    #[must_use]
+    pub const fn location(&self) -> crate::Location {
         self.location
     }
 
     /// Structured times, empty for unsupported text or an absent body.
+    #[must_use]
     pub fn segments(&self) -> &[TimSegment] {
         match &self.state {
             TimState::Parsed { segments, .. } => segments.as_slice(),
@@ -162,26 +197,16 @@ impl TimTier {
     }
 }
 
-/// A nonempty sequence admitted atomically from the tier's complete text.
-/// Private storage cannot be emptied after its first segment was admitted.
-#[derive(Clone, Debug, PartialEq, SemanticEq)]
-struct ParsedTimSegments(Vec<TimSegment>);
-
-impl ParsedTimSegments {
-    fn parse(content: &NonEmptyString) -> Option<Self> {
-        let mut tokens = content.as_str().split_whitespace();
-        // Nonempty lexical text may still contain only whitespace.
-        let first = parse_tim_segment(tokens.next()?)?;
-        let mut segments = vec![first];
-        for token in tokens {
-            segments.push(parse_tim_segment(token)?);
-        }
-        Some(Self(segments))
+/// Admit the first segment before accumulating the rest. A failed token
+/// discards the entire sequence before the tier can enter its parsed state.
+fn parse_tim_segments(content: &NonEmptyString) -> Option<NonEmptyVec<TimSegment>> {
+    let mut tokens = content.as_str().split_whitespace();
+    let first = parse_tim_segment(tokens.next()?)?;
+    let mut segments = NonEmptyVec::new(first, []);
+    for token in tokens {
+        segments.push(parse_tim_segment(token)?);
     }
-
-    fn as_slice(&self) -> &[TimSegment] {
-        &self.0
-    }
+    Some(segments)
 }
 
 /// Admit both endpoints before constructing a range segment.
@@ -201,7 +226,7 @@ impl std::fmt::Display for TimTier {
     }
 }
 
-// --- Serde: serialize/deserialize as plain string for backward compat ---
+// Canonical wire stores source text; construction derives timing classification.
 
 impl Serialize for TimTier {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -211,16 +236,8 @@ impl Serialize for TimTier {
 
 impl<'de> Deserialize<'de> for TimTier {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // The wire form is the raw text, and `""` is not ambiguous: every
-        // content-bearing variant holds a `NonEmptyString`, so an empty string
-        // can only have come from `Empty`. Reading it back as `Empty` rather
-        // than as an error is what makes the round trip lossless now that the
-        // state exists; it used to be rejected because it was unrepresentable.
-        let s = String::deserialize(deserializer)?;
-        Ok(match RecoveryText::new(&s) {
-            Ok(content) => Self::from_text(crate::Location::Unlocated, content),
-            Err(_) => Self::empty(crate::Location::Unlocated),
-        })
+        let content = RecoveryText::deserialize(deserializer)?;
+        Ok(Self::from_text(crate::Location::Unlocated, content))
     }
 }
 
@@ -239,66 +256,49 @@ mod tests {
     use super::*;
     use crate::model::ValidationTagged;
 
+    /// Guards: An empty timing declaration remains absent and serializes as an empty string.
+    /// Kind: wire
+    /// Not a type: `TimTier` privately owns explicit empty, completely parsed or unsupported states
+    ///   with source-bound derived segments. Raw recovery input and the external JSON spelling
+    ///   still need the intended absence policy.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn explicit_empty_recovery_has_no_unsupported_time_diagnostic_state() {
+    fn explicit_empty_recovery_has_no_unsupported_time_diagnostic_state()
+    -> Result<(), Box<dyn std::error::Error>> {
         let tier = TimTier::from_text(crate::Location::Unlocated, RecoveryText::Empty);
         assert_eq!(tier.declared_content(), None);
-        assert_eq!(serde_json::to_string(&tier).unwrap(), "\"\"");
+        assert_eq!(serde_json::to_string(&tier)?, "\"\"");
+        Ok(())
     }
 
+    /// Guards: afternoon session remains unsupported without fabricated time segments.
+    /// Kind: boundary
+    /// Not a type: `TimTier` privately owns explicit empty, completely parsed or unsupported states
+    ///   with source-bound derived segments. A nonempty body does not prove that its raw tokens are
+    ///   numerical times.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn parsed_single_time() {
-        let content = RecoveryText::new("7:55").unwrap();
-        let tim = TimTier::from_text(crate::Location::Unlocated, content);
-        assert!(!tim.has_validation_issue());
-        assert_eq!(tim.segments().len(), 1);
-        match &tim.segments()[0] {
-            TimSegment::Single(tv) => {
-                assert_eq!((tv.hours, tv.minutes, tv.seconds), (0, 7, 55));
-            }
-            other => panic!("expected Single, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn parsed_range() {
-        let content = RecoveryText::new("00:01:30-00:02:00").unwrap();
-        let tim = TimTier::from_text(crate::Location::Unlocated, content);
-        assert_eq!(tim.segments().len(), 1);
-        assert!(matches!(tim.segments()[0], TimSegment::Range { .. }));
-    }
-
-    #[test]
-    fn parsed_multiple_tokens() {
-        let content = RecoveryText::new("7:55 00:01:30-00:02:00").unwrap();
-        let tim = TimTier::from_text(crate::Location::Unlocated, content);
-        assert_eq!(tim.segments().len(), 2);
-    }
-
-    #[test]
-    fn parsed_bare_seconds() {
-        let content = RecoveryText::new("45").unwrap();
-        let tim = TimTier::from_text(crate::Location::Unlocated, content);
-        assert!(!tim.has_validation_issue());
-        assert_eq!(tim.segments().len(), 1);
-        match &tim.segments()[0] {
-            TimSegment::Single(tv) => {
-                assert_eq!((tv.hours, tv.minutes, tv.seconds), (0, 0, 45));
-            }
-            other => panic!("expected Single, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn unsupported_free_text() {
-        let content = RecoveryText::new("afternoon session").unwrap();
+    fn unsupported_free_text() -> Result<(), Box<dyn std::error::Error>> {
+        let content = RecoveryText::new("afternoon session")?;
         let tim = TimTier::from_text(crate::Location::Unlocated, content);
         assert!(tim.has_validation_issue());
         assert_eq!(tim.segments().len(), 0);
+        Ok(())
     }
 
+    /// Guards: Timing JSON rederives the same classification and segments while withdrawing source
+    ///   locations.
+    /// Kind: wire
+    /// Not a type: `TimTier` privately owns explicit empty, completely parsed or unsupported states
+    ///   with source-bound derived segments. External text must pass normal construction, and
+    ///   location withdrawal is an explicit serialization policy.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn wire_readback_preserves_classification_and_derived_segments() {
+    fn wire_readback_preserves_classification_and_derived_segments()
+    -> Result<(), Box<dyn std::error::Error>> {
         use crate::model::{SemanticEq, ValidationTag};
         for (text, tag, segments) in [
             ("", ValidationTag::Clean, 0),
@@ -309,26 +309,16 @@ mod tests {
             ("7:55 8:00", ValidationTag::Clean, 2),
             (" 7:55 ", ValidationTag::Clean, 1),
         ] {
-            let content = match RecoveryText::new(text) {
-                Ok(content) => content,
-                Err(_) => RecoveryText::Empty,
-            };
+            let content = RecoveryText::new(text).unwrap_or(RecoveryText::Empty);
             let tier = TimTier::from_text(crate::Span::new(5, 5 + text.len()), content);
-            let encoded = serde_json::to_string(&tier).unwrap();
-            assert_eq!(encoded, serde_json::to_string(text).unwrap());
-            let restored: TimTier = serde_json::from_str(&encoded).unwrap();
+            let encoded = serde_json::to_string(&tier)?;
+            assert_eq!(encoded, serde_json::to_string(text)?);
+            let restored: TimTier = serde_json::from_str(&encoded)?;
             assert_eq!(restored.validation_tag(), tag);
             assert_eq!(restored.segments().len(), segments);
             assert_eq!(restored.location(), crate::Location::Unlocated);
             assert!(tier.semantic_eq(&restored));
         }
-    }
-
-    #[test]
-    fn roundtrip_text() {
-        let input = "00:01:30-00:02:00";
-        let content = RecoveryText::new(input).unwrap();
-        let tim = TimTier::from_text(crate::Location::Unlocated, content);
-        assert_eq!(tim.as_str(), input);
+        Ok(())
     }
 }

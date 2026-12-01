@@ -45,6 +45,8 @@ from __future__ import annotations
 
 import argparse
 import re
+from dataclasses import dataclass
+from itertools import chain
 import sys
 from pathlib import Path
 
@@ -164,44 +166,51 @@ def workflow_jobs(path: Path) -> list[tuple[str, list[str]]]:
     return jobs
 
 
-def gate_recipes() -> set[str]:
-    """Every recipe `gate` runs, following dependencies transitively.
+@dataclass(frozen=True, init=False)
+class GateRecipes:
+    """The completed transitive closure admitted from one justfile source."""
 
-    `gate` was once `gate: gate-fast gate-slow` with no body of its own, so
-    reading only its body found nothing, and an earlier cut reported
-    "justfile has no `gate` recipe": failed closed, correctly, for the wrong
-    reason. A recipe's work is its body PLUS its dependencies, and this walks
-    both, so `gate` may be a single recipe or a tree of them.
-    """
-    text = (REPO_ROOT / "justfile").read_text(encoding="utf-8")
-    bodies: dict[str, tuple[list[str], str]] = {}
-    for match in re.finditer(
-        r"^([a-z][a-z0-9-]*)\s*(\*?[A-Za-z_]*)?:([^\n]*)\n((?:    [^\n]*\n|\n)*)",
-        text,
-        re.M,
-    ):
-        name, deps, body = match.group(1), match.group(3), match.group(4)
-        bodies[name] = (deps.split(), body)
+    _names: frozenset[str]
 
-    if "gate" not in bodies:
-        raise SystemExit("justfile has no `gate` recipe; this checker is stale")
+    def __init__(self, text: str) -> None:
+        object.__setattr__(self, "_names", self._closure(text))
 
-    seen: set[str] = set()
-    found: set[str] = set()
-    stack = ["gate"]
-    while stack:
-        name = stack.pop()
-        if name in seen or name not in bodies:
-            continue
-        seen.add(name)
-        deps, body = bodies[name]
-        called = _JUST_CALL.findall(body)
-        found.update(called)
-        stack.extend(called)
-        for dep in deps:
-            found.add(dep)
-            stack.append(dep)
-    return found
+    @staticmethod
+    def _closure(text: str) -> frozenset[str]:
+        bodies: dict[str, tuple[list[str], str]] = {}
+        for match in re.finditer(
+            r"^([a-z][a-z0-9-]*)\s*(\*?[A-Za-z_]*)?:([^\n]*)\n((?:    [^\n]*\n|\n)*)",
+            text,
+            re.M,
+        ):
+            name, deps, body = match.group(1), match.group(3), match.group(4)
+            bodies[name] = (deps.split(), body)
+
+        first = bodies.pop("gate", None)
+        if first is None:
+            raise SystemExit("justfile has no `gate` recipe; this checker is stale")
+
+        found: set[str] = set()
+        pending = [first]
+        while pending:
+            deps, body = pending.pop()
+            called = _JUST_CALL.findall(body)
+            for name in chain(called, deps):
+                found.add(name)
+                # Moving the definition into pending schedules it exactly once.
+                # Subsequent references carry no further traversal work.
+                definition = bodies.pop(name, None)
+                if definition is not None:
+                    pending.append(definition)
+        return frozenset(found)
+
+    def names(self) -> frozenset[str]:
+        return self._names
+
+
+def gate_recipes() -> GateRecipes:
+    """Read the native justfile and retain its completed closure."""
+    return GateRecipes((REPO_ROOT / "justfile").read_text(encoding="utf-8"))
 
 
 def read_baseline() -> set[str]:
@@ -227,7 +236,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    gate = gate_recipes()
+    gate = gate_recipes().names()
     failures: list[str] = []
     ci_recipes: set[str] = set()
     raw: set[str] = set()

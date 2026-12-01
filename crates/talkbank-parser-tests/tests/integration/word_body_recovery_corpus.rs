@@ -1,12 +1,11 @@
 //! Prefixes and suffixes cannot substitute for a missing word body.
 
+use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::{
-    ChatFile, ParseHealthTier, SemanticEq, TranscriptName, UtteranceContent, Word, WordContent,
-    WriteChat,
+    ParseHealthTier, SemanticEq, TranscriptName, UtteranceContent, Word, WordContent,
 };
 use talkbank_model::{
-    ChatParser, DiagnosticLocation, ErrorCode, ErrorCollector, Location, ParseError, ParseOutcome,
-    Span,
+    ChatParser, DiagnosticLocation, ErrorCode, ErrorCollector, Location, ParseOutcome, Span,
 };
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_re2c::Re2cParser;
@@ -15,27 +14,48 @@ use talkbank_parser_re2c::Re2cParser;
 enum Case {
     MissingReplacementBody,
     MissingSuffixBody,
-    CompleteOmission,
-    CompleteReplacement,
+    Replacement(Replacement),
     CompleteSuffix,
 }
 
+#[derive(Clone, Copy)]
+enum Replacement {
+    Omitted,
+    Spoken,
+}
+
+impl Replacement {
+    fn spelling(self) -> &'static str {
+        match self {
+            Self::Omitted => "0go",
+            Self::Spoken => "go",
+        }
+    }
+}
+
 impl Case {
+    /// The specimen, relative to the workspace root.
     fn fixture(self) -> &'static str {
         match self {
-            Self::MissingReplacementBody => "E342_2.cha",
-            Self::MissingSuffixBody => "E342_3.cha",
-            Self::CompleteOmission => "E390_1.cha",
-            Self::CompleteReplacement => "E390_3.cha",
-            Self::CompleteSuffix => "E342_8.cha",
+            Self::MissingReplacementBody => {
+                "spec/rules/E342/a-replacement-of-a-bare-omission-marker.cha"
+            }
+            Self::MissingSuffixBody => "spec/rules/E342/a-language-suffix-with-no-word.cha",
+            Self::Replacement(Replacement::Omitted) => {
+                "spec/rules/E390/a-replacement-holding-an-omitted-word.cha"
+            }
+            Self::Replacement(Replacement::Spoken) => {
+                "spec/rules/E390/a-replacement-supplies-a-complete-non-omitted-word.cha"
+            }
+            Self::CompleteSuffix => "spec/rules/E342/a-language-suffix-has-an-actual-base-word.cha",
         }
     }
 }
 
 struct Observation<'source> {
     source: &'source str,
-    file: ChatFile,
-    diagnostics: Vec<ParseError>,
+    file: talkbank_model::LenientChatFile,
+    parsed: talkbank_model::CompletedDiagnostics,
 }
 
 impl<'source> Observation<'source> {
@@ -47,7 +67,8 @@ impl<'source> Observation<'source> {
         Self {
             source,
             file,
-            diagnostics: sink.into_vec(),
+            parsed: talkbank_model::CompletedDiagnostics::admit(sink.into_vec())
+                .expect("word body producer completed"),
         }
     }
 
@@ -71,7 +92,7 @@ impl<'source> Observation<'source> {
         assert_eq!(word.location, Location::Located(self.span(spelling)));
         assert_eq!(word.raw_text(), spelling);
         assert_eq!(word.cleaned_text(), body);
-        let [WordContent::Text(text)] = word.content().as_slice() else {
+        let [WordContent::Text(text)] = word.content() else {
             panic!(
                 "expected only the actual word body, got {:?}",
                 word.content()
@@ -81,6 +102,14 @@ impl<'source> Observation<'source> {
     }
 }
 
+/// Guards: Recovered affixes retain real spoken bodies and source locations
+/// Kind: contract
+/// Not a type: The source-owning observation retains native model and completed findings. Closed
+///   case roles select actual spec files; missing spoken content cannot be supplied by suffix or
+///   replacement metadata. E342 and E390 bytes must retain their authored replacement, omission,
+///   suffix, taint and validation outcomes through both producers.
+/// State: Read-only generated spec fixture files and independently owned in-process native parsers.
+/// Concurrency: Each case owns its model and findings; reference reads are immutable.
 #[test]
 fn recovered_affixes_never_become_spoken_word_bodies() {
     let parser = TreeSitterParser::new().expect("grammar");
@@ -88,12 +117,14 @@ fn recovered_affixes_never_become_spoken_word_bodies() {
     for case in [
         Case::MissingReplacementBody,
         Case::MissingSuffixBody,
-        Case::CompleteOmission,
-        Case::CompleteReplacement,
+        Case::Replacement(Replacement::Omitted),
+        Case::Replacement(Replacement::Spoken),
         Case::CompleteSuffix,
     ] {
-        let source = std::fs::read_to_string(super::corpus_dir().join(case.fixture()))
-            .expect("generated spec fixture");
+        let source = std::fs::read_to_string(
+            talkbank_parser_tests::repo_paths::workspace_root().join(case.fixture()),
+        )
+        .expect("generated spec fixture");
         let mut observed = Observation::parse(&parser, &source);
         let health = observed
             .file
@@ -105,13 +136,20 @@ fn recovered_affixes_never_become_spoken_word_bodies() {
             Case::MissingReplacementBody | Case::MissingSuffixBody => {
                 assert!(health.is_tier_tainted(ParseHealthTier::Main));
             }
-            Case::CompleteOmission | Case::CompleteReplacement | Case::CompleteSuffix => {
+            Case::Replacement(Replacement::Omitted)
+            | Case::Replacement(Replacement::Spoken)
+            | Case::CompleteSuffix => {
                 assert!(health.is_tier_clean(ParseHealthTier::Main));
             }
         }
         match case {
             Case::MissingReplacementBody => {
-                let mut codes: Vec<_> = observed.diagnostics.iter().map(|e| e.code).collect();
+                let mut codes: Vec<_> = observed
+                    .parsed
+                    .diagnostics()
+                    .iter()
+                    .map(|e| e.code)
+                    .collect();
                 codes.sort_by_key(|code| code.as_str());
                 assert_eq!(
                     codes,
@@ -121,7 +159,8 @@ fn recovered_affixes_never_become_spoken_word_bodies() {
                     ]
                 );
                 let omission = observed
-                    .diagnostics
+                    .parsed
+                    .diagnostics()
                     .iter()
                     .find(|e| e.code == ErrorCode::ReplacementContainsOmission)
                     .unwrap();
@@ -143,20 +182,25 @@ fn recovered_affixes_never_become_spoken_word_bodies() {
                 observed.check_word(following, "world", "world");
             }
             Case::MissingSuffixBody => {
-                let [error] = observed.diagnostics.as_slice() else {
-                    panic!("expected missing-body recovery: {:?}", observed.diagnostics);
+                let [error] = observed.parsed.diagnostics() else {
+                    panic!(
+                        "expected missing-body recovery: {:?}",
+                        observed.parsed.diagnostics()
+                    );
                 };
                 assert_eq!(error.code, ErrorCode::MissingRequiredElement);
-                assert!(
-                    observed.content().is_empty(),
-                    "a suffix is not a spoken word"
-                );
+                // A suffix is not a spoken word: the refused item is kept as
+                // the unreadable bytes it is, never as a Word.
+                let [UtteranceContent::Unreadable(kept)] = observed.content() else {
+                    panic!("a suffix is not a spoken word: {:?}", observed.content());
+                };
+                assert_eq!(kept.text(), "@s:eng");
             }
-            Case::CompleteOmission | Case::CompleteReplacement => {
+            Case::Replacement(replacement) => {
                 assert!(
-                    observed.diagnostics.is_empty(),
+                    observed.parsed.diagnostics().is_empty(),
                     "{:?}",
-                    observed.diagnostics
+                    observed.parsed.diagnostics()
                 );
                 let [UtteranceContent::ReplacedWord(replaced)] = observed.content() else {
                     panic!("expected complete replacement");
@@ -165,20 +209,13 @@ fn recovered_affixes_never_become_spoken_word_bodies() {
                 let [word] = replaced.replacement.words.as_slice() else {
                     panic!("expected one replacement word");
                 };
-                let spelling = match case {
-                    Case::CompleteOmission => "0go",
-                    Case::CompleteReplacement => "go",
-                    Case::MissingReplacementBody
-                    | Case::MissingSuffixBody
-                    | Case::CompleteSuffix => unreachable!(),
-                };
-                observed.check_word(word, spelling, "go");
+                observed.check_word(word, replacement.spelling(), "go");
             }
             Case::CompleteSuffix => {
                 assert!(
-                    observed.diagnostics.is_empty(),
+                    observed.parsed.diagnostics().is_empty(),
                     "{:?}",
-                    observed.diagnostics
+                    observed.parsed.diagnostics()
                 );
                 let [
                     UtteranceContent::Word(word),
@@ -203,13 +240,17 @@ fn recovered_affixes_never_become_spoken_word_bodies() {
             }
         }
         let validation = ErrorCollector::new();
-        observed
-            .file
-            .validate_with_alignment(&validation, TranscriptName::Anonymous);
+        observed.file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &validation,
+            TranscriptName::Anonymous,
+        );
+        let completed = talkbank_model::CompletedDiagnostics::admit(validation.into_vec())
+            .expect("word body validation completed");
+        let errors = completed.diagnostics();
         match case {
-            Case::CompleteOmission => {
-                let errors = validation.into_vec();
-                let [error] = errors.as_slice() else {
+            Case::Replacement(Replacement::Omitted) => {
+                let [error] = errors else {
                     panic!("{:?}", errors);
                 };
                 assert_eq!(error.code, ErrorCode::ReplacementContainsOmission);
@@ -220,14 +261,23 @@ fn recovered_affixes_never_become_spoken_word_bodies() {
             }
             Case::MissingReplacementBody
             | Case::MissingSuffixBody
-            | Case::CompleteReplacement
-            | Case::CompleteSuffix => assert!(validation.is_empty(), "{:?}", validation.to_vec()),
+            | Case::Replacement(Replacement::Spoken)
+            | Case::CompleteSuffix => assert!(errors.is_empty(), "{errors:?}"),
         }
         match case {
-            Case::CompleteOmission | Case::CompleteReplacement | Case::CompleteSuffix => {
-                assert_eq!(observed.file.to_chat_string(), source);
+            Case::Replacement(Replacement::Omitted)
+            | Case::Replacement(Replacement::Spoken)
+            | Case::CompleteSuffix => {
+                assert_eq!(
+                    observed.file.unvalidated_text().into_unvalidated_string(),
+                    source
+                );
                 let native = Observation::parse(&native, &source);
-                assert!(native.diagnostics.is_empty(), "{:?}", native.diagnostics);
+                assert!(
+                    native.parsed.diagnostics().is_empty(),
+                    "{:?}",
+                    native.parsed.diagnostics()
+                );
                 assert!(observed.file.semantic_eq(&native.file));
             }
             // Recovery models need not match backends or reproduce rejected syntax.

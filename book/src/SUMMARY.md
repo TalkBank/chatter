@@ -46,6 +46,13 @@
 - [Word Internals](chat-format/word-internals.md)
 - [Annotations](chat-format/annotations.md)
 - [Symbols](chat-format/symbols.md)
+- [Whitespace](chat-format/whitespace.md)
+
+# Specification Examples (prototype)
+
+- [Header out of order (E543)](examples/E543.md)
+- [Retraces and repetitions](examples/retraces.md)
+- [Gallery](examples/gallery.md)
 
 # chatter, Architecture
 
@@ -53,6 +60,7 @@
 - [Spec System](architecture/spec-system.md)
 - [Grammar](architecture/grammar.md)
 - [Overlap Marker Binding](architecture/overlap-binding.md)
+- [Overlap Pairing](architecture/overlap-pairing.md)
 - [Parsing](architecture/parsing.md)
 - [CHAT Data Model](architecture/chat-model/chat-model.md)
 - [Transform Pipeline](architecture/transform-pipeline.md)
@@ -93,6 +101,7 @@
 - [Coding Standards (Extended)](contributing/coding-standards-extended.md)
 - [Toward Chatter 1.0](contributing/one-zero-readiness.md)
 - [CI and Release](contributing/ci-and-release.md)
+- [Migrating to 0.35](contributing/migration-0.35.md)
 - [Migrating to 0.34](contributing/migration-0.34.md)
 - [Migrating to 0.33](contributing/migration-0.33.md)
 - [Migrating to 0.32](contributing/migration-0.32.md)
@@ -103,6 +112,7 @@
 - [Open-Source Governance](contributing/open-source-governance.md)
 - [Compile Times](contributing/compile-times.md)
 - [Dev Checks](contributing/dev-checks.md)
+- [CLIARE Compliance](contributing/cliare-compliance.md)
 - [Branch Protection](contributing/branch-protection.md)
 - [Reference Corpus](contributing/reference-corpus.md)
 - [Desktop App Testing](contributing/desktop-testing.md)

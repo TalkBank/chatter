@@ -4,12 +4,13 @@
 
 The reference corpus at `corpus/reference/` is the finite, reusable input
 suite for parsing, validation, roundtrip and transformation contracts.
-The canonical backend is tree-sitter (`talkbank-parser`). The alternate
-re2c backend is experimental and incomplete; it is not a specification
-oracle, and passing the canonical suite does not establish backend equivalence.
+Tree-sitter (`talkbank-parser`) and re2c (`talkbank-parser-re2c`) are peers.
+Valid authored files must produce equivalent models and writer output on
+both. The authored specification independently states the expected validity.
 
 Reference files supply representative valid constructs and combinations.
-Canonical specifications in `spec/constructs/` and `spec/errors/` supply
+The example directories of the specification
+(`spec/rules/`, `spec/notation/`, `spec/gallery/`) supply
 independently justified expectations, legal boundary controls and deliberate
 invalid variants. Fixture counts and passing tests alone do not prove complete
 CHAT representativeness or 100% execution coverage.
@@ -54,18 +55,15 @@ CHECK adjudication counts, not execution or corpus-representativeness coverage.
 Run these commands from the repository root:
 
 ```bash
-cargo test -p talkbank-parser-tests --test integration reference_corpus_parses::
 cargo test -p talkbank-parser-tests --test integration roundtrip_reference_corpus::
 just spec-status
 ```
 
-The first test selection requires a built model with no parser errors or
-internal faults; ordinary warnings are allowed. The second uses the same
-admission, parses, serializes and reparses each reference, then
-compares the two models semantically; it does not require byte-identical CHAT.
-Neither selection runs the model's full validation policy. `spec-status` reports
-specification claims, not a fresh execution of those claims. For validation and
-the broader verification workflow, follow the maintained
+The reference journey requires a diagnostic-free parse and complete validation
+with each backend. It writes CHAT from each accepted model, validates the
+reparsed result, and compares semantics. One JSON export per transcript passes
+the published schema and construction validation before the semantic comparison.
+`spec-status` reports recorded specification claims. For the broader verification workflow, follow the maintained
 [testing guide](../book/src/contributing/testing.md).
 
 ## Key Policies

@@ -76,6 +76,19 @@ const CHAT_WITH_LANGUAGE_SPECIFIC_SUBTYPE: &str = r#"@UTF8
 @End
 "#;
 
+// Test concurrency chatter-gra-relation-vocabulary-tests-isolation: unique native file/child
+// environment; source-policy controls own their observations.
+
+// Test state chatter-gra-relation-vocabulary-tests-state: invalid native control owns a temporary
+// file and CLI child; the two valid controls use only in-memory source admission.
+
+/// Guards: CLI rejects PUNCTT specifically as E761 with one invalid file
+/// Kind: journey
+/// Not a type: Typed GRA labels separate head and open subtype, the static UD head set is
+///   const-validated, and CompletedDiagnostics carries one native review for pure semantic
+///   controls. Actual worker-to-CLI propagation and exact diagnostic rendering remain external.
+/// State: [chatter-gra-relation-vocabulary-tests-state]
+/// Concurrency: [chatter-gra-relation-vocabulary-tests-isolation]
 #[test]
 fn validate_rejects_a_gra_relation_head_outside_the_ud_universal_set() -> Result<(), TestError> {
     let dir = tempdir()?;
@@ -87,36 +100,39 @@ fn validate_rejects_a_gra_relation_head_outside_the_ud_universal_set() -> Result
         .arg(&file_path)
         .assert()
         .failure()
-        .stdout(predicate::str::contains("Invalid: 1"));
+        .stdout(predicate::str::contains("Invalid: 1"))
+        .stderr(predicate::str::contains("error[E761]"));
     Ok(())
 }
 
+/// Guards: correct PUNCT head remains valid
+/// Kind: policy
+/// Not a type: Typed GRA labels separate head and open subtype, the static UD head set is
+///   const-validated, and CompletedDiagnostics carries one native review for pure semantic
+///   controls. Raw source must map to the current universal relation policy.
+/// State: [chatter-gra-relation-vocabulary-tests-state]
+/// Concurrency: [chatter-gra-relation-vocabulary-tests-isolation]
 #[test]
 fn validate_accepts_the_same_file_with_a_correctly_spelled_head() -> Result<(), TestError> {
-    let dir = tempdir()?;
-    let file_path = dir.path().join("valid_relations.cha");
-    fs::write(&file_path, CHAT_WITH_VALID_RELATIONS)?;
-
-    crate::common::chatter_cmd()
-        .arg("validate")
-        .arg(&file_path)
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("Invalid: 0"));
-    Ok(())
+    crate::common::assert_source_validation(
+        "validate_accepts_the_same_file_with_a_correctly_spelled_head",
+        CHAT_WITH_VALID_RELATIONS,
+        crate::common::Verdict::Valid,
+    )
 }
 
+/// Guards: NMOD-POSS remains legal despite its open language-specific subtype
+/// Kind: policy
+/// Not a type: Typed GRA labels separate head and open subtype, the static UD head set is
+///   const-validated, and CompletedDiagnostics carries one native review for pure semantic
+///   controls. The semantic vocabulary applies to the head rather than the entire label.
+/// State: [chatter-gra-relation-vocabulary-tests-state]
+/// Concurrency: [chatter-gra-relation-vocabulary-tests-isolation]
 #[test]
 fn validate_accepts_a_language_specific_relation_subtype() -> Result<(), TestError> {
-    let dir = tempdir()?;
-    let file_path = dir.path().join("subtype.cha");
-    fs::write(&file_path, CHAT_WITH_LANGUAGE_SPECIFIC_SUBTYPE)?;
-
-    crate::common::chatter_cmd()
-        .arg("validate")
-        .arg(&file_path)
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("Invalid: 0"));
-    Ok(())
+    crate::common::assert_source_validation(
+        "validate_accepts_a_language_specific_relation_subtype",
+        CHAT_WITH_LANGUAGE_SPECIFIC_SUBTYPE,
+        crate::common::Verdict::Valid,
+    )
 }

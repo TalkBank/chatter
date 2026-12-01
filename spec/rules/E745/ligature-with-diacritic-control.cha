@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@Media:	ligature-with-diacritic-control, audio
+*CHI:	example . 0_200
+%pho:	t͡sʰa
+%phoint:	t͡sʰ 0_100 a 100_200
+@End

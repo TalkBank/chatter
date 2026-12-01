@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@Media:	canonical-intervals-require-their-source, audio
+*CHI:	example . 0_1
+%phoint:	a 0_1
+@End

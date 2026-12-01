@@ -4,6 +4,13 @@
 use talkbank_model::alignment::helpers::{ContentItem, walk_content};
 use talkbank_model::{ChatParser, ErrorCollector, Span};
 
+/// Guards: Both backends retain all pause extents through groups transports and origins.
+/// Kind: contract
+/// Not a type: Pause variants carry admitted source extent and fragment coordinates through
+///   lowering, while validation consumes the resulting shared model. Four exact pause spellings
+///   including minute time after café exercise real grammar geometry at zero and 200.
+/// State: none
+/// Concurrency: none
 #[test]
 fn pause_extents_survive_lowering_and_fragment_rebasing() {
     fn check(parser: &impl ChatParser) {
@@ -45,58 +52,4 @@ fn pause_extents_survive_lowering_and_fragment_rebasing() {
     }
     check(&crate::Re2cParser::new());
     check(&talkbank_parser::TreeSitterParser::new().unwrap());
-}
-
-/// Parse-plus-validation must report each missing separator once at both depths.
-#[test]
-fn pause_spacing_is_shared_located_and_recursive() {
-    use talkbank_model::{ErrorCode, model::TranscriptName};
-    fn spans(parser: &impl ChatParser, input: &str, code: ErrorCode) -> Vec<Span> {
-        let errors = ErrorCollector::new();
-        let file = parser
-            .parse_chat_file(input, 0, &errors)
-            .into_option()
-            .unwrap();
-        file.validate(&errors, TranscriptName::Anonymous);
-        errors
-            .into_vec()
-            .into_iter()
-            .filter(|e| e.code == code)
-            .map(|e| e.location.span().expect("located diagnostic"))
-            .collect()
-    }
-    let canonical = talkbank_parser::TreeSitterParser::new().unwrap();
-    let re2c = crate::Re2cParser::new();
-    for pause in ["(.)", "(..)", "(...)", "(1:02.5)"] {
-        for (body, code, expected_count) in [
-            (
-                format!("café{pause} there ."),
-                ErrorCode::PauseGluedToWord,
-                1,
-            ),
-            (
-                format!("café {pause}there ."),
-                ErrorCode::SeparatorGluedToFollowingContent,
-                1,
-            ),
-            (
-                format!("<café {pause}there> [!] ."),
-                ErrorCode::SeparatorGluedToFollowingContent,
-                1,
-            ),
-            (
-                format!("<café {pause} there> [!] ."),
-                ErrorCode::SeparatorGluedToFollowingContent,
-                0,
-            ),
-        ] {
-            let input = format!(
-                "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|corpus|CHI|||||Child|||\n*CHI:\t{body}\n@End\n"
-            );
-            let expected = spans(&canonical, &input, code);
-            let actual = spans(&re2c, &input, code);
-            assert_eq!(actual.len(), expected_count, "{body:?}: {actual:?}");
-            assert_eq!(actual, expected, "{body:?}");
-        }
-    }
 }

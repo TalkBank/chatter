@@ -1,6 +1,6 @@
 //! Media links use the shared model of the current editor revision.
 use super::{Editor, URI};
-use serde_json::{Value, json};
+use serde_json::json;
 use talkbank_lsp::backend::utils::position_to_offset;
 use tower_lsp::lsp_types::DocumentLink;
 
@@ -13,12 +13,21 @@ fn links(editor: &mut Editor, id: u64) -> Vec<DocumentLink> {
     );
     let response = editor.response(id);
     assert!(response["error"].is_null(), "{response}");
-    match response["result"].clone() {
-        Value::Null => Vec::new(),
-        result => serde_json::from_value(result).unwrap(),
-    }
+    // The protocol's result is `DocumentLink[] | null`; null means no links.
+    serde_json::from_value::<Option<Vec<_>>>(response["result"].clone())
+        .unwrap()
+        .unwrap_or_default()
 }
 
+/// Guards: Media links preserve quoted Unicode URLs and follow unsaved source revisions.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual
+///   crab/comma URL must retain its quoted source range, then move to the current unresolved local
+///   filename and disappear after malformed or absent Media edits.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn document_links_preserve_quoted_urls_utf16_and_current_revision() {
     for newline in ["\n", "\r\n"] {
@@ -28,7 +37,7 @@ fn document_links_preserve_quoted_urls_utf16_and_current_revision() {
         let url = "https://example.org/🦀,take.mp3?part=1,2";
         let source = SOURCE.replace(original, url).replace('\n', newline);
         editor.open(&source);
-        editor.diagnostics();
+        editor.diagnostics(1);
         let first = links(&mut editor, 3);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].target, Some(url.parse().unwrap()));
@@ -83,9 +92,6 @@ fn document_links_preserve_quoted_urls_utf16_and_current_revision() {
             "textDocument":{"uri":URI,"version":4},"contentChanges":[{"text":without}]}}),
         );
         assert!(links(&mut editor, 6).is_empty());
-        editor.send(json!({"jsonrpc":"2.0","id":99,"method":"shutdown"}));
-        assert!(editor.response(99)["error"].is_null());
-        editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-        editor.expect_exit(0);
+        editor.shutdown(99).exit();
     }
 }

@@ -17,7 +17,7 @@
 
 use crate::ast::LocatedHeader;
 use crate::token::{
-    Declaration, HeaderPrefixFamily, HeaderPrefixToken, HeaderRoute, LexedHeader,
+    Declaration, HeaderPrefixFamily, HeaderPrefixToken, HeaderRoute, LexedHeader, ParticipantGap,
     SeparatedPrefixToken, Token,
 };
 use chumsky::Parser as _;
@@ -48,12 +48,74 @@ enum LineKind<'a> {
     Structured(StructuredKind, WrittenSeparator),
     /// A gem marker, with its colon and tab or bare.
     Gem(GemKind, Option<WrittenSeparator>),
-    /// A participant-qualified header and the participant it names.
-    Qualified(QualifiedKind, &'a str, WrittenSeparator),
+    /// A participant-qualified header, the participant it names and whether
+    /// whitespace separated the two.
+    Qualified(QualifiedKind, &'a str, WrittenSeparator, ParticipantGap),
     /// A declaration with its own admission state.
     Declaration(Declaration),
     /// A header name the model does not carry.
     Unsupported,
+}
+
+/// What a continuation line right after a header's separator is.
+///
+/// Mirrors the grammar's split of separators: a header whose content is a
+/// value with its own grammar uses `value_header_sep`, which takes the
+/// continuation as extra whitespace before the value, while a free-text
+/// header's content (`free_text`) begins with the continuation and keeps it.
+enum LeadingContinuation {
+    /// Whitespace before the value: skipped, so the value is read as if it
+    /// were written on the header's own line.
+    BeforeValue,
+    /// Part of the free text the header holds.
+    InContent,
+}
+
+impl LineKind<'_> {
+    /// The one decision of what a leading continuation is, per kind. Each
+    /// kind is named, so a new one must be placed here before it compiles.
+    const fn leading_continuation(&self) -> LeadingContinuation {
+        use LeadingContinuation::{BeforeValue, InContent};
+        match self {
+            Self::Declaration(
+                Declaration::Id | Declaration::Languages | Declaration::Participants,
+            ) => BeforeValue,
+            Self::Structured(kind, _) => match kind {
+                StructuredKind::Options
+                | StructuredKind::Media
+                | StructuredKind::Types
+                | StructuredKind::Page => BeforeValue,
+                StructuredKind::Comment => InContent,
+            },
+            Self::Text(kind, _) => match kind {
+                TextKind::Date
+                | TextKind::TimeDuration
+                | TextKind::TimeStart
+                | TextKind::Number
+                | TextKind::RecordingQuality
+                | TextKind::Transcription => BeforeValue,
+                TextKind::Pid
+                | TextKind::Situation
+                | TextKind::TapeLocation
+                | TextKind::Location
+                | TextKind::RoomLayout
+                | TextKind::Transcriber
+                | TextKind::Warning
+                | TextKind::Activities
+                | TextKind::Bck
+                | TextKind::Videos
+                | TextKind::T
+                | TextKind::Font
+                | TextKind::Window
+                | TextKind::ColorWords => InContent,
+            },
+            Self::Qualified(kind, ..) => match kind {
+                QualifiedKind::Birth | QualifiedKind::L1Of => BeforeValue,
+                QualifiedKind::Birthplace => InContent,
+            },
+            Self::Gem(..) | Self::Unsupported => InContent,
+        }
+    }
 }
 
 /// A content line, its source regions admitted once by the lexer owner.
@@ -101,18 +163,14 @@ impl Line<'_, '_> {
 const MALFORMED: &str = talkbank_model::model::MALFORMED_HEADER_CONTENT;
 
 impl<'a> ContentHeaderPrefix<'a> {
-    fn separator(&self) -> talkbank_model::model::TierSeparator {
-        match self {
-            Self::Named(prefix) => prefix.separator(),
-            Self::BirthOf(prefix) | Self::BirthplaceOf(prefix) | Self::L1Of(prefix) => {
-                prefix.separator()
-            }
-        }
-    }
-
     fn line_kind(&self) -> LineKind<'a> {
         let qualified = |kind, prefix: &SeparatedPrefixToken<'a>| {
-            LineKind::Qualified(kind, prefix.text(), prefix.written_separator())
+            LineKind::Qualified(
+                kind,
+                prefix.text(),
+                prefix.written_separator(),
+                prefix.participant_gap(),
+            )
         };
         match self {
             Self::Named(prefix) => match prefix.family() {
@@ -129,7 +187,7 @@ impl<'a> ContentHeaderPrefix<'a> {
     }
 
     /// The model meaning of a known header written with its separator.
-    fn separated_kind(header: LexedHeader, separator: WrittenSeparator) -> LineKind<'a> {
+    const fn separated_kind(header: LexedHeader, separator: WrittenSeparator) -> LineKind<'a> {
         match header.route() {
             HeaderRoute::Text(kind) => LineKind::Text(kind, separator),
             HeaderRoute::Structured(kind) => LineKind::Structured(kind, separator),
@@ -147,14 +205,17 @@ impl<'a> ContentHeaderPrefix<'a> {
         let lexed = cursor.owner();
         let header_start = cursor.position();
         cursor.advance();
-        let separator = prefix.separator();
-        let separator = if let Some(Token::HeaderSep(sep)) = cursor.peek().map(|next| next.token())
+        // A separator the lexer issued as its own token is consumed here.
+        if let Some(Token::HeaderSep(_)) = cursor.peek().map(|next| next.token()) {
+            cursor.advance();
+        }
+        // A value may begin on a continuation line; that continuation is
+        // whitespace before the value, never part of it.
+        if let LeadingContinuation::BeforeValue = prefix.line_kind().leading_continuation()
+            && let Some(Token::Continuation(_)) = cursor.peek().map(|next| next.token())
         {
             cursor.advance();
-            sep.separator()
-        } else {
-            separator
-        };
+        }
         let content_start = cursor.position();
         cursor.skip_to_newline();
         let content_end = cursor.position();
@@ -173,7 +234,7 @@ impl<'a> ContentHeaderPrefix<'a> {
             source: lexed.source_text(),
         };
         let header = prefix.lower(&line, errors);
-        Ok(line.header_line.locate_header(header, separator))
+        Ok(line.header_line.locate_header(header))
     }
 
     /// The one lowering: the line's kind, then malformed content refused,
@@ -216,9 +277,13 @@ impl<'a> ContentHeaderPrefix<'a> {
                 // malformed.
                 (HeaderContent::Text(_), None) => line.refuse(MALFORMED, errors),
             },
-            LineKind::Qualified(kind, participant, separator) => match content {
-                HeaderContent::Blank => kind.empty(SpeakerCode::new(participant), separator),
-                HeaderContent::Text(text) => kind.header(SpeakerCode::new(participant), text),
+            LineKind::Qualified(kind, participant, separator, gap) => match content {
+                HeaderContent::Blank => {
+                    kind.empty(SpeakerCode::new(participant), gap, separator, errors)
+                }
+                HeaderContent::Text(text) => {
+                    kind.header(SpeakerCode::new(participant), gap, text, errors)
+                }
             },
         }
     }
@@ -244,7 +309,7 @@ fn lower_structured(
                 |_| structured_failure(line, "Malformed @Types header", errors),
                 Header::Types,
             ),
-        StructuredKind::Media => headers::media_header_parser(line.source)
+        StructuredKind::Media => headers::media_header_parser()
             .parse(tokens)
             .into_result()
             .map_or_else(
@@ -258,14 +323,17 @@ fn lower_structured(
                 |_| structured_failure(line, "Malformed @Page number", errors),
                 |page| Header::Page { page },
             ),
-        StructuredKind::Comment => match CommentContent::try_from_bullets(
-            crate::convert::tokens_to_bullet_content(tokens, line.source),
-        ) {
-            Ok(content) => Header::Comment { content },
-            // Nonblank text that lowers to content writing nothing lost what
-            // was written: malformed, never a blank comment.
-            Err(BlankContent) => line.refuse(MALFORMED, errors),
-        },
+        StructuredKind::Comment => {
+            match crate::convert::tokens_to_bullet_content(tokens, line.source) {
+                Ok(content) => match CommentContent::try_from_bullets(content) {
+                    Ok(content) => Header::Comment { content },
+                    // Nonblank text that lowers to content writing nothing lost
+                    // what was written: malformed, never a blank comment.
+                    Err(BlankContent) => line.refuse(MALFORMED, errors),
+                },
+                Err(malformed) => line.refuse(&malformed.to_string(), errors),
+            }
+        }
         StructuredKind::Options => match ChatOptionFlags::parse(text) {
             Ok(options) => Header::Options { options },
             Err(malformed) => line.refuse(&malformed.to_string(), errors),
@@ -298,7 +366,7 @@ fn lower_declaration(
             .report_error(ErrorCode::UnparsableContent, MALFORMED, errors);
     };
     match declaration {
-        Declaration::Id => headers::id_header_parser()
+        Declaration::Id => headers::id_header_parser(line.header_content.source_text())
             .parse(tokens)
             .into_result()
             .map_or_else(
@@ -306,7 +374,7 @@ fn lower_declaration(
                     report();
                     Header::UnparsedID(model::UnparsedIDHeader::new(extent, line_text))
                 },
-                Header::ID,
+                |parsed| Header::ID(parsed.admit(errors)),
             ),
         Declaration::Languages => headers::languages_header_parser()
             .parse(tokens)

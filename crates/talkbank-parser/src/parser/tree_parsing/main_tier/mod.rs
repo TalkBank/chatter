@@ -8,19 +8,16 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Words>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Terminators>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_and_Repetition>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope>
 
 // Submodules
 pub mod annotations;
 pub mod content;
 pub mod structure;
 pub mod word;
-
-#[cfg(test)]
-mod range_admission_contracts;
 
 // Re-export public API

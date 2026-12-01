@@ -1,0 +1,16 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*CHI:	look .
+%act:	points to toy
+%sit:	child stacking blocks
+*MOT:	yeah .
+%par:	laughing softly
+%fac:	raised eyebrows
+*CHI:	I go there .
+%exp:	inferred from gesture
+%int:	rising contour
+@End

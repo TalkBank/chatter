@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	grouped-actual-phones-with-two-word-interval-groups, audio
+*CHI:	cat dog . 0_400
+%pho:	‹k æ t› ‹d ɔ ɡ›
+%phoint:	k 0_55 æ 55_100 t 100_170 / d 200_250 ɔ 250_300 ɡ 300_400
+@End

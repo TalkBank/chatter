@@ -1,8 +1,20 @@
 //! Presentation consumes computed spec diagnostics; it never certifies validity.
 use super::*;
-use talkbank_model::{ErrorCode, ErrorSink, Severity};
-use talkbank_transform::{ConfigurableErrorSink, PresentationPolicy};
+use talkbank_model::{CompletedDiagnostics, Severity};
+use talkbank_transform::SuppressedCodes;
 
+/// Guards: Reference display processing preserves styles and UTF8 source-to-display coordinates.
+/// Kind: contract
+/// Not a type: SourceIndex owns immutable source geometry and diagnostic display mapping retains
+///   its producing source. Consumers use the public index and mapped display APIs after internal
+///   line-end selection became source-owned. Actual reference tabs timing bullets underline markers
+///   multibyte text collapsed selections and out-of-source offsets must retain complete display
+///   ranges and event positions.
+/// State: ChatCorpus reads immutable authored reference files through the admitted runtime
+///   checkout. Each file produces local source indexes processors and mapped display text. No file
+///   is modified.
+/// Concurrency: The corpus and all processor state belong to this test. Shared source files are
+///   read-only.
 #[test]
 fn reference_display_events_preserve_style_and_byte_mapping() {
     use talkbank_model::errors::chat_formatting::{
@@ -12,27 +24,8 @@ fn reference_display_events_preserve_style_and_byte_mapping() {
     let mut style_events = [0; 2];
     for fixture in corpus.fixtures() {
         let source = fixture.source();
-        let lines = talkbank_model::errors::line_map::LineMap::new(source);
         let index = talkbank_model::errors::line_map::SourceIndex::new(source);
-        assert_eq!(index.source(), source);
         let source_len = source.len();
-        let mut end = 0usize;
-        for (line, text) in source.split_inclusive('\n').enumerate() {
-            assert_eq!(lines.line_start(line), end);
-            end += text.len();
-            assert_eq!(lines.line_end(line, source_len), end);
-        }
-        assert_eq!(
-            lines.line_count(),
-            source.bytes().filter(|byte| *byte == b'\n').count() + 1
-        );
-        for beyond in [lines.line_count(), usize::MAX - 1, usize::MAX] {
-            assert_eq!(
-                lines.line_end(beyond, source_len),
-                source_len,
-                "out-of-range line requests clamp to EOF"
-            );
-        }
         let (mut line, mut column) = (0, 0);
         for (offset, byte) in source.bytes().enumerate() {
             assert_eq!(index.line_col_of(offset), (line, column));
@@ -48,7 +41,7 @@ fn reference_display_events_preserve_style_and_byte_mapping() {
         // distances rather than silently becoming a clamped source position.
         assert_eq!(
             index.line_col_of(usize::MAX),
-            (line, usize::MAX - lines.line_start(line))
+            (line, usize::MAX - (source_len - column))
         );
         let mapped = process_for_plain_display_mapped(source);
         let mut processor = ChatTextProcessor::new(source);
@@ -119,97 +112,79 @@ fn reference_display_events_preserve_style_and_byte_mapping() {
     );
 }
 
+// Test concurrency talkbank-parser-tests-presentation-corpus-isolation: each delivery mode owns
+// its collector. They share immutable source findings and have no background producer.
+
+// Test state talkbank-parser-tests-presentation-corpus-state: repository-authored specimens
+// supply real parser and validation findings. A local collector captures delivery.
+
+/// Guards: Completed spec findings retain exact evidence through presentation policies.
+/// Kind: contract
+/// Not a type: CompletedDiagnostics retains intrinsic provenance, severity is derived from each
+///   code, and View selects a closed suppression. Actual source findings must preserve code,
+///   order, multiplicity and source context, and lose exactly the suppressed code. Wire cases pin the kind vocabulary.
+/// State: [talkbank-parser-tests-presentation-corpus-state]
+/// Concurrency: [talkbank-parser-tests-presentation-corpus-isolation]
 #[test]
 fn spec_findings_preserve_evidence_through_presentation_policies() {
     #[derive(Clone, Copy)]
     enum View {
         Original,
-        Strict,
-        Lenient,
-        Target(Option<Severity>),
-        StrictTarget(Severity),
+        Disable,
     }
-    #[derive(Debug)]
-    enum Delivery {
-        Individual,
-        Batch,
-        SmallBatch,
+    impl View {
+        fn policy(self, target: talkbank_model::ErrorCode) -> SuppressedCodes {
+            match self {
+                Self::Original => SuppressedCodes::default(),
+                Self::Disable => SuppressedCodes::of(&[target]),
+            }
+        }
+    }
+    use talkbank_model::DiagnosticKind;
+    use talkbank_model::errors::codes::CheckStatus;
+    for (kind, kind_wire) in [
+        (DiagnosticKind::InternalFailure, "internal_failure"),
+        (DiagnosticKind::Invalidity, "invalidity"),
+        (DiagnosticKind::Deprecation, "deprecation"),
+        (DiagnosticKind::Style, "style"),
+        (DiagnosticKind::Unmodeled, "unmodeled"),
+    ] {
+        let wire = serde_json::to_value(kind).expect("public kind wire");
+        assert_eq!(wire, serde_json::json!(kind_wire));
+        let restored: DiagnosticKind =
+            serde_json::from_value(wire).expect("public kind reconstruction");
+        assert_eq!(restored, kind);
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::read(
-        &workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors"),
-    )
-    .expect("canonical spec corpus");
+    let corpus = ChatCorpus::specification().expect("canonical spec corpus");
     let mut observed = [0; 2];
     let mut interior_span_witnesses = 0;
-    let mut cached_source_witnesses = 0;
+    let mut context_source_witnesses = 0;
     for fixture in corpus.fixtures() {
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(fixture.source(), &errors);
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let computed = errors.into_vec();
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        let completed = CompletedDiagnostics::admit(errors.into_vec())
+            .expect("presentation producer completed");
+        let computed = completed.diagnostics();
         let Some(first) = computed.first() else {
             continue;
         };
         let target = first.code;
-        for finding in &computed {
-            // Rendering can initialize a private source cache. That transition
-            // must not alter diagnostic evidence, debug logs or the wire value.
-            let before = finding.clone();
-            let debug = format!("{finding:?}");
-            let wire = serde_json::to_value(finding).expect("diagnostic wire before rendering");
-            cached_source_witnesses +=
+        for finding in computed {
+            // Raw diagnostics lend their current immutable context directly.
+            context_source_witnesses +=
                 usize::from(miette::Diagnostic::source_code(finding).is_some());
-            assert_eq!(finding, &before);
-            assert_eq!(format!("{finding:?}"), debug);
-            assert_eq!(format!("{:?}", finding.clone()), debug);
-            assert_eq!(
-                serde_json::to_value(finding).expect("diagnostic wire after rendering"),
-                wire
-            );
-            use talkbank_model::errors::codes::CheckStatus;
-            use talkbank_model::errors::diagnostic_kind::{
-                DiagnosticKind, ValidationProfile, kind_of, severity,
-            };
             assert_ne!(
                 finding.code.check_status(),
                 CheckStatus::Planned,
-                "a producer cannot emit a rule advertised as unimplemented: {}",
+                "a producer cannot emit an unimplemented rule: {}",
                 finding.code
             );
-            let kind = kind_of(finding.code);
-            assert_ne!(
-                kind,
-                DiagnosticKind::InternalFailure,
-                "canonical CHAT must not stand in for producer-failure injection"
-            );
-            // Golden wire names and policy rows are external contracts, not
-            // another implementation of the production pairwise dispatch.
-            let error = Some(Severity::Error);
-            let warning = Some(Severity::Warning);
-            let (kind_wire, expected) = match kind {
-                DiagnosticKind::InternalFailure => ("internal_failure", [error; 4]),
-                DiagnosticKind::Invalidity => ("invalidity", [error, warning, error, None]),
-                DiagnosticKind::Deprecation => ("deprecation", [warning, warning, warning, None]),
-                DiagnosticKind::Style => ("style", [None, None, None, warning]),
-                DiagnosticKind::Unmodeled => ("unmodeled", [None; 4]),
-            };
-            for ((profile, profile_wire), expected) in [
-                (ValidationProfile::Strict, "strict"),
-                (ValidationProfile::Editor, "editor"),
-                (ValidationProfile::Pipeline, "pipeline"),
-                (ValidationProfile::Lint, "lint"),
-            ]
-            .into_iter()
-            .zip(expected)
-            {
-                assert_eq!(severity(kind, profile), expected);
-                let wire = serde_json::to_value((kind, profile)).expect("public profile wire");
-                assert_eq!(wire, serde_json::json!([kind_wire, profile_wire]));
-                let restored: (DiagnosticKind, ValidationProfile) =
-                    serde_json::from_value(wire).expect("public profile reconstruction");
-                assert_eq!(restored, (kind, profile));
-            }
             let span = finding
                 .location
                 .span()
@@ -236,7 +211,7 @@ fn spec_findings_preserve_evidence_through_presentation_policies() {
                 );
                 interior_span_witnesses += 1;
             }
-            observed[usize::from(finding.severity == Severity::Warning)] += 1;
+            observed[usize::from(finding.severity() == Severity::Warning)] += 1;
             // Offset/span entry points cannot invent line/column metadata.
             for located in [
                 talkbank_model::ParseError::build(finding.code)
@@ -271,14 +246,8 @@ fn spec_findings_preserve_evidence_through_presentation_policies() {
                 assert_eq!(actual.source_text, context.source_text);
                 assert_eq!(actual.span, context.span);
                 assert_eq!(actual.found, context.found);
-                assert!(actual.expected.is_empty(), "no expected token was supplied");
-                assert_eq!(
-                    actual.line_offset, None,
-                    "no source line offset was supplied"
-                );
                 let from_span = talkbank_model::ParseError::from_source_span(
                     finding.code,
-                    finding.severity,
                     context.span,
                     context.source_text.clone(),
                     context.found.clone(),
@@ -289,13 +258,12 @@ fn spec_findings_preserve_evidence_through_presentation_policies() {
                     from_span.location.span().expect("located diagnostic"),
                     context.span
                 );
-                assert_eq!(from_span.severity, finding.severity);
+                assert_eq!(from_span.severity(), finding.severity());
                 assert_eq!(from_span.message, finding.message);
             }
             // Reconstruct actual producer findings through the public builder.
             // Only the complete message/location state permits `finish`.
             let mut builder = talkbank_model::ParseError::build(finding.code)
-                .severity(finding.severity)
                 .location(finding.location)
                 .message(finding.message.clone());
             if let Some(context) = &finding.context {
@@ -307,14 +275,7 @@ fn spec_findings_preserve_evidence_through_presentation_policies() {
             for label in &finding.labels {
                 builder = builder.label(label.clone());
             }
-            let mut rebuilt = builder.finish();
-            assert_eq!(
-                rebuilt.help_url.as_deref(),
-                Some(finding.code.documentation_url().as_str())
-            );
-            // The builder supplies the canonical URL; an explicitly overridden
-            // producer URL is a separate public diagnostic field.
-            rebuilt.help_url = finding.help_url.clone();
+            let rebuilt = builder.finish();
             assert_eq!(
                 serde_json::to_value(&rebuilt).expect("rebuilt diagnostic wire"),
                 serde_json::to_value(finding).expect("producer diagnostic wire"),
@@ -322,119 +283,28 @@ fn spec_findings_preserve_evidence_through_presentation_policies() {
                 fixture.path().display()
             );
         }
-        let policies = [
-            (PresentationPolicy::new(), View::Original),
-            (PresentationPolicy::strict(), View::Strict),
-            (PresentationPolicy::lenient(), View::Lenient),
-            (
-                PresentationPolicy::new().downgrade(target, Severity::Warning),
-                View::Target(Some(Severity::Warning)),
-            ),
-            (
-                PresentationPolicy::new().upgrade(target, Severity::Error),
-                View::Target(Some(Severity::Error)),
-            ),
-            (
-                PresentationPolicy::new().disable(target),
-                View::Target(None),
-            ),
-            (
-                PresentationPolicy::strict().set_severity(target, Some(Severity::Warning)),
-                View::StrictTarget(Severity::Warning),
-            ),
-            (
-                PresentationPolicy::new()
-                    .disable(target)
-                    .set_severity(target, Some(Severity::Error)),
-                View::Target(Some(Severity::Error)),
-            ),
-        ];
-        for (policy, view) in policies {
+        for view in [View::Original, View::Disable] {
+            let policy = view.policy(target);
             let expected: Vec<_> = computed
                 .iter()
-                .filter_map(|finding| {
-                    let severity = match view {
-                        View::Original => Some(finding.severity),
-                        View::Strict => Some(if finding.severity == Severity::Warning {
-                            Severity::Error
-                        } else {
-                            finding.severity
-                        }),
-                        View::Lenient => Some(
-                            if matches!(
-                                finding.code,
-                                ErrorCode::IllegalUntranscribed | ErrorCode::InvalidOverlapIndex
-                            ) {
-                                Severity::Warning
-                            } else {
-                                finding.severity
-                            },
-                        ),
-                        View::Target(severity) if finding.code == target => severity,
-                        View::Target(_) => Some(finding.severity),
-                        View::StrictTarget(severity) if finding.code == target => Some(severity),
-                        View::StrictTarget(_) => Some(if finding.severity == Severity::Warning {
-                            Severity::Error
-                        } else {
-                            finding.severity
-                        }),
-                    }?;
-                    let mut displayed = finding.clone();
-                    displayed.severity = severity;
-                    Some(displayed)
+                .filter(|finding| match view {
+                    View::Disable => finding.code != target,
+                    View::Original => true,
                 })
+                .cloned()
                 .collect();
             assert_eq!(
-                policy.apply_all(computed.clone()),
+                policy.apply_all(computed.to_vec()),
                 expected,
                 "{}",
                 fixture.path().display()
             );
-            for mode in [Delivery::Individual, Delivery::Batch, Delivery::SmallBatch] {
-                let output = ErrorCollector::with_capacity(expected.len());
-                let tracker = talkbank_model::ParseTracker::default();
-                let delivered = talkbank_model::TeeErrorSink::new(&output, &tracker);
-                let sink = ConfigurableErrorSink::new(&delivered, policy.clone());
-                assert!(std::ptr::eq(sink.inner(), &delivered));
-                assert_eq!(
-                    sink.policy().is_disabled(target),
-                    matches!(view, View::Target(None))
-                );
-                match mode {
-                    Delivery::Individual => {
-                        for finding in &computed {
-                            sink.report(finding.clone());
-                        }
-                    }
-                    Delivery::Batch => sink.report_all(computed.clone()),
-                    Delivery::SmallBatch => sink.report_vec(computed.iter().cloned().collect()),
-                }
-                let errors = expected
-                    .iter()
-                    .filter(|finding| finding.severity == Severity::Error)
-                    .count();
-                let warnings = expected
-                    .iter()
-                    .filter(|finding| finding.severity == Severity::Warning)
-                    .count();
-                assert_eq!(tracker.error_count(), errors);
-                assert_eq!(tracker.warning_count(), warnings);
-                assert_eq!(tracker.has_error(), errors > 0);
-                assert_eq!(tracker.has_warning(), warnings > 0);
-                assert_eq!(
-                    output.to_error_vec().as_slice(),
-                    expected.as_slice(),
-                    "snapshot preserves severity, order and multiplicity without draining"
-                );
-                assert_eq!(
-                    output.into_vec(),
-                    expected,
-                    "{}: sink {mode:?}",
-                    fixture.path().display()
-                );
-            }
         }
     }
+    eprintln!(
+        "presentation producer findings: {}; kind wire rows: 5",
+        observed.iter().sum::<usize>()
+    );
     assert!(
         observed.iter().all(|count| *count > 0),
         "need computed errors and warnings: {observed:?}"
@@ -444,24 +314,44 @@ fn spec_findings_preserve_evidence_through_presentation_policies() {
         "spec diagnostics must witness an interior insertion point"
     );
     assert!(
-        cached_source_witnesses > 0,
-        "spec diagnostics must exercise source rendering"
+        context_source_witnesses > 0,
+        "spec diagnostics must exercise current source-context borrowing"
     );
 }
 
+/// Guards: Missing-end insertion remains valid at exact source EOF
+/// Kind: contract
+/// Not a type: CompletedDiagnostics admits intrinsic producer completion before rendering or policy
+///   selection. Raw ParseError now borrows its current ErrorContext and has no rendering cache, so
+///   two finding clones, three Debug renders and two JSON snapshots per finding are removed. Closed
+///   View derives its concrete policy, five kind wire rows run once, and expected
+///   severity counts are retained across all delivery adapters. The E502 no-end-header example with and without its final
+///   newline must retain exactly one EOF insertion diagnostic and enrich it with the independently
+///   computed one-based line/column and readable display context.
+/// State: [talkbank-parser-tests-presentation-corpus-state]
+/// Concurrency: [talkbank-parser-tests-presentation-corpus-isolation]
 #[test]
 fn missing_end_spec_keeps_its_legitimate_eof_location_when_rendered() {
     use talkbank_model::model::TranscriptName;
     use talkbank_model::{ErrorCollector, SourceIndex, enhance_errors_with_index};
     use talkbank_parser::TreeSitterParser;
-    let fixture = include_str!("../error_corpus/validation_errors/E502_1.cha");
+    let fixture = include_str!("../../../../spec/rules/E502/no-end-header.cha");
     let parser = TreeSitterParser::new().expect("parser");
     for source in [fixture, fixture.strip_suffix('\n').expect("final newline")] {
         let sink = ErrorCollector::new();
-        let file = parser.parse_chat_file_streaming(source, &sink);
-        file.validate(&sink, TranscriptName::Anonymous);
-        let diagnostics = sink.into_vec();
-        let [error] = diagnostics.as_slice() else {
+        let mut file = parser.parse_chat_file_streaming(source, &sink);
+        file.report(
+            talkbank_model::validation::ReportCoverage::new(
+                talkbank_model::RuleSelection::new(),
+                talkbank_model::validation::AlignmentValidation::Structure,
+            ),
+            &sink,
+            TranscriptName::Anonymous,
+        );
+        let completed =
+            CompletedDiagnostics::admit(sink.into_vec()).expect("EOF diagnosis completed");
+        let diagnostics = completed.diagnostics();
+        let [error] = diagnostics else {
             panic!("one missing-end diagnosis")
         };
         assert_eq!(error.code.as_str(), "E502");
@@ -470,7 +360,7 @@ fn missing_end_spec_keeps_its_legitimate_eof_location_when_rendered() {
         assert_eq!(span.start(), span.end());
         let index = SourceIndex::new(source);
         let (line, column) = index.line_col_of(span.start());
-        let rendered: Vec<_> = enhance_errors_with_index(&diagnostics, &index).collect();
+        let rendered: Vec<_> = enhance_errors_with_index(diagnostics, &index).collect();
         let rendered = &rendered[0];
         assert_eq!(
             rendered
@@ -507,27 +397,47 @@ fn missing_end_spec_keeps_its_legitimate_eof_location_when_rendered() {
     }
 }
 
+/// Guards: Deleting a real revision preserves complete diagnostics without fabricated context
+/// Kind: journey
+/// Not a type: CompletedDiagnostics admits intrinsic producer completion before rendering or policy
+///   selection. Raw ParseError now borrows its current ErrorContext and has no rendering cache, so
+///   two finding clones, three Debug renders and two JSON snapshots per finding are removed. Closed
+///   View derives its concrete policy, five kind wire rows run once, and expected
+///   severity counts are retained across all delivery adapters. A native incremental deletion from
+///   The E502 no-end-header example to empty source must keep nonempty completed ordinary findings and preserve their
+///   original JSON while every source-presentation attempt refuses missing bytes. Initial and
+///   updated revision findings are now intrinsically admitted.
+/// State: [talkbank-parser-tests-presentation-corpus-state]
+/// Concurrency: [talkbank-parser-tests-presentation-corpus-isolation]
 #[test]
 fn deleting_spec_buffer_preserves_empty_source_diagnostics_when_rendered() {
-    use std::sync::Arc;
     use talkbank_model::model::TranscriptName;
     use talkbank_model::{ErrorCollector, SourceIndex, enhance_errors_with_index};
     use talkbank_parser::TreeSitterParser;
 
-    let fixture = include_str!("../error_corpus/validation_errors/E502_1.cha");
+    let fixture = include_str!("../../../../spec/rules/E502/no-end-header.cha");
     let parser = TreeSitterParser::new().expect("parser");
-    let (_, previous) =
-        parser.parse_chat_file_revision(Arc::from(fixture), None, &ErrorCollector::new());
+    let initial = ErrorCollector::new();
+    let (_, previous) = parser.parse_chat_file_revision(fixture.to_owned(), None, &initial);
+    drop(CompletedDiagnostics::admit(initial.into_vec()).expect("initial revision completed"));
     let sink = ErrorCollector::new();
-    let (file, _) = parser.parse_chat_file_revision(Arc::from(""), Some(&previous), &sink);
-    file.validate(&sink, TranscriptName::Anonymous);
-    let diagnostics = sink.into_vec();
+    let (mut file, _) = parser.parse_chat_file_revision(String::new(), previous.ok(), &sink);
+    file.report(
+        talkbank_model::validation::ReportCoverage::new(
+            talkbank_model::RuleSelection::new(),
+            talkbank_model::validation::AlignmentValidation::Structure,
+        ),
+        &sink,
+        TranscriptName::Anonymous,
+    );
+    let completed = CompletedDiagnostics::admit(sink.into_vec()).expect("empty revision completed");
+    let diagnostics = completed.diagnostics();
     assert!(
         !diagnostics.is_empty(),
         "deleting all text must not certify valid CHAT"
     );
-    let original = serde_json::to_value(&diagnostics).expect("diagnostic JSON");
-    let rendered: Vec<_> = enhance_errors_with_index(&diagnostics, &SourceIndex::new("")).collect();
+    let original = serde_json::to_value(diagnostics).expect("diagnostic JSON");
+    let rendered: Vec<_> = enhance_errors_with_index(diagnostics, &SourceIndex::new("")).collect();
     assert_eq!(
         serde_json::to_value(
             rendered

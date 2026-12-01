@@ -1,9 +1,9 @@
 //! Retrace leaf-kind collection orchestration.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_and_Repetition>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 use super::types::{LeafKind, RetraceCheck};
 use crate::model::{BracketedContent, ContentStructure, LeafContent, MainTier};
@@ -16,7 +16,7 @@ pub fn collect_retrace_checks(main_tier: &MainTier) -> (Vec<LeafKind>, Vec<Retra
     let mut leaf_kinds = Vec::new();
     let mut retrace_checks = Vec::new();
 
-    for item in main_tier.content.content.iter() {
+    for item in &main_tier.content.content {
         collect(item.structure(), &mut leaf_kinds, &mut retrace_checks);
     }
 
@@ -45,9 +45,11 @@ fn collect(
     match structure {
         ContentStructure::Word(_) => leaf_kinds.push(LeafKind::RealContent),
         ContentStructure::Leaf(leaf) => leaf_kinds.push(match leaf.content {
-            LeafContent::Pause | LeafContent::Spoken | LeafContent::Interposed(_) => {
-                LeafKind::RealContent
-            }
+            // An unreadable stretch may hold material; it is not proof of none.
+            LeafContent::Pause
+            | LeafContent::Spoken
+            | LeafContent::Interposed(_)
+            | LeafContent::Unreadable(_) => LeafKind::RealContent,
             LeafContent::Notation
             | LeafContent::OverlapPoint(_)
             | LeafContent::UnderlineBegin(_)
@@ -77,7 +79,7 @@ fn collect_enclosed(
     leaf_kinds: &mut Vec<LeafKind>,
     retrace_checks: &mut Vec<RetraceCheck>,
 ) {
-    for item in content.content.iter() {
+    for item in &content.content {
         collect(item.structure(), leaf_kinds, retrace_checks);
     }
 }

@@ -12,25 +12,13 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// Which engine produced a merge decision.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DecisionEngine {
     /// Jaccard reference-mode, spreadsheet, or operator adjudication.
-    /// The default so pre-provenance override files load unchanged.
-    #[default]
     Deterministic,
     /// A language-model judgment via the configured endpoint.
     Llm,
-}
-
-impl DecisionEngine {
-    /// True for the [`DecisionEngine::Deterministic`] variant. Used as a
-    /// serde `skip_serializing_if` predicate so deterministic pending entries
-    /// omit the `engine` field, keeping pre-provenance pending files
-    /// byte-identical on round-trip.
-    pub fn is_deterministic(&self) -> bool {
-        matches!(self, DecisionEngine::Deterministic)
-    }
 }
 
 /// Model identifier reported to the endpoint (e.g. `deepseek-v4-flash`).
@@ -95,21 +83,10 @@ pub struct JudgmentProvenance {
     pub confidence: BTreeMap<ConfidenceField, Confidence>,
     /// The model's merge-applicable verdict, recorded so an operator or
     /// audit can see when the model judged the session non-mergeable
-    /// without parsing the free-text reasoning. Defaults to `true` for
-    /// pre-provenance / deterministic entries that carry no judgment.
-    #[serde(default = "default_merge_applicable")]
+    /// without parsing the free-text reasoning. Every audit block must record it.
     pub merge_applicable: bool,
     /// One- or two-sentence model rationale.
     pub reasoning: String,
-}
-
-/// Serde default for [`JudgmentProvenance::merge_applicable`].
-///
-/// Returns `true` so that override files written before this field was
-/// added (and deterministic entries that carry no judgment) deserialize
-/// without error and are treated as "merge applies" by default.
-fn default_merge_applicable() -> bool {
-    true
 }
 
 #[cfg(test)]
@@ -121,10 +98,16 @@ mod tests {
     /// top-level document.
     #[derive(Debug, Serialize, Deserialize)]
     struct WithEngine {
-        #[serde(default)]
         engine: DecisionEngine,
     }
 
+    /// Guards: Both decision origins retain the published lowercase TOML spelling.
+    /// Kind: boundary
+    /// Not a type: DecisionEngine and ConfidenceField close their supported meanings while the wire
+    ///   decoder requires an explicit engine. Confidence is retained as its supplied numeric value.
+    ///   Serialization of Deterministic and Llm must contain deterministic and llm respectively.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn decision_engine_serializes_lowercase() {
         let det = WithEngine {
@@ -145,6 +128,13 @@ mod tests {
         );
     }
 
+    /// Guards: External engine tokens decode into their corresponding closed origins.
+    /// Kind: boundary
+    /// Not a type: DecisionEngine and ConfidenceField close their supported meanings while the wire
+    ///   decoder requires an explicit engine. Confidence is retained as its supplied numeric value.
+    ///   The literal deterministic and llm TOML strings must select their exact enum variants.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn decision_engine_round_trips() {
         let det: WithEngine =
@@ -154,19 +144,28 @@ mod tests {
         assert_eq!(llm.engine, DecisionEngine::Llm);
     }
 
+    /// Guards: Missing engine evidence is refused by the wire decoder.
+    /// Kind: boundary
+    /// Not a type: DecisionEngine and ConfidenceField close their supported meanings while the wire
+    ///   decoder requires an explicit engine. Confidence is retained as its supplied numeric value.
+    ///   An empty TOML document cannot silently invent a deterministic or LLM origin.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn decision_engine_defaults_to_deterministic_when_field_absent() {
-        let v: WithEngine = toml::from_str("").expect("parse empty TOML");
-        assert_eq!(
-            v.engine,
-            DecisionEngine::Deterministic,
-            "missing engine field must default to Deterministic"
-        );
+    fn decision_engine_requires_an_explicit_field() {
+        assert!(toml::from_str::<WithEngine>("").is_err());
     }
 
     /// `ConfidenceField` must render snake_case so the on-disk keys match
     /// the spec's `confidence` object (`merge_applicable`, not
     /// `MergeApplicable`).
+    /// Guards: The merge-applicability confidence key uses snake-case JSON spelling.
+    /// Kind: boundary
+    /// Not a type: DecisionEngine and ConfidenceField close their supported meanings while the wire
+    ///   decoder requires an explicit engine. Confidence is retained as its supplied numeric value.
+    ///   The actual enum-key serializer must output the exact quoted merge_applicable token.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn confidence_field_serializes_snake_case() {
         let v = serde_json::to_string(&ConfidenceField::MergeApplicable)
@@ -178,6 +177,14 @@ mod tests {
     /// TOML with the enum acting as a table key. This is the contract the
     /// override file relies on; if TOML stops supporting unit-variant enum
     /// keys this test fails loudly rather than at a distant call site.
+    /// Guards: Typed confidence maps preserve their keys and scores through TOML.
+    /// Kind: boundary
+    /// Not a type: DecisionEngine and ConfidenceField close their supported meanings while the wire
+    ///   decoder requires an explicit engine. Confidence is retained as its supplied numeric value.
+    ///   Mapping 0.9 and MergeApplicable 0.5 must survive decoding and retain the snake-case key in
+    ///   serialized bytes.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn confidence_map_round_trips_with_enum_keys_via_toml() {
         /// TOML needs a table context; the bare map cannot be the
@@ -202,6 +209,13 @@ mod tests {
     }
 
     /// `Confidence` renders its bare score for audit output.
+    /// Guards: Confidence display preserves the bare numeric score presentation.
+    /// Kind: boundary
+    /// Not a type: DecisionEngine and ConfidenceField close their supported meanings while the wire
+    ///   decoder requires an explicit engine. Confidence is retained as its supplied numeric value.
+    ///   Formatting the supplied 0.9 value must produce exactly 0.9 for user-facing provenance.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn confidence_displays_bare_score() {
         assert_eq!(Confidence(0.9).to_string(), "0.9");

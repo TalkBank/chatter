@@ -2,8 +2,6 @@
 // (assertions and fixture unwraps are the testing idiom); the
 // workspace [lints] table holds production code to deny.
 #![allow(
-    unused_variables,
-    unused_imports,
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
@@ -19,7 +17,7 @@
 //!
 //! | Module | Purpose |
 //! |--------|---------|
-//! | [`parser_impl`] | `ParserImpl` type alias (TreeSitterParser) + `parser_suite()` constructor |
+//! | [`observation`] | Source-bound clean fragment admission and nonempty golden inputs |
 //! | [`header_roundtrip`] | Reference-corpus whole-file vs `parse_header()` parity |
 //! | [`dependent_tier_roundtrip`] | Reference-corpus whole-file vs dependent-tier fragment parity |
 //! | [`word_tests`] | Golden word roundtrip tests |
@@ -30,9 +28,8 @@
 
 mod dependent_tier_roundtrip;
 mod header_roundtrip;
-mod legacy_mor;
 mod main_and_utterance_roundtrip;
-mod parser_impl;
+mod observation;
 mod snapshot_tests;
 mod tier_roundtrip;
 mod tier_roundtrip_extra;

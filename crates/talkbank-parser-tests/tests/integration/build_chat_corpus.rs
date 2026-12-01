@@ -1,18 +1,71 @@
 //! Builder wire contracts from canonical parsed reference descriptions.
 #![allow(clippy::expect_used, clippy::panic)]
 
-use talkbank_model::{
-    WriteChat,
-    model::{Header, Line, SemanticEq},
-};
+use talkbank_model::ReadChatFile as _;
+use talkbank_model::model::{Header, Line, NonEmptyVec, SemanticEq};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::{chat_corpus::ChatCorpus, test_error::strict_parse};
 use talkbank_transform::build_chat::{
-    BuildChatError, ParticipantDesc, TranscriptDescription, UtteranceDesc, build_chat,
+    BuildChatError, ParticipantDesc, StatedCorpus, TranscriptDescription, UtteranceDesc, build_chat,
 };
+
+/// A selected source and actual output row must exist before coverage is held.
+struct CommentWitness<'source> {
+    source: &'source talkbank_parser_tests::chat_corpus::ChatFixture,
+    row: Box<talkbank_model::Utterance>,
+    expected: talkbank_model::ComTier,
+}
+impl CommentWitness<'_> {
+    fn verify(self) {
+        assert!(
+            self.row.dependent_tiers.iter().any(|entry| matches!(
+                &entry.tier, talkbank_model::DependentTier::Com(actual) if actual == &self.expected
+            )),
+            "{}: built comment owner",
+            self.source.path().display()
+        );
+    }
+}
+struct LanguageWitness<'source> {
+    source: &'source talkbank_parser_tests::chat_corpus::ChatFixture,
+    actual: talkbank_model::MainTier,
+    expected: &'source talkbank_model::MainTier,
+}
+impl LanguageWitness<'_> {
+    fn verify(self) {
+        assert!(
+            self.actual.semantic_eq(self.expected),
+            "{}: structured language override",
+            self.source.path().display()
+        );
+    }
+}
+fn take_row(file: talkbank_model::ChatFile, index: usize) -> Box<talkbank_model::Utterance> {
+    file.lines()
+        .iter()
+        .cloned()
+        .filter_map(|line| match line {
+            Line::Record(record) => panic!("a test fixture holds a file record: {record:?}"),
+            Line::Unreadable(line) => {
+                panic!(
+                    "a test fixture holds an unreadable line: {:?}",
+                    line.bytes()
+                )
+            }
+            Line::Utterance(row) => Some(row),
+            Line::Header(_) => None,
+        })
+        .nth(index)
+        .expect("the actual built row belongs to the selected source position")
+}
 
 /// Participant-list consumers must distinguish absent demographics from actual
 /// values; the convenience view must not substitute transcript defaults.
+/// Guards: participant views preserve stated demographics and genuine absence.
+/// Kind: policy
+/// Not a type: Participant admission establishes declaration structure, while the actual supplied age and sex fields determine whether each demographic observation is known or absent.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_participant_views_preserve_known_and_absent_demographics() {
     use talkbank_model::model::Sex;
@@ -67,12 +120,9 @@ fn reference_participant_views_preserve_known_and_absent_demographics() {
 
     // A syntactically structured ID can still lack its corpus. A readable
     // participant view is not a certificate that validation succeeded.
-    let source = std::fs::read_to_string(
-        workspace_root()
-            .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E514_1.cha"),
-    )
-    .expect("empty-corpus specification");
-    let mut file = strict_parse(parser.parse_chat_file(&source)).expect("ID syntax parses");
+    let source = std::fs::read_to_string(workspace_root().join("spec/rules/E514/empty-corpus.cha"))
+        .expect("empty-corpus specification");
+    let file = strict_parse(parser.parse_chat_file(&source)).expect("ID syntax parses");
     let participant = file.get_participant("CHI").expect("ID join retained");
     assert_eq!(participant.corpus(), None);
     assert_eq!(participant.age(), None);
@@ -89,37 +139,53 @@ fn reference_participant_views_preserve_known_and_absent_demographics() {
         assert_eq!(owned.sex(), None);
         assert!(!owned.has_birth_date());
     }
-    let errors = talkbank_model::ErrorCollector::new();
-    file.validate_with_alignment(&errors, talkbank_model::model::TranscriptName::Anonymous);
+    let file = file.align().observe_validation(
+        talkbank_model::RuleSelection::new(),
+        &talkbank_model::NullErrorSink,
+        talkbank_model::model::TranscriptName::Anonymous,
+    );
     assert!(
-        errors
-            .to_vec()
+        file.validation_diagnostics()
             .iter()
             .any(|error| error.code.to_string() == "E514")
     );
 }
 
+// Test state spec-registry-inputs: immutable authored specification reference or registry input
+// supplies exact bytes. Native parser state real serde buffers schema validators and candidate raw
+// edits are owned locally. Source reads are read-only. No external process network clock or
+// mutable environment is needed.
+
+// Test concurrency spec-registry-inputs-isolation: inputs are immutable. Each test owns parser
+// instances mutable raw candidates captures and observations. Canonical shared fixture admission
+// retains its existing OnceLock isolation when used.
+
+/// Guards: Raw builder descriptions preserve all representable reference demographics speech and
+///   explicit field decisions
+/// Kind: transcript
+/// Not a type: TranscriptDescription carries required nonempty languages and participant
+///   descriptions with stated corpus admission. Raw text media and timing remain builder input
+///   boundaries. CommentWitness and LanguageWitness retain actual produced rows the original
+///   immutable fixture and their expected source payload until consuming comparison. No boolean
+///   alone can declare those observations complete. Missing timing endpoints use distinct closed
+///   variants.  Actual source-derived descriptions exercise builder text admission per-ID
+///   primary-language policy complete timing half-timing refusal comment ownership language
+///   override and local/remote media normalization. Each raw text field still requires actual
+///   boundary parsing. Source-derived typed model input cannot replace this public wire-input
+///   contract.
+/// State: [spec-registry-inputs]
+/// Concurrency: [spec-registry-inputs-isolation]
 #[test]
 fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
     let parser = TreeSitterParser::new().expect("parser");
     let corpus = ChatCorpus::reference().expect("reference corpus");
-    let unsupported_input = std::fs::read_to_string(
-        talkbank_parser_tests::repo_paths::workspace_root()
-            .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E535_3.cha"),
-    )
-    .expect("authored unsupported media type mutation");
+    let unsupported_input =
+        talkbank_parser_tests::repo_paths::spec_example("rules/E535/unsupported-media-type.cha");
     let unsupported =
         strict_parse(parser.parse_chat_file(&unsupported_input)).expect("E535 parses");
     let unsupported_type = unsupported
-        .lines
-        .iter()
-        .find_map(|line| match line {
-            Line::Header { header, .. } => match header.as_ref() {
-                Header::Media(media) => Some(media.media_type.clone()),
-                _ => None,
-            },
-            Line::Utterance(_) => None,
-        })
+        .media_header()
+        .map(|media| media.media_type.clone())
         .expect("E535 media declaration");
     assert!(matches!(
         unsupported_type,
@@ -129,16 +195,80 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
     let mut construction_failures = Vec::new();
     let mut timing_witnesses = 0;
     let mut media_witnesses = 0;
-    let mut comment_witnessed = false;
-    let mut language_override_witnessed = false;
+    let mut comment_witness = None;
+    let mut language_witness = None;
     for fixture in corpus.fixtures() {
-        let source =
-            strict_parse(parser.parse_chat_file(fixture.source())).expect("reference parses");
+        let source = fixture
+            .parsed_tree_sitter(&parser)
+            .expect("reference parses");
         // This is an explicit projection into the builder's input vocabulary,
         // not a claim that it can reconstruct every header/dependent tier.
+        // The two lists a description cannot exist without come first.
+        let mut langs = Vec::new();
+        let mut participants = Vec::new();
+        let mut original_ids = Vec::new();
+        for header in source.headers() {
+            if let Header::Languages { codes } = header {
+                langs = codes.iter().cloned().collect();
+            } else if let Header::ID(id) = header {
+                let mut participant = ParticipantDesc::new(
+                    id.speaker.as_written(),
+                    id.role.as_written(),
+                    StatedCorpus::new(id.corpus.as_written())
+                        .expect("reference @ID names a corpus"),
+                );
+                if let Some(age) = &id.age {
+                    participant = participant.with_age(age.clone());
+                }
+                if let Some(sex) = &id.sex {
+                    participant = participant.with_sex(sex.clone());
+                }
+                if let Some(group) = &id.group {
+                    participant = participant.with_group(group.clone());
+                }
+                if let Some(ses) = &id.ses {
+                    participant = participant.with_ses(ses.clone());
+                }
+                if let Some(education) = &id.education {
+                    participant = participant.with_education(education.clone());
+                }
+                if let Some(custom) = &id.custom_field {
+                    participant = participant.with_custom(custom.clone());
+                }
+                participants.push(participant);
+                original_ids.push(id);
+            }
+        }
+        // Move each participant through its consuming builder methods. No
+        // placeholder or cloned participant is needed to move out of a borrow.
+        let participants: Vec<_> = participants
+            .into_iter()
+            .map(|mut participant| {
+                for header in source.headers() {
+                    if let Header::Participants { entries } = header {
+                        if let Some(entry) = entries
+                            .iter()
+                            .find(|entry| entry.speaker_code.as_str() == participant.id)
+                            && let Some(name) = entry.name()
+                        {
+                            participant = participant.with_name(name.clone());
+                        }
+                    } else if let Header::L1Of {
+                        participant: code,
+                        language,
+                        ..
+                    } = header
+                        && code.as_str() == participant.id
+                    {
+                        participant = participant.with_l1_language(language.clone());
+                    }
+                }
+                participant
+            })
+            .collect();
         let mut desc = TranscriptDescription {
-            langs: Vec::new(),
-            participants: Vec::new(),
+            langs: NonEmptyVec::try_from(langs).expect("reference declares @Languages"),
+            participants: NonEmptyVec::try_from(participants).expect("reference declares @ID"),
             media_name: None,
             media_type: None,
             pid: None,
@@ -150,87 +280,23 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
             comments: Vec::new(),
             utterances: Vec::new(),
         };
-        let mut original_ids = Vec::new();
-        for line in &source.lines {
-            let Line::Header { header, .. } = line else {
-                continue;
-            };
-            match header.as_ref() {
-                Header::Languages { codes } => {
-                    desc.langs = codes.iter().map(|c| c.as_str().to_owned()).collect()
-                }
-                Header::ID(id) => {
-                    let mut participant = ParticipantDesc::new(
-                        id.speaker.as_str(),
-                        id.role.as_str(),
-                        id.corpus.as_str(),
-                    );
-                    if let Some(age) = &id.age {
-                        participant = participant.with_age(age.clone());
-                    }
-                    if let Some(sex) = &id.sex {
-                        participant = participant.with_sex(sex.clone());
-                    }
-                    if let Some(group) = &id.group {
-                        participant = participant.with_group(group.clone());
-                    }
-                    if let Some(ses) = &id.ses {
-                        participant = participant.with_ses(ses.clone());
-                    }
-                    if let Some(education) = &id.education {
-                        participant = participant.with_education(education.clone());
-                    }
-                    if let Some(custom) = &id.custom_field {
-                        participant = participant.with_custom(custom.clone());
-                    }
-                    desc.participants.push(participant);
-                    original_ids.push(id);
-                }
-                Header::Pid { pid } => desc.pid = Some(pid.clone()),
-                Header::Options { options } => desc.options = Some(options.clone()),
-                Header::Date { date } => desc.date = Some(date.clone()),
-                Header::Situation { text } => desc.situation = Some(text.clone()),
-                Header::Transcriber { transcriber } => desc.transcriber = Some(transcriber.clone()),
-                Header::Media(media) => {
-                    desc.media_name = Some(media.filename.as_str().to_owned());
-                    desc.media_type = Some(media.media_type.as_str().to_owned());
-                    desc.media_status = media.status.clone();
-                }
-                _ => {}
+        for header in source.headers() {
+            if let Header::Pid { pid } = header {
+                desc.pid = Some(pid.clone());
+            } else if let Header::Options { options } = header {
+                desc.options = Some(options.clone());
+            } else if let Header::Date { date } = header {
+                desc.date = Some(date.clone());
+            } else if let Header::Situation { text } = header {
+                desc.situation = Some(text.clone());
+            } else if let Header::Transcriber { transcriber } = header {
+                desc.transcriber = Some(transcriber.clone());
+            } else if let Header::Media(media) = header {
+                desc.media_name = Some(media.filename.as_str().to_owned());
+                desc.media_type = Some(media.media_type.as_str().to_owned());
+                desc.media_status = media.status.clone();
             }
         }
-        // Move each description through its consuming builder methods. No
-        // placeholder or cloned participant is needed to move out of a borrow.
-        desc.participants = desc
-            .participants
-            .into_iter()
-            .map(|mut participant| {
-                for line in &source.lines {
-                    let Line::Header { header, .. } = line else {
-                        continue;
-                    };
-                    match header.as_ref() {
-                        Header::Participants { entries } => {
-                            if let Some(entry) = entries
-                                .iter()
-                                .find(|entry| entry.speaker_code.as_str() == participant.id)
-                                && let Some(name) = entry.name()
-                            {
-                                participant = participant.with_name(name.as_str());
-                            }
-                        }
-                        Header::L1Of {
-                            participant: code,
-                            language,
-                        } if code.as_str() == participant.id => {
-                            participant = participant.with_l1_language(language.clone());
-                        }
-                        _ => {}
-                    }
-                }
-                participant
-            })
-            .collect();
         // Test the builder's documented text boundary with serialized main-tier
         // content. No semantic facts are re-derived from those bytes.
         desc.utterances = source
@@ -251,31 +317,24 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
                 continue;
             }
         };
-        if !comment_witnessed {
+        if comment_witness.is_none() {
             let observed_comment =
                 source
                     .utterances()
                     .enumerate()
                     .find_map(|(index, utterance)| {
-                        utterance
-                            .dependent_tiers
-                            .iter()
-                            .find_map(|entry| match &entry.tier {
-                                talkbank_model::model::DependentTier::Com(comment) => {
-                                    Some((index, comment.clone()))
-                                }
-                                _ => None,
-                            })
+                        utterance.dependent_tiers.iter().find_map(|entry| {
+                            let talkbank_model::model::DependentTier::Com(comment) = &entry.tier
+                            else {
+                                return None;
+                            };
+                            Some((index, comment.clone()))
+                        })
                     });
             if let Some((index, comment)) = observed_comment {
                 let mut commented = desc.clone();
                 commented.utterances[index].comment = Some(comment.clone());
                 let with_comment = build_chat(&commented).expect("reference row comment");
-                let row = with_comment.utterances().nth(index).expect("comment owner");
-                assert!(row.dependent_tiers.iter().any(|entry| {
-                    matches!(&entry.tier, talkbank_model::model::DependentTier::Com(actual)
-                        if actual == &comment)
-                }));
                 commented.utterances[index].text.clear();
                 assert!(
                     matches!(build_chat(&commented), Err(BuildChatError::Build(_))),
@@ -296,17 +355,21 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
                         "surviving rows retain order and payload"
                     );
                 }
-                comment_witnessed = true;
+                comment_witness = Some(CommentWitness {
+                    source: fixture,
+                    row: take_row(with_comment, index),
+                    expected: comment,
+                });
             }
         }
-        if !language_override_witnessed {
+        if language_witness.is_none() {
             let observed = source.utterances().enumerate().find(|(_, utterance)| {
                 utterance
                     .main
                     .content
                     .language_code
                     .as_ref()
-                    .is_some_and(|precode| precode.code.as_str() != desc.langs[0])
+                    .is_some_and(|precode| precode.code.as_str() != desc.langs.first().as_str())
             });
             if let Some((index, original)) = observed {
                 let mut overridden = desc.clone();
@@ -316,17 +379,9 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
                 overridden.utterances[index].lang = Some(code.code.as_str().to_owned());
                 let result =
                     build_chat(&overridden).expect("source language through structured input");
-                assert!(
-                    result
-                        .utterances()
-                        .nth(index)
-                        .expect("overridden row")
-                        .main
-                        .semantic_eq(&original.main)
-                );
 
                 let mut primary = desc.clone();
-                primary.utterances[index].lang = Some(desc.langs[0].clone());
+                primary.utterances[index].lang = Some(desc.langs.first().as_str().to_owned());
                 let unchanged = build_chat(&primary).expect("primary language is no override");
                 assert!(unchanged.semantic_eq(&built));
 
@@ -335,27 +390,24 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
                     matches!(build_chat(&overridden), Err(BuildChatError::Build(_))),
                     "empty explicit override must be refused, not replaced by a default"
                 );
-                language_override_witnessed = true;
+                language_witness = Some(LanguageWitness {
+                    source: fixture,
+                    actual: take_row(result, index).into_tiers().main,
+                    expected: &original.main,
+                });
             }
         }
         if desc.media_name.is_some() {
-            let media_header = |file: &talkbank_model::model::ChatFile| {
-                file.lines
-                    .iter()
-                    .find_map(|line| match line {
-                        Line::Header { header, .. } => match header.as_ref() {
-                            Header::Media(media) => Some(media.clone()),
-                            _ => None,
-                        },
-                        Line::Utterance(_) => None,
-                    })
-                    .expect("built media")
-            };
+            fn media_header(
+                file: &talkbank_model::model::ChatFile,
+            ) -> &talkbank_model::MediaHeader {
+                file.media_header().expect("built media")
+            }
             assert_eq!(
                 media_header(&built).media_type.as_str(),
                 desc.media_type.as_deref().expect("source media type")
             );
-            let original_media = media_header(&source);
+            let original_media = media_header(source);
             if !original_media.filename.is_remote_url() {
                 let mut local = desc.clone();
                 local.media_name =
@@ -407,28 +459,16 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
                 original.main
             );
         }
-        let built_ids: Vec<_> = built
-            .lines
-            .iter()
-            .filter_map(|line| match line {
-                Line::Header { header, .. } => match header.as_ref() {
-                    Header::ID(id) => Some(id),
-                    _ => None,
-                },
-                Line::Utterance(_) => None,
-            })
-            .collect();
+        let built_ids: Vec<_> = built.id_headers().collect();
         assert_eq!(built_ids.len(), original_ids.len());
         for participant in &desc.participants {
             let entries = built
-                .lines
-                .iter()
-                .find_map(|line| match line {
-                    Line::Header { header, .. } => match header.as_ref() {
-                        Header::Participants { entries } => Some(entries),
-                        _ => None,
-                    },
-                    Line::Utterance(_) => None,
+                .headers()
+                .find_map(|header| {
+                    let Header::Participants { entries } = header else {
+                        return None;
+                    };
+                    Some(entries)
                 })
                 .expect("built participant declarations");
             let entry = entries
@@ -439,15 +479,16 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
                 entry.name().map(|name| name.as_str()),
                 participant.name.as_deref()
             );
-            let l1 = built.lines.iter().find_map(|line| match line {
-                Line::Header { header, .. } => match header.as_ref() {
-                    Header::L1Of {
-                        participant: code,
-                        language,
-                    } if code.as_str() == participant.id => Some(language),
-                    _ => None,
-                },
-                Line::Utterance(_) => None,
+            let l1 = built.headers().find_map(|header| {
+                let Header::L1Of {
+                    participant: code,
+                    language,
+                    ..
+                } = header
+                else {
+                    return None;
+                };
+                (code.as_str() == participant.id).then_some(language)
             });
             assert_eq!(l1, participant.l1_language.as_ref());
         }
@@ -455,16 +496,17 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
             let mut expected = original.clone();
             // The builder explicitly writes the transcript's primary language
             // into every ID; per-ID language sets are outside its input schema.
-            expected.language = talkbank_model::model::LanguageCodes::new(vec![
-                talkbank_model::LanguageCode::new(&desc.langs[0]).expect("parsed primary language"),
-            ]);
+            expected.language =
+                talkbank_model::model::LanguageCodes::new(vec![desc.langs.first().clone()]).into();
             assert!(
                 actual.semantic_eq(&expected),
                 "all representable ID demographics survive"
             );
         }
-        let reparsed = strict_parse(parser.parse_chat_file(&built.to_chat_string()))
-            .expect("builder wire parses");
+        let reparsed = strict_parse(
+            parser.parse_chat_file(&built.unvalidated_text().into_unvalidated_string()),
+        )
+        .expect("builder wire parses");
         assert!(
             built.semantic_eq(&reparsed),
             "builder participant map agrees with serialized headers"
@@ -496,12 +538,15 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
                     .main
                     .semantic_eq(&original.main)
             );
-            for missing_start in [true, false] {
+            enum MissingEndpoint {
+                Start,
+                End,
+            }
+            for missing in [MissingEndpoint::Start, MissingEndpoint::End] {
                 let mut partial = timed.clone();
-                if missing_start {
-                    partial.utterances[index].start_ms = None;
-                } else {
-                    partial.utterances[index].end_ms = None;
+                match missing {
+                    MissingEndpoint::Start => partial.utterances[index].start_ms = None,
+                    MissingEndpoint::End => partial.utterances[index].end_ms = None,
                 }
                 assert!(
                     matches!(build_chat(&partial), Err(BuildChatError::Build(_))),
@@ -515,11 +560,6 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
             );
             timing_witnesses += 1;
         }
-        desc.langs.clear();
-        assert!(
-            matches!(build_chat(&desc), Err(BuildChatError::NoLanguages)),
-            "removing declared languages must refuse, never invent a primary language"
-        );
         built_count += 1;
     }
     assert!(
@@ -531,14 +571,12 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
         built_count > 0,
         "reference descriptions witness builder admission"
     );
-    assert!(
-        comment_witnessed,
-        "reference comment witnesses ownership and refusal"
-    );
-    assert!(
-        language_override_witnessed,
-        "reference language precode witnesses override admission"
-    );
+    comment_witness
+        .expect("actual reference comment witness")
+        .verify();
+    language_witness
+        .expect("actual reference language override witness")
+        .verify();
     assert!(
         timing_witnesses > 0,
         "source timing witnesses complete and deliberate omission cases"

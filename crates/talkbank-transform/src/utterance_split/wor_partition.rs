@@ -1,179 +1,213 @@
-//! Per-child `%wor` partition and the main-tier timing it can still measure.
+//! Carry parent correspondence and recorded intervals into the rebuilt children.
+
 use talkbank_model::alignment::{
-    WorTimingCorrespondence, WorTimingSequence, assess_wor_timing_sequence, corroborate_wor_timing,
+    CompleteWorTimings, WorMainTierProjection, WorMediaOffsetMs, WorRecordedInterval,
+    WorSlotTiming, WorSourceContent, WorTimingCorrespondence, WorUntranscribedStretch,
+    corroborate_wor_timing,
 };
 use talkbank_model::model::dependent_tier::wor::WorItem;
-use talkbank_model::model::{Bullet, MainTier, WorTier};
+use talkbank_model::model::{Bullet, DependentTier, WorTier};
 
 use super::content_groups::{ContentItemGroups, RebuiltChildren};
 
-/// Build a per-child `%wor` from canonical, source-rooted timing slots.
-///
-/// Returns `None` unless chatter proves both equal policy-selected counts and
-/// canonical lexical correspondence. On `None`, the caller drops the tier
-/// from all children, matching the existing stale-`%wor`-is-fine behavior,
-/// never raising a validation error.
-///
-/// Projection retains each selected word's root content position. That
-/// position consumes the admitted groups' source-ordered content iterator;
-/// no separate word walk or membership-agreement check can drift from it.
-pub(super) fn partition_wor_tier<Affiliation>(
-    parent: &WorTier,
-    content_groups: &ContentItemGroups<'_, Affiliation>,
-) -> Option<PartitionedWorTiers> {
-    let main = &content_groups.source().main;
-    let count_matched = match main.wor_projection().bind_present_timing(parent) {
-        Ok(count_matched) => count_matched,
-        Err(drift) => {
-            tracing::debug!(
-                parent_wor_words = drift.wor_count().get(),
-                main_eligible_words = drift.main_count().get(),
-                "%wor count mismatch on split, dropping tier (stale %wor expected after prior edits)"
-            );
-            return None;
+/// Evidence available from the entry point that admitted the split groups.
+pub(super) enum SplitWordTiming<'source> {
+    /// Morphology labels describe a different population from spoken timing.
+    Morphology,
+    /// Ordinary WOR labels already used this projection of the producing main tier.
+    Projected(WorMainTierProjection<'source>),
+}
+
+impl<'source> SplitWordTiming<'source> {
+    /// Partition the first parsed sidecar using the producing root of each slot.
+    pub(super) fn partition<Affiliation>(
+        self,
+        groups: &ContentItemGroups<'source, Affiliation>,
+    ) -> Option<PartitionedWorTiers<'source>> {
+        let projection = match self {
+            Self::Projected(projection) => Some(projection),
+            Self::Morphology => None,
+        };
+        let parent = groups.source().wor_tier()?;
+        let projection = projection.unwrap_or_else(|| groups.source().main.wor_projection());
+        let matched = match projection.bind_present_timing(parent) {
+            Ok(matched) => matched,
+            Err(drift) => {
+                tracing::debug!(
+                    parent_wor_words = drift.wor_count().get(),
+                    main_eligible_words = drift.main_count().get(),
+                    "%wor count mismatch on split, dropping tier (stale %wor expected after prior edits)"
+                );
+                return None;
+            }
+        };
+        let corroborated = match corroborate_wor_timing(matched) {
+            WorTimingCorrespondence::Corroborated(corroborated) => corroborated,
+            WorTimingCorrespondence::Uncorroborated(uncorroborated) => {
+                tracing::debug!(
+                    lexical_mismatches = uncorroborated.mismatches().len(),
+                    "%wor lexical mismatch on split, dropping stale timing tier"
+                );
+                return None;
+            }
+        };
+        partition(
+            corroborated.tier(),
+            corroborated.slots().iter().map(|slot| {
+                let interval = match slot.timing() {
+                    WorSlotTiming::Timed(interval) if interval.is_positive() => Some(interval),
+                    WorSlotTiming::Timed(_) | WorSlotTiming::Unaligned => None,
+                };
+                (slot.source_content(), interval)
+            }),
+            corroborated.untranscribed_stretches(),
+            groups,
+        )
+    }
+}
+
+/// Speaker assignment retains the complete witness admitted before inference.
+pub(super) fn partition_complete_timing<'source, Affiliation>(
+    timing: &CompleteWorTimings<'source>,
+    groups: &ContentItemGroups<'source, Affiliation>,
+) -> Option<PartitionedWorTiers<'source>> {
+    partition(
+        timing.tier(),
+        timing
+            .slots()
+            .iter()
+            .map(|slot| (slot.source_content(), Some(slot.timing()))),
+        timing.untranscribed_stretches(),
+        groups,
+    )
+}
+
+/// Every admitted word slot corresponds to one Word item in the producing
+/// sidecar, and every bound stretch to one written `xxx` item. A stretch
+/// goes to the child holding its main-tier `xxx` and adds nothing to that
+/// child's word timing. Separators have no slot and follow the preceding
+/// item's child. Leading separators belong to the first child.
+fn partition<'source, Affiliation>(
+    parent: &'source WorTier,
+    mut slots: impl Iterator<Item = (WorSourceContent<'source>, Option<WorRecordedInterval>)>,
+    stretches: &[WorUntranscribedStretch<'source>],
+    groups: &ContentItemGroups<'source, Affiliation>,
+) -> Option<PartitionedWorTiers<'source>> {
+    if parent.items.is_empty() {
+        return None;
+    }
+    let mut children: Vec<_> = (0..groups.group_count()).map(|_| ChildWor::new()).collect();
+    let mut boundaries = groups.later_group_starts().peekable();
+    let mut child_index = 0;
+    let mut stretches = stretches.iter();
+    for item in &parent.items {
+        // The item and its child borrow the same producing root, including
+        // whole retraces and replacements. Word timing is a word's only.
+        let placed = match item {
+            WorItem::Word(_) => slots.next().map(|(root, interval)| (root, Some(interval))),
+            WorItem::Untranscribed(_) => stretches
+                .next()
+                .map(|stretch| (stretch.source_content(), None)),
+            WorItem::Separator { .. } => None,
+        };
+        if let Some((root, word_timing)) = placed {
+            while let Some((_, index)) = boundaries.next_if(|&(start, _)| start <= root.index()) {
+                child_index = index;
+            }
+            if let Some(interval) = word_timing {
+                children[child_index].timing.include(interval);
+            }
         }
-    };
-    let corroborated = match corroborate_wor_timing(count_matched) {
-        WorTimingCorrespondence::Corroborated(corroborated) => corroborated,
-        WorTimingCorrespondence::Uncorroborated(uncorroborated) => {
-            tracing::debug!(
-                lexical_mismatches = uncorroborated.mismatches().len(),
-                "%wor lexical mismatch on split, dropping stale timing tier"
-            );
-            return None;
-        }
-    };
-    // Both binding and grouping originate from content_groups.source().
-    // Canonical root positions are nondecreasing, including repeated positions
-    // for nested words, so this is one linear content scan without word walks
-    // or a second independently indexed word/group vector.
-    let mut per_child: Vec<Vec<WorItem>> = vec![Vec::new(); content_groups.group_count()];
-    let mut by_content = content_groups.items_with_groups().enumerate().peekable();
-    let mut source_group = content_groups.first_group();
-    let mut last_seen_group = content_groups.first_group();
-    let mut parent_items = parent.items.iter();
-    for slot in corroborated.slots() {
-        while let Some((_, (_, group))) =
-            by_content.next_if(|(index, _)| *index <= slot.source_content().index())
+        children[child_index].items.push(item.clone());
+    }
+    Some(PartitionedWorTiers { parent, children })
+}
+
+/// Per-child sidecars and hull evidence from the same copied slots.
+/// Every original item belongs to one child, so a nonempty parent tier
+/// always yields at least one attached child tier.
+pub(super) struct PartitionedWorTiers<'source> {
+    parent: &'source WorTier,
+    children: Vec<ChildWor>,
+}
+
+impl PartitionedWorTiers<'_> {
+    /// Attach a hull only when every child has complete positive word timing.
+    /// A separator-only or untimed child leaves the whole split unmeasured.
+    pub(super) fn attach(self, rebuilt: &mut RebuiltChildren) {
+        if let Some(hulls) = self
+            .children
+            .iter()
+            .map(|child| child.timing.bullet())
+            .collect::<Option<Vec<_>>>()
         {
-            source_group = group;
+            for (child, hull) in rebuilt.as_mut_slice().iter_mut().zip(hulls) {
+                child.edit_tiers().main.content.bullet = Some(hull.into());
+            }
         }
-        // Count matching proved one parent Word-item for each slot. Consume
-        // its preceding separators using the last actual word affiliation;
-        // leading separators retain the source's admitted first child.
-        for item in parent_items.by_ref() {
-            match item {
-                WorItem::Word(_) => {
-                    per_child[source_group].push(item.clone());
-                    last_seen_group = source_group;
-                    break;
-                }
-                WorItem::Separator { .. } => {
-                    per_child[last_seen_group].push(item.clone());
-                }
+        for (child, timing) in rebuilt.as_mut_slice().iter_mut().zip(self.children) {
+            if !timing.items.is_empty() {
+                let tier = WorTier::new(self.parent.location, timing.items)
+                    .with_language_code(self.parent.language_code.clone())
+                    .with_terminator(child.main.content.terminator.clone());
+                child
+                    .edit_tiers()
+                    .dependent_tiers
+                    .push(DependentTier::Wor(tier).into());
             }
         }
     }
-    // Every Word-item was consumed above. Remaining items are separators,
-    // including the all-separator case when the canonical slot set was empty.
-    per_child[last_seen_group].extend(parent_items.cloned());
-
-    // Build a WorTier for each child. Children with empty item lists get an
-    // empty WorTier; the caller filters those out (we don't emit empty
-    // `%wor:` tiers).
-    Some(PartitionedWorTiers(
-        per_child
-            .into_iter()
-            .map(|items| {
-                // Each child tier is derived from the parent tier, so it
-                // carries the parent's span as a coarse source pointer
-                // rather than a zero span indistinguishable from byte 0.
-                WorTier::new(parent.location, items)
-                    .with_language_code(parent.language_code.clone())
-            })
-            .collect(),
-    ))
 }
 
-/// Per-child `%wor` tiers admitted by count and lexical corroboration.
-///
-/// The inner vector stays private so split code cannot accidentally treat an
-/// uncorroborated positional partition as reusable timing evidence.
-pub(super) struct PartitionedWorTiers(Vec<WorTier>);
+struct ChildWor {
+    items: Vec<WorItem>,
+    timing: ChildTiming,
+}
 
-impl PartitionedWorTiers {
-    /// Consume every tier in the admitted group's dense order, moving it once.
-    pub(super) fn into_groups(self) -> impl Iterator<Item = WorTier> {
-        self.0.into_iter()
+impl ChildWor {
+    const fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            timing: ChildTiming::NoWords,
+        }
     }
 }
 
-/// Complete child timing rederived from the partitioned `%wor` evidence.
-///
-/// Construction is private to [`split_main_timing_evidence`], which produces
-/// exactly one bullet for every kept child or refuses this state entirely.
-pub(super) struct CompletePerChildMainTiming {
-    pub(super) bullets: Vec<Bullet>,
+#[derive(Clone, Copy)]
+enum ChildTiming {
+    NoWords,
+    Complete {
+        earliest: WorMediaOffsetMs,
+        latest: WorMediaOffsetMs,
+    },
+    Incomplete,
 }
 
-/// Mutually exclusive timing evidence available after an utterance split.
-pub(super) enum SplitMainTimingEvidence {
-    /// Every kept child's own `%wor` words were timed, so each child has a
-    /// measured hull of its own.
-    CompletePerChild(CompletePerChildMainTiming),
-    /// No complete per-child evidence, so no child receives a main-tier
-    /// bullet. The parent's bullet measures the whole parent: its start is
-    /// where the first child began and its end where the last one finished,
-    /// and nothing measured the boundaries between them. A split always keeps
-    /// two or more children (an assignment naming one child is
-    /// [`SplitOutcome::Unchanged`] and never reaches the rebuild), so the
-    /// parent's span is no child's span, and writing it onto one would claim
-    /// a time nobody observed.
-    Unmeasured,
-}
+impl ChildTiming {
+    fn include(&mut self, interval: Option<WorRecordedInterval>) {
+        *self = match (*self, interval) {
+            (Self::NoWords | Self::Complete { .. }, None) | (Self::Incomplete, _) => {
+                Self::Incomplete
+            }
+            (Self::NoWords, Some(interval)) => Self::Complete {
+                earliest: interval.start(),
+                latest: interval.end(),
+            },
+            (Self::Complete { earliest, latest }, Some(interval)) => Self::Complete {
+                earliest: earliest.min(interval.start()),
+                latest: latest.max(interval.end()),
+            },
+        };
+    }
 
-/// Derive one enclosing hull only when every `%wor` word is timed.
-///
-/// A partial tier cannot claim the full child span, so one missing word bullet
-/// makes this return `None` and leaves the whole split unmeasured. Min/max is intentional: it encloses all admitted word spans even if
-/// their serialized order contains a local timing inversion.
-fn complete_wor_timing_hull(main: &MainTier, wor: &WorTier) -> Option<Bullet> {
-    let count_matched = match main.wor_projection().bind_present_timing(wor) {
-        Ok(matched) => matched,
-        Err(_) => return None,
-    };
-    let corroborated = match corroborate_wor_timing(count_matched) {
-        WorTimingCorrespondence::Corroborated(corroborated) => corroborated,
-        WorTimingCorrespondence::Uncorroborated(_) => return None,
-    };
-    let complete = match assess_wor_timing_sequence(corroborated) {
-        WorTimingSequence::Complete(complete) => complete,
-        WorTimingSequence::Empty(_) | WorTimingSequence::Rejected(_) => return None,
-    };
-    let hull = complete.hull();
-    Some(Bullet::new(
-        talkbank_model::Location::Unlocated,
-        hull.start().get(),
-        hull.end().get(),
-    ))
-}
-
-pub(super) fn split_main_timing_evidence(children: &RebuiltChildren) -> SplitMainTimingEvidence {
-    // RebuiltChildren already retains two or more children. Timing comes from
-    // the actual attached tiers, not a second independently indexed partition.
-    let complete = children
-        .as_slice()
-        .iter()
-        .map(|child| {
-            child
-                .wor_tier()
-                .and_then(|wor| complete_wor_timing_hull(&child.main, wor))
-        })
-        .collect::<Option<Vec<_>>>();
-    match complete {
-        Some(bullets) => {
-            SplitMainTimingEvidence::CompletePerChild(CompletePerChildMainTiming { bullets })
+    fn bullet(self) -> Option<Bullet> {
+        match self {
+            Self::Complete { earliest, latest } => Some(Bullet::new(
+                talkbank_model::Location::Unlocated,
+                earliest.get(),
+                latest.get(),
+            )),
+            Self::NoWords | Self::Incomplete => None,
         }
-        None => SplitMainTimingEvidence::Unmeasured,
     }
 }

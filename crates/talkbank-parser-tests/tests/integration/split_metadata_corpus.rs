@@ -2,34 +2,29 @@
 
 use talkbank_model::model::dependent_tier::wor::WorItem;
 use talkbank_model::model::{Bullet, DependentTier, TranscriptName};
-use talkbank_model::validation::ValidChatFile;
-use talkbank_model::{ErrorCollector, WriteChat};
+use talkbank_model::{ErrorFreeChatFile, WriteChat};
 use talkbank_parser::TreeSitterParser;
-use talkbank_transform::parse_source_with_parser;
 use talkbank_transform::utterance_split::{
-    SplitChildren, SplitOutcome, SplitRefusal, TierInvalidationReason, UtteranceSplitPlan,
+    EarlierChildEndings, SplitChildren, SplitOutcome, SplitRefusal, TierInvalidationReason,
+    UtteranceSplitPlan,
 };
 
 const SOURCE: &str = include_str!("../../../../corpus/reference/content/split-metadata.cha");
 
-fn fixture() -> ValidChatFile {
-    let source = SOURCE.to_owned();
+fn fixture() -> ErrorFreeChatFile<talkbank_model::validation::ValidChatFile> {
     let parser = TreeSitterParser::new().expect("grammar");
-    let errors = ErrorCollector::new();
-    let admitted = parse_source_with_parser(&parser, &source)
-        .admit(
-            TranscriptName::for_path(std::path::Path::new("split-metadata.cha")),
-            &errors,
-        )
-        .expect("authored split metadata is valid");
-    assert!(errors.is_empty(), "{:?}", errors.to_vec());
-    let owned = admitted.into_owned();
-    drop(source);
-    assert_eq!(owned.source(), SOURCE);
-    let valid = owned.into_valid_file();
-    assert!(valid.diagnostics().is_empty());
-    assert_eq!(valid.to_chat_string(), SOURCE);
-    valid
+    let admitted = talkbank_transform::parse_error_free_validated(
+        &parser,
+        SOURCE,
+        talkbank_model::RuleSelection::new(),
+        TranscriptName::for_path(std::path::Path::new("split-metadata.cha")),
+        &talkbank_model::NullErrorSink,
+    )
+    .expect("authored split metadata is valid");
+    assert!(admitted.warnings().is_empty());
+    assert!(admitted.validation().diagnostics().is_empty());
+    assert_eq!(admitted.to_chat_string(), SOURCE);
+    admitted
 }
 
 fn split(outcome: SplitOutcome<'_>) -> SplitChildren<'_> {
@@ -39,26 +34,36 @@ fn split(outcome: SplitOutcome<'_>) -> SplitChildren<'_> {
     }
 }
 
+/// Guards: Splitting retains authored metadata scope and records exact invalidated tier identities
+/// Kind: policy
+/// Not a type: Admission constructors retain real producer evidence. Edits consume authority and
+///   require readmission. Computed projection timeline and split capabilities stay tied to their
+///   actual source owner. No fixture can invent a successful admitted model. The committed split
+///   metadata source determines concrete linker postcode language timing and dependent-tier
+///   policies plus stable output snapshot bytes. Word and morphology slot domains intentionally
+///   differ at the comma.
+/// State: [committed-source-bytes]
+/// Concurrency: [fresh-source-reads]
 #[test]
 fn authored_split_metadata_keeps_scope_and_source_bound_tier_policies() {
     let valid = fixture();
-    let source = valid.document().utterances().nth(1).expect("metadata turn");
+    let source = valid.error_free_utterances().nth(1).expect("metadata turn");
     let outcome = split(
-        UtteranceSplitPlan::for_word_timing(source, &[usize::MAX, 42])
+        UtteranceSplitPlan::for_word_timing(source, &[usize::MAX, 42], EarlierChildEndings::Period)
             .expect("two contiguous, source-bounded labels")
             .execute(),
     );
     let children = outcome.children();
     assert_eq!(children.len(), 2);
     assert!(matches!(
-        UtteranceSplitPlan::for_morphology(source, &[0, 1]),
+        UtteranceSplitPlan::for_morphology(source, &[0, 1], EarlierChildEndings::Period),
         Err(SplitRefusal::SlotCount {
             expected: 3,
             actual: 2
         })
     ));
     let morphology = split(
-        UtteranceSplitPlan::for_morphology(source, &[0, 0, 1])
+        UtteranceSplitPlan::for_morphology(source, &[0, 0, 1], EarlierChildEndings::Period)
             .expect("morphology assigns the comma's own slot")
             .execute(),
     );
@@ -131,19 +136,51 @@ fn authored_split_metadata_keeps_scope_and_source_bound_tier_policies() {
     insta::assert_snapshot!("authored_split_metadata", text.join("\n"));
 }
 
+/// Guards: stale word timing in a completed edit produces its source-bound invalidation receipt.
+/// Kind: boundary
+/// Not a type: An edited word tier can remain syntactically representable with stale counts, so the split must inspect those values and retain the specific tier's invalidation receipt.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn authored_split_stale_word_timing_has_an_explicit_invalidation_receipt() {
     let valid = fixture();
     // A source edit makes retained timing stale. The edited model is not
     // represented as a ValidChatFile or silently accepted for output.
     let source = valid.document().utterances().nth(1).expect("metadata turn");
-    let mut edited = source.clone();
-    let DependentTier::Wor(wor) = &mut edited.dependent_tiers[4].tier else {
+    // The edit consumes a copy of admission. The split receives a witness
+    // only after the edited host completes its own admission.
+    let mut edited_file = valid.edit_copy();
+    let turn = edited_file
+        .document_mut()
+        .lines_mut()
+        .as_mut_slice()
+        .iter_mut()
+        .filter_map(|line| match line {
+            talkbank_model::model::Line::Record(record) => {
+                panic!("a test fixture holds a file record: {record:?}")
+            }
+            talkbank_model::model::Line::Unreadable(line) => {
+                panic!(
+                    "a test fixture holds an unreadable line: {:?}",
+                    line.bytes()
+                )
+            }
+            talkbank_model::model::Line::Utterance(utterance) => Some(utterance.as_mut()),
+            talkbank_model::model::Line::Header(_) => None,
+        })
+        .nth(1)
+        .expect("metadata turn");
+    let DependentTier::Wor(wor) = &mut turn.edit_tiers().dependent_tiers[4].tier else {
         panic!("the authored fifth tier is word timing");
     };
     assert!(matches!(wor.items.pop(), Some(WorItem::Word(_))));
+    let edited_file = edited_file.admit().expect("recovery-free word-timing edit");
+    let edited = edited_file
+        .error_free_utterances()
+        .nth(1)
+        .expect("edited metadata turn");
     let outcome = split(
-        UtteranceSplitPlan::for_word_timing(&edited, &[0, 1])
+        UtteranceSplitPlan::for_word_timing(edited, &[0, 1], EarlierChildEndings::Period)
             .expect("the source still has two word slots")
             .execute(),
     );

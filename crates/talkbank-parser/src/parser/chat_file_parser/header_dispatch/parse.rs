@@ -1,15 +1,17 @@
 //! Header parsing dispatch from tree-sitter nodes to strongly-typed `Header` values.
 //!
 //! CHAT reference anchors:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Comment_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Date_Header>
 
 use super::fragment::{HeaderCoverage, HeaderFragment};
+use crate::api::fragment::reported;
 use crate::api::fragment::{Synthetic, WrappedFragment};
-use crate::error::{ErrorCode, ParseErrors, ParseResult, Severity};
+use crate::error::{ErrorCode, ErrorCollector, ErrorSink, ParseError};
 use crate::model::Header;
 use crate::parser::TreeSitterParser;
+use talkbank_model::ParseOutcome;
 
 /// The synthetic documents a lone header line is parsed inside: before
 /// `@Begin` (index 1) and after the preamble (index 5).
@@ -22,99 +24,148 @@ pub(crate) const POST_BEGIN_HEADER_INDEX: usize = 5;
 
 impl TreeSitterParser {
     /// Parse a header inside a wrapper this caller built, keeping the result
-    /// in the wrapper's coordinates for the caller to rebase.
-    ///
-    /// # Errors
-    ///
-    /// A failed parse, a header not found at `header_index`, a node not
-    /// covering the caller's input, or a lowering fault, each already
-    /// projected into the caller's coordinates by the wrapper's sink.
+    /// in the wrapper's coordinates for the caller to rebase. Every
+    /// diagnostic reaches `errors`, already projected into the caller's
+    /// coordinates by the wrapper's sink; a header lowered past an error is
+    /// still returned, for the fragment admission to refuse.
     pub(crate) fn lower_wrapped_header(
         &self,
         fragment: &WrappedFragment<'_>,
         header_index: usize,
         coverage: HeaderCoverage,
-    ) -> ParseResult<Synthetic<Header>> {
-        let parsed = fragment.parse(self).map_err(|_| {
-            ParseErrors::from(vec![
-                fragment
-                    .whole_input_error(
-                        ErrorCode::TierValidationError,
-                        Severity::Error,
-                        "header",
-                        "Tier validation error: tree-sitter could not parse this header line",
-                    )
-                    .with_suggestion(
-                        "Check that the header line follows CHAT format (e.g., @Header:<TAB>value)",
-                    ),
-            ])
-        })?;
-        HeaderFragment::admit(&parsed, header_index, coverage)?.lower()
-    }
-
-    /// Parse one header line in isolation using a minimal wrapper CHAT document.
-    ///
-    /// Because tree-sitter requires a complete CHAT document for context, this method
-    /// wraps the input in two synthetic documents (pre-`@Begin` and post-`@Begin`
-    /// positions) and attempts to parse from each. Structural headers (`@UTF8`,
-    /// `@Begin`, `@End`, `@New Episode`, `@Blank`) are recognized on a fast path
-    /// without wrapping.
-    ///
-    /// # Parameters
-    ///
-    /// - `input`: A single CHAT header line, e.g., `@Languages:\teng`,
-    ///   `@Participants:\tCHI Target_Child`, or `@Date:\t01-JAN-2020`.
-    ///
-    /// # Returns
-    ///
-    /// A strongly-typed `Header` enum variant corresponding to the parsed header.
-    ///
-    /// # Errors
-    ///
-    /// Returns `ParseErrors` when:
-    /// - Tree-sitter fails to produce a parse tree for either wrapper.
-    /// - The header node falls outside the input byte range (detected as a wrapper
-    ///   artifact rather than the user's header).
-    /// - The header CST node is malformed or has an unrecognized kind.
-    pub fn parse_header(&self, input: &str) -> ParseResult<Header> {
-        // Fast path for structural headers that can't be wrapped without
-        // colliding with the wrapper's own structural headers
-        let trimmed = input.trim();
-        match trimmed {
-            "@UTF8" => return Ok(Header::Utf8),
-            "@Begin" => return Ok(Header::Begin),
-            "@End" => return Ok(Header::End),
-            "@New Episode" => return Ok(Header::NewEpisode),
-            "@Blank" => return Ok(Header::Blank),
-            _ => {}
-        }
-
-        let pre_begin_wrapped =
-            WrappedFragment::local(&[PRE_BEGIN_PREFIX], input, PRE_BEGIN_SUFFIX)?;
-        let post_begin_wrapped =
-            WrappedFragment::local(&[POST_BEGIN_PREFIX], input, POST_BEGIN_SUFFIX)?;
-
-        // The lowered header is in the wrapper's coordinates; the wrapper
-        // moves it into the caller's (input-relative, origin 0).
-        let try_parse =
-            |fragment: &WrappedFragment<'_>, header_index: usize| -> ParseResult<Header> {
-                self.lower_wrapped_header(fragment, header_index, HeaderCoverage::WholeLine)
-                    .and_then(|header| fragment.rebase(header))
-            };
-
-        let pre_err = match try_parse(&pre_begin_wrapped, 1) {
-            Ok(header) => return Ok(header),
-            Err(error) => error,
+        errors: &impl ErrorSink,
+    ) -> ParseOutcome<Synthetic<Header>> {
+        let parsed = match fragment.parse(self) {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                errors.report(
+                    fragment
+                        .whole_input_error(
+                            ErrorCode::TierValidationError,
+                            "header",
+                            "Tier validation error: tree-sitter could not parse this header line",
+                        )
+                        .with_suggestion(
+                            "Check that the header line follows CHAT format (e.g., @Header:<TAB>value)",
+                        ),
+                );
+                return ParseOutcome::Rejected;
+            }
         };
-        match try_parse(&post_begin_wrapped, POST_BEGIN_HEADER_INDEX) {
-            Ok(header) => Ok(header),
-            Err(post_err) => {
-                if post_err.len() <= pre_err.len() {
-                    Err(post_err)
-                } else {
-                    Err(pre_err)
-                }
+        match HeaderFragment::admit(&parsed, header_index, coverage) {
+            Ok(admitted) => admitted.lower(errors),
+            Err(refused) => {
+                errors.report_vec(refused.into_error_vec());
+                ParseOutcome::Rejected
             }
         }
+    }
+
+    /// Lower one header line in isolation, in input coordinates, using a
+    /// minimal wrapper CHAT document.
+    ///
+    /// Because tree-sitter requires a complete CHAT document for context, this
+    /// wraps the input in two synthetic documents (pre-`@Begin` and
+    /// post-`@Begin` positions) and lowers it in each. Structural headers
+    /// (`@UTF8`, `@Begin`, `@End`, `@New Episode`, `@Blank`) are recognized on
+    /// a fast path without wrapping.
+    ///
+    /// The positions are ranked by what they reported: a lowered header
+    /// before a refusal, then fewer errors, then fewer warnings. The
+    /// pre-`@Begin` position is tried first and, when it lowers a header with
+    /// no diagnostic at all, taken without trying the other; otherwise the
+    /// better-ranked position wins (on a tie, the pre-`@Begin` one when it
+    /// lowered with no error, else the post-`@Begin` one), so a clean
+    /// post-`@Begin` header beats a warning-only pre-`@Begin` one. Only the
+    /// chosen position's diagnostics reach `errors`: the other position is a
+    /// wrapper choice, not a reading of the caller's input. A refusal with no
+    /// error reported is this backend's defect and is reported as a tool
+    /// failure, never left silent.
+    pub(crate) fn lower_header_input(
+        &self,
+        input: &str,
+        errors: &impl ErrorSink,
+    ) -> ParseOutcome<Header> {
+        // Structural headers cannot be wrapped without colliding with the
+        // wrapper's own. They are recognized only as written: the header and
+        // at most one line ending ([`talkbank_model::FragmentLine`]).
+        // Trailing whitespace after one is reported as the whole-file parse
+        // reports it (E316); anything else irregular takes the wrapper,
+        // which refuses it.
+        if let Some(line) = talkbank_model::FragmentLine::of(input) {
+            let text = line.text();
+            let header = text.trim_end_matches([' ', '\t']);
+            let structural = match header {
+                "@UTF8" => Some(Header::Utf8),
+                "@Begin" => Some(Header::Begin),
+                "@End" => Some(Header::End),
+                "@New Episode" => Some(Header::NewEpisode),
+                "@Blank" => Some(Header::Blank),
+                _ => None,
+            };
+            match (structural, header.len() == text.len()) {
+                (Some(header), true) => return ParseOutcome::Parsed(header),
+                (Some(_), false) => {
+                    errors.report(ParseError::trailing_header_whitespace(
+                        talkbank_model::Span::new(header.len(), text.len()),
+                    ));
+                    return ParseOutcome::Rejected;
+                }
+                (None, _) => {}
+            }
+        }
+
+        // One position: its lowered header in the caller's (input-relative,
+        // origin 0) coordinates, and every diagnostic it reported.
+        let attempt = |prefix: &str, suffix: &str, header_index: usize| {
+            let found = ErrorCollector::new();
+            let outcome = reported(WrappedFragment::local(&[prefix], input, suffix), &found)
+                .and_then(|fragment| {
+                    self.lower_wrapped_header(
+                        &fragment,
+                        header_index,
+                        HeaderCoverage::WholeLine,
+                        &found,
+                    )
+                    .and_then(|header| reported(fragment.rebase(header), &found))
+                });
+            (outcome, found.into_vec())
+        };
+        let rank = |outcome: &ParseOutcome<Header>, found: &[ParseError]| {
+            let errors = found.iter().filter(|error| error.is_error()).count();
+            (
+                matches!(outcome, ParseOutcome::Rejected),
+                errors,
+                found.len() - errors,
+            )
+        };
+
+        let (pre_outcome, pre_found) = attempt(PRE_BEGIN_PREFIX, PRE_BEGIN_SUFFIX, 1);
+        let pre_rank = rank(&pre_outcome, &pre_found);
+        let (outcome, found) = if pre_rank == (false, 0, 0) {
+            (pre_outcome, pre_found)
+        } else {
+            let (post_outcome, post_found) = attempt(
+                POST_BEGIN_PREFIX,
+                POST_BEGIN_SUFFIX,
+                POST_BEGIN_HEADER_INDEX,
+            );
+            let post_rank = rank(&post_outcome, &post_found);
+            let pre_lowered_clean = matches!(pre_rank, (false, 0, _));
+            if post_rank < pre_rank || (post_rank == pre_rank && !pre_lowered_clean) {
+                (post_outcome, post_found)
+            } else {
+                (pre_outcome, pre_found)
+            }
+        };
+        if matches!(outcome, ParseOutcome::Rejected) && !found.iter().any(ParseError::is_error) {
+            let _ = talkbank_model::RecoveryFinding::report_tool_failure(
+                errors,
+                talkbank_model::Span::new(0, input.len()),
+                "a header fragment was refused with no error reported",
+            );
+        }
+        errors.report_all(found);
+        outcome
     }
 }

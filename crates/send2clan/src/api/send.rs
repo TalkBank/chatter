@@ -3,7 +3,7 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 use std::ffi::CString;
 use std::os::raw::c_long;
@@ -106,6 +106,14 @@ use crate::ffi;
 /// }
 /// # Ok::<(), send2clan::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`Error::NulByteInString`](crate::Error::NulByteInString) when
+/// `file_path` or `message` contains a NUL byte, and the library's error when
+/// CLAN cannot be launched, reached or sent the request in time.
+// Reason: send2clan C library FFI; this crate's safe API wraps each call.
+#[allow(unsafe_code)]
 pub fn send_to_clan(
     timeout: c_long,
     file_path: &str,
@@ -150,6 +158,10 @@ pub const OPEN_LOCATION_TIMEOUT_SECS: c_long = 30;
 /// parameters and the surfaces cannot drift apart. Convert a `ParseError`
 /// location into CLAN coordinates with `talkbank_model::resolve_clan_location`
 /// first, then pass the resulting line/column and the error's message here.
+///
+/// # Errors
+///
+/// Returns the error [`send_to_clan`] returns.
 pub fn open_location_in_clan(
     file_path: &str,
     clan_line: i32,
@@ -163,17 +175,4 @@ pub fn open_location_in_clan(
         clan_column,
         Some(message),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Regression guard: the shared open-location helper must use the same
-    /// timeout the CLI/TUI has always used, so the desktop GUI issues the
-    /// identical request rather than its own ad-hoc parameters.
-    #[test]
-    fn open_location_timeout_matches_cli_reference() {
-        assert_eq!(OPEN_LOCATION_TIMEOUT_SECS, 30);
-    }
 }

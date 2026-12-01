@@ -10,81 +10,90 @@
     clippy::unimplemented
 )]
 
-//! Compare TreeSitterParser and TreeSitterParser output for a single file
+//! Compare the model the two parser backends build for one file.
+//!
+//! Parses the file with `TreeSitterParser` and with `Re2cParser`, prints the
+//! parse-stage diagnostics each one reported, and compares the JSON wire form
+//! of the two models. Exit 0 when both built a model and the JSON is
+//! identical, 1 otherwise. On a difference the two JSON documents are written
+//! next to each other in the directory named by `--out` (default: the system
+//! temporary directory) so they can be diffed.
+//!
+//! ```bash
+//! cargo run -p talkbank-parser-tests --example compare_file -- path/to/file.cha [--out DIR]
+//! ```
 
 use std::fs;
+use std::path::PathBuf;
 
-/// Entry point for this binary target.
+use talkbank_model::{ChatParser, ErrorCollector, ParseOutcome};
+
+/// One backend's result: the model JSON when it built one, and its diagnostics.
+struct BackendResult {
+    json: Option<String>,
+    codes: Vec<String>,
+}
+
+/// Parse `content` with `parser` and serialize the model it built, if any.
+fn run(parser: &impl ChatParser, content: &str) -> Result<BackendResult, serde_json::Error> {
+    let errors = ErrorCollector::new();
+    let json = match parser.parse_chat_file(content, 0, &errors) {
+        ParseOutcome::Parsed(file) => Some(serde_json::to_string_pretty(&file)?),
+        ParseOutcome::Rejected => None,
+    };
+    let codes = errors
+        .into_vec()
+        .into_iter()
+        .map(|error| error.code.to_string())
+        .collect();
+    Ok(BackendResult { json, codes })
+}
+
+/// Entry point for this example.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let file = match std::env::args().nth(1) {
-        Some(arg) => arg,
-        None => {
-            eprintln!("Usage: compare_file <path.cha>");
+    let mut args = std::env::args().skip(1);
+    let Some(file) = args.next() else {
+        eprintln!("Usage: compare_file <path.cha> [--out DIR]");
+        std::process::exit(2);
+    };
+    let out_dir = match (args.next().as_deref(), args.next()) {
+        (Some("--out"), Some(dir)) => PathBuf::from(dir),
+        (None, None) => std::env::temp_dir(),
+        _ => {
+            eprintln!("Usage: compare_file <path.cha> [--out DIR]");
             std::process::exit(2);
         }
     };
     let content = fs::read_to_string(&file)?;
 
-    let ts = talkbank_parser::TreeSitterParser::new()?;
-    let direct = talkbank_parser::TreeSitterParser::new()?;
+    let tree_sitter = run(&talkbank_parser::TreeSitterParser::new()?, &content)?;
+    let re2c = run(&talkbank_parser_re2c::Re2cParser::new(), &content)?;
+    println!("tree-sitter parse diagnostics: {:?}", tree_sitter.codes);
+    println!("re2c parse diagnostics:        {:?}", re2c.codes);
 
-    let ts_result = talkbank_parser_tests::test_error::strict_parse(ts.parse_chat_file(&content));
-    let direct_result =
-        talkbank_parser_tests::test_error::strict_parse(direct.parse_chat_file(&content));
-
-    match (&ts_result, &direct_result) {
-        (Ok(ts_file), Ok(direct_file)) => {
-            let ts_json = serde_json::to_string_pretty(ts_file)?;
-            let direct_json = serde_json::to_string_pretty(direct_file)?;
-
-            if ts_json == direct_json {
-                println!("✓ Files are semantically equivalent");
-                std::process::exit(0);
-            } else {
-                fs::write("/tmp/ts.json", &ts_json)?;
-                fs::write("/tmp/direct.json", &direct_json)?;
-                println!("✗ Files differ - wrote /tmp/ts.json and /tmp/direct.json");
-
-                // Show first 15 differences
-                let ts_lines: Vec<_> = ts_json.lines().collect();
-                let direct_lines: Vec<_> = direct_json.lines().collect();
-                let mut diffs = 0;
-                for (i, (ts_line, direct_line)) in
-                    ts_lines.iter().zip(direct_lines.iter()).enumerate()
-                {
-                    if ts_line != direct_line && diffs < 15 {
-                        println!(
-                            "
-Line {}:",
-                            i + 1
-                        );
-                        println!("  TS:     {}", ts_line);
-                        println!("  Direct: {}", direct_line);
-                        diffs += 1;
-                    }
-                }
-
-                if ts_lines.len() != direct_lines.len() {
-                    println!("\nLength difference:");
-                    println!("  TS:     {} lines", ts_lines.len());
-                    println!("  Direct: {} lines", direct_lines.len());
-                }
-
-                std::process::exit(1);
-            }
+    match (tree_sitter.json, re2c.json) {
+        (Some(left), Some(right)) if left == right => {
+            println!("identical model");
+            Ok(())
         }
-        (Err(e), Ok(_)) => {
-            println!("✗ TreeSitter failed: {:?}", e);
+        (Some(left), Some(right)) => {
+            let left_path = out_dir.join("compare_file.tree-sitter.json");
+            let right_path = out_dir.join("compare_file.re2c.json");
+            fs::write(&left_path, left)?;
+            fs::write(&right_path, right)?;
+            println!(
+                "models differ: diff {} {}",
+                left_path.display(),
+                right_path.display()
+            );
             std::process::exit(1);
         }
-        (Ok(_), Err(e)) => {
-            println!("✗ Direct failed: {:?}", e);
-            std::process::exit(1);
-        }
-        (Err(ts_err), Err(direct_err)) => {
-            println!("✗ Both failed:");
-            println!("  TS: {:?}", ts_err);
-            println!("  Direct: {:?}", direct_err);
+        (left, right) => {
+            println!(
+                "a backend built no model: tree-sitter {}, re2c {}",
+                if left.is_some() { "built" } else { "rejected" },
+                if right.is_some() { "built" } else { "rejected" },
+            );
             std::process::exit(1);
         }
     }

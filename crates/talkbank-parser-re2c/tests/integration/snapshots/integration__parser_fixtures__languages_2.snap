@@ -1,5 +1,5 @@
 ---
 source: crates/talkbank-parser-re2c/tests/integration/parser_fixtures.rs
-expression: result
+expression: tier
 ---
-- dan
+- fra

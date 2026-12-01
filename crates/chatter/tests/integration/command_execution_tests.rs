@@ -44,8 +44,22 @@ const CONVERSATION_FIXTURE: &str = "corpus/reference/core/basic-conversation.cha
 // schema
 // ============================================================================
 
+// Test concurrency chatter-command-execution-tests-isolation: awaited independent children and
+// unique directories; logging environment changes are child-local.
+
+// Test state chatter-command-execution-tests-state: each contract owns isolated CliHarness child
+// state; only output/path/zero-limit cases create temporary paths. Canonical inspection inputs are
+// immutable; argv0 uses child arg0 or an owned executable alias.
+
 /// `chatter schema` prints the CHAT JSON Schema as a valid JSON document
 /// (JSON Schema 2020-12, so it carries a `$defs` section).
+/// Guards: schema command emits a JSON object with definitions
+/// Kind: wire
+/// Not a type: Cli/ToJsonTarget/ValidationPresentation and NonZeroUsize admit raw arguments before
+///   execution, schema output uses the checked schema artifact, and CliHarness binds a selected
+///   program to its isolated environment. Actual process stdout must carry parseable schema bytes.
+/// State: [chatter-command-execution-tests-state]
+/// Concurrency: [chatter-command-execution-tests-isolation]
 #[test]
 fn schema_prints_valid_json_schema() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -60,6 +74,14 @@ fn schema_prints_valid_json_schema() -> Result<(), TestError> {
 }
 
 /// Enabled tracing cannot become part of the command's JSON result stream.
+/// Guards: both logging activations and encodings keep schema stdout separate from stderr records
+/// Kind: journey
+/// Not a type: Cli/ToJsonTarget/ValidationPresentation and NonZeroUsize admit raw arguments before
+///   execution, schema output uses the checked schema artifact, and CliHarness binds a selected
+///   program to its isolated environment. Process-level logger setup and stream routing are real
+///   external effects.
+/// State: [chatter-command-execution-tests-state]
+/// Concurrency: [chatter-command-execution-tests-isolation]
 #[test]
 fn enabled_logging_keeps_schema_json_on_stdout_and_logs_on_stderr() -> Result<(), TestError> {
     #[derive(Clone, Copy)]
@@ -113,6 +135,14 @@ fn enabled_logging_keeps_schema_json_on_stdout_and_logs_on_stderr() -> Result<()
 
 /// `chatter schema --url` prints only the canonical schema URL, not the
 /// full schema body.
+/// Guards: schema URL mode prints the current canonical URL without embedded schema
+/// Kind: wire
+/// Not a type: Cli/ToJsonTarget/ValidationPresentation and NonZeroUsize admit raw arguments before
+///   execution, schema output uses the checked schema artifact, and CliHarness binds a selected
+///   program to its isolated environment. Exact process output mode is a user-visible textual
+///   contract.
+/// State: [chatter-command-execution-tests-state]
+/// Concurrency: [chatter-command-execution-tests-isolation]
 #[test]
 fn schema_url_prints_canonical_url_only() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -122,7 +152,7 @@ fn schema_url_prints_canonical_url_only() -> Result<(), TestError> {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "https://talkbank.org/schemas/v0.1/chat-file.json",
+            "https://talkbank.org/schemas/v0.2/chat-file.json",
         ))
         .stdout(predicate::str::contains("\"$defs\"").not());
     Ok(())
@@ -134,6 +164,12 @@ fn schema_url_prints_canonical_url_only() -> Result<(), TestError> {
 
 /// `chatter new-file` scaffolds a minimal valid CHAT skeleton with the
 /// documented defaults (CHI / eng / Target_Child) and no utterance line.
+/// Guards: The default new command writes the complete scaffold to stdout.
+/// Kind: journey
+/// Not a type: Only a validated model reaches the writer. Binary defaults,
+///   canonical header ordering, and the absence of an utterance are stdout contracts.
+/// State: [chatter-command-execution-tests-state]
+/// Concurrency: [chatter-command-execution-tests-isolation]
 #[test]
 fn new_file_default_scaffold() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -142,15 +178,20 @@ fn new_file_default_scaffold() -> Result<(), TestError> {
         .arg("new")
         .assert()
         .success()
-        .stdout(predicate::str::contains("@UTF8"))
-        .stdout(predicate::str::contains("@Begin"))
-        .stdout(predicate::str::contains("@Languages:\teng"))
-        .stdout(predicate::str::contains("@Participants:\tCHI Target_Child"))
-        .stdout(predicate::str::contains("@End"));
+        .stdout(concat!(
+            "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n",
+            "@ID:\teng|corpus|CHI|||||Target_Child|||\n@End\n",
+        ));
     Ok(())
 }
 
 /// `chatter new-file` honors `--speaker`, `--language`, and `--utterance`.
+/// Guards: new argv values reach actual custom output headers and speech
+/// Kind: journey
+/// Not a type: A validated transcript can carry other valid identities. The
+///   subprocess must bind the supplied flags to both headers and utterance output.
+/// State: [chatter-command-execution-tests-state]
+/// Concurrency: [chatter-command-execution-tests-isolation]
 #[test]
 fn new_file_custom_speaker_language_utterance() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -162,19 +203,31 @@ fn new_file_custom_speaker_language_utterance() -> Result<(), TestError> {
             "MOT",
             "--language",
             "fra",
+            "--role",
+            "Mother",
+            "--corpus",
+            "custom",
             "--utterance",
             "bonjour .",
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("@Languages:\tfra"))
-        .stdout(predicate::str::contains("@Participants:\tMOT Target_Child"))
-        .stdout(predicate::str::contains("*MOT:\tbonjour ."));
+        .stdout(concat!(
+            "@UTF8\n@Begin\n@Languages:\tfra\n@Participants:\tMOT Mother\n",
+            "@ID:\tfra|custom|MOT|||||Mother|||\n*MOT:\tbonjour .\n@End\n",
+        ));
     Ok(())
 }
 
 /// A file scaffolded by `new-file --output` is itself valid CHAT: it
 /// round-trips cleanly through `chatter validate`.
+/// Guards: new-file publication validates in a separate CLI invocation
+/// Kind: journey
+/// Not a type: A validated model and staged writer protect construction and
+///   publication. The requested destination and absence of stdout output
+///   still need a real subprocess and independent parser readback.
+/// State: [chatter-command-execution-tests-state]
+/// Concurrency: [chatter-command-execution-tests-isolation]
 #[test]
 fn new_file_output_is_valid_chat() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -188,8 +241,8 @@ fn new_file_output_is_valid_chat() -> Result<(), TestError> {
         .arg(&path)
         .args(["--utterance", "hello world ."])
         .assert()
-        .success();
-    assert!(path.exists(), "new-file did not write the output file");
+        .success()
+        .stdout(predicate::str::is_empty());
 
     assert_success(
         &harness.run_validate(&path, &[])?,
@@ -214,6 +267,14 @@ fn new_file_output_is_valid_chat() -> Result<(), TestError> {
 // ============================================================================
 
 /// `chatter clean` reports cleaned text per word, grouped by speaker line.
+/// Guards: word inspection text identifies speaker and source line
+/// Kind: journey
+/// Not a type: Cli/ToJsonTarget/ValidationPresentation and NonZeroUsize admit raw arguments before
+///   execution, schema output uses the checked schema artifact, and CliHarness binds a selected
+///   program to its isolated environment. Native source parsing must reach the real CLI text
+///   adapter.
+/// State: [chatter-command-execution-tests-state]
+/// Concurrency: [chatter-command-execution-tests-isolation]
 #[test]
 fn clean_reports_cleaned_words() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -223,38 +284,44 @@ fn clean_reports_cleaned_words() -> Result<(), TestError> {
         .arg(reference_fixture(CONVERSATION_FIXTURE))
         .assert()
         .success()
-        // Structural: each speaker group is headed by its source line number,
-        // so assert the grouping format rather than a specific fixture word.
-        .stdout(predicate::str::contains("*CHI:"))
-        .stdout(predicate::str::contains("(line "));
+        .stdout(predicate::str::starts_with(concat!(
+            "*CHI: (line 9)\n",
+            "  I                       I\n",
+            "  want                    want\n",
+            "  some                    some\n",
+            "  cookies                 cookies\n\n",
+            "*MOT: (line 10)\n",
+        )));
     Ok(())
 }
 
-/// `chatter clean --format json` emits a valid JSON array of per-line
-/// speaker/word records.
+/// Guards: Diff-only word inspection emits exactly the shortened words with
+///   their original speaker and source line.
+/// Kind: wire
+/// Not a type: The report borrows word text from the source model. The fixture
+///   bytes determine which rendered spellings differ and where they occur.
+/// State: [chatter-command-execution-tests-state]
+/// Concurrency: [chatter-command-execution-tests-isolation]
 #[test]
-fn clean_json_is_valid_json_array() -> Result<(), TestError> {
+fn clean_json_diff_keeps_changed_words_at_their_source_lines() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
     let output = harness
         .chatter_cmd()
         .args(["inspect", "words"])
-        .arg(reference_fixture(CONVERSATION_FIXTURE))
-        .args(["--format", "json"])
+        .arg(reference_fixture(
+            "corpus/reference/content/shortenings-in-words.cha",
+        ))
+        .args(["--diff-only", "--format", "json"])
         .output()?;
     assert_success(&output, "clean --format json");
 
-    let value = parse_json(&output)?;
-    assert!(value.is_array(), "clean json output is not an array");
-    let first = value
-        .get(0)
-        .ok_or_else(|| TestError::Failure("clean json array is empty".to_string()))?;
-    assert!(
-        first.get("speaker").is_some(),
-        "clean json record missing speaker field"
-    );
-    assert!(
-        first.get("words").is_some(),
-        "clean json record missing words field"
+    assert_eq!(
+        parse_json(&output)?,
+        serde_json::json!([
+            {"speaker": "CHI", "line": 10, "words": [{"raw": "parc(e)", "cleaned": "parce"}]},
+            {"speaker": "MOT", "line": 11, "words": [{"raw": "parcequ(e)", "cleaned": "parceque"}]},
+            {"speaker": "CHI", "line": 12, "words": [{"raw": "do(n't)", "cleaned": "don't"}]},
+        ])
     );
     Ok(())
 }
@@ -267,6 +334,14 @@ fn clean_json_is_valid_json_array() -> Result<(), TestError> {
 /// dummy-span, char-boundary, or overlap protection; zero production
 /// callers). Clap must reject the unknown subcommand rather than silently
 /// accepting it.
+/// Guards: retired lint command refuses as an unrecognized subcommand
+/// Kind: boundary
+/// Not a type: Cli/ToJsonTarget/ValidationPresentation and NonZeroUsize admit raw arguments before
+///   execution, schema output uses the checked schema artifact, and CliHarness binds a selected
+///   program to its isolated environment. External obsolete command bytes must not acquire a
+///   current command variant.
+/// State: [chatter-command-execution-tests-state]
+/// Concurrency: [chatter-command-execution-tests-isolation]
 #[test]
 fn lint_subcommand_is_gone() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -286,6 +361,14 @@ fn lint_subcommand_is_gone() -> Result<(), TestError> {
 /// `chatter watch --help` documents the watch command. The watch loop
 /// itself is long-running and is deliberately never started here; the
 /// help and argument-validation contracts are the testable seam.
+/// Guards: watch help publishes actual command purpose and pinned usage
+/// Kind: contract
+/// Not a type: Cli/ToJsonTarget/ValidationPresentation and NonZeroUsize admit raw arguments before
+///   execution, schema output uses the checked schema artifact, and CliHarness binds a selected
+///   program to its isolated environment. Generated command help text remains a user-visible output
+///   contract.
+/// State: [chatter-command-execution-tests-state]
+/// Concurrency: [chatter-command-execution-tests-isolation]
 #[test]
 fn watch_help_documents_command() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -301,6 +384,14 @@ fn watch_help_documents_command() -> Result<(), TestError> {
 
 /// `chatter watch` with no path is a clap usage error (exit 2), proving
 /// the required-argument contract without entering the watch loop.
+/// Guards: watch without PATH is usage exit two naming the missing argument
+/// Kind: boundary
+/// Not a type: Cli/ToJsonTarget/ValidationPresentation and NonZeroUsize admit raw arguments before
+///   execution, schema output uses the checked schema artifact, and CliHarness binds a selected
+///   program to its isolated environment. Untrusted argv can omit required source identity before
+///   mode admission.
+/// State: [chatter-command-execution-tests-state]
+/// Concurrency: [chatter-command-execution-tests-isolation]
 #[test]
 fn watch_requires_path_argument() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -317,6 +408,14 @@ fn watch_requires_path_argument() -> Result<(), TestError> {
 /// `--max-errors 0` is a usage error (exit 2): a limit of zero errors is not
 /// a limit anything can reach. The count is parsed as a `NonZeroUsize` at
 /// the argument boundary, as `--jobs` is.
+/// Guards: zero error limit refuses as usage error before work
+/// Kind: boundary
+/// Not a type: Cli/ToJsonTarget/ValidationPresentation and NonZeroUsize admit raw arguments before
+///   execution, schema output uses the checked schema artifact, and CliHarness binds a selected
+///   program to its isolated environment. Raw numeric argv must fail nonzero admission rather than
+///   creating a sentinel.
+/// State: [chatter-command-execution-tests-state]
+/// Concurrency: [chatter-command-execution-tests-isolation]
 #[test]
 fn max_errors_zero_is_a_usage_error() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -336,6 +435,14 @@ fn max_errors_zero_is_a_usage_error() -> Result<(), TestError> {
 /// `--jobs 0` is a usage error (exit 2) on every command that takes it, not a
 /// request the runner quietly turns into one worker. The count is parsed as a
 /// `NonZeroUsize` at the argument boundary, so no zero reaches the runner.
+/// Guards: zero jobs in long short and conversion spellings refuses consistently
+/// Kind: boundary
+/// Not a type: Cli/ToJsonTarget/ValidationPresentation and NonZeroUsize admit raw arguments before
+///   execution, schema output uses the checked schema artifact, and CliHarness binds a selected
+///   program to its isolated environment. Independent argv spellings must reach the same nonzero
+///   worker-count admission.
+/// State: [chatter-command-execution-tests-state]
+/// Concurrency: [chatter-command-execution-tests-isolation]
 #[test]
 fn jobs_zero_is_a_usage_error() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -389,6 +496,14 @@ fn jobs_zero_is_a_usage_error() -> Result<(), TestError> {
 /// renamed hard link on Windows. Without a pinned `bin_name` the usage line leaks the
 /// renamed file; with it pinned the line is always `Usage: chatter ...`.
 /// It would have caught the Windows regression on Ubuntu CI.
+/// Guards: renamed process identity cannot change canonical usage spelling
+/// Kind: contract
+/// Not a type: Cli/ToJsonTarget/ValidationPresentation and NonZeroUsize admit raw arguments before
+///   execution, schema output uses the checked schema artifact, and CliHarness binds a selected
+///   program to its isolated environment. OS argv0 or executable alias is externally supplied
+///   process state.
+/// State: [chatter-command-execution-tests-state]
+/// Concurrency: [chatter-command-execution-tests-isolation]
 #[test]
 fn program_name_is_pinned_regardless_of_argv0() -> Result<(), TestError> {
     let bin = Path::new(env!("CARGO_BIN_EXE_chatter"));
@@ -440,6 +555,14 @@ fn program_name_is_pinned_regardless_of_argv0() -> Result<(), TestError> {
 /// Output flags that name two surfaces are usage errors (exit 2), never a
 /// silent winner: `--audit` beside `--format json`, and `--format json
 /// --quiet`.
+/// Guards: incompatible output selectors refuse before audit file creation
+/// Kind: boundary
+/// Not a type: Cli/ToJsonTarget/ValidationPresentation and NonZeroUsize admit raw arguments before
+///   execution, schema output uses the checked schema artifact, and CliHarness binds a selected
+///   program to its isolated environment. Actual clap admission and no-publication ordering are
+///   native command effects.
+/// State: [chatter-command-execution-tests-state]
+/// Concurrency: [chatter-command-execution-tests-isolation]
 #[test]
 fn conflicting_output_flags_are_usage_errors() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -481,65 +604,6 @@ fn conflicting_output_flags_are_usage_errors() -> Result<(), TestError> {
             .stderr(predicate::str::contains("cannot be used with"))
             .stderr(predicate::str::contains(conflict));
         assert!(!audit.exists(), "{args:?} wrote the audit file");
-    }
-    Ok(())
-}
-
-/// Ineffective check combinations fail at flag admission, while each supported
-/// check selection reaches conversion or formatting with a real reference input.
-#[test]
-fn flags_a_command_would_ignore_are_usage_errors() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let file = reference_fixture(CONVERSATION_FIXTURE);
-
-    harness
-        .chatter_cmd()
-        .args(["format", "--skip-alignment"])
-        .arg(&file)
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("required arguments"))
-        .stderr(predicate::str::contains("--validate"));
-    harness
-        .chatter_cmd()
-        .args([
-            "convert",
-            "to-json",
-            "--skip-validation",
-            "--skip-alignment",
-        ])
-        .arg(&file)
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("cannot be used with"))
-        .stderr(predicate::str::contains("--skip-validation"))
-        .stderr(predicate::str::contains("--skip-alignment"));
-
-    harness
-        .chatter_cmd()
-        .args(["format", "--validate", "--skip-alignment"])
-        .arg(&file)
-        .assert()
-        .success();
-    for check in ["--skip-validation", "--skip-alignment"] {
-        let output = harness
-            .chatter_cmd()
-            .args(["convert", "to-json", check])
-            .arg(&file)
-            .output()?;
-        assert_success(&output, check);
-        let value = parse_json(&output)?;
-        let fields = value.as_object().expect("transcript JSON object");
-        assert_eq!(
-            fields.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["lines"]
-        );
-        assert!(
-            !fields["lines"]
-                .as_array()
-                .expect("transcript lines")
-                .is_empty()
-        );
     }
     Ok(())
 }

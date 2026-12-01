@@ -28,7 +28,7 @@ build tools:
 
   ```sh
   # macOS / Linux (Windows: see Installation for the PowerShell one-liner)
-  curl --proto '=https' --tlsv1.2 -LsSf https://github.com/TalkBank/chatter/releases/latest/download/chatter-installer.sh | sh
+  curl --proto '=https' --tlsv1.2 -LsSf https://github.com/TalkBank/chatter/releases/latest/download/talkbank-chatter-installer.sh | sh
 
   chatter validate myfile.cha       # check one transcript
   chatter validate path/to/folder   # check an entire corpus
@@ -64,10 +64,11 @@ and an LSP-backed editor experience.
 > versioning. Release history and per-release changes:
 > [CHANGELOG.md](CHANGELOG.md).
 
-Preparing an upgrade from 0.33? The
-[0.34 migration guide](book/src/contributing/migration-0.34.md) describes the
-Rust API, JSON and diagnostic changes; from 0.32.1, apply the
-[0.33 migration guide](book/src/contributing/migration-0.33.md) first. Match documentation to the tag or commit
+Preparing an upgrade from 0.34? The
+[0.35 migration guide](book/src/contributing/migration-0.35.md) describes the
+Phon tier, Rust API, JSON and diagnostic changes; from an earlier release,
+apply the [0.34](book/src/contributing/migration-0.34.md) and
+[0.33](book/src/contributing/migration-0.33.md) migration guides first. Match documentation to the tag or commit
 you install, and check the release page for available artifacts.
 
 ## What's in this repo
@@ -181,15 +182,15 @@ setup and the coding conventions.
 
 ```mermaid
 flowchart TD
-    spec["spec/\n(CHAT format specification,\nsource of truth)"]
-    grammar["grammar/\n(tree-sitter-talkbank grammar)"]
-    parser["talkbank-parser\n(tree-sitter parser,\ngenerated typed CST visitor)"]
-    re2c["talkbank-parser-re2c\n(independent CHAT backend)"]
-    model["talkbank-model + talkbank-derive\n(data model, validation rules,\nerror codes, alignment)"]
-    transform["talkbank-transform + talkbank-cache\n(CHAT to JSON, normalize,\nmerge, redact, pipelines)"]
-    cli["chatter\n(CLI)"]
-    lsp["talkbank-lsp\n(LSP server)"]
-    desktop["chatter-desktop\n(Tauri desktop app)"]
+    spec["spec/<br/>(CHAT format specification,<br/>source of truth)"]
+    grammar["grammar/<br/>(tree-sitter-talkbank grammar)"]
+    parser["talkbank-parser<br/>(tree-sitter parser,<br/>generated typed CST visitor)"]
+    re2c["talkbank-parser-re2c<br/>(independent CHAT backend)"]
+    model["talkbank-model + talkbank-derive<br/>(data model, validation rules,<br/>error codes, alignment)"]
+    transform["talkbank-transform + talkbank-cache<br/>(CHAT to JSON, normalize,<br/>merge, redact, pipelines)"]
+    cli["chatter<br/>(CLI)"]
+    lsp["talkbank-lsp<br/>(LSP server)"]
+    desktop["chatter-desktop<br/>(Tauri desktop app)"]
 
     spec --> grammar
     grammar --> parser

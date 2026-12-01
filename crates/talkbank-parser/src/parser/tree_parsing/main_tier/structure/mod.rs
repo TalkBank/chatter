@@ -6,12 +6,12 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Terminators>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Postcodes>
 
 pub mod contents;
-mod convert;
+pub(in crate::parser) mod convert;
 pub(crate) mod terminator;
 
 pub use convert::convert_main_tier_node;

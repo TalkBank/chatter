@@ -23,19 +23,37 @@ application failures may use separate error types. Its main public fields are:
 ```rust,ignore
 pub struct ParseError {
     pub code: ErrorCode,
-    pub severity: Severity,
     pub location: DiagnosticLocation,
     pub context: Option<ErrorContext>,
     pub labels: Vec<ErrorLabel>,
     pub message: String,
     pub suggestion: Option<String>,
-    pub help_url: Option<String>,
 }
 ```
 
+There is no severity field. `severity()` derives it from the code's registry
+kind (see [`Severity`](#severity) below), so a diagnostic cannot be reported
+at a severity its kind does not imply, and no constructor or builder takes
+one. The JSON form still carries `severity`, always the derived value. The
+serializer borrows the diagnostic rather than copying it. Reading ignores a
+stored `severity` and derives it from the code again, so a record written
+before a code was reclassified is read at today's severity; the one reader
+is model JSON import, which checks the shape of an utterance's `alignments`
+and discards them.
+
+The page documenting a diagnostic is not stored on it either: `help_url()` derives
+it from the code (`ErrorCode::documentation_url`), so every diagnostic of a
+code links to the same page, the one in the repository at the release tag.
+
+Diagnostics on their way to a wire (JSON records, the audit) travel as
+`PositionedDiagnostics`, which can only be made by placing them in the text
+they were reported against (`PositionedDiagnostics::project`) or by saying
+that input has no lines (`without_lines`, for model JSON). A record therefore
+cannot be written from diagnostics nobody positioned.
+
 `ParseError::build(code)` returns a required-field typestate builder. Supply a
 message and a location in either order, then call `finish()` to obtain the
-diagnostic directly. Optional severity, context, suggestion and labels survive
+diagnostic directly. Optional context, suggestion and labels survive
 these transitions. Typestate guarantees field presence, not source validity;
 use the source-aware `DiagnosticLocation` constructors when admitting byte ranges.
 
@@ -69,9 +87,9 @@ Error codes follow a structured numbering scheme:
 
 The numbering is a navigational aid, not a parser/validator stage classifier.
 `spec/codes/error-codes.toml` owns code identifiers, descriptions, diagnostic
-kinds, implementation status and retired numbers. `spec/errors/` owns examples
-and claims. There is no spec `Layer` field: the observation runner records
-which stage emitted each finding. See
+kinds, implementation status and retired numbers. `spec/rules/<CODE>/` owns examples
+and claims. There is no spec `Layer` field: a claim names a code and the line
+it is reported at, whichever stage reports it. See
 [Spec System](../spec-system.md#the-code-registry).
 
 The registered generators publish the error reference into `docs/errors/`
@@ -81,12 +99,51 @@ generated code enum or error page.
 
 ### `Severity`
 
-The core enum has `Error` and `Warning`, not an `Info` variant. Error-severity
-CHAT findings block complete admission under the selected policy; warnings
-remain reportable findings. An internal failure is not evidence of invalid
-input, and neither a warning nor a recovered model proves input validity.
-Diagnostic meaning and emission policy come from the rule, not just its code
-prefix or display style.
+The core enum has `Error` and `Warning`, not an `Info` variant. A
+diagnostic's severity is a function of its code's `DiagnosticKind`, recorded
+once per code in `spec/codes/error-codes.toml`, and never a choice made where
+the diagnostic is emitted:
+
+| Kind | Severity |
+|---|---|
+| `Invalidity` | `Error` |
+| `InternalFailure` | `Error` |
+| `Unmodeled` | `Warning` |
+| `Style` | `Warning` |
+| `Deprecation` | `Warning` |
+
+`DiagnosticKind::severity` is that table and `ParseError::severity` applies
+it; this is what `chatter validate` shows. Error-severity CHAT findings block
+complete admission; warnings remain reportable findings. An internal failure
+is not evidence of invalid input, and neither a warning nor a recovered model
+proves input validity.
+
+The kind and the emit site used to be two owners of one fact. They drifted:
+E348 and E600 were invalidities emitted as warnings, so `chatter validate`
+accepted files its own registry called invalid. Deriving the severity makes
+that unrepresentable at every emit site. A rule whose findings need two
+severities has two meanings and is split into two codes (as E600, a tier
+fault, and W600, an alignment that was not checked, were), never given a
+per-site override.
+
+This is the only severity table: `chatter validate`, the JSON outputs, the
+audit file and the language server all show `DiagnosticKind::severity`.
+`SuppressedCodes` (in `talkbank-transform`) only hides suppressed codes; it
+does not relabel severities.
+
+Registry admission ties a code's prefix to its kind: an `E` code must be an
+`Invalidity` or `InternalFailure`, a `W` code an `Unmodeled`, `Style` or
+`Deprecation` (`RegistryError::PrefixDisagreesWithKind`). So the letter a
+reader sees states the severity: an `E` code is always an error, a `W` code
+always a warning.
+
+```mermaid
+flowchart LR
+    reg["spec/codes/error-codes.toml<br/>kind per code"] -->|just spec-gen| kind["kind_of(code)"]
+    kind --> sev["DiagnosticKind::severity()"]
+    sev --> pe["ParseError::severity()"]
+    pe --> cli["chatter validate, JSON, LSP"]
+```
 
 ### `DiagnosticLocation`, `Location` and `Span`
 
@@ -138,8 +195,8 @@ Two rules keep validators honest about the split:
 - **Presence decides, location points.** Whether a rule fires depends on the
   construct existing in the model, never on its having a span; the span only
   chooses where the diagnostic points. E752 (timing without `@Media`) and
-  E767 (whitespace before the `@Media` comma) were once gated on
-  `location.span()`, which silenced both under the re2c front end.
+  E767 (whitespace before the `@Media` comma, retired 2026-11-18) were once
+  gated on `location.span()`, which silenced both under the re2c front end.
 - **A value with no location of its own reports where its parent narrowed.**
   Header payloads (participant entries, language codes, option flags, dates)
   carry no location; `check_header` narrows the `ValidationContext` to the
@@ -149,7 +206,7 @@ Two rules keep validators honest about the split:
 
 ```mermaid
 flowchart LR
-    span["Span\n(start <= end)"] -->|Located| loc["Location"]
+    span["Span<br/>(start <= end)"] -->|Located| loc["Location"]
     none(["no source position"]) -->|Unlocated| loc
     loc -->|From| diag["DiagnosticLocation"]
     span -->|"new / known_at"| diag
@@ -198,16 +255,15 @@ The central abstraction for error reporting:
 ```mermaid
 flowchart LR
     val["Validator / Parser"]
-    pe["ParseError\ncode + severity +\nlocation + message"]
-    sink["ErrorSink trait\n.report()"]
-    vec["ErrorCollector\ncollect to Vec"]
-    chan["ChannelErrorSink\ncrossbeam channel\n(feature = channels)"]
-    asyncchan["AsyncChannelErrorSink\ntokio mpsc\n(feature = async)"]
-    cfg["ConfigurableErrorSink\n(talkbank-transform)\npresentation policy"]
-    null["NullErrorSink\nno-op"]
+    pe["ParseError<br/>code (decides severity) +<br/>location + message"]
+    sink["ErrorSink trait<br/>.report()"]
+    vec["ErrorCollector<br/>collect to Vec"]
+    chan["ChannelErrorSink<br/>crossbeam channel<br/>(feature = channels)"]
+    asyncchan["AsyncChannelErrorSink<br/>tokio mpsc<br/>(feature = async)"]
+    null["NullErrorSink<br/>no-op"]
 
     val --> pe --> sink
-    sink --> vec & chan & asyncchan & cfg & null
+    sink --> vec & chan & asyncchan & null
 ```
 
 ```rust,ignore
@@ -245,11 +301,10 @@ Module layout in `talkbank-model`:
   enhancement converts secondary labels into snippet-relative coordinates.
 - `errors/tee_sink.rs`: forward diagnostics to both sinks.
 
-`ConfigurableErrorSink` is the one adapter that does NOT live here: it
-applies a `PresentationPolicy` (what a reader is shown), which belongs to
-`talkbank-transform` so that `talkbank-cache` cannot reach it and fold a
-display preference into the validation cache key. See the leniency-policy
-chapter.
+Suppression is not a sink: `SuppressedCodes` (what a reader is shown)
+belongs to `talkbank-transform`, so that `talkbank-cache` cannot reach it and
+fold a display preference into the validation cache key, and it is applied
+to a complete diagnostic set. See the leniency-policy chapter.
 
 `ChannelErrorSink` is opt-in behind the `channels` feature so the
 default `talkbank-model` dependency does not pull in `crossbeam` just
@@ -274,8 +329,8 @@ numeric-range or layer rule. See [Validation](validation.md).
 
 1. Add the code's typed metadata to `spec/codes/error-codes.toml`. Check
    existing and retired identifiers; do not edit `generated_error_code.rs`.
-2. Add reviewed examples under `spec/errors/` using the canonical format,
-   including legal controls and meaningful invalid/subsumption boundaries.
+2. Add reviewed examples under `spec/rules/<CODE>/` with their claim rows,
+   including valid controls and the boundaries where another code reports.
 3. Implement the rule at its parser/model owner, using source-bound evidence
    and the shared diagnostic constructors rather than guessed locations.
 4. Follow [Spec Workflow](../../contributing/spec-workflow.md) and the root

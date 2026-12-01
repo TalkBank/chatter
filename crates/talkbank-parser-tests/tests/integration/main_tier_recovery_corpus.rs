@@ -3,6 +3,7 @@
 
 use super::assert_fragment_rebases;
 use std::ops::Range;
+use talkbank_model::ReadChatFile as _;
 use talkbank_model::alignment::helpers::{WordItem, walk_words};
 use talkbank_model::model::{
     CAElementType, ChatFile, SemanticEq, TranscriptName, Word, WordContent, WordStressMarkerType,
@@ -10,9 +11,8 @@ use talkbank_model::model::{
 };
 use talkbank_model::{ChatParser, ErrorCollector, ParseOutcome};
 use talkbank_parser::TreeSitterParser;
-use talkbank_parser::generated_traversal::{AsRawNode, MainTierNode, SourceSlotView};
+use talkbank_parser::generated_views::{AsRawNode, MainTierNode, SourceMember};
 use talkbank_parser_tests::repo_paths::workspace_root;
-use talkbank_parser_tests::test_error::strict_parse;
 
 const RECOVERY: &str =
     include_str!("../../../../corpus/reference/content/main-tier-recovery-controls.cha");
@@ -33,23 +33,52 @@ mod admitted {
 
     pub(super) struct AdmittedControl {
         source: &'static str,
-        file: ChatFile,
+        native: talkbank_parser::generated_views::ParsedSource<'static>,
+        file: talkbank_model::ErrorFreeChatFile<talkbank_model::validation::ValidChatFile>,
     }
 
     impl AdmittedControl {
         pub(super) fn parse(source: &'static str) -> Self {
             let parser = TreeSitterParser::new().expect("parser");
-            let mut file =
-                strict_parse(parser.parse_chat_file(source)).expect("clean control parse");
             let errors = ErrorCollector::new();
-            file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-            assert!(errors.is_empty(), "control validity: {:?}", errors.to_vec());
+            let (file, native) = parser.parse_chat_file_with_source(source, &errors);
+            let file =
+                talkbank_model::ErrorFreeChatFile::admit(talkbank_model::ParseProduct::Built {
+                    file,
+                    diagnostics: errors.into_vec(),
+                })
+                .expect("clean control parse");
+            let file = file
+                .align()
+                .validated(
+                    talkbank_model::RuleSelection::new(),
+                    &talkbank_model::NullErrorSink,
+                    TranscriptName::Anonymous,
+                )
+                .expect("validated control source");
+            assert!(
+                talkbank_parser_tests::from_source::beyond_overlap_pairing_warnings(
+                    file.validation().diagnostics()
+                )
+                .is_empty(),
+                "control warnings: {:?}",
+                file.validation().diagnostics()
+            );
             assert_eq!(file.to_chat_string(), source, "control source spelling");
-            Self { source, file }
+            Self {
+                source,
+                native: native.expect("control producing CST"),
+                file,
+            }
         }
 
         pub(super) fn source(&self) -> &'static str {
             self.source
+        }
+        pub(super) fn parsed_source(
+            &self,
+        ) -> &talkbank_parser::generated_views::ParsedSource<'static> {
+            &self.native
         }
         pub(super) fn file(&self) -> &ChatFile {
             &self.file
@@ -78,11 +107,7 @@ mod admitted {
         }
 
         pub(super) fn prefix_edit(&self, field: PrefixField) -> OwnedEdit<'_> {
-            let parser = TreeSitterParser::new().expect("parser");
-            let parsed = parser
-                .parse_source_incremental(self.source, None)
-                .expect("native owner");
-            let root = parsed.root().expect("source owner");
+            let root = self.native.root().expect("source owner");
             let expected = self
                 .file
                 .utterances()
@@ -98,24 +123,19 @@ mod admitted {
                 if main.raw_node().start_byte() != expected.span().expect("located").start() {
                     continue;
                 }
-                let associated = main.extract();
-                macro_rules! token_range {
-                    ($name:ident) => {
-                        match associated.$name().slot().view() {
-                            SourceSlotView::Present(token) => {
-                                let token = token.read().expect("same native owner");
-                                token.raw_node().byte_range()
-                            }
-                            other => panic!("control prefix recovery: {other:?}"),
-                        }
-                    };
-                }
-                let range = match field {
-                    PrefixField::Star => token_range!(field_child_0),
-                    PrefixField::Speaker => token_range!(field_speaker),
-                    PrefixField::Colon => token_range!(field_child_2),
-                    PrefixField::Tab => token_range!(field_child_3),
+                let view = talkbank_parser::generated_views::main_tier::SourceView::of(main)
+                    .expect("tier placement");
+                let body = view.body();
+                let member = match field {
+                    PrefixField::Star => body.star(),
+                    PrefixField::Speaker => body.speaker(),
+                    PrefixField::Colon => body.colon(),
+                    PrefixField::Tab => body.tab(),
                 };
+                let SourceMember::Present(token) = member else {
+                    panic!("control prefix recovery: {member:?}");
+                };
+                let range = token.raw_node().byte_range();
                 let text = match field {
                     PrefixField::Star => "*",
                     PrefixField::Speaker => "SPK",
@@ -315,15 +335,42 @@ impl<'control> Candidate<'control> {
         Self::replace(control.word_edit(word), replacement)
     }
 
-    fn fixture(&self, stem: &str, index: usize) -> std::path::PathBuf {
-        let path = workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/{stem}_{index}.cha"
-        ));
-        let source = std::fs::read_to_string(&path).expect("canonical generated example");
-        assert_eq!(
-            source, self.source,
-            "source-bound spec mutation: {stem}_{index}"
-        );
+    /// The example `example`, checked to be this candidate with its
+    /// `@Media` naming the example's own file, as every example's does
+    /// (E531); the control names its own.
+    fn example(
+        &self,
+        example: talkbank_parser_tests::repo_paths::SpecExamplePath,
+    ) -> std::path::PathBuf {
+        let path = example.path();
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .expect("example file stem");
+        let named: String = self
+            .source
+            .split_inclusive('\n')
+            .map(|line| match line.strip_prefix("@Media:\t") {
+                Some(value) => {
+                    let rest = value.find(',').map_or("", |comma| &value[comma..]);
+                    std::borrow::Cow::Owned(format!("@Media:\t{stem}{rest}"))
+                }
+                None => std::borrow::Cow::Borrowed(line),
+            })
+            .collect();
+        self.example_file(path, example.name(), named)
+    }
+
+    /// The file at `path`, checked to hold exactly `expected`: this
+    /// candidate, the control with only the one edit made.
+    fn example_file(
+        &self,
+        path: std::path::PathBuf,
+        label: &str,
+        expected: String,
+    ) -> std::path::PathBuf {
+        let source = std::fs::read_to_string(&path).expect("canonical example");
+        assert_eq!(source, expected, "source-bound spec mutation: {label}");
         assert_eq!(
             self.source.get(..self.edit.start),
             self.control.source().get(..self.edit.start)
@@ -367,38 +414,66 @@ enum NativeNeighbors {
 }
 
 /// Healthy neighboring CST owners must survive lowering; recovery is not validity.
-fn observe(
-    candidate: &Candidate<'_>,
+struct MainObservation<'a> {
+    review: talkbank_model::validation::ModelReview<talkbank_model::LenientChatFile>,
+    parse: talkbank_model::CompletedDiagnostics,
+    native: talkbank_parser::generated_views::ParsedSource<'a>,
+}
+
+impl std::ops::Deref for MainObservation<'_> {
+    type Target = talkbank_model::ReadOnlyChatFile;
+    fn deref(&self) -> &talkbank_model::ReadOnlyChatFile {
+        self.review.document()
+    }
+}
+
+impl<'a> MainObservation<'a> {
+    fn parse(parser: &TreeSitterParser, source: &'a str) -> Self {
+        let errors = ErrorCollector::new();
+        let (file, native) = parser.parse_chat_file_with_source(source, &errors);
+        let parse = talkbank_model::CompletedDiagnostics::admit(errors.into_vec())
+            .expect("native parse completes");
+        let review = file
+            .review_with_policy(
+                talkbank_model::RuleSelection::new(),
+                TranscriptName::Anonymous,
+            )
+            .expect("model review completes");
+        Self {
+            review,
+            parse,
+            native: native.expect("native producing source"),
+        }
+    }
+}
+
+fn observe<'a>(
+    candidate: &'a Candidate<'_>,
     verdict: Verdict,
     neighbors: NativeNeighbors,
     failures: &mut Vec<String>,
-) -> ChatFile {
+) -> MainObservation<'a> {
     let parser = TreeSitterParser::new().expect("parser");
-    let native = parser
-        .parse_source_incremental(&candidate.source, None)
-        .expect("native producer");
+    let observed = MainObservation::parse(&parser, &candidate.source);
+    let diagnostics = observed.parse.diagnostics();
+    let native = &observed.native;
     let root = native.root().expect("native source owner");
-    let recovery: Vec<_> = root
-        .descendants()
-        .filter_map(|node| {
-            let node = node.expect("native readable source").raw_node();
-            node.is_error().then(|| node.byte_range())
-        })
-        .collect();
-    let healthy: Vec<_> = root
-        .descendants()
-        .filter_map(|node| {
-            let node = node.expect("native readable source");
-            let main = node.typed::<MainTierNode>()?;
-            (!main.raw_node().has_error()).then(|| main.raw_node().byte_range())
-        })
-        .collect();
-    let errors = ErrorCollector::new();
-    let mut file = parser.parse_chat_file_streaming(&candidate.source, &errors);
-    let diagnostics = errors.to_vec();
-    let validation = ErrorCollector::new();
-    file.validate_with_alignment(&validation, TranscriptName::Anonymous);
-    let validation_diagnostics = validation.to_vec();
+    let mut recovery = Vec::new();
+    let mut healthy = Vec::new();
+    for node in root.descendants() {
+        let node = node.expect("native readable source");
+        let raw = node.raw_node();
+        if raw.is_error() {
+            recovery.push(raw.byte_range());
+        }
+        if let Some(main) = node.typed::<MainTierNode>()
+            && !main.raw_node().has_error()
+        {
+            healthy.push(main.raw_node().byte_range());
+        }
+    }
+    let file = observed.review.document();
+    let validation_diagnostics = observed.review.diagnostics();
     let code = match verdict {
         Verdict::Parse(code) | Verdict::ParseInTier(code) => {
             if !diagnostics.iter().any(|error| error.code.as_str() == code) {
@@ -430,7 +505,7 @@ fn observe(
     };
     if !diagnostics
         .iter()
-        .chain(&validation_diagnostics)
+        .chain(validation_diagnostics)
         .any(|error| {
             let span = error.location.span().expect("located diagnostic");
             error.code.as_str() == code && span.start() <= focus.end && focus.start <= span.end()
@@ -438,7 +513,7 @@ fn observe(
     {
         failures.push(format!("{code}: no diagnostic names the owned mutation"));
     }
-    for error in diagnostics.iter().chain(&validation_diagnostics) {
+    for error in diagnostics.iter().chain(validation_diagnostics) {
         let span = error.location.span().expect("located diagnostic");
         if candidate.source.get(span.start()..span.end()).is_none() {
             failures.push(format!(
@@ -508,29 +583,48 @@ fn observe(
             "{code}: expected exactly one absorbed neighboring turn"
         ));
     }
-    file
+    observed
 }
 
+/// Guards: source-owned main-tier prefix mutations preserve native neighbors and reject fragments
+/// Kind: transcript
+/// Not a type: The admitted control restricts edit ranges, while missing prefix bytes can make Tree-sitter recover at different neighboring tiers and require an actual fragment-parser observation.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn prefix_mutations_keep_native_neighbors_and_reject_public_fragments() {
     let control = AdmittedControl::parse(RECOVERY);
     use PrefixField::{Colon, Speaker, Star, Tab};
     let mut failures = Vec::new();
-    for (index, field, replacement) in [
-        (2, Star, ""),
-        (3, Speaker, ""),
-        (4, Colon, ""),
-        (5, Tab, ""),
-        (6, Colon, "::"),
-        (7, Speaker, "SP K"),
-        (8, Tab, " "),
+    for (example, field, replacement, code) in [
+        // Without a star this is an unprefixed line, not a main tier.
+        ("rules/E316/delete-the-star-only.cha", Star, "", "E326"),
+        (
+            "rules/E316/delete-the-speaker-only.cha",
+            Speaker,
+            "",
+            "E316",
+        ),
+        ("rules/E316/delete-the-colon-only.cha", Colon, "", "E316"),
+        ("rules/E316/delete-the-tab-only.cha", Tab, "", "E316"),
+        ("rules/E316/duplicate-the-colon.cha", Colon, "::", "E316"),
+        (
+            "rules/E316/space-inside-the-speaker-code.cha",
+            Speaker,
+            "SP K",
+            "E316",
+        ),
+        (
+            "rules/E316/replace-the-required-tab-with-a-space.cha",
+            Tab,
+            " ",
+            "E316",
+        ),
     ] {
         let candidate = Candidate::replace(control.prefix_edit(field), replacement);
-        let path = candidate.fixture("E316_main_tier_recovery", index);
-        let code = match index {
-            2 => "E326", // Without a star this is an unprefixed line, not a main tier.
-            _ => "E316",
-        };
+        let path = candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
+            example,
+        ));
         observe(
             &candidate,
             Verdict::Parse(code),
@@ -548,7 +642,7 @@ fn prefix_mutations_keep_native_neighbors_and_reject_public_fragments() {
                 ChatParser::parse_main_tier(&parser, input, 0, &errors),
                 ParseOutcome::Rejected
             ) {
-                failures.push(format!("prefix {index}: invalid fragment admitted"));
+                failures.push(format!("{example}: invalid fragment admitted"));
             }
             assert_fragment_rebases(&path, input, |offset, errors| {
                 ChatParser::parse_main_tier(&parser, input, offset, errors)
@@ -558,26 +652,49 @@ fn prefix_mutations_keep_native_neighbors_and_reject_public_fragments() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// Guards: malformed spoken-word bytes preserve the native recovery extent and healthy neighboring turns
+/// Kind: transcript
+/// Not a type: A source-bound word edit cannot predict whether a bare ampersand causes native recovery to absorb the following prefix, which the authored cases explicitly distinguish.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn malformed_word_specs_preserve_healthy_source_owned_turns() {
     let control = AdmittedControl::parse(RECOVERY);
     let mut failures = Vec::new();
-    for (index, word, replacement) in [
-        (9, "&-hm", "&"),
-        (10, "&-hm", "&-"),
-        (11, "&-hm", "&~"),
-        (12, "willow", "]"),
-        (13, "ash", "&"),
-    ] {
-        let candidate = Candidate::word(&control, word, replacement);
-        let path = candidate.fixture("E316_main_tier_recovery", index);
+    use NativeNeighbors::{AbsorbsNext, Isolated};
+    for (example, word, replacement, neighbors) in [
+        ("rules/E316/a-bare-filler-marker.cha", "&-hm", "&", Isolated),
+        (
+            "rules/E316/a-filler-prefix-without-content.cha",
+            "&-hm",
+            "&-",
+            Isolated,
+        ),
+        (
+            "rules/E316/a-nonword-prefix-without-content.cha",
+            "&-hm",
+            "&~",
+            Isolated,
+        ),
+        (
+            "rules/E316/replace-the-annotation-host-with-an-unmatched-bracket.cha",
+            "willow",
+            "]",
+            Isolated,
+        ),
         // A bare ampersand inside a group lets native other_spoken_event recovery
         // consume the next prefix; that turn is not a healthy main-tier carrier.
-        let neighbors = if index == 13 {
-            NativeNeighbors::AbsorbsNext
-        } else {
-            NativeNeighbors::Isolated
-        };
+        (
+            "rules/E316/an-incomplete-marker-inside-an-annotated-group.cha",
+            "ash",
+            "&",
+            AbsorbsNext,
+        ),
+    ] {
+        let candidate = Candidate::word(&control, word, replacement);
+        let path = candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
+            example,
+        ));
         observe(&candidate, Verdict::Parse("E316"), neighbors, &mut failures);
         let parser = TreeSitterParser::new().expect("parser");
         let input = candidate
@@ -593,13 +710,26 @@ fn malformed_word_specs_preserve_healthy_source_owned_turns() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// Guards: stress-marker-only source words report rejection without inventing spoken content
+/// Kind: transcript
+/// Not a type: Typed control words establish the original span, but the native parser must still demonstrate that the supplied marker-only byte sequences retain their tier terminator without a lexical word.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn marker_only_words_are_rejected_without_erasing_their_native_tier() {
     let control = AdmittedControl::parse(RECOVERY);
     let mut failures = Vec::new();
-    for (index, replacement) in [(2, "ˈ"), (3, "ˈˌ")] {
+    for (index, replacement) in [
+        ("rules/E245/primary-stress-alone.cha", "ˈ"),
+        (
+            "rules/E245/both-stress-levels-without-spoken-material.cha",
+            "ˈˌ",
+        ),
+    ] {
         let candidate = Candidate::word(&control, "ˈbirch", replacement);
-        let path = candidate.fixture("E245_main_tier_recovery", index);
+        let path = candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
+            index,
+        ));
         let file = observe(
             &candidate,
             Verdict::Parse("E245"),
@@ -641,29 +771,48 @@ fn marker_only_words_are_rejected_without_erasing_their_native_tier() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// Guards: stacked pause markers retain source spelling and reach the intended model rule
+/// Kind: transcript
+/// Not a type: The edited range is admitted, while each supplied pause placement must remain syntactically readable and reach E252 during model validation instead of becoming a parser rejection.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn stacked_pause_specs_preserve_the_word_and_the_validation_boundary() {
     let control = AdmittedControl::parse(STACKED);
     let mut failures = Vec::new();
     for (index, word, replacement) in [
-        (2, "⌈⌊orchid⌋⌉", "^⌈⌊orchid⌋⌉"),
-        (3, "⌈⌊orchid⌋⌉", "⌈^⌊orchid⌋⌉"),
-        (4, "⌈⌊orchid⌋⌉", "⌈⌊orchid⌋⌉^"),
         (
-            5,
+            "rules/E252/pause-before-all-leading-markers.cha",
+            "⌈⌊orchid⌋⌉",
+            "^⌈⌊orchid⌋⌉",
+        ),
+        (
+            "rules/E252/pause-after-the-first-overlap-marker.cha",
+            "⌈⌊orchid⌋⌉",
+            "⌈^⌊orchid⌋⌉",
+        ),
+        (
+            "rules/E252/pause-after-all-spoken-and-overlap-content.cha",
+            "⌈⌊orchid⌋⌉",
+            "⌈⌊orchid⌋⌉^",
+        ),
+        (
+            "rules/E252/pause-after-a-leading-underline-boundary.cha",
             "⌈\u{2}\u{1}thistle\u{2}\u{2}⌉",
             "⌈\u{2}\u{1}^thistle\u{2}\u{2}⌉",
         ),
     ] {
         let candidate = Candidate::word(&control, word, replacement);
-        let path = candidate.fixture("E252_stacked_pauses", index);
+        let path = candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
+            index,
+        ));
         let file = observe(
             &candidate,
             Verdict::Validation("E252"),
             NativeNeighbors::Isolated,
             &mut failures,
         );
-        if file.to_chat_string() != candidate.source {
+        if file.unvalidated_text().into_unvalidated_string() != candidate.source {
             failures.push(format!(
                 "pause {index}: structured word source spelling lost"
             ));
@@ -705,6 +854,11 @@ enum Leaf<'a> {
     Pause,
 }
 
+/// Guards: authored stacked-marker words retain every typed leaf and original spelling
+/// Kind: transcript
+/// Not a type: Validated control ownership establishes a source model, while the precise leaf ordering produced from overlapping markers, pitch, boundaries and stress remains a lexical adapter contract.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn stacked_marker_controls_travel_the_admitted_typed_word_choices() {
     use Leaf::{
@@ -744,7 +898,15 @@ fn stacked_marker_controls_travel_the_admitted_typed_word_choices() {
                     P
                 }
                 WordContent::SyllablePause(_) => S,
-                other => panic!("unexpected admitted leaf: {spelling} {other:?}"),
+                other @ (WordContent::Phonetic(_)
+                | WordContent::Shortening(_)
+                | WordContent::CAElement(_)
+                | WordContent::CADelimiter(_)
+                | WordContent::StressMarker(_)
+                | WordContent::Lengthening(_)
+                | WordContent::LinkageMarker(_)) => {
+                    panic!("unexpected admitted leaf: {spelling} {other:?}")
+                }
             })
             .collect();
         assert_eq!(leaves, expected, "{spelling}");
@@ -752,6 +914,11 @@ fn stacked_marker_controls_travel_the_admitted_typed_word_choices() {
     }
 }
 
+/// Guards: canonical file and fragment parsers agree on each admitted main tier and rebased span
+/// Kind: transcript
+/// Not a type: The retained source owner binds each selected span, while separate native fragment entry points can still lower the same external bytes differently or project diagnostics incorrectly.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn admitted_recovery_controls_preserve_file_and_fragment_main_tiers() {
     let parser = TreeSitterParser::new().expect("parser");

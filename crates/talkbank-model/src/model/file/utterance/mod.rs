@@ -5,8 +5,8 @@
 //!
 //! # CHAT Format Reference
 //!
-//! - [Main Tier Structure](https://talkbank.org/0info/manuals/CHAT.html#Main_Line)
-//! - [Dependent Tiers Overview](https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers)
+//! - [Main Tier Structure](https://talkbank.org/0info/manuals/CHAT.html#Utterances)
+//! - [Dependent Tiers Overview](https://talkbank.org/0info/manuals/CHAT.html#DependentTiers)
 //!
 //! # Example
 //!
@@ -18,8 +18,9 @@
 //! ```
 
 mod accessors;
+mod alignment_metadata;
 mod core;
-mod language_metadata_state;
+mod language_switch;
 mod parse_health;
 mod utterance_language;
 mod validate;
@@ -30,7 +31,18 @@ pub mod serialization;
 #[cfg(test)]
 mod tests;
 
-pub use core::Utterance;
-pub use language_metadata_state::UtteranceLanguageMetadata;
-pub use parse_health::{ParseHealth, ParseHealthState, ParseHealthTier};
+pub(crate) use accessors::SelectedMediaBullet;
+pub use builder::{DependentLowering, LoweredTiers, UnheldRecovery};
+pub use core::{Utterance, UtteranceTiers};
+pub use language_switch::LanguageSwitchRewrite;
+pub use metadata::{DocumentLanguages, ResolvedUtteranceLanguages};
+pub use parse_health::{ParseHealth, ParseHealthState, ParseHealthTier, RecoveryRecord};
+pub(crate) use parse_health::{PhonBindingTrust, RecoveredPhonTier};
+pub(crate) use parse_health::{TierRecord, UnheldRegions};
 pub use utterance_language::UtteranceLanguage;
+
+pub(crate) use metadata::{
+    PhoalnSlots, PhoalnWordBinding, RecoveredTier, SourceSlotCount, recovered_tiers_warning,
+};
+
+pub(crate) use metadata::UtteranceLanguageInput;

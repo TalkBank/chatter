@@ -43,14 +43,16 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// # References
 ///
 /// - [CHAT Manual: Morphological Tier](https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct Mor {
     /// Main morphological word
     pub main: MorWord,
 
     /// Post-clitics (e.g., `~aux|be-Fin-Ind-Pres-S3`)
     ///
-    /// Uses SmallVec with inline capacity of 2 - most words have 0-2 post-clitics
+    /// Uses `SmallVec` with inline capacity of 2 - most words have 0-2 post-clitics
     #[serde(skip_serializing_if = "SmallVec::is_empty", default)]
     #[schemars(with = "Vec<MorWord>")]
     pub post_clitics: SmallVec<[MorWord; 2]>,
@@ -61,6 +63,7 @@ impl Mor {
     ///
     /// Post-clitics start empty and can be appended later with
     /// [`Self::with_post_clitic`] or [`Self::with_post_clitics`].
+    #[must_use]
     pub fn new(main: MorWord) -> Self {
         Self {
             main,
@@ -72,6 +75,7 @@ impl Mor {
     ///
     /// Order is significant because `%gra` chunk indexing follows serialized
     /// chunk order from left to right.
+    #[must_use]
     pub fn with_post_clitic(mut self, clitic: MorWord) -> Self {
         self.post_clitics.push(clitic);
         self
@@ -81,6 +85,7 @@ impl Mor {
     ///
     /// This is useful when upstream logic already computed the full clitic list
     /// and wants one assignment instead of repeated pushes.
+    #[must_use]
     pub fn with_post_clitics(mut self, clitics: impl Into<SmallVec<[MorWord; 2]>>) -> Self {
         self.post_clitics = clitics.into();
         self
@@ -90,14 +95,15 @@ impl Mor {
     /// morphological features, and all post-clitics. Used by consumers that
     /// need to override the POS decision (e.g., the `$POS`-hint post-pass)
     /// without touching the rest of the analysis.
-    pub fn override_main_pos(&mut self, pos: impl Into<PosCategory>) {
-        self.main.pos = pos.into();
+    pub fn override_main_pos(&mut self, pos: PosCategory) {
+        self.main.pos = pos;
     }
 
     /// Count total chunks contributed by this item for `%gra` alignment.
     ///
     /// Each main word counts as one chunk, and each post-clitic adds one more.
     /// This mirrors how `%gra` indices address clitic-expanded `%mor` content.
+    #[must_use]
     pub fn count_chunks(&self) -> usize {
         1 + self.post_clitics.len()
     }
@@ -121,6 +127,6 @@ impl Mor {
 impl WriteChat for Mor {
     /// Serializes the item as `main[~post_clitic]*`.
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
-        Mor::write_chat(self, w)
+        Self::write_chat(self, w)
     }
 }

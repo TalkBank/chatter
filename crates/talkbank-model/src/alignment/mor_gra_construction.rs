@@ -17,7 +17,7 @@ use crate::model::dependent_tier::{GraTier, GrammaticalRelation, Mor, MorTier};
 /// via [`try_align_mor_gra`]; supplying the morphology terminator
 /// without its dependency relation (or vice versa) is impossible at
 /// the type level.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MorGraTerminatorSlot {
     /// Typed CHAT terminator (`.`, `?`, `!`, CA-prosody arrow, …).
     pub terminator: Terminator,
@@ -45,7 +45,7 @@ pub enum MorGraConstructionError {
 /// `item_relations` covers word/clitic chunks only and excludes the
 /// terminator's relation; the terminator slot is supplied separately
 /// as a [`MorGraTerminatorSlot`]. Returns `(MorTier, GraTier)` where
-/// `mor.count_chunks() == gra.len()` is guaranteed by construction.
+/// `mor.count_chunks() == gra.relation_count()` is guaranteed by construction.
 pub fn try_align_mor_gra(
     mor_items: Vec<Mor>,
     item_relations: Vec<GrammaticalRelation>,
@@ -53,7 +53,10 @@ pub fn try_align_mor_gra(
     location: impl Into<crate::Location>,
 ) -> Result<(MorTier, GraTier), MorGraConstructionError> {
     let location: crate::Location = location.into();
-    let mor_chunks: usize = mor_items.iter().map(|m| m.count_chunks()).sum();
+    let mor_chunks: usize = mor_items
+        .iter()
+        .map(super::super::model::dependent_tier::mor::item::Mor::count_chunks)
+        .sum();
     if mor_chunks != item_relations.len() {
         return Err(MorGraConstructionError::CountMismatch {
             mor_chunks,
@@ -65,8 +68,7 @@ pub fn try_align_mor_gra(
         relation: terminator_relation,
     } = terminator_slot;
     let mor = MorTier::new_mor(location, mor_items, terminator);
-    let mut all_relations = item_relations;
-    all_relations.push(terminator_relation);
+    let all_relations = crate::model::NonEmptyVec::with_last(item_relations, terminator_relation);
     let gra = GraTier::new_gra(location, all_relations);
     Ok((mor, gra))
 }
@@ -79,55 +81,77 @@ mod tests {
     //! production hands it. Every `crate::Location::Unlocated` here is the constructor's
     //! own span argument.
     use super::*;
-    use crate::model::dependent_tier::{MorWord, PosCategory};
+    use crate::model::dependent_tier::test_relation;
+    use crate::model::dependent_tier::{
+        MorStem, MorStemRefusal, MorWord, PosCategory, PosCategoryLiteral,
+    };
 
-    fn simple_mor(pos: &str, lemma: &str) -> Mor {
-        Mor::new(MorWord::new(PosCategory::new(pos), lemma))
+    /// A one-word item; the stem is admitted at run time, so a refused
+    /// lemma fails the test through `?` rather than a panic.
+    fn simple_mor(pos: PosCategoryLiteral, lemma: &str) -> Result<Mor, MorStemRefusal> {
+        Ok(Mor::new(MorWord::new(
+            PosCategory::from(pos),
+            MorStem::new(lemma)?,
+        )))
     }
 
-    fn term_slot(index: usize, head: usize) -> MorGraTerminatorSlot {
-        MorGraTerminatorSlot {
+    fn term_slot(
+        index: u32,
+        head: u32,
+    ) -> Result<MorGraTerminatorSlot, Box<dyn std::error::Error>> {
+        Ok(MorGraTerminatorSlot {
             terminator: Terminator::Period {
                 location: crate::Location::Unlocated,
             },
-            relation: GrammaticalRelation::new(index, head, "PUNCT".try_into().unwrap()),
-        }
+            relation: test_relation(index, head, "PUNCT")?,
+        })
     }
 
     /// Equal counts produce aligned tiers.
+    /// Guards: Two MOR items and their terminator produce three aligned chunks.
+    /// Kind: boundary
+    /// Not a type: The constructor consumes owned morphology and relation lists and admits their
+    ///   joint shape. Independently supplied tagger lists require a runtime cardinality comparison.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn aligned_inputs_succeed() {
-        let mors = vec![simple_mor("pron", "I"), simple_mor("verb", "go")];
-        let item_relations = vec![
-            GrammaticalRelation::new(1, 2, "NSUBJ".try_into().unwrap()),
-            GrammaticalRelation::new(2, 0, "ROOT".try_into().unwrap()),
+    fn aligned_inputs_succeed() -> Result<(), Box<dyn std::error::Error>> {
+        let mors = vec![
+            simple_mor(crate::pos_category!("pron"), "I")?,
+            simple_mor(crate::pos_category!("verb"), "go")?,
         ];
+        let item_relations = vec![test_relation(1, 2, "NSUBJ")?, test_relation(2, 0, "ROOT")?];
         let (mor, gra) = try_align_mor_gra(
             mors,
             item_relations,
-            term_slot(3, 2),
+            term_slot(3, 2)?,
             crate::Location::Unlocated,
         )
-        .expect("aligns");
-        assert_eq!(mor.count_chunks(), gra.len());
+        .map_err(|error| format!("aligns: {error:?}"))?;
+        assert_eq!(mor.count_chunks(), gra.relation_count());
         assert_eq!(mor.count_chunks(), 3);
+        Ok(())
     }
 
-    /// Item-side chunk-count mismatch produces a typed CountMismatch error.
+    /// Item-side chunk-count mismatch produces a typed `CountMismatch` error.
+    /// Guards: One MOR chunk against two relations returns the observed counts.
+    /// Kind: boundary
+    /// Not a type: The constructor consumes owned morphology and relation lists and admits their
+    ///   joint shape. Raw tagger output can disagree before the consuming alignment admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn mismatched_counts_fail() {
-        let mors = vec![simple_mor("pron", "I")];
-        let item_relations = vec![
-            GrammaticalRelation::new(1, 0, "ROOT".try_into().unwrap()),
-            GrammaticalRelation::new(2, 0, "EXTRA".try_into().unwrap()),
-        ];
+    fn mismatched_counts_fail() -> Result<(), Box<dyn std::error::Error>> {
+        let mors = vec![simple_mor(crate::pos_category!("pron"), "I")?];
+        let item_relations = vec![test_relation(1, 0, "ROOT")?, test_relation(2, 0, "EXTRA")?];
         let err = try_align_mor_gra(
             mors,
             item_relations,
-            term_slot(3, 1),
+            term_slot(3, 1)?,
             crate::Location::Unlocated,
         )
-        .expect_err("should mismatch");
+        .err()
+        .ok_or("should mismatch")?;
         assert_eq!(
             err,
             MorGraConstructionError::CountMismatch {
@@ -135,66 +159,57 @@ mod tests {
                 gra_relations: 2,
             }
         );
+        Ok(())
     }
 
-    /// MWT-joined Mor (one item, two chunks) requires two item_relations.
+    /// MWT-joined Mor (one item, two chunks) requires two `item_relations`.
+    /// Guards: An item containing a post-clitic consumes two item relations.
+    /// Kind: boundary
+    /// Not a type: The constructor consumes owned morphology and relation lists and admits their
+    ///   joint shape. Clitic expansion changes semantic chunk cardinality independently of item
+    ///   count.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn mwt_chunks_require_matching_relations() {
+    fn mwt_chunks_require_matching_relations() -> Result<(), Box<dyn std::error::Error>> {
         // pro|it~aux|be, one Mor, two chunks (main + post-clitic).
-        let it = Mor::new(MorWord::new(PosCategory::new("pron"), "it"))
-            .with_post_clitic(MorWord::new(PosCategory::new("aux"), "be"));
-        let item_relations = vec![
-            GrammaticalRelation::new(1, 0, "ROOT".try_into().unwrap()),
-            GrammaticalRelation::new(2, 1, "AUX".try_into().unwrap()),
-        ];
+        let it = Mor::new(MorWord::new(
+            PosCategory::from(crate::pos_category!("pron")),
+            MorStem::new("it")?,
+        ))
+        .with_post_clitic(MorWord::new(
+            PosCategory::from(crate::pos_category!("aux")),
+            MorStem::new("be")?,
+        ));
+        let item_relations = vec![test_relation(1, 0, "ROOT")?, test_relation(2, 1, "AUX")?];
         let (mor, gra) = try_align_mor_gra(
             vec![it],
             item_relations,
-            term_slot(3, 1),
+            term_slot(3, 1)?,
             crate::Location::Unlocated,
         )
-        .expect("aligns");
+        .map_err(|error| format!("aligns: {error:?}"))?;
         assert_eq!(mor.count_chunks(), 3);
-        assert_eq!(gra.len(), 3);
+        assert_eq!(gra.relation_count(), 3);
+        Ok(())
     }
 
     /// Terminator-only utterance (zero items) succeeds and produces a
-    /// length-1 GraTier (just the terminator's PUNCT).
+    /// length-1 `GraTier` (just the terminator's PUNCT).
+    /// Guards: Zero lexical items still bind one punctuation relation.
+    /// Kind: boundary
+    /// Not a type: The constructor consumes owned morphology and relation lists and admits their
+    ///   joint shape. The constructor policy counts an explicit terminator even for empty tagger
+    ///   output.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn empty_items_succeed() {
+    fn empty_items_succeed() -> Result<(), Box<dyn std::error::Error>> {
         let (mor, gra) =
-            try_align_mor_gra(vec![], vec![], term_slot(1, 0), crate::Location::Unlocated)
-                .expect("aligns");
+            try_align_mor_gra(vec![], vec![], term_slot(1, 0)?, crate::Location::Unlocated)
+                .map_err(|error| format!("aligns: {error:?}"))?;
         assert_eq!(mor.count_chunks(), 1);
-        assert_eq!(gra.len(), 1);
-    }
-
-    /// Caller bug: passing item_relations that already include the
-    /// terminator's PUNCT entry must be caught (item_relations.len()
-    /// would exceed mor_chunks by one). The CountMismatch check fires.
-    #[test]
-    fn caller_double_includes_terminator_is_caught() {
-        let mors = vec![simple_mor("pron", "I")];
-        // Caller mistakenly includes terminator's PUNCT relation in
-        // item_relations alongside the proper chunk-relation. Two
-        // entries vs one mor chunk, function rejects.
-        let item_relations = vec![
-            GrammaticalRelation::new(1, 0, "ROOT".try_into().unwrap()),
-            GrammaticalRelation::new(2, 1, "PUNCT".try_into().unwrap()),
-        ];
-        let err = try_align_mor_gra(
-            mors,
-            item_relations,
-            term_slot(3, 1),
-            crate::Location::Unlocated,
-        )
-        .expect_err("caller mistake should be caught");
-        assert_eq!(
-            err,
-            MorGraConstructionError::CountMismatch {
-                mor_chunks: 1,
-                gra_relations: 2,
-            }
-        );
+        assert_eq!(gra.relation_count(), 1);
+        Ok(())
     }
 }

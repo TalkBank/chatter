@@ -15,7 +15,7 @@
 //! tree-sitter represents every unparseable region as an `ERROR` node and every
 //! tree-sitter-inserted required element as a `MISSING` node. These are exactly
 //! the `NodeSlot::Error` / `NodeSlot::Missing` cases the generated typed
-//! traversal (`generated_traversal.rs`) models. The production parser must never
+//! traversal (`generated_views.rs`) models. The production parser must never
 //! silently drop one: a "swallow" is when an invalid file is accepted as valid
 //! because the only evidence of invalidity (the recovery node) was never
 //! reported. The `@Participants` trailing comma (CLAN CHECK 100, chatter E550)
@@ -36,26 +36,17 @@
 //! the behavioral parity suite; this oracle's job is solely to make a silently
 //! swallowed recovery node loud. Diagnostic implementation status does not
 //! exempt a fixture: legal and subsumed examples also need recovery reporting.
-//! The manifest supplies each fixture's rule profile, never permission to skip it.
+//! Each specification example runs under the rule profile its directory's
+//! code declares, never as permission to skip it.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use talkbank_model::ChatParser;
 use talkbank_model::model::TranscriptName;
 
 use talkbank_model::ErrorCollector;
 use talkbank_model::ParseOutcome;
 use talkbank_parser::TreeSitterParser;
+use talkbank_parser_tests::chat_corpus::ChatCorpus;
 use talkbank_parser_tests::test_error::TestError;
-use talkbank_spec_vocabulary::frontmatter::RuleProfile;
-
-// The manifest types are the GENERATOR'S OWN, read from the crate both cargo
-// workspaces share. A SECOND hand-written mirror of them stood here until
-// 2026-09-08 (`fixture: String`, `status: String`, filtered with
-// `entry.status != "implemented"`), a sibling of the one deleted from
-// `validation_error_corpus.rs` in the same change and worse in two ways: a
-// renamed `Status` variant would have silently reclassified every fixture
-// instead of failing to deserialize, and it carried no `rules`, so its oracle
-// validated opt-in fixtures under the default rule set.
 
 /// Raw tree-sitter parse: the grammar's own view of error recovery, independent
 /// of how the production parser walks it.
@@ -88,40 +79,21 @@ fn recovery_node_count(tree: &tree_sitter::Tree) -> usize {
     count
 }
 
-/// `.cha` fixtures under each directory, sorted for deterministic output.
-fn collect_cha_fixtures(dirs: &[PathBuf]) -> Result<Vec<PathBuf>, TestError> {
-    let mut fixtures = Vec::new();
-    for dir in dirs {
-        let entries = std::fs::read_dir(dir)
-            .map_err(|err| TestError::Failure(format!("read {}: {err}", dir.display())))?;
-        for entry in entries {
-            let path = entry
-                .map_err(|err| {
-                    TestError::Failure(format!("dir entry in {}: {err}", dir.display()))
-                })?
-                .path();
-            if path.extension().and_then(|ext| ext.to_str()) == Some("cha") {
-                fixtures.push(path);
-            }
-        }
-    }
-    fixtures.sort();
-    Ok(fixtures)
-}
-
-/// Every directory holding fixtures that legitimately contain tree-sitter
-/// recovery nodes: the CHECK-parity fixtures, the spec-generated validation
-/// corpus, and the hand-maintained parse-error corpus (at the repo root).
-fn error_corpus_dirs() -> Vec<PathBuf> {
-    let crate_dir = talkbank_repo::root()
+/// Every input, admitted once each: the specification's examples (each
+/// fixture carrying its page's rules and its transcript name), then the
+/// CHECK-parity fixtures and the hand-maintained parse-error corpus (at the
+/// repo root), which declare no rules and are named by their file stems.
+fn oracle_corpora() -> Result<Vec<ChatCorpus>, TestError> {
+    let repo_root = talkbank_repo::root()
         .expect("runtime chatter checkout")
-        .join("crates/talkbank-parser-tests");
-    let repo_root = crate_dir.join("..").join("..");
-    vec![
-        crate_dir.join("tests/check_parity/fixtures"),
-        crate_dir.join("tests/error_corpus/validation_errors"),
-        repo_root.join("tests/error_corpus/parse_errors"),
-    ]
+        .as_path();
+    Ok(vec![
+        ChatCorpus::specification()?,
+        ChatCorpus::read(
+            &repo_root.join("crates/talkbank-parser-tests/tests/check_parity/fixtures"),
+        )?,
+        ChatCorpus::read(&repo_root.join("tests/error_corpus/parse_errors"))?,
+    ])
 }
 
 /// Whether chatter surfaces ANY diagnostic (error OR warning) for `source`,
@@ -133,100 +105,68 @@ fn chatter_surfaces_diagnostic(
     parser: &TreeSitterParser,
     source: &str,
     name: TranscriptName<'_>,
-    rules: RuleProfile,
-) -> bool {
+    rules: talkbank_model::RuleSelection,
+) -> Result<bool, TestError> {
     let parse_errors = ErrorCollector::new();
-    let outcome = parser.parse_chat_file_fragment(source, 0, &parse_errors);
-    if !parse_errors.is_empty() {
-        return true;
+    let outcome = ChatParser::parse_chat_file(parser, source, 0, &parse_errors);
+    let completed = talkbank_model::CompletedDiagnostics::admit(parse_errors.into_vec())
+        .map_err(|failure| TestError::Failure(format!("parser intrinsic failure: {failure:?}")))?;
+    if !completed.diagnostics().is_empty() {
+        return Ok(true);
     }
     match outcome {
-        ParseOutcome::Parsed(mut chat_file) => {
-            let validation_errors = ErrorCollector::new();
-            // Under the fixture's OWN rules. With the default set, an opt-in
-            // rule's fixture reports nothing, this oracle reads that as a
-            // swallowed recovery node, and the natural-looking fix is to
-            // weaken the oracle.
-            chat_file.validate_with_alignment_and_rules(
-                rules.selection(),
-                &validation_errors,
-                name,
-            );
-            !validation_errors.is_empty()
+        ParseOutcome::Parsed(chat_file) => {
+            let review = chat_file
+                .review_with_policy(rules, name)
+                .map_err(|failure| {
+                    TestError::Failure(format!("model review failed internally: {failure:?}"))
+                })?;
+            Ok(!review.diagnostics().is_empty())
         }
-        ParseOutcome::Rejected => true,
+        ParseOutcome::Rejected => Ok(false),
     }
-}
-
-/// Rule profiles for every validation fixture, independent of diagnostic status.
-struct ManifestView {
-    /// The rules each fixture must be validated under.
-    ///
-    /// A fixture whose rule is opt-in reports NOTHING under the default rule
-    /// set, which this oracle would read as a swallowed recovery node; and the
-    /// natural-looking fix for that false alarm is to weaken the oracle.
-    rules: BTreeMap<String, RuleProfile>,
-}
-
-/// Read every fixture rule profile; code status cannot exempt parser recovery.
-fn manifest_view() -> Result<ManifestView, TestError> {
-    let manifest_path = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/manifest.json");
-    let text = std::fs::read_to_string(&manifest_path)
-        .map_err(|err| TestError::Failure(format!("read validation manifest: {err}")))?;
-    let manifest: talkbank_spec_vocabulary::validation_manifest::ValidationManifest =
-        serde_json::from_str(&text)
-            .map_err(|err| TestError::Failure(format!("parse validation manifest: {err}")))?;
-
-    let mut view = ManifestView {
-        rules: BTreeMap::new(),
-    };
-    for entry in manifest.fixtures {
-        let name = entry.fixture.as_str().to_owned();
-        view.rules.insert(name, entry.rules);
-    }
-    Ok(view)
 }
 
 /// Across the whole error corpus, any recovery-bearing fixture we intend to
 /// reject must surface a chatter diagnostic. Guards the swallow class of bug.
+/// Guards: Every recovery-bearing committed error fixture surfaces an actual completed diagnostic
+/// Kind: contract
+/// Not a type: CompletedDiagnostics rejects intrinsic faults before the oracle can count a
+///   diagnostic. Consuming ModelReview retains the actual model findings and declared rule
+///   selection. A parser refusal without findings remains silent in this oracle. The independent
+///   native Tree-sitter recovery-node observation must be compared with real parser or model
+///   findings under each example's declared rule profile. Generated typed traversal cannot prove
+///   the external C parser will report those damaged bytes, and a `nothing` claim in the example
+///   harness is satisfied by a swallow, so the harness does not cover this.
+/// State: The committed specification examples and error directories are read-only. Independent
+///   native trees and parser models are invocation-local. No writes process network or clock is
+///   involved.
+/// Concurrency: Fixtures are immutable and native parsers and findings are private to this test.
 #[test]
 fn no_recovery_node_in_accepted_file() -> Result<(), TestError> {
     let parser = TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
-    let manifest = manifest_view()?;
-    let fixtures = collect_cha_fixtures(&error_corpus_dirs())?;
-    if fixtures.is_empty() {
-        return Err(TestError::Failure(
-            "no error-corpus fixtures found".to_owned(),
-        ));
-    }
+    let corpora = oracle_corpora()?;
 
     let mut swallowed = Vec::new();
     let mut checked = 0usize;
 
-    for fixture in &fixtures {
-        let name = fixture.file_name().and_then(|n| n.to_str()).unwrap_or("?");
-        let source = std::fs::read_to_string(fixture)
-            .map_err(|err| TestError::Failure(format!("read {}: {err}", fixture.display())))?;
-        let recovery_nodes = recovery_node_count(&tree_sitter_parse(&source)?);
+    for fixture in corpora.iter().flat_map(ChatCorpus::fixtures) {
+        let source = fixture.source();
+        let recovery_nodes = recovery_node_count(&tree_sitter_parse(source)?);
         if recovery_nodes == 0 {
             continue;
         }
         checked += 1;
-
-        // A fixture outside the validation corpus has no manifest entry and
-        // so declares no rules; the default set is the honest answer for it,
-        // and it is written out rather than defaulted silently.
-        let rules = match manifest.rules.get(name) {
-            Some(declared) => *declared,
-            None => RuleProfile::Default,
-        };
-        if !chatter_surfaces_diagnostic(&parser, &source, TranscriptName::for_path(fixture), rules)
-        {
+        if !chatter_surfaces_diagnostic(
+            &parser,
+            source,
+            fixture.transcript_name(),
+            fixture.rules(),
+        )? {
             swallowed.push(format!(
-                "{name}: {recovery_nodes} tree-sitter recovery node(s) but chatter surfaced NO \
-                 diagnostic (swallowed, file silently accepted)"
+                "{}: {recovery_nodes} tree-sitter recovery node(s) but chatter surfaced NO \
+                 diagnostic (swallowed, file silently accepted)",
+                fixture.path().display()
             ));
         }
     }

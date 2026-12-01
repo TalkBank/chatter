@@ -3,17 +3,17 @@
 //! lexical/registry validity remains separate from canonical tree admission.
 
 use super::super::content::report_tree_shape;
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
-use crate::generated_traversal::{
-    AsRawNode, FormMarkerNode, NamedKind, PosTagNode, RepeatedFormMarkerNode, SourceBound,
-    SourceBoundKind, WordPrefixNode,
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::generated_views::{
+    AsRawNode, FormMarkerNode, PosTagNode, RepeatedFormMarkerNode, SourceBound, WordPrefixNode,
 };
 use crate::parser::node_span::span_of;
+use crate::parser::typed_cst::BoundKind;
 use talkbank_model::content::word::{FormMarkerPayload, FormType, WordCategory, WordPosTag};
 
 /// A closed association between a generated token kind and its leading marker.
 /// Neither the source, marker nor diagnostic label is supplied independently.
-trait MarkedToken<'tree>: SourceBoundKind<'tree> + NamedKind {
+trait MarkedToken<'tree>: BoundKind<'tree> {
     const MARKER: &'static str;
     const LABEL: &'static str;
 }
@@ -36,9 +36,8 @@ fn after_marker<'tree, 'source, T: MarkedToken<'tree>>(
         let node = token.raw_node();
         errors.report(ParseError::new(
             ErrorCode::TreeParsingError,
-            Severity::Error,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(token.source(), span_of(node), T::KIND.name()),
+            ErrorContext::new(token.source(), span_of(node), T::KIND.name),
             format!("{} does not begin with '{}'", T::LABEL, T::MARKER),
         ));
         return None;
@@ -92,12 +91,11 @@ pub(super) fn repeated_form_marker<'tree>(
         let node = token.raw_node();
         errors.report(ParseError::new(
             ErrorCode::TreeParsingError,
-            Severity::Error,
             DiagnosticLocation::new(span_of(node)),
             ErrorContext::new(
                 token.source(),
                 span_of(node),
-                RepeatedFormMarkerNode::KIND.name(),
+                RepeatedFormMarkerNode::KIND.name,
             ),
             format!("repeated form marker token has no leading '@': {text:?}"),
         ));

@@ -16,6 +16,11 @@ fn search(editor: &mut Editor, id: u64, query: &str, regex: bool) -> Value {
     editor.response(id)
 }
 
+/// Guards: scoped search retains original UTF-16 coordinates for Unicode matching, overlapping literal hits and ranged editor changes.
+/// Kind: journey
+/// Not a type: source/index ownership prevents mixed buffers, while Unicode regex equivalence, overlapping-hit policy, serialized columns and applied protocol edits remain dynamic.
+/// State: real servers exercise LF, CRLF and CR using one reference-derived comment payload and its explicit ranged edit.
+/// Concurrency: [lsp-stdio-editor]
 #[test]
 fn scoped_find_unicode_results_follow_source_and_ranged_edits() {
     let main_line = SOURCE
@@ -84,13 +89,15 @@ fn scoped_find_unicode_results_follow_source_and_ranged_edits() {
                 "line_text":COMMENT.replace("café", "cafe")
             }])
         );
-        editor.send(json!({"jsonrpc":"2.0","id":99,"method":"shutdown"}));
-        assert!(editor.response(99).get("error").is_none());
-        editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-        editor.expect_exit(0);
+        editor.shutdown(99).exit();
     }
 }
 
+/// Guards: multiline literal and regex hits produce source-owned edits and refuse matches splitting CRLF.
+/// Kind: journey
+/// Not a type: the source owner binds the model and index, while regex match boundaries, complete-line-ending policy and actual JSON-RPC edit application remain external observations.
+/// State: real servers use the multiline reference with explicit non-BMP comment substitutions under three newline transports.
+/// Concurrency: [lsp-stdio-editor]
 #[test]
 fn scoped_find_multiline_ranges_apply_to_the_original_source() {
     let reference = include_str!("../../../../corpus/reference/core/multiline-continuation.cha");
@@ -159,9 +166,6 @@ fn scoped_find_multiline_ranges_apply_to_the_original_source() {
                 "tier":"com","speaker":"CHI","line_text":format!("{prefix}gesturing toward the door")
             }])
         );
-        editor.send(json!({"jsonrpc":"2.0","id":99,"method":"shutdown"}));
-        assert!(editor.response(99).get("error").is_none());
-        editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-        editor.expect_exit(0);
+        editor.shutdown(99).exit();
     }
 }

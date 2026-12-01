@@ -64,6 +64,7 @@ impl Group {
     }
 
     /// Stores trailing whitespace that appears before the closing bracket.
+    #[must_use]
     pub fn with_trailing_space(mut self, space: impl Into<smol_str::SmolStr>) -> Self {
         let space = space.into();
         if !space.is_empty() {
@@ -73,11 +74,13 @@ impl Group {
     }
 
     /// Returns `true` when the inner payload has no items.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.content.is_empty()
     }
 
     /// Returns the number of inner content items.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.content.len()
     }
@@ -134,11 +137,13 @@ impl PhoGroup {
     }
 
     /// Returns `true` when the inner payload has no items.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.content.is_empty()
     }
 
     /// Returns the number of inner content items.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.content.len()
     }
@@ -192,11 +197,13 @@ impl SinGroup {
     }
 
     /// Returns `true` when the inner payload has no items.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.content.is_empty()
     }
 
     /// Returns the number of inner content items.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.content.len()
     }
@@ -249,11 +256,13 @@ impl Quotation {
     }
 
     /// Returns `true` when the inner payload has no items.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.content.is_empty()
     }
 
     /// Returns the number of inner content items.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.content.len()
     }

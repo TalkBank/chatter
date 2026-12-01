@@ -8,28 +8,37 @@ use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::repo_paths::workspace_root;
 use talkbank_parser_tests::test_error::strict_parse;
 
+// Test concurrency fresh-source-reads: the test reads its committed reference or specification
+// files itself, or parses a compiled-in constant, so nothing is cached or shared between tests;
+// each parser, candidate edit and observation belongs to the test.
+
+// Test state committed-files-read-only: committed reference or authored specification files are
+// read-only. Native parsers retained source models computed projections and serde buffers are
+// local. There are no external writes processes network or clocks.
+
+/// Guards: E373 reports each invalid native marker exactly once at its own source position
+/// Kind: contract
+/// Not a type: Source markers retain typed overlap kind and index while actual validation computes
+///   diagnostics. JSON explicitly drops source locations and requires its own complete validation
+///   after import. Five authored forms include standalone grouped internal replacement and
+///   interposed markers. Exact shifted glyph spans and location-free imported findings require both
+///   real native producers and actual serde replay.
+/// State: [committed-files-read-only]
+/// Concurrency: [fresh-source-reads]
 #[test]
 fn invalid_overlap_points_are_diagnosed_once_each_at_their_own_locations() {
     use talkbank_model::{ChatParser, ErrorCode};
     fn check(parser: &impl ChatParser) {
-        let specs = talkbank_parser_tests::error_specs::load(workspace_root()).unwrap();
-        let spec = specs
-            .iter()
-            .find(|spec| spec.filename == "E373.md")
-            .unwrap();
-        for title in [
-            "Paired standalone CA points each retain their invalid index",
-            "Paired grouped CA points each retain their invalid index",
-            "Paired word-internal CA points each retain their invalid index",
-            "Replacement-word CA points retain their invalid indices",
-            "Interposed-word CA points retain their invalid indices",
+        for name in [
+            "paired-standalone-ca-points-each-retain-their-invalid-index.cha",
+            "paired-grouped-ca-points-each-retain-their-invalid-index.cha",
+            "paired-word-internal-ca-points-each-retain-their-invalid-ind.cha",
+            "replacement-word-ca-points-retain-their-invalid-indices.cha",
+            "interposed-word-ca-points-retain-their-invalid-indices.cha",
         ] {
-            let example = spec
-                .examples()
-                .iter()
-                .find(|example| example.title.as_deref() == Some(title))
-                .unwrap();
-            let source = example.chat.as_str();
+            let source =
+                talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E373/{name}"));
+            let source = source.as_str();
             let expected: Vec<_> = source
                 .match_indices(['⌈', '⌉'])
                 .map(|(start, glyph)| {
@@ -44,11 +53,15 @@ fn invalid_overlap_points_are_diagnosed_once_each_at_their_own_locations() {
                 .unwrap();
             assert!(
                 errors.is_empty(),
-                "{} {title}: {:?}",
+                "{} {name}: {:?}",
                 parser.parser_name(),
                 errors.to_vec()
             );
-            file.validate_with_alignment(&errors, TranscriptName::Anonymous);
+            file.report(
+                talkbank_model::validation::ReportCoverage::complete(),
+                &errors,
+                TranscriptName::Anonymous,
+            );
             let findings: Vec<_> = errors
                 .into_vec()
                 .into_iter()
@@ -57,27 +70,31 @@ fn invalid_overlap_points_are_diagnosed_once_each_at_their_own_locations() {
             assert_eq!(
                 findings.len(),
                 2,
-                "{} {title}: {findings:?}",
+                "{} {name}: {findings:?}",
                 parser.parser_name()
             );
             let spans: Vec<_> = findings.iter().map(|error| error.location.span()).collect();
             assert_eq!(
                 spans,
                 expected.into_iter().map(Some).collect::<Vec<_>>(),
-                "{} {title}",
+                "{} {name}",
                 parser.parser_name()
             );
             let wire = serde_json::to_value(&file).unwrap();
             let mut restored: talkbank_model::model::ChatFile =
-                serde_json::from_value(wire).unwrap();
+                talkbank_parser_tests::test_error::json_import(&(wire).to_string()).unwrap();
             let errors = ErrorCollector::new();
-            restored.validate_with_alignment(&errors, TranscriptName::Anonymous);
+            restored.report(
+                talkbank_model::validation::ReportCoverage::complete(),
+                &errors,
+                TranscriptName::Anonymous,
+            );
             let findings: Vec<_> = errors
                 .into_vec()
                 .into_iter()
                 .filter(|error| error.code == ErrorCode::InvalidOverlapIndex)
                 .collect();
-            assert_eq!(findings.len(), 2, "JSON {} {title}", parser.parser_name());
+            assert_eq!(findings.len(), 2, "JSON {} {name}", parser.parser_name());
             assert!(findings.iter().all(|error| error.location.span().is_none()));
         }
     }
@@ -100,6 +117,15 @@ struct Expected {
     estimated_onset_ms: Option<u64>,
 }
 
+/// Guards: Indexed overlap extraction preserves native marker kind positions and region indices
+/// Kind: transcript
+/// Not a type: Source markers retain typed overlap kind and index while actual validation computes
+///   diagnostics. JSON explicitly drops source locations and requires its own complete validation
+///   after import. The committed overlap reference supplies exact twelve standalone/internal
+///   markers four glyphs optional indices and five lexical regions. Those external bytes determine
+///   the actual extraction and display results.
+/// State: [committed-files-read-only]
+/// Concurrency: [fresh-source-reads]
 #[test]
 fn reference_indexed_overlaps_keep_kind_index_and_word_positions() {
     use talkbank_model::alignment::helpers::{ContentItem, walk_content};
@@ -150,12 +176,12 @@ fn reference_indexed_overlaps_keep_kind_index_and_word_positions() {
         walk_content(
             &utterance.main.content.content,
             None,
-            &mut |item| match item {
-                ContentItem::OverlapPoint(point) => {
+            // This authored control has standalone and intra-word markers.
+            &mut |item| {
+                if let ContentItem::OverlapPoint(point) = item {
                     check_point(point);
                     placements[0] += 1;
-                }
-                ContentItem::Word(word) => {
+                } else if let ContentItem::Word(word) = item {
                     for content in word.content() {
                         if let WordContent::OverlapPoint(point) = content {
                             check_point(point);
@@ -163,7 +189,6 @@ fn reference_indexed_overlaps_keep_kind_index_and_word_positions() {
                         }
                     }
                 }
-                _ => {} // This authored control has standalone and intra-word markers.
             },
         );
         let info = extract_overlap_info(&utterance.main.content.content);
@@ -192,20 +217,32 @@ fn reference_indexed_overlaps_keep_kind_index_and_word_positions() {
     );
 }
 
+/// Guards: overlap onsets preserve unpaired and wordless source observations.
+/// Kind: wire
+/// Not a type: A located overlap token can occur without a paired or word-bearing owner, and extraction must preserve those concrete observations instead of inventing a word.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_overlap_onsets_preserve_unpaired_and_wordless_observations() {
     let source =
         std::fs::read_to_string(workspace_root().join("corpus/reference/ca/overlap-onsets.cha"))
             .expect("authored overlap reference");
     let parser = TreeSitterParser::new().expect("parser");
-    let mut file = strict_parse(parser.parse_chat_file(&source)).expect("reference parses");
-    let errors = ErrorCollector::new();
-    file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-    assert!(
-        errors.is_empty(),
-        "reference validates: {:?}",
-        errors.to_vec()
+    let file = strict_parse(parser.parse_chat_file(&source)).expect("reference parses");
+    let file = file.align().observe_validation(
+        talkbank_model::RuleSelection::new(),
+        &talkbank_model::NullErrorSink,
+        TranscriptName::Anonymous,
     );
+    let errors = file.validation_diagnostics();
+    // The reference marks onsets on purpose, three of them with no partner:
+    // the overlap relation warns about exactly those, and nothing else fires.
+    assert!(
+        talkbank_parser_tests::from_source::beyond_overlap_pairing_warnings(errors).is_empty(),
+        "reference validates: {:?}",
+        errors
+    );
+    assert_eq!(errors.len(), 3, "three unpartnered onsets: {errors:?}");
     let expected = [
         Expected {
             words: 2,

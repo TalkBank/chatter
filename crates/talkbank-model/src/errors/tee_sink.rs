@@ -16,7 +16,7 @@ impl<'a, Primary: ErrorSink + ?Sized, Secondary: ErrorSink + ?Sized>
     TeeErrorSink<'a, Primary, Secondary>
 {
     /// Create a tee sink that forwards errors to both downstream sinks.
-    pub fn new(primary: &'a Primary, secondary: &'a Secondary) -> Self {
+    pub const fn new(primary: &'a Primary, secondary: &'a Secondary) -> Self {
         Self { primary, secondary }
     }
 }
@@ -26,8 +26,13 @@ impl<Primary: ErrorSink + ?Sized, Secondary: ErrorSink + ?Sized> ErrorSink
 {
     /// Forward each error to both downstream sinks.
     fn report(&self, error: ParseError) {
-        self.primary.report(error.clone());
+        self.primary.report_ref(&error);
         self.secondary.report(error);
+    }
+
+    fn report_ref(&self, error: &ParseError) {
+        self.primary.report_ref(error);
+        self.secondary.report_ref(error);
     }
 }
 
@@ -37,25 +42,56 @@ mod tests {
 
     use crate::{
         DiagnosticLocation, ErrorCode, ErrorCollector, ErrorContext, ErrorSink, ParseError,
-        Severity, TeeErrorSink,
+        TeeErrorSink,
     };
 
-    /// Tee sinks should forward diagnostics to both downstream sinks.
+    /// Guards: A tee preserves the complete finding on separate borrowed and owned sinks.
+    /// Kind: contract
+    /// Not a type: The first observer must see the actual diagnostic by reference.
+    ///   The retaining sink must receive that diagnostic in order, including when
+    ///   the producer itself borrows it.
+    /// State: Two private in-memory sinks and the original diagnostic bytes.
+    /// Concurrency: none
     #[test]
     fn tee_sink_reports_to_both_downstreams() {
-        let primary = ErrorCollector::new();
-        let secondary = ErrorCollector::new();
-        let tee = TeeErrorSink::new(&primary, &secondary);
+        /// Keeps what it was lent apart from what it was given, so the test
+        /// can say the tee only ever lends to its first observer.
+        #[derive(Default)]
+        struct BorrowObserver {
+            borrowed: ErrorCollector,
+            owned: ErrorCollector,
+        }
 
-        tee.report(ParseError::new(
+        impl ErrorSink for BorrowObserver {
+            fn report(&self, error: ParseError) {
+                self.owned.report(error);
+            }
+
+            fn report_ref(&self, error: &ParseError) {
+                self.borrowed.report_ref(error);
+            }
+        }
+
+        let primary = BorrowObserver::default();
+        let retained = ErrorCollector::new();
+        let tee = TeeErrorSink::new(&primary, &retained);
+
+        let first = ParseError::new(
             ErrorCode::InternalError,
-            Severity::Error,
             DiagnosticLocation::from_offsets(0, 1),
             ErrorContext::new("test", crate::Span::new(0, 1), "t"),
-            "test error",
-        ));
+            "producer failure",
+        );
+        let second = ParseError::at_span(
+            ErrorCode::MissingEndHeader,
+            crate::Span::new(4, 4),
+            "missing @End",
+        );
+        tee.report(first.clone());
+        tee.report_ref(&second);
 
-        assert_eq!(primary.len(), 1);
-        assert_eq!(secondary.len(), 1);
+        assert!(primary.owned.is_empty());
+        assert_eq!(primary.borrowed.into_vec(), [first.clone(), second.clone()]);
+        assert_eq!(retained.into_vec(), [first, second]);
     }
 }

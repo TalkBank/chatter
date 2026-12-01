@@ -1,8 +1,8 @@
 //! `SemanticDiff` implementations for container and wrapper types.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //!
 //! Design note: sequence containers intentionally prefer element-level diffs
 //! before length-only diffs. This keeps reports focused on the first semantic
@@ -34,10 +34,22 @@ impl<T: SemanticDiff> SemanticDiff for Option<T> {
             (Some(left), Some(right)) => left.semantic_diff_into(right, path, report, ctx),
             (None, None) => {}
             (Some(_), None) => {
-                report.push_with_context(path, SemanticDiffKind::ValueMismatch, "Some", "None", ctx)
+                report.push_with_context(
+                    path,
+                    SemanticDiffKind::ValueMismatch,
+                    "Some",
+                    "None",
+                    ctx,
+                );
             }
             (None, Some(_)) => {
-                report.push_with_context(path, SemanticDiffKind::ValueMismatch, "None", "Some", ctx)
+                report.push_with_context(
+                    path,
+                    SemanticDiffKind::ValueMismatch,
+                    "None",
+                    "Some",
+                    ctx,
+                );
             }
         }
     }
@@ -89,11 +101,52 @@ fn diff_sequence<T: SemanticDiff>(
     path.pop();
 }
 
+impl<T: SemanticDiff> SemanticDiff for [T] {
+    fn semantic_diff_into(
+        &self,
+        other: &Self,
+        path: &mut SemanticPath,
+        report: &mut SemanticDiffReport,
+        ctx: &mut SemanticDiffContext,
+    ) {
+        diff_sequence(self, other, path, report, ctx);
+    }
+}
+
 impl<T: SemanticDiff> SemanticDiff for Vec<T> {
     /// Diffs vectors by shared prefix first, then reports extra/missing tail.
     ///
     /// This ordering makes diagnostics point at the first true divergence
     /// rather than always emitting a top-level length mismatch.
+    fn semantic_diff_into(
+        &self,
+        other: &Self,
+        path: &mut SemanticPath,
+        report: &mut SemanticDiffReport,
+        ctx: &mut SemanticDiffContext,
+    ) {
+        diff_sequence(self.as_slice(), other.as_slice(), path, report, ctx);
+    }
+}
+
+impl<T: SemanticDiff> SemanticDiff for crate::model::dependent_tier::PhonTierBody<T> {
+    /// Mirrors the plain list a Phon tier body is on the wire: a tier that
+    /// declares nothing differs from a declared one as an empty list
+    /// differs from its elements.
+    fn semantic_diff_into(
+        &self,
+        other: &Self,
+        path: &mut SemanticPath,
+        report: &mut SemanticDiffReport,
+        ctx: &mut SemanticDiffContext,
+    ) {
+        diff_sequence(self.items(), other.items(), path, report, ctx);
+    }
+}
+
+impl<T: SemanticDiff> SemanticDiff for crate::model::NonEmptyVec<T> {
+    /// Mirrors `Vec<T>` diff semantics: a nonempty vector differs from
+    /// another exactly as its elements do.
     fn semantic_diff_into(
         &self,
         other: &Self,
@@ -129,7 +182,7 @@ where
 // Box
 // =============================================================================
 
-impl<T: SemanticDiff> SemanticDiff for Box<T> {
+impl<T: SemanticDiff + ?Sized> SemanticDiff for Box<T> {
     /// Delegates to the boxed value.
     fn semantic_diff_into(
         &self,

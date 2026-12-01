@@ -4,7 +4,7 @@
 //! relation indices (`1|2|SUBJ`, `2|1|AUX`, …) are 1-indexed positions into
 //! this sequence, **not** into [`MorTier::items`]. Concretely, each item
 //! contributes its main word, then each post-clitic (in serialized order),
-//! and the optional tier terminator becomes one final chunk with no lemma.
+//! and the tier terminator becomes one final chunk with no lemma.
 //!
 //! For the line
 //!
@@ -65,7 +65,8 @@ pub enum MorChunk<'a> {
 
 impl<'a> MorChunk<'a> {
     /// Classifies this chunk.
-    pub fn kind(&self) -> MorChunkKind {
+    #[must_use]
+    pub const fn kind(&self) -> MorChunkKind {
         match self {
             MorChunk::Main(_) => MorChunkKind::Main,
             MorChunk::PostClitic(_, _) => MorChunkKind::PostClitic,
@@ -77,7 +78,8 @@ impl<'a> MorChunk<'a> {
     ///
     /// For [`MorChunk::Main`] this returns the item's main word; for
     /// [`MorChunk::PostClitic`] it returns the post-clitic word.
-    pub fn word(&self) -> Option<&'a MorWord> {
+    #[must_use]
+    pub const fn word(&self) -> Option<&'a MorWord> {
         match self {
             MorChunk::Main(item) => Some(&item.main),
             MorChunk::PostClitic(_, clitic) => Some(clitic),
@@ -90,6 +92,7 @@ impl<'a> MorChunk<'a> {
     /// `None` for terminators, which carry only punctuation text. Use
     /// `terminator_text` when a terminator's literal text is needed
     /// (e.g. for hover display).
+    #[must_use]
     pub fn lemma(&self) -> Option<&'a str> {
         self.word().map(|w| w.lemma.as_str())
     }
@@ -100,7 +103,8 @@ impl<'a> MorChunk<'a> {
     /// `PostClitic` chunks, useful when projecting a chunk back through the
     /// main↔mor alignment (which is keyed by `%mor` *item* index). `None`
     /// for a terminator because terminators are tier-level, not item-level.
-    pub fn host_item(&self) -> Option<&'a Mor> {
+    #[must_use]
+    pub const fn host_item(&self) -> Option<&'a Mor> {
         match self {
             MorChunk::Main(item) | MorChunk::PostClitic(item, _) => Some(*item),
             MorChunk::Terminator(_) => None,
@@ -110,10 +114,62 @@ impl<'a> MorChunk<'a> {
     /// The typed terminator, or `None` for a word chunk.
     ///
     /// Complements [`Self::lemma`] for the terminator case.
-    pub fn terminator(&self) -> Option<&'a crate::model::content::Terminator> {
+    #[must_use]
+    pub const fn terminator(&self) -> Option<&'a crate::model::content::Terminator> {
         match self {
             MorChunk::Terminator(t) => Some(*t),
-            _ => None,
+            MorChunk::Main(_) | MorChunk::PostClitic(..) => None,
         }
+    }
+}
+
+/// A canonical chunk retains its source index, host and borrowed payload.
+#[derive(Clone, Copy, Debug)]
+pub struct MorChunkPosition<'a> {
+    index: crate::alignment::MorChunkIndex,
+    host: Option<crate::alignment::MorItemIndex>,
+    chunk: MorChunk<'a>,
+}
+impl<'a> MorChunkPosition<'a> {
+    pub(super) const fn new(
+        index: usize,
+        host: Option<crate::alignment::MorItemIndex>,
+        chunk: MorChunk<'a>,
+    ) -> Self {
+        Self {
+            index: crate::alignment::MorChunkIndex::new(index),
+            host,
+            chunk,
+        }
+    }
+    /// This chunk's position in its producing tier.
+    #[must_use]
+    pub const fn index(self) -> crate::alignment::MorChunkIndex {
+        self.index
+    }
+    /// The actual item hosting this chunk, absent for a terminator.
+    #[must_use]
+    pub const fn host(self) -> Option<crate::alignment::MorItemIndex> {
+        self.host
+    }
+    /// The original borrowed chunk.
+    #[must_use]
+    pub const fn chunk(self) -> MorChunk<'a> {
+        self.chunk
+    }
+}
+
+impl crate::model::WriteChat for MorChunk<'_> {
+    fn write_chat<W: crate::model::ChatWriter>(&self, writer: &mut W) -> Result<(), W::Error> {
+        match self {
+            Self::Main(item) => item.main.write_chat(writer),
+            Self::PostClitic(_, word) => word.write_chat(writer),
+            Self::Terminator(terminator) => terminator.write_chat(writer),
+        }
+    }
+}
+impl std::fmt::Display for MorChunk<'_> {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        crate::model::WriteChat::write_chat(self, out)
     }
 }

@@ -6,13 +6,8 @@
 //! HTTP 5xx, malformed model content, and empty `choices`. The retry test
 //! pins the attempt count via the mock's hit counter.
 //!
-//! Per the standing rule, these tests are the FIRST thing written for this
-//! crate (RED before any implementation).
-//!
-//! The crate denies `unwrap_used` / `expect_used` / `panic` for long-lived
-//! code, but the standing rules allow panicking assertion idioms in test
-//! code, so those lints are relaxed for this test target only.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! The workspace denies `unwrap_used` / `expect_used` / `panic` here as in
+//! production code, so each test returns `Result` and propagates failures.
 
 use httpmock::{Method, MockServer};
 
@@ -20,7 +15,7 @@ use talkbank_llm::{ApiKey, HttpJudgmentProvider, HttpProviderConfig, RetryCount,
 use talkbank_model::SpeakerCode;
 use talkbank_transform::speaker_id::DonorCode;
 use talkbank_transform::speaker_id::{
-    EndpointUrl, JudgmentError, JudgmentProvider, JudgmentRequest, ModelId, SessionId,
+    AdultRole, EndpointUrl, JudgmentError, JudgmentProvider, JudgmentRequest, ModelId, SessionId,
     SpeakerVerdict,
 };
 
@@ -70,193 +65,34 @@ fn config_for(server: &MockServer, max_retries: RetryCount) -> HttpProviderConfi
     }
 }
 
+// Test concurrency talkbank-llm-http-provider-tests-isolation: independent ephemeral loopback
+// servers isolate requests. Cases run sequentially inside their test and every provider is dropped
+// with its local server.
+
+// Test state talkbank-llm-http-provider-tests-state: each adapter contract owns an isolated
+// loopback httpmock server and real ureq Agent. The status matrix observes actual request counts;
+// no paid endpoint or environment credential is consulted.
+
 /// A 200 with a well-formed completion whose content is `HOLISTIC_JSON`
 /// parses into a `HolisticJudgment` with the expected mapping.
+/// Guards: The HTTP adapter sends the configured authenticated JSON request and admits the response
+///   judgment.
+/// Kind: contract
+/// Not a type: The HTTP adapter classifies actual statuses before the private consuming `RetryBudget`
+///   policy. Pure retry matrices and response-decoding cases use finite scripted outcomes or
+///   literal bytes in the library tests. The actual loopback POST must match URL auth model zero
+///   temperature response format and messages, returning the expected adult mapping in exactly one
+///   call.
+/// State: [talkbank-llm-http-provider-tests-state]
+/// Concurrency: [talkbank-llm-http-provider-tests-isolation]
 #[test]
-fn judge_parses_canned_completion() {
+fn judge_parses_canned_completion() -> Result<(), Box<dyn std::error::Error>> {
     let server = MockServer::start();
     let mock = server.mock(|when, then| {
-        when.method(Method::POST).path(COMPLETIONS_PATH);
-        then.status(200).json_body(serde_json::json!({
-            "choices": [
-                { "message": { "role": "assistant", "content": HOLISTIC_JSON } }
-            ]
-        }));
-    });
-
-    let provider = HttpJudgmentProvider::new(config_for(&server, RetryCount(0)));
-    let judgment = provider
-        .judge(&minimal_request())
-        .expect("judge should parse the canned completion");
-
-    mock.assert();
-    assert!(
-        judgment.merge_applicable,
-        "merge_applicable must be true per the canned JSON"
-    );
-    assert_eq!(
-        judgment.speaker_mapping.get(&DonorCode("PAR1".into())),
-        Some(&SpeakerVerdict::Adult),
-        "PAR1 must map to the adult verdict"
-    );
-}
-
-/// The POSTed request body must carry the configured model, a zero
-/// temperature, and a non-empty messages array.
-#[test]
-fn request_body_has_model_and_temperature_zero() {
-    let server = MockServer::start();
-    let mock = server.mock(|when, then| {
-        when.method(Method::POST)
-            .path(COMPLETIONS_PATH)
-            // Partial JSON match: model + temperature must be present.
-            .json_body_includes(r#"{"model":"deepseek-v4-flash","temperature":0}"#)
-            // The serialized request must contain a messages array key.
+        when.method(Method::POST).path(COMPLETIONS_PATH)
+            .header("authorization", "Bearer sk-test-123")
+            .json_body_includes(r#"{"model":"deepseek-v4-flash","temperature":0,"response_format":{"type":"json_object"}}"#)
             .body_includes("\"messages\"");
-        then.status(200).json_body(serde_json::json!({
-            "choices": [
-                { "message": { "role": "assistant", "content": HOLISTIC_JSON } }
-            ]
-        }));
-    });
-
-    let provider = HttpJudgmentProvider::new(config_for(&server, RetryCount(0)));
-    provider
-        .judge(&minimal_request())
-        .expect("judge should succeed with the canned completion");
-
-    // Exactly one request matching the body expectations was made.
-    mock.assert_calls(1);
-}
-
-/// An HTTP 500 maps to `JudgmentError::Provider`.
-#[test]
-fn http_500_is_provider_error() {
-    let server = MockServer::start();
-    let _mock = server.mock(|when, then| {
-        when.method(Method::POST).path(COMPLETIONS_PATH);
-        then.status(500).body("upstream exploded");
-    });
-
-    let provider = HttpJudgmentProvider::new(config_for(&server, RetryCount(0)));
-    let err = provider
-        .judge(&minimal_request())
-        .expect_err("a 500 must be an error");
-    assert!(
-        matches!(err, JudgmentError::Provider(_)),
-        "a 500 must map to Provider, got {err:?}"
-    );
-}
-
-/// A 200 whose model content is not valid holistic JSON maps to
-/// `JudgmentError::MalformedResponse`.
-#[test]
-fn malformed_content_is_malformed_response() {
-    let server = MockServer::start();
-    let _mock = server.mock(|when, then| {
-        when.method(Method::POST).path(COMPLETIONS_PATH);
-        then.status(200).json_body(serde_json::json!({
-            "choices": [
-                { "message": { "role": "assistant", "content": "not json" } }
-            ]
-        }));
-    });
-
-    let provider = HttpJudgmentProvider::new(config_for(&server, RetryCount(0)));
-    let err = provider
-        .judge(&minimal_request())
-        .expect_err("non-JSON content must be an error");
-    assert!(
-        matches!(err, JudgmentError::MalformedResponse(_)),
-        "non-JSON content must map to MalformedResponse, got {err:?}"
-    );
-}
-
-/// A 200 with an empty `choices` array maps to `JudgmentError::Provider`.
-#[test]
-fn empty_choices_is_provider_error() {
-    let server = MockServer::start();
-    let _mock = server.mock(|when, then| {
-        when.method(Method::POST).path(COMPLETIONS_PATH);
-        then.status(200)
-            .json_body(serde_json::json!({ "choices": [] }));
-    });
-
-    let provider = HttpJudgmentProvider::new(config_for(&server, RetryCount(0)));
-    let err = provider
-        .judge(&minimal_request())
-        .expect_err("empty choices must be an error");
-    assert!(
-        matches!(err, JudgmentError::Provider(_)),
-        "empty choices must map to Provider, got {err:?}"
-    );
-}
-
-/// A persistent 5xx is retried `max_retries` additional times, then fails
-/// with a Provider error. The mock must have been hit `1 + max_retries`
-/// times total.
-#[test]
-fn retries_then_fails_on_persistent_5xx() {
-    let server = MockServer::start();
-    let mock = server.mock(|when, then| {
-        when.method(Method::POST).path(COMPLETIONS_PATH);
-        then.status(503).body("still down");
-    });
-
-    let max_retries = RetryCount(2);
-    let provider = HttpJudgmentProvider::new(config_for(&server, max_retries));
-    let err = provider
-        .judge(&minimal_request())
-        .expect_err("persistent 5xx must fail");
-    assert!(
-        matches!(err, JudgmentError::Provider(_)),
-        "persistent 5xx must map to Provider, got {err:?}"
-    );
-
-    // One initial attempt plus max_retries retries.
-    assert_eq!(
-        mock.calls(),
-        1 + max_retries.0 as usize,
-        "must attempt 1 + max_retries times on persistent 5xx"
-    );
-}
-
-/// A 4xx client error (bad request, auth failure, etc.) must NOT be retried:
-/// the provider returns immediately after a single call. Guards the policy
-/// that only transport errors and 5xx are retryable; retrying a 4xx would
-/// hammer an endpoint on an unrecoverable client error.
-#[test]
-fn client_error_4xx_is_not_retried() {
-    let server = MockServer::start();
-    let mock = server.mock(|when, then| {
-        when.method(Method::POST).path(COMPLETIONS_PATH);
-        then.status(400).body("bad request");
-    });
-
-    let max_retries = RetryCount(3);
-    let provider = HttpJudgmentProvider::new(config_for(&server, max_retries));
-    let err = provider
-        .judge(&minimal_request())
-        .expect_err("4xx must fail");
-    assert!(
-        matches!(err, JudgmentError::Provider(_)),
-        "4xx must map to Provider, got {err:?}"
-    );
-
-    // 4xx is fatal: exactly one attempt, no retries despite max_retries=3.
-    assert_eq!(mock.calls(), 1, "4xx must not be retried");
-}
-
-/// When an API key is configured the provider sends an
-/// `Authorization: Bearer <key>` header. This is asserted with the header
-/// matcher so a regression in auth wiring fails loudly.
-#[test]
-fn sends_bearer_auth_header_when_key_present() {
-    let server = MockServer::start();
-    let mock = server.mock(|when, then| {
-        when.method(Method::POST)
-            .path(COMPLETIONS_PATH)
-            .header("authorization", "Bearer sk-test-123");
         then.status(200).json_body(serde_json::json!({
             "choices": [
                 { "message": { "role": "assistant", "content": HOLISTIC_JSON } }
@@ -267,9 +103,48 @@ fn sends_bearer_auth_header_when_key_present() {
     let mut config = config_for(&server, RetryCount(0));
     config.api_key = Some(ApiKey("sk-test-123".into()));
     let provider = HttpJudgmentProvider::new(config);
-    provider
+    let judgment = provider
         .judge(&minimal_request())
-        .expect("judge should succeed and carry the auth header");
+        .map_err(|error| format!("judge should parse the canned completion: {error:?}"))?;
 
     mock.assert_calls(1);
+    assert!(
+        judgment.merge_applicable(),
+        "merge_applicable must be true per the canned JSON"
+    );
+    assert_eq!(
+        judgment.speaker_mapping().get(&DonorCode("PAR1".into())),
+        Some(&SpeakerVerdict::Adult(AdultRole::Inv)),
+        "PAR1 must map to the adult verdict"
+    );
+    Ok(())
+}
+
+/// An HTTP 500 maps to `JudgmentError::Provider`.
+/// Guards: Actual HTTP statuses are classified into the retryable and fatal outcomes used by
+///   policy.
+/// Kind: contract
+/// Not a type: The HTTP adapter classifies actual statuses before the private consuming `RetryBudget`
+///   policy. Pure retry matrices and response-decoding cases use finite scripted outcomes or
+///   literal bytes in the library tests. Loopback 500 must cause three attempts with budget two
+///   while 400 must cause one despite budget three; both yield Provider refusal.
+/// State: [talkbank-llm-http-provider-tests-state]
+/// Concurrency: [talkbank-llm-http-provider-tests-isolation]
+#[test]
+fn http_500_is_provider_error() -> Result<(), Box<dyn std::error::Error>> {
+    for (status, retries, expected_calls) in [(500, 2, 3), (400, 3, 1)] {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(Method::POST).path(COMPLETIONS_PATH);
+            then.status(status).body("endpoint refusal");
+        });
+        let provider = HttpJudgmentProvider::new(config_for(&server, RetryCount(retries)));
+        let error = provider
+            .judge(&minimal_request())
+            .err()
+            .ok_or("HTTP refusal")?;
+        assert!(matches!(error, JudgmentError::Provider(_)));
+        assert_eq!(mock.calls(), expected_calls);
+    }
+    Ok(())
 }

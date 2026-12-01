@@ -10,7 +10,7 @@
 //!   own words and its `TextKind`, exactly like the simple family.
 //! - `@Birth of` / `@Birthplace of` / `@L1 of`: TWO content children, a
 //!   `speaker` at `child_2` and the value at `child_4` (both model an optional
-//!   `header_gap` at `child_1`). Read speaker first; a failed speaker returns
+//!   `header_gap` at `child_1`, whose absence is E777). Read speaker first; a failed speaker returns
 //!   its recovery before reading the value. [`participant_header`] owns the
 //!   two slots and builds through the `QualifiedKind` for all three.
 //! - `@Comment`: the `text_with_bullets_and_pics` content child (`child_2`) fed
@@ -36,24 +36,27 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Transcription_Header>
 
 use crate::error::ErrorSink;
-use crate::generated_traversal::{
-    AsRawNode, BirthOfHeaderNode, BirthplaceOfHeaderNode, CommentHeaderNode, L1OfHeaderNode,
-    NamedKind, NumberHeaderNode, OptionsHeaderNode, RecordingQualityHeaderNode, SourceBound,
-    SourceBoundKind, SourceField, SourceRecovery, SpeakerNode, TranscriptionHeaderNode,
+use crate::generated_views::{
+    AsRawNode, BirthOfHeaderNode, BirthplaceOfHeaderNode, CommentHeaderNode, DateContentsNode,
+    FreeTextNode, L1OfHeaderNode, LanguageCodeNode, NumberHeaderNode, NumberOptionNode,
+    OptionsContentsNode, OptionsHeaderNode, RecordingQualityHeaderNode, RecordingQualityOptionNode,
+    SourceBound, SourceMember, SpeakerNode, TextWithBulletsAndPicsNode, TranscriptionHeaderNode,
+    TranscriptionOptionNode,
 };
 use crate::model::{
-    self, ChatOptionFlags, Header, PlainKind, QualifiedKind, StructuredKind, TextKind,
+    self, ChatOptionFlags, Header, ParticipantGap, PlainKind, QualifiedKind, StructuredKind,
+    TextKind,
 };
-use crate::node_types::*;
+use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::bullet_content::parse_bullet_content;
 use crate::parser::tree_parsing::parser_helpers::{
-    Body, ContentReadError, ContentSlot, HeaderSite, read_body, read_source_content,
-    surface_displaced,
+    Body, ContentReadError, ContentSlot, HeaderSite, read_view_body, read_view_content,
 };
+use crate::parser::typed_cst::BoundKind;
 use talkbank_model::ParseOutcome;
 
 use super::simple::content_header;
-use crate::parser::typed_cst::{AnyKindSlot, AnySelectedKindSlot};
+use crate::parser::typed_cst::report_admission;
 
 /// Why an `@Comment` whose nonblank body lowered to blank content is refused.
 const COMMENT_LOST_CONTENT: &str = "@Comment content lowered to nothing";
@@ -64,18 +67,14 @@ pub(super) fn comment<'tree>(
     typed: SourceBound<'tree, '_, CommentHeaderNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<Header> {
-    let site = HeaderSite::bound(typed);
     // The ordinary envelope proves this composite bullet body present.
     // Nested bullet recovery and source-read failures remain independent.
-    let children = match crate::parser::typed_cst::report_admission(
-        crate::parser::typed_cst::extract_envelope(typed),
-        site.actual(),
-        site.input(),
-        errors,
-    ) {
-        Ok(children) => children,
-        Err(_) => return ParseOutcome::Rejected,
+    let view = crate::generated_views::comment_header::SourceView::of(typed)
+        .map_err(crate::CstFailure::from);
+    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+        return ParseOutcome::Rejected;
     };
+    let site = HeaderSite::from_walk(view.walk());
     // The body is optional in the grammar; an omitted or blank one is the
     // one empty-content state, refused by validation (E553). An ERROR where
     // the body belongs is unparsable text, the whole-tree backstop's to
@@ -84,7 +83,12 @@ pub(super) fn comment<'tree>(
         missing: "Missing @Comment content",
         suggested_fix: None,
     };
-    let header = match read_body(&site, children.field_child_2().slot(), &words, errors) {
+    let header = match read_view_body::<TextWithBulletsAndPicsNode>(
+        &site,
+        view.body().part2(),
+        &words,
+        errors,
+    ) {
         Ok(Body::Empty(separator)) => {
             PlainKind::Structured(StructuredKind::Comment).empty(separator)
         }
@@ -119,12 +123,7 @@ pub(super) fn comment<'tree>(
         }
         Err(failure) => return failure.into_outcome(&site, errors),
     };
-    surface_displaced(
-        &children.children().unexpected,
-        COMMENT_HEADER,
-        typed.source(),
-        errors,
-    );
+    site.surface_displaced(errors);
     ParseOutcome::parsed(header)
 }
 
@@ -133,20 +132,15 @@ pub(super) fn number<'tree>(
     typed: SourceBound<'tree, '_, NumberHeaderNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<Header> {
-    let site = HeaderSite::bound(typed);
-    let children = match crate::parser::typed_cst::report_admission(
-        crate::parser::typed_cst::extract_envelope(typed),
-        site.actual(),
-        site.input(),
-        errors,
-    ) {
-        Ok(children) => children,
-        Err(_) => return ParseOutcome::Rejected,
+    let view = crate::generated_views::number_header::SourceView::of(typed)
+        .map_err(crate::CstFailure::from);
+    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+        return ParseOutcome::Rejected;
     };
-    content_header(
+    let site = HeaderSite::from_walk(view.walk());
+    content_header::<NumberOptionNode>(
         &site,
-        children.field_child_2().slot(),
-        &children.children().unexpected,
+        view.body().part2(),
         &ContentSlot {
             missing: "Missing @Number option",
             suggested_fix: Some("Use @Number:\t1|2|3|4|5|more|audience"),
@@ -162,20 +156,15 @@ pub(super) fn recording_quality<'tree>(
     typed: SourceBound<'tree, '_, RecordingQualityHeaderNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<Header> {
-    let site = HeaderSite::bound(typed);
-    let children = match crate::parser::typed_cst::report_admission(
-        crate::parser::typed_cst::extract_envelope(typed),
-        site.actual(),
-        site.input(),
-        errors,
-    ) {
-        Ok(children) => children,
-        Err(_) => return ParseOutcome::Rejected,
+    let view = crate::generated_views::recording_quality_header::SourceView::of(typed)
+        .map_err(crate::CstFailure::from);
+    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+        return ParseOutcome::Rejected;
     };
-    content_header(
+    let site = HeaderSite::from_walk(view.walk());
+    content_header::<RecordingQualityOptionNode>(
         &site,
-        children.field_child_2().slot(),
-        &children.children().unexpected,
+        view.body().part2(),
         &ContentSlot {
             missing: "Missing @Recording Quality option",
             suggested_fix: Some("Use @Recording Quality:\t1|2|3|4|5"),
@@ -191,20 +180,15 @@ pub(super) fn transcription<'tree>(
     typed: SourceBound<'tree, '_, TranscriptionHeaderNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<Header> {
-    let site = HeaderSite::bound(typed);
-    let children = match crate::parser::typed_cst::report_admission(
-        crate::parser::typed_cst::extract_envelope(typed),
-        site.actual(),
-        site.input(),
-        errors,
-    ) {
-        Ok(children) => children,
-        Err(_) => return ParseOutcome::Rejected,
+    let view = crate::generated_views::transcription_header::SourceView::of(typed)
+        .map_err(crate::CstFailure::from);
+    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+        return ParseOutcome::Rejected;
     };
-    content_header(
+    let site = HeaderSite::from_walk(view.walk());
+    content_header::<TranscriptionOptionNode>(
         &site,
-        children.field_child_2().slot(),
-        &children.children().unexpected,
+        view.body().part2(),
         &ContentSlot {
             missing: "Missing @Transcription option",
             suggested_fix: Some("Use a valid @Transcription option value"),
@@ -214,36 +198,38 @@ pub(super) fn transcription<'tree>(
     )
 }
 
-/// Read a participant-qualified header: the speaker first (a refusal
-/// returns without reading the value, preserving diagnostic order), then the
-/// grammar-optional value once ([`read_body`]), then the kind's own
-/// constructor: its empty state naming the participant, or its header for
-/// the participant and the value. Only the generated speaker kind can supply
-/// participant text. Generic over each slot's recovery payloads, as the slot
-/// readers are.
-fn participant_header<'value, 'tree: 'value, 'source, 'w, V, MS, ES, AS, MV, EV>(
-    site: &HeaderSite<'tree, 'source>,
-    speaker: SourceField<'value, 'tree, 'source, AnyKindSlot<SpeakerNode<'tree>, MS, ES, AS>>,
-    speaker_words: &'w ContentSlot<'w>,
-    value: SourceField<'value, 'tree, 'source, Option<AnySelectedKindSlot<V, MV, EV>>>,
+/// Read the source-bound speaker before the optional value. Admission keeps
+/// each header's missing-speaker policy separate from its value policy.
+fn participant_header<'tree, 'source, 'w, V>(
+    site: &HeaderSite<'_, 'tree, 'source>,
+    participant: ParticipantSlots<'tree, 'source, 'w>,
+    value: SourceMember<'tree, 'source>,
     value_words: &'w ContentSlot<'w>,
     errors: &impl ErrorSink,
     kind: QualifiedKind,
 ) -> Result<Header, ContentReadError<'source, 'w>>
 where
-    V: SourceBoundKind<'tree> + NamedKind,
-    MS: SourceRecovery<'value, 'tree, 'source>,
-    ES: SourceRecovery<'value, 'tree, 'source>,
-    AS: crate::generated_traversal::Absence,
-    MV: SourceRecovery<'value, 'tree, 'source>,
-    EV: SourceRecovery<'value, 'tree, 'source>,
+    V: BoundKind<'tree>,
 {
-    let participant =
-        model::SpeakerCode::new(read_source_content(site, speaker, speaker_words, errors)?);
-    Ok(match read_body(site, value, value_words, errors)? {
-        Body::Empty(separator) => kind.empty(participant, separator),
-        Body::Written { text, .. } => kind.header(participant, text),
-    })
+    let speaker =
+        read_view_content::<SpeakerNode>(site, participant.speaker, participant.words, errors)?;
+    let gap = match participant.gap {
+        SourceMember::Absent => ParticipantGap::Missing(span_of(speaker.raw_node())),
+        SourceMember::Present(_) | SourceMember::Missing(_) => ParticipantGap::Written,
+    };
+    let participant = model::SpeakerCode::new(speaker.text());
+    Ok(
+        match read_view_body::<V>(site, value, value_words, errors)? {
+            Body::Empty(separator) => kind.empty(participant, gap, separator, errors),
+            Body::Written { text, .. } => kind.header(participant, gap, text, errors),
+        },
+    )
+}
+
+struct ParticipantSlots<'tree, 'source, 'w> {
+    gap: SourceMember<'tree, 'source>,
+    speaker: SourceMember<'tree, 'source>,
+    words: &'w ContentSlot<'w>,
 }
 
 /// `@Birth of` -> `Header::Birth`.
@@ -251,16 +237,24 @@ pub(super) fn birth_of<'tree>(
     typed: SourceBound<'tree, '_, BirthOfHeaderNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<Header> {
-    let site = HeaderSite::bound(typed);
-    let children = typed.extract();
-    let header = match participant_header(
+    let view = crate::generated_views::birth_of_header::SourceView::of(typed)
+        .map_err(crate::CstFailure::from);
+    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+        return ParseOutcome::Rejected;
+    };
+    let site = HeaderSite::from_walk(view.walk());
+    let children = view.body();
+    let header = match participant_header::<DateContentsNode>(
         &site,
-        children.field_child_2().slot(),
-        &ContentSlot {
-            missing: "Missing participant code in @Birth of header",
-            suggested_fix: None,
+        ParticipantSlots {
+            gap: children.part1(),
+            speaker: children.speaker(),
+            words: &ContentSlot {
+                missing: "Missing participant code in @Birth of header",
+                suggested_fix: None,
+            },
         },
-        children.field_child_4().slot(),
+        children.part4(),
         &ContentSlot {
             missing: "Missing date value in @Birth of header",
             suggested_fix: None,
@@ -271,12 +265,7 @@ pub(super) fn birth_of<'tree>(
         Ok(header) => ParseOutcome::parsed(header),
         Err(failure) => failure.into_outcome(&site, errors),
     };
-    surface_displaced(
-        &children.children().unexpected,
-        BIRTH_OF_HEADER,
-        typed.source(),
-        errors,
-    );
+    site.surface_displaced(errors);
     header
 }
 
@@ -285,16 +274,24 @@ pub(super) fn birthplace_of<'tree>(
     typed: SourceBound<'tree, '_, BirthplaceOfHeaderNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<Header> {
-    let site = HeaderSite::bound(typed);
-    let children = typed.extract();
-    let header = match participant_header(
+    let view = crate::generated_views::birthplace_of_header::SourceView::of(typed)
+        .map_err(crate::CstFailure::from);
+    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+        return ParseOutcome::Rejected;
+    };
+    let site = HeaderSite::from_walk(view.walk());
+    let children = view.body();
+    let header = match participant_header::<FreeTextNode>(
         &site,
-        children.field_child_2().slot(),
-        &ContentSlot {
-            missing: "Missing participant code in @Birthplace of header",
-            suggested_fix: None,
+        ParticipantSlots {
+            gap: children.part1(),
+            speaker: children.speaker(),
+            words: &ContentSlot {
+                missing: "Missing participant code in @Birthplace of header",
+                suggested_fix: None,
+            },
         },
-        children.field_child_4().slot(),
+        children.part4(),
         &ContentSlot {
             missing: "Missing place value in @Birthplace of header",
             suggested_fix: None,
@@ -305,12 +302,7 @@ pub(super) fn birthplace_of<'tree>(
         Ok(header) => ParseOutcome::parsed(header),
         Err(failure) => failure.into_outcome(&site, errors),
     };
-    surface_displaced(
-        &children.children().unexpected,
-        BIRTHPLACE_OF_HEADER,
-        typed.source(),
-        errors,
-    );
+    site.surface_displaced(errors);
     header
 }
 
@@ -320,16 +312,24 @@ pub(super) fn l1_of<'tree>(
     typed: SourceBound<'tree, '_, L1OfHeaderNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<Header> {
-    let site = HeaderSite::bound(typed);
-    let children = typed.extract();
-    let header = match participant_header(
+    let view = crate::generated_views::l1_of_header::SourceView::of(typed)
+        .map_err(crate::CstFailure::from);
+    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+        return ParseOutcome::Rejected;
+    };
+    let site = HeaderSite::from_walk(view.walk());
+    let children = view.body();
+    let header = match participant_header::<LanguageCodeNode>(
         &site,
-        children.field_child_2().slot(),
-        &ContentSlot {
-            missing: "Missing participant code in @L1 of header",
-            suggested_fix: None,
+        ParticipantSlots {
+            gap: children.part1(),
+            speaker: children.speaker(),
+            words: &ContentSlot {
+                missing: "Missing participant code in @L1 of header",
+                suggested_fix: None,
+            },
         },
-        children.field_child_4().slot(),
+        children.part4(),
         &ContentSlot {
             missing: "Missing language value in @L1 of header",
             suggested_fix: None,
@@ -340,12 +340,7 @@ pub(super) fn l1_of<'tree>(
         Ok(header) => ParseOutcome::parsed(header),
         Err(failure) => failure.into_outcome(&site, errors),
     };
-    surface_displaced(
-        &children.children().unexpected,
-        L1_OF_HEADER,
-        typed.source(),
-        errors,
-    );
+    site.surface_displaced(errors);
     header
 }
 
@@ -360,26 +355,18 @@ pub(super) fn options<'tree>(
     typed: SourceBound<'tree, '_, OptionsHeaderNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<Header> {
-    let site = HeaderSite::bound(typed);
-    let Ok(children) = crate::parser::typed_cst::report_admission(
-        crate::parser::typed_cst::extract_envelope(typed),
-        site.actual(),
-        site.input(),
-        errors,
-    ) else {
+    let view = crate::generated_views::options_header::SourceView::of(typed)
+        .map_err(crate::CstFailure::from);
+    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
         return ParseOutcome::Rejected;
     };
-    surface_displaced(
-        &children.children().unexpected,
-        OPTIONS_HEADER,
-        site.input(),
-        errors,
-    );
+    let site = HeaderSite::from_walk(view.walk());
+    site.surface_displaced(errors);
     let words = ContentSlot {
         missing: "Missing @Options content",
         suggested_fix: None,
     };
-    match read_body(&site, children.field_child_2().slot(), &words, errors) {
+    match read_view_body::<OptionsContentsNode>(&site, view.body().part2(), &words, errors) {
         Ok(Body::Empty(separator)) => {
             ParseOutcome::parsed(PlainKind::Structured(StructuredKind::Options).empty(separator))
         }
@@ -390,7 +377,6 @@ pub(super) fn options<'tree>(
                 if !body.into_inner().raw_node().has_error() {
                     errors.report(talkbank_model::ParseError::at_span(
                         talkbank_model::ErrorCode::UnparsableContent,
-                        talkbank_model::Severity::Error,
                         crate::parser::node_span::span_of(site.actual()),
                         reason.clone(),
                     ));

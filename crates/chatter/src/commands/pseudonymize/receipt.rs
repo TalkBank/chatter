@@ -98,11 +98,12 @@ impl PreparedPublication {
                 return Err(ReceiptError::Publication);
             }
         };
-        output.sync().map_err(|_| ReceiptError::Publication)?;
+        let published = output.sync().map_err(|_| ReceiptError::Publication)?;
         sqlx::query("UPDATE document SET status = 'written' WHERE id = 1 AND status = 'prepared'")
             .execute(&mut self.receipt.connection)
             .await
             .map_err(|_| ReceiptError::Storage)?;
+        drop(published);
         self.receipt
             .close()
             .await

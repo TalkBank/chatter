@@ -7,7 +7,11 @@ use talkbank_model::alignment::{
 use talkbank_model::model::{Bullet, Utterance};
 
 use super::content_groups::ContentItemGroups;
-use super::{SplitChildren, SplitRefusal, WordSpeakerOwnership, execute_split};
+use super::source_slots::SplitSourceSlots;
+use super::wor_partition::partition_complete_timing;
+use super::{
+    EarlierChildEndings, SplitChildren, SplitRefusal, WordSpeakerOwnership, execute_split,
+};
 use crate::rediarize::{DiarizationTimeline, TrackOwnership};
 
 /// Why measured word-level attribution cannot establish a structural split.
@@ -56,15 +60,6 @@ pub enum WordSpeakerSplitRefusal {
     /// The proposed speaker boundary crosses indivisible CHAT structure.
     #[error(transparent)]
     Partition(#[from] SplitRefusal),
-    /// Legacy producer-inconsistency receipt, retained for API compatibility.
-    /// Source-bound affiliated groups now prevent this execution state.
-    #[error("partition producer returned {children} children for {runs} speaker runs")]
-    ProducerChildCount {
-        /// Actual structural children returned by the producer.
-        children: usize,
-        /// Admitted contiguous ownership runs.
-        runs: usize,
-    },
 }
 
 /// What measured word ownership did to its source utterance.
@@ -148,7 +143,10 @@ enum SpeakerPartitionPlan<'source> {
         _source: &'source Utterance,
         speaker: talkbank_model::SpeakerCode,
     },
-    Split(ContentItemGroups<'source, talkbank_model::SpeakerCode>),
+    Split {
+        groups: ContentItemGroups<'source, talkbank_model::SpeakerCode>,
+        timing: Box<CompleteWorTimings<'source>>,
+    },
 }
 
 /// Complete source word timing admitted before acoustic inference is requested.
@@ -177,7 +175,13 @@ impl<'source> WordSpeakerSource<'source> {
     ///
     /// # Errors
     /// Refuses missing, empty, count-drifted, lexically stale or incomplete timing.
-    pub fn admit(source: &'source Utterance) -> Result<Self, WordSpeakerSplitRefusal> {
+    /// The utterance belongs to an error-free document: the children of a
+    /// split are written out, and a recovered utterance does not describe
+    /// its source.
+    pub fn admit(
+        source: talkbank_model::ErrorFreeUtterance<'source>,
+    ) -> Result<Self, WordSpeakerSplitRefusal> {
+        let source = source.utterance();
         let matched = match bind_wor_timing(&source.main, source.wor_tier()) {
             WorTimingBinding::CountMatched(matched) => matched,
             WorTimingBinding::Missing(missing) => {
@@ -226,6 +230,10 @@ impl<'source> WordSpeakerSource<'source> {
         &self.timing
     }
 
+    pub(super) const fn source(&self) -> &'source Utterance {
+        self.source
+    }
+
     /// Bind acoustic evidence to the already admitted source-word population.
     ///
     /// Ownership is measured once per word, each a windowed scan of the
@@ -241,10 +249,8 @@ impl<'source> WordSpeakerSource<'source> {
         self,
         timeline: &DiarizationTimeline,
     ) -> Result<WordSpeakerSplitPlan<'source>, WordSpeakerSplitRefusal> {
-        let Self {
-            source,
-            timing: complete,
-        } = self;
+        let source = self.source();
+        let complete = self.timing();
         let mut ownership = WordSpeakerOwnership {
             first: measure_word_ownership(0, complete.slots().first(), timeline)?,
             following: Vec::with_capacity(complete.slots().following().len()),
@@ -260,15 +266,10 @@ impl<'source> WordSpeakerSource<'source> {
             assignments.push(run);
             ownership.following.push(held);
         }
-        let source_positions: Vec<_> = complete
-            .slots()
-            .iter()
-            .map(|word| word.source_content().index())
-            .collect();
         let groups = ContentItemGroups::admit_with_affiliation(
-            source,
-            &source_positions,
+            &SplitSourceSlots::for_speakers(&self),
             &assignments,
+            EarlierChildEndings::Period,
             |slot| {
                 if slot == 0 {
                     ownership.first().winner().clone()
@@ -278,7 +279,10 @@ impl<'source> WordSpeakerSource<'source> {
             },
         )?;
         let partition = match groups {
-            Some(groups) => SpeakerPartitionPlan::Split(groups),
+            Some(groups) => SpeakerPartitionPlan::Split {
+                groups,
+                timing: Box::new(self.timing),
+            },
             None => SpeakerPartitionPlan::Relabeled {
                 _source: source,
                 speaker: ownership.first().winner().clone(),
@@ -300,7 +304,7 @@ impl<'source> WordSpeakerSplitPlan<'source> {
     /// # Errors
     /// Refuses invalid timing, uncovered or tied ownership and unsafe boundaries.
     pub fn admit(
-        source: &'source Utterance,
+        source: talkbank_model::ErrorFreeUtterance<'source>,
         timeline: &DiarizationTimeline,
     ) -> Result<Self, WordSpeakerSplitRefusal> {
         WordSpeakerSource::admit(source)?.bind_timeline(timeline)
@@ -317,23 +321,24 @@ impl<'source> WordSpeakerSplitPlan<'source> {
     /// are not a claim of personal identity. Complete construction is still
     /// required before writing a document containing the children.
     ///
-    /// The fallible signature is retained for compatibility; admitted groups
-    /// already own the speaker used to construct each child.
-    pub fn execute(self) -> Result<WordSpeakerSplitOutcome<'source>, WordSpeakerSplitRefusal> {
+    /// Admitted groups already own the speaker used to construct each child.
+    pub fn execute(self) -> WordSpeakerSplitOutcome<'source> {
         let partition = match self.partition {
             SpeakerPartitionPlan::Relabeled { speaker, .. } => {
                 WordSpeakerPartition::Relabeled { speaker }
             }
-            SpeakerPartitionPlan::Split(groups) => {
-                WordSpeakerPartition::Split(execute_split(&groups, |group| {
-                    group.affiliation().clone()
-                }))
+            SpeakerPartitionPlan::Split { groups, timing } => {
+                WordSpeakerPartition::Split(execute_split(
+                    &groups,
+                    |group| group.affiliation().clone(),
+                    partition_complete_timing(&timing, &groups),
+                ))
             }
         };
-        Ok(WordSpeakerSplitOutcome {
+        WordSpeakerSplitOutcome {
             partition,
             ownership: self.ownership,
-        })
+        }
     }
 }
 

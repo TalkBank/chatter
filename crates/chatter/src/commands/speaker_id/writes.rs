@@ -15,8 +15,8 @@ use talkbank_transform::adjudication::{
 use talkbank_transform::recorded_time::RecordedTime;
 use talkbank_transform::report_destination::{ReportDestinationError, ReportInputs};
 use talkbank_transform::speaker_id::{
-    ConfidenceThreshold, DonorMatchReport, InsertedRoleSpec, MergeOverride, OverrideFile,
-    RecordedSpeakerIdentificationAttempt, SpeakerAction,
+    ConfidenceMatch, InsertedRoleSpec, MergeOverride, OverrideFile,
+    RecordedSpeakerIdentificationAttempt, RefusedConfidence, SpeakerAction,
 };
 
 use super::modes::ReferenceModeOutcome;
@@ -155,17 +155,14 @@ pub(crate) fn write_override_entry(
 /// `inserted_code`/`inserted_role`) so `chatter adjudicate` can
 /// surface an "accept suggested?" prompt without re-running the
 /// Jaccard pass.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn write_pending_entry(
     pending_path: &Path,
     input: &Path,
-    report: &DonorMatchReport,
-    threshold: ConfidenceThreshold,
+    report: &ConfidenceMatch<RefusedConfidence>,
     donor_chat: &ChatFile,
     inserted_code: &SpeakerCode,
     inserted_role_tag: &ParticipantRole,
 ) -> crate::exit_codes::CommandResult {
-    let session_id = derive_session_id(input);
     let mut suggested_mapping: std::collections::BTreeMap<String, SpeakerAction> =
         std::collections::BTreeMap::new();
     suggested_mapping.insert(report.winner().as_str().to_string(), SpeakerAction::Drop);
@@ -184,7 +181,7 @@ pub(super) fn write_pending_entry(
         }
     }
     let entry = PendingEntry {
-        session_id: session_id.clone(),
+        session_id: derive_session_id(input),
         created_at: RecordedTime::now(),
         data: PendingKindData::SpeakerIdLowConfidence {
             suggested: SuggestedSpeakerIdMapping {
@@ -194,7 +191,7 @@ pub(super) fn write_pending_entry(
         },
         scores: report.scores_to_serializable(),
         margin: report.margin_to_serializable(),
-        threshold_used: Some(threshold.value()),
+        threshold_used: Some(report.threshold().value()),
         engine: talkbank_transform::speaker_id::DecisionEngine::Deterministic,
         judgment: None,
     };

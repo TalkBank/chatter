@@ -79,9 +79,24 @@ pub(crate) fn emit_registry(registry: &CompleteRegistry) -> TokenStream {
                 match code { #(#parse_arms,)* _ => ::core::option::Option::None }
             }
 
-            /// Return the documentation URL for this canonical code.
+            /// Where the code pages live: the repository's generated
+            /// `docs/errors/<code>.md` at the release tag of the crate that
+            /// derives this enum, so a released binary links to the pages
+            /// describing the rules it enforces, not to whatever `main`
+            /// says later. Built from that crate's Cargo `repository` and
+            /// `version`, so a rename or a release needs no edit here (the
+            /// earlier `talkbank.org/errors/` host answered 404).
+            pub const DOCUMENTATION_BASE: &'static ::core::primitive::str = ::core::concat!(
+                ::core::env!("CARGO_PKG_REPOSITORY"),
+                "/blob/v",
+                ::core::env!("CARGO_PKG_VERSION"),
+                "/docs/errors/"
+            );
+
+            /// Return the documentation URL for this canonical code: its page
+            /// under [`Self::DOCUMENTATION_BASE`].
             pub fn documentation_url(&self) -> ::std::string::String {
-                ::std::format!("https://talkbank.org/errors/{}", self.as_str())
+                ::std::format!("{}{}.md", Self::DOCUMENTATION_BASE, self.as_str())
             }
 
             /// Every known variant in admitted declaration/code order.

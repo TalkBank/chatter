@@ -21,6 +21,9 @@ use crate::ffi;
 /// println!("Using send2clan version {}", ver);
 /// // Output: "Using send2clan version 1.0.0"
 /// ```
+// Reason: send2clan C library FFI; this crate's safe API wraps each call.
+#[allow(unsafe_code)]
+#[must_use]
 pub fn version() -> &'static str {
     // Safety:
     // - The C function always returns a pointer to a static string

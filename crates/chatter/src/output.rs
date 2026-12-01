@@ -6,14 +6,15 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use talkbank_model::{ErrorSink, ParseError, Severity};
-use talkbank_transform::{RenderMode, render_diagnostics};
+use talkbank_model::{DisplayDiagnostics, ErrorSink, ParseError, enhance_errors_with_source};
+use talkbank_transform::render_text_diagnostics;
+use talkbank_transform::validation_runner::ShownDiagnostics;
 
 /// True when the set contains at least one hard error (`Severity::Error`).
 ///
@@ -21,7 +22,7 @@ use talkbank_transform::{RenderMode, render_diagnostics};
 /// call it an error; this predicate keys the "errors" vs "warnings" framing on
 /// the hard-error count rather than on "has any diagnostic".
 pub(crate) fn has_hard_error(errors: &[ParseError]) -> bool {
-    errors.iter().any(|error| error.severity == Severity::Error)
+    errors.iter().any(|error| error.is_error())
 }
 
 /// Report a failed pipeline run over `path`: one line naming the failure,
@@ -49,6 +50,15 @@ pub(crate) fn report_pipeline_failure(
 /// the desktop GUI render identically (enhance once, then miette). Plain mode
 /// produces the same per-error text this function always emitted.
 pub fn print_errors(path: &Path, content: &str, errors: &[ParseError]) {
+    let findings = enhance_errors_with_source(errors, content);
+    print_diagnostics(path, errors, findings);
+}
+
+pub(crate) fn print_shown_errors(path: &Path, shown: ShownDiagnostics<'_>) {
+    print_diagnostics(path, shown.errors(), shown.display());
+}
+
+fn print_diagnostics(path: &Path, errors: &[ParseError], findings: DisplayDiagnostics<'_>) {
     if !errors.is_empty() {
         if has_hard_error(errors) {
             eprintln!("✗ Errors found in {}", path.display());
@@ -59,13 +69,8 @@ pub fn print_errors(path: &Path, content: &str, errors: &[ParseError]) {
         eprintln!();
     }
 
-    for diagnostic in render_diagnostics(
-        errors,
-        &path.display().to_string(),
-        content,
-        RenderMode::Plain,
-    ) {
-        eprintln!("{}", diagnostic.text);
+    for text in render_text_diagnostics(findings) {
+        eprintln!("{text}");
     }
 }
 
@@ -81,12 +86,10 @@ pub fn should_show_cascading_hint(errors: &[ParseError]) -> bool {
         let code_str = error.code.as_str();
         // Structural errors: E0xx, E1xx, E2xx, E3xx, E4xx, E5xx
         // Alignment errors: E7xx
+        // Registry admission ties the prefix to the kind, so an `E` code is
+        // always an error: a warning never matches the structural arm.
         match code_str.as_bytes() {
-            // Only a HARD structural error taints the parse and causes
-            // alignment checks to be skipped; a warning-severity code in the
-            // structural range does not, so it must not trigger the "fix
-            // structural errors first" hint on an otherwise-valid file.
-            [b'E', b'0'..=b'5', ..] if error.severity == Severity::Error => has_structural = true,
+            [b'E', b'0'..=b'5', ..] => has_structural = true,
             // Any alignment diagnostic (error or warning) means alignment
             // actually ran, so the "checks were skipped" hint does not apply.
             [b'E', b'7', ..] => has_alignment = true,
@@ -141,7 +144,7 @@ impl TerminalErrorSink {
             .compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed)
             .is_ok()
         {
-            if error.severity == Severity::Error {
+            if error.is_error() {
                 eprintln!("✗ Errors found in {}", self.path.display());
             } else {
                 eprintln!("⚠ Warnings in {}", self.path.display());
@@ -151,13 +154,9 @@ impl TerminalErrorSink {
 
         // Same shared orchestration as batch `print_errors`; a one-element slice
         // keeps the streaming sink byte-identical to the batch path.
-        for diagnostic in render_diagnostics(
-            std::slice::from_ref(&error),
-            &self.path.display().to_string(),
-            &self.content,
-            RenderMode::Plain,
-        ) {
-            eprintln!("{}", diagnostic.text);
+        let findings = enhance_errors_with_source(std::slice::from_ref(&error), &self.content);
+        for text in render_text_diagnostics(findings) {
+            eprintln!("{text}");
         }
     }
 }
@@ -177,11 +176,11 @@ mod tests {
     use super::*;
     use talkbank_model::{DiagnosticLocation, ErrorCode};
 
-    /// Build a diagnostic of the given severity for headline-predicate tests.
-    fn diagnostic(severity: Severity) -> ParseError {
+    /// Build a diagnostic of `code` for headline-predicate tests. Its
+    /// severity is the one the code's kind implies.
+    fn diagnostic(code: ErrorCode) -> ParseError {
         ParseError::new(
-            ErrorCode::TestError,
-            severity,
+            code,
             DiagnosticLocation::known_at(
                 talkbank_model::Span::new(0, 1),
                 talkbank_model::LineColumn::one_based(1, 1).expect("one-based position"),
@@ -191,35 +190,36 @@ mod tests {
         )
     }
 
+    /// A warning-kind code; W347 is unmodeled, so a warning.
+    const WARNING: ErrorCode = ErrorCode::UnresolvedOverlapStart;
+
+    /// An invalidity code, so an error.
+    const ERROR: ErrorCode = ErrorCode::TestError;
+
     /// A warnings-only diagnostic set must NOT be headlined as an error:
     /// warnings do not make a file invalid, so `print_errors` takes the
-    /// "⚠ Warnings in" branch. This pins the seam end-to-end coverage lost
-    /// when the E254 warning was retired (2026-07-15): no default-config
-    /// construct currently produces a warning through `chatter validate`,
-    /// so the subprocess-level test is ignored and this predicate test is
-    /// the regression guard.
+    /// "Warnings in" branch.
+    /// Guards: warnings never make a diagnostic set hard
+    /// Kind: policy
+    /// Not a type: severity is derived from each code's kind; whether a set with no error is
+    ///   headlined as an error is a separate presentation choice over real diagnostic values.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn warnings_only_set_is_not_a_hard_error() {
-        assert!(!has_hard_error(&[diagnostic(Severity::Warning)]));
+        assert!(!has_hard_error(&[diagnostic(WARNING)]));
     }
 
     /// Any hard error in the set headlines the file as an error, even when
     /// warnings are also present.
+    /// Guards: one error makes a mixed diagnostic set hard
+    /// Kind: policy
+    /// Not a type: severity is derived from each code's kind; aggregation must use the severity
+    ///   of any member rather than of the first one or of presence alone.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn any_error_severity_makes_the_set_hard() {
-        assert!(has_hard_error(&[
-            diagnostic(Severity::Warning),
-            diagnostic(Severity::Error),
-        ]));
-    }
-
-    /// A warnings-only set must not trigger the "fix structural errors
-    /// first" cascading hint: that hint is about hard structural errors
-    /// tainting the parse.
-    #[test]
-    fn warnings_only_set_shows_no_cascading_hint() {
-        assert!(!should_show_cascading_hint(&[diagnostic(
-            Severity::Warning
-        )]));
+        assert!(has_hard_error(&[diagnostic(WARNING), diagnostic(ERROR)]));
     }
 }

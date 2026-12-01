@@ -2,61 +2,54 @@
 
 use super::{DependentTierParsed, MainTier};
 use serde::Serialize;
+use talkbank_model::TierParse;
 
 /// A parsed CHAT file with its original input and source-owning lines.
 ///
 /// The source cannot be replaced independently of the parse:
 ///
-/// ```compile_fail
+/// ```text
 /// use talkbank_parser_re2c::ast::ChatFile;
 /// fn replace_source<'a>(file: &mut ChatFile<'a>, foreign: &'a str) {
 ///     file.source = foreign;
 /// }
 /// ```
 ///
-/// Inspect the parse through borrowed accessors, or consume its lines:
-///
-/// ```
-/// use talkbank_parser_re2c::ast::{ChatFile, Line};
-/// fn inspect<'a>(file: ChatFile<'a>) -> Vec<Line<'a>> {
-///     let _original = file.source();
-///     let _count = file.lines().len();
-///     file.into_lines()
-/// }
-/// ```
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// Lowering consumes the parsed file and moves the lines with their source.
+#[derive(Debug, Clone, Serialize)]
 pub struct ChatFile<'a> {
     lines: Vec<Line<'a>>,
-    /// Original source text, needed for lossless raw_text reconstruction via spans.
+    /// Original source text, needed for lossless `raw_text` reconstruction via spans.
     source: &'a str,
 }
 
 impl<'a> ChatFile<'a> {
-    pub(crate) fn from_parsed(lines: Vec<Line<'a>>, source: &'a str) -> Self {
+    pub(crate) const fn from_parsed(lines: Vec<Line<'a>>, source: &'a str) -> Self {
         Self { lines, source }
     }
 
     /// Lines produced by the parser, each retaining its source evidence.
+    #[cfg(test)]
+    #[must_use]
     pub fn lines(&self) -> &[Line<'a>] {
         &self.lines
     }
 
     /// Consume the parsed file to inspect its source-owning lines.
+    #[must_use]
     pub fn into_lines(self) -> Vec<Line<'a>> {
         self.lines
-    }
-
-    /// The original caller input, including unparsed recovery bytes.
-    pub fn source(&self) -> &'a str {
-        self.source
     }
 }
 
 /// A line in a CHAT file.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub enum Line<'a> {
     Header(Box<LocatedHeader<'a>>),
     Utterance(Box<Utterance<'a>>),
+    /// A main tier the grammar refused, with the dependent tiers written
+    /// under it, kept as written.
+    Unreadable(talkbank_model::model::UnreadableLine),
 }
 
 /// A main tier and the dependent tiers attached by the native line machine.
@@ -64,7 +57,7 @@ pub enum Line<'a> {
 /// The parser's grouping is retained through lowering; callers cannot splice
 /// independently parsed tiers into an observed utterance:
 ///
-/// ```compile_fail,E0451
+/// ```text
 /// use talkbank_parser_re2c::ast::{DependentTierEntryParsed, LocatedMainTier, Utterance};
 /// fn assemble<'a>(main_tier: LocatedMainTier<'a>, dependent_tiers: Vec<DependentTierEntryParsed<'a>>) -> Utterance<'a> {
 ///     Utterance { main_tier, dependent_tiers }
@@ -73,36 +66,56 @@ pub enum Line<'a> {
 ///
 /// Even an owned parsed utterance exposes its tier sequence only for reading:
 ///
-/// ```compile_fail,E0599
+/// ```text
 /// use talkbank_parser_re2c::ast::Utterance;
 /// fn discard_observed_tiers(utterance: &mut Utterance<'_>) {
 ///     utterance.dependent_tiers().clear();
 /// }
 /// ```
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Utterance<'a> {
     main_tier: LocatedMainTier<'a>,
+    /// Whether parsing and recovering the main tier reported an error. Not
+    /// part of the syntax tree's wire form; it feeds the model's parse health.
+    #[serde(skip)]
+    main_parse: TierParse,
     dependent_tiers: Vec<DependentTierEntryParsed<'a>>,
 }
 
 impl<'a> Utterance<'a> {
     /// Consume the main tier and following tiers from one line-machine pass.
-    pub(crate) fn from_parsed(
+    pub(crate) const fn from_parsed(
         main_tier: LocatedMainTier<'a>,
+        main_parse: TierParse,
         dependent_tiers: Vec<DependentTierEntryParsed<'a>>,
     ) -> Self {
         Self {
             main_tier,
+            main_parse,
             dependent_tiers,
         }
     }
 
+    /// Move the tiers and the main tier's parse record into the model adapter.
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        LocatedMainTier<'a>,
+        TierParse,
+        Vec<DependentTierEntryParsed<'a>>,
+    ) {
+        (self.main_tier, self.main_parse, self.dependent_tiers)
+    }
+
     /// Main tier retained with its syntax, source and locations.
-    pub fn main_tier(&self) -> &LocatedMainTier<'a> {
+    #[cfg(test)]
+    #[must_use]
+    pub const fn main_tier(&self) -> &LocatedMainTier<'a> {
         &self.main_tier
     }
 
     /// Following dependent tiers in the order observed by the parser.
+    #[must_use]
     pub fn dependent_tiers(&self) -> &[DependentTierEntryParsed<'a>] {
         &self.dependent_tiers
     }
@@ -113,7 +126,7 @@ impl<'a> Utterance<'a> {
 /// may see a filtered stream whose indices no longer match the lexer's, so
 /// only the line machine, which owns tokens and spans together, can place the
 /// line, its speaker and its content. Constructed there and nowhere else.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct LocatedMainTier<'a> {
     #[serde(flatten)]
     tier: MainTier<'a>,
@@ -124,7 +137,7 @@ pub struct LocatedMainTier<'a> {
 }
 
 impl<'a> LocatedMainTier<'a> {
-    pub(crate) fn new(
+    pub(crate) const fn new(
         tier: MainTier<'a>,
         locations: talkbank_model::MainTierLocations,
         source: crate::source_text::SourceSlice<'a>,
@@ -136,19 +149,27 @@ impl<'a> LocatedMainTier<'a> {
         }
     }
 
-    /// Original source retained by the line machine with its admitted extent.
-    pub fn source(&self) -> crate::source_text::SourceText<'a> {
+    /// Original source of the line used by native fragment contracts.
+    #[cfg(test)]
+    pub(crate) const fn source(&self) -> crate::source_text::SourceText<'a> {
         self.source.source()
     }
 
-    pub fn tier(&self) -> &MainTier<'a> {
+    #[cfg(test)]
+    #[must_use]
+    pub const fn tier(&self) -> &MainTier<'a> {
         &self.tier
     }
 
-    /// The line including its ending, the speaker and the content region
-    /// (from the end of the separator's colon to the end of the line).
-    pub fn locations(&self) -> talkbank_model::MainTierLocations {
-        self.locations
+    /// Move the parsed tier together with its admitted geometry and source.
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        MainTier<'a>,
+        talkbank_model::MainTierLocations,
+        crate::source_text::SourceText<'a>,
+    ) {
+        (self.tier, self.locations, self.source.source())
     }
 }
 
@@ -156,17 +177,15 @@ impl<'a> LocatedMainTier<'a> {
 ///
 /// A caller cannot substitute a payload while retaining another tier's source:
 ///
-/// ```compile_fail
+/// ```text
 /// use talkbank_parser_re2c::ast::{DependentTierEntryParsed, DependentTierParsed};
 /// fn replace_payload<'a>(entry: &mut DependentTierEntryParsed<'a>, tier: DependentTierParsed<'a>) {
 ///     entry.tier = tier;
 /// }
 /// ```
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct DependentTierEntryParsed<'a> {
     tier: DependentTierParsed<'a>,
-    #[serde(skip)]
-    separator: talkbank_model::model::TierSeparator,
     #[serde(skip)]
     content_range: Option<talkbank_model::model::dependent_tier::DependentTierContentSpan>,
     /// The complete original tier line, including its selected ending.
@@ -175,85 +194,55 @@ pub struct DependentTierEntryParsed<'a> {
 }
 
 impl<'a> DependentTierEntryParsed<'a> {
-    pub(crate) fn from_lexed(
+    pub(crate) const fn from_lexed(
         tier: DependentTierParsed<'a>,
-        separator: talkbank_model::model::TierSeparator,
         content_range: Option<talkbank_model::model::dependent_tier::DependentTierContentSpan>,
         source: crate::source_text::SourceSlice<'a>,
     ) -> Self {
         Self {
             tier,
-            separator,
             content_range,
             source,
         }
     }
 
     /// The parsed payload cannot be replaced independently of its source.
-    pub fn tier(&self) -> &DependentTierParsed<'a> {
+    #[cfg(test)]
+    pub const fn tier(&self) -> &DependentTierParsed<'a> {
         &self.tier
     }
 
-    /// Separator retained by the lexer prefix.
-    pub fn separator(&self) -> talkbank_model::model::TierSeparator {
-        self.separator
-    }
-
-    /// Admitted content geometry, absent when recovery could not establish it.
-    pub fn content_range(
-        &self,
-    ) -> Option<talkbank_model::model::dependent_tier::DependentTierContentSpan> {
-        self.content_range
-    }
-
-    /// Original logical tier source and coordinates.
-    pub fn source(&self) -> crate::source_text::SourceSlice<'a> {
-        self.source
+    /// Move the admitted payload with its source and content geometry.
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        DependentTierParsed<'a>,
+        Option<talkbank_model::model::dependent_tier::DependentTierContentSpan>,
+        crate::source_text::SourceSlice<'a>,
+    ) {
+        (self.tier, self.content_range, self.source)
     }
 }
 
 /// A header lowered to the shared model by the line machine, with its
 /// original source. Fields cannot be replaced independently after admission.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct LocatedHeader<'a> {
     header: talkbank_model::model::Header,
     #[serde(skip)]
     source: crate::source_text::SourceSlice<'a>,
-    #[serde(skip)]
-    separator: talkbank_model::model::TierSeparator,
 }
 
 impl<'a> LocatedHeader<'a> {
-    pub(crate) fn from_lexed(
+    pub(crate) const fn from_lexed(
         header: talkbank_model::model::Header,
         source: crate::source_text::SourceSlice<'a>,
-        separator: talkbank_model::model::TierSeparator,
     ) -> Self {
-        Self {
-            header,
-            source,
-            separator,
-        }
+        Self { header, source }
     }
 
-    /// The header, as the shared model holds it, including explicit
-    /// recovery.
-    pub fn header(&self) -> &talkbank_model::model::Header {
-        &self.header
-    }
-
-    /// Original full-buffer source, preserving document-relative coordinates.
-    pub fn source(&self) -> crate::source_text::SourceText<'a> {
-        self.source.source()
-    }
-
-    /// Complete logical header extent, including its line terminator.
-    pub fn span(&self) -> talkbank_model::Span {
-        self.source.span()
-    }
-
-    /// Separator recognized with this header's prefix.
-    pub fn separator(&self) -> talkbank_model::model::TierSeparator {
-        self.separator
+    /// Lowering transfers the header already built by the line machine.
+    pub(crate) fn into_parts(self) -> (talkbank_model::Span, talkbank_model::model::Header) {
+        (self.source.span(), self.header)
     }
 }

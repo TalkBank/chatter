@@ -1,0 +1,19 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	combined-alignment-sources, audio
+@Comment:	One utterance supplies morphology, sign, word timing and Phon alignment sources.
+*CHI:	cat . 100_600
+%mor:	noun|cat .
+%gra:	1|0|ROOT 2|1|PUNCT
+%mod:	kæt
+%modsyl:	k:Oæ:Nt:C
+%pho:	kæt
+%phosyl:	k:Oæ:Nt:C
+%phoaln:	k↔k,æ↔æ,t↔t
+%wor:	cat 100_600 .
+%phoint:	k 100_200 æ 200_400 t 400_600
+%sin:	0
+@End

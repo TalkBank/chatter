@@ -1,5 +1,18 @@
 use talkbank_parser_tests::{check_mapping_audit::report, test_error::TestError};
 
+// Test concurrency talkbank-parser-tests-check-mapping-audit-isolation: no shared mutable state or
+// output publication.
+
+// Test state talkbank-parser-tests-check-mapping-audit-state: canonical manifest/reference/report
+// files are immutable inputs; adversarial inventories are local JSON values.
+
+/// Guards: rendered assessment equals its committed book page
+/// Kind: contract
+/// Not a type: Assessment admission derives completion from a nonempty unique inventory;
+///   code-reference mapping remains a curated mapping rather than runtime parity evidence.
+///   Independent current manifest and committed report bytes can drift.
+/// State: [talkbank-parser-tests-check-mapping-audit-state]
+/// Concurrency: [talkbank-parser-tests-check-mapping-audit-isolation]
 #[test]
 fn assessment_book_is_current() -> Result<(), TestError> {
     let root = talkbank_repo::root()
@@ -17,6 +30,13 @@ fn assessment_book_is_current() -> Result<(), TestError> {
     Ok(())
 }
 
+/// Guards: reopened gap changes completion while duplicate/empty inventories refuse
+/// Kind: boundary
+/// Not a type: Assessment admission derives completion from a nonempty unique inventory;
+///   code-reference mapping remains a curated mapping rather than runtime parity evidence. Raw JSON
+///   can contradict nonempty identity/completion evidence.
+/// State: [talkbank-parser-tests-check-mapping-audit-state]
+/// Concurrency: [talkbank-parser-tests-check-mapping-audit-isolation]
 #[test]
 fn assessment_completion_is_derived_and_invalid_inventories_are_refused() -> Result<(), TestError> {
     use talkbank_parser_tests::check_mapping_audit::assessment_report_json;
@@ -37,6 +57,13 @@ fn assessment_completion_is_derived_and_invalid_inventories_are_refused() -> Res
     Ok(())
 }
 
+/// Guards: mapping report is current and explicitly avoids verified runtime parity claims
+/// Kind: contract
+/// Not a type: Assessment admission derives completion from a nonempty unique inventory;
+///   code-reference mapping remains a curated mapping rather than runtime parity evidence. Artifact
+///   wording must retain the distinction between mappings and behavioral evidence.
+/// State: [talkbank-parser-tests-check-mapping-audit-state]
+/// Concurrency: [talkbank-parser-tests-check-mapping-audit-isolation]
 #[test]
 fn mapping_inventory_is_current_and_does_not_claim_runtime_parity() -> Result<(), TestError> {
     let manifest = talkbank_repo::root()
@@ -52,12 +79,34 @@ fn mapping_inventory_is_current_and_does_not_claim_runtime_parity() -> Result<()
     Ok(())
 }
 
+/// Guards: Duplicate and out-of-range CHECK identities refuse reference admission.
+/// Kind: boundary
+/// Not a type: An admitted row carries CheckErrorNumber, which cannot name an unknown definition.
+///   The incoming JSON may supply zero, a number beyond the definitions, or two rows for CHECK 6.
+///   The report must return the corresponding input refusal before joining the rows.
+/// State: none
+/// Concurrency: none
 #[test]
-fn duplicate_reference_ids_are_rejected() -> Result<(), TestError> {
-    let reference = r#"{"codes":[
+fn invalid_reference_identities_are_rejected() {
+    use talkbank_parser_tests::check_mapping_audit::report_json;
+    let duplicate = r#"{"codes":[
         {"code":6,"messages":["Begin"],"n_call_sites":1},
         {"code":6,"messages":["Begin"],"n_call_sites":1}
     ]}"#;
-    assert!(talkbank_parser_tests::check_mapping_audit::report_json(reference).is_err());
-    Ok(())
+    assert!(
+        report_json(duplicate)
+            .expect_err("duplicate reference rows must refuse")
+            .to_string()
+            .contains("duplicate CHECK code 6")
+    );
+    for number in [0, 162, u16::MAX] {
+        let reference =
+            format!(r#"{{"codes":[{{"code":{number},"messages":["Begin"],"n_call_sites":1}}]}}"#);
+        assert!(
+            report_json(&reference)
+                .expect_err("unknown reference identity must refuse")
+                .to_string()
+                .contains(&format!("unknown CHECK code {number}"))
+        );
+    }
 }

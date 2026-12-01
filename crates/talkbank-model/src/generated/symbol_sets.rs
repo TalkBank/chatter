@@ -7,7 +7,7 @@ pub const PAIRED_STRETCH_SYMBOLS: &[&str] = &[
 pub const WORD_ATTACHED_SYMBOLS: &[&str] = &["⁑", "↑", "↓", "↻", "≠", "∙", "∾", "⤆", "⤇", "Ἡ"];
 pub const WORD_SEGMENT_FORBIDDEN_START_SYMBOLS: &[&str] = &[
     ",", ";", ":", "!", "?", ".", "(", ")", "[", "]", "{", "}", "⌈", "⌉", "⌊", "⌋", "〔", "〕",
-    "^", "ˈ", "ˌ", "←", "→", "↖", "↗", "↘", "↙", "⇗", "⇘", "<", ">", "≈", "≋",
+    "\\", "^", "ˈ", "ˌ", "←", "→", "↖", "↗", "↘", "↙", "⇗", "⇘", "<", ">", "≈", "≋",
 ];
 pub const WORD_SEGMENT_FORBIDDEN_REST_SYMBOLS: &[&str] = &[
     ",", ";", ":", "!", "?", ".", "(", ")", "[", "]", "{", "}", "⌈", "⌉", "⌊", "⌋", "〔", "〕",
@@ -15,8 +15,27 @@ pub const WORD_SEGMENT_FORBIDDEN_REST_SYMBOLS: &[&str] = &[
 ];
 pub const WORD_SEGMENT_FORBIDDEN_COMMON_SYMBOLS: &[&str] = &[
     "\u{15}", "\u{1}", "\u{2}", "\u{3}", "\u{4}", "\u{7}", "\u{8}", "\t", "\n", "\r", " ", "‹",
-    "›", "\"", "“", "”", "‘", "’", "„", "@", "*", "&", "%", "‡", "+", "=", "~", "∞", "≡", "$",
+    "›", "\"", "“", "”", "‘", "’", "„", "@", "*", "&", "%", "‡", "+", "=", "~", "_", "∞", "≡", "$",
 ];
+pub const COMPOUND_PART_FORBIDDEN_ALONE_SYMBOLS: &[&str] = &["/"];
+pub const PHO_WORD_FORBIDDEN_SYMBOLS: &[&str] = &[" ", "\t", "\r", "\n", "‹", "›", "\u{15}"];
+pub const MOR_LEMMA_FORBIDDEN_REST_SYMBOLS: &[&str] = &[
+    ".", "?", "|", "+", "~", "-", "\t", "\n", "\u{b}", "\u{c}", "\r", " ", " ", " ", " ", " ", " ",
+    " ", " ", " ", " ", " ", " ", " ", " ", "\u{2028}", "\u{2029}", " ", " ", "　", "﻿", "\u{0}",
+    "\u{1}", "\u{2}", "\u{3}", "\u{4}", "\u{5}", "\u{6}", "\u{7}", "\u{8}", "\u{e}", "\u{f}",
+    "\u{10}", "\u{11}", "\u{12}", "\u{13}", "\u{14}", "\u{15}", "\u{16}", "\u{17}", "\u{18}",
+    "\u{19}", "\u{1a}", "\u{1b}", "\u{1c}", "\u{1d}", "\u{1e}", "\u{1f}",
+];
+pub const MOR_LEMMA_FORBIDDEN_START_EXTRA_SYMBOLS: &[&str] = &[
+    "!", ",", "$", "#", "@", "%", "=", "&", "[", "]", "<", ">", "(", ")", "“", "”",
+];
+pub const MOR_POS_PART_SYMBOLS: &[&str] = &[
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S",
+    "T", "U", "V", "W", "X", "Y", "Z", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l",
+    "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "0", "1", "2", "3", "4",
+    "5", "6", "7", "8", "9",
+];
+pub const MOR_POS_SEPARATOR_SYMBOLS: &[&str] = &[":"];
 pub const SCOPED_MARKER_LABEL_SYMBOLS: &[&str] = &[
     "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s",
     "t", "u", "v", "w", "x", "y", "z", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L",
@@ -31,10 +50,67 @@ pub const EVENT_SEGMENT_FORBIDDEN_COMMON_SYMBOLS: &[&str] = &[
     "\u{15}", "\u{1}", "\u{2}", "\u{3}", "\u{4}", "\u{7}", "\u{8}", "\t", "\n", "\r", " ", "‹",
     "›", "\"", "“", "”", "@", "*", "%", "+", "~", "∞", "≡",
 ];
+pub const PHON_STRESS_MARKS: &[&str] = &["ˈ", "ˌ"];
+pub const PHON_SYLLABLE_BOUNDARIES: &[&str] = &["."];
+pub const PHON_INTRA_WORD_PAUSES: &[&str] = &["^"];
+pub const PHON_OTHER_MARKS: &[&str] = &["+", "|", "‖"];
+pub const PHON_LINKING_TIES: &[&str] = &["‿", "⁀"];
+pub const PHON_TONE_NUMBERS: &[&str] = &["⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"];
+pub const PHON_GROUP_DELIMITERS: &[&str] = &["‹", "›"];
+pub const PHON_CONSONANTS: &[&str] = &[
+    "b", "c", "d", "f", "g", "h", "k", "l", "m", "n", "p", "q", "r", "s", "t", "v", "x", "z", "¡",
+    "ç", "ð", "ħ", "ŋ", "ƀ", "ƈ", "ƒ", "ƙ", "ƛ", "ƞ", "ƥ", "ƪ", "ƫ", "ƭ", "ƹ", "ƺ", "ǀ", "ǁ", "ǂ",
+    "ǃ", "ȴ", "ȵ", "ȶ", "ɓ", "ɕ", "ɖ", "ɗ", "ɟ", "ɠ", "ɡ", "ɢ", "ɣ", "ɦ", "ɧ", "ɫ", "ɬ", "ɭ", "ɮ",
+    "ɱ", "ɲ", "ɳ", "ɴ", "ɸ", "ɹ", "ɺ", "ɻ", "ɼ", "ɽ", "ɾ", "ɿ", "ʀ", "ʁ", "ʂ", "ʃ", "ʆ", "ʇ", "ʈ",
+    "ʋ", "ʍ", "ʎ", "ʐ", "ʑ", "ʒ", "ʓ", "ʔ", "ʕ", "ʖ", "ʗ", "ʘ", "ʙ", "ʛ", "ʜ", "ʝ", "ʞ", "ʟ", "ʠ",
+    "ʡ", "ʢ", "ʣ", "ʤ", "ʥ", "ʦ", "ʧ", "ʨ", "ʩ", "ʪ", "ʫ", "ʬ", "ʭ", "β", "δ", "θ", "λ", "π", "χ",
+    "ᶑ", "ⱱ",
+];
+pub const PHON_VOWELS: &[&str] = &[
+    "a", "e", "i", "o", "u", "y", "æ", "ø", "ı", "œ", "ɐ", "ɑ", "ɒ", "ɔ", "ɘ", "ə", "ɚ", "ɛ", "ɜ",
+    "ɝ", "ɞ", "ɤ", "ɨ", "ɩ", "ɪ", "ɯ", "ɵ", "ɶ", "ɷ", "ʄ", "ʅ", "ʉ", "ʊ", "ʌ", "ʏ", "ʚ", "ʮ", "α",
+];
+pub const PHON_GLIDES: &[&str] = &[">", "j", "w", "ɥ", "ɰ"];
+pub const PHON_COVER_SYMBOLS: &[&str] = &[
+    "*", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R",
+    "S", "T", "U", "V", "W", "X", "Y", "Z", "∅", "◌",
+];
+pub const PHON_PREFIX_DIACRITICS: &[&str] = &["ᵐ", "ᵑ", "ᶬ", "ᶮ", "ᶯ", "ᶰ", "ⁿ"];
+pub const PHON_SUFFIX_DIACRITICS: &[&str] = &[
+    "ʰ", "ʱ", "ʲ", "ʳ", "ʴ", "ʵ", "ʶ", "ʷ", "ʸ", "ʻ", "ʼ", "ʽ", "ʾ", "ʿ", "ˀ", "ˁ", "˂", "˃", "˄",
+    "˅", "˖", "˗", "˜", "˞", "ˠ", "ˡ", "ˢ", "ˣ", "ˤ", "˥", "˦", "˧", "˨", "˩", "ˬ", "˭", "˯", "˰",
+    "˱", "˲", "ᵇ", "ᵈ", "ᵊ", "ᵍ", "ᵏ", "ᵖ", "ᵗ", "ᶦ", "ᶴ", "ᶷ", "ᶻ", "ᶾ", "ᶿ", "⁼", "ꜝ", "ꜞ",
+];
+pub const PHON_COMBINING_DIACRITICS: &[&str] = &[
+    "ˆ", "ˇ", "ˉ", "ˊ", "ˋ", "˔", "˕", "˵", "˶", "˸", "˹", "˺", "˻", "˼", "˽", "˾", "˿", "̀", "́",
+    "̂", "̃", "̄", "̆", "̇", "̈", "̉", "̊", "̋", "̌", "̏", "̐", "̑", "̒", "̔", "̖", "̘", "̙", "̚", "̜", "̝", "̞", "̟", "̠",
+    "̡", "̢", "̣", "̤", "̥", "̩", "̪", "̫", "̬", "̮", "̯", "̰", "̱", "̲", "̳", "̴", "̹", "̺", "̻", "̼", "̽", "̾", "̿", "͆",
+    "͇", "͈", "͉", "͊", "͋", "͌", "͍", "͎", "͐", "͑", "͒", "͓", "͔", "͕", "͖", "͗", "͝", "͞", "͟", "͠", "ͣ", "ͤ", "ͥ", "ͦ",
+    "ͧ", "ͨ", "ͩ", "ͪ", "ͫ", "ͬ", "ͭ", "ͮ", "ͯ", "᷄", "᷅", "᷆", "᷇", "᷈", "᷉", "ꜛ", "ꜜ",
+];
+pub const PHON_ROLE_REVERSAL: &[&str] = &["̵"];
+pub const PHON_LENGTH_MARKS: &[&str] = &["ː", "ˑ"];
+pub const PHON_LIGATURES: &[&str] = &["͜", "͡", "͢"];
+pub const MOR_LEMMA_FORBIDDEN_FIRST_SYMBOLS: &[&str] = &[
+    ".", "?", "|", "+", "~", "-", "\t", "\n", "\u{b}", "\u{c}", "\r", " ", " ", " ", " ", " ", " ",
+    " ", " ", " ", " ", " ", " ", " ", " ", "\u{2028}", "\u{2029}", " ", " ", "　", "﻿", "\u{0}",
+    "\u{1}", "\u{2}", "\u{3}", "\u{4}", "\u{5}", "\u{6}", "\u{7}", "\u{8}", "\u{e}", "\u{f}",
+    "\u{10}", "\u{11}", "\u{12}", "\u{13}", "\u{14}", "\u{15}", "\u{16}", "\u{17}", "\u{18}",
+    "\u{19}", "\u{1a}", "\u{1b}", "\u{1c}", "\u{1d}", "\u{1e}", "\u{1f}", "!", ",", "$", "#", "@",
+    "%", "=", "&", "[", "]", "<", ">", "(", ")", "“", "”",
+];
+pub const MOR_POS_SYMBOLS: &[&str] = &[
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S",
+    "T", "U", "V", "W", "X", "Y", "Z", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l",
+    "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "0", "1", "2", "3", "4",
+    "5", "6", "7", "8", "9", ":",
+];
+pub const PHON_BARE_MARKS: &[&str] = &["ˈ", "ˌ", ".", "^", "+", "|", "‖"];
 /// Registry character-class membership for continuation of a word segment.
 /// Source validity and nonempty segment admission belong to the parser.
 #[inline]
-pub fn is_word_segment_rest_char(character: char) -> bool {
+#[must_use]
+pub const fn is_word_segment_rest_char(character: char) -> bool {
     !matches!(
         character,
         '\u{2C}'
@@ -98,6 +174,7 @@ pub fn is_word_segment_rest_char(character: char) -> bool {
             | '\u{2B}'
             | '\u{3D}'
             | '\u{7E}'
+            | '\u{5F}'
             | '\u{221E}'
             | '\u{2261}'
             | '\u{24}'
@@ -131,7 +208,8 @@ pub fn is_word_segment_rest_char(character: char) -> bool {
 /// Registry character-class membership for an event description.
 /// NUL is reserved for physical end of input by the native lexer.
 #[inline]
-pub fn is_event_segment_char(character: char) -> bool {
+#[must_use]
+pub const fn is_event_segment_char(character: char) -> bool {
     !matches!(
         character,
         '\u{26}'
@@ -216,9 +294,246 @@ pub fn is_event_segment_char(character: char) -> bool {
 }
 /// JSON Schema pattern for forbidden event-description characters.
 pub const EVENT_SEGMENT_FORBIDDEN_PATTERN: &str = "[\\u0026\\u002c\\u003b\\u0021\\u003f\\u002e\\u0028\\u0029\\u005b\\u005d\\u2308\\u2309\\u230a\\u230b\\u3014\\u3015\\u005c\\u2190\\u2192\\u2196\\u2197\\u2198\\u2199\\u21d7\\u21d8\\u003c\\u003e\\u2248\\u224b\\u0015\\u0001\\u0002\\u0003\\u0004\\u0007\\u0008\\u0009\\u000a\\u000d\\u0020\\u2039\\u203a\\u0022\\u201c\\u201d\\u0040\\u002a\\u0025\\u002b\\u007e\\u221e\\u2261\\u2051\\u2191\\u2193\\u21bb\\u2260\\u2219\\u223e\\u2906\\u2907\\u1f29\\u2047\\u00a7\\u204e\\u00b0\\u21ab\\u2206\\u2207\\u222c\\u222e\\u2581\\u2594\\u25c9\\u263a\\u264b\\u03ab\\u0000]";
+/// Registry membership for a character no %pho or %mod word may hold:
+/// the characters that divide the tier into words and groups.
+#[inline]
+#[must_use]
+pub const fn is_pho_word_forbidden(character: char) -> bool {
+    matches!(
+        character,
+        '\u{20}' | '\u{9}' | '\u{D}' | '\u{A}' | '\u{2039}' | '\u{203A}' | '\u{15}'
+    )
+}
+/// Registry membership for a character a %mor lemma may hold after its
+/// first: everything but the tier's structural delimiters and whitespace.
+#[inline]
+#[must_use]
+pub const fn is_mor_lemma_rest_char(character: char) -> bool {
+    !matches!(
+        character,
+        '\u{2E}'
+            | '\u{3F}'
+            | '\u{7C}'
+            | '\u{2B}'
+            | '\u{7E}'
+            | '\u{2D}'
+            | '\u{9}'
+            | '\u{A}'
+            | '\u{B}'
+            | '\u{C}'
+            | '\u{D}'
+            | '\u{20}'
+            | '\u{A0}'
+            | '\u{1680}'
+            | '\u{2000}'
+            | '\u{2001}'
+            | '\u{2002}'
+            | '\u{2003}'
+            | '\u{2004}'
+            | '\u{2005}'
+            | '\u{2006}'
+            | '\u{2007}'
+            | '\u{2008}'
+            | '\u{2009}'
+            | '\u{200A}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202F}'
+            | '\u{205F}'
+            | '\u{3000}'
+            | '\u{FEFF}'
+            | '\u{0}'
+            | '\u{1}'
+            | '\u{2}'
+            | '\u{3}'
+            | '\u{4}'
+            | '\u{5}'
+            | '\u{6}'
+            | '\u{7}'
+            | '\u{8}'
+            | '\u{E}'
+            | '\u{F}'
+            | '\u{10}'
+            | '\u{11}'
+            | '\u{12}'
+            | '\u{13}'
+            | '\u{14}'
+            | '\u{15}'
+            | '\u{16}'
+            | '\u{17}'
+            | '\u{18}'
+            | '\u{19}'
+            | '\u{1A}'
+            | '\u{1B}'
+            | '\u{1C}'
+            | '\u{1D}'
+            | '\u{1E}'
+            | '\u{1F}'
+    )
+}
+/// Registry membership for the first character of a %mor lemma, which also
+/// excludes the CHAT markers a lemma may hold only after its first character.
+#[inline]
+#[must_use]
+pub const fn is_mor_lemma_first_char(character: char) -> bool {
+    !matches!(
+        character,
+        '\u{2E}'
+            | '\u{3F}'
+            | '\u{7C}'
+            | '\u{2B}'
+            | '\u{7E}'
+            | '\u{2D}'
+            | '\u{9}'
+            | '\u{A}'
+            | '\u{B}'
+            | '\u{C}'
+            | '\u{D}'
+            | '\u{20}'
+            | '\u{A0}'
+            | '\u{1680}'
+            | '\u{2000}'
+            | '\u{2001}'
+            | '\u{2002}'
+            | '\u{2003}'
+            | '\u{2004}'
+            | '\u{2005}'
+            | '\u{2006}'
+            | '\u{2007}'
+            | '\u{2008}'
+            | '\u{2009}'
+            | '\u{200A}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202F}'
+            | '\u{205F}'
+            | '\u{3000}'
+            | '\u{FEFF}'
+            | '\u{0}'
+            | '\u{1}'
+            | '\u{2}'
+            | '\u{3}'
+            | '\u{4}'
+            | '\u{5}'
+            | '\u{6}'
+            | '\u{7}'
+            | '\u{8}'
+            | '\u{E}'
+            | '\u{F}'
+            | '\u{10}'
+            | '\u{11}'
+            | '\u{12}'
+            | '\u{13}'
+            | '\u{14}'
+            | '\u{15}'
+            | '\u{16}'
+            | '\u{17}'
+            | '\u{18}'
+            | '\u{19}'
+            | '\u{1A}'
+            | '\u{1B}'
+            | '\u{1C}'
+            | '\u{1D}'
+            | '\u{1E}'
+            | '\u{1F}'
+            | '\u{21}'
+            | '\u{2C}'
+            | '\u{24}'
+            | '\u{23}'
+            | '\u{40}'
+            | '\u{25}'
+            | '\u{3D}'
+            | '\u{26}'
+            | '\u{5B}'
+            | '\u{5D}'
+            | '\u{3C}'
+            | '\u{3E}'
+            | '\u{28}'
+            | '\u{29}'
+            | '\u{201C}'
+            | '\u{201D}'
+    )
+}
+/// Registry membership for a byte of a %mor part of speech's part:
+/// an ASCII letter or digit. The separator is [`MOR_POS_SEPARATOR`].
+#[inline]
+#[must_use]
+pub const fn is_mor_pos_part_byte(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'A' | b'B'
+            | b'C'
+            | b'D'
+            | b'E'
+            | b'F'
+            | b'G'
+            | b'H'
+            | b'I'
+            | b'J'
+            | b'K'
+            | b'L'
+            | b'M'
+            | b'N'
+            | b'O'
+            | b'P'
+            | b'Q'
+            | b'R'
+            | b'S'
+            | b'T'
+            | b'U'
+            | b'V'
+            | b'W'
+            | b'X'
+            | b'Y'
+            | b'Z'
+            | b'a'
+            | b'b'
+            | b'c'
+            | b'd'
+            | b'e'
+            | b'f'
+            | b'g'
+            | b'h'
+            | b'i'
+            | b'j'
+            | b'k'
+            | b'l'
+            | b'm'
+            | b'n'
+            | b'o'
+            | b'p'
+            | b'q'
+            | b'r'
+            | b's'
+            | b't'
+            | b'u'
+            | b'v'
+            | b'w'
+            | b'x'
+            | b'y'
+            | b'z'
+            | b'0'
+            | b'1'
+            | b'2'
+            | b'3'
+            | b'4'
+            | b'5'
+            | b'6'
+            | b'7'
+            | b'8'
+            | b'9'
+    )
+}
+/// The separator between a %mor part of speech's head and each subcategory.
+pub const MOR_POS_SEPARATOR: char = ':';
+/// JSON Schema pattern for a whole %mor part of speech.
+pub const MOR_POS_PATTERN: &str = "^[\\u0041\\u0042\\u0043\\u0044\\u0045\\u0046\\u0047\\u0048\\u0049\\u004a\\u004b\\u004c\\u004d\\u004e\\u004f\\u0050\\u0051\\u0052\\u0053\\u0054\\u0055\\u0056\\u0057\\u0058\\u0059\\u005a\\u0061\\u0062\\u0063\\u0064\\u0065\\u0066\\u0067\\u0068\\u0069\\u006a\\u006b\\u006c\\u006d\\u006e\\u006f\\u0070\\u0071\\u0072\\u0073\\u0074\\u0075\\u0076\\u0077\\u0078\\u0079\\u007a\\u0030\\u0031\\u0032\\u0033\\u0034\\u0035\\u0036\\u0037\\u0038\\u0039]+(?:\\u003a[\\u0041\\u0042\\u0043\\u0044\\u0045\\u0046\\u0047\\u0048\\u0049\\u004a\\u004b\\u004c\\u004d\\u004e\\u004f\\u0050\\u0051\\u0052\\u0053\\u0054\\u0055\\u0056\\u0057\\u0058\\u0059\\u005a\\u0061\\u0062\\u0063\\u0064\\u0065\\u0066\\u0067\\u0068\\u0069\\u006a\\u006b\\u006c\\u006d\\u006e\\u006f\\u0070\\u0071\\u0072\\u0073\\u0074\\u0075\\u0076\\u0077\\u0078\\u0079\\u007a\\u0030\\u0031\\u0032\\u0033\\u0034\\u0035\\u0036\\u0037\\u0038\\u0039]+)*$";
+/// JSON Schema pattern for a whole %mor stem.
+pub const MOR_STEM_PATTERN: &str = "^[^\\u002e\\u003f\\u007c\\u002b\\u007e\\u002d\\u0009\\u000a\\u000b\\u000c\\u000d\\u0020\\u00a0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\u0008\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f\\u0021\\u002c\\u0024\\u0023\\u0040\\u0025\\u003d\\u0026\\u005b\\u005d\\u003c\\u003e\\u0028\\u0029\\u201c\\u201d][^\\u002e\\u003f\\u007c\\u002b\\u007e\\u002d\\u0009\\u000a\\u000b\\u000c\\u000d\\u0020\\u00a0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\u0008\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f\\u002c]*(?:,[^\\u002e\\u003f\\u007c\\u002b\\u007e\\u002d\\u0009\\u000a\\u000b\\u000c\\u000d\\u0020\\u00a0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\u0008\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f\\u002c]+)*$";
 /// Character admission shared by long-event and nonvocal labels.
 #[inline]
-pub fn is_scoped_marker_label_char(character: char) -> bool {
+#[must_use]
+pub const fn is_scoped_marker_label_char(character: char) -> bool {
     matches!(
         character,
         '\u{61}'
@@ -291,3 +606,176 @@ pub fn is_scoped_marker_label_char(character: char) -> bool {
 }
 /// JSON Schema pattern detecting any non-label character.
 pub const SCOPED_MARKER_LABEL_FORBIDDEN_PATTERN: &str = "[^\\u0061\\u0062\\u0063\\u0064\\u0065\\u0066\\u0067\\u0068\\u0069\\u006a\\u006b\\u006c\\u006d\\u006e\\u006f\\u0070\\u0071\\u0072\\u0073\\u0074\\u0075\\u0076\\u0077\\u0078\\u0079\\u007a\\u0041\\u0042\\u0043\\u0044\\u0045\\u0046\\u0047\\u0048\\u0049\\u004a\\u004b\\u004c\\u004d\\u004e\\u004f\\u0050\\u0051\\u0052\\u0053\\u0054\\u0055\\u0056\\u0057\\u0058\\u0059\\u005a\\u0030\\u0031\\u0032\\u0033\\u0034\\u0035\\u0036\\u0037\\u0038\\u0039\\u0040\\u0025\\u005f\\u002d]";
+/// Phon specification character-class membership from the symbol registry.
+#[inline]
+#[must_use]
+pub const fn is_phon_bare_mark(character: char) -> bool {
+    matches!(
+        character,
+        '\u{2C8}' | '\u{2CC}' | '\u{2E}' | '\u{5E}' | '\u{2B}' | '\u{7C}' | '\u{2016}'
+    )
+}
+/// Phon specification character-class membership from the symbol registry.
+#[inline]
+#[must_use]
+pub const fn is_phon_linking_tie(character: char) -> bool {
+    matches!(character, '\u{203F}' | '\u{2040}')
+}
+/// Phon specification character-class membership from the symbol registry.
+#[inline]
+#[must_use]
+pub const fn is_phon_tone_number(character: char) -> bool {
+    matches!(
+        character,
+        '\u{2070}'
+            | '\u{B9}'
+            | '\u{B2}'
+            | '\u{B3}'
+            | '\u{2074}'
+            | '\u{2075}'
+            | '\u{2076}'
+            | '\u{2077}'
+            | '\u{2078}'
+            | '\u{2079}'
+    )
+}
+/// Phon specification character-class membership from the symbol registry.
+#[inline]
+#[must_use]
+pub const fn is_phon_group_delimiter(character: char) -> bool {
+    matches!(character, '\u{2039}' | '\u{203A}')
+}
+/// Marks removed by Phon definition D3, excluding the separate D2 group delimiters.
+#[inline]
+#[must_use]
+pub const fn is_phon_alignment_mark(character: char) -> bool {
+    matches!(
+        character,
+        '\u{2C8}'
+            | '\u{2CC}'
+            | '\u{2E}'
+            | '\u{5E}'
+            | '\u{2B}'
+            | '\u{7C}'
+            | '\u{2016}'
+            | '\u{203F}'
+            | '\u{2040}'
+            | '\u{2070}'
+            | '\u{B9}'
+            | '\u{B2}'
+            | '\u{B3}'
+            | '\u{2074}'
+            | '\u{2075}'
+            | '\u{2076}'
+            | '\u{2077}'
+            | '\u{2078}'
+            | '\u{2079}'
+    )
+}
+/// Roles assigned by Phon specification 1.0 draft at commit c9fc8966, Appendix D.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhonCharacterRole {
+    /// Registry-owned `Consonant` character class.
+    Consonant,
+    /// Registry-owned `OtherBase` character class.
+    OtherBase,
+    /// Registry-owned `Prefix` character class.
+    Prefix,
+    /// Registry-owned `Suffix` character class.
+    Suffix,
+    /// Registry-owned `Combining` character class.
+    Combining,
+    /// Registry-owned `Reversal` character class.
+    Reversal,
+    /// Registry-owned `Length` character class.
+    Length,
+    /// Registry-owned `Ligature` character class.
+    Ligature,
+    /// Registry-owned `Tone` character class.
+    Tone,
+    /// Registry-owned `Stress` character class.
+    Stress,
+    /// Registry-owned `SyllableBoundary` character class.
+    SyllableBoundary,
+    /// Registry-owned `IntraWordPause` character class.
+    IntraWordPause,
+    /// Registry-owned `JoiningMark` character class.
+    JoiningMark,
+    /// Registry-owned `LinkingTie` character class.
+    LinkingTie,
+}
+
+/// Admit a character of a Phon source part. Group and pause delimiters are
+/// handled by their enclosing productions, not accepted as phone characters.
+#[must_use]
+pub const fn phon_character_role(character: char) -> Option<PhonCharacterRole> {
+    match character {
+        '\u{62}' | '\u{63}' | '\u{64}' | '\u{66}' | '\u{67}' | '\u{68}' | '\u{6B}' | '\u{6C}'
+        | '\u{6D}' | '\u{6E}' | '\u{70}' | '\u{71}' | '\u{72}' | '\u{73}' | '\u{74}' | '\u{76}'
+        | '\u{78}' | '\u{7A}' | '\u{A1}' | '\u{E7}' | '\u{F0}' | '\u{127}' | '\u{14B}'
+        | '\u{180}' | '\u{188}' | '\u{192}' | '\u{199}' | '\u{19B}' | '\u{19E}' | '\u{1A5}'
+        | '\u{1AA}' | '\u{1AB}' | '\u{1AD}' | '\u{1B9}' | '\u{1BA}' | '\u{1C0}' | '\u{1C1}'
+        | '\u{1C2}' | '\u{1C3}' | '\u{234}' | '\u{235}' | '\u{236}' | '\u{253}' | '\u{255}'
+        | '\u{256}' | '\u{257}' | '\u{25F}' | '\u{260}' | '\u{261}' | '\u{262}' | '\u{263}'
+        | '\u{266}' | '\u{267}' | '\u{26B}' | '\u{26C}' | '\u{26D}' | '\u{26E}' | '\u{271}'
+        | '\u{272}' | '\u{273}' | '\u{274}' | '\u{278}' | '\u{279}' | '\u{27A}' | '\u{27B}'
+        | '\u{27C}' | '\u{27D}' | '\u{27E}' | '\u{27F}' | '\u{280}' | '\u{281}' | '\u{282}'
+        | '\u{283}' | '\u{286}' | '\u{287}' | '\u{288}' | '\u{28B}' | '\u{28D}' | '\u{28E}'
+        | '\u{290}' | '\u{291}' | '\u{292}' | '\u{293}' | '\u{294}' | '\u{295}' | '\u{296}'
+        | '\u{297}' | '\u{298}' | '\u{299}' | '\u{29B}' | '\u{29C}' | '\u{29D}' | '\u{29E}'
+        | '\u{29F}' | '\u{2A0}' | '\u{2A1}' | '\u{2A2}' | '\u{2A3}' | '\u{2A4}' | '\u{2A5}'
+        | '\u{2A6}' | '\u{2A7}' | '\u{2A8}' | '\u{2A9}' | '\u{2AA}' | '\u{2AB}' | '\u{2AC}'
+        | '\u{2AD}' | '\u{3B2}' | '\u{3B4}' | '\u{3B8}' | '\u{3BB}' | '\u{3C0}' | '\u{3C7}'
+        | '\u{1D91}' | '\u{2C71}' => Some(PhonCharacterRole::Consonant),
+        '\u{61}' | '\u{65}' | '\u{69}' | '\u{6F}' | '\u{75}' | '\u{79}' | '\u{E6}' | '\u{F8}'
+        | '\u{131}' | '\u{153}' | '\u{250}' | '\u{251}' | '\u{252}' | '\u{254}' | '\u{258}'
+        | '\u{259}' | '\u{25A}' | '\u{25B}' | '\u{25C}' | '\u{25D}' | '\u{25E}' | '\u{264}'
+        | '\u{268}' | '\u{269}' | '\u{26A}' | '\u{26F}' | '\u{275}' | '\u{276}' | '\u{277}'
+        | '\u{284}' | '\u{285}' | '\u{289}' | '\u{28A}' | '\u{28C}' | '\u{28F}' | '\u{29A}'
+        | '\u{2AE}' | '\u{3B1}' | '\u{3E}' | '\u{6A}' | '\u{77}' | '\u{265}' | '\u{270}'
+        | '\u{2A}' | '\u{41}' | '\u{42}' | '\u{43}' | '\u{44}' | '\u{45}' | '\u{46}' | '\u{47}'
+        | '\u{48}' | '\u{49}' | '\u{4A}' | '\u{4B}' | '\u{4C}' | '\u{4D}' | '\u{4E}' | '\u{4F}'
+        | '\u{50}' | '\u{51}' | '\u{52}' | '\u{53}' | '\u{54}' | '\u{55}' | '\u{56}' | '\u{57}'
+        | '\u{58}' | '\u{59}' | '\u{5A}' | '\u{2205}' | '\u{25CC}' => {
+            Some(PhonCharacterRole::OtherBase)
+        }
+        '\u{1D50}' | '\u{1D51}' | '\u{1DAC}' | '\u{1DAE}' | '\u{1DAF}' | '\u{1DB0}'
+        | '\u{207F}' => Some(PhonCharacterRole::Prefix),
+        '\u{2B0}' | '\u{2B1}' | '\u{2B2}' | '\u{2B3}' | '\u{2B4}' | '\u{2B5}' | '\u{2B6}'
+        | '\u{2B7}' | '\u{2B8}' | '\u{2BB}' | '\u{2BC}' | '\u{2BD}' | '\u{2BE}' | '\u{2BF}'
+        | '\u{2C0}' | '\u{2C1}' | '\u{2C2}' | '\u{2C3}' | '\u{2C4}' | '\u{2C5}' | '\u{2D6}'
+        | '\u{2D7}' | '\u{2DC}' | '\u{2DE}' | '\u{2E0}' | '\u{2E1}' | '\u{2E2}' | '\u{2E3}'
+        | '\u{2E4}' | '\u{2E5}' | '\u{2E6}' | '\u{2E7}' | '\u{2E8}' | '\u{2E9}' | '\u{2EC}'
+        | '\u{2ED}' | '\u{2EF}' | '\u{2F0}' | '\u{2F1}' | '\u{2F2}' | '\u{1D47}' | '\u{1D48}'
+        | '\u{1D4A}' | '\u{1D4D}' | '\u{1D4F}' | '\u{1D56}' | '\u{1D57}' | '\u{1DA6}'
+        | '\u{1DB4}' | '\u{1DB7}' | '\u{1DBB}' | '\u{1DBE}' | '\u{1DBF}' | '\u{207C}'
+        | '\u{A71D}' | '\u{A71E}' => Some(PhonCharacterRole::Suffix),
+        '\u{2C6}' | '\u{2C7}' | '\u{2C9}' | '\u{2CA}' | '\u{2CB}' | '\u{2D4}' | '\u{2D5}'
+        | '\u{2F5}' | '\u{2F6}' | '\u{2F8}' | '\u{2F9}' | '\u{2FA}' | '\u{2FB}' | '\u{2FC}'
+        | '\u{2FD}' | '\u{2FE}' | '\u{2FF}' | '\u{300}' | '\u{301}' | '\u{302}' | '\u{303}'
+        | '\u{304}' | '\u{306}' | '\u{307}' | '\u{308}' | '\u{309}' | '\u{30A}' | '\u{30B}'
+        | '\u{30C}' | '\u{30F}' | '\u{310}' | '\u{311}' | '\u{312}' | '\u{314}' | '\u{316}'
+        | '\u{318}' | '\u{319}' | '\u{31A}' | '\u{31C}' | '\u{31D}' | '\u{31E}' | '\u{31F}'
+        | '\u{320}' | '\u{321}' | '\u{322}' | '\u{323}' | '\u{324}' | '\u{325}' | '\u{329}'
+        | '\u{32A}' | '\u{32B}' | '\u{32C}' | '\u{32E}' | '\u{32F}' | '\u{330}' | '\u{331}'
+        | '\u{332}' | '\u{333}' | '\u{334}' | '\u{339}' | '\u{33A}' | '\u{33B}' | '\u{33C}'
+        | '\u{33D}' | '\u{33E}' | '\u{33F}' | '\u{346}' | '\u{347}' | '\u{348}' | '\u{349}'
+        | '\u{34A}' | '\u{34B}' | '\u{34C}' | '\u{34D}' | '\u{34E}' | '\u{350}' | '\u{351}'
+        | '\u{352}' | '\u{353}' | '\u{354}' | '\u{355}' | '\u{356}' | '\u{357}' | '\u{35D}'
+        | '\u{35E}' | '\u{35F}' | '\u{360}' | '\u{363}' | '\u{364}' | '\u{365}' | '\u{366}'
+        | '\u{367}' | '\u{368}' | '\u{369}' | '\u{36A}' | '\u{36B}' | '\u{36C}' | '\u{36D}'
+        | '\u{36E}' | '\u{36F}' | '\u{1DC4}' | '\u{1DC5}' | '\u{1DC6}' | '\u{1DC7}'
+        | '\u{1DC8}' | '\u{1DC9}' | '\u{A71B}' | '\u{A71C}' => Some(PhonCharacterRole::Combining),
+        '\u{335}' => Some(PhonCharacterRole::Reversal),
+        '\u{2D0}' | '\u{2D1}' => Some(PhonCharacterRole::Length),
+        '\u{35C}' | '\u{361}' | '\u{362}' => Some(PhonCharacterRole::Ligature),
+        '\u{2070}' | '\u{B9}' | '\u{B2}' | '\u{B3}' | '\u{2074}' | '\u{2075}' | '\u{2076}'
+        | '\u{2077}' | '\u{2078}' | '\u{2079}' => Some(PhonCharacterRole::Tone),
+        '\u{2C8}' | '\u{2CC}' => Some(PhonCharacterRole::Stress),
+        '\u{2E}' => Some(PhonCharacterRole::SyllableBoundary),
+        '\u{5E}' => Some(PhonCharacterRole::IntraWordPause),
+        '\u{2B}' | '\u{7C}' | '\u{2016}' => Some(PhonCharacterRole::JoiningMark),
+        '\u{203F}' | '\u{2040}' => Some(PhonCharacterRole::LinkingTie),
+        _ => None,
+    }
+}

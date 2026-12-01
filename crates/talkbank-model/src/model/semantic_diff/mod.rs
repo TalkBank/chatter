@@ -78,7 +78,8 @@ pub mod path {
         ///
         /// Paths are built incrementally during recursive diff traversal and
         /// rendered only when emitting final diagnostics.
-        pub fn new() -> Self {
+        #[must_use]
+        pub const fn new() -> Self {
             Self {
                 segments: Vec::new(),
             }

@@ -101,7 +101,7 @@ fn is_hidden_header(line: &str) -> bool {
 
 /// Admit only a visible, nonzero display row. A hidden source row has no
 /// display coordinate, even when visible rows precede it. Unsigned checked
-/// arithmetic also preserves cached coordinates larger than isize::MAX.
+/// arithmetic also preserves cached coordinates larger than `isize::MAX`.
 fn visible_line(source: &str, source_line: usize) -> Option<NonZeroUsize> {
     let mut hidden = 0;
     for (index, line) in super::physical_lines::PhysicalLines::new(source)
@@ -141,8 +141,16 @@ mod tests {
         }
     }
 
+    /// Guards: All physical line endings preserve CLAN-visible numbering and hidden-header refusal.
+    /// Kind: policy
+    /// Not a type: `DiagnosticLocation` distinguishes unlocated findings and paired nonzero
+    ///   line/column coordinates. Actual header bytes determine which native editor rows are
+    ///   visible.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn physical_terminators_preserve_hidden_and_visible_coordinates() {
+    fn physical_terminators_preserve_hidden_and_visible_coordinates()
+    -> Result<(), Box<dyn std::error::Error>> {
         for ending in ["\n", "\r\n", "\r"] {
             let source = [
                 "@UTF8",
@@ -153,7 +161,7 @@ mod tests {
                 "",
             ]
             .join(ending);
-            let start = source.find("*CHI:").expect("main tier");
+            let start = source.find("*CHI:").ok_or("main tier")?;
             for location in [
                 DiagnosticLocation::new(Span::new(start, start)),
                 DiagnosticLocation::known_at(
@@ -162,52 +170,92 @@ mod tests {
                 ),
             ] {
                 assert_eq!(
-                    resolve_clan_location(&location, &source).unwrap(),
+                    resolve_clan_location(&location, &source)?,
                     ClanLocation { line: 2, column: 1 }
                 );
             }
-            let hidden = source.find("@Window").expect("hidden header");
+            let hidden = source.find("@Window").ok_or("hidden header")?;
             assert_eq!(
                 resolve_clan_location(&DiagnosticLocation::new(Span::new(hidden, hidden)), &source),
                 Err(ClanLocationError::HiddenLine { source_line: 3 })
             );
         }
+        Ok(())
     }
 
+    /// Guards: A supplied position controls CLAN row selection.
+    /// Kind: policy
+    /// Not a type: `DiagnosticLocation` distinguishes unlocated findings and paired nonzero
+    ///   line/column coordinates. The precedence of cached coordinates over offsets is a chosen
+    ///   adapter policy.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn explicit_line_col_used_when_present() {
+    fn explicit_line_col_used_when_present() -> Result<(), Box<dyn std::error::Error>> {
         let source = "@UTF8\n@Begin\n*CHI:\thello .\n@End\n";
-        let result = resolve_clan_location(&loc(13, 27, Some(3), Some(1)), source).unwrap();
+        let result = resolve_clan_location(&loc(13, 27, Some(3), Some(1)), source)?;
         // Line 3 (*CHI:), 1 hidden header (@UTF8) → CLAN line 2
         assert_eq!(result, ClanLocation { line: 2, column: 1 });
+        Ok(())
     }
 
+    /// Guards: An offset-only finding derives the expected CLAN row.
+    /// Kind: boundary
+    /// Not a type: `DiagnosticLocation` distinguishes unlocated findings and paired nonzero
+    ///   line/column coordinates. The actual source bytes must establish a missing line/column
+    ///   pair.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn byte_offset_used_when_line_col_missing() {
+    fn byte_offset_used_when_line_col_missing() -> Result<(), Box<dyn std::error::Error>> {
         let source = "@UTF8\n@Begin\n*CHI:\thello .\n@End\n";
         // byte 13 = start of "*CHI:" on line 3
-        let result = resolve_clan_location(&loc(13, 27, None, None), source).unwrap();
+        let result = resolve_clan_location(&loc(13, 27, None, None), source)?;
         assert_eq!(result, ClanLocation { line: 2, column: 1 });
+        Ok(())
     }
 
+    /// Guards: UTF8, PID and CAfont headers each withdraw a display row.
+    /// Kind: policy
+    /// Not a type: `DiagnosticLocation` distinguishes unlocated findings and paired nonzero
+    ///   line/column coordinates. The editor-specific header set is a semantic choice over external
+    ///   text.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn multiple_hidden_headers() {
+    fn multiple_hidden_headers() -> Result<(), Box<dyn std::error::Error>> {
         let source = "@UTF8\n@PID:\t123\n@Font:\tCAfont:13:0\n@Begin\n*CHI:\thello .\n@End\n";
         // Line 5 (*CHI:), 3 hidden headers (@UTF8, @PID, @Font) → CLAN line 2
-        let result = resolve_clan_location(&loc(0, 1, Some(5), Some(1)), source).unwrap();
+        let result = resolve_clan_location(&loc(0, 1, Some(5), Some(1)), source)?;
         assert_eq!(result, ClanLocation { line: 2, column: 1 });
+        Ok(())
     }
 
+    /// Guards: A finding on a hidden header reports its source row and refusal wording.
+    /// Kind: transcript
+    /// Not a type: `DiagnosticLocation` distinguishes unlocated findings and paired nonzero
+    ///   line/column coordinates. Visibility and the user-facing message depend on the actual
+    ///   selected header.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn error_on_hidden_line_is_rejected() {
+    fn error_on_hidden_line_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
         let source = "@UTF8\n@Begin\n";
         let result = resolve_clan_location(&loc(0, 5, Some(1), Some(1)), source);
         assert!(result.is_err());
-        let err = result.unwrap_err();
+        let err = result.err().ok_or("expected an error, found a success")?;
         assert_eq!(err, ClanLocationError::HiddenLine { source_line: 1 });
         assert!(err.to_string().contains("hidden"));
+        Ok(())
     }
 
+    /// Guards: Unlocated input produces the explicit CLAN refusal.
+    /// Kind: contract
+    /// Not a type: `DiagnosticLocation` distinguishes unlocated findings and paired nonzero
+    ///   line/column coordinates. The adapter must preserve absence when crossing into the
+    ///   editor-coordinate API.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn unlocated_diagnostic_has_no_clan_coordinate() {
         let source = "@UTF8\n@Begin\n";
@@ -217,26 +265,48 @@ mod tests {
         );
     }
 
+    /// Guards: A source with visible headers preserves its authored line number.
+    /// Kind: boundary
+    /// Not a type: `DiagnosticLocation` distinguishes unlocated findings and paired nonzero
+    ///   line/column coordinates. The source-specific visibility projection remains dynamic.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn no_hidden_headers() {
+    fn no_hidden_headers() -> Result<(), Box<dyn std::error::Error>> {
         let source = "@Begin\n*CHI:\thello .\n@End\n";
-        let result = resolve_clan_location(&loc(0, 1, Some(2), Some(1)), source).unwrap();
+        let result = resolve_clan_location(&loc(0, 1, Some(2), Some(1)), source)?;
         assert_eq!(result, ClanLocation { line: 2, column: 1 });
+        Ok(())
     }
 
+    /// Guards: A Window header withdraws its row from CLAN coordinates.
+    /// Kind: policy
+    /// Not a type: `DiagnosticLocation` distinguishes unlocated findings and paired nonzero
+    ///   line/column coordinates. The particular editor metadata spelling selects this visibility
+    ///   rule.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn window_header_is_hidden() {
+    fn window_header_is_hidden() -> Result<(), Box<dyn std::error::Error>> {
         let source = "@UTF8\n@Window:\t100,0\n@Begin\n*CHI:\thello .\n@End\n";
         // Line 4 (*CHI:), 2 hidden (@UTF8, @Window) → CLAN line 2
-        let result = resolve_clan_location(&loc(0, 1, Some(4), Some(1)), source).unwrap();
+        let result = resolve_clan_location(&loc(0, 1, Some(4), Some(1)), source)?;
         assert_eq!(result, ClanLocation { line: 2, column: 1 });
+        Ok(())
     }
 
+    /// Guards: A Color words header withdraws its row from CLAN coordinates.
+    /// Kind: policy
+    /// Not a type: `DiagnosticLocation` distinguishes unlocated findings and paired nonzero
+    ///   line/column coordinates. The native-editor header vocabulary is a semantic choice.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn colorwords_header_is_hidden() {
+    fn colorwords_header_is_hidden() -> Result<(), Box<dyn std::error::Error>> {
         let source = "@UTF8\n@Color words:\t$BLU\n@Begin\n*CHI:\thello .\n@End\n";
         // Line 4, 2 hidden → CLAN line 2
-        let result = resolve_clan_location(&loc(0, 1, Some(4), Some(1)), source).unwrap();
+        let result = resolve_clan_location(&loc(0, 1, Some(4), Some(1)), source)?;
         assert_eq!(result, ClanLocation { line: 2, column: 1 });
+        Ok(())
     }
 }

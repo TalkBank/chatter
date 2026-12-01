@@ -1,15 +1,3 @@
-// Test code: the panic-family clippy lints are relaxed by policy
-// (assertions and fixture unwraps are the testing idiom); the
-// workspace [lints] table holds production code to deny.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented
-)]
-
 // Integration tests for the ValidationTagged derive macro.
 //
 // The macro generates `impl crate::model::ValidationTagged` and references
@@ -61,6 +49,13 @@ enum UnsupportedVariants {
 // Task 4: ValidationTagged tests (5 tests)
 // ---------------------------------------------------------------------------
 
+/// Guards: Explicit clean warning and error annotations determine generated tags.
+/// Kind: contract
+/// Not a type: `TaggedEnum` retains explicit tags and naming policy before generating closed variant
+///   matches. Three actual consumer variants must emit the exact requested public `ValidationTag`
+///   values.
+/// State: none
+/// Concurrency: none
 #[test]
 fn explicit_annotations() {
     assert_eq!(ExplicitTags::Good.validation_tag(), ValidationTag::Clean);
@@ -71,6 +66,12 @@ fn explicit_annotations() {
     assert_eq!(ExplicitTags::Broken.validation_tag(), ValidationTag::Error);
 }
 
+/// Guards: An Error-suffixed consumer variant receives error severity.
+/// Kind: policy
+/// Not a type: `TaggedEnum` retains explicit tags and naming policy before generating closed variant
+///   matches. The compiled `ParseError` variant must select the documented naming convention.
+/// State: none
+/// Concurrency: none
 #[test]
 fn error_suffix_convention() {
     assert_eq!(
@@ -79,6 +80,13 @@ fn error_suffix_convention() {
     );
 }
 
+/// Guards: A Warning-suffixed consumer variant receives warning severity.
+/// Kind: policy
+/// Not a type: `TaggedEnum` retains explicit tags and naming policy before generating closed variant
+///   matches. The compiled `DeferredWarning` variant must select the documented suffix
+///   interpretation.
+/// State: none
+/// Concurrency: none
 #[test]
 fn warning_suffix_convention() {
     assert_eq!(
@@ -87,6 +95,13 @@ fn warning_suffix_convention() {
     );
 }
 
+/// Guards: Exact and suffixed Unsupported names receive warning severity.
+/// Kind: policy
+/// Not a type: `TaggedEnum` retains explicit tags and naming policy before generating closed variant
+///   matches. Supported Unsupported and `FormatUnsupported` consumer names require distinct current
+///   tag defaults.
+/// State: none
+/// Concurrency: none
 #[test]
 fn unsupported_convention_maps_to_warning() {
     // Both the exact name "Unsupported" and the suffix "*Unsupported" map to Warning.
@@ -105,6 +120,13 @@ fn unsupported_convention_maps_to_warning() {
     );
 }
 
+/// Guards: Generated tag helpers agree across clean warning and error states.
+/// Kind: contract
+/// Not a type: `TaggedEnum` retains explicit tags and naming policy before generating closed variant
+///   matches. Observable is-error is-warning and has-issue methods must agree for all explicit
+///   health outcomes.
+/// State: none
+/// Concurrency: none
 #[test]
 fn helper_methods() {
     assert!(ExplicitTags::Broken.is_validation_error());

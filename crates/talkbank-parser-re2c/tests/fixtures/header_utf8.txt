@@ -1,6 +1,3 @@
-# header_utf8, 1 samples extracted from $TALKBANK_DATA/*-data
-# Each entry is separated by a blank line.
-# Lines may include tab-continuations (multi-physical-line entries).
+# Synthetic CHAT fragments.
 
 @UTF8
-

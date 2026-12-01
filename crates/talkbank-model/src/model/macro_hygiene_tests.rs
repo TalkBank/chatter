@@ -15,6 +15,19 @@ mod caller_macro {
         interner: crate::model::stem_interner()
     }
 
+    // Test concurrency model-macro-hygiene-tests-isolation: only the interner implementation
+    // shares synchronized state. Caller scopes own every wrapper and collection value.
+
+    // Test state model-macro-hygiene-tests-state: the interned wrapper uses the synchronized stem
+    // interner. Tests assert lexical output and never require global allocation counts.
+
+    /// Guards: A consumer write macro cannot hijack generated wrapper formatting.
+    /// Kind: contract
+    /// Not a type: Generated wrappers retain their own lexical payload types with fully qualified
+    ///   runtime paths. The compiled caller scope deliberately shadows write and observes generated
+    ///   Display and CHAT output.
+    /// State: [model-macro-hygiene-tests-state]
+    /// Concurrency: [model-macro-hygiene-tests-isolation]
     #[test]
     fn caller_macro_cannot_replace_wrapper_display() -> std::fmt::Result {
         use std::fmt::Write;
@@ -44,6 +57,13 @@ mod caller_types {
     struct Vec(::std::vec::Vec<u32>);
     crate::collection_newtype_ops!(Vec, u32);
 
+    /// Guards: Consumer String Result and Vec names cannot hijack generated runtime types.
+    /// Kind: contract
+    /// Not a type: Generated wrappers retain their own lexical payload types with fully qualified
+    ///   runtime paths. The compiled shadowing scope exercises JSON conversion collection mutation
+    ///   and consuming extraction.
+    /// State: [model-macro-hygiene-tests-state]
+    /// Concurrency: [model-macro-hygiene-tests-isolation]
     #[test]
     fn wrapper_names_do_not_replace_runtime_types() -> serde_json::Result<()> {
         let text = String::new("word");
@@ -69,7 +89,7 @@ mod caller_types {
         items.as_mut_slice()[1] = 4;
         items.retain(|item| *item != 1);
         assert_eq!(items.take(), vec![4, 3]);
-        assert!(items.into_vec().is_empty());
+        assert_eq!(items.into_vec(), [] as [u32; 0]);
         Ok(())
     }
 }

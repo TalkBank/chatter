@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Child
+@ID:	eng|sample|CHI|||||Child|||
+@Media:	bare-action-is-not-a-display-word, audio
+*CHI:	hello world .
+%wor:	0 100_200 world .
+@End

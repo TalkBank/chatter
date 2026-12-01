@@ -1,0 +1,35 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@Options:	
+	CA
+@ID:	
+	eng|sample|CHI|2;06.|female|||Target_Child|||
+@ID:	
+	eng|sample|MOT|||||Mother|||
+@Birth of CHI:	
+	01-JAN-2018
+@L1 of CHI:	
+	eng
+@Media:	
+	values-begun-on-continuation-lines, audio, unlinked
+@Date:	
+	01-JUL-2020
+@Types:	
+	long, toyplay, TD
+@Time Duration:	
+	17:30-18:00
+@Time Start:	
+	17:30
+@Number:	
+	2
+@Recording Quality:	
+	3
+@Transcription:	
+	partial
+*CHI:	hello .
+@Page:	
+	3
+*MOT:	hi .
+@End

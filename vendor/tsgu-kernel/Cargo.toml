@@ -1,0 +1,42 @@
+[package]
+name = "tsgu-kernel"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Standalone: not a member of the repository workspace, so the Verus
+# dependencies and its build directory stay out of the main lock file.
+[workspace]
+
+# The strict lint baseline (scripts/rust_strict_lints.toml), declared here
+# because this workspace does not inherit the repository root's tables.
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+clone_on_ref_ptr = "deny"
+wildcard_enum_match_arm = "deny"
+redundant_clone = "deny"
+implicit_clone = "deny"
+unnecessary_to_owned = "deny"
+# Overruled by the house design rules (scripts/rust_strict_lints.toml
+# gives each reason): named Some/None matches and uninhabited marker enums.
+single_match_else = "allow"
+option_if_let_else = "allow"
+empty_enums = "allow"
+
+[dependencies]
+vstd = "=0.0.0-2026-11-29-0413"
+
+[lints]
+workspace = true

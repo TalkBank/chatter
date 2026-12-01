@@ -26,7 +26,7 @@ impl IdentifierName {
 pub(crate) struct TypeArguments<'a>(&'a syn::Generics);
 
 impl<'a> TypeArguments<'a> {
-    pub(crate) fn new(generics: &'a syn::Generics) -> Self {
+    pub(crate) const fn new(generics: &'a syn::Generics) -> Self {
         Self(generics)
     }
 }
@@ -117,10 +117,8 @@ impl SemanticBindings {
     }
 }
 
-/// Only span-shift emission carries mapping and movement parameters.
+/// Only span-shift emission carries the map and its error parameter.
 pub(crate) struct ShiftBindings {
-    pub(crate) offset: Ident,
-    pub(crate) delta: Ident,
     pub(crate) map: Ident,
     pub(crate) map_error: Ident,
 }
@@ -128,8 +126,6 @@ pub(crate) struct ShiftBindings {
 impl ShiftBindings {
     pub(crate) fn admit(scope: &mut BindingScope) -> Self {
         Self {
-            offset: scope.reserve("offset"),
-            delta: scope.reserve("delta"),
             map: scope.reserve("__tb_map"),
             map_error: scope.reserve("__TalkbankSpanMapError"),
         }

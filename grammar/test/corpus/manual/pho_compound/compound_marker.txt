@@ -1,0 +1,53 @@
+================================================================================
+pho_compound: a compound is one source word (plus between two segments)
+================================================================================
+%pho:	foo+bar
+
+--------------------------------------------------------------------------------
+
+(source_file (pho_dependent_tier (pho_tier_prefix) (tier_sep (colon) (tab)) (pho_groups (pho_group (pho_words (pho_word)))) (newline)))
+
+================================================================================
+pho_compound: several compound markers in one word
+================================================================================
+%pho:	foo+bar+baz
+
+--------------------------------------------------------------------------------
+
+(source_file (pho_dependent_tier (pho_tier_prefix) (tier_sep (colon) (tab)) (pho_groups (pho_group (pho_words (pho_word)))) (newline)))
+
+================================================================================
+pho_compound: compound word beside a plain word
+================================================================================
+%pho:	foo+bar baz
+
+--------------------------------------------------------------------------------
+
+(source_file (pho_dependent_tier (pho_tier_prefix) (tier_sep (colon) (tab)) (pho_groups (pho_group (pho_words (pho_word))) (pho_group_separator) (pho_group (pho_words (pho_word)))) (newline)))
+
+================================================================================
+pho_compound: the same token shape on the model tier
+================================================================================
+%mod:	foo+bar
+
+--------------------------------------------------------------------------------
+
+(source_file (mod_dependent_tier (mod_tier_prefix) (tier_sep (colon) (tab)) (pho_groups (pho_group (pho_words (pho_word)))) (newline)))
+
+================================================================================
+pho_compound: intonation marks may follow a compound marker
+================================================================================
+%pho:	a+|‖
+
+--------------------------------------------------------------------------------
+
+(source_file (pho_dependent_tier (pho_tier_prefix) (tier_sep (colon) (tab)) (pho_groups (pho_group (pho_words (pho_word)))) (newline)))
+
+================================================================================
+pho_compound: a word ends only at whitespace or a delimiter, whatever is inside it
+================================================================================
+%pho:	foo+ +foo foo++bar + k:æt kæt~ (1:3)
+
+--------------------------------------------------------------------------------
+
+(source_file (pho_dependent_tier (pho_tier_prefix) (tier_sep (colon) (tab)) (pho_groups (pho_group (pho_words (pho_word))) (pho_group_separator) (pho_group (pho_words (pho_word))) (pho_group_separator) (pho_group (pho_words (pho_word))) (pho_group_separator) (pho_group (pho_words (pho_word))) (pho_group_separator) (pho_group (pho_words (pho_word))) (pho_group_separator) (pho_group (pho_words (pho_word))) (pho_group_separator) (pho_group (pho_words (pho_word)))) (newline)))

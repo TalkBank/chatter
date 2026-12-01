@@ -308,6 +308,20 @@ mod tests {
         file
     }
 
+    // Test concurrency judgment-session-context-isolation: unique tempfile ownership isolates
+    // filesystem effects across parallel tests; no process settings or user files are changed.
+
+    // Test state judgment-session-context-state: each adapter contract owns an isolated temporary
+    // file or directory for the exact read or missing-child effect.
+
+    /// Guards: The file adapter preserves all supplied session labels, roles and age.
+    /// Kind: boundary
+    /// Not a type: SessionContextFile decoding constructs nonblank typed labels before context
+    ///   lookup. Pure wire matrices use that real decoder; filesystem contracts retain only the
+    ///   actual adapter effects. The actual UTF-8 file must decode clinician interview,
+    ///   Investigator and Mother, video+audio and 52 months exactly.
+    /// State: [judgment-session-context-state]
+    /// Concurrency: [judgment-session-context-isolation]
     #[test]
     fn parses_full_record() {
         let file = temp_json(
@@ -343,21 +357,32 @@ mod tests {
         assert_eq!(record.age_months, Some(AgeMonths(52)));
     }
 
+    /// Guards: An empty JSON session record retains unknown fields and a missing key remains
+    ///   absent.
+    /// Kind: boundary
+    /// Not a type: SessionContextFile decoding constructs nonblank typed labels before context
+    ///   lookup. Pure wire matrices use that real decoder; filesystem contracts retain only the
+    ///   actual adapter effects. The supplied empty object must decode without inventing age or
+    ///   labels and must not populate OTHER-9.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn parses_empty_record_as_all_unknown() {
-        let file = temp_json(r#"{ "S01-1": {} }"#);
-        let parsed = SessionContextFile::read_json(file.path()).expect("parse empty record");
+        let parsed: SessionContextFile =
+            serde_json::from_str(r#"{ "S01-1": {} }"#).expect("decode empty record");
         let record = parsed.get("S01-1").expect("record present");
         assert_eq!(record, &SessionContextRecord::default());
-    }
-
-    #[test]
-    fn absent_session_returns_none() {
-        let file = temp_json(r#"{ "S01-1": {} }"#);
-        let parsed = SessionContextFile::read_json(file.path()).expect("parse");
         assert!(parsed.get("OTHER-9").is_none());
     }
 
+    /// Guards: Malformed context-file bytes report the shape-error outcome.
+    /// Kind: boundary
+    /// Not a type: SessionContextFile decoding constructs nonblank typed labels before context
+    ///   lookup. Pure wire matrices use that real decoder; filesystem contracts retain only the
+    ///   actual adapter effects. The actual read of invalid JSON must retain the adapter's Shape
+    ///   classification instead of an I/O error.
+    /// State: [judgment-session-context-state]
+    /// Concurrency: [judgment-session-context-isolation]
     #[test]
     fn malformed_json_is_shape_error() {
         let file = temp_json("{ this is not JSON");
@@ -369,63 +394,78 @@ mod tests {
         );
     }
 
+    /// Guards: Misspelled session-context keys fail JSON data admission.
+    /// Kind: boundary
+    /// Not a type: SessionContextFile decoding constructs nonblank typed labels before context
+    ///   lookup. Pure wire matrices use that real decoder; filesystem contracts retain only the
+    ///   actual adapter effects. The sample_typ field must be refused by deny_unknown_fields at the
+    ///   wire edge.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn unknown_record_field_is_shape_error() {
-        let file = temp_json(r#"{ "S01-1": { "sample_typ": "typo" } }"#);
-        let err = SessionContextFile::read_json(file.path())
+        let input = r#"{ "S01-1": { "sample_typ": "typo" } }"#;
+        let err = serde_json::from_str::<SessionContextFile>(input)
             .expect_err("unknown field must be a shape error, not silently dropped");
-        assert!(matches!(err, SessionContextError::Shape { .. }));
+        assert!(err.is_data());
     }
 
-    #[test]
-    fn negative_age_is_shape_error() {
-        let file = temp_json(r#"{ "S01-1": { "age_months": -3 } }"#);
-        let err = SessionContextFile::read_json(file.path())
-            .expect_err("negative age must be a shape error");
-        assert!(matches!(err, SessionContextError::Shape { .. }));
-    }
-
-    #[test]
-    fn wrong_field_type_is_shape_error() {
-        let file = temp_json(r#"{ "S01-1": { "age_months": "fifty-two" } }"#);
-        let err = SessionContextFile::read_json(file.path())
-            .expect_err("string age must be a shape error");
-        assert!(matches!(err, SessionContextError::Shape { .. }));
-    }
-
+    /// Guards: An empty sample-type string cannot enter an admitted context record.
+    /// Kind: boundary
+    /// Not a type: SessionContextFile decoding constructs nonblank typed labels before context
+    ///   lookup. Pure wire matrices use that real decoder; filesystem contracts retain only the
+    ///   actual adapter effects. JSON contains an empty string that must fail the nonblank label
+    ///   constructor through serde.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn empty_sample_type_label_is_shape_error() {
-        let file = temp_json(r#"{ "S01-1": { "sample_type": "" } }"#);
-        let err = SessionContextFile::read_json(file.path())
+        let input = r#"{ "S01-1": { "sample_type": "" } }"#;
+        let err = serde_json::from_str::<SessionContextFile>(input)
             .expect_err("empty sample_type label must be a shape error");
-        assert!(
-            matches!(err, SessionContextError::Shape { .. }),
-            "expected Shape error; got: {err}"
-        );
+        assert!(err.is_data(), "expected Shape error; got: {err}");
     }
 
+    /// Guards: A whitespace-only declared role cannot enter the typed role list.
+    /// Kind: boundary
+    /// Not a type: SessionContextFile decoding constructs nonblank typed labels before context
+    ///   lookup. Pure wire matrices use that real decoder; filesystem contracts retain only the
+    ///   actual adapter effects. Three literal spaces in the role array must be rejected during
+    ///   JSON data decoding.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn whitespace_only_declared_role_is_shape_error() {
-        let file = temp_json(r#"{ "S01-1": { "declared_roles": ["   "] } }"#);
-        let err = SessionContextFile::read_json(file.path())
+        let input = r#"{ "S01-1": { "declared_roles": ["   "] } }"#;
+        let err = serde_json::from_str::<SessionContextFile>(input)
             .expect_err("whitespace-only role label must be a shape error");
-        assert!(
-            matches!(err, SessionContextError::Shape { .. }),
-            "expected Shape error; got: {err}"
-        );
+        assert!(err.is_data(), "expected Shape error; got: {err}");
     }
 
+    /// Guards: Blank consent text including a tab fails context admission.
+    /// Kind: boundary
+    /// Not a type: SessionContextFile decoding constructs nonblank typed labels before context
+    ///   lookup. Pure wire matrices use that real decoder; filesystem contracts retain only the
+    ///   actual adapter effects. The JSON escaped tab and surrounding space must be classified as
+    ///   blank by the label decoder.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn whitespace_only_consent_tier_is_shape_error() {
-        let file = temp_json("{ \"S01-1\": { \"consent_tier\": \" \\t \" } }");
-        let err = SessionContextFile::read_json(file.path())
+        let input = "{ \"S01-1\": { \"consent_tier\": \" \\t \" } }";
+        let err = serde_json::from_str::<SessionContextFile>(input)
             .expect_err("whitespace-only consent tier label must be a shape error");
-        assert!(
-            matches!(err, SessionContextError::Shape { .. }),
-            "expected Shape error; got: {err}"
-        );
+        assert!(err.is_data(), "expected Shape error; got: {err}");
     }
 
+    /// Guards: An absent context path reports an I/O refusal.
+    /// Kind: boundary
+    /// Not a type: SessionContextFile decoding constructs nonblank typed labels before context
+    ///   lookup. Pure wire matrices use that real decoder; filesystem contracts retain only the
+    ///   actual adapter effects. A successfully owned temporary directory cannot guarantee
+    ///   existence of its requested child file.
+    /// State: [judgment-session-context-state]
+    /// Concurrency: [judgment-session-context-isolation]
     #[test]
     fn missing_file_is_io_error() {
         let dir = tempfile::tempdir().expect("tempdir");

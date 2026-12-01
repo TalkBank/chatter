@@ -1,7 +1,7 @@
 //! Missing separator recovery must not manufacture punctuation in the model.
 
 use talkbank_model::alignment::helpers::{ContentItem, walk_content};
-use talkbank_model::{ErrorCode, ErrorCollector, TranscriptName, WriteChat};
+use talkbank_model::{ErrorCode, WriteChat};
 
 enum Expected {
     MissingContent,
@@ -9,55 +9,76 @@ enum Expected {
     Clean,
 }
 
+/// Guards: Only observed separator punctuation survives missing-token recovery
+/// Kind: contract
+/// Not a type: NativeCapture binds the actual source and origin to completed intrinsic diagnostics.
+///   Consuming review retains the immutable native model and its computed findings. Raw input may
+///   still describe invalid content; the fixture cannot manufacture an accepted model. Seven
+///   committed source controls across three physical line endings require exact source spans turn
+///   counts and E306/E253 cascade behavior.
+/// State: Committed error fixtures are included read-only. Each iteration owns the native parser
+///   result and completed review. There are no filesystem writes processes clocks or network
+///   effects.
+/// Concurrency: Parser state and source strings are local. Embedded fixture bytes are immutable.
 #[test]
 fn authored_empty_tiers_do_not_render_missing_separators() {
     let parser = talkbank_parser::TreeSitterParser::new().expect("parser");
     for (name, original, turns, expected_separators, expected) in [
         (
             "empty",
-            include_str!("../error_corpus/validation_errors/E306_1.cha"),
+            include_str!("../../../../spec/rules/E306/terminator-alone.cha"),
             1,
             0,
             Expected::MissingContent,
         ),
         (
             "empty-word",
-            include_str!("../error_corpus/validation_errors/E253_1.cha"),
+            include_str!("../../../../spec/rules/E253/spaces-and-a-terminator-alone.cha"),
             1,
             0,
             Expected::MissingContent,
         ),
         (
             "comma",
-            include_str!("../error_corpus/validation_errors/E306_separator_only_2.cha"),
+            include_str!(
+                "../../../../spec/rules/E306/a-comma-alone-does-not-supply-utterance-content.cha"
+            ),
             2,
             1,
             Expected::AuthoredSeparatorOnly,
         ),
         (
             "comma-with-dependent",
-            include_str!("../error_corpus/validation_errors/E306_separator_only_3.cha"),
+            include_str!(
+                "../../../../spec/rules/E306/dependent-text-does-not-supply-missing-main-tier-content.cha"
+            ),
             2,
             1,
             Expected::AuthoredSeparatorOnly,
         ),
         (
             "word",
-            include_str!("../error_corpus/validation_errors/E306_3.cha"),
+            include_str!(
+                "../../../../spec/rules/E306/lexical-content-before-the-terminator-is-legal.cha"
+            ),
             1,
             0,
             Expected::Clean,
         ),
         (
             "empty-retrace",
-            include_str!("../error_corpus/validation_errors/E342_empty_scoped_content_2.cha"),
+            include_str!(
+                "../../../../spec/rules/E342/delete-the-only-word-inside-a-retraced-group.cha"
+            ),
             1,
             0,
             Expected::MissingContent,
         ),
         (
             "empty-explanation",
-            include_str!("../error_corpus/validation_errors/E342_empty_scoped_content_4.cha"),
+            include_str!(
+                "../../../../spec/rules/E342/delete-the-only-word-inside-an-explained-group.cha"
+            ),
             1,
             0,
             Expected::MissingContent,
@@ -65,10 +86,10 @@ fn authored_empty_tiers_do_not_render_missing_separators() {
     ] {
         for ending in ["\n", "\r\n", "\r"] {
             let source = original.replace('\n', ending);
-            let errors = ErrorCollector::new();
-            let file = parser.parse_chat_file_streaming(&source, &errors);
-            file.validate(&errors, TranscriptName::Anonymous);
-            let diagnostics = errors.to_vec();
+            let captured = crate::source_capture::NativeCapture::observe(&parser, &source, 0)
+                .review(talkbank_model::RuleSelection::new());
+            let file = captured.document();
+            let diagnostics: Vec<_> = captured.diagnostics().collect();
             match expected {
                 Expected::MissingContent => {
                     assert!(
@@ -110,11 +131,11 @@ fn authored_empty_tiers_do_not_render_missing_separators() {
                             .span()
                             .expect("parsed separator location");
                         assert_eq!(
-                            source.get(span.start()..span.end()),
+                            captured.native_text(span),
                             Some(separator.to_chat_string().as_str()),
                             "{name}: a model separator must own observed punctuation, not a MISSING token; output={:?}; errors={:?}",
-                            file.to_chat_string(),
-                            errors.to_vec()
+                            file.unvalidated_text().into_unvalidated_string(),
+                            diagnostics
                         );
                     }
                 });

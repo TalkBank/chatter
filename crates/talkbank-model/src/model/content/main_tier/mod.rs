@@ -30,7 +30,7 @@
 //!
 //! # References
 //!
-//! - [Main Tier](https://talkbank.org/0info/manuals/CHAT.html#Main_Line)
+//! - [Main Tier](https://talkbank.org/0info/manuals/CHAT.html#Utterances)
 //! - [Speaker Codes](https://talkbank.org/0info/manuals/CHAT.html#Speaker_Codes)
 //! - [Utterance Linkers](https://talkbank.org/0info/manuals/CHAT.html#Utterance_Linkers)
 //! - [Postcodes](https://talkbank.org/0info/manuals/CHAT.html#Postcodes)
@@ -42,11 +42,11 @@ mod tests;
 mod wor;
 
 use super::{
-    LanguagePrecode, Linker, Postcode, SpeakerCode, Terminator, TierContent, TierSeparator,
-    UtteranceContent, WriteChat,
+    LanguagePrecode, Linker, Postcode, SpeakerCode, Terminator, TierContent, UtteranceContent,
+    WriteChat,
 };
 use crate::alignment::helpers::{WordItem, walk_words};
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
+use crate::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talkbank_derive::{SemanticEq, SpanShift};
@@ -78,7 +78,7 @@ use talkbank_derive::{SemanticEq, SpanShift};
 ///
 /// # References
 ///
-/// - [Main Tier](https://talkbank.org/0info/manuals/CHAT.html#Main_Line)
+/// - [Main Tier](https://talkbank.org/0info/manuals/CHAT.html#Utterances)
 /// - [Speaker Codes](https://talkbank.org/0info/manuals/CHAT.html#Speaker_Codes)
 /// - [Utterance Linkers](https://talkbank.org/0info/manuals/CHAT.html#Utterance_Linkers)
 /// - [Postcodes](https://talkbank.org/0info/manuals/CHAT.html#Postcodes)
@@ -88,6 +88,16 @@ pub struct MainTier {
     pub speaker: SpeakerCode,
     /// Shared tier payload (content, markers, terminator, postcodes, bullet).
     pub content: TierContent,
+    /// The tier's ending from the first stretch in or past it that the
+    /// grammar could not read, to the last byte the author wrote on the
+    /// line, kept as written. The terminator, postcodes and bullet the
+    /// parser read before it are in `content`; nothing after its start is.
+    /// A tier holding one did not parse, like one holding an unreadable
+    /// content item: JSON admission refuses it, and the CHAT writer writes
+    /// it after the ending.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[schemars(skip)]
+    pub unreadable_ending: Option<super::UnreadableContent>,
     /// Source span for the full main-tier line.
     #[serde(skip, default = "crate::Location::unlocated")]
     #[schemars(skip)]
@@ -96,12 +106,25 @@ pub struct MainTier {
     #[serde(skip, default = "crate::Location::unlocated")]
     #[schemars(skip)]
     pub speaker_location: crate::Location,
-    /// The `colon tab trailing_space?` separator between the speaker token
-    /// and the tier content. Provenance only: E758 (illegal trailing space)
-    /// is detected from this field; the JSON wire and schema are unchanged.
-    #[serde(skip)]
+    /// The parser's record of what it recovered from in this tier (and in
+    /// its utterance where no other tier holds the damage): private, so it
+    /// travels with every copy and move of the tier, and only a parser's
+    /// finishing step or a read of the utterance's wire adds to it. The
+    /// utterance writes it, joined with its dependent tiers' records, as
+    /// `recovered`; a main tier serialized alone does not carry it.
+    #[serde(skip, default = "crate::model::TierRecord::none")]
     #[schemars(skip)]
-    pub separator: TierSeparator,
+    #[semantic_eq(skip)]
+    #[span_shift(skip)]
+    recovery: crate::model::TierRecord,
+    /// Where the recoveries this tier holds for content no kept tier of its
+    /// utterance holds lie in the source: parse-phase evidence the funnel's
+    /// sweep reads (see `UnheldRegions`). Private, never serialized.
+    #[serde(skip, default = "crate::model::UnheldRegions::none")]
+    #[schemars(skip)]
+    #[semantic_eq(skip)]
+    #[span_shift(skip)]
+    unheld: crate::model::UnheldRegions,
 }
 
 /// Where a main tier sits in its source: the whole line, the speaker label
@@ -153,55 +176,113 @@ impl MainTier {
                 Vec::new(),
                 None,
             ),
+            unreadable_ending: None,
             location: locations.line,
             speaker_location: locations.speaker,
-            separator: TierSeparator::CLEAN,
+            recovery: crate::model::TierRecord::NONE,
+            unheld: crate::model::UnheldRegions::NONE,
         }
     }
 
-    /// Sets the label-to-content separator (E758 provenance).
-    pub fn with_separator(mut self, separator: TierSeparator) -> Self {
-        self.separator = separator;
+    /// The parser's recovery record for this tier, when it recorded one.
+    ///
+    /// The record travels with every move and copy of this value. A tier
+    /// value built anew (from copied content, say) or read from JSON on its
+    /// own carries none, as any newly constructed value carries none: only an
+    /// utterance's wire carries the record, and reading an utterance places
+    /// it back on its tiers.
+    #[must_use]
+    pub const fn recovery(&self) -> Option<crate::model::RecoveryRecord> {
+        self.recovery.get()
+    }
+
+    /// Add `record` to this tier's recovery record: never lowered.
+    pub(crate) fn record(&mut self, record: crate::model::RecoveryRecord) {
+        self.recovery.add(record);
+    }
+
+    /// Add `record` for a recovery in content no kept tier of the utterance
+    /// holds, which lies at `region` in the source.
+    pub(crate) fn record_unheld(
+        &mut self,
+        record: crate::model::RecoveryRecord,
+        region: crate::Span,
+    ) {
+        self.recovery.add(record);
+        self.unheld.add(region);
+    }
+
+    /// Whether `span` lies in a region of a recovery this tier holds for
+    /// content no kept tier holds, by `holds`.
+    pub(crate) fn unheld_holds(&self, holds: impl FnMut(&crate::Span) -> bool) -> bool {
+        self.unheld.any(holds)
+    }
+
+    /// Record what a parser's lowering of this tier reported (`parse`): a
+    /// damaged tier records a recovery in the main tier's domain, a clean
+    /// one records nothing. Both backends record their main tier here, from
+    /// the shared [`crate::TierFindings`] recorder.
+    pub fn record_parse(&mut self, parse: crate::TierParse) {
+        match parse {
+            crate::TierParse::Damaged(_) => self.record(crate::model::RecoveryRecord::of_tier(
+                crate::model::ParseHealthTier::Main,
+            )),
+            crate::TierParse::Clean => {}
+        }
+    }
+
+    /// Keeps `stretch` as the tier's unreadable ending (see
+    /// [`Self::unreadable_ending`]).
+    #[must_use]
+    pub fn with_unreadable_ending(mut self, stretch: super::UnreadableContent) -> Self {
+        self.unreadable_ending = Some(stretch);
         self
     }
 
     /// Replaces linker list.
+    #[must_use]
     pub fn with_linkers(mut self, linkers: Vec<Linker>) -> Self {
         self.content = self.content.with_linkers(linkers);
         self
     }
 
     /// Appends one linker.
+    #[must_use]
     pub fn with_linker(mut self, linker: Linker) -> Self {
         self.content.linkers.push(linker);
         self
     }
 
     /// Sets utterance-scoped language code (`[- code]`).
+    #[must_use]
     pub fn with_language_code(mut self, precode: LanguagePrecode) -> Self {
         self.content = self.content.with_language_code(precode);
         self
     }
 
     /// Replaces postcode list.
+    #[must_use]
     pub fn with_postcodes(mut self, postcodes: Vec<Postcode>) -> Self {
         self.content = self.content.with_postcodes(postcodes);
         self
     }
 
     /// Appends one postcode.
+    #[must_use]
     pub fn with_postcode(mut self, postcode: Postcode) -> Self {
         self.content.postcodes.push(postcode);
         self
     }
 
     /// Sets utterance-level terminal bullet.
+    #[must_use]
     pub fn with_bullet(mut self, bullet: impl Into<super::BulletState>) -> Self {
         self.content = self.content.with_bullet(bullet);
         self
     }
 
     /// Serialize this main tier to an owned CHAT string.
+    #[must_use]
     pub fn to_chat(&self) -> String {
         crate::model::ChatString::render(|w| self.write_chat(w))
     }
@@ -216,6 +297,7 @@ impl MainTier {
     /// may not have recorded, only says where to point. Until 2026-10-18 this
     /// returned the span and skipped an unlocated word, so a front end that
     /// recorded no offset for the word would have admitted the shorthand.
+    #[must_use]
     pub fn find_context_dependent_ca_omission(&self) -> Option<crate::Location> {
         use crate::model::content::word::ca::requires_ca_omission_context;
 
@@ -250,6 +332,10 @@ impl WriteChat for MainTier {
         self.speaker.write_chat(w)?;
         w.write_str(":\t")?;
         self.content.write_tier_content(w)?;
+        if let Some(ending) = &self.unreadable_ending {
+            w.write_char(' ')?;
+            ending.write_chat(w)?;
+        }
         Ok(())
     }
 }
@@ -258,6 +344,20 @@ impl std::fmt::Display for MainTier {
     /// Formats this main tier as one canonical CHAT utterance line.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.write_chat(f)
+    }
+}
+
+impl MainTier {
+    /// Whether any content item, at any depth, or the tier's ending is a
+    /// stretch kept as unreadable. Parse health reads this to taint the main
+    /// tier, and construction admission to refuse a document holding one.
+    pub(crate) fn holds_unreadable(&self) -> bool {
+        self.unreadable_ending.is_some()
+            || self
+                .content
+                .content
+                .iter()
+                .any(|item| item.structure().holds_unreadable())
     }
 }
 
@@ -276,49 +376,20 @@ impl crate::validation::Validate for MainTier {
 
         crate::validation::check_speaker_id(speaker_str, self.speaker_location, errors);
 
-        // E308: Check if speaker is in participant list (unless speaker is "0" - unidentified)
-        if let Some(declared_codes) = context.shared.participant_roster.declared_codes()
+        // E308: Check if speaker is in participant list (unless speaker is "0" - unidentified).
+        // E308 is the one report of this fact: W108, its warning-severity
+        // duplicate, was retired on 2026-11-25.
+        if let Some(declared_codes) = context.shared().participant_roster().declared_codes()
             && !declared_codes.contains(&self.speaker)
             && speaker_str != "0"
         {
             errors.report(
                 ParseError::at_location(
                     ErrorCode::UndeclaredSpeaker,
-                    Severity::Error,
                     self.speaker_location,
-                    format!("Speaker '{}' is not in the participant list", speaker_str),
+                    format!("Speaker '{speaker_str}' is not in the participant list"),
                 )
                 .with_suggestion("Add this speaker to the @Participants header"),
-            );
-
-            let mut expected_speakers: Vec<String> = declared_codes
-                .iter()
-                .map(|speaker| speaker.as_str().to_string())
-                .collect();
-            expected_speakers.sort();
-
-            // Preserve the expected-speaker metadata beside a model-value
-            // snippet, never use the document offset inside that short text.
-            let warning_context = ErrorContext::new(
-                speaker_str,
-                crate::Span::new(0, speaker_str.len()),
-                "speaker_not_found",
-            )
-            .with_expected(expected_speakers);
-            errors.report(
-                ParseError::new(
-                    ErrorCode::SpeakerNotFoundInParticipants,
-                    Severity::Warning,
-                    DiagnosticLocation::from(self.speaker_location),
-                    warning_context,
-                    format!(
-                        "Speaker '{}' not found in @Participants header",
-                        speaker_str
-                    ),
-                )
-                .with_suggestion(
-                    "Add this speaker to @Participants, or correct the speaker code on the tier",
-                ),
             );
         }
 
@@ -328,22 +399,33 @@ impl crate::validation::Validate for MainTier {
         crate::validation::main_tier::check_leading_bullets(self, context, errors);
 
         // E305: missing terminator, main tier utterances must end with a
-        // terminator unless CA mode is active. Skipped on a parse-recovered
+        // terminator unless the mode waives that requirement. Skipped on a parse-recovered
         // tier: the terminator may sit inside the unparsed region, so its
         // absence from the model is unknowable, not a finding (the E316
         // recovery diagnostic already marks the utterance invalid).
         if tier_content.terminator.is_none()
-            && !context.shared.ca_mode
-            && !context.main_parse_tainted
+            && !context
+                .shared()
+                .conversation_mode()
+                .has_effect(crate::model::CaOptionEffect::TerminatorRequirementWaived)
+            && matches!(
+                context.main_tier_parse,
+                crate::validation::MainTierParse::Read
+            )
         {
             errors.report(
                 ParseError::at_location(
                     ErrorCode::MissingTerminator,
-                    Severity::Error,
                     self.location,
                     "Expected terminator not found",
                 )
-                .with_suggestion("Add a terminator at the end: Standard (. ? !), Interruption (+... +/. +//. +/? +//? +/??  +..? +\"/. +\". +.), or CA intonation (⇗ ↗ → ↘ ⇘ ≋ +≋ ≈ +≈)"),
+                // The suggestion names examples rather than copying the
+                // terminator list: a hand copy drifted (it named a `+/??`
+                // that does not exist, omitted `+!?`, and listed CA arrows,
+                // which the model keeps as separators or linkers).
+                .with_suggestion(
+                    "Add a terminator at the end, such as . ? ! or +... or +/.; a final CA arrow (\u{2197} \u{2192} \u{2198}) or \u{2248} \u{224B} is a separator and does not end the utterance",
+                ),
             );
         }
 
@@ -362,8 +444,7 @@ impl crate::validation::Validate for MainTier {
         let tier_language = tier_content
             .language_code
             .as_ref()
-            .map(|precode| precode.code.clone())
-            .or_else(|| context.shared.default_language.clone());
+            .map(|precode| precode.code.clone());
         let word_context = context.clone().with_tier_language(tier_language);
 
         // Validate every word at EVERY depth with the appropriate language.
@@ -410,22 +491,16 @@ impl crate::validation::Validate for MainTier {
         // E372: Validate no nested quotations
         check_no_nested_quotations(self, errors);
 
-        // E207: an unrecognised scoped annotation, on ANY construct.
+        // E207: an unrecognised scoped annotation, on ANY construct; the same
+        // walk reports a group that holds only freecodes (E370).
         report_unknown_annotations(self, errors);
 
-        if let Some(target_lang) = self.whole_utterance_language_switch_target_with_declaration(
-            word_context.shared.default_language.as_ref(),
-            word_context
-                .shared
-                .declared_languages
-                .as_ref()
-                .map(crate::model::DeclaredLanguages::as_ref)
-                .map_err(|error| *error),
-        ) {
+        if let Some(target_lang) = self
+            .whole_utterance_language_switch_target(word_context.shared().language_declaration())
+        {
             errors.report(
                 ParseError::new(
                     ErrorCode::WholeUtteranceLanguageSwitchShouldUsePrecode,
-                    Severity::Error,
                     DiagnosticLocation::from(content_location),
                     None,
                     format!(

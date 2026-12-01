@@ -349,7 +349,7 @@ states superseded before release are omitted.
   slot, and causes redaction to return `RedactError::UnparsedGrammar`.
 
 - **Breaking:** `UnparsedMorTier` becomes the shared `UnparsedTier` payload;
-  `DependentTier` adds `UnparsedPhoaln` and `UnparsedXphoint` variants. MOR's
+  `DependentTier` adds `UnparsedPhoaln` and `UnparsedPhoint` variants. MOR's
   recovery variant and serialized fields retain their meanings.
 
 - **Breaking:** `DependentTier::UnparsedMor` explicitly represents unparsed MOR

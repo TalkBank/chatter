@@ -6,9 +6,9 @@
 //! satisfy them.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_and_Repetition>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 // Design rule 3, enforced by the compiler rather than by prose: a `_` arm over
 // a content enum means a future variant compiles clean and answers wrong.
@@ -21,7 +21,7 @@ mod visit;
 mod without_words;
 
 use crate::model::MainTier;
-use crate::{ErrorCode, ErrorSink, ParseError, Severity};
+use crate::{ErrorCode, ErrorSink, ParseError};
 use collection::collect_retrace_checks;
 use marker_on_marker::report_if_marker_on_marker;
 use types::LeafKind;
@@ -30,9 +30,8 @@ use without_words::report_if_no_words_retraced;
 
 /// Build the `ParseError` shape every retrace rule reports.
 ///
-/// The three rules here were each assembling this by hand, and `rg 'help_url =
-/// None'` matched exactly those three lines and nothing else in the crate, so
-/// the shape is local to this directory and belongs in one place in it.
+/// The three rules here were each assembling this by hand, so the shape
+/// belongs in one place in this directory.
 ///
 /// Uses [`ParseError::at_span`], which the error module documents as "the
 /// preferred constructor when source text is not available (e.g., during
@@ -49,13 +48,9 @@ pub(super) fn retrace_error(
     suggestion: &str,
     label: &str,
 ) -> ParseError {
-    let mut error = ParseError::at_location(code, Severity::Error, location, message)
+    ParseError::at_location(code, location, message)
         .with_suggestion(suggestion.to_owned())
-        .with_label_at(location, label);
-    // Retrace diagnostics carry their explanation inline; there is no hosted
-    // page for them, and a stale help URL is worse than none.
-    error.help_url = None;
-    error
+        .with_label_at(location, label)
 }
 
 /// Run every retrace check over ONE traversal of the tier.

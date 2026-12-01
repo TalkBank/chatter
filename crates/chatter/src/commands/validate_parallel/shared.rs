@@ -45,7 +45,7 @@ pub enum InteractiveEnd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunNotice {
     /// These codes are suppressed (`--suppress`).
-    Suppressing(crate::commands::error_codes::SuppressedCodes),
+    Suppressing(talkbank_transform::SuppressedCodes),
     /// The Ctrl-C handler could not be installed, so an interrupt ends the
     /// process without the run's own stop being reported.
     InterruptUnavailable(String),
@@ -53,9 +53,7 @@ pub enum RunNotice {
 
 impl RunNotice {
     /// A suppression notice describes exactly the admitted code selection.
-    pub(crate) fn for_suppression(
-        suppressed: &crate::commands::error_codes::SuppressedCodes,
-    ) -> Vec<Self> {
+    pub(crate) fn for_suppression(suppressed: &talkbank_transform::SuppressedCodes) -> Vec<Self> {
         match suppressed.is_empty() {
             true => Vec::new(),
             false => vec![Self::Suppressing(suppressed.clone())],
@@ -170,6 +168,13 @@ mod outcome_tests {
     /// The interactive exit status follows the run the session showed: a
     /// session closed on a failed or unfinished run fails, as the streamed
     /// run would; only a session whose run passed succeeds.
+    /// Guards: running empty aborted terminal-failed and empty-stream outcomes all fail
+    /// Kind: policy
+    /// Not a type: ValidationOutcome retains interactive phase/terminal failure or streamed
+    ///   ending/output status as distinct variants. User-visible exit policy over legal terminal
+    ///   outcomes remains a semantic choice.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn an_interactive_session_fails_unless_its_run_passed() {
         for phase in [

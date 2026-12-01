@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Parser;
-use generators::artifacts::BOOTSTRAP_ARTIFACTS;
+use generators::artifacts::{ArtifactSources, BOOTSTRAP_ARTIFACTS};
 use generators::repo_paths::RepoRoot;
 
 #[derive(Parser)]
@@ -17,8 +17,9 @@ struct Args {
 
 fn main() -> Result<()> {
     let root = RepoRoot::resolve(Args::parse().repo_root)?;
+    let sources = ArtifactSources::new(root.as_path());
     for artifact in BOOTSTRAP_ARTIFACTS {
-        let written = artifact.write(root.as_path())?;
+        let written = artifact.write(&sources)?;
         println!("wrote {written:4} file(s)  {}", artifact.what);
     }
     Ok(())

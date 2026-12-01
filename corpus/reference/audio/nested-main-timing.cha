@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	nested-main-timing, audio
+@Comment:	An internal bullet in a bracketed group is the only timing evidence.
+*CHI:	<begin 100_200 here> [% sample] then finish .
+@End

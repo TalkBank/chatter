@@ -27,7 +27,7 @@ use crate::model::{ParticipantEntry, ParticipantName, ParticipantRole, SpeakerCo
 /// Code, name and role come from the DECLARATION, which is the header that
 /// establishes them. Everything else that CHAT knows about a speaker lives on
 /// the `@ID` header and is reached through [`id_metadata`](Self::id_metadata).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeclaredSpeaker<'a> {
     entry: &'a ParticipantEntry,
     metadata: Option<ParticipantView<'a>>,
@@ -35,22 +35,28 @@ pub struct DeclaredSpeaker<'a> {
 
 impl<'a> DeclaredSpeaker<'a> {
     /// Pairs a declaration with the `@ID`-derived metadata found for it.
-    pub(crate) fn new(entry: &'a ParticipantEntry, metadata: Option<ParticipantView<'a>>) -> Self {
+    pub(super) const fn new(
+        entry: &'a ParticipantEntry,
+        metadata: Option<ParticipantView<'a>>,
+    ) -> Self {
         Self { entry, metadata }
     }
 
     /// The speaker code as declared, e.g. `CHI`.
-    pub fn code(&self) -> &'a SpeakerCode {
+    #[must_use]
+    pub const fn code(&self) -> &'a SpeakerCode {
         &self.entry.speaker_code
     }
 
     /// The declared name, when the entry carries one.
-    pub fn name(&self) -> Option<&'a ParticipantName> {
+    #[must_use]
+    pub const fn name(&self) -> Option<&'a ParticipantName> {
         self.entry.name()
     }
 
     /// The declared role, e.g. `Target_Child`.
-    pub fn role(&self) -> Option<&'a ParticipantRole> {
+    #[must_use]
+    pub const fn role(&self) -> Option<&'a ParticipantRole> {
         self.entry.role()
     }
 
@@ -60,7 +66,8 @@ impl<'a> DeclaredSpeaker<'a> {
     /// `None` means no readable `@ID` was matched to this declaration. A missing
     /// ID is invalid CHAT (E522); an unreadable ID can prevent an absence claim.
     /// Neither is evidence that this speaker merely has unknown demographics.
-    pub fn id_metadata(&self) -> Option<ParticipantView<'a>> {
+    #[must_use]
+    pub const fn id_metadata(&self) -> Option<ParticipantView<'a>> {
         self.metadata
     }
 }

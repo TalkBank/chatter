@@ -65,8 +65,21 @@ fn assert_valid(name: &str, body: &str) -> Result<(), TestError> {
     Ok(())
 }
 
+// Test concurrency chatter-dependent-tier-continuation-tests-isolation: unique directories and
+// child environments; no shared mutable cache.
+
+// Test state chatter-dependent-tier-continuation-tests-state: each contract owns a CliHarness
+// home/cache and actual temporary source because it asserts CLI worker propagation.
+
 /// The control: a continuation line with NO leading space already validated,
 /// and must keep doing so. If this ever fails the fix went too far.
+/// Guards: plain tab continuation remains valid
+/// Kind: journey
+/// Not a type: The parser admits continuation structure and completed validation owns alignment
+///   findings; native CLI outputs remain the adapter observation. The native process must accept
+///   the canonical free-text continuation bytes.
+/// State: [chatter-dependent-tier-continuation-tests-state]
+/// Concurrency: [chatter-dependent-tier-continuation-tests-isolation]
 #[test]
 fn continuation_without_leading_space_is_valid() -> Result<(), TestError> {
     let body = format!("{HEADER}*CHI:\thallo .\n%com:\tein kommentar .\n\tnoch text .\n@End\n");
@@ -76,6 +89,13 @@ fn continuation_without_leading_space_is_valid() -> Result<(), TestError> {
 /// The bug, in the exact shape found in the wild: a continued `%com` whose
 /// second line carries a stray space before a timestamp, followed by a third
 /// line without one. Covers both the minimal case and the real one.
+/// Guards: space after continuation tab remains valid across timestamp and text lines
+/// Kind: journey
+/// Not a type: The parser admits continuation structure and completed validation owns alignment
+///   findings; native CLI outputs remain the adapter observation. The actual parser/worker path
+///   must preserve the adjudicated multiline source.
+/// State: [chatter-dependent-tier-continuation-tests-state]
+/// Concurrency: [chatter-dependent-tier-continuation-tests-isolation]
 #[test]
 fn continuation_with_leading_space_is_valid() -> Result<(), TestError> {
     let body = format!(
@@ -85,6 +105,13 @@ fn continuation_with_leading_space_is_valid() -> Result<(), TestError> {
 }
 
 /// A run of several spaces after the tab is the same incidental whitespace.
+/// Guards: multiple spaces after continuation tab remain incidental
+/// Kind: journey
+/// Not a type: The parser admits continuation structure and completed validation owns alignment
+///   findings; native CLI outputs remain the adapter observation. The real CLI must preserve this
+///   whitespace policy without parse taint.
+/// State: [chatter-dependent-tier-continuation-tests-state]
+/// Concurrency: [chatter-dependent-tier-continuation-tests-isolation]
 #[test]
 fn continuation_with_multiple_leading_spaces_is_valid() -> Result<(), TestError> {
     let body = format!("{HEADER}*CHI:\thallo .\n%com:\tein kommentar .\n\t    noch text .\n@End\n");
@@ -96,6 +123,13 @@ fn continuation_with_multiple_leading_spaces_is_valid() -> Result<(), TestError>
 /// which is the damaging part: a whitespace typo silently disabled real
 /// validation. Here `%mor` has FEWER items than the main tier has words, so a
 /// genuine alignment error must still surface.
+/// Guards: continued comment spacing does not suppress alignment validation
+/// Kind: journey
+/// Not a type: The parser admits continuation structure and completed validation owns alignment
+///   findings; native CLI outputs remain the adapter observation. JSON output must include the real
+///   mismatch rather than treating parse taint as a skip.
+/// State: [chatter-dependent-tier-continuation-tests-state]
+/// Concurrency: [chatter-dependent-tier-continuation-tests-isolation]
 #[test]
 fn leading_space_does_not_suppress_alignment_checking() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -108,5 +142,6 @@ fn leading_space_does_not_suppress_alignment_checking() -> Result<(), TestError>
         !stdout.contains("E600"),
         "alignment checking was skipped because of the leading space; E600 still present:\n{stdout}"
     );
+    assert!(stdout.contains("E705"), "missing MOR mismatch: {stdout}");
     Ok(())
 }

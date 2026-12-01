@@ -1,0 +1,189 @@
+# Overlap Pairing
+
+**Status:** Current
+**Last modified:** {{git-dates:page}}
+
+A CA overlap point (`⌈` `⌉` `⌊` `⌋`, optionally indexed `⌈2`) is a lexical
+fact about one marker; [Overlap Marker Binding](overlap-binding.md) covers how
+the parser attaches it to the text. Which bottom opening answers which top
+opening, and which end closes which region, is a fact about the whole file.
+`talkbank_model::model::overlaps::FileOverlaps` is that relation. Validation
+(E347, W347, E348) and `chatter inspect overlaps` each use `FileOverlaps::of`
+to derive it for the transcript they process.
+
+## The type graph
+
+```mermaid
+flowchart TD
+    CF["&ChatFile"] -->|"Observe each utterance once"| Seen{"Any overlap point?"}
+    Seen -->|"None"| Empty["Empty FileOverlaps"]
+    Seen -->|"At least one"| TG["TurnsGrouped: point arenas, event sequence, turn timeline"]
+    TG --> Indexed["Numbered openings: one live source turn per index"]
+    TG --> Unindexed["Unnumbered openings: bounded turn search"]
+    TG --> Ends["Speaker-local bare slot and numbered openings per side"]
+    Indexed -->|"Retire a reused index with its observed evidence"| FO["FileOverlaps"]
+    Unindexed --> FO
+    Ends -->|"Consume an exact match or retain open regions with refusal evidence"| FO
+    FO --> T["Top: TopOpening + TopStatus"]
+    FO --> B["Bottom: BottomOpening + BottomStatus"]
+    FO --> R["Region: Closed(ClosedRegion) or OnsetOnly(OpeningId)"]
+    FO --> S["StrayEnd: Closing + EndFault"]
+    T --> TS["TopStatus: Settled(OverlapSet) | Proposed(NonEmptyVec ProposedAnswer) | Unresolved(UnresolvedTop)"]
+    TS --> OS["OverlapSet: NonEmptyVec SettledAnswer (1:N) + proposed extras"]
+    B --> BS["BottomStatus: Settled{TopId, PairingEvidence} | Proposed{TopId, PreferenceRule} | Unresolved(UnresolvedBottom)"]
+    BS --> EV["PairingEvidence: Indexed(OverlapIndex) | Rule(StrictRule)"]
+    R --> CR["ClosedRegion: Top{TopId, TopEnd} | Bottom{BottomId, BottomEnd}"]
+    FO -->|"check_overlaps"| DG["E347 indexed unresolved (error), W347 unindexed unresolved (warning), E348 stray end (error)"]
+    FO -->|"inspect overlaps"| RP["file, start and stray_end records"]
+```
+
+What each type rules out:
+
+- **Phases.** `TurnsGrouped::collect` observes points and turns of one
+  transcript in one pass. The turn timeline starts at the first point and
+  borrows each speaker from that transcript. Every retained utterance carries
+  its range of top openings and whether it carried a bottom mark. `pair`
+  consumes this observation and uses those ranges directly. A file with no
+  points builds no turn timeline.
+- **Numbered turns.** Each number has one live source turn. A new turn with
+  the same number replaces it and records the old turn's unresolved
+  evidence. Earlier tops are visited once in point order and answers
+  search only the live turn's siblings. Closing a speaker's region is
+  independent of this cross-speaker relation.
+- **Sides.** `TopOpening` and `BottomOpening` are distinct types in two
+  arenas; `TopId` indexes only the first and `BottomId` only the second. A
+  bottom answering a bottom, or a top answering a top, has no representation.
+  The old matcher kept both in one struct told apart by a runtime kind and
+  four `match` guards.
+- **1:N.** A settled top holds `NonEmptyVec<SettledAnswer>`; an empty set
+  cannot exist, so the old "group with no bottoms" versus "orphaned top"
+  split by `is_empty()` is gone.
+- **Evidence.** `PairingEvidence` is `Indexed` or `Rule`. A pairing that only
+  a preference supports is a proposal (`PreferenceRule`), never evidence: the
+  data can contradict it, and only an index settles it.
+- **Reasons.** An unresolved opening carries `UnresolvedTop` or
+  `UnresolvedBottom`, each variant with the opening the reason rests on (the
+  answered top of a repeated bottom, the nearest out-of-reach partner, the
+  candidates of an ambiguous one). `UnresolvedReason` is the closed set
+  reports and messages name: no partner, repeated, same speaker, out of
+  reach, ambiguous.
+- **Closings.** Within each side, a speaker has a bare slot and a map from
+  explicit indices to live openings. `ClosedRegion` is
+  `Top { begin: TopId, end: TopEnd }` or `Bottom { .. }`, so a top region
+  closed by a bottom end is unrepresentable; such an end is a `StrayEnd` with
+  `EndFault::WrongSide`.
+
+## The matching rule
+
+Bottoms are decided in document order, each against the state the earlier
+ones left.
+
+**Numbered openings** stay available regardless of distance. A numbered
+bottom considers the latest preceding source turn to use that number. A
+**turn** is a maximal run of one speaker's consecutive utterances. The
+bottom settles on the first sibling top the speaker has yet to answer in
+that turn. A different speaker can answer the same top. Reuse in a later
+turn retires the older source turn. If the live top is the bottom speaker's
+own, the bottom is unresolved and cannot reach back to a retired turn.
+
+**Unnumbered openings** follow the bounded inference:
+
+1. A bottom looks back at most `OVERLAP_REACH` (30) utterances for tops
+   without a number that its speaker has not already answered. Candidates
+   from different speakers are grouped by turn.
+2. The look-back stops at an earlier turn of its own
+   speaker, unless that utterance carries bottom marks (a continuing answer).
+   The bottom speaker's own current turn is passed through.
+3. A speaker's successive bottoms answer tops in document order: a top before
+   the one the speaker last answered is out of reach.
+4. The outcome:
+   - one candidate turn whose first top this speaker has not answered is
+     also the first nobody has: settled, `SoleTurnNextOpen`; one candidate
+     turn all of whose tops are answered: settled,
+     `FurtherAnswerInSoleTurn` (a further speaker, 1:N);
+   - otherwise a preference proposes: `SkipAnsweredTop` (one turn, skip an
+     answered top for an open one), `OnlyTurnWithOpenTop`, or
+     `FurtherAnswerToNearestTurn`;
+   - two or more turns with an open top: unresolved, `Ambiguous`; the
+     matching proceeds tentatively with the nearest so later bottoms see the
+     state INDENT's sequential matcher would;
+   - no candidate: `Repeated` if the speaker already answered every top in
+     reach, else `SameSpeaker` if only the speaker's own top is in reach,
+     else `OutOfReach` if a top lies beyond the reach, behind the speaker's
+     own turn or before the speaker's last answer, else `NoPartner`.
+5. A top is settled by its settled answers, else proposed by its proposals,
+   else unresolved: `Ambiguous` if a bottom chose among it and others or
+   another speaker's bottom of its index is within reach, `SameSpeaker` if
+   only its own speaker's bottoms follow within reach, `OutOfReach` if the
+   nearest other-speaker bottom is 31-60 utterances later, else `NoPartner`.
+
+Closing is per speaker across that speaker's utterances. A numbered end
+consumes the live opening of its side and exact index. A bare end consumes
+the bare slot. When only numbered openings are live on that side, the bare
+end is rejected. The refusal retains a unique numbered opening when one
+exists, or records that the author must disambiguate. Later exact closes
+can still consume the openings. Reusing an active number or the bare slot
+leaves the earlier region onset-only, which is legal.
+
+The E347 and W347 specifications cover settled matches, proposals,
+onset-only regions, long-distance numbered pairings, and number reuse.
+
+## What CLAN CHECK establishes
+
+Command-line CLAN CHECK (18-Nov-2026) accepted the authored controls below.
+Both Chatter backends produce the listed results. The inputs are in
+`spec/rules/E347/` and `spec/rules/E348/`.
+
+| Authored control | Chatter result |
+| --- | --- |
+| Matching numbered partners, a bare close with a bare opening, and numbered pairs 30 or 31 utterances apart | Valid |
+| Numbered opening without a partner, different numbers on the two openings, or reuse that leaves an older top and a same-speaker bottom unpaired | E347 |
+| End with nothing open, end on a different speaker, wrong side, wrong number, and a bare close with only numbered openings | E348 |
+
+CHECK recognizes the CA glyphs during word checking. Its acceptance of
+these examples gives no evidence that the openings pair or the ends close
+compatible regions. CLAN **INDENT** is a separate alignment command. On
+the distance controls it accepted the pair at 30 utterances and reported
+an unmatched opening at 31. Its search bound concerns locating an
+opening on another speaker's tier. Chatter's E348 concerns the region
+opened and closed by one speaker.
+
+The authored reference journey reads the admitted models from both parsers
+for the indexed siblings case. It checks the exact relation before comparing
+the expected turn assignments, same-line sibling order and retained timing.
+The timed-onset and plain-conversation references check timing provenance and
+the empty relation.
+
+## What validation reports
+
+| Finding | Code | Severity |
+|---|---|---|
+| Indexed opening unresolved (any reason) | E347 | Error |
+| Unindexed opening unresolved (any reason) | W347 | Warning |
+| End that closes nothing (no open region, wrong side, wrong index, missing index) | E348 | Error |
+| Onset-only region | none | legal |
+| Pairing proposed by preference only | none | listed by `inspect overlaps` |
+
+Diagnostics point at the marker. `@Options: CA` gates none of this: the
+markers mean the same in every file that uses them. E704 no longer reads
+overlap markers; a speaker answering their own top is W347 or E347.
+
+## `chatter inspect overlaps`
+
+Prints one tab-separated summary line per file with overlap points, and,
+with `--database PATH`, writes JSON lines: one `file` record (counts by
+evidence, preference, reason, region closure and fault), one `start` record
+per opening (position, speaker, index, status, partners or the evidence its
+reason rests on), and one `stray_end` record per end that closes nothing.
+A `missing_index` fault points to its candidate opening when it is unique.
+Proposed pairings are the owed work the validator does not report.
+
+## Bracket overlaps
+
+The bracket annotations `[>]` and `[<]` are a separate, display-only
+convention and are counted, not paired. Their model variants are named by
+role: `ContentAnnotation::OverlapFollows` is written `[>]` (this speech is
+overlapped by what follows) and `OverlapPrecedes` is written `[<]` (this
+speech overlaps what precedes). JSON uses the same role vocabulary,
+`overlap_follows` and `overlap_precedes`. CA boundary tags belong to
+the separate Unicode overlap representation.

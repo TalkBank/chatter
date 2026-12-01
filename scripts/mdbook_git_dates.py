@@ -51,9 +51,9 @@ it. It is the test at the real boundary: the rendered page.
 
 # Wire format
 
-The walk over the book JSON is generic (any object carrying a string `content`
-and a `source_path` is a chapter) so the same file serves mdBook 0.4 (`sections`)
-and 0.5 (`items`) without knowing either layout.
+The admission edge accepts the current mdBook 0.5 tagged item protocol. It
+retains each source chapter and walks draft children, separators and part titles
+once. Obsolete `sections` payloads are refused.
 """
 
 from __future__ import annotations
@@ -62,8 +62,8 @@ import argparse
 import json
 import subprocess
 import sys
-from collections.abc import Iterator
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import Path
 
 #: Placeholder prefix; the key after the colon selects which date.
@@ -139,20 +139,74 @@ def render(change: LastChange, repo_url: str | None) -> str:
             return "not yet committed"
 
 
-def chapters(node: object) -> Iterator[dict[str, object]]:
-    """Every chapter object in the book JSON, whatever the top-level layout.
+@dataclass(frozen=True)
+class SourceChapter:
+    """Source and content admitted together from one current-protocol chapter."""
 
-    Draft chapters carry `source_path: null` and are skipped: there is no file
-    whose history could be asked for.
-    """
-    if isinstance(node, dict):
-        if isinstance(node.get("content"), str) and node.get("source_path") is not None:
-            yield node
-        for value in node.values():
-            yield from chapters(value)
-    elif isinstance(node, list):
-        for item in node:
-            yield from chapters(item)
+    target: dict[str, object]
+    source: str
+    content: str
+
+    def stamp(self, page: str, book: str) -> None:
+        self.target["content"] = stamp(self.content, page, book, self.source)
+
+
+class AdmittedBook:
+    """One protocol traversal retains the source-bearing chapters to stamp."""
+
+    def __init__(self, raw: object) -> None:
+        if not isinstance(raw, dict) or not isinstance(raw.get("items"), list):
+            sys.exit("mdbook_git_dates: expected current mdBook `items` protocol")
+        self.raw = raw
+        chapters: list[SourceChapter] = []
+
+        def admit(items: list[object]) -> None:
+            for item in items:
+                if item == "Separator":
+                    continue
+                if not isinstance(item, dict) or len(item) != 1:
+                    sys.exit("mdbook_git_dates: malformed book item")
+                if "PartTitle" in item and isinstance(item["PartTitle"], str):
+                    continue
+                chapter = item.get("Chapter")
+                if not isinstance(chapter, dict):
+                    sys.exit("mdbook_git_dates: unknown or malformed book item")
+                content, source = chapter.get("content"), chapter.get("source_path")
+                children = chapter.get("sub_items")
+                if not isinstance(content, str) or not isinstance(children, list):
+                    sys.exit("mdbook_git_dates: malformed chapter content or children")
+                if source is not None:
+                    if not isinstance(source, str):
+                        sys.exit("mdbook_git_dates: malformed chapter source path")
+                    chapters.append(SourceChapter(chapter, source, content))
+                admit(children)
+
+        admit(raw["items"])
+        self.chapters = tuple(chapters)
+
+
+class FooterText(HTMLParser):
+    """Read the visible text of each actual small footer, retaining associations."""
+
+    def __init__(self, html: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.footers: list[str] = []
+        self._current: list[str] | None = None
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "small":
+            self._current = []
+
+    def handle_data(self, data: str) -> None:
+        if self._current is not None:
+            self._current.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "small" and self._current is not None:
+            self.footers.append("".join(self._current))
+            self._current = None
 
 
 def repo_url_of(ctx: dict[str, object]) -> str | None:
@@ -200,18 +254,15 @@ def preprocess() -> int:
     ctx, book = json.load(sys.stdin)
     if not isinstance(ctx, dict):
         sys.exit("mdbook_git_dates: preprocessor context is not an object")
+    admitted = AdmittedBook(book)
     src_dir = src_dir_of(ctx)
     refuse_if_shallow(src_dir)
     repo_url = repo_url_of(ctx)
     book_rendered = render(last_change(src_dir, "."), repo_url)
-    for chapter in chapters(book):
-        source_path = chapter["source_path"]
-        content = chapter["content"]
-        if not isinstance(source_path, str) or not isinstance(content, str):
-            continue
-        page_rendered = render(last_change(src_dir, source_path), repo_url)
-        chapter["content"] = stamp(content, page_rendered, book_rendered, source_path)
-    json.dump(book, sys.stdout)
+    for chapter in admitted.chapters:
+        page_rendered = render(last_change(src_dir, chapter.source), repo_url)
+        chapter.stamp(page_rendered, book_rendered)
+    json.dump(admitted.raw, sys.stdout)
     return 0
 
 
@@ -219,7 +270,7 @@ def verify(book_root: Path, page: str, rendered: Path) -> int:
     """Assert the rendered HTML for `page` carries both git-derived dates."""
     src_dir = book_root / DEFAULT_SRC
     refuse_if_shallow(src_dir)
-    html = rendered.read_text(encoding="utf-8")
+    footers = FooterText(rendered.read_text(encoding="utf-8")).footers
     expectations = {
         "page": (PAGE_LABEL, last_change(src_dir, page)),
         "book": (BOOK_LABEL, last_change(src_dir, ".")),
@@ -228,9 +279,9 @@ def verify(book_root: Path, page: str, rendered: Path) -> int:
     for what, (label, change) in expectations.items():
         match change:
             case Commit(date=date, short_hash=short_hash):
-                needle = f"{label}{date} (commit "
-                if needle not in html or f">{short_hash}<" not in html:
-                    missing.append(f"{what}: expected {needle!r} and hash {short_hash}")
+                needle = f"{label}{date} (commit {short_hash})."
+                if not any(needle in footer for footer in footers):
+                    missing.append(f"{what}: expected {needle!r}")
             case NeverCommitted():
                 missing.append(f"{what}: {page} has never been committed")
     if missing:

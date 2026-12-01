@@ -48,7 +48,9 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// - [Terminators](https://talkbank.org/0info/manuals/CHAT.html#Terminators)
 /// - [Interruption Terminator](https://talkbank.org/0info/manuals/CHAT.html#Interruption_Terminator)
 /// - [CA Intonation](https://talkbank.org/0info/manuals/CHAT.html#CA_Intonation)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Terminator {
     /// Period `.` - declarative statement
@@ -185,91 +187,141 @@ pub enum Terminator {
 // were typed as terminators); they were retired once the parser was
 // fixed to dispatch them as separators.
 
-impl Terminator {
-    /// Parse the canonical CHAT terminator string into its typed variant.
-    ///
-    /// Accepts exactly the strings that [`WriteChat::write_chat`] emits for
-    /// each variant (see the CHAT manual
-    /// <https://talkbank.org/0info/manuals/CHAT.html#Terminators> for the
-    /// supported inventory. Returns `None` for any other input, including
-    /// content punctuation like `,` `;` `:`, CA separators/linkers, and any
-    /// non-terminator text.
-    /// The caller supplies the location: a terminator recovered from a free
-    /// string (a UD `PUNCT` token, say) is `Location::Unlocated`.
-    ///
-    /// This is the round-trip partner of [`WriteChat::write_chat`]. Useful
-    /// for classifying untyped tokens (e.g., UD `PUNCT` words returned by
-    /// a morphotag pipeline) without stringly-typed pattern matching at the
-    /// call site.
-    pub fn try_from_chat_str(location: impl Into<crate::Location>, s: &str) -> Option<Self> {
-        let location = location.into();
-        let t = match s {
-            "." => Self::Period { location },
-            "?" => Self::Question { location },
-            "!" => Self::Exclamation { location },
-            "+..." => Self::TrailingOff { location },
-            "+/." => Self::Interruption { location },
-            "+//." => Self::SelfInterruption { location },
-            "+/?" => Self::InterruptedQuestion { location },
-            "+!?" => Self::BrokenQuestion { location },
-            "+\"/." => Self::QuotedNewLine { location },
-            "+\"." => Self::QuotedPeriodSimple { location },
-            "+//?" => Self::SelfInterruptedQuestion { location },
-            "+..?" => Self::TrailingOffQuestion { location },
-            "+." => Self::BreakForCoding { location },
-            _ => return None,
-        };
-        Some(t)
-    }
+// Exact lookup, bounded suffix selection and writing share the spelling table.
+// The two groups also own the token class used by the main and flow tiers.
+macro_rules! terminator_spellings {
+    (
+        bare { $( $bare_variant:ident => $bare:literal ),+ $(,)? }
+        compound { $( $compound_variant:ident => $compound:literal ),+ $(,)? }
+    ) => {
+        const _: () = { $(assert!($bare.len() == 1);)+ };
 
+        impl Terminator {
+            const MAX_CHAT_SPELLING_BYTES: usize = {
+                let mut longest = 1;
+                $(if $compound.len() > longest {
+                    longest = $compound.len();
+                })+
+                longest
+            };
+
+            /// Parse the exact CHAT spelling at the supplied location.
+            ///
+            /// Each accepted spelling is the one [`WriteChat`] emits.
+            pub fn try_from_chat_str(location: impl Into<crate::Location>, s: &str) -> Option<Self> {
+                let location = location.into();
+                match s {
+                    $($bare => Some(Self::$bare_variant { location }),)+
+                    $($compound => Some(Self::$compound_variant { location }),)+
+                    _ => None,
+                }
+            }
+
+            /// This terminator's spacing rule.
+            #[must_use]
+            pub const fn spacing(&self) -> TerminatorSpacing {
+                match self {
+                    $(Self::$bare_variant { .. })|+ => TerminatorSpacing::MayTouchWord,
+                    $(Self::$compound_variant { .. })|+ => TerminatorSpacing::NeedsSpaceBeforeIt,
+                }
+            }
+
+            /// Detect a bare terminator byte in a flow-tier token.
+            pub(crate) fn contains_bare_marker(text: &str) -> bool {
+                const BYTES: &[u8] = &[$($bare.as_bytes()[0]),+];
+                text.as_bytes().iter().any(|byte| BYTES.contains(byte))
+            }
+        }
+
+        impl WriteChat for Terminator {
+            fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
+                match self {
+                    $(Self::$bare_variant { .. } => w.write_char(char::from($bare.as_bytes()[0])),)+
+                    $(Self::$compound_variant { .. } => w.write_str($compound),)+
+                }
+            }
+        }
+    };
+}
+
+terminator_spellings! {
+    bare {
+        Period => ".",
+        Question => "?",
+        Exclamation => "!",
+    }
+    compound {
+        TrailingOff => "+...",
+        Interruption => "+/.",
+        SelfInterruption => "+//.",
+        InterruptedQuestion => "+/?",
+        BrokenQuestion => "+!?",
+        QuotedNewLine => "+\"/.",
+        QuotedPeriodSimple => "+\".",
+        SelfInterruptedQuestion => "+//?",
+        TrailingOffQuestion => "+..?",
+        BreakForCoding => "+.",
+    }
+}
+
+impl Terminator {
     /// Whether the given string is a recognized CHAT utterance terminator.
     ///
     /// Thin helper over [`Terminator::try_from_chat_str`] for the common
     /// callsite pattern "does this string terminate an utterance?".
     /// Returns `false` for content punctuation (`,`, `;`, `:`, etc.).
+    #[must_use]
     pub fn is_chat_terminator(s: &str) -> bool {
         Self::try_from_chat_str(crate::Location::Unlocated, s).is_some()
     }
 
+    /// Read the longest terminator suffix and the text that precedes it.
+    ///
+    /// The shared spelling table bounds the search. Only the final few bytes
+    /// can start an accepted token, and UTF-8 continuation bytes are skipped.
+    #[must_use]
+    pub fn ending(text: &str) -> Option<(&str, Self)> {
+        let earliest = text.len().saturating_sub(Self::MAX_CHAT_SPELLING_BYTES);
+        (earliest..text.len()).find_map(|at| {
+            let (before, suffix) = text.split_at_checked(at)?;
+            Self::try_from_chat_str(crate::Location::Unlocated, suffix)
+                .map(|terminator| (before, terminator))
+        })
+    }
+
     /// Returns the source location of this terminator.
-    pub fn location(&self) -> crate::Location {
+    #[must_use]
+    pub const fn location(&self) -> crate::Location {
         match self {
-            Terminator::Period { location }
-            | Terminator::Question { location }
-            | Terminator::Exclamation { location }
-            | Terminator::TrailingOff { location }
-            | Terminator::Interruption { location }
-            | Terminator::SelfInterruption { location }
-            | Terminator::InterruptedQuestion { location }
-            | Terminator::BrokenQuestion { location }
-            | Terminator::QuotedNewLine { location }
-            | Terminator::QuotedPeriodSimple { location }
-            | Terminator::SelfInterruptedQuestion { location }
-            | Terminator::TrailingOffQuestion { location }
-            | Terminator::BreakForCoding { location } => *location,
+            Self::Period { location }
+            | Self::Question { location }
+            | Self::Exclamation { location }
+            | Self::TrailingOff { location }
+            | Self::Interruption { location }
+            | Self::SelfInterruption { location }
+            | Self::InterruptedQuestion { location }
+            | Self::BrokenQuestion { location }
+            | Self::QuotedNewLine { location }
+            | Self::QuotedPeriodSimple { location }
+            | Self::SelfInterruptedQuestion { location }
+            | Self::TrailingOffQuestion { location }
+            | Self::BreakForCoding { location } => *location,
         }
     }
 }
 
-impl WriteChat for Terminator {
-    /// Serializes the canonical CHAT token for this terminator.
-    fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
-        match self {
-            Terminator::Period { .. } => w.write_char('.'),
-            Terminator::Question { .. } => w.write_char('?'),
-            Terminator::Exclamation { .. } => w.write_char('!'),
-            Terminator::TrailingOff { .. } => w.write_str("+..."),
-            Terminator::Interruption { .. } => w.write_str("+/."),
-            Terminator::SelfInterruption { .. } => w.write_str("+//."),
-            Terminator::InterruptedQuestion { .. } => w.write_str("+/?"),
-            Terminator::BrokenQuestion { .. } => w.write_str("+!?"),
-            Terminator::QuotedNewLine { .. } => w.write_str("+\"/."),
-            Terminator::QuotedPeriodSimple { .. } => w.write_str("+\"."),
-            Terminator::SelfInterruptedQuestion { .. } => w.write_str("+//?"),
-            Terminator::TrailingOffQuestion { .. } => w.write_str("+..?"),
-            Terminator::BreakForCoding { .. } => w.write_str("+."),
-        }
-    }
+/// Whether a terminator may be written directly after the word before it.
+///
+/// Ruled 2026-11-18: missing whitespace where CHAT separates tokens is an
+/// error, so a terminator spelled with a leading `+` needs a space before it
+/// (`tower+/.` also reads as a compound part). The plain `.`, `?` and `!`
+/// may touch the word (`hi.`), a long-standing convention.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminatorSpacing {
+    /// `.`, `?`, `!`: may touch the word.
+    MayTouchWord,
+    /// Every `+` terminator: needs whitespace before it (E776).
+    NeedsSpaceBeforeIt,
 }
 
 impl std::fmt::Display for Terminator {
@@ -283,95 +335,64 @@ impl std::fmt::Display for Terminator {
 mod tests {
     use super::*;
 
-    /// Round-trip every supported variant through `Display` + `try_from_chat_str`.
-    ///
-    /// Legacy CA-only variants are intentionally excluded here because the
-    /// parser/classifier no longer treats their surface forms as terminators.
+    /// Guards: Exact terminator lookup refuses content punctuation, CA markers,
+    ///   plain words, and incomplete compound spellings.
+    /// Kind: boundary
+    /// Not a type: The closed table binds tokens to variants and writers after
+    ///   admission. Raw external punctuation and words still need classification.
+    /// State: none
+    /// Concurrency: each lookup consumes only the local input value.
     #[test]
-    fn supported_variants_round_trip_display_to_try_from_chat_str() {
-        let location = crate::Location::Unlocated;
-        let all = [
-            Terminator::Period { location },
-            Terminator::Question { location },
-            Terminator::Exclamation { location },
-            Terminator::TrailingOff { location },
-            Terminator::Interruption { location },
-            Terminator::SelfInterruption { location },
-            Terminator::InterruptedQuestion { location },
-            Terminator::BrokenQuestion { location },
-            Terminator::QuotedNewLine { location },
-            Terminator::QuotedPeriodSimple { location },
-            Terminator::SelfInterruptedQuestion { location },
-            Terminator::TrailingOffQuestion { location },
-            Terminator::BreakForCoding { location },
-        ];
-        for t in all {
-            let emitted = t.to_string();
-            let parsed = Terminator::try_from_chat_str(crate::Location::Unlocated, &emitted)
-                .unwrap_or_else(|| panic!("{emitted:?} did not parse back to a Terminator"));
-            // The parsed variant is unlocated; compare only the kind via
-            // re-emission, which is what callers actually key off of.
-            assert_eq!(
-                parsed.to_string(),
-                emitted,
-                "round trip mismatch on {emitted:?}"
-            );
-        }
-    }
-
-    /// Content punctuation (comma, semicolon, colon) must NOT parse as a
-    /// terminator. Regression guard: without this discrimination, every
-    /// CHAT comma would be silently treated as a terminator by callers
-    /// that classify UD `PUNCT` tokens.
-    #[test]
-    fn content_punct_is_not_a_chat_terminator() {
-        for s in [
-            ",", ";", ":", "-", "\"", "'", "(", ")", "[", "]", "„", "‡", "&", "%",
+    fn exact_lookup_refuses_tokens_outside_the_terminator_vocabulary() {
+        for spelling in [
+            ",",
+            ";",
+            ":",
+            "-",
+            "\"",
+            "'",
+            "(",
+            ")",
+            "[",
+            "]",
+            "„",
+            "‡",
+            "&",
+            "%",
+            "hello",
+            "",
+            "...",
+            "+not_a_term",
+            "⇗",
+            "↗",
+            "→",
+            "↘",
+            "⇘",
+            "≈",
+            "≋",
+            "+≈",
+            "+≋",
         ] {
             assert!(
-                Terminator::try_from_chat_str(crate::Location::Unlocated, s).is_none(),
-                "content punct {s:?} must not parse as a terminator"
-            );
-            assert!(
-                !Terminator::is_chat_terminator(s),
-                "is_chat_terminator({s:?}) must be false"
-            );
-        }
-    }
-
-    /// Arbitrary text must never parse as a terminator.
-    #[test]
-    fn words_are_not_terminators() {
-        for s in ["hello", "the", "", " ", "...", "ab", "+not_a_term"] {
-            assert!(
-                !Terminator::is_chat_terminator(s),
-                "{s:?} must not be classified as a terminator"
+                Terminator::try_from_chat_str(crate::Location::Unlocated, spelling).is_none(),
+                "{spelling:?} is outside the terminator vocabulary"
             );
         }
     }
 
     /// Whitespace does not accidentally match.
+    /// Guards: Padded period markers are refused by exact lookup.
+    /// Kind: policy
+    /// Not a type: The closed generated Terminator vocabulary owns exact marker lookup and
+    ///   rendering. Trimming is an explicit caller choice and exact admission must preserve that
+    ///   distinction.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn trailing_whitespace_not_accepted() {
         // Callers must trim before calling; this ensures we don't accept
         // `". "` (with trailing space) as a terminator silently.
         assert!(Terminator::try_from_chat_str(crate::Location::Unlocated, ". ").is_none());
         assert!(Terminator::try_from_chat_str(crate::Location::Unlocated, " .").is_none());
-    }
-
-    /// CA arrows, CA TCU separators, and CA TCU linker forms are not CHAT
-    /// terminators; they are modeled elsewhere.
-    #[test]
-    fn ca_symbols_are_not_chat_terminators() {
-        for s in ["⇗", "↗", "→", "↘", "⇘", "≈", "≋", "+≈", "+≋"] {
-            assert!(
-                Terminator::try_from_chat_str(crate::Location::Unlocated, s).is_none(),
-                "{s:?} must not parse as a terminator"
-            );
-            assert!(
-                !Terminator::is_chat_terminator(s),
-                "{s:?} must not be classified as a terminator"
-            );
-        }
     }
 }

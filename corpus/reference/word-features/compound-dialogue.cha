@@ -1,0 +1,17 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+@Comment:	Two speakers exchange compound words and retain their own morphological graphs.
+*MOT:	can you find the tool+box ?
+%mor:	aux|can pro|you v|find det|the n|toolbox ?
+%gra:	1|3|AUX 2|3|NSUBJ 3|0|ROOT 4|5|DET 5|3|OBJ 6|3|PUNCT
+*CHI:	I found the paint+brush .
+%mor:	pro|I v|find-Past det|the n|paintbrush .
+%gra:	1|2|NSUBJ 2|0|ROOT 3|4|DET 4|2|OBJ 5|2|PUNCT
+*MOT:	thanks !
+%mor:	co|thanks !
+%gra:	1|0|ROOT 2|1|PUNCT
+@End

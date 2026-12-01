@@ -103,27 +103,13 @@ expression: snapshot
       "line_type": "header"
     },
     {
-      "header": {
-        "content": {
-          "segments": [
-            {
-              "text": "Source: word-features/1082.cha",
-              "type": "text"
-            }
-          ]
-        },
-        "type": "comment"
-      },
-      "line_type": "header"
-    },
-    {
       "dependent_tiers": [
         {
           "data": {
             "items": [
               {
                 "main": {
-                  "lemma": "see",
+                  "lemma": "watch",
                   "pos": "verb"
                 }
               },
@@ -135,7 +121,7 @@ expression: snapshot
               },
               {
                 "main": {
-                  "lemma": "say",
+                  "lemma": "spin",
                   "pos": "verb"
                 }
               }
@@ -181,14 +167,14 @@ expression: snapshot
         "content": {
           "content": [
             {
-              "cleaned_text": "see",
+              "cleaned_text": "watch",
               "content": [
                 {
-                  "content": "see",
+                  "content": "watch",
                   "type": "text"
                 }
               ],
-              "raw_text": "see",
+              "raw_text": "watch",
               "type": "word"
             },
             {
@@ -203,14 +189,14 @@ expression: snapshot
               "type": "word"
             },
             {
-              "cleaned_text": "say",
+              "cleaned_text": "spin",
               "content": [
                 {
-                  "content": "say",
+                  "content": "spin",
                   "type": "text"
                 }
               ],
-              "raw_text": "say",
+              "raw_text": "spin",
               "type": "word"
             }
           ],
@@ -234,7 +220,7 @@ expression: snapshot
               },
               {
                 "main": {
-                  "lemma": "bear",
+                  "lemma": "duck",
                   "pos": "noun"
                 }
               },
@@ -243,7 +229,7 @@ expression: snapshot
                   "features": [
                     "Past"
                   ],
-                  "lemma": "say",
+                  "lemma": "speak",
                   "pos": "verb"
                 }
               }
@@ -300,25 +286,25 @@ expression: snapshot
               "type": "word"
             },
             {
-              "cleaned_text": "bear",
+              "cleaned_text": "duck",
               "content": [
                 {
-                  "content": "bear",
+                  "content": "duck",
                   "type": "text"
                 }
               ],
-              "raw_text": "bear",
+              "raw_text": "duck",
               "type": "word"
             },
             {
-              "cleaned_text": "said",
+              "cleaned_text": "spoke",
               "content": [
                 {
-                  "content": "said",
+                  "content": "spoke",
                   "type": "text"
                 }
               ],
-              "raw_text": "said",
+              "raw_text": "spoke",
               "type": "word"
             }
           ],

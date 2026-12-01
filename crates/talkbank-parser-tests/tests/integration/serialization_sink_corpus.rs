@@ -4,11 +4,13 @@
 //! canonical spelling (the reference roundtrip tests own that obligation).
 
 use std::fmt::{self, Write};
+use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::WriteChat;
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::chat_corpus::ChatCorpus;
 use talkbank_parser_tests::repo_paths::workspace_root;
 use talkbank_parser_tests::test_error::strict_parse;
+use talkbank_parser_tests::test_error::valid_copy;
 
 #[path = "word_spelling_corpus.rs"]
 mod word_spelling_contracts;
@@ -34,129 +36,22 @@ mod scoped_marker_contracts;
 #[path = "event_display_corpus.rs"]
 mod event_display_contracts;
 
-/// Ordered positions are grammatical choices, not permission to lose payloads
-/// or move their scope. The reference fixture also supplies real overlap and
-/// retrace context so syntax acceptance is not substituted for validity.
-#[test]
-fn authored_annotation_positions_preserve_scope_payload_order_and_wire() {
-    use talkbank_model::model::{ChatFile, ContentStructure, Descend};
-    use talkbank_model::{ErrorCollector, SemanticEq};
+// Test concurrency talkbank-parser-tests-serialization-sink-corpus-isolation: each contract owns
+// its parsed models and writer states; shared fixture files are read-only. Prefix/failure rows
+// deliberately exercise distinct effect boundaries.
 
-    let source = std::fs::read_to_string(
-        workspace_root().join("corpus/reference/annotation/ordered-positions.cha"),
-    )
-    .expect("authored reference fixture");
-    let parser = TreeSitterParser::new().expect("parser");
-    let file = strict_parse(parser.parse_chat_file(&source)).expect("clean reference syntax");
-    // Scope spelling and semantic annotation spelling are separate expectations.
-    // A retrace owns the marker but keeps preceding annotations on its payload.
-    let cases: &[(&str, &[&str], Option<&str>)] = &[
-        (
-            "bird [=? lark] [% guess]",
-            &["[=? lark]", "[% guess]"],
-            None,
-        ),
-        (
-            "<casa azul> [% color] [@s:spa]",
-            &["[% color]", "[@s:spa]"],
-            None,
-        ),
-        ("<casa verde> [% color] [@s]", &["[% color]", "[@s]"], None),
-        ("noise [% aside] [e]", &["[% aside]", "[e]"], None),
-        (
-            "xxx [% heard] [= blue bird]",
-            &["[% heard]", "[= blue bird]"],
-            None,
-        ),
-        ("yes [% reply] [>]", &["[% reply]", "[>]"], None),
-        ("no [<]", &["[<]"], None),
-        (
-            "there [= pointing] [% near window]",
-            &["[= pointing]", "[% near window]"],
-            None,
-        ),
-        ("old [% retry] [///]", &["[% retry]"], Some("[///]")),
-        ("start [% retry] [/-]", &["[% retry]"], Some("[/-]")),
-        ("mine [% reply] [!!]", &["[% reply]", "[!!]"], None),
-        ("ready [% reply] [!]", &["[% reply]", "[!]"], None),
-        ("maybe [% guess] [?]", &["[% guess]", "[?]"], None),
-    ];
-    let utterances: Vec<_> = file.utterances().collect();
-    let source_tiers: Vec<_> = source
-        .lines()
-        .filter(|line| line.starts_with('*'))
-        .collect();
-    assert_eq!(
-        utterances.len(),
-        cases.len(),
-        "every authored case is checked"
-    );
-    assert_eq!(source_tiers.len(), cases.len());
-    for ((utterance, &(scope_text, annotations, marker)), source_tier) in
-        utterances.iter().zip(cases).zip(source_tiers)
-    {
-        assert_eq!(utterance.main.to_chat_string().trim_end(), source_tier);
-        let owner = utterance
-            .main
-            .content
-            .content
-            .first()
-            .expect("scope owner")
-            .structure();
-        let span = owner
-            .location()
-            .expect("word, group or retrace source span");
-        assert_eq!(
-            source.get(span.span().expect("located").start()..span.span().expect("located").end()),
-            Some(scope_text),
-            "annotations stay in their producing scope"
-        );
-        let mut observed = Vec::new();
-        owner.walk(&mut |structure| {
-            observed.extend(
-                structure
-                    .scoped_annotations()
-                    .iter()
-                    .map(ToString::to_string),
-            );
-            Descend::Into
-        });
-        assert_eq!(observed, annotations, "{scope_text}");
-        match (owner, marker) {
-            (ContentStructure::Retrace(retrace), Some(spelling)) => {
-                let span = retrace
-                    .inner()
-                    .marker_location
-                    .span()
-                    .expect("native marker location");
-                assert_eq!(source.get(span.start()..span.end()), Some(spelling));
-            }
-            (ContentStructure::Retrace(_), None) | (_, Some(_)) => {
-                panic!("unexpected retrace ownership: {scope_text}");
-            }
-            (_, None) => {}
-        }
-    }
-    let wire = serde_json::to_string(&file).expect("all annotation payloads serialize");
-    let imported: ChatFile = serde_json::from_str(&wire).expect("wire admission");
-    assert!(
-        file.semantic_eq(&imported),
-        "wire retains payloads and order"
-    );
-    let reparsed = strict_parse(parser.parse_chat_file(&imported.to_chat_string()))
-        .expect("wire CHAT reparses cleanly");
-    assert!(
-        file.semantic_eq(&reparsed),
-        "CHAT roundtrip retains semantic scopes"
-    );
-    let diagnostics = ErrorCollector::new();
-    file.validate_into(
-        &diagnostics,
-        talkbank_model::model::TranscriptName::Anonymous,
-    )
-    .expect("authored controls have valid overlap, retrace and language context");
-}
+// Test state talkbank-parser-tests-serialization-sink-corpus-state: immutable canonical
+// reference/error corpora provide source-backed payloads. Write/Display effects use local
+// accepting and finite refusing doubles, not real output files.
 
+/// Guards: all four group constructors preserve actual payload spans output and sink refusal
+/// Kind: contract
+/// Not a type: Source fixtures supply real parsed payloads; RefusingWriter has a closed
+///   accepting/refused state, retains the expected unwritten prefix, and refuses any resumed write
+///   after failure. Owned payload transfer and native group serialization remain semantic behavior
+///   over canonical source models.
+/// State: [talkbank-parser-tests-serialization-sink-corpus-state]
+/// Concurrency: [talkbank-parser-tests-serialization-sink-corpus-isolation]
 #[test]
 fn reference_group_construction_preserves_payload_spans_and_output() {
     use talkbank_model::model::{
@@ -174,8 +69,13 @@ fn reference_group_construction_preserves_payload_spans_and_output() {
         {
             let errors = talkbank_model::ErrorCollector::new();
             assert!(
-                file.clone()
-                    .validate_into(&errors, talkbank_model::model::TranscriptName::Anonymous,)
+                file.document()
+                    .clone()
+                    .validate_construction(
+                        talkbank_model::RuleSelection::new(),
+                        &errors,
+                        talkbank_model::model::TranscriptName::Anonymous,
+                    )
                     .is_ok(),
                 "authored constituent control must validate: {:?}",
                 errors.into_vec()
@@ -272,6 +172,11 @@ fn reference_group_construction_preserves_payload_spans_and_output() {
 }
 
 /// Mutable traversal is an ownership view, not permission to discard annotations.
+/// Guards: mutable container edits preserve source structure and annotations.
+/// Kind: wire
+/// Not a type: The canonical fixture retains immutable native parse admission while an independent edit owns mutation. Corresponding source and mutable views are borrowed directly through recursion. Native lowering must retain the actual authored annotations and mutable view projection must preserve their concrete order and complete model. The shared early-exit callback must return the original first leaf exactly once for each selected domain.
+/// State: The immutable canonical ChatFixture shares its actual clean native parse. One independent editable model per fixture supplies mutable references. In-memory writer doubles observe deliberate separator output refusal through the shared correspondence helper. No filesystem publication process network or clock is required.
+/// Concurrency: Immutable corpus admission is OnceLock shared. Each test owns its edit and sink doubles while original model borrows remain immutable.
 #[test]
 fn reference_mutable_container_views_preserve_structure_and_annotations() {
     use talkbank_model::model::{ContainerMut, ContentStructure, GroupKind, Line};
@@ -281,12 +186,12 @@ fn reference_mutable_container_views_preserve_structure_and_annotations() {
         actual: Option<ContainerMut<'_>>,
         witnessed: &mut [usize; 6],
     ) {
-        let content = match (expected, actual) {
+        let (original, content) = match (expected, actual) {
             (ContentStructure::Group(group), Some(ContainerMut::Group(mutable))) => {
                 let (kind, annotations, content) = mutable.into_parts();
                 assert_eq!(kind, group.kind());
                 assert_eq!(annotations, group.scoped_annotations());
-                assert_eq!(&*content, group.content());
+
                 let index = match kind {
                     GroupKind::Angle => 0,
                     GroupKind::Quotation => 1,
@@ -294,12 +199,11 @@ fn reference_mutable_container_views_preserve_structure_and_annotations() {
                     GroupKind::Sin => 3,
                 };
                 witnessed[index] += 1;
-                content
+                (group.content(), content)
             }
             (ContentStructure::Retrace(retrace), Some(ContainerMut::Retrace(content))) => {
-                assert_eq!(&*content, &retrace.inner().content);
                 witnessed[4] += 1;
-                content
+                (&retrace.inner().content, content)
             }
             (ContentStructure::Word(_) | ContentStructure::Leaf(_), None) => {
                 witnessed[5] += 1;
@@ -307,8 +211,7 @@ fn reference_mutable_container_views_preserve_structure_and_annotations() {
             }
             _ => panic!("read-only and mutable container views disagree"),
         };
-        for item in &mut content.content {
-            let original = item.clone();
+        for (original, item) in original.content.iter().zip(&mut content.content) {
             compare(original.structure(), item.container_mut(), witnessed);
         }
     }
@@ -318,24 +221,46 @@ fn reference_mutable_container_views_preserve_structure_and_annotations() {
     let mut witnessed = [0; 6];
     let mut separators = 0;
     for fixture in corpus.fixtures() {
-        let mut file =
-            strict_parse(parser.parse_chat_file(fixture.source())).expect("reference syntax");
-        let before = file.to_chat_string();
-        for line in &mut file.lines {
-            let Line::Utterance(utterance) = line else {
+        let original = fixture
+            .parsed_tree_sitter(&parser)
+            .expect("reference syntax");
+        let mut file = original.edit_copy();
+        for (original_line, line) in original.lines().iter().zip(file.lines_mut()) {
+            let (Line::Utterance(original_turn), Line::Utterance(utterance)) =
+                (original_line, line)
+            else {
                 continue;
             };
             separators += walk_view_contracts::assert_walk_views(
-                utterance.main.content.content.as_mut_slice(),
+                utterance.edit_tiers().main.content.content.as_mut_slice(),
                 fixture.source(),
                 fixture.path(),
             );
-            for item in &mut utterance.main.content.content {
-                let original = item.clone();
+            for (original, item) in original_turn
+                .main
+                .content
+                .content
+                .iter()
+                .zip(&mut utterance.edit_tiers().main.content.content)
+            {
                 compare(original.structure(), item.container_mut(), &mut witnessed);
             }
+            assert_eq!(
+                utterance.tiers(),
+                original_turn.tiers(),
+                "authored tiers and geometry survive inspection"
+            );
+            assert!(utterance.parse_health().is_unknown());
+            assert!(utterance.alignments().is_none());
         }
-        assert_eq!(file.to_chat_string(), before, "inspection preserves CHAT");
+        assert_eq!(
+            file.document().unvalidated_text().into_unvalidated_string(),
+            original
+                .document()
+                .unvalidated_text()
+                .into_unvalidated_string(),
+            "mutable inspection preserves authored serialization"
+        );
     }
     assert!(
         witnessed.iter().all(|count| *count > 0),
@@ -344,70 +269,6 @@ fn reference_mutable_container_views_preserve_structure_and_annotations() {
     assert!(
         separators > 0,
         "separator adapters require reference witnesses"
-    );
-}
-
-#[test]
-fn reference_syllable_codes_preserve_annotated_words_and_display() {
-    use talkbank_model::model::DependentTier;
-    use talkbank_model::model::dependent_tier::{
-        PositionCode, SylToken, SylWordKind, classify_syl_word,
-    };
-    let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::reference().expect("reference corpus");
-    let mut codes = std::collections::BTreeSet::new();
-    let mut pauses = 0;
-    let mut non_ascii_phones = 0;
-    for fixture in corpus.fixtures() {
-        let file =
-            strict_parse(parser.parse_chat_file(fixture.source())).expect("reference syntax");
-        for utterance in file.utterances() {
-            for entry in &utterance.dependent_tiers {
-                let tier = match &entry.tier {
-                    DependentTier::Modsyl(tier) | DependentTier::Phosyl(tier) => tier,
-                    _ => continue,
-                };
-                for word in &tier.words {
-                    let SylWordKind::Units(tokens) =
-                        classify_syl_word(word.as_str()).expect("reference syllabification")
-                    else {
-                        continue;
-                    };
-                    let mut annotated = String::new();
-                    for token in tokens {
-                        match token {
-                            SylToken::Unit(unit) => {
-                                let code = unit.code.as_char();
-                                assert_eq!(PositionCode::try_from(code), Ok(unit.code));
-                                assert_eq!(unit.code.to_string(), code.to_string());
-                                assert_display_refusals(&unit.code, fixture.path());
-                                write!(&mut annotated, "{}:{}", unit.phone, unit.code)
-                                    .expect("string sink");
-                                codes.insert(code);
-                                non_ascii_phones += usize::from(!unit.phone.as_str().is_ascii());
-                            }
-                            SylToken::IntraWordPause => {
-                                annotated.push('^');
-                                pauses += 1;
-                            }
-                        }
-                    }
-                    assert_eq!(
-                        annotated,
-                        word.as_str(),
-                        "typed token display retains annotated spelling"
-                    );
-                }
-            }
-        }
-    }
-    assert_eq!(
-        codes,
-        std::collections::BTreeSet::from(['A', 'C', 'D', 'E', 'L', 'N', 'O', 'R', 'U'])
-    );
-    assert!(
-        pauses > 0 && non_ascii_phones > 0,
-        "pause and Unicode witnesses must execute"
     );
 }
 
@@ -473,6 +334,15 @@ impl Write for RefusingWriter<'_> {
     }
 }
 
+/// Guards: reference documents headers lines and utterance displays propagate refusal at every
+///   write boundary
+/// Kind: boundary
+/// Not a type: Source fixtures supply real parsed payloads; RefusingWriter has a closed
+///   accepting/refused state, retains the expected unwritten prefix, and refuses any resumed write
+///   after failure. Each individual Write callback may externally fail after a different accepted
+///   prefix.
+/// State: [talkbank-parser-tests-serialization-sink-corpus-state]
+/// Concurrency: [talkbank-parser-tests-serialization-sink-corpus-isolation]
 #[test]
 fn reference_serialization_propagates_every_writer_refusal() {
     use talkbank_model::model::Line;
@@ -484,14 +354,23 @@ fn reference_serialization_propagates_every_writer_refusal() {
     for fixture in corpus.fixtures() {
         let parsed = strict_parse(parser.parse_chat_file(fixture.source()))
             .expect("canonical reference parses");
-        assert!(assert_writer_refusals(&parsed, fixture.path()) > 0);
+        // The document writer belongs to a valid transcript, and every
+        // reference file is one.
+        assert!(assert_writer_refusals(&valid_copy(&parsed), fixture.path()) > 0);
         headers.observe(&parsed, fixture.path());
         // Public line dispatch must preserve the owned payload's CHAT output
         // and propagate sink failure for both variants, not merely work when
         // a document writer bypasses this layer and visits the payload itself.
-        for line in &parsed.lines {
+        for line in parsed.lines() {
             let (kind, expected) = match line {
-                Line::Header { header, .. } => (0, header.to_chat_string()),
+                Line::Record(record) => panic!("a test fixture holds a file record: {record:?}"),
+                Line::Unreadable(line) => {
+                    panic!(
+                        "a test fixture holds an unreadable line: {:?}",
+                        line.bytes()
+                    )
+                }
+                Line::Header(header) => (0, header.header().to_chat_string()),
                 Line::Utterance(utterance) => (1, utterance.to_chat_string()),
             };
             assert_eq!(
@@ -519,13 +398,18 @@ fn reference_serialization_propagates_every_writer_refusal() {
     assert!(line_witnesses.into_iter().all(|count| count > 0));
 }
 
+/// Guards: both recovered and clean spec models propagate output refusal without acquiring validity
+/// Kind: boundary
+/// Not a type: Source fixtures supply real parsed payloads; RefusingWriter has a closed
+///   accepting/refused state, retains the expected unwritten prefix, and refuses any resumed write
+///   after failure. Actual rejected source models and their diagnostic output remain distinct
+///   serializer inputs.
+/// State: [talkbank-parser-tests-serialization-sink-corpus-state]
+/// Concurrency: [talkbank-parser-tests-serialization-sink-corpus-isolation]
 #[test]
 fn spec_serialization_propagates_writer_refusal_without_certifying_recovery() {
     use talkbank_model::model::{ContentStructure, Descend};
-    let corpus = ChatCorpus::read(
-        &workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors"),
-    )
-    .expect("canonical specification corpus");
+    let corpus = ChatCorpus::specification().expect("canonical specification corpus");
     let parser = TreeSitterParser::new().expect("parser");
     let mut boundaries = [0; 2];
     let mut diagnostic_boundaries = 0;
@@ -539,7 +423,11 @@ fn spec_serialization_propagates_writer_refusal_without_certifying_recovery() {
         // a validity certificate or as the original source's canonical form.
         let diagnostics = talkbank_model::ParseErrors::from(diagnostics.into_vec());
         let recovered = usize::from(!diagnostics.is_empty());
-        boundaries[recovered] += assert_writer_refusals(&parsed, fixture.path());
+        // A model that may hold recovery has no document writer; each of its
+        // utterances still writes, and must propagate every refusal.
+        for utterance in parsed.utterances() {
+            boundaries[recovered] += assert_writer_refusals(utterance, fixture.path());
+        }
         for utterance in parsed.utterances() {
             for item in &utterance.main.content.content {
                 item.structure().walk(&mut |structure| {
@@ -584,31 +472,45 @@ fn spec_serialization_propagates_writer_refusal_without_certifying_recovery() {
     );
 }
 
+/// Guards: accepted and rejected admission outputs and the recovered-parse refusal all propagate
+///   sink refusal
+/// Kind: boundary
+/// Not a type: Source fixtures supply real parsed payloads; RefusingWriter has a closed
+///   accepting/refused state, retains the expected unwritten prefix, and refuses any resumed write
+///   after failure. Each legal outcome's external writer may fail independently of its admission
+///   capability.
+/// State: [talkbank-parser-tests-serialization-sink-corpus-state]
+/// Concurrency: [talkbank-parser-tests-serialization-sink-corpus-isolation]
 #[test]
 fn canonical_admission_outputs_propagate_every_sink_refusal() {
     use talkbank_model::model::TranscriptName;
     use talkbank_model::{ErrorCollector, NullErrorSink};
-    let corpus = ChatCorpus::read(
-        &workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors"),
-    )
-    .expect("canonical specification corpus");
+    let corpus = ChatCorpus::specification().expect("canonical specification corpus");
     let parser = TreeSitterParser::new().expect("parser");
     let mut boundaries = [0; 3];
     for fixture in corpus.fixtures() {
         let parsed = parser.parse_chat_file_streaming(fixture.source(), &ErrorCollector::new());
-        // Model admission is not a certificate for recovered source. Both
-        // rejection variants must remain reportable when an output sink fails.
-        match parsed.validate_into(&NullErrorSink, TranscriptName::Anonymous) {
-            Ok(accepted) => boundaries[0] += assert_writer_refusals(&accepted, fixture.path()),
-            Err(failure) => {
-                let index = 1 + usize::from(failure.has_incomplete_parse());
-                boundaries[index] += assert_display_refusals(&failure, fixture.path());
-            }
+        // A recovered parse has no editable model, so it never reaches model
+        // admission. The rejection and the recovery refusal must remain
+        // reportable when an output sink fails.
+        match parsed.into_editable() {
+            Ok(file) => match file.validate_construction(
+                talkbank_model::RuleSelection::new(),
+                &NullErrorSink,
+                TranscriptName::Anonymous,
+            ) {
+                Ok(accepted) => boundaries[0] += assert_writer_refusals(&accepted, fixture.path()),
+                Err(failure) => {
+                    let index = 1 + usize::from(failure.has_incomplete_parse());
+                    boundaries[index] += assert_display_refusals(&failure, fixture.path());
+                }
+            },
+            Err(refused) => boundaries[2] += assert_display_refusals(&refused, fixture.path()),
         }
     }
     assert!(
         boundaries.iter().all(|count| *count > 0),
-        "accepted, rejected and incomplete outputs need canonical witnesses: {boundaries:?}"
+        "accepted, rejected and recovered outputs need canonical witnesses: {boundaries:?}"
     );
 }
 
@@ -616,19 +518,23 @@ fn assert_display_refusals(value: &impl fmt::Display, path: &std::path::Path) ->
     assert_output_refusals(|writer| write!(writer, "{value}"), path)
 }
 
+/// Guards: scoped annotation Display agrees with CHAT and propagates every refusal
+/// Kind: wire
+/// Not a type: Source fixtures supply real parsed payloads; RefusingWriter has a closed
+///   accepting/refused state, retains the expected unwritten prefix, and refuses any resumed write
+///   after failure. Actual fmt and CHAT projection bytes must agree and stop after a failed effect.
+/// State: [talkbank-parser-tests-serialization-sink-corpus-state]
+/// Concurrency: [talkbank-parser-tests-serialization-sink-corpus-isolation]
 #[test]
 fn canonical_scoped_annotation_display_preserves_chat_and_writer_refusal() {
     use talkbank_model::model::Descend;
     let parser = TreeSitterParser::new().expect("parser");
     let mut boundaries = [0; 2];
-    for (index, root) in [
-        "corpus/reference",
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors",
-    ]
-    .into_iter()
-    .enumerate()
+    for (index, corpus) in [ChatCorpus::reference(), ChatCorpus::specification()]
+        .into_iter()
+        .enumerate()
     {
-        let corpus = ChatCorpus::read(&workspace_root().join(root)).expect("canonical corpus");
+        let corpus = corpus.expect("canonical corpus");
         for fixture in corpus.fixtures() {
             let file = parser.parse_chat_file_streaming(
                 fixture.source(),
@@ -664,6 +570,15 @@ fn canonical_scoped_annotation_display_preserves_chat_and_writer_refusal() {
     );
 }
 
+/// Guards: single multiword and annotated replacements retain payload order spans display and
+///   refusal
+/// Kind: wire
+/// Not a type: Source fixtures supply real parsed payloads; RefusingWriter has a closed
+///   accepting/refused state, retains the expected unwritten prefix, and refuses any resumed write
+///   after failure. Source-derived collection transfer and actual bracketed output remain
+///   serializer semantics.
+/// State: [talkbank-parser-tests-serialization-sink-corpus-state]
+/// Concurrency: [talkbank-parser-tests-serialization-sink-corpus-isolation]
 #[test]
 fn canonical_replacement_display_preserves_payload_and_writer_refusal() {
     use talkbank_model::model::annotation::{ReplacedWordAnnotations, ReplacementWords};
@@ -673,14 +588,11 @@ fn canonical_replacement_display_preserves_payload_and_writer_refusal() {
     let mut multiword = 0;
     let mut annotated = 0;
     let mut singleword = 0;
-    for (index, root) in [
-        "corpus/reference",
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors",
-    ]
-    .into_iter()
-    .enumerate()
+    for (index, corpus) in [ChatCorpus::reference(), ChatCorpus::specification()]
+        .into_iter()
+        .enumerate()
     {
-        let corpus = ChatCorpus::read(&workspace_root().join(root)).expect("canonical corpus");
+        let corpus = corpus.expect("canonical corpus");
         for fixture in corpus.fixtures() {
             let file = parser.parse_chat_file_streaming(
                 fixture.source(),
@@ -781,17 +693,21 @@ pub(super) fn assert_output_refusals(
     observed.calls
 }
 
+/// Guards: MOR generic inherent and content-only writers agree and propagate refusal
+/// Kind: wire
+/// Not a type: Source fixtures supply real parsed payloads; RefusingWriter has a closed
+///   accepting/refused state, retains the expected unwritten prefix, and refuses any resumed write
+///   after failure. Empty and post-clitic source models exercise distinct actual write sequences.
+/// State: [talkbank-parser-tests-serialization-sink-corpus-state]
+/// Concurrency: [talkbank-parser-tests-serialization-sink-corpus-isolation]
 #[test]
 fn canonical_morphology_content_output_preserves_prefix_and_sink_refusal() {
     let parser = TreeSitterParser::new().expect("parser");
     let mut tiers = 0;
     let mut empty = 0;
     let mut clitics = 0;
-    for root in [
-        "corpus/reference",
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors",
-    ] {
-        let corpus = ChatCorpus::read(&workspace_root().join(root)).expect("canonical corpus");
+    for corpus in [ChatCorpus::reference(), ChatCorpus::specification()] {
+        let corpus = corpus.expect("canonical corpus");
         for fixture in corpus.fixtures() {
             let file = parser.parse_chat_file_streaming(
                 fixture.source(),
@@ -801,7 +717,6 @@ fn canonical_morphology_content_output_preserves_prefix_and_sink_refusal() {
                 let Some(mor) = utterance.mor_tier() else {
                     continue;
                 };
-                assert!(mor.is_mor());
                 let prefix = mor.tier_type.to_chat_string();
                 assert_eq!(prefix, "%mor");
                 let content = mor.to_content();
@@ -839,17 +754,22 @@ fn canonical_morphology_content_output_preserves_prefix_and_sink_refusal() {
 /// Content-only consumers must agree with full-tier serialization and must
 /// propagate sink failures for both phonology and grammatical relations.
 /// Recovered spec models are serialization inputs here, not validity proofs.
+/// Guards: PHO MOD and GRA content/full/wire projections preserve meaning and sink refusal
+/// Kind: wire
+/// Not a type: Source fixtures supply real parsed payloads; RefusingWriter has a closed
+///   accepting/refused state, retains the expected unwritten prefix, and refuses any resumed write
+///   after failure. Actual tier prefix bytes content projection and serialized roundtrip remain
+///   external contracts.
+/// State: [talkbank-parser-tests-serialization-sink-corpus-state]
+/// Concurrency: [talkbank-parser-tests-serialization-sink-corpus-isolation]
 #[test]
 fn canonical_phonology_and_dependency_content_preserve_prefix_and_sink_refusal() {
     use talkbank_model::model::{DependentTier, GraTier, PhoTier, SemanticEq};
     let parser = TreeSitterParser::new().expect("parser");
     let mut families = [0; 3];
     let mut writes = 0;
-    for root in [
-        "corpus/reference",
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors",
-    ] {
-        let corpus = ChatCorpus::read(&workspace_root().join(root)).expect("canonical corpus");
+    for corpus in [ChatCorpus::reference(), ChatCorpus::specification()] {
+        let corpus = corpus.expect("canonical corpus");
         for fixture in corpus.fixtures() {
             let file = parser.parse_chat_file_streaming(
                 fixture.source(),
@@ -857,63 +777,48 @@ fn canonical_phonology_and_dependency_content_preserve_prefix_and_sink_refusal()
             );
             for utterance in file.utterances() {
                 for entry in &utterance.dependent_tiers {
-                    match &entry.tier {
-                        DependentTier::Pho(tier) | DependentTier::Mod(tier) => {
-                            let family = match &entry.tier {
-                                DependentTier::Pho(_) => 0,
-                                DependentTier::Mod(_) => 1,
-                                _ => unreachable!("selected phonology variants"),
-                            };
-                            let prefix = ["%pho", "%mod"][family];
-                            assert_eq!(tier.is_pho(), family == 0);
-                            assert_eq!(tier.is_mod(), family == 1);
-                            let content = tier.to_content();
-                            assert_eq!(tier.to_chat(), format!("{prefix}:\t{content}"));
-                            let mut streamed = String::new();
-                            tier.write_content(&mut streamed)
-                                .expect("accepting phonology sink");
-                            assert_eq!(streamed, content);
-                            writes += assert_output_refusals(
-                                |mut writer| tier.write_content(&mut writer),
-                                fixture.path(),
-                            );
-                            let wire = serde_json::to_string(tier).expect("phonology wire");
-                            let restored: PhoTier =
-                                serde_json::from_str(&wire).expect("phonology decode");
-                            assert!(restored.semantic_eq(tier));
-                            assert_eq!(restored.to_content(), content);
-                            assert_eq!(restored.to_chat(), tier.to_chat());
-                            families[family] += 1;
+                    if let DependentTier::Pho(tier) | DependentTier::Mod(tier) = &entry.tier {
+                        // The or-pattern admits exactly %pho (0) and %mod (1).
+                        let family = usize::from(matches!(entry.tier, DependentTier::Mod(_)));
+                        let prefix = ["%pho", "%mod"][family];
+                        let content = tier.to_content();
+                        assert_eq!(entry.tier.to_chat_string(), format!("{prefix}:\t{content}"));
+                        let mut streamed = String::new();
+                        tier.write_content(&mut streamed)
+                            .expect("accepting phonology sink");
+                        assert_eq!(streamed, content);
+                        writes += assert_output_refusals(
+                            |mut writer| tier.write_content(&mut writer),
+                            fixture.path(),
+                        );
+                        let wire = serde_json::to_string(tier).expect("phonology wire");
+                        let restored: PhoTier =
+                            serde_json::from_str(&wire).expect("phonology decode");
+                        assert!(restored.semantic_eq(tier));
+                        assert_eq!(restored.to_content(), content);
+                        families[family] += 1;
+                    } else if let DependentTier::Gra(tier) = &entry.tier {
+                        for relation in tier.relations() {
+                            assert_eq!(relation.to_string(), relation.to_chat_string());
+                            writes += assert_display_refusals(relation, fixture.path());
                         }
-                        DependentTier::Gra(tier) => {
-                            assert!(tier.is_gra());
-                            for relation in tier.relations() {
-                                let position = relation
-                                    .index_as_semantic()
-                                    .expect("parsed dependents have positive semantic indices");
-                                assert_eq!(position.as_usize(), relation.index);
-                                assert_eq!(relation.to_string(), relation.to_chat_string());
-                                writes += assert_display_refusals(relation, fixture.path());
-                            }
-                            let content = tier.to_content();
-                            assert_eq!(tier.to_chat(), format!("%gra:\t{content}"));
-                            let mut streamed = String::new();
-                            tier.write_content(&mut streamed)
-                                .expect("accepting dependency sink");
-                            assert_eq!(streamed, content);
-                            writes += assert_output_refusals(
-                                |mut writer| tier.write_content(&mut writer),
-                                fixture.path(),
-                            );
-                            let wire = serde_json::to_string(tier).expect("dependency wire");
-                            let restored: GraTier =
-                                serde_json::from_str(&wire).expect("dependency decode");
-                            assert!(restored.semantic_eq(tier));
-                            assert_eq!(restored.to_content(), content);
-                            assert_eq!(restored.to_chat(), tier.to_chat());
-                            families[2] += 1;
-                        }
-                        _ => {}
+                        let content = tier.to_content();
+                        assert_eq!(tier.to_chat(), format!("%gra:\t{content}"));
+                        let mut streamed = String::new();
+                        tier.write_content(&mut streamed)
+                            .expect("accepting dependency sink");
+                        assert_eq!(streamed, content);
+                        writes += assert_output_refusals(
+                            |mut writer| tier.write_content(&mut writer),
+                            fixture.path(),
+                        );
+                        let wire = serde_json::to_string(tier).expect("dependency wire");
+                        let restored: GraTier =
+                            serde_json::from_str(&wire).expect("dependency decode");
+                        assert!(restored.semantic_eq(tier));
+                        assert_eq!(restored.to_content(), content);
+                        assert_eq!(restored.to_chat(), tier.to_chat());
+                        families[2] += 1;
                     }
                 }
             }

@@ -27,8 +27,6 @@
 //!
 //! - [`TreeSitterParser`] is the main entry point for full-file parsing
 //! - `talkbank_model::ChatParser::parse_dependent_tier` is the narrow route for dependent-tier-only parsing
-//! - [`tiers`] exposes tier-focused parser APIs without requiring callers to dig
-//!   through the internal parser implementation tree
 //!
 //! If you want the standard parse-then-validate pipeline rather than raw parsing,
 //! use `talkbank-transform`'s `parse_and_validate*` helpers on top of this crate.
@@ -67,9 +65,20 @@
 //! For multi-threaded work, create one parser per thread.
 //!
 //! CHAT reference anchors:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
+
+// Test state tree-sitter-owned-memory: A native grammar parses test-owned
+// source bytes to observe actual CST recovery, typed lowering or diagnostic
+// source positions. The tests own their in-memory inputs and need no files.
+
+// Test state native-tree-identity: The compiled grammar parses test-owned CHAT
+// bytes, including embedded specimens. Local collectors observe native tree
+// identity, source ranges, typed lowering or producer findings.
+
+// Test concurrency native-tree-isolation: Each test owns its parser, native trees
+// and diagnostics. Multiple parses share only immutable input bytes.
 
 pub(crate) mod error {
     pub use talkbank_model::*;
@@ -84,42 +93,19 @@ pub(crate) mod validation {
     pub use talkbank_model::validation::*;
 }
 
-/// Auto-generated, exhaustive typed CST traversal for the CHAT grammar.
+/// Source-bound Tree-sitter views and concrete kind classifiers for CHAT.
 ///
-/// Produced by the self-contained `tree-sitter-grammar-utils` backend (the
-/// `generate_typed_traversal` example): free `extract_*` functions, a closed
-/// `NodeSlot` narrowed to the states each position can produce, uniform
-/// per-rule `<Rule>Children` carriers, and a typed
-/// `unexpected` sink. This is the single generated visitor the whole production
-/// parser is driven by: every parser region dispatches CST structure through
-/// these functions. (The former hand-walk `node.kind()` dispatch and the OLD
-/// `GrammarTraversal` trait visitor were retired in the 2026-07 migration; this
-/// module is the canonical successor, renamed from its transitional
-/// `generated_traversal_typed` name once it became the sole visitor.)
+/// The module states this grammar only; the grammar-independent runtime it
+/// re-exports is the vendored `tsgu-runtime` crate. Regenerate it with
+/// `just traversal-gen`, which needs the producer tool built from the clean
+/// checkout `TSGU_DIR` selects at the commit in `tsgu-revision`; the module
+/// records that commit as `PRODUCER_REVISION`.
 ///
-/// Its one input is the grammar contract, `grammar/src/grammar-contract.json`,
-/// which the pinned Tree-sitter build (`tree-sitter-revision`) writes beside
-/// the parser. Regenerate it from the repository root with the generator
-/// checkout pinned by `tsgu-revision`, which `TSGU_DIR` must name (it has no
-/// default); the recipe admits only a clean checkout at that commit, and the
-/// generator runs `rustfmt` on its own output, so no separate `cargo fmt` step
-/// is needed:
-///
-/// ```sh
-/// TSGU_DIR=/path/to/tree-sitter-grammar-utils just traversal-gen
-/// ```
-///
-/// Never hand-edit the generated file (no dash-stripping, no adding allows): if
-/// the output is wrong, fix the generator in `tree-sitter-grammar-utils` as a
-/// GENERAL change and regenerate. The `generated_traversal_is_current` staleness
-/// guard recomputes the embedded digest of the committed grammar contract, so a
-/// forgotten regeneration after a grammar change fails the test suite. The two suppressions below
-/// (`missing_docs`, because the crate is `#![deny(missing_docs)]` and the
-/// generated `pub` items carry no `///` docs; and
-/// `rustdoc::broken_intra_doc_links`) are structural to any generated traversal
-/// module registered in this crate.
+/// Its bytes are the generator's alone (it prints one token stream), so the
+/// module is exempt from this workspace's formatter.
 #[allow(missing_docs, rustdoc::broken_intra_doc_links)]
-pub mod generated_traversal;
+#[rustfmt::skip]
+pub mod generated_views;
 
 /// Node type string constants from tree-sitter-talkbank grammar.
 pub mod node_types;
@@ -127,12 +113,11 @@ pub mod node_types;
 /// Token parsing for coarsened grammar tokens (language codes, annotations, etc.).
 pub mod tokens;
 
-/// Public API modules (tier parsing).
+/// The parser's public API: the backend behind `talkbank_model::ChatParser`
+/// and incremental reparsing.
 pub mod api;
 /// Internal parser implementation modules.
 pub(crate) mod parser;
-mod participant_words;
-pub use participant_words::{MissingParticipantRole, ParticipantWordRoles};
 
 pub use parser::chat_file_parser::chat_file::replacement::{
     AdmittedDisposition, AdmittedPreservation, AdmittedReplacement, AdmittedTimingRegeneration,
@@ -142,8 +127,8 @@ pub use parser::chat_file_parser::chat_file::replacement::{
 /// Main parser type, initialization error, and the strict whole-file parse
 /// product type.
 pub use parser::document_root::DocumentRoot;
-pub use parser::typed_cst::CstFailure;
-pub use parser::{ParseProduct, ParserInitError, TreeSitterParser};
+pub use parser::typed_cst::{BoundKind, CstFailure};
+pub use parser::{ParseProduct, ParserInitError, ParserSeed, TreeSitterParser};
 /// The error type (and its `Result` alias) that every public
 /// `TreeSitterParser::parse_*` method returns. Re-exported from
 /// `talkbank-model` so a crate depending only on `talkbank-parser` can name
@@ -152,9 +137,9 @@ pub use parser::{ParseProduct, ParserInitError, TreeSitterParser};
 /// nameable from this crate's own root).
 pub use talkbank_model::{FragmentSemanticContext, ParseErrors, ParseResult};
 
-pub use api::ParsedRevision;
-/// Convenience re-exports for dependent-tier parsing APIs.
-pub use api::tiers;
+pub use parser::chat_file_parser::chat_file::revision::{
+    ParsedRevision, RefusedRevision, RevisionLowering,
+};
 
 /// Build-time fingerprint of the grammar crate's own sources (`grammar.js`
 /// and the generated `src/parser.c`), re-exported from

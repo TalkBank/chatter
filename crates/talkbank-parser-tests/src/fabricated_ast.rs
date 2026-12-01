@@ -69,9 +69,9 @@
 //! A ceiling row naming a crate the walk never saw is the third, and it was
 //! the one this gate could not say. Absence was read as zero on both sides, so
 //! a renamed or deleted crate looked exactly like a cleaned one and the gate
-//! printed "lower the ceiling". [`Standing`] gives the three situations three
+//! printed "lower the ceiling". `Standing` gives the three situations three
 //! names, and the rename case then fails twice over: the old row is
-//! [`Standing::Vanished`] and the new name is [`Standing::Unlisted`] carrying
+//! `Standing::Vanished` and the new name is `Standing::Unlisted` carrying
 //! the whole population against a ceiling of zero.
 //!
 //! # It was a Python script until 2026-09-08, and that was the wrong altitude
@@ -136,9 +136,8 @@ const CEILING: &[(&str, usize)] = &[
     //
     // 179 -> 172 the same day: seven inline overlap-region tests and five
     // inline whole-file alignment tests, over parsed files now. The unpaired
-    // overlap rows are valid CHAT on purpose: E348 is deliberately
-    // suppressed (`spec/errors/E348.md`), and the extractor's not-well-paired
-    // verdict is what they pin.
+    // overlap rows pin the extractor's not-well-paired verdict, which is
+    // independent of E348's validity rule (`spec/rules/E348/`).
     //
     // 186 -> 179 the same day: five of the six inline `%sin` alignment tests,
     // over parsed tiers; the sixth (empty on empty) stays, since a `%sin:`
@@ -306,7 +305,7 @@ const CEILING: &[(&str, usize)] = &[
     // 6 -> 0 on 2026-10-18, batches 3c and 3d: the six were `Span::DUMMY`.
     // The row is gone; the crate's ceiling is the implicit zero.
     // 23 -> 21 on 2026-09-09: the two tier labels the converter wrote for a
-    // `%phoaln`/`%xphoint` line that would not parse are `non_empty_literal!`.
+    // `%phoaln`/`%phoint` line that would not parse are `non_empty_literal!`.
     // 21 -> 18 on 2026-10-18: the same drift report as `talkbank-model`,
     // tightened with the source-location batch 3a.
     // 18 -> 4 the same day, batches 3c and 3d: the rest were `Span::DUMMY`,
@@ -314,8 +313,9 @@ const CEILING: &[(&str, usize)] = &[
     // 4 -> 3: structured Word construction no longer seeds unchecked lexical text.
     // 3 -> 2: user-defined labels retain their observed head and suffix through
     // NonEmptyString's structurally non-empty constructor.
-    // 2 -> 0: both word producers admit shared WordText and WordShortening;
-    // conversion only retains those values. The implicit ceiling is now zero.
+    // 2 -> 0: both word producers admit shared WordText and (since then)
+    // whole WordShortening items; conversion only retains those values. The
+    // implicit ceiling is now zero.
     // 10 -> 9 and 12 -> 11 on 2026-09-08, the first two conversions this
     // ratchet was built to make provable: `test_complex_signature` and
     // `raw_text_rebuild_preserves_nonlexical_word_markers` now PARSE their
@@ -669,7 +669,7 @@ const PARSER_PROBE_FILE: &str = "crates/talkbank-parser/src/probe_unlocated.rs";
 
 /// The three failure lists one population contributes to the report.
 ///
-/// Both populations are judged by the same three rules ([`Standing`]), so the
+/// Both populations are judged by the same three rules (`Standing`), so the
 /// judging is written once and each population names itself in its rows.
 #[derive(Default)]
 struct Verdict {
@@ -753,10 +753,10 @@ fn count_by_crate(tree: &ReadTree) -> Result<BTreeMap<String, Counts>, String> {
         // A file of ANY kind sights the crate, and only a Rust file is read.
         // That is what makes a crate with no fabrication an entry holding zero
         // rather than no entry at all, which is the distinction
-        // [`Standing::Vanished`] rests on: `Cargo.toml` is enough to say the
+        // `Standing::Vanished` rests on: `Cargo.toml` is enough to say the
         // crate is here.
         let found = if path.extension_is("rs") {
-            let text = tree.read_to_string(&path).map_err(|err| {
+            let text = tree.read_text(&path).map_err(|err| {
                 format!("FAIL: a file could not be read, so the count is a floor: {err}")
             })?;
             Counts {

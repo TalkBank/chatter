@@ -1,7 +1,7 @@
 //! Inline-bullet content container used by free-form dependent tiers.
 //!
 //! CHAT reference anchors:
-//! - [Dependent tiers](https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers)
+//! - [Dependent tiers](https://talkbank.org/0info/manuals/CHAT.html#DependentTiers)
 //! - [Media bullets](https://talkbank.org/0info/manuals/CHAT.html#Bullets)
 
 use schemars::JsonSchema;
@@ -61,9 +61,11 @@ use crate::model::HeaderContent;
 ///
 /// # References
 ///
-/// - [CHAT Manual: Dependent Tiers](https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers)
+/// - [CHAT Manual: Dependent Tiers](https://talkbank.org/0info/manuals/CHAT.html#DependentTiers)
 /// - [CHAT Manual: Media Bullets](https://talkbank.org/0info/manuals/CHAT.html#Bullets)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct BulletContent {
     /// Ordered sequence of text and bullet segments
     pub segments: BulletContentSegments,
@@ -74,6 +76,7 @@ impl BulletContent {
     ///
     /// The segment order is preserved exactly so tier writers can reproduce
     /// original timing and media placement without re-tokenization.
+    #[must_use]
     pub fn new(segments: Vec<BulletContentSegment>) -> Self {
         // Canonicalize free-text spacing AT THE TYPE BOUNDARY (parse, don't
         // validate): in a free-text tier, spaces are delimiters, not content,
@@ -90,14 +93,12 @@ impl BulletContent {
             .into_iter()
             .filter_map(|segment| match segment {
                 BulletContentSegment::Text(text) => {
-                    let normalized = normalize_free_text_spacing(text.text.as_str());
-                    if normalized.is_empty() {
-                        None
-                    } else {
-                        Some(BulletContentSegment::text(normalized))
-                    }
+                    text.normalize_spacing().map(BulletContentSegment::Text)
                 }
-                other => Some(other),
+                other @ (BulletContentSegment::Bullet(_)
+                | BulletContentSegment::UnparsedBullet(_)
+                | BulletContentSegment::Picture(_)
+                | BulletContentSegment::Continuation) => Some(other),
             })
             .collect();
         Self {
@@ -109,9 +110,19 @@ impl BulletContent {
     ///
     /// This is primarily useful for tests and simple programmatic construction.
     /// Parser outputs usually build [`BulletContentSegment`] sequences directly.
-    pub fn from_text(text: impl Into<smol_str::SmolStr>) -> Self {
+    ///
+    /// # Errors
+    /// Returns [`super::InvalidBulletText`] for CR, LF or a media delimiter.
+    /// Construct explicit continuation, bullet or picture segments instead.
+    pub fn from_text(text: impl Into<smol_str::SmolStr>) -> Result<Self, super::InvalidBulletText> {
+        super::BulletContentText::new(text).map(Self::from_text_content)
+    }
+
+    /// Consume an already admitted plain text run without another check.
+    #[must_use]
+    pub fn from_text_content(text: super::BulletContentText) -> Self {
         Self {
-            segments: vec![BulletContentSegment::text(text)].into(),
+            segments: vec![BulletContentSegment::Text(text)].into(),
         }
     }
 
@@ -188,9 +199,11 @@ impl crate::model::ChatWriter for FirstText {
 /// Ordered sequence of inline-bullet-capable segments.
 ///
 /// References:
-/// - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+/// - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 /// - <https://talkbank.org/0info/manuals/CHAT.html#Bullets>
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(transparent)]
 #[schemars(transparent)]
 pub struct BulletContentSegments(Vec<BulletContentSegment>);
@@ -199,7 +212,7 @@ crate::collection_newtype_ops!(BulletContentSegments, BulletContentSegment);
 
 impl BulletContentSegments {
     /// Wraps segments while preserving transcript order.
-    pub fn new(segments: Vec<BulletContentSegment>) -> Self {
+    pub const fn new(segments: Vec<BulletContentSegment>) -> Self {
         Self(segments)
     }
 
@@ -207,7 +220,7 @@ impl BulletContentSegments {
     ///
     /// Callers that need semantic emptiness should use [`BulletContent::is_empty`],
     /// which also treats a single empty text segment as empty payload.
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
@@ -265,36 +278,24 @@ impl crate::validation::Validate for BulletContentSegments {
         context: &crate::validation::ValidationContext,
         errors: &impl crate::ErrorSink,
     ) {
+        self.report_unparsed_bullets(context.field_location, errors);
+    }
+}
+
+impl BulletContentSegments {
+    pub(crate) fn report_unparsed_bullets(
+        &self,
+        field: crate::Location,
+        errors: &impl crate::ErrorSink,
+    ) {
         for segment in self {
             if let BulletContentSegment::UnparsedBullet(raw) = segment {
                 errors.report(crate::ParseError::at_location(
                     crate::ErrorCode::InvalidMediaBullet,
-                    crate::Severity::Error,
-                    raw.location().or(context.field_location),
+                    raw.location().or(field),
                     "Unparsed media bullet cannot be used as timing",
                 ));
             }
         }
     }
-}
-
-/// Collapse runs of ASCII spaces to a single space and trim leading/trailing
-/// spaces from one free-text run. Spaces in free-text tiers are delimiters,
-/// not content (corpus-grounded, 2026-07-19 canonicalization ruling); only
-/// spaces are touched, tabs and other characters pass through.
-fn normalize_free_text_spacing(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut prev_space = false;
-    for ch in text.chars() {
-        if ch == ' ' {
-            prev_space = true;
-            continue;
-        }
-        if prev_space && !out.is_empty() {
-            out.push(' ');
-        }
-        prev_space = false;
-        out.push(ch);
-    }
-    out
 }

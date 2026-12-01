@@ -1,9 +1,0 @@
-@UTF8
-@Begin
-@Languages:	eng
-@Participants:	CHI Target_Child
-@ID:	eng|corpus|CHI|||||Target_Child|||
-@Comment:	ERROR: Quotation delimiters must be balanced
-@Comment:	Invalid: opening U+201C has no closing U+201D
-*CHI:	“hello .
-@End

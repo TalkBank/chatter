@@ -39,9 +39,7 @@
 //! original supplied. Spans are compared to the parsed word's own span rather
 //! than to a number the test wrote.
 
-use talkbank_model::ErrorCollector;
-use talkbank_model::model::{BracketedItem, LanguageCode, MainTier, UtteranceContent, Word};
-use talkbank_model::validation::{Validate, ValidationContext};
+use talkbank_model::model::{BracketedItem, MainTier, UtteranceContent, Word};
 use talkbank_parser_tests::from_source::{Media, SingleSpeaker};
 use talkbank_parser_tests::test_error::TestError;
 
@@ -87,13 +85,6 @@ fn main_tier_ca(utterance: &str, expected: &[&str]) -> Result<MainTier, TestErro
     .main_tier(expected)
 }
 
-fn codes(langs: &[&str]) -> Vec<LanguageCode> {
-    langs
-        .iter()
-        .map(|code| LanguageCode::new(code).expect("test literal is non-empty"))
-        .collect()
-}
-
 // ── generate_wor_tier ───────────────────────────────────────────────────
 //
 // What the migration found here. The originals set `word.inline_bullet` on
@@ -107,6 +98,10 @@ fn codes(langs: &[&str]) -> Vec<LanguageCode> {
 // as its only pin, saying so. These assert what a PARSED main tier yields.
 // The method's real-fixture coverage lives in
 // `talkbank-parser/tests/integration/wor_alignment_regression.rs`.
+
+// Test state single-speaker-admission: SingleSpeaker admits authored source held in memory into a
+// parsed model with exactly the expected diagnostics; no file, clock, socket or process is
+// involved.
 
 /// A parsed main tier's words come out flat, and timing after a word is not
 /// on the word.
@@ -124,6 +119,13 @@ fn codes(langs: &[&str]) -> Vec<LanguageCode> {
 /// fixture was valid with no `@Media` and invalid with one. The maintainer
 /// ruled that a timestamp is a timestamp wherever it sits (CLAN CHECK 112
 /// agrees), so the two timed fixtures here declare the media they index.
+/// Guards: Main inline timing does not manufacture per-word WOR bullets.
+/// Kind: contract
+/// Not a type: The parsed fixture carries its completed validation, and read-only methods borrow
+///   that admitted model. The hello/world source places a separate internal bullet, whose
+///   projection must retain two untimed lexical words.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn wor_tier_from_a_parsed_main_tier_has_flat_untimed_words() -> Result<(), TestError> {
     let main = timed_main_tier("hello \u{15}100_200\u{15} world .")?;
@@ -145,6 +147,13 @@ fn wor_tier_from_a_parsed_main_tier_has_flat_untimed_words() -> Result<(), TestE
 /// takes the walker's `GroupRef::Angle` arm; `<...> [/]` would be a retrace
 /// and take a different arm. The count is asserted, not just membership: a
 /// walker that skipped the group would still contain `world`.
+/// Guards: WOR generation flattens annotated lexical groups in order.
+/// Kind: contract
+/// Not a type: The parsed fixture carries its completed validation, and read-only methods borrow
+///   that admitted model. The annotated hello group and following world require the authored
+///   recursive projection order.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn wor_tier_extracts_words_from_groups() -> Result<(), TestError> {
     let main = timed_main_tier("<hello \u{15}50_150\u{15}> [!] world .")?;
@@ -157,12 +166,109 @@ fn wor_tier_extracts_words_from_groups() -> Result<(), TestError> {
     Ok(())
 }
 
+/// The time of an untranscribed stretch is set on the main-tier marker and
+/// comes out as the stretch's own `%wor` item, never as a word.
+/// Guards: Main-tier xxx, yyy and www with no time generate the tier existing files have, byte
+///   for byte. With a time set through the word-timing field each generates one slot of its own
+///   kind carrying that time, which binds back to the same marker as a stretch of that kind.
+/// Kind: journey
+/// Not a type: The stretch is its own item and binding type and carries its kind, so nothing
+///   here tells it from a word. Which written form a timed and an untimed marker produce, and
+///   that the form reads back to the same stretch, are the bytes an aligner writes and are
+///   decided only by generating.
+/// State: [single-speaker-admission]
+/// Concurrency: none
+#[test]
+fn a_time_set_on_a_marker_generates_its_stretch_slot_and_binds_back() -> Result<(), TestError> {
+    use talkbank_model::WriteChat;
+    use talkbank_model::alignment::helpers::{TierDomain, WordItemMut, walk_words_mut};
+    use talkbank_model::alignment::{
+        WorSlotMembershipPolicy, WorTimingCorrespondence, corroborate_wor_timing,
+    };
+    use talkbank_model::model::{Bullet, UntranscribedStatus};
+
+    let policy = WorSlotMembershipPolicy::FilteredLexicalV1;
+    let mut main = main_tier("hello xxx yyy www world .", "eng", &[])?;
+    assert_eq!(
+        main.generate_wor_tier().to_chat_string(),
+        "%wor:\thello world .",
+        "an untimed marker generates no slot"
+    );
+
+    // The aligner's route: the mutable `%wor` walk, timing what the policy
+    // names a stretch, each with its own interval.
+    let mut start = 100;
+    walk_words_mut(
+        main.content.content.as_mut_slice(),
+        Some(TierDomain::Wor),
+        &mut |item| {
+            if let WordItemMut::Word(word) = item
+                && policy.is_untranscribed_stretch(word)
+            {
+                assert!(!policy.admits(word), "a marker is not a word slot");
+                word.inline_bullet = Some(Bullet::new(
+                    talkbank_model::Location::Unlocated,
+                    start,
+                    start + 100,
+                ));
+                start += 100;
+            }
+        },
+    );
+    let wor = main.generate_wor_tier();
+    assert_eq!(
+        wor.to_chat_string(),
+        "%wor:\thello xxx \u{15}100_200\u{15} yyy \u{15}200_300\u{15} www \u{15}300_400\u{15} world ."
+    );
+    let words: Vec<&str> = wor.words().map(Word::cleaned_text).collect();
+    assert_eq!(words, ["hello", "world"]);
+    assert_eq!(wor.word_count(), 2);
+
+    let bound = main
+        .wor_projection()
+        .bind_present_timing(&wor)
+        .map_err(|drift| TestError::Failure(format!("{drift:?}")))?;
+    assert_eq!(bound.slot_count().get(), 2);
+    let WorTimingCorrespondence::Corroborated(bound) = corroborate_wor_timing(bound) else {
+        return Err(TestError::Failure("generated tier must corroborate".into()));
+    };
+    let stretches: Vec<_> = bound
+        .untranscribed_stretches()
+        .iter()
+        .map(|stretch| {
+            (
+                stretch.kind(),
+                stretch.main_word().cleaned_text(),
+                stretch
+                    .interval()
+                    .map(|interval| (interval.start().get(), interval.end().get())),
+            )
+        })
+        .collect();
+    assert_eq!(
+        stretches,
+        [
+            (UntranscribedStatus::Unintelligible, "xxx", Some((100, 200))),
+            (UntranscribedStatus::Phonetic, "yyy", Some((200, 300))),
+            (UntranscribedStatus::Untranscribed, "www", Some((300, 400))),
+        ]
+    );
+    Ok(())
+}
+
 // ── find_context_dependent_ca_omission ──────────────────────────────────
 
 /// A CA omission inside a group is found, at the omission's OWN span.
 ///
 /// The original compared against `Span::new(12, 18)`, a number it had
 /// also written. Here the expected span is read off the parsed word.
+/// Guards: CA omission lookup returns the grouped word's original location.
+/// Kind: policy
+/// Not a type: The parsed fixture carries its completed validation, and read-only methods borrow
+///   that admitted model. The CA parenthesized word bytes still determine whether that nested item
+///   is an omission.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn ca_omission_span_is_found_inside_a_group() -> Result<(), TestError> {
     let main = main_tier_ca("<(word)> [!] word .", &[])?;
@@ -170,20 +276,19 @@ fn ca_omission_span_is_found_inside_a_group() -> Result<(), TestError> {
         .content
         .content
         .iter()
-        .find_map(|item| match item {
+        .find_map(|item| {
             // `<...> [!]` is a group WITH a scoped annotation, a distinct
             // variant from the bare `Group` the original assembled; both hold
             // the same content and the walker descends into either.
-            UtteranceContent::AnnotatedGroup(annotated) => annotated
-                .inner
-                .content
-                .content
-                .iter()
-                .find_map(|i| match i {
-                    BracketedItem::Word(word) => Some(word.location),
-                    _ => None,
-                }),
-            _ => None,
+            let UtteranceContent::AnnotatedGroup(annotated) = item else {
+                return None;
+            };
+            annotated.inner.content.content.iter().find_map(|i| {
+                let BracketedItem::Word(word) = i else {
+                    return None;
+                };
+                Some(word.location)
+            })
         })
         .ok_or_else(|| TestError::Failure("the group built no word".into()))?;
     assert_eq!(main.find_context_dependent_ca_omission(), Some(omission));
@@ -191,6 +296,13 @@ fn ca_omission_span_is_found_inside_a_group() -> Result<(), TestError> {
 }
 
 /// A shortening-only word inside a replacement is found, at its own span.
+/// Guards: Replacement shortening retains the omission location.
+/// Kind: policy
+/// Not a type: The parsed fixture carries its completed validation, and read-only methods borrow
+///   that admitted model. The replacement spelling (lo) must select its source word despite E209
+///   recovery policy.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn ca_omission_span_is_found_in_a_replacement_shortening() -> Result<(), TestError> {
     let main = main_tier("hello [: (lo)] .", "eng", &["E209"])?;
@@ -198,11 +310,11 @@ fn ca_omission_span_is_found_in_a_replacement_shortening() -> Result<(), TestErr
         .content
         .content
         .iter()
-        .find_map(|item| match item {
-            UtteranceContent::ReplacedWord(replaced) => {
-                replaced.replacement.words.first().map(|w| w.location)
-            }
-            _ => None,
+        .find_map(|item| {
+            let UtteranceContent::ReplacedWord(replaced) = item else {
+                return None;
+            };
+            replaced.replacement.words.first().map(|w| w.location)
         })
         .ok_or_else(|| TestError::Failure("the replacement built no word".into()))?;
     assert_eq!(main.find_context_dependent_ca_omission(), Some(shortening));
@@ -210,38 +322,6 @@ fn ca_omission_span_is_found_in_a_replacement_shortening() -> Result<(), TestErr
 }
 
 // ── validate, the @s half ───────────────────────────────────────────────
-
-fn validated(main: &MainTier, default: &str, declared: &[&str]) -> Vec<String> {
-    let context = ValidationContext::new()
-        .with_default_language(LanguageCode::new(default).expect("test literal is non-empty"))
-        .with_declared_languages(codes(declared));
-    let errors = ErrorCollector::new();
-    main.validate(&context, &errors);
-    errors
-        .into_vec()
-        .iter()
-        .map(|e| e.code.as_str().to_owned())
-        .collect()
-}
-
-/// An utterance whose every word carries `@s` is a whole-utterance switch and
-/// must be written with a precode instead: E255.
-#[test]
-fn an_all_at_s_utterance_is_a_whole_utterance_switch() -> Result<(), TestError> {
-    let main = main_tier("hola@s amiga@s .", "eng, spa", &["E255"])?;
-    let got = validated(&main, "eng", &["eng", "spa"]);
-    assert!(got.iter().any(|c| c == "E255"), "expected E255 in {got:?}");
-    Ok(())
-}
-
-/// One untagged lexical word keeps the utterance on the word-level path.
-#[test]
-fn a_mixed_utterance_is_not_a_whole_utterance_switch() -> Result<(), TestError> {
-    let main = main_tier("hola@s friend .", "eng, spa", &[])?;
-    let got = validated(&main, "eng", &["eng", "spa"]);
-    assert!(!got.iter().any(|c| c == "E255"), "E255 in {got:?}");
-    Ok(())
-}
 
 // ── whole_utterance_language_switch_target ──────────────────────────────
 //
@@ -253,61 +333,119 @@ fn a_mixed_utterance_is_not_a_whole_utterance_switch() -> Result<(), TestError> 
 // filler shape that must refuse the rewrite unless it carries an explicit
 // language.
 
-fn target(main: &MainTier, default: Option<&str>, declared: &[&str]) -> Option<String> {
-    let default = default.map(|d| LanguageCode::new(d).expect("test literal is non-empty"));
-    main.whole_utterance_language_switch_target(default.as_ref(), &codes(declared))
-        .map(|t| t.language().as_str().to_owned())
+fn target(text: &str, languages: &str, expected: &[&str]) -> Result<Option<String>, TestError> {
+    let lines = format!("*CHI:\t{text}");
+    let document = SingleSpeaker {
+        languages,
+        options: None,
+        media: Media::Undeclared,
+        lines: &lines,
+    }
+    .parsed(expected)?;
+    let utterance = document
+        .utterances()
+        .next()
+        .ok_or_else(|| TestError::Failure("source has no utterance".into()))?;
+    Ok(utterance
+        .main
+        .whole_utterance_language_switch_target(document.language_declaration())
+        .map(|target| target.language().as_str().to_owned()))
 }
 
 /// All-`@s`, default `yue`: `@s` resolves to the OTHER declared language.
+/// Guards: Uniform shortcut markers resolve the other language and mixed words remain unswitched.
+/// Kind: policy
+/// Not a type: One parsed document owns the actual main tier and language declaration.
+///   The explicit yue/eng and eng/spa bytes still decide shortcut resolution and exact E255
+///   presence for uniform or mixed markers.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn uniform_at_s_resolves_to_the_other_language() -> Result<(), TestError> {
-    let main = main_tier("ballet@s hello@s .", "yue, eng", &["E255"])?;
-    assert_eq!(
-        target(&main, Some("yue"), &["yue", "eng"]).as_deref(),
-        Some("eng")
-    );
+    for (text, languages, expected_codes, expected_target) in [
+        ("ballet@s hello@s .", "yue, eng", &["E255"][..], Some("eng")),
+        ("hola@s friend .", "eng, spa", &[][..], None),
+    ] {
+        assert_eq!(
+            target(text, languages, expected_codes)?.as_deref(),
+            expected_target
+        );
+    }
     Ok(())
 }
 
 /// The AliciaCan shape: a nonword filler with no language marker refuses.
+/// Guards: An unmarked nonword prevents whole-utterance language rewriting.
+/// Kind: policy
+/// Not a type: One parsed document owns the actual main tier and language declaration.
+///   The authored &~dang3 category participates in the switch decision and must veto its
+///   surrounding shortcut-marked words.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn a_nonword_filler_without_a_marker_refuses() -> Result<(), TestError> {
-    let main = main_tier("ballet@s &~dang3 .", "yue, eng", &[])?;
-    assert_eq!(target(&main, None, &["yue", "eng"]), None);
+    let target = target("ballet@s &~dang3 .", "yue, eng", &[])?;
+    assert_eq!(target, None);
     Ok(())
 }
 
 /// An `&-` filler with no language marker refuses.
+/// Guards: An unmarked filler prevents whole-utterance language rewriting.
+/// Kind: policy
+/// Not a type: One parsed document owns the actual main tier and language declaration.
+///   The actual &-um lexical filler must veto the surrounding @s shortcut words.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn a_filler_without_a_marker_refuses() -> Result<(), TestError> {
-    let main = main_tier("dile@s &-um a@s .", "eng, spa", &[])?;
-    assert_eq!(target(&main, None, &["eng", "spa"]), None);
+    let target = target("dile@s &-um a@s .", "eng, spa", &[])?;
+    assert_eq!(target, None);
     Ok(())
 }
 
 /// A phonological fragment with no language marker refuses.
+/// Guards: An unmarked phonological fragment prevents a whole-utterance switch.
+/// Kind: policy
+/// Not a type: One parsed document owns the actual main tier and language declaration.
+///   The actual &+fr spelling contributes to the switch decision despite its fragment
+///   category.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn a_phonological_fragment_without_a_marker_refuses() -> Result<(), TestError> {
-    let main = main_tier("hola@s &+fr .", "eng, spa", &[])?;
-    assert_eq!(target(&main, None, &["eng", "spa"]), None);
+    let target = target("hola@s &+fr .", "eng, spa", &[])?;
+    assert_eq!(target, None);
     Ok(())
 }
 
 /// A nonword filler INSIDE a retrace still counts: retracted content was
 /// uttered.
+/// Guards: Retracing does not hide an unmarked nonword from switch admission.
+/// Kind: policy
+/// Not a type: One parsed document owns the actual main tier and language declaration.
+///   The actual retraced &~s group remains a veto to rewriting the later marked Spanish
+///   words.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn a_retraced_nonword_without_a_marker_refuses() -> Result<(), TestError> {
-    let main = main_tier("<&~s> [///] el@s viernes@s .", "eng, spa", &[])?;
-    assert_eq!(target(&main, Some("eng"), &["eng", "spa"]), None);
+    let target = target("<&~s> [///] el@s viernes@s .", "eng, spa", &[])?;
+    assert_eq!(target, None);
     Ok(())
 }
 
 /// A filler carrying an explicit matching `@s:LANG` does not block the
 /// rewrite.
+/// Guards: A matching explicitly marked filler permits the whole-utterance switch.
+/// Kind: policy
+/// Not a type: One parsed document owns the actual main tier and language declaration.
+///   The actual two @s:eng spellings must resolve eng even when the filler has a category
+///   prefix.
+/// State: [single-speaker-admission]
+/// Concurrency: none
 #[test]
 fn a_filler_with_an_explicit_matching_language_accepts() -> Result<(), TestError> {
-    let main = main_tier("hello@s:eng &-um@s:eng .", "yue, eng", &["E255"])?;
-    assert_eq!(target(&main, None, &["yue", "eng"]).as_deref(), Some("eng"));
+    let target = target("hello@s:eng &-um@s:eng .", "yue, eng", &["E255"])?;
+    assert_eq!(target.as_deref(), Some("eng"));
     Ok(())
 }

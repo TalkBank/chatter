@@ -73,6 +73,24 @@ mod tests {
         Ok((FileReplacement::prepare(staged, destination)?, path))
     }
 
+    // Test concurrency talkbank-transform-file-replacement-isolation: no global paths or
+    // configuration are changed. Each deterministic obstruction or permission mutation occurs
+    // within the test-owned directory.
+
+    // Test state talkbank-transform-file-replacement-state: each contract owns a unique TempDir
+    // and actual prepared/replacement files. Identity controls retain a reader and hard link,
+    // while the permission control records/restores the real target permissions.
+
+    /// Guards: Publication replaces the chosen name while retaining old readers and hard-link
+    ///   contents.
+    /// Kind: contract
+    /// Not a type: FileReplacement owns one prepared temporary file and consumes it on publication.
+    ///   The real filesystem controls directory-entry replacement, open-reader identity,
+    ///   permissions and failure cleanup beyond that ownership graph. The actual Unicode-named
+    ///   replacement must remove its temporary file, publish new bytes and preserve both the held
+    ///   reader and sibling inode/bytes.
+    /// State: [talkbank-transform-file-replacement-state]
+    /// Concurrency: [talkbank-transform-file-replacement-isolation]
     #[test]
     fn replacement_retains_open_reader_and_hard_link_bytes() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
@@ -97,6 +115,16 @@ mod tests {
         Ok(())
     }
 
+    /// Guards: Abandonment and obstructed publication clean their own stages without damaging
+    ///   retained data.
+    /// Kind: contract
+    /// Not a type: FileReplacement owns one prepared temporary file and consumes it on publication.
+    ///   The real filesystem controls directory-entry replacement, open-reader identity,
+    ///   permissions and failure cleanup beyond that ownership graph. The actual stage must
+    ///   disappear on drop or refusal while an existing file or obstructing directory child retains
+    ///   old bytes.
+    /// State: [talkbank-transform-file-replacement-state]
+    /// Concurrency: [talkbank-transform-file-replacement-isolation]
     #[test]
     fn abandonment_and_refusal_clean_only_the_owned_stage() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
@@ -117,6 +145,15 @@ mod tests {
     }
 
     #[cfg(windows)]
+    /// Guards: Publication respects a read-only existing destination.
+    /// Kind: contract
+    /// Not a type: FileReplacement owns one prepared temporary file and consumes it on publication.
+    ///   The real filesystem controls directory-entry replacement, open-reader identity,
+    ///   permissions and failure cleanup beyond that ownership graph. The actual read-only file
+    ///   must cause refusal and stage cleanup while retaining old bytes after the fixture restores
+    ///   its original permissions.
+    /// State: [talkbank-transform-file-replacement-state]
+    /// Concurrency: [talkbank-transform-file-replacement-isolation]
     #[test]
     fn readonly_target_is_not_overridden() -> io::Result<()> {
         let directory = tempfile::tempdir()?;

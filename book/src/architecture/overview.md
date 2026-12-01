@@ -20,8 +20,8 @@ The following flow shows the principal artifact boundaries, not Cargo imports:
 ```mermaid
 flowchart TD
     S["spec/: examples and registries"] -->|"registered generators"| A["Tests, fixtures, error docs and registry artifacts"]
-    G["grammar/grammar.js: grammar rules"] -->|"pinned Tree-sitter build\n(tree-sitter-revision)"| C["Generated C parser, node metadata\nand grammar-contract.json"]
-    C -->|"grammar contract, pinned traversal generator\n(tsgu-revision)"| T["Typed CST traversal and metadata bridge"]
+    G["grammar/grammar.js: grammar rules"] -->|"upstream Tree-sitter<br/>(tree-sitter-version)"| C["Generated C parser, grammar.json<br/>and node-types.json"]
+    C -->|"pinned traversal generator<br/>(tsgu-revision)"| T["Typed CST views over the vendored runtime"]
     C --> P["talkbank-parser"]
     T --> P
     P --> M["talkbank-model: owned CHAT, validation and serialization"]
@@ -36,10 +36,10 @@ Some grammar regions are generated from registries; handwritten grammar rules
 remain an explicit source, not an output reconstructed from every spec example.
 
 Ordinary source builds consume committed generated artifacts. Regenerating
-them needs both pinned producers: the Tree-sitter build that writes the
-grammar contract, named by `TREE_SITTER_DIR`, and the standalone traversal
-generator, which reads only that contract, named by `TSGU_DIR`, with the
-access described in the grammar workflow. A successful ordinary build is not
+them needs both pinned producers: the upstream Tree-sitter CLI at the release
+in `tree-sitter-version`, named by `TREE_SITTER_STOCK_CLI`, and the traversal
+generator at `tsgu-revision`, named by `TSGU_DIR`, with the access described
+in the grammar workflow. A successful ordinary build is not
 proof of independent generator bootstrap, registry installation or release
 qualification.
 
@@ -72,6 +72,11 @@ metadata. That command also checks the separately selected LSP normal graph,
 including transform features, so workspace feature unification cannot hide an
 accidental runner dependency. Failed Cargo commands are errors, never evidence
 that a dependency is absent.
+
+Source-only backend matrices, including the scoped-annotation host policy,
+live in `talkbank-parser-tests`. The CLI exercises backend selection and
+rendered diagnostics through subprocesses. Its dependency graph reaches the
+independent parser through `talkbank-transform`.
 
 These are dependency ownership rules, not a network sandbox. The model adapter
 owns `ureq`; CLI and desktop updater dependencies also use networking. The
@@ -110,8 +115,8 @@ or platform has completed publication acceptance.
 
 - [Repository Architecture and Boundaries](repo-architecture.md): directory
   ownership, workspaces and which manifest to use.
-- [Parser Backends](parser-backends.md): semantic agreement and one-way error
-  detection, without demanding identical recovery.
+- [Parser Backends](parser-backends.md): identical models and the same
+  verdict, without demanding identical diagnostics or recovery.
 - [Parser/Model Contracts](parser-model-contracts.md), [Parsing](parsing.md)
   and [Memory and Ownership](memory-and-ownership.md): admission, source
   revision and lifetime boundaries.

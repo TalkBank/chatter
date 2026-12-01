@@ -1,113 +1,67 @@
-//! Header fragment parity tests against the reference corpus.
-//!
-//! These tests ensure `parse_header()` matches the same parser's whole-file AST
-//! on real headers drawn from the sacred reference corpus, including interstitial
-//! `@Comment` headers attached to utterances.
-
-use std::fs;
-use std::path::PathBuf;
-
-use talkbank_model::ErrorCollector;
-use talkbank_model::ParseOutcome;
-use talkbank_model::model::{SemanticEq, WriteChat};
-use talkbank_model::{Header, Line};
+//! Whole-file and header-fragment agreement over selected reference sources.
+use super::observation::CleanFragment;
+use talkbank_model::ChatParser;
+use talkbank_model::model::{Header, Line, SemanticEq};
+use talkbank_parser::TreeSitterParser;
+use talkbank_parser_tests::chat_corpus::ChatCorpus;
 use talkbank_parser_tests::test_error::TestError;
 
-use super::parser_impl::parser_suite;
-
-fn reference_file(path: &str) -> PathBuf {
-    let mut full = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("crates/talkbank-parser-tests");
-    full.push(path);
-    full
-}
-
-fn collect_headers(file: &talkbank_model::ChatFile) -> Vec<Header> {
-    let mut headers = Vec::new();
-    for line in &file.lines {
-        match line {
-            Line::Header { header, .. } => headers.push((**header).clone()),
-            Line::Utterance(utterance) => {
-                headers.extend(utterance.preceding_headers.iter().cloned());
-            }
+fn headers(file: &talkbank_model::ChatFile) -> impl Iterator<Item = &Header> {
+    file.lines().iter().flat_map(|line| match line {
+        Line::Header(header) => std::slice::from_ref(header.as_ref()).iter(),
+        Line::Utterance(utterance) => utterance.preceding_headers.iter(),
+        Line::Record(record) => panic!("a test fixture holds a file record: {record:?}"),
+        Line::Unreadable(line) => {
+            panic!(
+                "a test fixture holds an unreadable line: {:?}",
+                line.bytes()
+            )
         }
-    }
-    headers
+    })
 }
 
+/// Guards: Reference headers preserve structure across actual fragment entry points
+/// Kind: contract
+/// Not a type: ChatFixture retains its exact source and a shared CleanTreeSitterFixture, which
+///   privately admits zero native findings. Consumers borrow headers and tiers from that owner;
+///   CleanFragment admits each distinct fragment operation with its own complete findings. Headers
+///   including interstitial Comment values from the three named reference files must retain
+///   semantic fields after real fragment parsing.
+/// State: Three selected files from the immutable admitted reference snapshot and one native
+///   parser. These actual header spellings exercise whole-file versus fragment behavior.
+/// Concurrency: OnceLock shares read-only native models; each fragment observation owns its model
+///   and findings.
 #[test]
 fn reference_headers_roundtrip_for_every_parser() -> Result<(), TestError> {
-    let files = [
-        "../../corpus/reference/core/headers-comments.cha",
-        "../../corpus/reference/core/headers-media.cha",
-        "../../corpus/reference/core/headers-speaker-info.cha",
-    ];
-
-    for parser in parser_suite()? {
-        for relative_path in files {
-            let path = reference_file(relative_path);
-            let source = fs::read_to_string(&path).map_err(|err| {
-                TestError::Failure(format!("failed to read {}: {err}", path.display()))
+    let parser = TreeSitterParser::new()?;
+    let corpus = ChatCorpus::reference()?;
+    let mut header_count = 0;
+    for relative in [
+        "core/headers-comments.cha",
+        "core/headers-media.cha",
+        "core/headers-speaker-info.cha",
+    ] {
+        let fixture = corpus
+            .fixtures()
+            .iter()
+            .find(|fixture| fixture.path().ends_with(relative))
+            .expect("registered header source");
+        let file = fixture
+            .parsed_tree_sitter(&parser)
+            .expect("admitted header source");
+        for header in headers(file) {
+            header_count += 1;
+            let source = header.to_chat();
+            let observed = CleanFragment::observe(&source, |text, errors| {
+                parser.parse_header(text, 0, errors)
             })?;
-
-            let file_errors = ErrorCollector::new();
-            let parsed_file = match parser.parse_chat_file_fragment(&source, 0, &file_errors) {
-                ParseOutcome::Parsed(file) => file,
-                ParseOutcome::Rejected => {
-                    return Err(TestError::Failure(format!(
-                        "[{}] rejected whole-file parse for {}",
-                        "tree-sitter",
-                        path.display()
-                    )));
-                }
-            };
-
-            if !file_errors.is_empty() {
-                return Err(TestError::Failure(format!(
-                    "[{}] whole-file parse errors for {}: {:?}",
-                    "tree-sitter",
-                    path.display(),
-                    file_errors.to_vec()
-                )));
-            }
-
-            for header in collect_headers(&parsed_file) {
-                let header_text = header.to_chat();
-                let header_errors = ErrorCollector::new();
-                let reparsed = match parser.parse_header_fragment(&header_text, 0, &header_errors) {
-                    ParseOutcome::Parsed(header) => header,
-                    ParseOutcome::Rejected => {
-                        return Err(TestError::Failure(format!(
-                            "[{}] parse_header rejected `{}` from {}",
-                            "tree-sitter",
-                            header_text,
-                            path.display()
-                        )));
-                    }
-                };
-
-                if !header_errors.is_empty() {
-                    return Err(TestError::Failure(format!(
-                        "[{}] parse_header errors for `{}` from {}: {:?}",
-                        "tree-sitter",
-                        header_text,
-                        path.display(),
-                        header_errors.to_vec()
-                    )));
-                }
-
-                if !header.semantic_eq(&reparsed) {
-                    return Err(TestError::Failure(format!(
-                        "[{}] parse_header semantic mismatch for `{}` from {}",
-                        "tree-sitter",
-                        header_text,
-                        path.display()
-                    )));
-                }
-            }
+            assert!(
+                header.semantic_eq(observed.value()),
+                "{}: {source}",
+                fixture.path().display()
+            );
         }
     }
-
+    eprintln!("borrowed reference headers: {header_count}");
     Ok(())
 }

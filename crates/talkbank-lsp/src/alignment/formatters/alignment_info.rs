@@ -106,6 +106,15 @@ impl std::fmt::Display for MarkdownText {
 mod tests {
     use super::*;
 
+    /// Guards: Hover payloads cannot reinterpret bracket pipe asterisk or newline bytes as Markdown
+    ///   structure.
+    /// Kind: boundary
+    /// Not a type: AlignmentHoverInfo carries typed counterpart fields before Markdown emission.
+    ///   Payload escaping occurs only at the text-output boundary. The actual angle-bracket word
+    ///   MOR pipe and multiline detail payload must produce the exact escaped and flattened output
+    ///   fragments.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn alignment_markdown_keeps_payload_out_of_markup() {
         let info = AlignmentHoverInfo::new("Word", "<a> [*]")

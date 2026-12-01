@@ -6,28 +6,31 @@
 //! candidate into an authored spec claim; parser output is not an oracle.
 //!
 //! Usage:
-//!   cargo run --bin perturb_corpus -- \
-//!     --input ../../corpus/reference/eng/15f_cspu.cha \
+//!   cargo run --manifest-path spec/Cargo.toml --bin perturb_corpus -- \
+//!     --input corpus/reference/core/multiline-continuation.cha \
 //!     --output-dir /tmp/perturbed \
 //!     --perturbation delete-participants
 //!
 //!   # Or apply all perturbations:
-//!   cargo run --bin perturb_corpus -- \
-//!     --input ../../corpus/reference/eng/15f_cspu.cha \
+//!   cargo run --manifest-path spec/Cargo.toml --bin perturb_corpus -- \
+//!     --input corpus/reference/core/multiline-continuation.cha \
 //!     --output-dir /tmp/perturbed \
 //!     --all
 //!
-//!   # Or mine real errors from a data directory:
-//!   cargo run --bin perturb_corpus -- \
-//!     --mine ../data/childes-data/Eng-NA \
+//!   # Or inspect syntax errors in an explicitly selected directory:
+//!   cargo run --manifest-path spec/Cargo.toml --bin perturb_corpus -- \
+//!     --mine corpus/reference \
 //!     --output-dir /tmp/mined-errors \
 //!     --max-errors 100
 
 use clap::Parser as ClapParser;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
+
+#[path = "perturb_corpus/mining.rs"]
+mod mining;
 
 #[derive(ClapParser)]
 #[command(name = "perturb_corpus")]
@@ -57,9 +60,9 @@ struct Args {
     #[arg(long)]
     list: bool,
 
-    /// Maximum errors to collect when mining (default: 50)
+    /// Maximum number of recovered files to inspect when mining
     #[arg(long, default_value = "50")]
-    max_errors: usize,
+    max_errors: NonZeroUsize,
 
     /// Output results as JSON
     #[arg(long)]
@@ -133,7 +136,12 @@ fn main() -> anyhow::Result<()> {
     std::fs::create_dir_all(&args.output_dir)?;
 
     if let Some(mine_dir) = &args.mine {
-        mine_real_errors(mine_dir, &args.output_dir, args.max_errors, args.json)?;
+        let format = if args.json {
+            mining::SummaryFormat::Json
+        } else {
+            mining::SummaryFormat::Text
+        };
+        mining::inspect(mine_dir, &args.output_dir, args.max_errors, format)?;
     } else if let Some(input) = &args.input {
         let perturbations = if args.all {
             PERTURBATIONS.to_vec()
@@ -470,164 +478,6 @@ fn apply_perturbation(source: &str, perturbation: &Perturbation) -> Option<Strin
     }
 }
 
-fn mine_real_errors(
-    data_dir: &Path,
-    output_dir: &Path,
-    max_errors: usize,
-    json_output: bool,
-) -> anyhow::Result<()> {
-    use tree_sitter::Parser as TSParser;
-    use tree_sitter_talkbank::LANGUAGE;
-
-    let mut parser = TSParser::new();
-    parser.set_language(&LANGUAGE.into())?;
-
-    let mut error_counts: BTreeMap<String, usize> = BTreeMap::new();
-    let mut error_files: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut total_files = 0;
-    let mut error_file_count = 0;
-
-    eprintln!("Mining errors from {:?}...", data_dir);
-
-    for entry in WalkDir::new(data_dir)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| {
-            // Skip Password and xml directories
-            !e.path().components().any(|c| {
-                let s = c.as_os_str().to_string_lossy();
-                s.eq_ignore_ascii_case("password") || s.ends_with("-xml")
-            })
-        })
-    {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("cha") {
-            continue;
-        }
-
-        total_files += 1;
-
-        let source = match std::fs::read_to_string(path) {
-            Ok(s) => s,
-            Err(_) => continue,
-        };
-
-        // Parse with tree-sitter
-        let tree = match parser.parse(&source, None) {
-            Some(t) => t,
-            None => continue,
-        };
-
-        // Check for ERROR nodes
-        if has_error_node(tree.root_node()) {
-            error_file_count += 1;
-            // Classify errors by looking at ERROR node context
-            let errors = classify_errors(tree.root_node(), &source);
-            for error_type in &errors {
-                *error_counts.entry(error_type.clone()).or_insert(0) += 1;
-                error_files
-                    .entry(error_type.clone())
-                    .or_default()
-                    .push(path.to_string_lossy().to_string());
-            }
-        }
-
-        if error_file_count >= max_errors {
-            break;
-        }
-    }
-
-    // Write a summary
-    let summary_path = output_dir.join("mining_summary.json");
-    let summary = serde_json::json!({
-        "total_files_scanned": total_files,
-        "files_with_errors": error_file_count,
-        "error_type_counts": error_counts,
-        "sample_files": error_files.iter().map(|(k, v)| {
-            (k.clone(), v.iter().take(3).cloned().collect::<Vec<_>>())
-        }).collect::<BTreeMap<_, _>>(),
-    });
-    std::fs::write(&summary_path, serde_json::to_string_pretty(&summary)?)?;
-
-    if json_output {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
-    } else {
-        eprintln!(
-            "\nScanned {} files, {} with parse errors",
-            total_files, error_file_count
-        );
-        println!("\nError type distribution:");
-        for (error_type, count) in &error_counts {
-            println!("  {:<40} {}", error_type, count);
-        }
-        println!("\nSummary written to {:?}", summary_path);
-    }
-
-    Ok(())
-}
-
-fn has_error_node(node: tree_sitter::Node) -> bool {
-    if node.is_error() || node.is_missing() {
-        return true;
-    }
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if has_error_node(child) {
-            return true;
-        }
-    }
-    false
-}
-
-fn classify_errors(node: tree_sitter::Node, source: &str) -> Vec<String> {
-    let mut errors = Vec::new();
-    collect_error_types(node, source, &mut errors);
-    errors.sort();
-    errors.dedup();
-    errors
-}
-
-fn collect_error_types(node: tree_sitter::Node, source: &str, errors: &mut Vec<String>) {
-    if node.is_error() {
-        // Try to classify based on parent context
-        let context = if let Some(parent) = node.parent() {
-            match parent.kind() {
-                "utterance" | "main_tier" => "utterance_error",
-                "header"
-                | "participants_header"
-                | "languages_header"
-                | "id_header"
-                | "date_header"
-                | "media_header" => "header_error",
-                "mor_dependent_tier" | "gra_dependent_tier" | "pho_dependent_tier"
-                | "wor_dependent_tier" | "sin_dependent_tier" => "tier_error",
-                "line" => "line_error",
-                _ => "other_error",
-            }
-        } else {
-            "root_error"
-        };
-
-        // Also note what text is in the error
-        let text = node
-            .utf8_text(source.as_bytes())
-            .unwrap_or("")
-            .chars()
-            .take(50)
-            .collect::<String>();
-        errors.push(format!("{}: {}", context, text.replace('\n', "\\n")));
-    }
-
-    if node.is_missing() {
-        errors.push(format!("missing_{}", node.kind()));
-    }
-
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        collect_error_types(child, source, errors);
-    }
-}
-
 #[cfg(test)]
 mod candidate_contract {
     use super::{CandidateWritePlan, PreparedCandidate, UnreviewedCandidate};
@@ -641,6 +491,20 @@ mod candidate_contract {
         }
     }
 
+    // Test concurrency bin-perturb-corpus-isolation: local plans/doubles; unique real destination
+    // for the no-clobber contract.
+
+    // Test state bin-perturb-corpus-state: admission cases use typed injected existence-probe
+    // closures; late-creation contract alone owns an actual temporary file. Wire row is in-memory.
+
+    /// Guards: collision existing target and probe failure all refuse write-plan admission
+    /// Kind: boundary
+    /// Not a type: CandidateWritePlan owns only collision-free destinations admitted through an
+    ///   explicit existence probe; PreparedCandidate remains distinct from UnreviewedCandidate wire
+    ///   output and actual publication rechecks no-clobber. Independent destination proposals and
+    ///   finite probe effects can disagree before the plan exists.
+    /// State: [bin-perturb-corpus-state]
+    /// Concurrency: [bin-perturb-corpus-isolation]
     #[test]
     fn output_admission_refuses_collisions_existing_paths_and_failed_probes() {
         let collision = CandidateWritePlan::admit(
@@ -663,21 +527,14 @@ mod candidate_contract {
         );
     }
 
-    #[test]
-    fn output_admission_preserves_distinct_candidates_without_writing() {
-        let plan = CandidateWritePlan::admit(
-            vec![
-                candidate("first.cha", "first_delete_end.cha"),
-                candidate("second.cha", "second_delete_end.cha"),
-            ],
-            |_| Ok(false),
-        )
-        .expect("distinct absent destinations");
-        assert_eq!(plan.0.len(), 2);
-        assert_eq!(plan.0[0].source.to_str(), Some("first.cha"));
-        assert_eq!(plan.0[1].source.to_str(), Some("second.cha"));
-    }
-
+    /// Guards: late destination creation refuses preserving existing bytes
+    /// Kind: contract
+    /// Not a type: CandidateWritePlan owns only collision-free destinations admitted through an
+    ///   explicit existence probe; PreparedCandidate remains distinct from UnreviewedCandidate wire
+    ///   output and actual publication rechecks no-clobber. External filesystem state can change
+    ///   after a successful probe and must be observed at publication.
+    /// State: [bin-perturb-corpus-state]
+    /// Concurrency: [bin-perturb-corpus-isolation]
     #[test]
     fn execution_refuses_a_file_created_after_admission() -> anyhow::Result<()> {
         use std::io::Write;
@@ -698,6 +555,14 @@ mod candidate_contract {
         Ok(())
     }
 
+    /// Guards: candidate JSON explicitly says unreviewed and carries only proposal provenance
+    /// Kind: wire
+    /// Not a type: CandidateWritePlan owns only collision-free destinations admitted through an
+    ///   explicit existence probe; PreparedCandidate remains distinct from UnreviewedCandidate wire
+    ///   output and actual publication rechecks no-clobber. Wire representation must not imply an
+    ///   expected diagnostic or reviewed source claim.
+    /// State: [bin-perturb-corpus-state]
+    /// Concurrency: [bin-perturb-corpus-isolation]
     #[test]
     fn serialized_candidate_is_not_a_diagnostic_claim() -> Result<(), serde_json::Error> {
         let candidate = UnreviewedCandidate {

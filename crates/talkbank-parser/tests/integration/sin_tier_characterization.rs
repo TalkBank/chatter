@@ -118,7 +118,7 @@ fn parse_sin(input: &str) -> SinParse {
 
     let mut items = Vec::new();
     let mut saw_sin_tier = false;
-    for line in chat.lines.as_slice() {
+    for line in chat.lines().as_slice() {
         if let Line::Utterance(u) = line {
             for dt in &u.dependent_tiers {
                 if let DependentTier::Sin(t) = &dt.tier {
@@ -155,6 +155,13 @@ fn parse_sin(input: &str) -> SinParse {
 /// `NodeSlot::Present(sin_group)` -> `extract_sin_group` ->
 /// `SinGroupChoice::{SinWord, SinBeginGroup}` path that valid CHAT always takes,
 /// including the bracketed `〔c d〕` group decoded as a `SinItem::SinGroup`.
+/// Guards: Sign tier source preserves ordered tokens and bracketed groups.
+/// Kind: boundary
+/// Not a type: Nonempty sign groups and tokens are admitted model values after source-bound native
+///   lowering. The concrete sign body mixes g:toy:dpoint flat tokens and a bracketed pair whose
+///   payload and ordering remain external grammar behavior.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn valid_sin_groups_parses_byte_identical_with_zero_diagnostics() {
     let parsed = parse_sin(VALID_SIN_GROUPS);
@@ -190,6 +197,13 @@ fn valid_sin_groups_parses_byte_identical_with_zero_diagnostics() {
 /// its internal "return empty tier silently" partial is unreachable from the
 /// boundary. Pins that reality so the migration cannot accidentally start
 /// attaching a sin tier or changing these diagnostics.
+/// Guards: Empty sign source reports the native missing token once.
+/// Kind: boundary
+/// Not a type: Nonempty sign groups and tokens are admitted model values after source-bound native
+///   lowering. A raw empty sin line must attach no tier and emit the missing zero E342 at byte
+///   thirty.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn empty_body_sin_tier_is_handled_upstream_without_a_sin_tier() {
     let parsed = parse_sin(EMPTY_BODY_SIN);

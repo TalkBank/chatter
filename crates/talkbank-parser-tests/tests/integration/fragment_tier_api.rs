@@ -10,84 +10,81 @@
     clippy::unimplemented
 )]
 
-//! `TreeSitterParser::parse_tiers`, the dependent-tier fragment entry point.
+//! `ChatParser::parse_dependent_tier` on Tree-sitter: one complete
+//! dependent-tier line, label included, parsed out of context.
 //!
-//! # Why this exists
-//!
-//! A whole-suite branch-coverage run on 2026-09-08 found `parse_tiers` with
-//! ZERO covered regions, 67 of them. It is not dead: the public method has one
-//! implementation and the implementation has one caller. It is UNTESTED, and
-//! the reason is a trap worth naming.
-//!
-//! Its only invocations anywhere are two DOCTESTS, and `cargo llvm-cov --tests`
-//! does not run doctests. A doctest is a real test and it is invisible to the
-//! coverage instrument, so a function exercised only by one reads exactly like a
-//! function nothing calls. The apparent third caller,
-//! `raw_user_tier_characterization.rs`, is a test-local helper of the same name
-//! that goes through `parse_chat_file_streaming` instead.
-//!
-//! This is the fragment API the LSP uses to parse one tier line out of context,
-//! so it is worth more than a doctest: the CLI cannot reach it, which means no
-//! `.cha` fixture anywhere in the corpus exercises it either.
+//! This is the fragment route an editor uses to parse one tier line by
+//! itself; the CLI cannot reach it, so no `.cha` fixture exercises it, and
+//! these tests read each tier's own bytes out of the reference corpus.
 
+use talkbank_model::ChatParser;
 use talkbank_model::model::DependentTier;
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::test_error::TestError;
 
-/// A well-formed `%mor` line parses to a `%mor` tier.
-///
-/// SURVIVES a type change, and says which category: this is a FRAGMENT
-/// BOUNDARY, where a caller hands over one line of CHAT text out of context.
-/// No signature describes which tier a given string denotes.
-#[test]
-fn a_mor_line_parses_as_a_mor_tier() -> Result<(), TestError> {
-    let parser = TreeSitterParser::new()?;
-    let tier = parser
-        .parse_tiers("%mor:\tpro|I v|want n|cookie-PL .")
-        .expect("a well-formed %mor line is a dependent tier");
-    assert!(
-        matches!(tier, DependentTier::Mor(_)),
-        "a `%mor:` line must lower to the Mor variant, not {tier:?}"
-    );
-    Ok(())
-}
+// Test concurrency talkbank-parser-tests-fragment-tier-api-isolation: each invocation owns its
+// parser. Shared source snapshots have no mutable access.
+
+// Test state talkbank-parser-tests-fragment-tier-api-state: canonical reference fixtures are
+// immutable. Parser observations are local, and malformed fragment bytes need no real external
+// resources.
 
 /// Each dependent-tier kind the fragment API admits reaches its own variant.
 ///
 /// One case per kind rather than one representative: the entry point dispatches
 /// on the tier label, so a single `%mor` case would leave every other arm of
 /// that dispatch unexercised while reading as though the entry point worked.
+/// Guards: Fragment tier dispatch retains exact source variant and payload
+/// Kind: contract
+/// Not a type: The whole-document parse owner binds each selected dependent-tier payload to its
+///   exact immutable source range. Fragment dispatch consumes only that range, and typed semantic
+///   equality compares full payload and variant without relying on Debug spelling. The dependent
+///   tier fragment must preserve MOR, GRA, PHO, COM and ACT payloads derived from actual
+///   canonical entries.
+/// State: [talkbank-parser-tests-fragment-tier-api-state]
+/// Concurrency: [talkbank-parser-tests-fragment-tier-api-isolation]
 #[test]
 fn each_tier_kind_reaches_its_own_variant() -> Result<(), TestError> {
+    use talkbank_model::SemanticEq;
+    use talkbank_parser_tests::{chat_corpus::ChatCorpus, test_error::strict_parse};
     let parser = TreeSitterParser::new()?;
-    let mut wrong = Vec::new();
-
-    for (line, expected) in [
-        ("%mor:\tpro|I v|want n|cookie-PL .", "Mor"),
-        ("%gra:\t1|2|NSUBJ 2|0|ROOT 3|2|PUNCT", "Gra"),
-        ("%pho:\thɛloʊ", "Pho"),
-        ("%com:\ta comment", "Com"),
-        ("%act:\tpointing", "Act"),
-    ] {
-        match parser.parse_tiers(line) {
-            Ok(tier) => {
-                let got = format!("{tier:?}");
-                if !got.starts_with(expected) {
-                    wrong.push(format!(
-                        "{line:?} -> {} (expected {expected})",
-                        &got[..got.len().min(30)]
-                    ));
-                }
+    let corpus = ChatCorpus::reference()?;
+    let mut witnesses = [0; 5];
+    for fixture in corpus.fixtures() {
+        let file = strict_parse(parser.parse_chat_file(fixture.source()))?;
+        for turn in file.utterances() {
+            for entry in &turn.dependent_tiers {
+                let family = if let DependentTier::Mor(_) = &entry.tier {
+                    0
+                } else if let DependentTier::Gra(_) = &entry.tier {
+                    1
+                } else if let DependentTier::Pho(_) = &entry.tier {
+                    2
+                } else if let DependentTier::Com(_) = &entry.tier {
+                    3
+                } else if let DependentTier::Act(_) = &entry.tier {
+                    4
+                } else {
+                    continue;
+                };
+                let input = fixture
+                    .source()
+                    .get(entry.location().span().expect("source tier").to_range())
+                    .expect("source-owned dependent tier");
+                let actual = talkbank_parser_tests::test_error::fragment_result(|errors| {
+                    parser.parse_dependent_tier(input, 0, errors)
+                })
+                .expect("canonical tier fragment");
+                assert!(
+                    actual.semantic_eq(&entry.tier),
+                    "{}: {input:?}",
+                    fixture.path().display()
+                );
+                witnesses[family] += 1;
             }
-            Err(err) => wrong.push(format!("{line:?} -> rejected: {err:?}")),
         }
     }
-
-    assert!(
-        wrong.is_empty(),
-        "fragment tier dispatch:\n  {}",
-        wrong.join("\n  ")
-    );
+    assert!(witnesses.into_iter().all(|count| count > 0));
     Ok(())
 }
 
@@ -110,13 +107,23 @@ fn each_tier_kind_reaches_its_own_variant() -> Result<(), TestError> {
 /// So the rule this pins is the real one, and the boundary is sharper than
 /// "unknown is rejected": a `%label:\t...` SHAPE is admitted whatever the
 /// label, and anything that is not that shape is refused.
+/// Guards: Unknown labels survive while non tier bytes refuse
+/// Kind: boundary
+/// Not a type: The whole-document parse owner binds each selected dependent-tier payload to its
+///   exact immutable source range. Fragment dispatch consumes only that range, and typed semantic
+///   equality compares full payload and variant without relying on Debug spelling. The external
+///   bogus label must retain Unsupported while ordinary text, main-tier input and empty bytes must
+///   refuse through the dependent-tier fragment entry point.
+/// State: [talkbank-parser-tests-fragment-tier-api-state]
+/// Concurrency: [talkbank-parser-tests-fragment-tier-api-isolation]
 #[test]
 fn an_unknown_tier_label_is_preserved_and_a_non_tier_is_refused() -> Result<(), TestError> {
     let parser = TreeSitterParser::new()?;
 
-    let unknown = parser
-        .parse_tiers("%bogus:\tcontent")
-        .expect("an unknown tier label is preserved, not rejected");
+    let unknown = talkbank_parser_tests::test_error::fragment_result(|errors| {
+        parser.parse_dependent_tier("%bogus:\tcontent", 0, errors)
+    })
+    .expect("an unknown tier label is preserved, not rejected");
     assert!(
         matches!(unknown, DependentTier::Unsupported(_)),
         "an unrecognised label must be kept as Unsupported so a roundtrip can \
@@ -125,7 +132,9 @@ fn an_unknown_tier_label_is_preserved_and_a_non_tier_is_refused() -> Result<(), 
 
     let mut accepted = Vec::new();
     for line in ["not a tier at all", "*CHI:\thello .", ""] {
-        if let Ok(tier) = parser.parse_tiers(line) {
+        if let Ok(tier) = talkbank_parser_tests::test_error::fragment_result(|errors| {
+            parser.parse_dependent_tier(line, 0, errors)
+        }) {
             let got = format!("{tier:?}");
             accepted.push(format!("{line:?} -> {}", &got[..got.len().min(70)]));
         }

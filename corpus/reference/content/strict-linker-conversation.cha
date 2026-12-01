@@ -1,0 +1,22 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+@Comment:	Both quotation orders and both completion linkers in one conversation.
+*MOT:	she said +"/.
+*CHI:	what ?
+*MOT:	+" bring your book .
+*MOT:	+" sit beside me .
+@Comment:	A header and other-speaker turns leave the relevant speaker order intact.
+*CHI:	+" I can read it .
+*MOT:	that was the story .
+*CHI:	that is what I said +".
+*CHI:	I want +/.
+*MOT:	what ?
+*CHI:	+, some +/.
+*CHI:	+, cookies .
+*MOT:	I brought +...
+*CHI:	++ a book .
+@End

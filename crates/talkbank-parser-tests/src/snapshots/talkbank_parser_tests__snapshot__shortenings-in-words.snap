@@ -130,7 +130,12 @@ expression: snapshot
                   "type": "text"
                 },
                 {
-                  "content": "e",
+                  "content": [
+                    {
+                      "content": "e",
+                      "type": "text"
+                    }
+                  ],
                   "type": "shortening"
                 }
               ],
@@ -180,7 +185,12 @@ expression: snapshot
                   "type": "text"
                 },
                 {
-                  "content": "e",
+                  "content": [
+                    {
+                      "content": "e",
+                      "type": "text"
+                    }
+                  ],
                   "type": "shortening"
                 }
               ],
@@ -241,7 +251,12 @@ expression: snapshot
                   "type": "text"
                 },
                 {
-                  "content": "n't",
+                  "content": [
+                    {
+                      "content": "n't",
+                      "type": "text"
+                    }
+                  ],
                   "type": "shortening"
                 }
               ],

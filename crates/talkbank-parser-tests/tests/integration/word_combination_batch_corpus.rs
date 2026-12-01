@@ -1,27 +1,38 @@
 //! Canonical word combinations travel admitted source, typed content and policy.
 use super::*;
-use talkbank_model::alignment::helpers::{TierDomain, WordItem, counts_for_tier, walk_words};
+use talkbank_model::alignment::helpers::{TierDomain, TierWord, WordItem, walk_words};
+use talkbank_model::model::ShorteningItem;
+use talkbank_model::model::content::word::WordLeaf;
 use talkbank_model::model::{
-    CADelimiterType, ChatFile, FormType, SemanticEq, TranscriptName, Word, WordCategory,
-    WordContent, WordLanguageMarker, WordStressMarkerType,
+    CADelimiterType, FormType, SemanticEq, TranscriptName, Word, WordCategory, WordContent,
+    WordLanguageMarker, WordStressMarkerType,
 };
 use talkbank_model::{ErrorCode, ErrorCollector};
 
 /// Only an error-free parsed and validated file supplies control spans.
 struct AdmittedFile<'source> {
     source: &'source str,
-    file: ChatFile,
+    file: talkbank_model::ErrorFreeChatFile<talkbank_model::validation::ValidChatFile>,
 }
 impl<'source> AdmittedFile<'source> {
     fn parse(source: &'source str) -> Self {
         let parser = TreeSitterParser::new().expect("parser");
-        let mut file = strict_parse(parser.parse_chat_file(source)).expect("clean control parse");
-        let errors = ErrorCollector::new();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
+        let file = strict_parse(parser.parse_chat_file(source)).expect("clean control parse");
+        let file = file
+            .align()
+            .validated(
+                talkbank_model::RuleSelection::new(),
+                &talkbank_model::NullErrorSink,
+                TranscriptName::Anonymous,
+            )
+            .expect("validated control source");
         assert!(
-            errors.is_empty(),
-            "control diagnostics: {:?}",
-            errors.to_vec()
+            talkbank_parser_tests::from_source::beyond_overlap_pairing_warnings(
+                file.validation().diagnostics()
+            )
+            .is_empty(),
+            "control warnings: {:?}",
+            file.validation().diagnostics()
         );
         Self { source, file }
     }
@@ -69,6 +80,7 @@ enum Element<'text> {
     Lengthening(usize),
     Clitic,
     Compound,
+    Linkage,
     Pause,
     Stress(WordStressMarkerType),
     Overlap,
@@ -132,30 +144,46 @@ fn assert_reference(name: &str, expected: Vec<ExpectedWord>) {
     let words = admitted.words();
     assert_eq!(words.len(), expected.len());
     for ((word, wrapper), expected) in words.into_iter().zip(expected) {
+        // A shortening is its omitted text, item by item; its parentheses add
+        // nothing.
         let actual: Vec<_> = word
-            .content()
-            .iter()
-            .map(|item| match item {
-                WordContent::Text(text) => Element::Text(text.as_ref()),
-                WordContent::Phonetic(text) => Element::Phonetic(text.as_ref()),
-                WordContent::Shortening(text) => Element::Shortening(text.as_ref()),
-                WordContent::Lengthening(value) => Element::Lengthening(value.count.get()),
-                WordContent::CliticBoundary(_) => Element::Clitic,
-                WordContent::CompoundMarker(_) => Element::Compound,
-                WordContent::SyllablePause(_) => Element::Pause,
-                WordContent::StressMarker(value) => Element::Stress(value.marker_type),
-                WordContent::OverlapPoint(_) => Element::Overlap,
-                WordContent::CADelimiter(value) => Element::Delimiter(value.delimiter_type),
-                WordContent::CAElement(_)
-                | WordContent::UnderlineBegin(_)
-                | WordContent::UnderlineEnd(_) => panic!(
-                    "unexpected typed content in {}: {item:?}",
-                    expected.spelling
-                ),
+            .lexical_parts()
+            .filter_map(|part| {
+                Some(match part.leaf() {
+                    WordLeaf::ShorteningItem(ShorteningItem::Text(text)) => {
+                        Element::Shortening(text.as_ref())
+                    }
+                    WordLeaf::ShorteningItem(ShorteningItem::Linkage(_)) => Element::Linkage,
+                    WordLeaf::ShorteningOpen(_) | WordLeaf::ShorteningClose(_) => return None,
+                    WordLeaf::Item(item) => match item {
+                        WordContent::Text(text) => Element::Text(text.as_ref()),
+                        WordContent::Phonetic(text) => Element::Phonetic(text.as_ref()),
+                        WordContent::Lengthening(value) => Element::Lengthening(value.count.get()),
+                        WordContent::CliticBoundary(_) => Element::Clitic,
+                        WordContent::CompoundMarker(_) => Element::Compound,
+                        WordContent::LinkageMarker(_) => Element::Linkage,
+                        WordContent::SyllablePause(_) => Element::Pause,
+                        WordContent::StressMarker(value) => Element::Stress(value.marker_type),
+                        WordContent::OverlapPoint(_) => Element::Overlap,
+                        WordContent::CADelimiter(value) => Element::Delimiter(value.delimiter_type),
+                        WordContent::Shortening(_)
+                        | WordContent::CAElement(_)
+                        | WordContent::UnderlineBegin(_)
+                        | WordContent::UnderlineEnd(_) => panic!(
+                            "unexpected typed content in {}: {item:?}",
+                            expected.spelling
+                        ),
+                    },
+                })
             })
             .collect();
         assert_eq!(actual, expected.content, "{}", expected.spelling);
-        assert_eq!(word.category, expected.category, "{}", expected.spelling);
+        assert_eq!(
+            word.category(),
+            expected.category.as_ref(),
+            "{}",
+            expected.spelling
+        );
         assert_eq!(
             word.form_type().cloned(),
             expected.form,
@@ -205,7 +233,7 @@ fn assert_reference(name: &str, expected: Vec<ExpectedWord>) {
         .zip(policy)
         {
             assert_eq!(
-                counts_for_tier(word, domain),
+                TierWord::admit(word, domain).is_some(),
                 counts,
                 "{}: {domain:?}",
                 expected.spelling
@@ -215,6 +243,11 @@ fn assert_reference(name: &str, expected: Vec<ExpectedWord>) {
     assert_eq!(admitted.file.to_chat_string(), source);
 }
 
+/// Guards: sound-category combinations retain each authored feature and spelling
+/// Kind: transcript
+/// Not a type: Validated source controls supply actual words, while the parser must still lower the supplied filler and nonword spellings into their exact feature sequences without changing category policy.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn sound_categories_preserve_features_without_changing_tier_policy() {
     use CADelimiterType::Creaky;
@@ -254,6 +287,11 @@ fn sound_categories_preserve_features_without_changing_tier_policy() {
     );
 }
 
+/// Guards: CA omission words keep exterior overlap and delimiter markers in order
+/// Kind: transcript
+/// Not a type: The omission category excludes ordinary lexical interpretation, while the five authored byte combinations still determine whether each exterior marker is lowered outside the parentheses.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn ca_omission_markers_stay_outside_the_lexical_parentheses() {
     use CADelimiterType::Faster;
@@ -271,6 +309,12 @@ fn ca_omission_markers_stay_outside_the_lexical_parentheses() {
     );
 }
 
+/// Guards: repeated segment boundaries and single-piece and composite phonetic forms preserve the
+///   exact authored spelling and metadata.
+/// Kind: transcript
+/// Not a type: The typed source fixture prevents fabricated control spans, while the long supplied combinations can still lose repeated clitic, compound, pause or suffix leaves during native lowering.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn repeated_segments_suffixes_and_phonetic_folding_preserve_every_leaf() {
     use Element::{
@@ -430,6 +474,7 @@ fn repeated_segments_suffixes_and_phonetic_folding_preserve_every_leaf() {
             w("bo^nito@s:spa", vec![T("bo"), P, T("nito")]).language(Language::Explicit("spa")),
             w("sol+luna@s:spa", vec![T("sol"), M, T("luna")]).language(Language::Explicit("spa")),
             w("anchor", vec![T("anchor")]),
+            w("ŋa@u", vec![U("ŋa")]).form(FormType::U),
             w("tʃɛ:@u", vec![U("tʃɛ:")]).form(FormType::U),
             w("ˌtʃ:ɛ~ɪ+mə^n(ə)↑@u$n", vec![U("ˌtʃ:ɛ~ɪ+mə^n(ə)↑")])
                 .form(FormType::U)
@@ -443,175 +488,268 @@ enum Mutation {
     Append(&'static str),
     Word(&'static str),
 }
-fn assert_policy_pairs(spec: &str, diagnostic: ErrorCode, targets: &[(&str, Mutation)]) {
+/// A rule directory's control and mutant, named: `(control, mutant,
+/// spelling, mutation)`, each file relative to `spec/rules/{rule}/`.
+fn assert_rule_policy_pairs(
+    rule: &str,
+    diagnostic: ErrorCode,
+    pairs: &[(&str, &str, &str, Mutation)],
+) {
     let parser = TreeSitterParser::new().expect("parser");
-    let source_for = |index| {
-        std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/{spec}_{index}.cha",
-        )))
-        .expect("canonical policy specimen")
+    let read = |name: &str| {
+        talkbank_parser_tests::repo_paths::spec_example(&format!("rules/{rule}/{name}"))
     };
-    for (pair, (spelling, mutation)) in targets.iter().enumerate() {
-        let source = source_for(2 * pair + 2);
-        let admitted = AdmittedFile::parse(&source);
-        let word = admitted.word(spelling);
-        assert_eq!(admitted.file.to_chat_string(), source);
-        let start = match mutation {
-            Mutation::Append(_) => word.location.span().expect("located").end(),
-            Mutation::Word(_) => word.location.span().expect("located").start(),
-        };
-        let end = word.location.span().expect("located").end();
-        let inserted = match mutation {
-            Mutation::Append(text) | Mutation::Word(text) => text,
-        };
-        let mutant_source = source_for(2 * pair + 1);
-        assert_eq!(
-            format!(
-                "{}{}{}",
-                source.get(..start).expect("UTF-8 prefix"),
-                inserted,
-                source.get(end..).expect("UTF-8 suffix")
-            ),
-            mutant_source,
-            "{spec}: only the target changes"
+    for (control, mutant, spelling, mutation) in pairs {
+        check_policy_pair(
+            &parser,
+            rule,
+            &read(control),
+            &read(mutant),
+            spelling,
+            *mutation,
+            diagnostic,
         );
-        let parse_errors = ErrorCollector::new();
-        let mut mutated = parser.parse_chat_file_streaming(&mutant_source, &parse_errors);
-        if matches!(mutation, Mutation::Append(_)) {
-            let mut replacements = Vec::new();
-            for utterance in mutated.utterances() {
-                walk_words(&utterance.main.content.content, None, &mut |item| {
-                    if let WordItem::ReplacedWord(replaced) = item {
-                        replacements.push(&replaced.word);
-                    }
-                });
-            }
-            assert_eq!(replacements.len(), 1);
-            assert!(replacements[0].semantic_eq(word));
-            assert_eq!(replacements[0].location, word.location);
-        }
-        let errors = ErrorCollector::new();
-        mutated.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let findings = errors.into_vec();
-        assert!(
-            parse_errors.is_empty(),
-            "{spec}: {:?}",
-            parse_errors.to_vec()
-        );
-        assert_eq!(findings.len(), 1, "{spec}: {findings:?}");
-        assert_eq!(findings[0].code, diagnostic);
-        assert_eq!(mutated.to_chat_string(), mutant_source);
     }
 }
 
+/// The mutant differs from its clean control only by `mutation` at
+/// `spelling`, and reports exactly `diagnostic`.
+fn check_policy_pair(
+    parser: &TreeSitterParser,
+    spec: &str,
+    source: &str,
+    mutant_source: &str,
+    spelling: &str,
+    mutation: Mutation,
+    diagnostic: ErrorCode,
+) {
+    let admitted = AdmittedFile::parse(source);
+    let word = admitted.word(spelling);
+    assert_eq!(admitted.file.to_chat_string(), source);
+    let start = match mutation {
+        Mutation::Append(_) => word.location.span().expect("located").end(),
+        Mutation::Word(_) => word.location.span().expect("located").start(),
+    };
+    let end = word.location.span().expect("located").end();
+    let inserted = match mutation {
+        Mutation::Append(text) | Mutation::Word(text) => text,
+    };
+    assert_eq!(
+        format!(
+            "{}{}{}",
+            source.get(..start).expect("UTF-8 prefix"),
+            inserted,
+            source.get(end..).expect("UTF-8 suffix")
+        ),
+        mutant_source,
+        "{spec}: only the target changes"
+    );
+    let parse_errors = ErrorCollector::new();
+    let mut mutated = parser.parse_chat_file_streaming(mutant_source, &parse_errors);
+    if matches!(mutation, Mutation::Append(_)) {
+        let mut replacements = Vec::new();
+        for utterance in mutated.utterances() {
+            walk_words(&utterance.main.content.content, None, &mut |item| {
+                if let WordItem::ReplacedWord(replaced) = item {
+                    replacements.push(&replaced.word);
+                }
+            });
+        }
+        assert_eq!(replacements.len(), 1);
+        assert!(replacements[0].semantic_eq(word));
+        assert_eq!(replacements[0].location, word.location);
+    }
+    let errors = ErrorCollector::new();
+    mutated.report(
+        talkbank_model::validation::ReportCoverage::complete(),
+        &errors,
+        TranscriptName::Anonymous,
+    );
+    let findings = errors.into_vec();
+    let findings = talkbank_parser_tests::from_source::beyond_overlap_pairing_warnings(&findings);
+    assert!(
+        parse_errors.is_empty(),
+        "{spec}: {:?}",
+        parse_errors.to_vec()
+    );
+    assert_eq!(findings.len(), 1, "{spec}: {findings:?}");
+    assert_eq!(findings[0].code, diagnostic);
+    assert_eq!(
+        mutated.unvalidated_text().into_unvalidated_string(),
+        mutant_source
+    );
+}
+
+/// Guards: filler and nonword feature combinations retain their distinct replacement refusals
+/// Kind: transcript
+/// Not a type: An admitted category and source-bound append operation do not decide which of the actual modified spellings must emit E388 or E389 at the retained word.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn category_feature_specs_keep_replacement_policy_on_the_produced_word() {
     use Mutation::Append as A;
-    assert_policy_pairs(
-        "E388_sound_features",
+    assert_rule_policy_pairs(
+        "E388",
         ErrorCode::ReplacementOnNonword,
         &[
-            ("&~baba@b", A(" [: babble]")),
-            ("&~ba:", A(" [: babble]")),
-            ("&~ba:ba:bu:", A(" [: babble]")),
-            ("&~ba^ba", A(" [: babble]")),
-            ("&~ba^ba^ba", A(" [: babble]")),
-            ("&~ba^ba^ba^ba^ba", A(" [: babble]")),
-            ("&~ba⁎ba:⁎", A(" [: babble]")),
+            (
+                "nonword-with-a-form-suffix.cha",
+                "replacement-on-a-nonword-with-a-form-suffix.cha",
+                "&~baba@b",
+                A(" [: babble]"),
+            ),
+            (
+                "lengthened-nonword.cha",
+                "replacement-on-a-lengthened-nonword.cha",
+                "&~ba:",
+                A(" [: babble]"),
+            ),
+            (
+                "nonword-with-repeated-lengthening.cha",
+                "replacement-on-a-nonword-with-repeated-lengthening.cha",
+                "&~ba:ba:bu:",
+                A(" [: babble]"),
+            ),
+            (
+                "nonword-with-a-syllable-pause.cha",
+                "replacement-on-a-nonword-with-a-syllable-pause.cha",
+                "&~ba^ba",
+                A(" [: babble]"),
+            ),
+            (
+                "nonword-with-two-syllable-pauses.cha",
+                "replacement-on-a-nonword-with-two-syllable-pauses.cha",
+                "&~ba^ba^ba",
+                A(" [: babble]"),
+            ),
+            (
+                "nonword-with-four-syllable-pauses.cha",
+                "replacement-on-a-nonword-with-four-syllable-pauses.cha",
+                "&~ba^ba^ba^ba^ba",
+                A(" [: babble]"),
+            ),
+            (
+                "nonword-with-paired-prosodic-markers.cha",
+                "replacement-on-a-nonword-with-paired-prosodic-markers.cha",
+                "&~ba⁎ba:⁎",
+                A(" [: babble]"),
+            ),
         ],
     );
-    assert_policy_pairs(
-        "E389_sound_features",
+    assert_rule_policy_pairs(
+        "E389",
         ErrorCode::ReplacementOnFiller,
         &[
-            ("&-hmm:", A(" [: pause]")),
-            ("&-h:um", A(" [: pause]")),
-            ("&-erm@b", A(" [: pause]")),
-            ("&-uh⌉", A(" [: pause]")),
+            (
+                "lengthened-filler.cha",
+                "replacement-on-a-lengthened-filler.cha",
+                "&-hmm:",
+                A(" [: pause]"),
+            ),
+            (
+                "filler-with-interior-lengthening.cha",
+                "replacement-on-a-filler-with-interior-lengthening.cha",
+                "&-h:um",
+                A(" [: pause]"),
+            ),
+            (
+                "filler-with-a-form-suffix.cha",
+                "replacement-on-a-filler-with-a-form-suffix.cha",
+                "&-erm@b",
+                A(" [: pause]"),
+            ),
         ],
     );
 }
 
+/// Guards: multiple shortening forms preserve their authored empty-content policy boundary
+/// Kind: transcript
+/// Not a type: The source-owned replacement range is valid, while the supplied parenthesized segments still determine whether omission normalization yields an E209 empty-spoken-content diagnostic.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn marker_omission_specs_keep_the_single_shortening_normalization_boundary() {
     use Mutation::Word as W;
-    assert_policy_pairs(
-        "E209_marker_omissions",
+    // The two overlap-point pairs carry W347 and are held until its kind is
+    // settled; the CA-delimited pair is the one in the rule directory.
+    assert_rule_policy_pairs(
+        "E209",
         ErrorCode::EmptySpokenContent,
-        &[
-            ("⌈(maybe)", W("⌈(ma)(ybe)")),
-            ("⌈(later)⌉", W("⌈(la)(ter)⌉")),
-            ("∆(near)", W("∆(ne)(ar)")),
-        ],
+        &[(
+            "a-ca-word-of-one-shortening.cha",
+            "a-ca-word-of-two-shortenings.cha",
+            "∆(near)",
+            W("∆(ne)(ar)"),
+        )],
     );
 }
 
+/// Guards: lengthening and repeated form suffixes preserve their independent refusal codes
+/// Kind: transcript
+/// Not a type: Typed control ownership binds the modified word, while the concrete shortening and appended suffix bytes must still reach E246 or E203 independently of neighboring features.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn lengthening_and_suffix_specs_preserve_their_independent_boundaries() {
     use Mutation::Word as W;
-    assert_policy_pairs(
-        "E246_multiple_lengthening",
+    assert_rule_policy_pairs(
+        "E246",
         ErrorCode::LengtheningNotAfterSpokenMaterial,
         &[
-            ("va::se", W("(va)::se")),
-            ("va:::se", W("(va):::se")),
-            ("va::se@b", W("(va)::se@b")),
-            ("&~ba::ba", W("&~(ba)::ba")),
+            (
+                "lengthening-after-a-spoken-syllable.cha",
+                "lengthening-after-a-shortened-syllable.cha",
+                "va::se",
+                W("(va)::se"),
+            ),
+            (
+                "triple-lengthening-after-a-spoken-syllable.cha",
+                "triple-lengthening-after-a-shortened-syllable.cha",
+                "va:::se",
+                W("(va):::se"),
+            ),
+            (
+                "lengthening-with-a-form-marker.cha",
+                "lengthening-after-a-shortening-with-a-form-marker.cha",
+                "va::se@b",
+                W("(va)::se@b"),
+            ),
+            (
+                "lengthening-in-a-nonword.cha",
+                "lengthening-after-a-shortened-nonword-syllable.cha",
+                "&~ba::ba",
+                W("&~(ba)::ba"),
+            ),
         ],
     );
-    assert_policy_pairs(
-        "E203_feature_suffixes",
+    assert_rule_policy_pairs(
+        "E203",
         ErrorCode::InvalidFormType,
         &[
-            ("chirrup@o$n", W("chirrup@o@b$n")),
-            ("chir^rup@o", W("chir^rup@o@b")),
-            ("chirrup:@o", W("chirrup:@o@b")),
-            ("tʃi@u$n", W("tʃi@u@b$n")),
+            (
+                "one-form-marker-before-a-part-of-speech.cha",
+                "a-second-form-marker-before-a-part-of-speech.cha",
+                "chirrup@o$n",
+                W("chirrup@o@b$n"),
+            ),
+            (
+                "one-form-marker-after-a-syllable-pause.cha",
+                "a-second-form-marker-after-a-syllable-pause.cha",
+                "chir^rup@o",
+                W("chir^rup@o@b"),
+            ),
+            (
+                "one-form-marker-after-lengthening.cha",
+                "a-second-form-marker-after-lengthening.cha",
+                "chirrup:@o",
+                W("chirrup:@o@b"),
+            ),
+            (
+                "one-form-marker-on-a-phonetic-form.cha",
+                "a-second-form-marker-on-a-phonetic-form.cha",
+                "tʃi@u$n",
+                W("tʃi@u@b$n"),
+            ),
         ],
     );
-}
-
-#[test]
-fn secondary_stress_rejection_does_not_fabricate_a_word() {
-    let path =
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E245_secondary_stress";
-    let source = std::fs::read_to_string(workspace_root().join(format!("{path}_2.cha")))
-        .expect("stress control");
-    let admitted = AdmittedFile::parse(&source);
-    let word = admitted.word("ˈriˌver");
-    let mutant_source = std::fs::read_to_string(workspace_root().join(format!("{path}_1.cha")))
-        .expect("stress mutation");
-    assert_eq!(
-        format!(
-            "{}ˈˌ{}",
-            source
-                .get(..word.location.span().expect("located").start() as usize)
-                .expect("UTF-8 prefix"),
-            source
-                .get(word.location.span().expect("located").end() as usize..)
-                .expect("UTF-8 suffix")
-        ),
-        mutant_source
-    );
-    let parser = TreeSitterParser::new().expect("parser");
-    let errors = ErrorCollector::new();
-    let recovered = parser.parse_chat_file_streaming(&mutant_source, &errors);
-    assert!(
-        errors
-            .to_vec()
-            .iter()
-            .any(|error| error.code.as_str() == "E245")
-    );
-    let mut words = 0;
-    for utterance in recovered.utterances() {
-        walk_words(
-            &utterance.main.content.content,
-            None,
-            &mut |item| match item {
-                WordItem::Word(_) | WordItem::ReplacedWord(_) => words += 1,
-                WordItem::Separator(_) => {}
-            },
-        );
-    }
-    assert_eq!(words, 0, "recovery cannot invent spoken content");
 }

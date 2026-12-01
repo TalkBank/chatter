@@ -3,13 +3,13 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::widgets::ListState;
-use talkbank_model::{ClanLocationError, SourceDiagnostic, resolve_clan_location};
+use talkbank_model::{ClanLocationError, resolve_clan_location};
 use thiserror::Error;
 
 use super::models::FileErrors;
@@ -122,7 +122,7 @@ impl TuiState {
         self.files.insert(at, file);
         if self.files.len() == 1 {
             self.file_list_state.select(Some(0));
-            if !self.files[0].errors.is_empty() {
+            if !self.files[0].errors().is_empty() {
                 self.error_list_state.select(Some(0));
             }
         }
@@ -165,11 +165,6 @@ impl TuiState {
         self.files.get(self.selected_file_idx)
     }
 
-    /// Return the currently selected error inside the selected file.
-    pub fn current_error(&self) -> Option<&SourceDiagnostic> {
-        self.current_file()?.errors.get(self.selected_error_idx)
-    }
-
     pub fn move_up(&mut self) {
         match self.focus {
             Focus::FileList => {
@@ -204,7 +199,7 @@ impl TuiState {
             }
             Focus::ErrorList => {
                 if let Some(file) = self.current_file()
-                    && self.selected_error_idx < file.errors.len().saturating_sub(1)
+                    && self.selected_error_idx < file.errors().len().saturating_sub(1)
                 {
                     self.selected_error_idx += 1;
                     self.error_list_state.select(Some(self.selected_error_idx));
@@ -294,13 +289,16 @@ impl TuiState {
 
     /// Open the currently selected error in CLAN.
     pub fn open_in_clan(&self) -> Result<(), OpenInClanError> {
-        let error = self.current_error().ok_or(OpenInClanError::NoError)?;
-        let file = self.current_file().ok_or(OpenInClanError::NoFile)?;
+        let file = self.current_file().ok_or(OpenInClanError::NoError)?;
+        let selected = file
+            .finding_at(self.selected_error_idx)
+            .ok_or(OpenInClanError::NoError)?;
+        let error = selected.finding();
 
         let location = error
             .location()
             .map_err(|reason| OpenInClanError::SourceContext(reason.clone()))?;
-        let clan_loc = resolve_clan_location(&location, &file.source)?;
+        let clan_loc = resolve_clan_location(&location, selected.source())?;
 
         // Shared with the desktop GUI: same resolved coordinates, same canonical
         // timeout, same bare `error.message` highlight, so the two surfaces issue
@@ -323,8 +321,6 @@ pub enum OpenInClanError {
     SourceContext(talkbank_model::DiagnosticSourceError),
     #[error("No error selected")]
     NoError,
-    #[error("No file selected")]
-    NoFile,
     #[error("Invalid file path")]
     InvalidPath,
     #[error("{0}")]

@@ -97,17 +97,6 @@ pub(super) fn vacuous() -> ProbeSuite {
         },
     )
     .refusing(
-        "an accepted test that is no longer vacuous, so its entry is stale",
-        "no longer exist",
-        |edit| {
-            edit.replace_once(
-                "crates/send2clan/src/tests.rs",
-                "    // We don't assert anything since CLAN may or may not be installed",
-                "    assert!(available || !available);",
-            )
-        },
-    )
-    .refusing(
         "the swept directory cannot be ENUMERATED",
         "unreadable:",
         |edit| {

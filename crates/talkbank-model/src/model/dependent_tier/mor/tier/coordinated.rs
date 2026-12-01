@@ -36,14 +36,14 @@ mod host_chunks;
 pub use block::{BlockChunk, SplicedBlock, SplicedBlockError};
 pub use error::CoordinatedMutationError;
 
-use std::num::NonZeroUsize;
-
 use block::{BlockHead, BlockRelation};
 use host_chunks::{
-    AdmittedHost, Geometry, Place, PostHead, PreChunk, PreHead, ReplacedChunk, ReplacedItem,
+    AdmittedHost, HostWindow, KeptChunk, Place, PostHead, PreChunk, PreHead, ReplacedChunk,
+    ReplacedItem, ReplacementItems,
 };
 
 use crate::alignment::indices::{GraHeadRef, SemanticWordIndex1};
+use crate::model::NonEmptyVec;
 use crate::model::dependent_tier::gra::{GraTier, GrammaticalRelation, GrammaticalRelationType};
 use crate::model::dependent_tier::mor::item::Mor;
 
@@ -97,14 +97,16 @@ pub struct RootRelationUnderHost {
 impl AttachmentRelation {
     /// The relation `label`, refused when it is a root label.
     pub fn new(label: GrammaticalRelationType) -> Result<Self, RootRelationUnderHost> {
-        match crate::validation::utterance::gra_relation_vocabulary::is_root_label(label.as_str()) {
-            true => Err(RootRelationUnderHost { label }),
-            false => Ok(Self(label)),
+        if crate::validation::utterance::gra_relation_vocabulary::is_root_label(label.as_str()) {
+            Err(RootRelationUnderHost { label })
+        } else {
+            Ok(Self(label))
         }
     }
 
     /// The label.
-    pub fn as_relation(&self) -> &GrammaticalRelationType {
+    #[must_use]
+    pub const fn as_relation(&self) -> &GrammaticalRelationType {
         &self.0
     }
 }
@@ -132,13 +134,14 @@ pub enum SpanRoot {
 impl SpanRoot {
     /// The span root a `%gra` head names, for a caller that reads the anchor
     /// off a host relation (such as the head the span's last word had, from
-    /// [`GrammaticalRelation::head_ref`] or
+    /// [`GrammaticalRelation::head`] or
     /// [`MorTier::governing_head_for_item`]): the head is already typed, and
     /// [`GraHeadRef::Word`] carries the host chunk as the
     /// [`SemanticWordIndex1`] that [`SpanRoot::HostChunk`] takes, so nothing
     /// is checked again.
     /// [`GraHeadRef::Root`] is the utterance's root, whose relation is always
     /// `ROOT`, so `relation` is the span root's relation only under a word.
+    #[must_use]
     pub fn from_gra_head(head: GraHeadRef, relation: AttachmentRelation) -> Self {
         match head {
             GraHeadRef::Root => Self::UtteranceRoot,
@@ -166,95 +169,129 @@ enum ChunkRedirect {
 /// A [`HostRedirects`] validated against one admitted host range and one
 /// block: one [`ChunkRedirect`] per replaced old chunk, in the range's chunk
 /// order, so a [`ReplacedChunk`] is its position here. Built only by
-/// [`ChunkRedirects::resolve`].
+/// [`MatchedRedirects::resolve`].
 struct ChunkRedirects(Vec<ChunkRedirect>);
 
-impl ChunkRedirects {
-    /// Validate `redirects` against the replaced `old_items` and `block`.
-    fn resolve(
-        redirects: HostRedirects,
-        old_items: &[Mor],
-        block: &SplicedBlock,
+/// Contiguous chunks of one admitted replacement item.
+struct BlockItemChunks {
+    first: BlockChunk,
+    count: usize,
+}
+
+impl BlockItemChunks {
+    fn contains(&self, chunk: BlockChunk) -> bool {
+        (self.first.get()..self.first.advanced_by(self.count).get()).contains(&chunk.get())
+    }
+
+    fn iter(&self) -> impl Iterator<Item = BlockChunk> {
+        self.first.and_following(self.count)
+    }
+}
+
+/// One proposed target per admitted MOR item. Both source ranges stay borrowed
+/// until the proposal becomes exactly one redirect per replaced GRA chunk.
+struct MatchedRedirects<'a> {
+    window: &'a HostWindow<'a>,
+    block: &'a SplicedBlock,
+    targets: HostRedirects,
+}
+
+impl<'a> MatchedRedirects<'a> {
+    fn admit(
+        targets: HostRedirects,
+        window: &'a HostWindow<'a>,
+        block: &'a SplicedBlock,
     ) -> Result<Self, CoordinatedMutationError> {
+        let old_items = window.items().len();
+        let new_items = block.items().len();
+        match &targets {
+            HostRedirects::ByItem if old_items != new_items => {
+                return Err(CoordinatedMutationError::RedirectItemCountsDiffer {
+                    old_items,
+                    new_items,
+                });
+            }
+            HostRedirects::PerItem(targets) if old_items != targets.len() => {
+                return Err(CoordinatedMutationError::RedirectCountMismatch {
+                    targets: targets.len(),
+                    old_items,
+                });
+            }
+            HostRedirects::ByItem | HostRedirects::PerItem(_) => {}
+        }
+        Ok(Self {
+            window,
+            block,
+            targets,
+        })
+    }
+
+    fn resolve(self) -> Result<ChunkRedirects, CoordinatedMutationError> {
+        let block = self.block;
         let new_items = block.items();
-        let targets = match redirects {
-            HostRedirects::ByItem => match old_items.len() == new_items.len() {
-                true => vec![ItemTarget::Counterpart; old_items.len()],
-                false => {
-                    return Err(CoordinatedMutationError::RedirectItemCountsDiffer {
-                        old_items: old_items.len(),
-                        new_items: new_items.len(),
-                    });
-                }
-            },
-            HostRedirects::PerItem(targets) => match targets.len() == old_items.len() {
-                true => targets,
-                false => {
-                    return Err(CoordinatedMutationError::RedirectCountMismatch {
-                        targets: targets.len(),
-                        old_items: old_items.len(),
-                    });
-                }
-            },
-        };
-        let mut chunks = Vec::new();
+        let mut chunks = Vec::with_capacity(self.window.replaced_count().get());
         // The block chunk where the current item's counterpart begins.
         let mut counterpart_start = BlockChunk::FIRST;
-        for (item, (old, target)) in ReplacedItem::numbered(old_items.iter().zip(targets)) {
-            let counterpart = item.counterpart(new_items);
+        for (item, old) in ReplacedItem::numbered(self.window.items().iter()) {
+            let target = match &self.targets {
+                HostRedirects::ByItem => ItemTarget::Counterpart,
+                HostRedirects::PerItem(targets) => targets[item.get()],
+            };
+            let counterpart = item.counterpart(new_items).map(|new| {
+                let span = BlockItemChunks {
+                    first: counterpart_start,
+                    count: new.count_chunks(),
+                };
+                counterpart_start = counterpart_start.advanced_by(span.count);
+                span
+            });
+            let old_count = old.count_chunks();
             match (target, counterpart) {
-                (ItemTarget::Chunk(target), _) => match target.get() <= block.chunk_count() {
-                    true => chunks.extend(std::iter::repeat_n(
-                        ChunkRedirect::To(target),
-                        old.count_chunks(),
-                    )),
-                    false => {
+                (ItemTarget::Chunk(target), _) => {
+                    if target.get() <= block.chunk_count() {
+                        chunks.extend(std::iter::repeat_n(ChunkRedirect::To(target), old_count));
+                    } else {
                         return Err(CoordinatedMutationError::RedirectOutOfBlock {
                             item: item.get(),
                             target,
                             new_chunks: block.chunk_count(),
                         });
                     }
-                },
+                }
                 (ItemTarget::Counterpart, None) => {
                     return Err(CoordinatedMutationError::NoCounterpart {
                         item: item.get(),
                         new_items: new_items.len(),
                     });
                 }
-                (ItemTarget::Counterpart, Some(new)) => {
-                    let item_chunks = counterpart_start.and_following(new.count_chunks());
-                    match old.count_chunks() == new.count_chunks() {
-                        // Same shape: chunk j stands for chunk j.
-                        true => chunks.extend(item_chunks.map(ChunkRedirect::To)),
-                        false => {
-                            let redirect = Self::head_chunk(block, item, item_chunks);
-                            chunks.extend(std::iter::repeat_n(redirect, old.count_chunks()));
-                        }
+                (ItemTarget::Counterpart, Some(item_chunks)) => {
+                    if old_count == item_chunks.count {
+                        chunks.extend(item_chunks.iter().map(ChunkRedirect::To));
+                    } else {
+                        let redirect = ChunkRedirects::head_chunk(block, item, &item_chunks);
+                        chunks.extend(std::iter::repeat_n(redirect, old_count));
                     }
                 }
             }
-            if let Some(new) = counterpart {
-                counterpart_start = counterpart_start.advanced_by(new.count_chunks());
-            }
         }
-        Ok(Self(chunks))
+        Ok(ChunkRedirects(chunks))
     }
+}
 
+impl ChunkRedirects {
     /// The head chunk of a block item (`item_chunks`): its one chunk whose
     /// head is the span root or another item's chunk.
     fn head_chunk(
         block: &SplicedBlock,
         item: ReplacedItem,
-        item_chunks: impl Iterator<Item = BlockChunk> + Clone,
+        item_chunks: &BlockItemChunks,
     ) -> ChunkRedirect {
-        let inside = |chunk: BlockChunk| item_chunks.clone().any(|own| own == chunk);
         let mut headed_outside =
             item_chunks
-                .clone()
+                .iter()
                 .filter(|chunk| match block.relation(*chunk).head {
                     BlockHead::SpanRoot => true,
-                    BlockHead::Chunk(head) => !inside(head),
+                    BlockHead::Chunk(head) => !item_chunks.contains(head),
                 });
         match (headed_outside.next(), headed_outside.next()) {
             (Some(chunk), None) => ChunkRedirect::To(chunk),
@@ -303,20 +340,19 @@ struct RootAttachment {
 impl RootAttachment {
     /// Where `root` attaches after the splice, validated against the
     /// admitted `host` and the range's `geometry` before anything changes.
-    fn resolve(
-        host: &AdmittedHost<'_>,
-        geometry: Geometry,
-        root: SpanRoot,
-    ) -> Result<Self, CoordinatedMutationError> {
+    fn resolve(window: &HostWindow<'_>, root: SpanRoot) -> Result<Self, CoordinatedMutationError> {
+        let host = window.host();
+        let geometry = window.geometry();
         let (anchor, relation) = match root {
             SpanRoot::UtteranceRoot => {
-                let host_root = host.chunks().find(|(chunk, relation)| {
-                    matches!(PreHead::of(relation), PreHead::Root)
-                        && matches!(geometry.locate(*chunk), Place::Kept(_))
-                });
+                let host_root = window
+                    .retained()
+                    .into_iter()
+                    .flatten()
+                    .find(|(_, relation)| matches!(PreHead::of(relation), PreHead::Root));
                 return match host_root {
                     Some((chunk, _)) => Err(CoordinatedMutationError::UtteranceRootTaken {
-                        host_root: chunk.as_semantic(),
+                        host_root: chunk.original().as_semantic(),
                     }),
                     None => Ok(Self {
                         head: PostHead::Root,
@@ -373,22 +409,21 @@ impl RootAttachment {
     }
 }
 
-/// A splice decided and checked against the host, not yet written: the new
-/// items and the whole post-splice `%gra`, holding the exact tiers it was
-/// checked against, so it can be written into no others. Every refusal
-/// happens while it is built, before anything is written, so writing it
-/// cannot fail and a refusal has nothing to undo.
+/// The completed edit and the only two tier destinations it can write.
+/// Preparation reads the destinations through shared reborrows.
 struct SplicePlan<'a> {
-    /// The host `%mor` tier the plan was checked against.
     mor: &'a mut MorTier,
-    /// The host `%gra` tier the plan was checked against.
     gra: &'a mut GraTier,
+    payload: PreparedSplice,
+}
+
+struct PreparedSplice {
     /// The host items replaced.
     item_range: std::ops::Range<usize>,
     /// The items that replace them.
     mors: Vec<Mor>,
     /// The whole `%gra` tier after the splice, in the post-splice numbering.
-    relations: Vec<GrammaticalRelation>,
+    relations: NonEmptyVec<GrammaticalRelation>,
 }
 
 impl<'a> SplicePlan<'a> {
@@ -400,114 +435,87 @@ impl<'a> SplicePlan<'a> {
         root: SpanRoot,
         redirects: HostRedirects,
     ) -> Result<Self, CoordinatedMutationError> {
-        if item_range.start >= item_range.end {
-            return Err(CoordinatedMutationError::InvalidItemRange {
-                start: item_range.start,
-                end: item_range.end,
-            });
-        }
-        let Some(old_items) = mor.items.as_slice().get(item_range.clone()) else {
-            return Err(CoordinatedMutationError::ItemIndexOutOfBounds {
-                index: item_range.end,
-                len: mor.items.len(),
-            });
-        };
-        let old_chunks: usize = old_items.iter().map(Mor::count_chunks).sum();
-        let chunk_offset: usize = mor
+        let payload = PreparedSplice::prepare(mor, gra, item_range, block, root, redirects)?;
+        Ok(Self { mor, gra, payload })
+    }
+
+    fn write(self) {
+        self.mor
             .items
-            .iter()
-            .take(item_range.start)
-            .map(Mor::count_chunks)
-            .sum();
-        let needed = chunk_offset + old_chunks;
-        if gra.relations.len() < needed {
-            return Err(CoordinatedMutationError::GraTierTooShort {
-                gra_len: gra.relations.len(),
-                needed,
-                chunk_offset,
-                old_chunks,
-            });
-        }
-        let host = AdmittedHost::admit(gra.relations.as_slice())?;
-        // Every item has a chunk, so only an empty range has none; the check
-        // above already refused that, and this names the same refusal.
-        let Some(old) = NonZeroUsize::new(old_chunks) else {
-            return Err(CoordinatedMutationError::InvalidItemRange {
-                start: item_range.start,
-                end: item_range.end,
-            });
-        };
-        let geometry = Geometry::new(chunk_offset, old, block.chunks());
-        let root = RootAttachment::resolve(&host, geometry, root)?;
-        let redirects = ChunkRedirects::resolve(redirects, old_items, &block)?;
+            .0
+            .splice(self.payload.item_range, self.payload.mors);
+        self.gra.replace_relations(self.payload.relations);
+    }
+}
+
+impl PreparedSplice {
+    fn prepare(
+        mor: &MorTier,
+        gra: &GraTier,
+        item_range: std::ops::Range<usize>,
+        block: SplicedBlock,
+        root: SpanRoot,
+        redirects: HostRedirects,
+    ) -> Result<Self, CoordinatedMutationError> {
+        let old_items = ReplacementItems::admit(mor.items.as_slice(), &item_range)?;
+        let host = AdmittedHost::admit(gra.relations())?;
+        let window = HostWindow::admit(host, old_items, block.chunks())?;
+        let geometry = window.geometry();
+        let root = RootAttachment::resolve(&window, root)?;
+        let redirects = MatchedRedirects::admit(redirects, &window, &block)?.resolve()?;
 
         let (mors, block_relations) = block.into_parts();
         // The block's relations at their host numbers, its span root where
         // `root` attaches it.
-        let mut placed_block: Vec<GrammaticalRelation> = BlockChunk::FIRST
-            .and_following(block_relations.len())
-            .zip(block_relations)
-            .map(|(chunk, BlockRelation { head, relation })| {
-                let index = geometry.place(chunk).get();
-                match head {
-                    BlockHead::SpanRoot => GrammaticalRelation {
+        let placed_block =
+            block_relations.try_map_indexed(|position, BlockRelation { head, relation }| {
+                let chunk = BlockChunk::at_position(position);
+                let index = geometry.place(chunk).position()?;
+                Ok(match head {
+                    BlockHead::SpanRoot => {
+                        GrammaticalRelation::new(index, root.head.written()?, root.relation.clone())
+                    }
+                    BlockHead::Chunk(head) => GrammaticalRelation::new(
                         index,
-                        head: root.head.written(),
-                        relation: root.relation.clone(),
-                    },
-                    BlockHead::Chunk(head) => GrammaticalRelation {
-                        index,
-                        head: geometry.place(head).get(),
+                        GraHeadRef::Word(geometry.place(head).position()?),
                         relation,
-                    },
-                }
-            })
-            .collect();
+                    ),
+                })
+            })?;
 
         // Every host relation outside the range, renumbered, with its head
         // renumbered or (a head into the range) redirected into the block;
         // the block goes where the range began.
-        let mut relations = Vec::with_capacity(host.chunk_count() - old.get() + placed_block.len());
-        for (chunk, relation) in host.chunks() {
-            match geometry.locate(chunk) {
-                Place::Kept(kept) => {
-                    let head = match PreHead::of(relation) {
-                        PreHead::Root => PostHead::Root,
-                        PreHead::Chunk(head) => match geometry.locate(head) {
-                            Place::Kept(head) => PostHead::Chunk(geometry.translate(head)),
-                            Place::Replaced(head) => {
-                                PostHead::Chunk(geometry.place(redirects.target(chunk, head)?))
-                            }
-                        },
-                    };
-                    relations.push(GrammaticalRelation {
-                        index: geometry.translate(kept).get(),
-                        head: head.written(),
-                        relation: relation.relation.clone(),
-                    });
-                }
-                // The block takes the place of the replaced range's first
-                // chunk; the range's later chunks contribute nothing.
-                Place::Replaced(replaced) => {
-                    if replaced.is_first() {
-                        relations.append(&mut placed_block);
-                    }
-                }
-            }
+        let mut prefix = Vec::with_capacity(
+            window.host().chunk_count() - window.replaced_count().get() + placed_block.len(),
+        );
+        let relocate = |(kept, relation): (KeptChunk, &GrammaticalRelation)| -> Result<_, CoordinatedMutationError> {
+            let head = match PreHead::of(relation) {
+                PreHead::Root => PostHead::Root,
+                PreHead::Chunk(head) => match geometry.locate(head) {
+                    Place::Kept(head) => PostHead::Chunk(geometry.translate(head)),
+                    Place::Replaced(head) => PostHead::Chunk(geometry.place(redirects.target(kept.original(), head)?)),
+                },
+            };
+            Ok(GrammaticalRelation::new(
+                geometry.translate(kept).position()?,
+                head.written()?,
+                relation.relation().clone(),
+            ))
+        };
+        let [before, after] = window.retained();
+        for relation in before.map(relocate) {
+            prefix.push(relation?);
+        }
+        let mut relations = placed_block.append_to(prefix);
+        for relation in after.map(relocate) {
+            relations.push(relation?);
         }
         Ok(Self {
-            mor,
-            gra,
-            item_range,
+            item_range: window.items().range(),
             mors,
             relations,
         })
-    }
-
-    /// Write the plan into the tiers it was checked against.
-    fn write(self) {
-        self.mor.items.0.splice(self.item_range, self.mors);
-        self.gra.relations.0 = self.relations;
     }
 }
 
@@ -596,7 +604,7 @@ impl MorTier {
     /// `mal` (`3|1|ADV`) depends on `do`, the head chunk of the counterpart
     /// of `dont`; the span root (`1|4|AUX`) depends on `geh`, named as chunk 3
     /// and now chunk 4. The anchor is read off the host relation of the
-    /// span's word ([`GrammaticalRelation::head_ref`], or
+    /// span's word ([`GrammaticalRelation::head`], or
     /// [`MorTier::governing_head_for_item`]) with [`SpanRoot::from_gra_head`].
     /// This exact case runs over parsed CHAT in the parser-tests crate
     /// (`host_redirects_corpus.rs`,
@@ -643,23 +651,31 @@ mod tests {
 
     /// A root label, in any case and with any subtype, cannot be the relation
     /// of a span root under a host chunk; a dependent label can.
+    /// Guards: Root labels cannot become host attachment relations in any supported spelling.
+    /// Kind: boundary
+    /// Not a type: `AttachmentRelation` consumes a grammatical label only after excluding root
+    ///   semantics. Raw ROOT case variants subtypes and INCROOT must be refused while NMOD ROOTS
+    ///   and DEP admit.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn a_root_label_is_not_an_attachment_relation() {
+    fn a_root_label_is_not_an_attachment_relation() -> Result<(), Box<dyn std::error::Error>> {
         for label in ["ROOT", "root", "ROOT-x", "INCROOT"] {
             assert_eq!(
-                AttachmentRelation::new(label.try_into().unwrap()),
+                AttachmentRelation::new(label.try_into()?),
                 Err(RootRelationUnderHost {
-                    label: GrammaticalRelationType::new(label).unwrap()
+                    label: GrammaticalRelationType::new(label)?
                 }),
                 "{label}"
             );
         }
         for label in ["NMOD", "ROOTS", "DEP"] {
             assert_eq!(
-                AttachmentRelation::new(label.try_into().unwrap())
+                AttachmentRelation::new(label.try_into()?)
                     .map(|relation| relation.as_relation().as_str().to_owned()),
                 Ok(label.to_owned())
             );
         }
+        Ok(())
     }
 }

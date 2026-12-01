@@ -1,17 +1,6 @@
 // Test code is exempt from this crate's `deny`-level panic lints,
 // see `docs/panic-audit/talkbank-parser-re2c.md`.
 #![cfg_attr(docsrs, feature(doc_cfg, doc_auto_cfg))]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::todo,
-        clippy::unimplemented
-    )
-)]
 #![deny(missing_docs)]
 
 //! re2c-based CHAT parser and lexer.
@@ -29,10 +18,22 @@
 //!   narrow parser tests
 //! - [`lexer`] exposes start-condition constants for targeted tier/body lexing
 //!
-//! Lower-level AST/conversion/test-helper modules remain reachable for this
-//! crate's own tests and benchmarks, but they are intentionally hidden from the
-//! public docs because they are backend implementation details rather than
-//! first-wave supported entry points.
+//! The native AST and its conversion to the shared model are crate-private:
+//! a whole-file parse is public only through the shared parse funnel
+//! ([`parser::parse_chat_file_to_model`], or [`talkbank_model::ChatParser`]),
+//! which records every reported error on the model, so no caller can obtain
+//! model values from a parse whose diagnostics were dropped. The AST's own
+//! invariants (private fields, parser-owned grouping) are therefore held
+//! inside this crate, where the examples in its docs are illustrations, not
+//! doctests:
+//!
+//! ```compile_fail,E0603
+//! use talkbank_parser_re2c::ast::ChatFile;
+//! ```
+//!
+//! ```compile_fail,E0603
+//! use talkbank_parser_re2c::convert::dependent_tier_to_model;
+//! ```
 //!
 //! # Example
 //!
@@ -49,13 +50,10 @@
 //! assert!(outcome.into_option().is_some());
 //! ```
 
-#[doc(hidden)]
-pub mod ast;
-#[doc(hidden)]
+pub(crate) mod ast;
 #[doc(hidden)]
 pub mod chat_parser_impl;
-#[doc(hidden)]
-pub mod convert;
+pub(crate) mod convert;
 #[doc(hidden)]
 pub mod parser;
 pub mod source_text;
@@ -78,11 +76,13 @@ use token::LexResult;
 /// ```compile_fail
 /// let _ = talkbank_parser_re2c::lex_line("", usize::MAX);
 /// ```
+#[must_use]
 pub fn lex_line(input: &str, condition: lexer::StartCondition) -> LexResult<'_> {
     LexResult::lex(input, condition)
 }
 
 /// Lex a complete line from INITIAL condition.
+#[must_use]
 pub fn lex(input: &str) -> LexResult<'_> {
     lex_line(input, lexer::COND_INITIAL)
 }
@@ -108,22 +108,64 @@ pub fn lex(input: &str) -> LexResult<'_> {
 /// lexer.condition = usize::MAX;
 /// ```
 pub mod lexer {
-    // This DFA is generated explicitly with the pinned re2rust tool; build.rs
-    // only copies the vendored artifact into OUT_DIR. The generator emits an
-    // internal-error panic at a terminal state intended to be unreachable.
-    // Keep the allowance around the generated include rather than hand-editing
-    // generated sites. This permission is not a proof of lexer panic freedom.
-    #![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
-
     mod input;
+    pub use dfa::StartCondition;
     use input::LexerInput;
-    mod start;
-    pub use start::StartCondition;
 
     // Generated lexer.rs will use crate::token::Token directly.
     const NONE: usize = usize::MAX;
 
-    include!(concat!(env!("OUT_DIR"), "/lexer.rs"));
+    // Reason: the DFA is re2rust's output (an external tool we cannot change),
+    // generated explicitly with the pinned tool; build.rs only copies the
+    // vendored artifact into OUT_DIR. The generator emits a `continue` after
+    // every state transition, `match` over single bytes, sign casts on its
+    // tags. The DFA block in lexer.re has its own scoped exception for the
+    // generator's hard fault on an invalid numeric state. The start-condition
+    // constructor uses the ordinary panic lint.
+    #[allow(
+        clippy::needless_continue,
+        clippy::single_match_else,
+        clippy::match_same_arms,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::redundant_else,
+        clippy::branches_sharing_code,
+        clippy::doc_markdown,
+        clippy::unreadable_literal,
+        clippy::too_many_lines,
+        clippy::must_use_candidate,
+        clippy::missing_const_for_fn,
+        clippy::if_not_else,
+        clippy::elidable_lifetime_names
+    )]
+    mod dfa {
+        use super::{LexerInput, NONE};
+
+        include!(concat!(env!("OUT_DIR"), "/lexer.rs"));
+
+        // The start conditions map onto the DFA's private condition constants,
+        // so they live beside the include. This module is hand-written: the
+        // lints allowed above for the generated code are restored for it.
+        #[warn(
+            clippy::needless_continue,
+            clippy::single_match_else,
+            clippy::match_same_arms,
+            clippy::cast_sign_loss,
+            clippy::cast_possible_wrap,
+            clippy::redundant_else,
+            clippy::branches_sharing_code,
+            clippy::doc_markdown,
+            clippy::unreadable_literal,
+            clippy::too_many_lines,
+            clippy::must_use_candidate,
+            clippy::missing_const_for_fn,
+            clippy::if_not_else,
+            clippy::elidable_lifetime_names
+        )]
+        mod start;
+        pub use start::StartCondition;
+    }
+    pub use dfa::{Lexer, LexerSpan};
 
     // Re-export condition constants for start-state-based entry points.
     // Consumers can start the lexer in a specific condition to parse
@@ -140,13 +182,13 @@ pub mod lexer {
     pub const COND_PHO_CONTENT: StartCondition = StartCondition::PhoContent;
     /// Start condition for `%sin` tier content.
     pub const COND_SIN_CONTENT: StartCondition = StartCondition::SinContent;
-    /// %wor uses MAIN_CONTENT, same word rules as main tier.
+    /// %wor uses `MAIN_CONTENT`, same word rules as main tier.
     pub const COND_WOR_CONTENT: StartCondition = StartCondition::MainContent;
     /// Start condition for generic dependent-tier text content.
     pub const COND_TIER_CONTENT: StartCondition = StartCondition::TierContent;
-    /// %com: text_with_bullets_and_pics (adds inline_pic to TIER_CONTENT).
+    /// %com: `text_with_bullets_and_pics` (adds `inline_pic` to `TIER_CONTENT`).
     pub const COND_COM_CONTENT: StartCondition = StartCondition::ComContent;
-    /// User-defined tiers (%x*): text_with_bullets.
+    /// User-defined tiers (%x*): `text_with_bullets`.
     pub const COND_USER_TIER_CONTENT: StartCondition = StartCondition::UserTierContent;
     /// Start condition for generic structured-header content.
     pub const COND_HEADER_CONTENT: StartCondition = StartCondition::HeaderContent;
@@ -163,6 +205,7 @@ pub mod lexer {
 }
 
 /// Build-time fingerprint of this crate's own complete source tree.
+///
 /// Includes parser recovery and conversion code; re2c also includes its
 /// authored and vendored lexer. No sibling checkout is read at build time.
 pub const SOURCE_FINGERPRINT: &str = env!("TALKBANK_PARSER_SOURCE_FINGERPRINT");

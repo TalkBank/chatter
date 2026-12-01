@@ -198,6 +198,16 @@ impl ReportDestination {
 mod tests {
     use super::*;
 
+    /// Guards: A hash-bucket collision cannot fabricate a source/destination alias.
+    /// Kind: contract
+    /// Not a type: ReportInputs indexes retained source identities by hash but resolves bucket
+    ///   candidates through actual file identity before refusing a destination. Hash equality
+    ///   carries bucket membership alone. Two distinct actual temporary files deliberately placed
+    ///   in the same lookup bucket must leave the destination admissible.
+    /// State: Two unique temporary files and actual same_file handles establish distinct filesystem
+    ///   identities behind the deliberately colliding bucket.
+    /// Concurrency: The handles and files belong exclusively to this test with no concurrent
+    ///   replacement.
     #[test]
     fn identity_hash_collision_does_not_reject_a_distinct_destination()
     -> Result<(), Box<dyn std::error::Error>> {

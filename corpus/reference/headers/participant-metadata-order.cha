@@ -1,0 +1,18 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Robin Target_Child, MOT Wren Mother, FAT Cedar Father, GRA Hazel Grandmother, INV Finch Investigator
+@ID:	eng|sample|INV|||||Investigator|||
+@ID:	eng|sample|MOT|35;|female|||Mother|||
+@ID:	eng|sample|CHI|4;02.03|female|||Target_Child|||
+@ID:	eng|sample|GRA|64;00.|female|||Grandmother|||
+@ID:	eng|sample|FAT||male|||Father|||
+@Birth of CHI:	17-FEB-2018
+@Birth of GRA:	29-JUL-1960
+@Birthplace of MOT:	Seattle
+@L1 of FAT:	eng
+@Comment:	IDs have a different order from declarations.
+*INV:	who found the book ?
+*CHI:	I did .
+*GRA:	we put it back .
+@End

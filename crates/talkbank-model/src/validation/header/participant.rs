@@ -63,6 +63,7 @@ const VALID_PARTICIPANT_ROLES: &[&str] = &[
 ///
 /// Matching is exact and case-sensitive because canonical role strings are
 /// serialized and validated as stable header tokens.
+#[must_use]
 pub fn is_allowed_participant_role(role: &str) -> bool {
     VALID_PARTICIPANT_ROLES.contains(&role)
 }

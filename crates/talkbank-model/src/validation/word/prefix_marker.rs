@@ -43,7 +43,7 @@
 
 use crate::model::Word;
 use crate::model::content::word::WordCategory;
-use crate::{ErrorCode, ErrorSink, ParseError, Severity};
+use crate::{ErrorCode, ErrorSink, ParseError};
 
 use super::language::LanguageResolution;
 use super::language::mixed_language_allows_prefix_marker;
@@ -93,7 +93,7 @@ impl PrefixMarkerPosition {
 
     /// Admit only a position that the positional rule can diagnose.
     /// Language eligibility is a separate rule for the remaining positions.
-    fn illegal(self) -> Option<IllegalPrefixMarkerPosition> {
+    const fn illegal(self) -> Option<IllegalPrefixMarkerPosition> {
         match self {
             Self::Standalone => Some(IllegalPrefixMarkerPosition::Standalone),
             Self::Initial => Some(IllegalPrefixMarkerPosition::Initial),
@@ -112,7 +112,7 @@ enum IllegalPrefixMarkerPosition {
 
 impl IllegalPrefixMarkerPosition {
     /// How the diagnostic describes an illegal position.
-    fn describe_illegal(self) -> &'static str {
+    const fn describe_illegal(self) -> &'static str {
         match self {
             Self::Standalone => "stands alone as a word",
             Self::Initial => "opens the word",
@@ -137,7 +137,6 @@ pub(crate) fn check_prefix_marker_position(word: &Word, errors: &impl ErrorSink)
     errors.report(
         ParseError::at_location(
             ErrorCode::PrefixMarkerIllegalPosition,
-            Severity::Error,
             word.location,
             format!(
                 "\"{cleaned}\" is not a legal word: the prefix marker {}",
@@ -168,7 +167,7 @@ pub(crate) fn check_prefix_marker_language(
     resolution: &LanguageResolution,
     errors: &impl ErrorSink,
 ) {
-    if word.category == Some(WordCategory::Omission) {
+    if word.category() == Some(&WordCategory::Omission) {
         return;
     }
 
@@ -189,7 +188,6 @@ pub(crate) fn check_prefix_marker_language(
     errors.report(
         ParseError::at_location(
             ErrorCode::PrefixMarkerLanguageNotAllowed,
-            Severity::Error,
             word.location,
             format!(
                 "\"{cleaned}\" is not a legal word in language(s) \"{}\": the \
@@ -235,12 +233,26 @@ mod tests {
     use super::*;
 
     /// A word with no marker has no position at all, rather than a default one.
+    /// Guards: A marker-free word has no prefix position.
+    /// Kind: policy
+    /// Not a type: Closed position variants and the narrower illegal-position enum separate
+    ///   classification from diagnostic construction. The kelev spelling must produce absence
+    ///   before any positional policy runs.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_word_without_the_marker_has_no_position() {
         assert_eq!(PrefixMarkerPosition::of("kelev"), None);
     }
 
     /// The bare marker classifies as standalone.
+    /// Guards: A single hash classifies as standalone.
+    /// Kind: policy
+    /// Not a type: Closed position variants and the narrower illegal-position enum separate
+    ///   classification from diagnostic construction. The one-byte marker spelling selects
+    ///   standalone before initial and final precedence.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn the_bare_marker_is_standalone() {
         assert_eq!(
@@ -254,6 +266,13 @@ mod tests {
     /// Guards the precedence order: `##` opens with a marker AND ends with
     /// one, and calling it `Initial` would produce a diagnostic that talks
     /// about a stem the word does not have.
+    /// Guards: Repeated bare markers retain the standalone position.
+    /// Kind: policy
+    /// Not a type: Closed position variants and the narrower illegal-position enum separate
+    ///   classification from diagnostic construction. The two-hash input must outrank its
+    ///   simultaneous initial and final appearances.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_word_of_only_markers_is_standalone() {
         assert_eq!(
@@ -263,6 +282,13 @@ mod tests {
     }
 
     /// The sanctioned Hebrew construct classifies as final.
+    /// Guards: A marker following lexical characters classifies as final.
+    /// Kind: policy
+    /// Not a type: Closed position variants and the narrower illegal-position enum separate
+    ///   classification from diagnostic construction. The Hebrew ha hash spelling uses the
+    ///   sanctioned positional category.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_trailing_marker_is_final() {
         assert_eq!(
@@ -272,6 +298,13 @@ mod tests {
     }
 
     /// A leading marker classifies as initial.
+    /// Guards: A marker preceding lexical characters classifies as initial.
+    /// Kind: policy
+    /// Not a type: Closed position variants and the narrower illegal-position enum separate
+    ///   classification from diagnostic construction. The hash dog spelling selects the illegal
+    ///   initial category.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_leading_marker_is_initial() {
         assert_eq!(
@@ -281,6 +314,13 @@ mod tests {
     }
 
     /// A word both opening and closing with markers takes the initial verdict.
+    /// Guards: An opening marker takes precedence over a closing marker.
+    /// Kind: policy
+    /// Not a type: Closed position variants and the narrower illegal-position enum separate
+    ///   classification from diagnostic construction. The hash dog hash spelling exercises
+    ///   classification precedence on two positions.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_marker_at_both_ends_is_initial() {
         assert_eq!(
@@ -290,6 +330,13 @@ mod tests {
     }
 
     /// BermanLong's glued form classifies as internal.
+    /// Guards: Markers surrounded by lexical characters classify as internal.
+    /// Kind: policy
+    /// Not a type: Closed position variants and the narrower illegal-position enum separate
+    ///   classification from diagnostic construction. The mi hash ha hash shuk spelling retains the
+    ///   corpus-supported internal policy.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn markers_between_characters_are_internal() {
         assert_eq!(
@@ -299,6 +346,13 @@ mod tests {
     }
 
     /// Exactly the two never-legal positions are rejected on position alone.
+    /// Guards: Only standalone and initial variants admit positional violations.
+    /// Kind: policy
+    /// Not a type: Closed position variants and the narrower illegal-position enum separate
+    ///   classification from diagnostic construction. The exhaustive conversion policy must
+    ///   withhold diagnostics for final and internal variants.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn only_standalone_and_initial_are_illegal_positions() {
         assert_eq!(

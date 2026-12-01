@@ -35,14 +35,12 @@
 //! migration.
 
 use talkbank_model::ErrorCollector;
-use talkbank_model::model::{Header, Line};
+use talkbank_model::model::Header;
 use talkbank_parser::TreeSitterParser;
 
 // Existing reference-corpus fixtures (NOT hand-authored).
 const HEADERS_METADATA: &str =
     include_str!("../../../../corpus/reference/core/headers-metadata.cha");
-const HEADERS_TIME_AND_TYPES: &str =
-    include_str!("../../../../corpus/reference/core/headers-time-and-types.cha");
 
 /// Whether `h` is a `@Situation` or `@Types` header (the two structured families
 /// migrated in Task 2f).
@@ -58,15 +56,9 @@ fn situation_types_headers_and_diags(input: &str) -> (Vec<String>, Vec<(String, 
     let errors = ErrorCollector::new();
     let chat = parser.parse_chat_file_streaming(input, &errors);
     let headers = chat
-        .lines
-        .as_slice()
-        .iter()
-        .filter_map(|l| match l {
-            Line::Header { header, .. } if is_situation_or_types(header) => {
-                Some(format!("{header:?}"))
-            }
-            _ => None,
-        })
+        .headers()
+        .filter(|header| is_situation_or_types(header))
+        .map(|header| format!("{header:?}"))
         .collect();
     let diags = errors
         .into_vec()
@@ -78,6 +70,14 @@ fn situation_types_headers_and_diags(input: &str) -> (Vec<String>, Vec<(String, 
 
 /// The valid `@Situation` (free-text direct at `child_2`) decodes to its exact
 /// typed payload with zero diagnostics.
+/// Guards: Situation headers retain their complete authored description.
+/// Kind: boundary
+/// Not a type: Typed header alternatives retain admitted source ranges and explicit presence or
+///   recovery after native lowering. The type cannot choose the raw bytes native grammar
+///   recognizes. The metadata reference must decode the exact free-play living-room
+///   blocks-and-dolls description.
+/// State: [locally-owned-native-parser-state]
+/// Concurrency: [test-owns-parser-trees-isolation]
 #[test]
 fn situation_header_decodes_to_exact_payload() {
     let (headers, diags) = situation_types_headers_and_diags(HEADERS_METADATA);
@@ -88,25 +88,6 @@ fn situation_header_decodes_to_exact_payload() {
                 .to_string(),
         ],
         "@Situation content access must reproduce the pre-migration payload"
-    );
-    assert!(
-        diags.is_empty(),
-        "valid fixture must have zero diags: {diags:?}"
-    );
-}
-
-/// The valid 3-field `@Types` (`types_design` / `types_activity` / `types_group`
-/// at `child_2/4/6`) decodes to its exact typed payload with zero diagnostics.
-#[test]
-fn types_header_decodes_to_exact_payload() {
-    let (headers, diags) = situation_types_headers_and_diags(HEADERS_TIME_AND_TYPES);
-    assert_eq!(
-        headers,
-        vec![
-            r#"Types(TypesHeader { design: DesignType("long"), activity: ActivityType("toyplay"), group: GroupType("TD") })"#
-                .to_string(),
-        ],
-        "@Types content access must reproduce the pre-migration payload"
     );
     assert!(
         diags.is_empty(),

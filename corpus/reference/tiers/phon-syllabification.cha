@@ -5,30 +5,32 @@
 @ID:	nld|corpus|CHI|2;00.||||Child|||
 @ID:	nld|corpus|MOT|||||Mother|||
 @Comment:	Phon project phonological syllabification and alignment tiers
-@Comment:	Constructs: x_dependent_tier (Phon %xmodsyl, %xphosyl, %xphoaln)
+@Comment:	Exercises canonical Phon syllabification and alignment tiers
 @Comment:	Synthesized from phon-data Dutch/CLPF corpus examples
 *CHI:	aap .
 %mod:	ˈap
 %pho:	ˈɑp
-%xmodsyl:	ˈa:Np:C
-%xphosyl:	ˈɑ:Np:C
-%xphoaln:	a↔ɑ,p↔p
+%modsyl:	ˈa:Np:C
+%phosyl:	ˈɑ:Np:C
+%phoaln:	a↔ɑ,p↔p
 *CHI:	appel .
 %mod:	ˈɑpəl
 %pho:	ˈɑpow
-%xmodsyl:	ˈɑ:Np:Oə:Nl:C
-%xphosyl:	ˈɑ:Np:Oo:Nw:C
-%xphoaln:	ɑ↔ɑ,p↔p,ə↔o,l↔w
+%modsyl:	ˈɑ:Np:Oə:Nl:C
+%phosyl:	ˈɑ:Np:Oo:Nw:C
+%phoaln:	ɑ↔ɑ,p↔p,ə↔o,l↔w
 *CHI:	ballon .
 %mod:	bɑˈlɔn
 %pho:	ˈplɔm
-%xmodsyl:	b:Oɑ:Nˈl:Oɔ:Nn:C
-%xphosyl:	ˈp:Ol:Oɔ:Nm:C
-%xphoaln:	b↔p,ɑ↔∅,l↔l,ɔ↔ɔ,n↔m
+%modsyl:	b:Oɑ:Nˈl:Oɔ:Nn:C
+%phosyl:	ˈp:Ol:Oɔ:Nm:C
+%phoaln:	b↔p,ɑ↔∅,l↔l,ɔ↔ɔ,n↔m
 *MOT:	muts ja .
 %mod:	ˈmœts ˈja
 %pho:	ˈmʉst ˈjɛ
-%xmodsyl:	ˈm:Oœ:Nt:Cs:R ˈj:Oa:N
-%xphosyl:	ˈm:Oʉ:Ns:Ct:C ˈj:Oɛ:N
-%xphoaln:	m↔m,œ↔ʉ,t↔s,s↔t j↔j,a↔ɛ
+%modsyl:	ˈm:Oœ:Nt:Cs:R ˈj:Oa:N
+%phosyl:	ˈm:Oʉ:Ns:Ct:C
+	  ˈj:Oɛ:N
+%phoaln:	m↔m,œ↔ʉ,t↔s,s↔t
+	j↔j,a↔ɛ
 @End

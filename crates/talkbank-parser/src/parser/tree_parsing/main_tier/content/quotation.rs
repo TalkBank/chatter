@@ -3,20 +3,22 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#QuotationFollows_Linker>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
 
 use crate::error::ErrorSink;
-use crate::generated_traversal::{
-    AsRawNode, QuotationNode, QuotationWithOptionalAnnotationsNode, SlotView, SourceBound,
+use crate::generated_views::{
+    AsRawNode, QuotationNode, QuotationWithOptionalAnnotationsNode, SourceBound,
 };
 use crate::model::UtteranceContent;
 use talkbank_model::ParseOutcome;
 
-use super::group::{contents_of, parse_group_contents};
+use super::group::lower_bracketed_contents;
+use super::recovery::{Bracketed, Flank, keep_view_beside};
+use crate::generated_views::BaseAnnotationsNode;
 use crate::parser::node_span::span_of;
-use crate::parser::tree_parsing::parser_helpers::surface_displaced;
+use crate::parser::typed_cst::{optional_view_member, report_admission, required_view_member};
 
 /// Parse a bare `quotation` node.
 ///
@@ -34,133 +36,76 @@ use crate::parser::tree_parsing::parser_helpers::surface_displaced;
 fn parse_quotation_content<'tree>(
     typed: SourceBound<'tree, '_, QuotationNode<'tree>>,
     errors: &impl ErrorSink,
+    past: &mut Flank,
 ) -> ParseOutcome<crate::model::Quotation> {
-    let node = typed.raw_node();
-    let source = typed.source();
-    let Ok(associated) = crate::parser::typed_cst::report_admission(
-        crate::parser::typed_cst::extract_inner(typed)
-            .and_then(|children| children.admit_ranges().map_err(Into::into)),
-        typed.raw_node(),
-        source,
+    const RULE: &str = "quotation";
+    let view =
+        crate::generated_views::quotation::SourceView::of(typed).map_err(crate::CstFailure::from);
+    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+        return ParseOutcome::Rejected;
+    };
+    let fields = view.body();
+    lower_bracketed_contents(
+        view.walk(),
+        fields.contents(),
+        fields.right_double_quote(),
+        RULE,
         errors,
-    ) else {
-        return ParseOutcome::Rejected;
-    };
-    let children = associated.children();
-
-    let SlotView::Present(contents) = children.child_1.slot.view();
-    let group_items = match contents_of(*contents, errors) {
-        Some(contents) => parse_group_contents(&contents, errors),
-        None => ParseOutcome::Rejected,
-    };
-    surface_displaced(&children.unexpected, "quotation", source, errors);
-
-    let ParseOutcome::Parsed(group_items) = group_items else {
-        return ParseOutcome::Rejected;
-    };
-    if group_items.is_empty() {
-        return ParseOutcome::rejected();
-    }
-
-    let bracketed = crate::model::BracketedContent::new(group_items);
-    let span = span_of(node);
-    let quotation = crate::model::Quotation::new(span, bracketed);
-    ParseOutcome::parsed(quotation)
+        past,
+    )
+    .map(|body| crate::model::Quotation::new(span_of(typed.raw_node()), body))
 }
 
-/// Parse `quotation_with_optional_annotations`: a quotation that may carry
-/// scoped annotations.
-///
-/// # Why this exists
-///
-/// Until 2026-08-26 `content_item` offered a BARE `quotation`, so a quotation
-/// followed by a scoped annotation had no production to reduce into and the
-/// whole region became an ERROR node. The CHAT maintainer hit it on a real
-/// transcript, where the ERROR-text classifier then blamed the quotes. Real
-/// CLAN CHECK accepts the construct, so this is CHECK parity.
-///
-/// # It reads the GENERATED typed children, not `node.kind()`
-///
-/// The first version of this function hand-walked `0..child_count` matching
-/// `child.kind()`, which root `AGENTS.md` design rule 6 bans and which cost
-/// two defects immediately: a bare `QUOTATION` identifier that Rust read as a
-/// BINDING pattern (so every child reached the quotation parser), and no
-/// MISSING check, because a tree-sitter MISSING placeholder carries the
-/// EXPECTED `kind()` with a zero-length span and therefore passes a `kind`
-/// comparison as if real.
-///
-/// [`NodeSlot`] answers both. It distinguishes `Present` from `Missing`,
-/// `Error`, `Unexpected` and `Absent`, so a fabricated quotation is not
-/// constructible here; and the extractor's `unexpected` sink is documented as
-/// never dropped, which is what the hand-written catch-all was standing in
-/// for. The caller hands in the typed node the `content_item` choice already
-/// proved, so there is no kind to re-check on the way in either.
-///
-/// # It delegates rather than duplicating, in both directions
-///
-/// The quotation itself goes through [`parse_quotation_content`], and the
-/// annotations are folded by `fold_marker_chain`, the single owner of "what
-/// happens when an annotation attaches to a content item". That is what makes
-/// the bare and annotated forms agree by construction, and it is why teaching
-/// `fold_marker_chain` to promote `Quotation` to `AnnotatedQuotation` was the
-/// whole of the model-side change.
-///
-/// [`NodeSlot`]: crate::generated_traversal::NodeSlot
+/// Fold optional source-bound annotations over one admitted quotation.
 pub(crate) fn parse_quotation_with_annotations_content<'tree>(
     typed: SourceBound<'tree, '_, QuotationWithOptionalAnnotationsNode<'tree>>,
     errors: &impl ErrorSink,
+) -> Bracketed<UtteranceContent> {
+    let mut past = Flank::none();
+    let outcome = parse_quotation_with_annotations_content_inner(typed, errors, &mut past);
+    Bracketed::new(outcome, past)
+}
+
+/// [`parse_quotation_with_annotations_content`], placing the stretches beside the item in `past`.
+fn parse_quotation_with_annotations_content_inner<'tree>(
+    typed: SourceBound<'tree, '_, QuotationWithOptionalAnnotationsNode<'tree>>,
+    errors: &impl ErrorSink,
+    past: &mut Flank,
 ) -> ParseOutcome<UtteranceContent> {
-    let node = typed.raw_node();
-    let source = typed.source();
-    let Ok(associated) = crate::parser::typed_cst::report_admission(
-        crate::parser::typed_cst::extract_inner(typed)
-            .and_then(|children| children.admit_ranges().map_err(Into::into)),
-        typed.raw_node(),
-        source,
-        errors,
-    ) else {
+    const RULE: &str = "quotation_with_optional_annotations";
+    let view = crate::generated_views::quotation_with_optional_annotations::SourceView::of(typed)
+        .map_err(crate::CstFailure::from);
+    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
         return ParseOutcome::Rejected;
     };
-    let children = associated.children();
-    // Reported before any early return: a child that filled no grammar
-    // position is a fact about the input whether or not the rest parses.
-    surface_displaced(
-        &children.unexpected,
-        "quotation_with_optional_annotations",
-        source,
-        errors,
-    );
-
-    // The required wrapper is present; nested payload validity stays separate.
-    let SlotView::Present(quotation) = children.quotation.slot.view();
-    let ParseOutcome::Parsed(content) = parse_quotation_content(*quotation, errors) else {
-        // The inner parser has already reported why; propagate rather than
-        // inventing an empty quotation to hang the annotations on.
-        return ParseOutcome::rejected();
+    let fields = view.body();
+    let selected = required_view_member::<QuotationNode>(fields.quotation(), RULE, "quotation");
+    let Ok(quotation) = report_admission(selected, typed.raw_node(), typed.source(), errors) else {
+        return ParseOutcome::Rejected;
     };
-
-    // `annotations` is ONE optional slot, so there is no accumulator that a
-    // second `base_annotations` child could silently overwrite. The hand-written
-    // loop assigned into a `Vec` and carried no note saying why that was safe.
-    let markers = match children.annotations.slot.as_ref() {
-        Some(slot) => match slot.view() {
-            SlotView::Present(annotations) => {
-                super::super::annotations::parse_scoped_annotations(*annotations, errors)
-            }
-            // Present-but-unusable (ERROR): the quotation still stands, and
-            // recovery remains explicit despite source admission.
-            SlotView::Error(_) => Ok(Vec::new()),
-            SlotView::Absent(never) => match never {},
-        },
-        // Genuinely absent: a bare quotation, which folds to itself.
+    past.append(keep_view_beside(
+        view.walk(),
+        RULE,
+        quotation.raw_node().byte_range(),
+        errors,
+    ));
+    let ParseOutcome::Parsed(content) = parse_quotation_content(quotation, errors, past) else {
+        return ParseOutcome::Rejected;
+    };
+    let annotations =
+        optional_view_member::<BaseAnnotationsNode>(fields.annotations(), RULE, "annotations");
+    let Ok(annotations) = report_admission(annotations, typed.raw_node(), typed.source(), errors)
+    else {
+        return ParseOutcome::Rejected;
+    };
+    let markers = match annotations {
+        Some(node) => super::super::annotations::parse_scoped_annotations(node, errors),
         None => Ok(Vec::new()),
     };
-
     let Ok(markers) = markers else {
         return ParseOutcome::Rejected;
     };
-
-    let span = span_of(node);
+    let span = span_of(typed.raw_node());
     ParseOutcome::parsed(super::marker_chain::fold_marker_chain(
         super::marker_chain::MarkerSeed::Quotation(content),
         markers,

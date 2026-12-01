@@ -181,6 +181,14 @@ impl std::fmt::Display for LongFeatureEnd {
 
 #[cfg(test)]
 mod tests {
+    /// Guards: All scoped-marker JSON forms reject empty, separated, closing-brace and non-ASCII
+    ///   labels.
+    /// Kind: wire
+    /// Not a type: Distinct scoped-label types share private lexical admission while preserving
+    ///   long-feature and nonvocal meaning. External strings must enter their shared lexical
+    ///   admission instead of forging labels.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn scoped_marker_wire_refuses_empty_and_delimited_labels() {
         use crate::{LongFeatureBegin, LongFeatureEnd, NonvocalBegin, NonvocalEnd, NonvocalSimple};

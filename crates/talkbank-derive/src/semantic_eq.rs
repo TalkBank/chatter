@@ -4,7 +4,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 
 use crate::bindings::TypeArguments;
-use crate::field_plan::{BodyPlan, InputPlan, Semantic};
+use crate::field_plan::{BodyPlan, InputPlan, PatternUse, Semantic};
 
 /// Emit equality without reparsing metadata or reconstructing bindings.
 pub(crate) fn impl_semantic_eq(input: &InputPlan<Semantic>) -> TokenStream {
@@ -25,8 +25,8 @@ pub(crate) fn impl_semantic_eq(input: &InputPlan<Semantic>) -> TokenStream {
         }
         BodyPlan::Enum(variants) => {
             let arms = variants.iter().map(|variant| {
-                let left = variant.fields.pattern(&variant.name, false, false);
-                let right = variant.fields.pattern(&variant.name, true, false);
+                let left = variant.fields.pattern(&variant.name, PatternUse::Left);
+                let right = variant.fields.pattern(&variant.name, PatternUse::Right);
                 let comparisons = variant.fields.active().map(|field| {
                     let left = &field.left;
                     let right = &field.right;

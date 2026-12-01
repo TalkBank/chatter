@@ -2,7 +2,7 @@
 //! These are output and wire contracts, not extra CHAT parsing or validity claims.
 
 use std::path::Path;
-use talkbank_model::model::{ChatFile, Header, SesValue, WriteChat};
+use talkbank_model::model::{Header, SesValue, WriteChat};
 
 /// The four SES variants remain distinct in the witness inventory, especially
 /// unsupported source text versus an absent optional ID field.
@@ -16,7 +16,11 @@ pub(super) struct HeaderWitnesses {
 }
 
 impl HeaderWitnesses {
-    pub(super) fn observe(&mut self, file: &ChatFile, path: &Path) {
+    pub(super) fn observe(
+        &mut self,
+        file: &(impl talkbank_model::ReadChatFile + ?Sized),
+        path: &Path,
+    ) {
         for header in file.headers() {
             let mut output = String::new();
             header

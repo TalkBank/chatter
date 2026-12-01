@@ -2,15 +2,15 @@
 //!
 //! This crate wires together parser initialization, cache management, diagnostics,
 //! requests, and LSP feature handlers (`hover`, `inlay hints`, `diagnostics`, etc.).
-//! The backend maintains shared mutable state (`Backend`) and reuses `UnifiedCache`
+//! The backend maintains shared mutable state (`Backend`) and reuses `CachePool`
 //! / validation artifacts across feature handlers so they avoid re-parsing.
 //!
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 pub mod chat_file_cache;
 pub(crate) mod chat_ops;
@@ -24,7 +24,7 @@ pub(crate) mod participants;
 pub mod utils;
 
 mod capabilities;
-mod documents;
+pub(crate) mod documents;
 mod requests;
 mod state;
 

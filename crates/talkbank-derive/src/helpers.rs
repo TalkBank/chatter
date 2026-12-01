@@ -6,8 +6,8 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use crate::bindings::IdentifierName;
 use syn::Fields;
@@ -124,6 +124,11 @@ fn option_inner(ty: &syn::Type) -> Option<&syn::Type> {
     };
     args.args.iter().find_map(|arg| match arg {
         syn::GenericArgument::Type(inner) => Some(inner),
-        _ => None,
+        syn::GenericArgument::Lifetime(_)
+        | syn::GenericArgument::Const(_)
+        | syn::GenericArgument::AssocType(_)
+        | syn::GenericArgument::AssocConst(_)
+        | syn::GenericArgument::Constraint(_)
+        | _ => None,
     })
 }

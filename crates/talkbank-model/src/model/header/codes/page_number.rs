@@ -68,6 +68,14 @@ mod tests {
     use super::PageNumber;
     use crate::model::WriteChat;
 
+    /// Guards: Page constructors and JSON reject signs, Unicode digits, whitespace and embedded
+    ///   controls.
+    /// Kind: wire
+    /// Not a type: `PageNumber` privately retains a nonempty ASCII-digit spelling and every import
+    ///   uses its fallible constructor. External strings need digit admission before they can
+    ///   acquire the private representation.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn page_number_wire_rejects_non_decimal_text() {
         for text in [
@@ -81,6 +89,13 @@ mod tests {
         }
     }
 
+    /// Guards: Page JSON rejects null, booleans, numbers, arrays and objects.
+    /// Kind: wire
+    /// Not a type: `PageNumber` privately retains a nonempty ASCII-digit spelling and every import
+    ///   uses its fallible constructor. The outside JSON value kind is unknown before serde
+    ///   admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn page_number_wire_requires_a_string() {
         for value in [
@@ -94,22 +109,32 @@ mod tests {
         }
     }
 
+    /// Guards: Page admission preserves leading zeros and arbitrarily large digit strings through
+    ///   CHAT and JSON.
+    /// Kind: policy
+    /// Not a type: `PageNumber` privately retains a nonempty ASCII-digit spelling and every import
+    ///   uses its fallible constructor. The lexical identifier intentionally has no machine-integer
+    ///   bound and must preserve its raw digits.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn page_number_admission_preserves_digit_spelling_without_numeric_limits() {
+    fn page_number_admission_preserves_digit_spelling_without_numeric_limits()
+    -> Result<(), Box<dyn std::error::Error>> {
         for text in [
             "0",
             "42",
             "00042",
             "184467440737095516160000000000000000000000",
         ] {
-            let page = PageNumber::new(text).unwrap();
+            let page = PageNumber::new(text)?;
             assert_eq!(page.as_str(), text);
             assert_eq!(page.to_chat_string(), text);
-            let wire = serde_json::to_value(&page).unwrap();
+            let wire = serde_json::to_value(&page)?;
             assert_eq!(wire, serde_json::json!(text));
-            assert_eq!(serde_json::from_value::<PageNumber>(wire).unwrap(), page);
-            assert_eq!(PageNumber::try_from(text).unwrap(), page);
-            assert_eq!(PageNumber::try_from(text.to_owned()).unwrap(), page);
+            assert_eq!(serde_json::from_value::<PageNumber>(wire)?, page);
+            assert_eq!(PageNumber::try_from(text)?, page);
+            assert_eq!(PageNumber::try_from(text.to_owned())?, page);
         }
+        Ok(())
     }
 }

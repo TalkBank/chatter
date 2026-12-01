@@ -6,13 +6,13 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use crate::backend::LspBackendError;
-use crate::backend::utils::LineIndex;
-use crate::highlight::{HighlightConfig, TokenType};
+use crate::backend::utils::{LineCursor, LineIndex, protocol_lines};
+use crate::highlight::{HighlightConfig, HighlightedText, TokenType};
 use tower_lsp::lsp_types::*;
 
 /// Lift a stringly error from the `tree-sitter-highlight` boundary into
@@ -23,9 +23,120 @@ fn lift_highlight_error(reason: String) -> LspBackendError {
     LspBackendError::HighlightFailed { reason }
 }
 
+// A single declaration assigns every representable kind its legend position.
+// There is no separately authored numeric index or independently sized table.
+macro_rules! semantic_legend {
+    ($($kind:ident => $wire:expr),+ $(,)?) => {
+        enum LegendKind { $($kind),+ }
+        impl LegendKind {
+            fn legend() -> Vec<SemanticTokenType> { vec![$($wire),+] }
+        }
+    };
+}
+
+semantic_legend! {
+    Keyword => SemanticTokenType::KEYWORD,
+    Variable => SemanticTokenType::VARIABLE,
+    String => SemanticTokenType::STRING,
+    Comment => SemanticTokenType::COMMENT,
+    Type => SemanticTokenType::TYPE,
+    Operator => SemanticTokenType::OPERATOR,
+    Number => SemanticTokenType::NUMBER,
+    Function => SemanticTokenType::FUNCTION,
+    Tag => SemanticTokenType::new("tag"),
+    Punctuation => SemanticTokenType::new("punctuation"),
+    Error => SemanticTokenType::new("error"),
+}
+
+impl From<TokenType> for LegendKind {
+    fn from(token: TokenType) -> Self {
+        match token {
+            TokenType::Keyword | TokenType::KeywordDirective => Self::Keyword,
+            TokenType::Variable => Self::Variable,
+            TokenType::String | TokenType::StringSpecial => Self::String,
+            TokenType::Comment => Self::Comment,
+            TokenType::Type | TokenType::TypeBuiltin => Self::Type,
+            TokenType::Operator => Self::Operator,
+            TokenType::Number => Self::Number,
+            TokenType::Function => Self::Function,
+            TokenType::Tag => Self::Tag,
+            TokenType::Punctuation => Self::Punctuation,
+            TokenType::Error => Self::Error,
+        }
+    }
+}
+
 /// Semantic tokens provider
 pub struct SemanticTokensProvider {
     config: HighlightConfig,
+}
+
+enum TokenSelection {
+    Full,
+    Overlapping { start: usize, end: usize },
+}
+
+impl TokenSelection {
+    fn includes(&self, capture: &HighlightedText<'_>) -> bool {
+        match *self {
+            Self::Full => true,
+            Self::Overlapping { start, end } => capture.end() > start && capture.start() < end,
+        }
+    }
+}
+
+/// Encode the ordered capture stream using the geometry of its exact source.
+struct TokenEncoder<'index, 'source> {
+    index: &'index LineIndex<'source>,
+    previous: Option<LineCursor<'source>>,
+    tokens: Vec<SemanticToken>,
+}
+
+impl TokenEncoder<'_, '_> {
+    fn append(&mut self, capture: HighlightedText<'_>) -> Result<(), String> {
+        let token_type = LegendKind::from(capture.token_type()) as u32;
+        for part in protocol_lines(capture.text()) {
+            let text = part.text();
+            if text.is_empty() {
+                continue;
+            }
+
+            let offset = capture.start() + part.start();
+            if self
+                .previous
+                .is_some_and(|previous| offset < previous.offset())
+            {
+                return Err(format!(
+                    "Native highlights are out of order at byte {offset}"
+                ));
+            }
+            let cursor = self
+                .previous
+                .and_then(|previous| previous.advance_on_line(offset))
+                .or_else(|| self.index.exact_cursor(offset))
+                .ok_or_else(|| format!("Cannot encode highlight position at byte {offset}"))?;
+            let position = cursor.position();
+            let previous = self
+                .previous
+                .map_or_else(Position::default, LineCursor::position);
+            let length = u32::try_from(text.encode_utf16().count()).map_err(|_| {
+                format!("Highlight length exceeds UTF-16 wire limits at byte {offset}")
+            })?;
+            self.tokens.push(SemanticToken {
+                delta_line: position.line - previous.line,
+                delta_start: if position.line == previous.line {
+                    position.character - previous.character
+                } else {
+                    position.character
+                },
+                length,
+                token_type,
+                token_modifiers_bitset: 0,
+            });
+            self.previous = Some(cursor);
+        }
+        Ok(())
+    }
 }
 
 impl SemanticTokensProvider {
@@ -45,9 +156,9 @@ impl SemanticTokensProvider {
     /// editors receive the full CHAT token stream described in the File Format/Headers/Main Tier sections.
     pub fn semantic_tokens_full(
         &mut self,
-        text: &str,
+        index: &LineIndex<'_>,
     ) -> Result<Vec<SemanticToken>, LspBackendError> {
-        self.semantic_tokens_range(text, 0, text.len())
+        self.encode(index, TokenSelection::Full)
     }
 
     /// Highlight tokens overlapping a byte range, encoded in UTF-16 units.
@@ -56,61 +167,38 @@ impl SemanticTokensProvider {
     /// single-line tokens; clients need not advertise multiline-token support.
     pub fn semantic_tokens_range(
         &mut self,
-        text: &str,
+        index: &LineIndex<'_>,
         start_offset: usize,
         end_offset: usize,
     ) -> Result<Vec<SemanticToken>, LspBackendError> {
-        let tokens = self.config.highlight(text).map_err(lift_highlight_error)?;
-        let index = LineIndex::new(text);
-        let mut lsp_tokens = Vec::new();
-        let mut previous = Position::default();
-        for token in tokens {
-            if token.end <= start_offset || token.start >= end_offset {
-                continue;
-            }
-            for part in crate::backend::utils::protocol_lines(&text[token.start..token.end]) {
-                let content = part.text();
-                if !content.is_empty() {
-                    let position = index.offset_to_position(token.start + part.start());
-                    lsp_tokens.push(SemanticToken {
-                        delta_line: position.line - previous.line,
-                        delta_start: if position.line == previous.line {
-                            position.character - previous.character
-                        } else {
-                            position.character
-                        },
-                        length: content.encode_utf16().count() as u32,
-                        token_type: Self::token_type_to_index(token.token_type),
-                        token_modifiers_bitset: 0,
-                    });
-                    previous = position;
-                }
-            }
-        }
-        Ok(lsp_tokens)
+        self.encode(
+            index,
+            TokenSelection::Overlapping {
+                start: start_offset,
+                end: end_offset,
+            },
+        )
     }
 
-    /// Map a `TokenType` into the LSP semantic token legend index.
-    ///
-    /// The mapping keeps the LSP legend in sync with the manual’s categories (keywords, variables, strings,
-    /// comments, etc.) and includes a few custom token types (tag/punctuation/error) for CHAT-specific symbols.
-    fn token_type_to_index(token_type: TokenType) -> u32 {
-        match token_type {
-            TokenType::Keyword => 0,          // keyword
-            TokenType::KeywordDirective => 0, // keyword (directives are also keywords)
-            TokenType::Variable => 1,         // variable
-            TokenType::String => 2,           // string
-            TokenType::StringSpecial => 2,    // string (special strings still strings)
-            TokenType::Comment => 3,          // comment
-            TokenType::Type => 4,             // type
-            TokenType::TypeBuiltin => 4,      // type
-            TokenType::Operator => 5,         // operator
-            TokenType::Number => 6,           // number
-            TokenType::Function => 7,         // function
-            TokenType::Tag => 8,              // custom: tag
-            TokenType::Punctuation => 9,      // custom: punctuation
-            TokenType::Error => 10,           // custom: error
-        }
+    fn encode(
+        &mut self,
+        index: &LineIndex<'_>,
+        selection: TokenSelection,
+    ) -> Result<Vec<SemanticToken>, LspBackendError> {
+        let mut encoder = TokenEncoder {
+            index,
+            previous: None,
+            tokens: Vec::new(),
+        };
+        self.config
+            .walk(index.source(), |capture| {
+                if selection.includes(&capture) {
+                    encoder.append(capture)?;
+                }
+                Ok(())
+            })
+            .map_err(lift_highlight_error)?;
+        Ok(encoder.tokens)
     }
 
     /// Get the semantic token legend for LSP initialization.
@@ -119,19 +207,7 @@ impl SemanticTokensProvider {
     /// consistent with the manual’s semantic layers.
     pub fn legend() -> SemanticTokensLegend {
         SemanticTokensLegend {
-            token_types: vec![
-                SemanticTokenType::KEYWORD,            // 0
-                SemanticTokenType::VARIABLE,           // 1
-                SemanticTokenType::STRING,             // 2
-                SemanticTokenType::COMMENT,            // 3
-                SemanticTokenType::TYPE,               // 4
-                SemanticTokenType::OPERATOR,           // 5
-                SemanticTokenType::NUMBER,             // 6
-                SemanticTokenType::FUNCTION,           // 7
-                SemanticTokenType::new("tag"),         // 8 (custom)
-                SemanticTokenType::new("punctuation"), // 9 (custom)
-                SemanticTokenType::new("error"),       // 10 (custom)
-            ],
+            token_types: LegendKind::legend(),
             token_modifiers: vec![],
         }
     }
@@ -141,183 +217,104 @@ impl SemanticTokensProvider {
 mod tests {
     use super::*;
 
-    /// Tests semantic tokens provider creation.
+    const REFERENCE: &str = include_str!("../../../corpus/reference/core/basic-conversation.cha");
+
+    /// Guards: A range selects whole overlapping native captures and resets the delta origin.
+    /// Kind: wire
+    /// Not a type: Source-bound captures and cursors preserve provenance. The native query must
+    ///   still produce the two actual boundary headers, and the range policy must include a
+    ///   header when the request overlaps only one of its bytes.
+    /// State: The provider walks real grammar captures over the embedded reference transcript.
+    /// Concurrency: The provider and its immutable index are local to this test.
     #[test]
-    fn test_semantic_tokens_provider_creation() {
-        let result = SemanticTokensProvider::new();
+    fn semantic_token_ranges_select_complete_boundary_headers() {
+        let mut provider = SemanticTokensProvider::new().expect("native highlight configuration");
+        let index = LineIndex::new(REFERENCE);
+        let tail = REFERENCE.rfind("@End").expect("final header");
+        for (start, end, line, length) in [(1, 2, 0, 5), (tail + 1, tail + 2, 12, 4)] {
+            assert_eq!(
+                provider
+                    .semantic_tokens_range(&index, start, end)
+                    .expect("selected tokens"),
+                [SemanticToken {
+                    delta_line: line,
+                    delta_start: 0,
+                    length,
+                    token_type: LegendKind::Keyword as u32,
+                    token_modifiers_bitset: 0,
+                }],
+            );
+        }
+        let end = REFERENCE.len();
         assert!(
-            result.is_ok(),
-            "Failed to create SemanticTokensProvider: {:?}",
-            result.err()
+            provider
+                .semantic_tokens_range(&index, end, end + 1)
+                .expect("EOF range")
+                .is_empty()
         );
     }
 
-    /// Tests semantic tokens generation.
-    #[test]
-    fn test_semantic_tokens_generation() -> Result<(), String> {
-        let mut provider = SemanticTokensProvider::new()
-            .map_err(|err| format!("Failed to create SemanticTokensProvider: {err}"))?;
-
-        let text = "@UTF8\n@Begin\n*CHI:\thello .\n@End\n";
-        let tokens = provider
-            .semantic_tokens_full(text)
-            .map_err(|err| format!("Failed to generate semantic tokens: {err}"))?;
-
-        // Should have some tokens
-        assert!(!tokens.is_empty(), "No semantic tokens generated");
-        Ok(())
-    }
-
-    #[test]
-    fn test_semantic_tokens_range_subset() -> Result<(), String> {
-        let mut provider = SemanticTokensProvider::new()
-            .map_err(|err| format!("Failed to create SemanticTokensProvider: {err}"))?;
-
-        let text = "@UTF8\n@Begin\n*CHI:\thello .\n@End\n";
-        let full = provider
-            .semantic_tokens_full(text)
-            .map_err(|err| format!("Full tokens error: {err}"))?;
-
-        // Range covering only the last line "@End\n" (offset 27..32)
-        let range = provider
-            .semantic_tokens_range(text, 27, 32)
-            .map_err(|err| format!("Range tokens error: {err}"))?;
-
-        // Range should have fewer tokens than full.
-        assert!(
-            range.len() < full.len(),
-            "Range should be a subset of full tokens"
-        );
-        assert!(
-            !range.is_empty(),
-            "Range should have at least one token for @End"
-        );
-        Ok(())
-    }
-
-    /// Tests that the legend contains the expected token types.
+    /// Guards: The ordered legend and each lexical-to-protocol category preserve their published
+    ///   wire meaning.
+    /// Kind: wire
+    /// Not a type: The declaration guarantees that every closed kind has a slot. Its wire names,
+    ///   ordering and lexical mappings are independent protocol policy checked against the expected
+    ///   labels for all fourteen token types.
+    /// State: Pure lexical kinds and the published legend, with no native parser.
+    /// Concurrency: none
     #[test]
     fn test_legend_contains_standard_and_custom_types() {
         let legend = SemanticTokensProvider::legend();
         let type_names: Vec<&str> = legend.token_types.iter().map(|t| t.as_str()).collect();
-        // Standard LSP token types.
-        assert!(type_names.contains(&"keyword"), "Missing keyword type");
-        assert!(type_names.contains(&"variable"), "Missing variable type");
-        assert!(type_names.contains(&"string"), "Missing string type");
-        assert!(type_names.contains(&"comment"), "Missing comment type");
-        assert!(type_names.contains(&"number"), "Missing number type");
-        assert!(type_names.contains(&"operator"), "Missing operator type");
-        // Custom CHAT-specific types.
-        assert!(type_names.contains(&"tag"), "Missing custom tag type");
-        assert!(
-            type_names.contains(&"punctuation"),
-            "Missing custom punctuation type"
+        assert_eq!(
+            type_names,
+            [
+                "keyword",
+                "variable",
+                "string",
+                "comment",
+                "type",
+                "operator",
+                "number",
+                "function",
+                "tag",
+                "punctuation",
+                "error"
+            ]
         );
-        assert!(type_names.contains(&"error"), "Missing custom error type");
-        // Index count should be 11 (0 through 10).
-        assert_eq!(legend.token_types.len(), 11);
-    }
-
-    /// Tests that all TokenType variants map to valid legend indices.
-    #[test]
-    fn test_token_type_to_index_within_legend_bounds() {
-        let legend = SemanticTokensProvider::legend();
-        let max_index = legend.token_types.len() as u32;
-        let all_types = [
-            TokenType::Keyword,
-            TokenType::KeywordDirective,
-            TokenType::Variable,
-            TokenType::String,
-            TokenType::StringSpecial,
-            TokenType::Comment,
-            TokenType::Type,
-            TokenType::TypeBuiltin,
-            TokenType::Operator,
-            TokenType::Number,
-            TokenType::Function,
-            TokenType::Tag,
-            TokenType::Punctuation,
-            TokenType::Error,
-        ];
-        for tt in all_types {
-            let idx = SemanticTokensProvider::token_type_to_index(tt);
-            assert!(
-                idx < max_index,
-                "Token type {:?} maps to index {}, but legend has only {} types",
-                tt,
-                idx,
-                max_index
-            );
+        for (token, expected) in [
+            (TokenType::Keyword, "keyword"),
+            (TokenType::KeywordDirective, "keyword"),
+            (TokenType::Variable, "variable"),
+            (TokenType::String, "string"),
+            (TokenType::StringSpecial, "string"),
+            (TokenType::Comment, "comment"),
+            (TokenType::Type, "type"),
+            (TokenType::TypeBuiltin, "type"),
+            (TokenType::Operator, "operator"),
+            (TokenType::Number, "number"),
+            (TokenType::Function, "function"),
+            (TokenType::Tag, "tag"),
+            (TokenType::Punctuation, "punctuation"),
+            (TokenType::Error, "error"),
+        ] {
+            assert_eq!(type_names[LegendKind::from(token) as usize], expected);
         }
     }
 
-    /// Tests that a document with multiple utterances produces tokens on multiple lines.
-    ///
-    /// Skipped when `SemanticTokensProvider::new()` fails due to highlight query
-    /// incompatibility (e.g. stale `inline_bullet` node reference).
-    #[test]
-    fn test_semantic_tokens_multi_utterance() {
-        let mut provider = match SemanticTokensProvider::new() {
-            Ok(p) => p,
-            Err(_) => return, // highlight config broken; skip gracefully
-        };
-
-        let text = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child, MOT Mother\n@ID:\teng|corpus|CHI|||||Child|||\n@ID:\teng|corpus|MOT|||||Mother|||\n*CHI:\thello .\n*MOT:\tgoodbye .\n@End\n";
-        let tokens = provider
-            .semantic_tokens_full(text)
-            .expect("full tokens should succeed once provider is created");
-
-        assert!(
-            tokens.len() > 5,
-            "Multi-utterance document should produce many tokens, got {}",
-            tokens.len()
-        );
-
-        // At least some tokens should be on later lines (delta_line > 0).
-        let tokens_on_new_lines = tokens.iter().filter(|t| t.delta_line > 0).count();
-        assert!(
-            tokens_on_new_lines >= 3,
-            "Expected tokens spanning multiple lines, got {} line transitions",
-            tokens_on_new_lines
-        );
-    }
-
-    /// Tests that range tokens for the beginning of the document exclude later content.
-    #[test]
-    fn test_semantic_tokens_range_beginning_only() {
-        let mut provider = match SemanticTokensProvider::new() {
-            Ok(p) => p,
-            Err(_) => return, // highlight config broken; skip gracefully
-        };
-
-        let text = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|corpus|CHI|||||Child|||\n*CHI:\thello .\n@End\n";
-        let full = provider
-            .semantic_tokens_full(text)
-            .expect("full tokens should succeed");
-
-        // Only the first line: "@UTF8\n" = 6 bytes.
-        let range = provider
-            .semantic_tokens_range(text, 0, 6)
-            .expect("range tokens should succeed");
-
-        assert!(
-            range.len() < full.len(),
-            "First-line range ({}) should have fewer tokens than full ({})",
-            range.len(),
-            full.len()
-        );
-    }
-
-    /// Tests that an empty document produces no tokens.
+    /// Guards: Empty source yields an empty native semantic-token population.
+    /// Kind: boundary
+    /// Not a type: A borrowed UTF-8 source can be empty. The actual native parser and query must
+    ///   complete on that input without producing a wire token or a highlight error.
+    /// State: A local native provider observes zero source bytes.
+    /// Concurrency: The provider and index belong to the test.
     #[test]
     fn test_semantic_tokens_empty_input() {
-        let mut provider = match SemanticTokensProvider::new() {
-            Ok(p) => p,
-            Err(_) => return, // highlight config broken; skip gracefully
-        };
+        let mut provider =
+            SemanticTokensProvider::new().expect("linked native highlight configuration");
 
         let tokens = provider
-            .semantic_tokens_full("")
+            .semantic_tokens_full(&LineIndex::new(""))
             .expect("empty input should not error");
 
         assert!(
@@ -327,33 +324,52 @@ mod tests {
         );
     }
 
-    /// Tests that delta encoding produces non-negative deltas.
+    /// Guards: Native deltas reconstruct in-bounds ranges and every authored speaker position.
+    /// Kind: wire
+    /// Not a type: The retained line cursor guarantees one source and forward movement. The
+    ///   real capture stream must still name each speaker at UTF-16 column one and keep every
+    ///   encoded range within its physical source line.
+    /// State: One native provider visits the embedded multi-speaker transcript; independent
+    ///   line and column expectations come from those authored bytes.
+    /// Concurrency: The provider, index and emitted results are local to this test.
     #[test]
-    fn test_semantic_tokens_delta_encoding_non_negative() {
-        let mut provider = match SemanticTokensProvider::new() {
-            Ok(p) => p,
-            Err(_) => return,
-        };
-
-        let text = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|corpus|CHI|||||Child|||\n*CHI:\thello world .\n@End\n";
+    fn semantic_tokens_decode_within_source_lines() {
+        let mut provider = SemanticTokensProvider::new().expect("native highlight configuration");
         let tokens = provider
-            .semantic_tokens_full(text)
-            .expect("tokens should succeed");
-
-        for (i, token) in tokens.iter().enumerate() {
-            // All deltas are u32, so by construction non-negative, but verify
-            // that delta_start resets properly on new lines.
-            if token.delta_line > 0 {
-                // On a new line, delta_start is absolute column position.
-                // Just verify it is reasonable (not larger than line length).
-                assert!(
-                    token.delta_start < 200,
-                    "Token {} has unreasonably large delta_start {} on new line",
-                    i,
+            .semantic_tokens_full(&LineIndex::new(REFERENCE))
+            .expect("native tokens");
+        let lines: Vec<_> = REFERENCE.lines().collect();
+        let mut expected_speakers = lines
+            .iter()
+            .enumerate()
+            .filter_map(|(row, line)| line.starts_with('*').then_some(row));
+        let mut position = Position::default();
+        for token in tokens {
+            position = Position::new(
+                position.line + token.delta_line,
+                if token.delta_line == 0 {
+                    position.character + token.delta_start
+                } else {
                     token.delta_start
-                );
+                },
+            );
+            let row = position.line as usize;
+            let line = lines.get(row).expect("token line belongs to source");
+            assert!(token.length > 0);
+            assert!(
+                u64::from(position.character) + u64::from(token.length)
+                    <= line.encode_utf16().count() as u64
+            );
+            if token.token_type == LegendKind::Variable as u32 && line.starts_with('*') {
+                assert_eq!(expected_speakers.next(), Some(row));
+                assert_eq!(position.character, 1);
+                assert_eq!(token.length, 3);
             }
-            assert!(token.length > 0, "Token {} has zero length", i);
         }
+        assert_eq!(
+            expected_speakers.next(),
+            None,
+            "every speaker occurred in the stream"
+        );
     }
 }

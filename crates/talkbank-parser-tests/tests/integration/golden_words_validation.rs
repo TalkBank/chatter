@@ -13,6 +13,7 @@
 //! Test module for golden words validation in `talkbank-chat`.
 //!
 //! These tests document expected behavior and regressions.\n
+use talkbank_model::ChatParser;
 use talkbank_parser::TreeSitterParser;
 /// Test that ensures golden_words_minimal.txt stays valid according to TreeSitterParser.
 ///
@@ -27,6 +28,13 @@ use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::test_error::TestError;
 
 /// Verifies all minimal golden words remain parse-valid for the TreeSitter parser.
+/// Guards: Minimal golden word bytes retain standalone parser admission
+/// Kind: contract
+/// Not a type: The parser exposes a word only after its whole standalone fragment is admitted. The
+///   duplicate zero-offset forwarding population has been removed. The actual compiled-in feature
+///   representatives must still be accepted by the current generated grammar and lowering.
+/// State: none
+/// Concurrency: none
 #[test]
 fn golden_words_are_valid_for_tree_sitter() -> Result<(), TestError> {
     let parser = TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
@@ -35,7 +43,9 @@ fn golden_words_are_valid_for_tree_sitter() -> Result<(), TestError> {
     let mut invalid_count = 0;
 
     for word in &golden_words {
-        let result = parser.parse_word(word);
+        let result = talkbank_parser_tests::test_error::fragment_result(|errors| {
+            parser.parse_word(word, 0, errors)
+        });
 
         match result {
             Ok(_) => {

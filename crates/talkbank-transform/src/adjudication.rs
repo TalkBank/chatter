@@ -184,11 +184,7 @@ pub struct PendingEntry {
     /// the kind has no threshold (e.g., parent-role-lookup).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold_used: Option<f64>,
-    /// Which engine produced the suggestion carried by this entry.
-    /// Absent (defaulting to deterministic) in pre-provenance pending
-    /// files. Skipped on serialize when deterministic so existing pending
-    /// files stay byte-identical; LLM entries write `engine = "llm"`.
-    #[serde(default, skip_serializing_if = "DecisionEngine::is_deterministic")]
+    /// Which engine produced the suggestion; required on every pending entry.
     pub engine: DecisionEngine,
     /// LLM audit trail; present only when `engine = Llm`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -265,29 +261,83 @@ impl PendingKindData {
     }
 }
 
-/// The top-level pending-adjudications document.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PendingAdjudications {
-    /// Schema version of the pending-adjudications file format.
-    pub schema_version: u32,
-    /// In-flight entries; ordered, may be empty.
-    pub entries: Vec<PendingEntry>,
-}
-
-impl Default for PendingAdjudications {
-    fn default() -> Self {
-        Self {
-            schema_version: Self::CURRENT_SCHEMA_VERSION,
-            entries: Vec::new(),
+impl From<crate::decision_schema::DecisionReadError> for AdjudicationError {
+    fn from(error: crate::decision_schema::DecisionReadError) -> Self {
+        use crate::decision_schema::DecisionReadError;
+        match error {
+            DecisionReadError::UnsupportedSchemaVersion { found, supported } => {
+                Self::UnsupportedSchemaVersion { found, supported }
+            }
+            DecisionReadError::Toml(message) => Self::Toml(message),
         }
     }
 }
 
+/// Pending work uses the current schema by construction. Version is wire metadata.
+///
+/// Unsupported metadata cannot be assigned to an in-memory queue:
+/// ```compile_fail
+/// use talkbank_transform::adjudication::PendingAdjudications;
+/// let mut pending = PendingAdjudications::default();
+/// pending.schema_version = 0;
+/// ```
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(try_from = "PendingWire")]
+pub struct PendingAdjudications {
+    /// In-flight entries; ordered, may be empty.
+    pub entries: Vec<PendingEntry>,
+}
+
+#[derive(Deserialize)]
+struct PendingWire {
+    schema_version: u32,
+    entries: Vec<PendingEntry>,
+}
+
+/// Used only after the file reader admits the version of this exact table.
+#[derive(Deserialize)]
+struct PendingBody {
+    entries: Vec<PendingEntry>,
+}
+
+impl crate::decision_schema::VersionedDecision for PendingBody {
+    const SCHEMA_VERSION: u32 = PendingAdjudications::CURRENT_SCHEMA_VERSION;
+}
+
+impl TryFrom<PendingWire> for PendingAdjudications {
+    type Error = String;
+
+    fn try_from(raw: PendingWire) -> Result<Self, Self::Error> {
+        if raw.schema_version != Self::CURRENT_SCHEMA_VERSION {
+            return Err(format!(
+                "unsupported pending-adjudications schema_version {}; supported version is {}",
+                raw.schema_version,
+                Self::CURRENT_SCHEMA_VERSION
+            ));
+        }
+        Ok(Self {
+            entries: raw.entries,
+        })
+    }
+}
+
+impl Serialize for PendingAdjudications {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut document = serializer.serialize_struct("PendingAdjudications", 2)?;
+        document.serialize_field("schema_version", &Self::CURRENT_SCHEMA_VERSION)?;
+        document.serialize_field("entries", &self.entries)?;
+        document.end()
+    }
+}
+
 impl PendingAdjudications {
-    /// Current schema version supported by this binary. Bumped from 1 to
-    /// 2 for the `adult_roles` map (was `inserted_role`, a single field).
-    /// Readers refuse any other value.
-    pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+    /// Current schema version supported by this binary. Version 2 introduced
+    /// the `adult_roles` map (was `inserted_role`, a single field). Version 3
+    /// requires every entry to record its `engine`; version 2 files omitted
+    /// it for deterministic decisions. Readers refuse any other value, by
+    /// name, before interpreting the body.
+    pub const CURRENT_SCHEMA_VERSION: u32 = 3;
 
     /// Read a pending-adjudications file from disk. Refuses
     /// unknown schema versions; uses `default()` only when the
@@ -298,34 +348,17 @@ impl PendingAdjudications {
             path: path.to_path_buf(),
             source: e,
         })?;
-        let parsed: PendingAdjudications =
-            toml::from_str(&bytes).map_err(|e| AdjudicationError::Toml(e.to_string()))?;
-        if parsed.schema_version != Self::CURRENT_SCHEMA_VERSION {
-            return Err(AdjudicationError::UnsupportedSchemaVersion {
-                found: Some(parsed.schema_version),
-                supported: Self::CURRENT_SCHEMA_VERSION,
-            });
-        }
-        Ok(parsed)
+        Self::parse(&bytes)
     }
 
-    /// Parse a pending-adjudications document from an in-memory TOML
-    /// string, applying the same schema-version refusal as [`read`].
-    /// Test-only: the production readers take a `&Path`, so this exists
-    /// for tests that assert on the parsed shape without a file on disk.
-    ///
-    /// [`read`]: Self::read
-    #[cfg(test)]
-    fn read_from_str_for_test(s: &str) -> Result<Self, AdjudicationError> {
-        let parsed: PendingAdjudications =
-            toml::from_str(s).map_err(|e| AdjudicationError::Toml(e.to_string()))?;
-        if parsed.schema_version != Self::CURRENT_SCHEMA_VERSION {
-            return Err(AdjudicationError::UnsupportedSchemaVersion {
-                found: Some(parsed.schema_version),
-                supported: Self::CURRENT_SCHEMA_VERSION,
-            });
-        }
-        Ok(parsed)
+    /// The one reader of pending-adjudications text: version envelope first,
+    /// then the body that version defines. An older file is refused for its
+    /// version even when its body no longer has the current shape.
+    fn parse(text: &str) -> Result<Self, AdjudicationError> {
+        let body: PendingBody = crate::decision_schema::admit::<PendingBody>(text)?.body()?;
+        Ok(Self {
+            entries: body.entries,
+        })
     }
 
     /// Read the file or return an empty default if the path doesn't
@@ -333,17 +366,7 @@ impl PendingAdjudications {
     /// so first-run batches don't need a pre-created file.
     pub fn read_or_default(path: &Path) -> Result<Self, AdjudicationError> {
         match fs::read_to_string(path) {
-            Ok(s) => {
-                let parsed: PendingAdjudications =
-                    toml::from_str(&s).map_err(|e| AdjudicationError::Toml(e.to_string()))?;
-                if parsed.schema_version != Self::CURRENT_SCHEMA_VERSION {
-                    return Err(AdjudicationError::UnsupportedSchemaVersion {
-                        found: Some(parsed.schema_version),
-                        supported: Self::CURRENT_SCHEMA_VERSION,
-                    });
-                }
-                Ok(parsed)
-            }
+            Ok(s) => Self::parse(&s),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(AdjudicationError::FileIo {
                 path: path.to_path_buf(),
@@ -401,12 +424,37 @@ impl AdjudicationOutcome {
 pub fn run_adjudication(
     pending: &mut PendingAdjudications,
     overrides: &mut OverrideFile,
+    prompter: impl Prompter,
+    operator: String,
+) -> Result<AdjudicationOutcome, AdjudicationError> {
+    run_with_clock(pending, overrides, prompter, operator, RecordedTime::now)
+}
+
+/// Run a decision batch at an explicitly admitted recorded instant.
+/// All decisions completed by this call carry that same instant. The ordinary
+/// [`run_adjudication`] adapter continues observing its clock per decision.
+pub fn run_adjudication_at(
+    pending: &mut PendingAdjudications,
+    overrides: &mut OverrideFile,
+    prompter: impl Prompter,
+    operator: String,
+    recorded_at: RecordedTime,
+) -> Result<AdjudicationOutcome, AdjudicationError> {
+    run_with_clock(pending, overrides, prompter, operator, || recorded_at)
+}
+
+/// The decision engine consumes observed timestamps. The public adapter supplies
+/// the system clock; pure policy scenarios supply a fixed admitted instant.
+fn run_with_clock(
+    pending: &mut PendingAdjudications,
+    overrides: &mut OverrideFile,
     mut prompter: impl Prompter,
     operator: String,
+    mut clock: impl FnMut() -> RecordedTime,
 ) -> Result<AdjudicationOutcome, AdjudicationError> {
     let mut resolved: Vec<String> = Vec::new();
     let mut run = PendingRun::new(&mut pending.entries);
-    while let Some(session) = run.resolve_next(overrides, &mut prompter, &operator)? {
+    while let Some(session) = run.resolve_next(overrides, &mut prompter, &operator, &mut clock)? {
         resolved.push(session);
     }
     prompter.finish()?;
@@ -437,12 +485,13 @@ impl<'a> PendingRun<'a> {
         overrides: &mut OverrideFile,
         prompter: &mut impl Prompter,
         operator: &str,
+        clock: &mut impl FnMut() -> RecordedTime,
     ) -> Result<Option<String>, AdjudicationError> {
         let Some(entry) = self.uncommitted.front() else {
             return Ok(None);
         };
         let decision = prompter.ask(entry)?;
-        apply_decision(entry, &decision, operator, overrides)?;
+        apply_decision(entry, &decision, operator, overrides, clock())?;
         let session = entry.session_id.clone();
         self.uncommitted.pop_front();
         Ok(Some(session))
@@ -464,8 +513,8 @@ fn apply_decision(
     decision: &OperatorDecision,
     operator: &str,
     overrides: &mut OverrideFile,
+    now: RecordedTime,
 ) -> Result<(), AdjudicationError> {
-    let now = RecordedTime::now();
     let merge_override = match (&entry.data, decision) {
         (
             PendingKindData::SpeakerIdLowConfidence { suggested },
@@ -586,20 +635,27 @@ impl PreparedDecision {
 mod tests {
     use super::*;
 
-    /// A pending TOML with no `engine`/`judgment` keys must parse with
-    /// `engine == Deterministic` and `judgment == None`. This verifies
-    /// that the provenance fields' `serde(default)` still applies at the
-    /// current schema version and shape.
+    /// A pending TOML at the current schema version with no `engine` key is
+    /// refused as malformed TOML. Since version 3 every entry records its
+    /// engine: `engine` has no serde default, so a missing one is never read
+    /// as `Deterministic`.
+    /// Guards: Current pending files require an explicit engine field.
+    /// Kind: boundary
+    /// Not a type: PendingAdjudications parses through version admission and PendingKindData closes
+    ///   the available review kinds. OperatorDecision selects explicit human policy before
+    ///   producing an override record. The supplied schema-version-3 TOML without engine must fail
+    ///   body decoding instead of receiving a default origin.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn legacy_pending_toml_without_engine_defaults_to_deterministic() {
-        // Minimal valid pending TOML at the current schema version, with
-        // no `engine` or `judgment` keys (simulating a file written before
-        // those fields existed, which predates this schema version but
-        // shares its shape otherwise). The `adult_roles` map is an inline
-        // table of inline tables; the speaker-id-low-confidence kind tag
-        // must be present for the flattened enum to parse.
+    fn pending_toml_without_engine_is_rejected() {
+        // A pending TOML that claims the current schema version but has no
+        // `engine` key. The version admits it; the body then refuses it. The
+        // `adult_roles` map is an inline table of inline tables; the
+        // speaker-id-low-confidence kind tag must be present for the
+        // flattened enum to parse.
         let toml = r#"
-schema_version = 2
+schema_version = 3
 
 [[entries]]
 session_id = "legacy-session-1"
@@ -616,51 +672,64 @@ PAR1 = "rename"
 PAR1 = { code = "INV", tag = "Investigator" }
 "#;
 
-        let parsed: PendingAdjudications = PendingAdjudications::read_from_str_for_test(toml)
-            .expect("legacy-shape TOML must parse");
-
-        assert_eq!(parsed.entries.len(), 1, "must have exactly one entry");
-        let entry = &parsed.entries[0];
-        assert_eq!(entry.engine, DecisionEngine::Deterministic);
-        assert!(entry.judgment.is_none());
-        assert_eq!(entry.session_id, "legacy-session-1");
+        assert!(matches!(
+            PendingAdjudications::parse(toml),
+            Err(AdjudicationError::Toml(_))
+        ));
     }
 
-    /// A pending file whose schema_version is not CURRENT_SCHEMA_VERSION
-    /// must be refused with a typed error, not silently accepted (before
-    /// this task there was no check at all).
+    /// A file written by a version 2 binary for a deterministic decision has
+    /// no `engine` key. It must be refused for its version, by name, not for
+    /// the field the new shape requires.
+    /// Guards: An unsupported pending schema is refused before engine-body decoding.
+    /// Kind: boundary
+    /// Not a type: PendingAdjudications parses through version admission and PendingKindData closes
+    ///   the available review kinds. OperatorDecision selects explicit human policy before
+    ///   producing an override record. Version 2 without engine must retain its
+    ///   UnsupportedSchemaVersion outcome against the current pending version.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn read_refuses_wrong_schema_version() {
-        let dir = std::env::temp_dir().join(format!("pending-schema-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("create temp dir");
-        let path = dir.join("pending.toml");
-        // Well-formed except for the version: `entries` is a required
-        // field, so it must be present for parsing to reach the
-        // schema-version check (the point under test).
-        std::fs::write(&path, "schema_version = 1\nentries = []\n").expect("write fixture");
+    fn version_2_file_without_engine_is_refused_for_its_version() {
+        let toml = r#"
+schema_version = 2
 
-        let err = PendingAdjudications::read(&path).expect_err("schema_version 1 must be refused");
-        assert!(
-            matches!(
-                err,
-                AdjudicationError::UnsupportedSchemaVersion {
-                    found: Some(1),
-                    supported: PendingAdjudications::CURRENT_SCHEMA_VERSION,
-                }
-            ),
-            "expected UnsupportedSchemaVersion{{found: Some(1), supported: 2}}; got: {err}"
-        );
-        std::fs::remove_file(&path).ok();
-        std::fs::remove_dir(&dir).ok();
+[[entries]]
+session_id = "legacy-session-1"
+created_at = "2026-01-01T00:00:00Z"
+kind = "speaker-id-low-confidence"
+
+[entries.suggested]
+
+[entries.suggested.mapping]
+PAR0 = "drop"
+"#;
+        assert!(matches!(
+            PendingAdjudications::parse(toml),
+            Err(AdjudicationError::UnsupportedSchemaVersion {
+                found: Some(2),
+                supported: PendingAdjudications::CURRENT_SCHEMA_VERSION,
+            })
+        ));
     }
 
-    /// Confirm that a `Deterministic` entry does NOT serialize the `engine`
-    /// field, keeping pre-provenance files byte-identical on write.
+    /// Every deterministic entry records its engine explicitly.
+    /// Guards: Deterministic pending entries serialize their origin and omit absent judgment
+    ///   evidence.
+    /// Kind: boundary
+    /// Not a type: PendingAdjudications parses through version admission and PendingKindData closes
+    ///   the available review kinds. OperatorDecision selects explicit human policy before
+    ///   producing an override record. Actual TOML output must contain deterministic engine and
+    ///   exclude the judgment key for the fixed in-memory record. The model has no writable
+    ///   version property. Direct serde admission must refuse the otherwise valid table after
+    ///   only its external schema_version changes to zero.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn deterministic_entry_omits_engine_field_on_serialize() {
+    fn deterministic_entry_records_engine_on_serialize() {
         let entry = PendingEntry {
             session_id: "sess-check".to_string(),
-            created_at: RecordedTime::now(),
+            created_at: "2026-01-01T00:00:00Z".parse().expect("fixed recorded time"),
             data: PendingKindData::SpeakerIdLowConfidence {
                 suggested: SuggestedSpeakerIdMapping {
                     mapping: {
@@ -678,15 +747,24 @@ PAR1 = { code = "INV", tag = "Investigator" }
             judgment: None,
         };
         let doc = PendingAdjudications {
-            schema_version: PendingAdjudications::CURRENT_SCHEMA_VERSION,
             entries: vec![entry],
         };
 
         let toml_str = toml::to_string_pretty(&doc).expect("must serialize");
+        let mut wire: toml::Table = toml::from_str(&toml_str).expect("current wire table");
+        wire.insert("schema_version".into(), toml::Value::Integer(0));
+        let refused = wire
+            .try_into::<PendingAdjudications>()
+            .expect_err("unsupported raw version");
+        assert!(
+            refused
+                .to_string()
+                .contains("unsupported pending-adjudications schema_version 0")
+        );
 
         assert!(
-            !toml_str.contains("engine"),
-            "Deterministic entries must NOT write an 'engine' field; got:\n{toml_str}"
+            toml_str.contains("engine = \"deterministic\""),
+            "Deterministic entries must write their engine; got:\n{toml_str}"
         );
         assert!(
             !toml_str.contains("judgment"),
@@ -697,6 +775,14 @@ PAR1 = { code = "INV", tag = "Investigator" }
     /// apply_decision on AcceptSuggested must carry the pending entry's
     /// FULL adult_roles map into the resulting MergeOverride, not a
     /// single value, so a multi-adult suggestion survives acceptance.
+    /// Guards: Accepting a multi-adult suggestion records each supplied role in the override.
+    /// Kind: boundary
+    /// Not a type: PendingAdjudications parses through version admission and PendingKindData closes
+    ///   the available review kinds. OperatorDecision selects explicit human policy before
+    ///   producing an override record. The explicit INV and FAT operator-approved mapping must
+    ///   preserve both adult role codes in its recorded session.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn apply_decision_accept_suggested_preserves_full_adult_roles_map() {
         let mut adult_roles = BTreeMap::new();
@@ -721,7 +807,7 @@ PAR1 = { code = "INV", tag = "Investigator" }
         mapping.insert("PAR1".to_string(), SpeakerAction::Rename);
         let entry = PendingEntry {
             session_id: "sess-accept-multi".to_string(),
-            created_at: RecordedTime::now(),
+            created_at: "2026-01-01T00:00:00Z".parse().expect("fixed recorded time"),
             data: PendingKindData::SpeakerIdLowConfidence {
                 suggested: SuggestedSpeakerIdMapping {
                     mapping,
@@ -731,7 +817,7 @@ PAR1 = { code = "INV", tag = "Investigator" }
             scores: BTreeMap::new(),
             margin: None,
             threshold_used: None,
-            engine: DecisionEngine::Llm,
+            engine: DecisionEngine::Deterministic,
             judgment: None,
         };
         let mut overrides = OverrideFile::default();
@@ -740,6 +826,7 @@ PAR1 = { code = "INV", tag = "Investigator" }
             &OperatorDecision::AcceptSuggested { note: None },
             "tester",
             &mut overrides,
+            "2026-01-15T17:30:00Z".parse().unwrap(),
         )
         .expect("apply_decision must succeed");
 
@@ -755,3 +842,7 @@ PAR1 = { code = "INV", tag = "Investigator" }
         assert_eq!(recorded.adult_roles.get("PAR1").unwrap().code, "FAT");
     }
 }
+
+#[cfg(test)]
+#[path = "adjudication_scenarios.rs"]
+mod scenarios;

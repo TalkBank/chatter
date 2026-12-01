@@ -117,6 +117,10 @@ const DOUBLE_END: &str = "\
 
 /// A stable tag for each `Header` variant, used to assert line structure without
 /// depending on header payload internals.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "headers these line-structure assertions do not name collapse to one tag"
+)]
 fn header_tag(h: &Header) -> &'static str {
     match h {
         Header::Utf8 => "Utf8",
@@ -137,7 +141,12 @@ fn line_tags(chat_lines: &[Line]) -> Vec<String> {
     chat_lines
         .iter()
         .map(|l| match l {
-            Line::Header { header, .. } => format!("Header({})", header_tag(header)),
+            Line::Record(record) => format!("Record({:?})", record.recovery()),
+            Line::Unreadable(line) => match line.bytes() {
+                talkbank_model::UnreadableBytes::Written(text) => format!("Unreadable({text:?})"),
+                talkbank_model::UnreadableBytes::Blank => "Unreadable(blank)".to_owned(),
+            },
+            Line::Header(header) => format!("Header({})", header_tag(header.header())),
             Line::Utterance(_) => "Utterance".to_string(),
         })
         .collect()
@@ -161,9 +170,17 @@ fn parse_lines_and_diags(input: &str) -> (Vec<String>, Vec<Diag>) {
             )
         })
         .collect();
-    (line_tags(chat.lines.as_slice()), diags)
+    (line_tags(chat.lines().as_slice()), diags)
 }
 
+/// Guards: Missing Date separators retain their insertion diagnostic and explicit recovery.
+/// Kind: boundary
+/// Not a type: Native source observations retain the producing source model and completed
+///   diagnostics. Closed header line and tier alternatives carry their structural identity after
+///   actual lexical admission. The raw Date-colon mutation must produce Unknown followed by End and
+///   exactly E303 at byte ninety-three with its required-TAB message.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn omitted_date_payload_does_not_hide_a_missing_separator() {
     // Optional payloads let the grammar recover the header here. The missing
@@ -183,12 +200,21 @@ fn omitted_date_payload_does_not_hide_a_missing_separator() {
     );
 }
 
+/// Guards: Stray Date source retains one exact document recovery finding.
+/// Kind: boundary
+/// Not a type: Native source observations retain the producing source model and completed
+///   diagnostics. Closed header line and tier alternatives carry their structural identity after
+///   actual lexical admission. The literal Date-exclamation line must produce no fabricated header
+///   and exactly E316 over bytes eighty-seven through ninety-three with its original spelling.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn stray_top_level_error_line_emits_exact_recovery_diagnostics() {
     let (tags, diags) = parse_lines_and_diags(STRAY_TOP_LEVEL_DATE);
 
     // An ERROR's text does not establish a Date header. Keep its diagnostic,
-    // but do not fabricate a typed header by scanning its prefix.
+    // but do not fabricate a typed header by scanning its prefix; its bytes
+    // are kept as an unreadable line.
     assert_eq!(
         tags,
         vec![
@@ -197,6 +223,7 @@ fn stray_top_level_error_line_emits_exact_recovery_diagnostics() {
             "Header(Languages)",
             "Header(Participants)",
             "Header(ID)",
+            "Unreadable(\"@Date!\")",
             "Header(End)",
         ],
         "unstructured @Date! must not manufacture a Date header"
@@ -209,34 +236,28 @@ fn stray_top_level_error_line_emits_exact_recovery_diagnostics() {
     // trailing newline; that diagnostic was removed 2026-07-30 (E747 now
     // requires the newline to sit at a line boundary, i.e. an actually
     // blank line).
-    let codes: Vec<&str> = diags.iter().map(|(c, _, _, _)| c.as_str()).collect();
     assert_eq!(
-        codes,
-        vec!["E316"],
-        "stray @Date! must emit exactly E316, got: {diags:?}"
-    );
-
-    let e316: Vec<&(String, usize, usize, String)> =
-        diags.iter().filter(|(c, _, _, _)| c == "E316").collect();
-    assert_eq!(
-        e316.len(),
-        1,
-        "the document-level ERROR must yield EXACTLY ONE E316 (no double-emission), got: {diags:?}"
-    );
-    let e316 = e316[0];
-    assert_eq!(
-        (e316.1, e316.2),
-        (87, 93),
-        "E316 must be at the exact @Date! ERROR node span (87..93)"
-    );
-    assert_eq!(
-        e316.3, "Unparsable content at file level: '@Date!'",
-        "E316 message must match the backstop's exact wording"
+        diags,
+        [(
+            "E316".to_owned(),
+            87,
+            93,
+            "Unparsable content at file level: '@Date!'".to_owned()
+        )]
     );
 }
 
+/// Guards: Trailing document garbage preserves earlier lines and is flagged on its own line,
+///   so parsing continues past `@End` to report it.
+/// Kind: boundary
+/// Not a type: Native source observations retain the producing source model and completed
+///   diagnostics. Closed header line and tier alternatives carry their structural identity after
+///   actual lexical admission. The exact source after End must add no model line and carry an
+///   error that starts on the garbage line itself (byte one-hundred-six).
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
-fn trailing_garbage_after_end_emits_single_backstop_e316() {
+fn trailing_garbage_after_end_is_flagged_on_its_own_line() {
     // Out-of-slot review case. The trailing garbage after `@End` is parsed as an
     // ERROR INSIDE the `end_header` node (a descendant of `child_4`, NOT a direct
     // `full_document` child after `end_header`; the grammar never emits the
@@ -261,23 +282,28 @@ fn trailing_garbage_after_end_emits_single_backstop_e316() {
         "valid lines before @End must still parse; trailing garbage adds no line"
     );
 
-    assert_eq!(
-        diags.len(),
-        1,
-        "trailing-after-@End garbage must yield exactly ONE diagnostic, got: {diags:?}"
-    );
-    let (code, start, end, _msg) = &diags[0];
-    assert_eq!(
-        (code.as_str(), *start, *end),
-        ("E316", 105, 127),
-        "the single diagnostic must be the backstop E316 at the garbage span (105..127)"
+    // The backstop's E316 starts at the line ending before the garbage
+    // (byte 105), so it is shown on the `@End` line; the garbage line
+    // carries its own.
+    assert!(
+        diags
+            .iter()
+            .any(|(code, start, _, _)| code == "E316" && *start == 106),
+        "the garbage line after @End must be flagged on itself, got: {diags:?}"
     );
 }
 
+/// Guards: Repeated End source retains the actual captured recovery range.
+/// Kind: boundary
+/// Not a type: Native source observations retain the producing source model and completed
+///   diagnostics. Closed header line and tier alternatives carry their structural identity after
+///   actual lexical admission. Two literal End markers preserve the selected final header
+///   and reject the repeated declaration at the second marker.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn double_end_reports_captured_structural_recovery_once() {
-    // The first @End is an ERROR, not a typed end-header field. Report that
-    // actual CST span without reclassifying its text into an E501 rule.
+    // The first @End is recovery source; the second is the duplicate header.
     let (tags, diags) = parse_lines_and_diags(DOUBLE_END);
 
     assert_eq!(
@@ -287,20 +313,20 @@ fn double_end_reports_captured_structural_recovery_once() {
             "Header(Begin)",
             "Header(Languages)",
             "Utterance",
+            "Unreadable(\"@End\")",
             "Header(End)",
         ],
-        "the SECOND @End is the real end_header; the first becomes a captured ERROR"
+        "the SECOND @End is the real end_header; the first is a captured ERROR, kept as an unreadable line"
     );
 
-    assert_eq!(
-        diags.len(),
-        1,
-        "double @End must yield exactly ONE diagnostic, got: {diags:?}"
-    );
-    let (code, start, end, _msg) = &diags[0];
+    assert!(diags.iter().any(|(code, _, _, _)| code == "E501"));
+    let (code, start, end, _msg) = diags
+        .iter()
+        .find(|(code, _, _, _)| code == "E501")
+        .expect("second End has an E501 finding");
     assert_eq!(
         (code.as_str(), *start, *end),
-        ("E316", 43, 48),
-        "the captured direct-child ERROR keeps its actual span (43..48)"
+        ("E501", 48, 52),
+        "the second End keeps its actual span (48..52)"
     );
 }

@@ -1,0 +1,14 @@
+# Examples a parser does not yet satisfy.
+#
+# One entry per example and parser. The example-specification harness
+# (crates/talkbank-parser-tests/tests/integration/example_specification.rs)
+# reads this file: a listed example that fails is counted, a listed example
+# that passes fails the run until its entry is removed, and an entry that
+# names no example fails the run. Record what is wrong and what fixing it
+# needs, never what the parser prints.
+#
+# [[failure]]
+# example = "rules/E543/id-before-participants.cha"   # relative to spec/
+# parser = "re2c"                                      # or "tree-sitter"
+# reason = "why it fails and what fixing it needs"
+# owner = "who fixes it"

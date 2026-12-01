@@ -1,4 +1,4 @@
-//! Bootstrap golden test snapshots from the reference corpus (74 files).
+//! Bootstrap golden test declarations from the current reference corpus.
 //!
 //! This tool:
 //! 1. Walks corpus/reference/
@@ -9,12 +9,11 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use std::fs;
 use std::path::Path;
-use std::path::PathBuf;
 use walkdir::WalkDir;
 
 use talkbank_parser_tests::test_error::TestError;
@@ -45,9 +44,9 @@ fn main() -> Result<(), TestError> {
             continue;
         }
         let path = entry.path();
-        let relative = relative_path(corpus_root, path).ok_or_else(|| {
+        let relative = path.strip_prefix(corpus_root).map_err(|error| {
             TestError::Failure(format!(
-                "Failed to compute relative path from {}",
+                "Failed to compute relative path from {}: {error}",
                 path.display()
             ))
         })?;
@@ -71,32 +70,6 @@ fn main() -> Result<(), TestError> {
     Ok(())
 }
 
-/// Compute a path relative to the corpus root.
-fn relative_path(root: &Path, path: &Path) -> Option<PathBuf> {
-    let mut root_iter = root.components();
-    let mut path_iter = path.components();
-
-    loop {
-        match (root_iter.next(), path_iter.next()) {
-            (Some(root_component), Some(path_component)) => {
-                if root_component != path_component {
-                    return None;
-                }
-            }
-            (None, Some(path_component)) => {
-                let mut relative = PathBuf::new();
-                relative.push(path_component.as_os_str());
-                for component in path_iter {
-                    relative.push(component.as_os_str());
-                }
-                return Some(relative);
-            }
-            (None, None) => return Some(PathBuf::new()),
-            (Some(_), None) => return None,
-        }
-    }
-}
-
 /// Generates reference corpus test.
 fn generate_reference_corpus_test(generated_dir: &Path, files: &[String]) -> Result<(), TestError> {
     let filepath = generated_dir.join("reference_corpus.rs");
@@ -107,7 +80,21 @@ fn generate_reference_corpus_test(generated_dir: &Path, files: &[String]) -> Res
     test_code.push_str("use rstest::rstest;\n");
     test_code.push_str("use talkbank_parser_tests::snapshot::*;\n\n");
 
-    test_code.push_str("#[rstest]\n");
+    test_code.push_str(
+        r#"/// Guards: Committed reference models retain their exact golden JSON projection
+/// Kind: wire
+/// Not a type: Canonical fixture admission carries complete native parse evidence and source
+///   identity. The historical golden population pins exact external model JSON bytes which the
+///   compiler and semantic roundtrip equality cannot establish. Snapshot identity is admitted
+///   from the actual selected reference path before any expected-output lookup.
+/// State: Selected canonical source and committed golden snapshots are read-only inputs. Native
+///   parsing is cached in the immutable fixture owner. JSON buffers and snapshot observations are
+///   local. Normal qualification never approves or updates snapshots automatically.
+/// Concurrency: OnceLock retains one native outcome per canonical fixture. Snapshot names are
+///   checked for uniqueness before generated declarations can be written.
+#[rstest]
+"#,
+    );
 
     // Generate case attributes using filename stems as identifiers
     let rust_keywords: std::collections::HashSet<&str> = [
@@ -120,11 +107,19 @@ fn generate_reference_corpus_test(generated_dir: &Path, files: &[String]) -> Res
     .into_iter()
     .collect();
 
+    if files.is_empty() {
+        return Err(TestError::Failure(
+            "empty reference snapshot population".into(),
+        ));
+    }
+    let mut identities = std::collections::BTreeSet::new();
     for file in files {
         let stem = std::path::Path::new(file)
             .file_stem()
             .and_then(|s| s.to_str())
-            .unwrap_or("unknown");
+            .ok_or_else(|| {
+                TestError::Failure(format!("reference path has no UTF-8 stem: {file}"))
+            })?;
         // Convert to valid snake_case Rust identifier
         let mut ident: String = stem
             .to_ascii_lowercase()
@@ -138,10 +133,15 @@ fn generate_reference_corpus_test(generated_dir: &Path, files: &[String]) -> Res
             })
             .collect();
         // Prefix if starts with a digit or is a Rust keyword
-        if ident.starts_with(|c: char| c.is_ascii_digit()) {
+        if ident.chars().all(|c| c == '_') || ident.starts_with(|c: char| c.is_ascii_digit()) {
             ident.insert_str(0, "f_");
         } else if rust_keywords.contains(ident.as_str()) {
             ident.insert_str(0, "k_");
+        }
+        if !identities.insert(ident.clone()) {
+            return Err(TestError::Failure(format!(
+                "duplicate reference case identity: {ident}"
+            )));
         }
         test_code.push_str(&format!("#[case::{}({:?})]\n", ident, file));
     }

@@ -15,14 +15,13 @@ use anyhow::Context;
 use clap::ArgAction;
 use clap::Parser as ClapParser;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
-use talkbank_model::ErrorCollector;
 use talkbank_model::model::TranscriptName;
+use talkbank_model::validation::{AlignmentValidation, ReportCoverage};
+use talkbank_model::{CompletedDiagnostics, ErrorCollector, InternalFailure, RuleSelection};
 use talkbank_parser::TreeSitterParser;
-use tree_sitter::Parser as TSParser;
-use tree_sitter_talkbank::LANGUAGE;
 use walkdir::WalkDir;
 
 #[derive(ClapParser)]
@@ -65,7 +64,7 @@ struct Args {
     #[arg(long, default_value_t = true, action = ArgAction::Set)]
     require_rust_validation: bool,
 
-    /// Include alignment checks during validation (implies validation work).
+    /// Include alignment checks when Rust validation is enabled.
     #[arg(long, default_value_t = true, action = ArgAction::Set)]
     validate_alignment: bool,
 
@@ -87,8 +86,47 @@ struct Candidate {
     has_pho: bool,
     has_wor: bool,
     rust_parse_errors: usize,
-    rust_validation_errors: usize,
+    rust_validation_errors: Option<usize>,
     score: f64,
+}
+
+#[derive(Clone, Copy)]
+enum ParseSelection {
+    Clean,
+    RetainFindings,
+}
+
+#[derive(Clone, Copy)]
+struct ReviewPolicy {
+    parse: ParseSelection,
+    validation: Option<ReportCoverage>,
+}
+
+impl ReviewPolicy {
+    fn from_args(args: &Args) -> Self {
+        let parse = if args.require_rust_parse {
+            ParseSelection::Clean
+        } else {
+            ParseSelection::RetainFindings
+        };
+        let validation = args.require_rust_validation.then(|| {
+            let alignment = if args.validate_alignment {
+                AlignmentValidation::IncludeTierAlignment
+            } else {
+                AlignmentValidation::Structure
+            };
+            ReportCoverage::new(RuleSelection::new(), alignment)
+        });
+        Self { parse, validation }
+    }
+}
+
+/// Evidence from the single native document parse that supplied both the
+/// syntax metrics and the model carrying any validation findings.
+struct CandidateReview {
+    unique_nodes: usize,
+    parse_findings: usize,
+    validation_findings: Option<usize>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -100,23 +138,13 @@ fn main() -> anyhow::Result<()> {
         );
     }
 
-    let target_langs: Vec<String> = args
+    let mut all_candidates: BTreeMap<String, Vec<Candidate>> = args
         .languages
         .split(',')
-        .map(|s| s.trim().to_lowercase())
+        .map(|lang| (lang.trim().to_lowercase(), Vec::new()))
         .collect();
-
-    // Initialize tree-sitter parser
-    let mut parser = TSParser::new();
-    parser.set_language(&LANGUAGE.into())?;
-
-    // Collect candidates per language
-    let mut all_candidates: std::collections::BTreeMap<String, Vec<Candidate>> =
-        std::collections::BTreeMap::new();
-
-    for lang in &target_langs {
-        all_candidates.insert(lang.clone(), Vec::new());
-    }
+    let parser = TreeSitterParser::new().context("initializing the CHAT parser")?;
+    let policy = ReviewPolicy::from_args(&args);
 
     // Admit the repository selection before scanning. An enumeration failure
     // must not silently turn a partial selection into a complete report.
@@ -145,7 +173,7 @@ fn main() -> anyhow::Result<()> {
     eprintln!(
         "Scanning {} data repos for {} languages...",
         data_repos.len(),
-        target_langs.len()
+        all_candidates.len()
     );
 
     let mut scanned_files = 0usize;
@@ -174,49 +202,24 @@ fn main() -> anyhow::Result<()> {
                 continue;
             }
 
-            // Extract language from @Languages header
-            let file_lang = extract_language(&source);
-            let file_lang = match file_lang {
-                Some(l) => l.to_lowercase(),
-                None => continue,
+            let Some(language) = extract_language(&source).map(str::to_lowercase) else {
+                continue;
+            };
+            let Some(candidates) = all_candidates.get_mut(&language) else {
+                continue;
             };
 
-            // Check if this language is one we want
-            if !target_langs.contains(&file_lang) {
+            let Some(review) = review_candidate(&parser, &source, policy)
+                .with_context(|| format!("reviewing {}", path.display()))?
+            else {
                 continue;
-            }
-
-            // Parse with tree-sitter
-            let tree = match parser.parse(&source, None) {
-                Some(t) => t,
-                None => continue,
             };
 
-            // Reject files with ERROR nodes
-            if has_error_node(tree.root_node()) {
-                continue;
-            }
-
-            let (rust_parse_errors, rust_validation_errors) = rust_validity_counts(
-                &source,
-                args.require_rust_validation,
-                args.validate_alignment,
-            );
-            if args.require_rust_parse && rust_parse_errors > 0 {
-                continue;
-            }
-            if args.require_rust_validation && rust_validation_errors > 0 {
-                continue;
-            }
-
-            // Score the file
-            let unique_nodes = count_unique_node_types(tree.root_node());
-            let tiers = extract_tier_types(&source);
-            let speakers = count_speakers(&source);
-            let has_mor = tiers.contains(&"mor".to_string());
-            let has_gra = tiers.contains(&"gra".to_string());
-            let has_pho = tiers.contains(&"pho".to_string());
-            let has_wor = tiers.contains(&"wor".to_string());
+            let (tiers, speakers) = source_categories(&source);
+            let has_mor = tiers.contains("mor");
+            let has_gra = tiers.contains("gra");
+            let has_pho = tiers.contains("pho");
+            let has_wor = tiers.contains("wor");
 
             // Scoring: prefer variety, short files, multiple speakers
             let line_score = if line_count <= 50 {
@@ -228,7 +231,7 @@ fn main() -> anyhow::Result<()> {
             };
 
             let tier_score = tiers.len() as f64 * 0.2;
-            let node_score = unique_nodes as f64 * 0.01;
+            let node_score = review.unique_nodes as f64 * 0.01;
             let speaker_score = if speakers >= 2 { 0.3 } else { 0.0 };
             let mor_bonus = if has_mor { 0.5 } else { 0.0 };
 
@@ -236,24 +239,22 @@ fn main() -> anyhow::Result<()> {
 
             let candidate = Candidate {
                 path: path.to_string_lossy().to_string(),
-                language: file_lang.clone(),
+                language,
                 line_count,
-                unique_node_types: unique_nodes,
-                tier_variety: tiers,
+                unique_node_types: review.unique_nodes,
+                tier_variety: tiers.into_iter().map(str::to_owned).collect(),
                 speaker_count: speakers,
                 has_mor,
                 has_gra,
                 has_pho,
                 has_wor,
-                rust_parse_errors,
-                rust_validation_errors,
+                rust_parse_errors: review.parse_findings,
+                rust_validation_errors: review.validation_findings,
                 score,
             };
 
-            if let Some(candidates) = all_candidates.get_mut(&file_lang) {
-                candidates.push(candidate);
-                accepted_files += 1;
-            }
+            candidates.push(candidate);
+            accepted_files += 1;
         }
     }
 
@@ -264,7 +265,7 @@ fn main() -> anyhow::Result<()> {
 
     // Sort by score and take top N
     for candidates in all_candidates.values_mut() {
-        candidates.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());
+        candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
         candidates.truncate(args.top);
     }
 
@@ -279,6 +280,10 @@ fn main() -> anyhow::Result<()> {
                 candidates.len()
             ));
             for (i, c) in candidates.iter().enumerate() {
+                let validation = match c.rust_validation_errors {
+                    Some(count) => count.to_string(),
+                    None => "not run".to_owned(),
+                };
                 out.push_str(&format!(
                     "  {}. [score={:.2}] {} ({} lines, {} nodes, {} speakers, tiers: [{}], rust_parse_errors: {}, rust_validation_errors: {})\n",
                     i + 1,
@@ -289,7 +294,7 @@ fn main() -> anyhow::Result<()> {
                     c.speaker_count,
                     c.tier_variety.join(", "),
                     c.rust_parse_errors,
-                    c.rust_validation_errors
+                    validation
                 ));
             }
         }
@@ -309,46 +314,51 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn rust_validity_counts(
+fn review_candidate(
+    parser: &TreeSitterParser,
     source: &str,
-    run_validation: bool,
-    validate_alignment: bool,
-) -> (usize, usize) {
-    let parser = TreeSitterParser::new().expect("grammar loads");
-    // A `Built` model (even with diagnostics) still gets counted AND
-    // validated, unlike the pre-`ParseProduct` version, which discarded
-    // the model (and so skipped validation entirely) on any parse
-    // diagnostic.
-    let (mut chat_file, parse_diagnostic_count) = match parser.parse_chat_file(source) {
-        talkbank_parser::ParseProduct::Built { file, diagnostics } => (file, diagnostics.len()),
-        talkbank_parser::ParseProduct::Unbuildable { diagnostics } => {
-            return (diagnostics.len(), 0);
-        }
-    };
-
-    if !run_validation {
-        return (parse_diagnostic_count, 0);
-    }
-
+    policy: ReviewPolicy,
+) -> Result<Option<CandidateReview>, InternalFailure> {
     let sink = ErrorCollector::new();
-    // This helper counts diagnostics for candidate text, not for a file, so
-    // rules about the transcript's own name do not apply.
-    let name = TranscriptName::Anonymous;
-    if validate_alignment {
-        chat_file.validate_with_alignment(&sink, name);
-    } else {
-        chat_file.validate(&sink, name);
+    let (mut file, parsed) = parser.parse_chat_file_with_source(source, &sink);
+    let parse_findings = CompletedDiagnostics::admit(sink.into_vec())?
+        .diagnostics()
+        .len();
+    let Some(parsed) = parsed else {
+        return Ok(None);
+    };
+    let root = parsed.root_node().node();
+    // Native recovery cost includes MISSING and descendant ERROR nodes.
+    if root.has_error() || (matches!(policy.parse, ParseSelection::Clean) && parse_findings != 0) {
+        return Ok(None);
     }
-    let validation_errors = sink.into_vec();
-    (parse_diagnostic_count, validation_errors.len())
+
+    let validation_findings = if let Some(coverage) = policy.validation {
+        let sink = ErrorCollector::new();
+        file.report(coverage, &sink, TranscriptName::Anonymous);
+        let count = CompletedDiagnostics::admit(sink.into_vec())?
+            .diagnostics()
+            .len();
+        if count != 0 {
+            return Ok(None);
+        }
+        Some(count)
+    } else {
+        None
+    };
+    Ok(Some(CandidateReview {
+        unique_nodes: count_unique_node_types(root),
+        parse_findings,
+        validation_findings,
+    }))
 }
 
-fn extract_language(source: &str) -> Option<String> {
+fn extract_language(source: &str) -> Option<&str> {
     for line in source.lines() {
         if let Some(rest) = line.strip_prefix("@Languages:") {
-            let rest = rest.trim().trim_start_matches('\t');
+            let rest = rest.trim();
             // Take the first language code
-            let lang = rest.split([',', ' ']).next()?.trim().to_string();
+            let lang = rest.split([',', ' ']).next()?.trim();
             if lang.len() == 3 {
                 return Some(lang);
             }
@@ -357,57 +367,38 @@ fn extract_language(source: &str) -> Option<String> {
     None
 }
 
-fn has_error_node(node: tree_sitter::Node) -> bool {
-    if node.is_error() || node.is_missing() {
-        return true;
-    }
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if has_error_node(child) {
-            return true;
-        }
-    }
-    false
-}
-
-fn count_unique_node_types(node: tree_sitter::Node) -> usize {
+fn count_unique_node_types(root: tree_sitter::Node<'_>) -> usize {
     let mut types = BTreeSet::new();
-    collect_types(node, &mut types);
-    types.len()
-}
-
-fn collect_types(node: tree_sitter::Node, types: &mut BTreeSet<String>) {
-    if node.is_named() {
-        types.insert(node.kind().to_string());
-    }
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        collect_types(child, types);
-    }
-}
-
-fn extract_tier_types(source: &str) -> Vec<String> {
-    let mut tiers = BTreeSet::new();
-    for line in source.lines() {
-        if line.starts_with('%')
-            && let Some(label) = line.split(':').next()
-        {
-            let label = label.trim_start_matches('%');
-            tiers.insert(label.to_string());
+    let mut cursor = root.walk();
+    loop {
+        let node = cursor.node();
+        if node.is_named() {
+            types.insert(node.kind());
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return types.len();
+            }
         }
     }
-    tiers.into_iter().collect()
 }
 
-fn count_speakers(source: &str) -> usize {
+fn source_categories(source: &str) -> (BTreeSet<&str>, usize) {
+    let mut tiers = BTreeSet::new();
     let mut speakers = BTreeSet::new();
     for line in source.lines() {
-        if line.starts_with('*')
-            && let Some(speaker) = line.split(':').next()
-        {
-            let speaker = speaker.trim_start_matches('*');
-            speakers.insert(speaker.to_string());
+        if let Some(prefix) = line.strip_prefix('%') {
+            tiers.insert(prefix.split_once(':').map_or(prefix, |(tier, _)| tier));
+        } else if let Some(prefix) = line.strip_prefix('*') {
+            speakers.insert(
+                prefix
+                    .split_once(':')
+                    .map_or(prefix, |(speaker, _)| speaker),
+            );
         }
     }
-    speakers.len()
+    (tiers, speakers.len())
 }

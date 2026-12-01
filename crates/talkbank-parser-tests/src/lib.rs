@@ -39,24 +39,22 @@
 //!
 //! | Test file | What it checks |
 //! |-----------|----------------|
-//! | `reference_corpus_parses` | Per-file PARSE check on the reference corpus, one parser, compares nothing |
-//! | `golden_words_parse` | Per-word PARSE check on the golden word list, one parser |
+//! | `roundtrip_reference_corpus` | Per-file complete validation and CHAT roundtrip on both backends, plus JSON schema and import |
 //! | `generated_tests` / `generated` | Spec-generated parse + validation assertions |
-//! | `golden_words_validation` | Round-trip fidelity of the golden word corpus |
+//! | `golden_words_validation` | Standalone parse admission of the minimal golden words |
 //! | `golden_tiers_validation` | Round-trip fidelity of golden tier corpora |
 //! | `property_tests` | Proptest-based structural invariants |
 //!
 //! ## Parser equivalence vs spec tests
 //!
-//! *Spec tests* (in `spec/constructs/` and `spec/errors/`) verify that individual
-//! CHAT constructs parse to the expected CST/AST and that invalid input produces
-//! the correct error codes. They are generated into this crate by `make test-gen`.
+//! *Spec tests* verify that each example file under `spec/rules/`,
+//! `spec/notation/` and `spec/gallery/` produces what its page claims (the example harness,
+//! `example_specification`, which reads the files as they are).
 //!
-//! *Parser equivalence tests* verify that the two parser implementations agree on
-//! real-world files from the 74-file reference corpus at
-//! `talkbank-chat/corpus/reference/`. They catch drift between parsers that spec
-//! tests alone cannot detect, but they are strongest for whole-file behavior,
-//! not as the oracle for legacy synthetic fragment APIs.
+//! *Parser equivalence tests* compare the two implementations on authored CHAT
+//! under `corpus/reference/`. Those files exercise combinations of constructs
+//! and whole-document behavior. Fragment tests have their own authored inputs
+//! and policies. The repository supplies the test transcripts.
 //!
 //! # Running the tests
 //!
@@ -64,8 +62,8 @@
 //! # All tests in this crate
 //! cargo test -p talkbank-parser-tests
 //!
-//! # Parser equivalence only (73 per-file tests)
-//! cargo test -p talkbank-parser-tests reference_corpus_parses
+//! # Authored reference parse admission
+//! cargo test -p talkbank-parser-tests --test integration roundtrip_reference_corpus::
 //!
 //! # A single reference file
 //! cargo test -p talkbank-parser-tests some_filename
@@ -81,113 +79,59 @@
 //!
 //! | Module | Purpose |
 //! |--------|---------|
-//! | [`bug_annotations`] | Known-bug tracking via `golden_bugs.toml` (skip/expect-wrong/note) |
 //! | [`feature_signature`] | Coarse word classification for deduplicating golden corpus |
 //! | [`golden`] | Golden word and tier loaders, shared round-trip runner |
 //! | [`snapshot`] | Cross-parser snapshot comparison infrastructure |
-//! | [`template`] | [`ChatFileBuilder`] for synthesizing valid CHAT |
 //! | [`test_error`] | Unified error type for test binaries and integration suites |
 //!
-//! # Examples
+//! # Fixture sources
 //!
-//! Build a minimal CHAT file for a test:
-//!
-//! ```
-//! use talkbank_parser_tests::ChatFileBuilder;
-//!
-//! let content = ChatFileBuilder::new().build();
-//! assert!(content.contains("@Begin"));
-//! assert!(content.contains("@End"));
-//! ```
-//!
-//! Build a multi-utterance file with the builder:
-//!
-//! ```
-//! use talkbank_parser_tests::ChatFileBuilder;
-//!
-//! let content = ChatFileBuilder::new()
-//!     .speaker("CHI", "Target_Child")
-//!     .utterance("CHI", "hello world .")
-//!     .utterance("CHI", "goodbye .")
-//!     .build();
-//! assert!(content.contains("*CHI:\thello world ."));
-//! ```
+//! [`chat_corpus::ChatCorpus`] admits canonical fixture bytes and shares their
+//! completed native models. Error fixtures are the authored example files
+//! themselves, admitted once by [`example_claims::every_committed_example`].
 //!
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-pub mod bug_annotations;
 /// Evidence-aware curated CHECK mapping report.
 pub mod check_mapping_audit;
 
 pub mod chat_corpus;
 pub mod check_error_map;
-#[cfg(feature = "conformance")]
-pub mod conformance;
-pub mod conformance_inventory;
 pub mod construct_coverage;
 pub mod content_catch_alls;
 pub mod coverage_source;
 pub mod error_code_demonstration;
 pub mod error_code_specs;
-pub mod error_corpus_gen;
+/// The example-file specification: pages whose tables are claims.
+pub mod example_claims;
 pub mod fabricated_ast;
 pub mod feature_signature;
 pub mod from_source;
 pub mod gate;
 pub mod gate_discipline;
 pub mod golden_word_validity;
-/// The NEW-backend typed CST traversal (see `talkbank-parser`'s
-/// `generated_traversal`); re-exported here for the tests in this crate
-/// that drive the free-fn API directly (conformance, parity, slot-repeat).
-pub use talkbank_parser::generated_traversal;
+pub mod line_ending;
+/// What one CHAT text exercises: grammar pairs and diagnostic codes.
+pub mod patterns;
+/// The generated, source-bound grammar views used by fixture inspectors.
+pub use talkbank_parser::generated_views;
 
-/// Classify a node found BY KIND into the wrapper that names that kind.
-///
-/// Every caller has just located a node whose kind it knows, and needs the
-/// typed wrapper an `extract_*` takes. `T` is inferred from that parameter, so
-/// call sites read `extract_main_tier(classify(node))`.
-///
-/// # Panics
-///
-/// If `node` is not a `T`. That is a defect in the test, not a property of the
-/// input under test: the node was selected by the very kind `T` names. This
-/// existed as a hand-written `T::from_node(node).expect("...")` at 156 sites
-/// with the same string literal at each.
-#[must_use]
-#[expect(
-    clippy::panic,
-    reason = "a test-support helper: the node was selected BY the kind `T` names, so a \
-              refusal here is a defect in the test, and the alternative is 156 call sites \
-              each spelling out their own expect"
-)]
-pub fn classify<'tree, T: generated_traversal::FromNodeKind<'tree>>(
-    node: tree_sitter::Node<'tree>,
-) -> T {
-    T::from_node(node).unwrap_or_else(|| {
-        panic!(
-            "a node found by kind must classify as its own wrapper, but `{}` did not",
-            node.kind()
-        )
-    })
-}
-pub mod error_specs;
 pub mod repo_paths;
 pub mod snapshot;
-pub mod template;
+pub mod span_offset;
 pub mod test_error;
 pub mod test_hygiene;
 
-pub use bug_annotations::{BugAction, BugAnnotation, GoldenBugs};
 pub use feature_signature::WordFeatureSignature;
-pub use template::ChatFileBuilder;
 
 pub mod golden {
     //! Golden test helpers for parser implementations.
 
+    use talkbank_model::ChatParser;
     use talkbank_model::ErrorCollector;
     use talkbank_model::ParseOutcome;
     use talkbank_model::model::WriteChat;
@@ -366,7 +310,7 @@ pub mod golden {
         let words = golden_words();
         for word in words {
             let sink = ErrorCollector::new();
-            let parsed = parser.parse_word_fragment(word, 0, &sink);
+            let parsed = parser.parse_word(word, 0, &sink);
 
             assert!(
                 sink.is_empty(),

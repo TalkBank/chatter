@@ -44,6 +44,11 @@ pub enum NotARepoRoot {
 impl RepoRoot {
     /// Resolve an explicit selection, or discover from the current directory.
     /// `CHATTER_REPO_ROOT` selects an exact root, never an ancestor search.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the current directory cannot be read, or when the
+    /// selected or discovered directory is not a Chatter checkout.
     pub fn discover() -> Result<Self, NotARepoRoot> {
         match std::env::var_os("CHATTER_REPO_ROOT") {
             Some(path) => Self::at(PathBuf::from(path)),
@@ -55,6 +60,11 @@ impl RepoRoot {
 
     /// Admit an exact root. Canonicalization makes later joins independent of
     /// changes to the working directory and resolves platform path aliases.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NotARepoRoot::Resolve`] when `path` cannot be canonicalized, and
+    /// an error when the resolved directory is not a Chatter checkout.
     pub fn at(path: impl AsRef<Path>) -> Result<Self, NotARepoRoot> {
         let path = path.as_ref();
         let root = path
@@ -68,6 +78,11 @@ impl RepoRoot {
 
     /// Locate a checkout above a runtime directory. A nested independent Cargo
     /// workspace or orphan lockfile cannot be mistaken for the Chatter root.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NotARepoRoot::Resolve`] when `start` cannot be canonicalized,
+    /// and [`NotARepoRoot::NotFound`] when no ancestor is a Chatter checkout.
     pub fn find_from(start: impl AsRef<Path>) -> Result<Self, NotARepoRoot> {
         let start = start.as_ref();
         let start = start
@@ -86,7 +101,7 @@ impl RepoRoot {
 
     fn verified(root: PathBuf) -> Result<Self, NotARepoRoot> {
         for (relative, kind) in [
-            ("spec/errors", EntryKind::Directory),
+            ("spec/rules", EntryKind::Directory),
             ("crates", EntryKind::Directory),
             ("Cargo.toml", EntryKind::File),
         ] {
@@ -106,6 +121,7 @@ impl RepoRoot {
     }
 
     /// Borrow the admitted absolute root.
+    #[must_use]
     pub fn as_path(&self) -> &Path {
         &self.0
     }
@@ -129,6 +145,10 @@ impl AsRef<Path> for RepoRoot {
 
 /// Admit the process's runtime checkout once, retaining either proof or error.
 /// Tests can fail at this boundary; tools may propagate the typed error.
+///
+/// # Errors
+///
+/// Returns the retained [`NotARepoRoot`] when the one discovery failed.
 pub fn root() -> Result<&'static RepoRoot, &'static NotARepoRoot> {
     static ROOT: OnceLock<Result<RepoRoot, NotARepoRoot>> = OnceLock::new();
     ROOT.get_or_init(RepoRoot::discover).as_ref()
@@ -140,7 +160,7 @@ mod tests {
 
     fn checkout() -> std::io::Result<tempfile::TempDir> {
         let directory = tempfile::tempdir()?;
-        for marker in ["spec/errors", "crates", "spec/tools/src"] {
+        for marker in ["spec/rules", "crates", "spec/tools/src"] {
             std::fs::create_dir_all(directory.path().join(marker))?;
         }
         std::fs::write(directory.path().join("Cargo.toml"), "[workspace]\n")?;
@@ -149,6 +169,22 @@ mod tests {
         Ok(directory)
     }
 
+    // Test concurrency talkbank-repo-lib-isolation: unique temporary roots isolate discovery and
+    // mutation. Tests call explicit selection/discovery APIs without changing global environment
+    // or process directory.
+
+    // Test state talkbank-repo-lib-state: each control owns a temporary repository-shaped tree and
+    // any marker removal because canonicalization and marker discovery are actual filesystem
+    // effects.
+
+    /// Guards: Runtime repository discovery crosses a nested Cargo workspace to the actual root.
+    /// Kind: boundary
+    /// Not a type: `RepoRoot` privately admits canonical runtime roots with all required repository
+    ///   markers. Exact selection and upward discovery remain distinct transitions, and no caller
+    ///   can forge an admitted root from a path. The actual temporary spec-tools-src hierarchy must
+    ///   resolve to its canonical outer checkout.
+    /// State: [talkbank-repo-lib-state]
+    /// Concurrency: [talkbank-repo-lib-isolation]
     #[test]
     fn runtime_discovery_crosses_nested_workspaces() -> Result<(), Box<dyn std::error::Error>> {
         let directory = checkout()?;
@@ -157,6 +193,16 @@ mod tests {
         Ok(())
     }
 
+    /// Guards: Exact-root selection refuses incomplete markers and never silently promotes a nested
+    ///   selection.
+    /// Kind: boundary
+    /// Not a type: `RepoRoot` privately admits canonical runtime roots with all required repository
+    ///   markers. Exact selection and upward discovery remain distinct transitions, and no caller
+    ///   can forge an admitted root from a path. The actual spec subdirectory and root after
+    ///   Cargo.toml removal must retain their specific missing-marker refusals and discovery must
+    ///   report no root.
+    /// State: [talkbank-repo-lib-state]
+    /// Concurrency: [talkbank-repo-lib-isolation]
     #[test]
     fn exact_selection_rejects_a_nested_or_incomplete_root()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -164,7 +210,7 @@ mod tests {
         assert!(matches!(
             RepoRoot::at(directory.path().join("spec")),
             Err(NotARepoRoot::NotAChatterCheckout {
-                missing: "spec/errors",
+                missing: "spec/rules",
                 ..
             })
         ));
@@ -183,6 +229,14 @@ mod tests {
         Ok(())
     }
 
+    /// Guards: A nonexistent explicit root retains its operating-system resolution failure.
+    /// Kind: boundary
+    /// Not a type: `RepoRoot` privately admits canonical runtime roots with all required repository
+    ///   markers. Exact selection and upward discovery remain distinct transitions, and no caller
+    ///   can forge an admitted root from a path. The actual uncreated child of an owned temporary
+    ///   directory must produce Resolve with `NotFound`.
+    /// State: [talkbank-repo-lib-state]
+    /// Concurrency: [talkbank-repo-lib-isolation]
     #[test]
     fn missing_selection_retains_filesystem_error() -> std::io::Result<()> {
         let directory = tempfile::tempdir()?;

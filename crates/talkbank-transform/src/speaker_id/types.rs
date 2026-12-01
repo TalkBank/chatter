@@ -173,6 +173,13 @@ impl fmt::Display for ConfidenceThreshold {
 mod tests {
     use super::ConfidenceThreshold;
 
+    /// Guards: Confidence threshold admission enforces the minimum and finite-value policy.
+    /// Kind: boundary
+    /// Not a type: ConfidenceThreshold has private validated storage so consumers cannot receive
+    ///   nonfinite or below-policy values after admission. The exact 1.0 0.999 NaN and infinity
+    ///   inputs must be admitted or refused according to the confidence threshold rule.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn threshold_construction_rejects_values_that_cannot_mean_confidence() {
         assert!(ConfidenceThreshold::new(1.0).is_ok());

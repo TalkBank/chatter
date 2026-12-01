@@ -5,31 +5,7 @@ expression: tier
 tier_type: Mor
 items:
   - main:
-      pos: adv
-      lemma: daarna
-  - main:
-      pos: verb
-      lemma: gaan
-      features:
-        - Fin
-        - Pres
-        - S
-  - main:
-      pos: pron
-      lemma: ze
-      features:
-        - Prs
-        - S3
-  - main:
-      pos: adp
-      lemma: naar
-  - main:
-      pos: det
-      lemma: de
-      features:
-        - Def
-  - main:
-      pos: noun
-      lemma: bloem
+      pos: v
+      lemma: look
 terminator:
-  type: period
+  type: exclamation

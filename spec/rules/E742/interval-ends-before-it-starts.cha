@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@Media:	interval-ends-before-it-starts, audio
+*CHI:	cat . 0_300
+%pho:	kæt
+%phoint:	k 0_100 æ 100_200 t 250_200
+@End

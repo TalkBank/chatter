@@ -12,8 +12,8 @@ pub(super) fn assert_fragment_rebases<T: SpanShift + PartialEq + std::fmt::Debug
     let shifted_errors = ErrorCollector::new();
     let shifted = parse(17, &shifted_errors);
     match (local, shifted) {
-        (ParseOutcome::Parsed(mut expected), ParseOutcome::Parsed(actual)) => {
-            expected.shift_spans_after(0, 17);
+        (ParseOutcome::Parsed(expected), ParseOutcome::Parsed(actual)) => {
+            let expected = talkbank_parser_tests::span_offset::shifted(expected, 0, 17);
             assert_eq!(actual, expected, "model: {} {input:?}", path.display());
         }
         (ParseOutcome::Rejected, ParseOutcome::Rejected) => {
@@ -50,7 +50,7 @@ pub(super) fn assert_fragment_rebases<T: SpanShift + PartialEq + std::fmt::Debug
                 label.span = talkbank_model::Span::new(17, 17);
             }
         } else {
-            error.shift_spans_after(0, 17);
+            *error = talkbank_parser_tests::span_offset::shifted(error.clone(), 0, 17);
         }
     }
     assert_eq!(
@@ -59,8 +59,8 @@ pub(super) fn assert_fragment_rebases<T: SpanShift + PartialEq + std::fmt::Debug
         "diagnostics: {} {input:?}",
         path.display()
     );
-    let mut restored_errors = shifted_errors.to_vec();
-    restored_errors.shift_spans_after(17, -17);
+    let restored_errors =
+        talkbank_parser_tests::span_offset::shifted(shifted_errors.to_vec(), 17, -17);
     assert_eq!(
         restored_errors,
         local_errors.to_vec(),

@@ -17,6 +17,16 @@ fn references(editor: &mut Editor, id: u64, position: Position, include: bool) -
     result.unwrap_or_default()
 }
 
+/// Guards: Definition and reference requests retain declaration policy through unsaved source
+///   changes.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual LF
+///   CRLF CR declaration-only and restored sessions must return precisely the independently
+///   selected CHI declaration/use byte spans and become empty on close.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn references_honor_declaration_scope_after_unsaved_edits() {
     let mut failures = Vec::new();
@@ -99,10 +109,7 @@ fn references_honor_declaration_scope_after_unsaved_edits() {
         editor.send(json!({"jsonrpc":"2.0","method":"textDocument/didClose",
             "params":{"textDocument":{"uri":URI}}}));
         assert!(references(&mut editor, 30, Position::new(0, 0), true).is_empty());
-        editor.send(json!({"jsonrpc":"2.0","id":99,"method":"shutdown"}));
-        assert!(editor.response(99)["error"].is_null());
-        editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-        editor.expect_exit(0);
+        editor.shutdown(99).exit();
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

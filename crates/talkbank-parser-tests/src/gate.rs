@@ -31,8 +31,8 @@
 //! - **A clean verdict carries the evidence.** Because [`ReadTree`] is the
 //!   only read path a gate is given, it can say what the gate actually read,
 //!   and [`ReadTree::clean`] requires that [`Examined`] witness. The single
-//!   owner of the refusal is [`Outcome::clean_if_examined`], which the probe
-//!   harness also uses for its own verdict. A gate that examined nothing
+//!   owner of the refusal is `CleanVerdict::admit`, shared by the gate outcome
+//!   wrapper and the probe harness. A gate that examined nothing
 //!   cannot construct a clean verdict, and one that went back to `std::fs`
 //!   cannot get a witness at all.
 //! - **Every gate declares its [`probes`](Gate::probes).** No default body:
@@ -55,13 +55,15 @@
 //! declarations out of this crate's sources and compares them against [`ALL`]
 //! in both directions.
 //!
-//! Two checks in this crate remain UNCONVERTED and are named here so this
+//! One check in this crate remains UNCONVERTED and is named here so this
 //! module does not read as though the class were finished:
-//! `src/bin/verify_error_coverage.rs` still prints a coverage percentage and
-//! compares it to nothing, and `src/bin/validate_golden_words.rs` retains a
-//! cleaning path whose reporting half is now covered by
-//! [`crate::golden_word_validity`] but whose `main` is still the only caller of
-//! the rest.
+//! `src/bin/validate_golden_words.rs` retains a cleaning path whose reporting
+//! half is now covered by [`crate::golden_word_validity`] but whose `main` is
+//! still the only caller of the rest. (`verify_error_coverage`, which printed
+//! a coverage percentage from a regex over `#[code(...)]` and compared it to
+//! nothing, was deleted: the `error codes have spec files` and `error codes
+//! are demonstrated` gates answer its question against the registry and the
+//! admitted example population.)
 //!
 //! - **A gate cannot open a second tree**, and no type says so.
 //!   [`Tree::live`] is public and `pub(crate)` is no barrier to a gate in this
@@ -101,14 +103,6 @@
 //! depends on everything, a normal (not dev) dependency from here on
 //! `talkbank-parser-re2c`, or link-time registration. Each is a real design
 //! decision, so this is a change to argue for rather than a tidy-up to slip in.
-//!
-//! Three sibling modules in that same binary (`categorize_divergences`,
-//! `quick_divergence_check`, `subcategorize_main_tier`) were briefly listed
-//! here as unconverted instances too. That was wrong and the entry is gone:
-//! they are `#[ignore]`d report generators that emit a taxonomy and example
-//! paths for a human to read, documented in that crate's AGENTS.md as manual
-//! investigations. This bug class is about checks that LOOK like gates, and an
-//! ignored report generator looks like nothing of the sort.
 
 use std::fmt;
 
@@ -285,8 +279,9 @@ pub enum Outcome {
 ///
 /// # Every way to obtain one
 ///
-/// [`Outcome::clean_if_examined`], which is crate-private, and
-/// [`ReadTree::clean`], which is that with the tree's own evidence supplied.
+/// The private `CleanVerdict::admit` is shared by the completed probe report
+/// and `Outcome::clean_if_examined`. [`ReadTree::clean`] supplies that wrapper
+/// with the tree's own evidence.
 /// The fields are private to this module, so no `Self { .. }` literal is
 /// writable elsewhere, and the only accessors outside are `Display`.
 ///
@@ -302,6 +297,21 @@ pub struct CleanVerdict {
 }
 
 impl CleanVerdict {
+    /// Admit a completed clean report only with actual tree-read evidence.
+    fn admit(summary: impl Into<String>, examined: Option<Examined>) -> Result<Self, String> {
+        let summary = summary.into();
+        match examined {
+            Some(examined) => Ok(Self { summary, examined }),
+            None => Err(format!(
+                "REFUSING A CLEAN VERDICT: this gate read no file and enumerated no \
+                 directory through the tree it was handed, so\n  {summary}\n\
+                 is a report about nothing. A gate whose scan reads nothing answers \
+                 identically to a gate that works, which is the bug class this trait \
+                 exists to close."
+            )),
+        }
+    }
+
     /// The evidence, for the harness that folds several gates' reads.
     pub(crate) fn examined(&self) -> Examined {
         self.examined
@@ -345,16 +355,9 @@ impl Outcome {
         summary: impl Into<String>,
         examined: Option<Examined>,
     ) -> Self {
-        let summary = summary.into();
-        match examined {
-            Some(examined) => Self::Clean(CleanVerdict { summary, examined }),
-            None => Self::failed(format!(
-                "REFUSING A CLEAN VERDICT: this gate read no file and enumerated no \
-                 directory through the tree it was handed, so\n  {summary}\n\
-                 is a report about nothing. A gate whose scan reads nothing answers \
-                 identically to a gate that works, which is the bug class this trait \
-                 exists to close."
-            )),
+        match CleanVerdict::admit(summary, examined) {
+            Ok(verdict) => Self::Clean(verdict),
+            Err(problem) => Self::Failed(problem),
         }
     }
 
@@ -371,8 +374,7 @@ impl Outcome {
     /// nothing, and exiting 0 on it is the shape this module exists to refuse.
     /// It lives here rather than in each `src/bin` renderer because the two
     /// that existed were already byte-identical, and a third would have picked
-    /// its own mapping.
-    #[must_use]
+    /// its own mapping. `ExitCode` is itself `#[must_use]`.
     pub fn into_exit_code(self) -> std::process::ExitCode {
         match self {
             Self::Clean(verdict) => {

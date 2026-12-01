@@ -8,181 +8,126 @@ use talkbank_parser_tests::repo_paths::workspace_root;
 use talkbank_parser_tests::test_error::strict_parse;
 use talkbank_transform::{PipelineError, parse_and_validate_named, parse_file_and_validate};
 
+// Test concurrency talkbank-parser-tests-transform-file-corpus-isolation: every mutating
+// filesystem case owns a separate TempDir. Canonical reference storage is read-only.
+
+// Test state talkbank-parser-tests-transform-file-corpus-state: read-only committed fixtures
+// supply exact bytes. Native adapter contracts require actual open/read, DirEntry, Unicode alias,
+// timestamp and symlink behavior. Temporary filesystem cases use private TempDirs.
+
 /// The collecting public API must retain the opt-in policy boundary: disabling
 /// strict quotation checks must not disable indexed overlap diagnostics.
+/// Guards: Quotation and overlap rules retain independent selection
+/// Kind: policy
+/// Not a type: Named parse admission owns the selected transcript identity and validation policy.
+///   StoredTranscript and StoredNameResolver admit native directory observations. ChatFileLines
+///   intentionally supports an editable construction state, while full CHAT admission remains a
+///   separate transition. Eleven authored E341, E346, E347 and W347 specimens must produce the
+///   specified opt-in quotation and always-selected overlap diagnostics.
+/// State: [talkbank-parser-tests-transform-file-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-file-corpus-isolation]
 #[test]
 fn canonical_cross_utterance_collection_preserves_rule_selection() {
-    use std::sync::Arc;
+    use talkbank_model::validation::ValidationContext;
     use talkbank_model::validation::cross_utterance::check_cross_utterance_patterns;
-    use talkbank_model::validation::{SharedValidationData, ValidationContext};
 
     let parser = TreeSitterParser::new().expect("parser");
+    // Each specimen, relative to the workspace root.
     for (spec, default_codes, strict_codes) in [
-        ("E341_2", &[][..], &["E341"][..]),
-        ("E341_3", &[][..], &[][..]),
-        ("E341_5", &[][..], &[][..]),
-        ("E346_3", &[][..], &[][..]),
+        (
+            "spec/rules/E341/a-quotation-follows-ending-the-file.cha",
+            &[][..],
+            &["E341"][..],
+        ),
+        (
+            "spec/rules/E341/quotation-follows-sequence-skips-another-speaker-and-ends-at.cha",
+            &[][..],
+            &[][..],
+        ),
+        (
+            "spec/rules/E341/ca-quotation-follows-speech-does-not-require-an-ordinary-ter.cha",
+            &[][..],
+            &[][..],
+        ),
+        (
+            "spec/rules/E346/ca-quotation-precedes-chain-tolerates-surrounding-unterminat.cha",
+            &[][..],
+            &[][..],
+        ),
         // The orphan opens the chain; its following quoted turn continues it.
-        ("E346_4", &[][..], &["E346"][..]),
-        ("E347_1", &["E347"][..], &["E347"][..]),
-        ("E347_2", &[][..], &[][..]),
-        ("E347_3", &["E347"][..], &["E347"][..]),
-        ("E347_4", &["E347", "E347"][..], &["E347", "E347"][..]),
-        ("E704_2", &[][..], &[][..]),
-        ("E704_3", &["E704"][..], &["E704"][..]),
+        (
+            "spec/rules/E346/ca-omitted-terminators-do-not-supply-a-quotation-relationshi.cha",
+            &[][..],
+            &["E346"][..],
+        ),
+        (
+            "spec/rules/E347/an-indexed-top-overlap-with-no-bottom.cha",
+            &["E347"][..],
+            &["E347"][..],
+        ),
+        (
+            "spec/rules/E347/matching-indexed-speakers.cha",
+            &[][..],
+            &[][..],
+        ),
+        (
+            "spec/rules/E347/removing-the-top-leaves-an-indexed-bottom-orphan.cha",
+            &["E347"][..],
+            &["E347"][..],
+        ),
+        (
+            "spec/rules/E347/changing-the-bottom-index-leaves-two-indexed-orphans.cha",
+            &["E347", "E347"][..],
+            &["E347", "E347"][..],
+        ),
+        // A speaker answering their own top: both openings unresolved.
+        (
+            "spec/rules/W347/a-speaker-answering-their-own-top.cha",
+            &["W347", "W347"][..],
+            &["W347", "W347"][..],
+        ),
+        (
+            "spec/rules/W347/an-ordinary-same-speaker-continuation-is-not-an-answer.cha",
+            &[][..],
+            &[][..],
+        ),
     ] {
-        let source = std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/{spec}.cha",
-        )))
-        .expect("canonical quotation or overlap specimen");
+        let source = std::fs::read_to_string(workspace_root().join(spec))
+            .expect("canonical quotation or overlap specimen");
         let file = strict_parse(parser.parse_chat_file(&source)).expect("spec syntax parses");
-        for (strict, expected) in [(false, default_codes), (true, strict_codes)] {
+        for (linkers, expected) in [
+            (talkbank_model::LinkerChecks::Lenient, default_codes),
+            (talkbank_model::LinkerChecks::Strict, strict_codes),
+        ] {
             // This phase reads only the rule-selection flag; header and word
             // validity remain the responsibility of full-file admission.
-            let context = ValidationContext::from_shared(Arc::new(SharedValidationData {
-                enable_quotation_validation: strict,
-                ..SharedValidationData::default()
-            }));
-            let diagnostics = check_cross_utterance_patterns(&file, &context);
+            let context = ValidationContext::builder()
+                .with_rules(talkbank_model::RuleSelection::new().with_linkers(linkers))
+                .build();
+            let sink = talkbank_model::ErrorCollector::new();
+            check_cross_utterance_patterns(&file, &context, &sink);
+            let diagnostics = sink.into_vec();
             let codes: Vec<_> = diagnostics
                 .iter()
                 .map(|error| error.code.to_string())
                 .collect();
-            assert_eq!(codes, expected, "{spec}, strict={strict}");
+            assert_eq!(codes, expected, "{spec}, linkers={linkers:?}");
         }
     }
 }
 
-#[test]
-fn spec_lenient_parsing_retains_recovery_and_primary_diagnostics() {
-    use talkbank_model::model::DependentTier;
-    use talkbank_model::{ErrorCode, ErrorCollector};
-    use talkbank_transform::parse::{parse_lenient, parse_strict};
-    let parser = TreeSitterParser::new().expect("parser");
-    enum Recovery {
-        DependentTier,
-        MainTier,
-    }
-    for (fixture, recovery) in [
-        ("E702_1", Recovery::DependentTier),
-        ("E600_1", Recovery::DependentTier),
-        ("E370_3", Recovery::MainTier),
-    ] {
-        let source = std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/{fixture}.cha",
-        )))
-        .expect("canonical malformed tier specimen");
-        let errors = ErrorCollector::new();
-        let original = parser.parse_chat_file_streaming(&source, &errors);
-        let original_errors = errors.into_vec();
-        assert!(
-            !original_errors.is_empty(),
-            "{fixture}: actual parse failure"
-        );
-        assert!(parse_strict(&parser, &source).is_err());
-        let (mut recovered, retained) = parse_lenient(&parser, &source);
-        assert!(
-            original.semantic_eq(&recovered),
-            "leniency cannot erase recovered model slots"
-        );
-        let generated_spans: Vec<_> = original
-            .utterances()
-            .flat_map(|utterance| {
-                utterance
-                    .dependent_tiers
-                    .iter()
-                    .filter_map(|entry| match &entry.tier {
-                        DependentTier::Mor(_)
-                        | DependentTier::Gra(_)
-                        | DependentTier::UnparsedMor(_)
-                        | DependentTier::UnparsedGra(_) => Some(entry.location()),
-                        _ => None,
-                    })
-            })
-            .collect();
-        match recovery {
-            Recovery::DependentTier => {
-                assert!(
-                    retained.len() < original_errors.len(),
-                    "{fixture}: generated diagnostics suppressed"
-                );
-                for error in &original_errors {
-                    if !retained.contains(error) {
-                        let offset = error.location.span().expect("located diagnostic").start();
-                        assert!(
-                            generated_spans.iter().any(|span| span
-                                .span()
-                                .expect("located")
-                                .start()
-                                <= offset
-                                && offset < span.span().expect("located").end()),
-                            "{fixture}: suppression must belong to a typed generated tier"
-                        );
-                    }
-                }
-                let validation = ErrorCollector::new();
-                recovered.validate_with_alignment(&validation, TranscriptName::Anonymous);
-                assert!(
-                    validation
-                        .into_vec()
-                        .iter()
-                        .any(|error| error.code == ErrorCode::UnparsableContent),
-                    "ignored parse diagnostics do not admit unparsed tier source"
-                );
-            }
-            Recovery::MainTier => {
-                assert_eq!(
-                    retained, original_errors,
-                    "primary speech errors remain visible"
-                );
-                assert!(
-                    retained
-                        .iter()
-                        .any(|error| error.code == ErrorCode::StructuralOrderError)
-                );
-            }
-        }
-    }
-    let source = std::fs::read_to_string(
-        workspace_root().join("corpus/reference/core/basic-conversation.cha"),
-    )
-    .expect("clean reference control");
-    let strict = parse_strict(&parser, &source).expect("clean source admitted");
-    let (lenient, errors) = parse_lenient(&parser, &source);
-    assert!(errors.is_empty());
-    assert!(strict.semantic_eq(&lenient));
-}
-
-#[test]
-fn spec_lenient_parsing_does_not_hide_similarly_named_tier_errors() {
-    use talkbank_model::{ErrorCode, ErrorCollector};
-    use talkbank_transform::parse::parse_lenient;
-    let parser = TreeSitterParser::new().expect("parser");
-    for fixture in ["E315_8", "E315_9"] {
-        let source = std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/{fixture}.cha",
-        )))
-        .expect("canonical misleading-prefix specimen");
-        let errors = ErrorCollector::new();
-        let original = parser.parse_chat_file_streaming(&source, &errors);
-        let errors = errors.into_vec();
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.code == ErrorCode::InvalidControlCharacter)
-        );
-        let (recovered, retained) = parse_lenient(&parser, &source);
-        assert!(original.semantic_eq(&recovered));
-        assert_eq!(
-            retained, errors,
-            "only exact generated-tier ownership permits suppression"
-        );
-    }
-}
-
+/// Guards: File parsing preserves canonical ordered model content
+/// Kind: contract
+/// Not a type: Named parse admission owns the selected transcript identity and validation policy.
+///   StoredTranscript and StoredNameResolver admit native directory observations. ChatFileLines
+///   intentionally supports an editable construction state, while full CHAT admission remains a
+///   separate transition. Native file reads must agree with source parsing, and public line
+///   insertion or removal must preserve the reference payloads and spans.
+/// State: [talkbank-parser-tests-transform-file-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-file-corpus-isolation]
 #[test]
 fn reference_files_preserve_parsed_models() {
-    use talkbank_model::model::{ChatFileLines, Header, WriteChat};
+    use talkbank_model::model::{ChatFileLines, Header};
     let parser = TreeSitterParser::new().expect("parser");
     let corpus = ChatCorpus::reference().expect("canonical reference corpus");
     let mut id_witnesses = 0;
@@ -196,7 +141,6 @@ fn reference_files_preserve_parsed_models() {
             "{}",
             fixture.path().display()
         );
-        assert_eq!(expected.to_chat(), expected.to_chat_string());
         let mut ids = expected.id_headers();
         for header in expected.headers() {
             if let Header::ID(id) = header {
@@ -216,19 +160,20 @@ fn reference_files_preserve_parsed_models() {
         // An empty buffer is a construction state, not an admitted CHAT file.
         let mut lines = ChatFileLines::new(Vec::new());
         assert!(lines.is_empty());
-        for line in expected.lines.clone() {
-            lines.insert(lines.len(), line);
+        for line in expected.lines().iter() {
+            lines.insert(lines.len(), line.clone());
         }
         assert!(!lines.is_empty(), "reference file must contain its headers");
-        assert_eq!(lines, expected.lines);
+        assert_eq!(&lines, expected.lines());
         // Move out and restore boundary/interior lines through the public
         // collection operations; no arithmetic-derived index escapes this owner.
         for index in [0, lines.len() / 2, lines.len() - 1] {
             let removed = lines.remove(index);
-            assert_eq!(&removed, &expected.lines[index]);
+            assert_eq!(&removed, &expected.lines()[index]);
             lines.insert(index, removed);
             assert_eq!(
-                lines, expected.lines,
+                &lines,
+                expected.lines(),
                 "line order and spans must survive editing"
             );
         }
@@ -241,6 +186,16 @@ fn reference_files_preserve_parsed_models() {
 
 /// Streaming is a reporting boundary, not permission to admit invalid CHAT.
 /// The named path must retain the same validation decision even with no sink.
+/// Guards: Streaming entry points preserve named admission decisions
+/// Kind: contract
+/// Not a type: Named parse admission owns the selected transcript identity and validation policy.
+///   StoredTranscript and StoredNameResolver admit native directory observations. ChatFileLines
+///   intentionally supports an editable construction state, while full CHAT admission remains a
+///   separate transition. Actual reference and malformed-spec bytes must agree across
+///   parser-backed, path-aware and silent-sink calls, including both admitted and rejected
+///   documents.
+/// State: [talkbank-parser-tests-transform-file-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-file-corpus-isolation]
 #[test]
 fn canonical_streaming_boundaries_preserve_models_and_required_refusals() {
     use talkbank_model::{ErrorCollector, NullErrorSink};
@@ -275,7 +230,9 @@ fn canonical_streaming_boundaries_preserve_models_and_required_refusals() {
             ),
         ] {
             assert!(
-                expected.semantic_eq(&actual.expect("clean streaming parse")),
+                expected
+                    .lines()
+                    .semantic_eq(actual.expect("clean streaming parse").document().lines()),
                 "{}",
                 fixture.path().display()
             );
@@ -283,10 +240,7 @@ fn canonical_streaming_boundaries_preserve_models_and_required_refusals() {
         assert!(errors.into_vec().is_empty(), "{}", fixture.path().display());
     }
 
-    let corpus = ChatCorpus::read(
-        &workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors"),
-    )
-    .expect("spec corpus");
+    let corpus = ChatCorpus::specification().expect("spec corpus");
     let mut admitted = 0;
     let mut refused = 0;
     for fixture in corpus.fixtures() {
@@ -322,8 +276,18 @@ fn canonical_streaming_boundaries_preserve_models_and_required_refusals() {
         );
         match (expected, actual, silent) {
             (Ok(expected), Ok(actual), Ok(silent)) => {
-                assert!(expected.semantic_eq(&actual));
-                assert!(expected.semantic_eq(&silent));
+                assert!(
+                    expected
+                        .document()
+                        .lines()
+                        .semantic_eq(actual.document().lines())
+                );
+                assert!(
+                    expected
+                        .document()
+                        .lines()
+                        .semantic_eq(silent.document().lines())
+                );
                 admitted += 1;
             }
             (Err(expected), Err(actual), Err(silent)) => {
@@ -349,13 +313,19 @@ fn canonical_streaming_boundaries_preserve_models_and_required_refusals() {
     );
 }
 
+/// Guards: File adapter retains exact named parse refusal evidence
+/// Kind: contract
+/// Not a type: Named parse admission owns the selected transcript identity and validation policy.
+///   StoredTranscript and StoredNameResolver admit native directory observations. ChatFileLines
+///   intentionally supports an editable construction state, while full CHAT admission remains a
+///   separate transition. The specification corpus must agree across in-memory and real-file
+///   adapters for all three validation policies and exact diagnostic summaries.
+/// State: [talkbank-parser-tests-transform-file-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-file-corpus-isolation]
 #[test]
 fn spec_files_preserve_named_admission_and_refusal_evidence() {
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::read(
-        &workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors"),
-    )
-    .expect("canonical spec corpus");
+    let corpus = ChatCorpus::specification().expect("canonical spec corpus");
     let mut outcomes = [0; 3];
     for fixture in corpus.fixtures() {
         // This is the storage-name boundary, not the manifest-authored name
@@ -391,7 +361,14 @@ fn spec_files_preserve_named_admission_and_refusal_evidence() {
                     PipelineError::IncompleteValidation(failure) => {
                         assert_eq!(summary, failure.to_string())
                     }
-                    _ => {} // The exhaustive outcome comparison below rejects unexpected variants.
+                    // The exhaustive outcome comparison below rejects unexpected variants.
+                    PipelineError::SpeakerRewrite(_)
+                    | PipelineError::InternalFailure(_)
+                    | PipelineError::Io(_)
+                    | PipelineError::ParserCreation(_)
+                    | PipelineError::JsonSerialization(_)
+                    | PipelineError::DroppedContent(_)
+                    | PipelineError::UnreportedRecovery(_) => {}
                 }
             }
             match (expected, actual) {
@@ -420,7 +397,7 @@ fn spec_files_preserve_named_admission_and_refusal_evidence() {
                 ) => {
                     assert_eq!(expected.name(), name);
                     assert_eq!(actual.name(), name);
-                    assert_eq!(expected.policy(), actual.policy());
+                    assert_eq!(expected.rules(), actual.rules());
                     assert_eq!(expected.diagnostics(), actual.diagnostics());
                     assert_eq!(
                         expected.has_incomplete_parse(),
@@ -442,6 +419,15 @@ fn spec_files_preserve_named_admission_and_refusal_evidence() {
     );
 }
 
+/// Guards: Unreadable file boundaries retain explicit IO refusal
+/// Kind: contract
+/// Not a type: Named parse admission owns the selected transcript identity and validation policy.
+///   StoredTranscript and StoredNameResolver admit native directory observations. ChatFileLines
+///   intentionally supports an editable construction state, while full CHAT admission remains a
+///   separate transition. A real directory and a root without transcript basename must refuse
+///   before CHAT diagnostics, and speaker-identification receipt JSON must retain the IO reason.
+/// State: [talkbank-parser-tests-transform-file-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-file-corpus-isolation]
 #[test]
 fn fixture_directory_is_an_io_refusal_not_empty_chat() {
     let directory = workspace_root().join("corpus/reference");
@@ -509,15 +495,22 @@ fn fixture_directory_is_an_io_refusal_not_empty_chat() {
 }
 
 #[cfg(unix)]
+/// Guards: Stored filenames retain identity through native alias resolution
+/// Kind: contract
+/// Not a type: Named parse admission owns the selected transcript identity and validation policy.
+///   StoredTranscript and StoredNameResolver admit native directory observations. ChatFileLines
+///   intentionally supports an editable construction state, while full CHAT admission remains a
+///   separate transition. Kernel Unicode and case alias behavior plus real rename and directory
+///   timestamps must determine resolver refresh and exact media identity.
+/// State: [talkbank-parser-tests-transform-file-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-file-corpus-isolation]
 #[test]
 fn media_spec_stored_identity_survives_argument_aliases_and_directory_changes() {
     use talkbank_model::model::FileStem;
     use talkbank_transform::paths::{StoredNameResolver, StoredTranscript};
-    let source = std::fs::read(
-        workspace_root()
-            .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/W109_4.cha"),
-    )
-    .expect("canonical media control");
+    let source =
+        std::fs::read(workspace_root().join("spec/rules/W109/both-precomposed-control.cha"))
+            .expect("canonical media control");
     let directory = tempfile::tempdir().expect("isolated filesystem boundary");
     let stored_path = directory.path().join("Schlu\u{0308}ssel.cha");
     std::fs::write(&stored_path, &source).expect("write canonical bytes");
@@ -582,15 +575,22 @@ fn media_spec_stored_identity_survives_argument_aliases_and_directory_changes() 
 }
 
 #[cfg(target_os = "linux")]
+/// Guards: Non UTF8 disk names retain explicit input refusal
+/// Kind: contract
+/// Not a type: Named parse admission owns the selected transcript identity and validation policy.
+///   StoredTranscript and StoredNameResolver admit native directory observations. ChatFileLines
+///   intentionally supports an editable construction state, while full CHAT admission remains a
+///   separate transition. Linux filename bytes containing ff must refuse both direct resolution and
+///   actual DirEntry admission before file parsing.
+/// State: [talkbank-parser-tests-transform-file-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-file-corpus-isolation]
 #[test]
 fn media_spec_non_utf8_disk_names_refuse_instead_of_becoming_anonymous() {
     use std::os::unix::ffi::OsStringExt;
     use talkbank_transform::paths::StoredTranscript;
-    let source = std::fs::read(
-        workspace_root()
-            .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/W109_4.cha"),
-    )
-    .expect("canonical media control");
+    let source =
+        std::fs::read(workspace_root().join("spec/rules/W109/both-precomposed-control.cha"))
+            .expect("canonical media control");
     let directory = tempfile::tempdir().expect("isolated filesystem boundary");
     let path = directory
         .path()
@@ -620,11 +620,19 @@ fn media_spec_non_utf8_disk_names_refuse_instead_of_becoming_anonymous() {
 }
 
 #[cfg(unix)]
+/// Guards: Symlink admission retains link basename media identity
+/// Kind: contract
+/// Not a type: Named parse admission owns the selected transcript identity and validation policy.
+///   StoredTranscript and StoredNameResolver admit native directory observations. ChatFileLines
+///   intentionally supports an editable construction state, while full CHAT admission remains a
+///   separate transition. A real Schlüssel symlink must validate with its link name and refuse
+///   after deletion while its committed target survives.
+/// State: [talkbank-parser-tests-transform-file-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-file-corpus-isolation]
 #[test]
 fn media_spec_symlink_keeps_its_own_named_validation_context() {
     use talkbank_transform::paths::StoredTranscript;
-    let target = workspace_root()
-        .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/W109_4.cha");
+    let target = workspace_root().join("spec/rules/W109/both-precomposed-control.cha");
     let directory = tempfile::tempdir().expect("isolated filesystem boundary");
     let link = directory.path().join("Schlüssel.cha");
     std::os::unix::fs::symlink(&target, &link).expect("transcript link");

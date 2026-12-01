@@ -1,15 +1,23 @@
 //! Typed decoration editing using canonical parsed payloads.
 
-use talkbank_model::{SemanticEq, Span, SpanShift};
+use talkbank_model::{SemanticEq, Span};
 use talkbank_parser::TreeSitterParser;
-use talkbank_parser_tests::{
-    chat_corpus::ChatCorpus, repo_paths::workspace_root, test_error::strict_parse,
-};
+use talkbank_parser_tests::{chat_corpus::ChatCorpus, test_error::strict_parse};
 
+/// Guards: Decoration relocation preserves content and exact inverse geometry
+/// Kind: contract
+/// Not a type: The parsed owner lends original decorations, and an independent raw editing copy
+///   owns shifted geometry. SpanShift changes only that copy. The original source association stays
+///   with its immutable owner and JSON intentionally omits source geometry. Actual reference
+///   linkers and postcodes must shift by one byte, retain semantic and JSON output, and recover
+///   exact original ordering and spans after inverse shift.
+/// State: Committed reference source bytes are read-only. Shifted raw content is test-owned and
+///   never promoted to a new source-provenance proof.
+/// Concurrency: No shared mutable model or external resources.
 #[test]
 fn reference_decoration_edits_shift_locations_without_changing_content() {
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::read(&workspace_root().join("corpus/reference")).expect("reference");
+    let corpus = ChatCorpus::reference().expect("reference");
     let mut witnessed = [0; 2];
     for fixture in corpus.fixtures() {
         let file =
@@ -24,7 +32,7 @@ fn reference_decoration_edits_shift_locations_without_changing_content() {
                     talkbank_model::Location::Unlocated,
                     "reference linker must have source coordinates"
                 );
-                linker.shift_spans_after(0, 1);
+                *linker = talkbank_parser_tests::span_offset::shifted(*linker, 0, 1);
                 assert_eq!(
                     linker.location,
                     before.map(|span| Span::new(span.start() + 1, span.end() + 1))
@@ -38,7 +46,7 @@ fn reference_decoration_edits_shift_locations_without_changing_content() {
                     talkbank_model::Location::Unlocated,
                     "reference postcode must have source coordinates"
                 );
-                postcode.shift_spans_after(0, 1);
+                *postcode = talkbank_parser_tests::span_offset::shifted(postcode.clone(), 0, 1);
                 assert_eq!(
                     postcode.location,
                     before.map(|span| Span::new(span.start() + 1, span.end() + 1))
@@ -52,10 +60,10 @@ fn reference_decoration_edits_shift_locations_without_changing_content() {
                 serde_json::to_value(original).unwrap()
             );
             for linker in &mut edited.linkers {
-                linker.shift_spans_after(0, -1);
+                *linker = talkbank_parser_tests::span_offset::shifted(*linker, 0, -1);
             }
             for postcode in &mut edited.postcodes {
-                postcode.shift_spans_after(0, -1);
+                *postcode = talkbank_parser_tests::span_offset::shifted(postcode.clone(), 0, -1);
             }
             assert_eq!(
                 &edited, original,

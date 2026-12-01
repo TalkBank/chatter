@@ -3,7 +3,7 @@
 use std::collections::{HashMap, hash_map::Entry};
 
 use crate::speaker_headers::SpeakerRewriteInput;
-use talkbank_model::{ParticipantName, ParticipantRole, SpeakerCode};
+use talkbank_model::{ParticipantRole, SpeakerCode};
 
 use crate::speaker_token::{SpeakerToken, SpeakerTokenError};
 
@@ -38,16 +38,6 @@ pub enum MappingAssignmentError {
         /// Rejected role, retained without normalization.
         role: ParticipantRole,
     },
-    /// The replacement name is empty or contains a header/list delimiter.
-    #[error(
-        "mapping for {speaker}: participant name must be nonblank and contain no comma or line break: {name:?}"
-    )]
-    Name {
-        /// Source identity whose assignment was refused.
-        speaker: SpeakerCode,
-        /// Rejected name, retained without normalization.
-        name: ParticipantName,
-    },
 }
 
 /// A mapping bound to the input declaration whose final targets were admitted.
@@ -71,7 +61,7 @@ impl<'a> AdmittedMapping<'a> {
                 SpeakerAssignment::Rename {
                     code,
                     role,
-                    specific_role,
+                    specific_role: _,
                 } => {
                     SpeakerToken::admit(code.clone()).map_err(|source| {
                         MappingAssignmentError::Speaker {
@@ -83,15 +73,6 @@ impl<'a> AdmittedMapping<'a> {
                         return Err(MappingAssignmentError::Role {
                             speaker: speaker.clone(),
                             role: role.clone(),
-                        });
-                    }
-                    if let Some(name) = specific_role
-                        && (name.as_str().trim().is_empty()
-                            || name.as_str().contains([',', '\r', '\n']))
-                    {
-                        return Err(MappingAssignmentError::Name {
-                            speaker: speaker.clone(),
-                            name: name.clone(),
                         });
                     }
                 }

@@ -3,8 +3,8 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use super::Span;
 use super::codes::ErrorCode;
@@ -14,76 +14,35 @@ use miette::Diagnostic;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::num::NonZeroUsize;
 use thiserror::Error;
 
 use super::builder::ParseErrorBuilder;
 
-// Custom SourceCode implementation that supports line offsets for miette.
-//
-// Stores the raw source text and a line offset. When miette calls `read_span`,
-// we delegate to the raw text and then adjust the starting line number in the
-// returned `SpanContents`. This avoids the fragile "prepend newlines" hack
-// that required coordinating span adjustments across three separate code paths.
-/// Source-code wrapper that preserves original file line numbering for snippets.
-pub(crate) struct SourceCodeWithOffset {
-    name: String,
-    source: String,
-    /// 1-indexed line number where `source` starts in the original file
-    line_offset: NonZeroUsize,
-}
-
-impl SourceCodeWithOffset {
-    /// Create a source wrapper with a 1-indexed starting line offset.
-    pub(super) fn new(
-        name: impl Into<String>,
-        source: impl Into<String>,
-        line_offset: NonZeroUsize,
-    ) -> Self {
-        Self {
-            name: name.into(),
-            source: source.into(),
-            line_offset,
-        }
-    }
-}
-
-impl miette::SourceCode for SourceCodeWithOffset {
-    /// Read a span while adjusting line numbers back to original-file coordinates.
-    fn read_span<'a>(
-        &'a self,
-        span: &miette::SourceSpan,
-        context_lines_before: usize,
-        context_lines_after: usize,
-    ) -> Result<Box<dyn miette::SpanContents<'a> + 'a>, miette::MietteError> {
-        super::context::read_source_span(
-            &self.name,
-            &self.source,
-            self.line_offset,
-            span,
-            context_lines_before,
-            context_lines_after,
-        )
-    }
-}
-
 /// Structured parse/validation diagnostic with optional source-backed context.
-#[derive(Clone, Debug, PartialEq, Error, Serialize, Deserialize, JsonSchema)]
+///
+/// A diagnostic has no severity of its own to set: [`severity`](Self::severity)
+/// derives it from the code's registry kind, so no emit site can report a
+/// finding at a severity its kind does not imply. The JSON form still carries
+/// a `severity` field, always the derived value; reading ignores it and
+/// derives the severity from the code again.
+// Deserialize reads the fields below and ignores the wire's `severity`, which
+// is re-derived from the code: a record written before a reclassification is
+// read at today's severity rather than refused. The one reader today is model
+// JSON import, which checks the shape of an utterance's `alignments` and then
+// discards them.
+#[derive(Clone, Debug, PartialEq, Error, Deserialize)]
 #[non_exhaustive]
 pub struct ParseError {
     /// Typed error code identifying the rule that fired (an
     /// [`ErrorCode`] enum variant such as `ErrorCode::UnparsableContent`,
-    /// rendered as `E316` in output).
+    /// rendered as `E316` in output). It also decides the severity.
     pub code: ErrorCode,
-    /// Error severity
-    pub severity: Severity,
     /// Source location
     pub location: DiagnosticLocation,
     /// Rich context for the error (optional - None when source not available during validation)
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<ErrorContext>,
     /// Optional secondary labels for multi-span diagnostics
-    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[serde(default)]
     pub labels: Vec<ErrorLabel>,
     /// Human-readable error message (plain language).
     ///
@@ -95,14 +54,25 @@ pub struct ParseError {
     /// Match on [`code`](Self::code), never on this text.
     pub message: String,
     /// Optional suggestion for how to fix
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub suggestion: Option<String>,
-    /// Optional help URL (defaults to documentation_url from code)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub help_url: Option<String>,
 }
 
 impl ParseError {
+    /// The severity this diagnostic reports, derived from its code's kind
+    /// ([`DiagnosticKind::severity`](super::DiagnosticKind::severity)): an
+    /// invalidity or a tool failure is an error, every other kind a warning.
+    #[must_use]
+    pub const fn severity(&self) -> Severity {
+        self.code.severity()
+    }
+
+    /// Whether this diagnostic is an error (an invalidity or a tool
+    /// failure), the severity that blocks admission.
+    #[must_use]
+    pub const fn is_error(&self) -> bool {
+        matches!(self.severity(), Severity::Error)
+    }
+
     /// Create a new parse error with all required fields.
     ///
     /// This is the most general constructor. Prefer [`at_span`](Self::at_span) or
@@ -111,8 +81,8 @@ impl ParseError {
     ///
     /// # Parameters
     ///
-    /// - `code`: The error code identifying the kind of diagnostic (e.g., `ErrorCode::MissingTerminator`).
-    /// - `severity`: Whether this is an error or a warning.
+    /// - `code`: The error code identifying the kind of diagnostic (e.g.,
+    ///   `ErrorCode::MissingTerminator`); its registry kind decides the severity.
     /// - `location`: The source location (byte span, optional line/column).
     /// - `context`: Optional rich context for rendering source snippets. Pass `None`
     ///   when source text is not available (e.g., during post-parse validation).
@@ -120,25 +90,20 @@ impl ParseError {
     ///
     /// # Returns
     ///
-    /// A fully constructed `ParseError` with `help_url` auto-populated from the error code's
-    /// documentation URL, and no suggestion or secondary labels.
+    /// A fully constructed `ParseError` with no suggestion or secondary labels.
     pub fn new(
         code: ErrorCode,
-        severity: Severity,
         location: DiagnosticLocation,
         context: impl Into<Option<ErrorContext>>,
         message: impl Into<String>,
     ) -> Self {
-        let help_url = Some(code.documentation_url());
         Self {
             code,
-            severity,
             location,
             context: context.into(),
             labels: Vec::new(),
             message: message.into(),
             suggestion: None,
-            help_url,
         }
     }
 
@@ -151,22 +116,17 @@ impl ParseError {
     /// # Parameters
     ///
     /// - `code`: The error code identifying the kind of diagnostic.
-    /// - `severity`: Whether this is an error or a warning.
     /// - `span`: Byte range in the source file where the problem occurred.
     /// - `message`: Human-readable description of the problem.
-    pub fn at_span(
-        code: ErrorCode,
-        severity: Severity,
-        span: Span,
-        message: impl Into<String>,
-    ) -> Self {
-        Self::at_location(code, severity, DiagnosticLocation::new(span), message)
+    pub fn at_span(code: ErrorCode, span: Span, message: impl Into<String>) -> Self {
+        Self::at_location(code, DiagnosticLocation::new(span), message)
     }
 
     /// Add a secondary label at a model value's location, when it has one.
     ///
     /// An unlocated value gets no label: a label needs a span to underline,
     /// and inventing one would point at the wrong place.
+    #[must_use]
     pub fn with_label_at(self, location: crate::Location, message: impl Into<String>) -> Self {
         match location.span() {
             Some(span) => self.with_label(ErrorLabel::new(span, message)),
@@ -181,17 +141,10 @@ impl ParseError {
     /// diagnostic location itself.
     pub fn at_location(
         code: ErrorCode,
-        severity: Severity,
         location: impl Into<DiagnosticLocation>,
         message: impl Into<String>,
     ) -> Self {
-        Self::new(
-            code,
-            severity,
-            location.into(),
-            Option::<ErrorContext>::None,
-            message,
-        )
+        Self::new(code, location.into(), Option::<ErrorContext>::None, message)
     }
 
     /// Create an error anchored to a byte span with source-backed context.
@@ -202,7 +155,6 @@ impl ParseError {
     /// # Parameters
     ///
     /// - `code`: The error code identifying the kind of diagnostic.
-    /// - `severity`: Whether this is an error or a warning.
     /// - `span`: Byte range in the source file where the problem occurred.
     /// - `source_text`: The surrounding source text for snippet rendering (typically
     ///   the full line or a few lines around the error).
@@ -211,7 +163,6 @@ impl ParseError {
     /// - `message`: Human-readable description of the problem.
     pub fn from_source_span(
         code: ErrorCode,
-        severity: Severity,
         span: Span,
         source_text: impl Into<String>,
         offending_text: impl Into<String>,
@@ -219,7 +170,6 @@ impl ParseError {
     ) -> Self {
         Self::new(
             code,
-            severity,
             DiagnosticLocation::new(span),
             ErrorContext::new(source_text, span, offending_text),
             message,
@@ -234,13 +184,14 @@ impl ParseError {
     /// use talkbank_model::{ParseError, ErrorCode, Severity};
     ///
     /// let error = ParseError::build(ErrorCode::InvalidMediaBullet)
-    ///     .severity(Severity::Error)
     ///     .at(10, 20)
     ///     .message("Invalid media bullet format")
     ///     .suggestion("Use format: ·start_end·")
     ///     .finish();
+    /// assert_eq!(error.severity(), Severity::Error);
     /// ```
-    pub fn build(code: ErrorCode) -> ParseErrorBuilder {
+    #[must_use]
+    pub const fn build(code: ErrorCode) -> ParseErrorBuilder {
         ParseErrorBuilder::new(code)
     }
 
@@ -248,8 +199,8 @@ impl ParseError {
     ///
     /// Use this for internal parser errors that indicate bugs or
     /// unimplemented features rather than user-facing CHAT errors.
-    /// The error code is always [`ErrorCode::InternalError`] with
-    /// [`Severity::Error`] and no source context.
+    /// The error code is always [`ErrorCode::InternalError`], an internal
+    /// failure and so an error, with no source context.
     ///
     /// # Parameters
     ///
@@ -258,17 +209,32 @@ impl ParseError {
     pub fn internal(message: impl Into<String>, span: Span) -> Self {
         Self::new(
             ErrorCode::InternalError,
-            Severity::Error,
             DiagnosticLocation::new(span),
             None,
             message,
         )
     }
 
+    /// Trailing whitespace after a header that has no content
+    /// (`@UTF8`, `@Begin`, `@End`, `@New Episode`, `@Blank`), at `span`, the
+    /// whitespace. One constructor, so both backends and both the
+    /// whole-file and the fragment parse report it alike (E316).
+    #[must_use]
+    pub fn trailing_header_whitespace(span: Span) -> Self {
+        Self::new(
+            ErrorCode::UnparsableContent,
+            DiagnosticLocation::new(span),
+            None,
+            "Trailing whitespace after the header",
+        )
+        .with_suggestion("Remove the spaces or tabs after the header name")
+    }
+
     /// Add a suggestion for how to fix this error.
     ///
     /// The suggestion is displayed as a `help:` line in `miette` output.
     /// Returns `self` for method chaining.
+    #[must_use]
     pub fn with_suggestion(mut self, suggestion: impl Into<String>) -> Self {
         self.suggestion = Some(suggestion.into());
         self
@@ -279,19 +245,18 @@ impl ParseError {
     /// Secondary labels appear as additional underlined spans in `miette`
     /// output, providing context such as "first declared here" or
     /// "expected type from this". Returns `self` for method chaining.
+    #[must_use]
     pub fn with_label(mut self, label: ErrorLabel) -> Self {
         self.labels.push(label);
         self
     }
 
-    /// Override the help URL that links to documentation for this error.
-    ///
-    /// By default, the URL is derived from the error code's
-    /// [`documentation_url()`](ErrorCode::documentation_url). Use this method
-    /// to point to a more specific page. Returns `self` for method chaining.
-    pub fn with_help_url(mut self, url: impl Into<String>) -> Self {
-        self.help_url = Some(url.into());
-        self
+    /// The page documenting this diagnostic: its code's page, derived when
+    /// asked rather than stored, so every diagnostic of a code links to the
+    /// same page and no copy can go stale.
+    #[must_use]
+    pub fn help_url(&self) -> String {
+        self.code.documentation_url()
     }
 }
 
@@ -301,7 +266,10 @@ impl fmt::Display for ParseError {
         write!(
             f,
             "{}[{}]: {} ({})",
-            self.severity, self.code, self.message, self.location
+            self.severity(),
+            self.code,
+            self.message,
+            self.location
         )
     }
 }
@@ -314,7 +282,7 @@ impl Diagnostic for ParseError {
 
     /// Expose severity level to `miette`.
     fn severity(&self) -> Option<miette::Severity> {
-        Some(self.severity.into())
+        Some(self.severity().into())
     }
 
     /// Expose suggestion text as optional help message.
@@ -326,9 +294,7 @@ impl Diagnostic for ParseError {
 
     /// Expose documentation URL when available.
     fn url<'a>(&'a self) -> Option<Box<dyn std::fmt::Display + 'a>> {
-        self.help_url
-            .as_ref()
-            .map(|u| Box::new(u) as Box<dyn std::fmt::Display>)
+        Some(Box::new(self.help_url()))
     }
 
     /// Provide primary and secondary labeled spans for rich diagnostics.
@@ -370,5 +336,92 @@ impl Diagnostic for ParseError {
         // Context is publicly mutable. Borrow its current source instead of
         // retaining a stale copy after the first rendering.
         Some(ctx as &dyn miette::SourceCode)
+    }
+}
+
+// The JSON form of a `ParseError`: the struct's fields, borrowed, plus
+// `severity`, which the struct derives from its code instead of storing.
+// Reading ignores `severity` and re-derives it from the code, rather than
+// trust a field written under an earlier classification. Its doc comments
+// are the published schema's descriptions.
+/// Structured parse/validation diagnostic with optional source-backed context.
+/// Its severity is the one its code's registry kind implies.
+#[derive(Serialize, JsonSchema)]
+#[schemars(rename = "ParseError")]
+struct ParseErrorWire<'a> {
+    /// Typed error code identifying the rule that fired (an
+    /// [`ErrorCode`] enum variant such as `ErrorCode::UnparsableContent`,
+    /// rendered as `E316` in output). It also decides the severity.
+    code: ErrorCode,
+    /// Error or warning, always the severity the code's registry kind
+    /// implies: an invalidity or a tool failure is an error, every other
+    /// kind a warning.
+    severity: Severity,
+    /// Source location
+    location: &'a DiagnosticLocation,
+    /// Rich context for the error (optional - None when source not available during validation)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: &'a Option<ErrorContext>,
+    /// Optional secondary labels for multi-span diagnostics
+    // `default` keeps the schema saying what the writer does: an empty list
+    // is omitted, so the key is optional.
+    #[serde(skip_serializing_if = "<[ErrorLabel]>::is_empty", default)]
+    labels: &'a [ErrorLabel],
+    /// Human-readable error message (plain language).
+    ///
+    /// Downstream tools consume this text programmatically and surface it
+    /// to their own users (e.g. Python bindings mapping diagnostics into
+    /// their own structures), so message WORDING is part of the observable
+    /// behavior of a release: rewording a message is a behavior change to
+    /// note in the changelog, even though the type surface is unchanged.
+    /// Match on [`code`](Self::code), never on this text.
+    message: &'a str,
+    /// Optional suggestion for how to fix
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suggestion: &'a Option<String>,
+}
+
+impl<'a> ParseErrorWire<'a> {
+    /// Borrow every field of `error`. Exhaustive destructuring, so a field
+    /// added to `ParseError` fails to compile here until it is written.
+    fn of(error: &'a ParseError) -> Self {
+        let ParseError {
+            code,
+            location,
+            context,
+            labels,
+            message,
+            suggestion,
+        } = error;
+        Self {
+            code: *code,
+            severity: error.severity(),
+            location,
+            context,
+            labels,
+            message,
+            suggestion,
+        }
+    }
+}
+
+impl Serialize for ParseError {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ParseErrorWire::of(self).serialize(serializer)
+    }
+}
+
+/// The schema of a [`ParseError`] is the schema of its JSON form.
+impl JsonSchema for ParseError {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        ParseErrorWire::schema_name()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        ParseErrorWire::schema_id()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        ParseErrorWire::json_schema(generator)
     }
 }

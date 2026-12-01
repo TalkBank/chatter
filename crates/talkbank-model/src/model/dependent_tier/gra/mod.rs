@@ -15,15 +15,15 @@
 //! ```
 //!
 //! Where:
-//! - **word_index**: Position in %mor tier (1-indexed)
-//! - **head_index**: Position of syntactic parent (0 = ROOT of sentence)
-//! - **relation_type**: Universal Dependencies relation (e.g., NSUBJ, OBJ, ROOT)
+//! - **`word_index`**: Position in %mor tier (1-indexed)
+//! - **`head_index`**: Position of syntactic parent (0 = ROOT of sentence)
+//! - **`relation_type`**: Universal Dependencies relation (e.g., NSUBJ, OBJ, ROOT)
 //!
 //! # Dependency Structure
 //!
 //! The %gra tier creates a dependency tree where:
 //! - Each word points to its syntactic head (parent)
-//! - The main verb typically has head_index 0 (ROOT)
+//! - The main verb typically has `head_index` 0 (ROOT)
 //! - All other words connect through dependency relations
 //!
 //! # Tier Type
@@ -66,7 +66,9 @@ mod tier_type;
 
 // Re-export all public types
 pub use lowering::GraLowering;
-pub use relation::GrammaticalRelation;
+#[cfg(test)]
+pub(crate) use relation::test_relation;
+pub use relation::{GraFieldRejection, GraNumberFields, GrammaticalRelation};
 pub use relation_type::{GrammaticalRelationType, InvalidGrammaticalRelationType};
 pub(crate) use structure::GraStructure;
 pub use structure::WholeGra;

@@ -59,17 +59,20 @@ pub struct VersionPruneReport {
 
 impl VersionPruneReport {
     /// Rows deleted by this prune.
-    pub fn rows_deleted(&self) -> u64 {
+    #[must_use]
+    pub const fn rows_deleted(&self) -> u64 {
         self.rows_deleted
     }
 
     /// Distinct superseded versions removed by this prune.
-    pub fn versions_deleted(&self) -> usize {
+    #[must_use]
+    pub const fn versions_deleted(&self) -> usize {
         self.versions_deleted
     }
 
     /// Whether, and by how much, the database file shrank.
-    pub fn reclaimed(&self) -> &SpaceReclaimed {
+    #[must_use]
+    pub const fn reclaimed(&self) -> &SpaceReclaimed {
         &self.reclaimed
     }
 }
@@ -167,7 +170,7 @@ struct RetainedVersions {
 ///
 /// Runs on open, where the version is already known, so there is no separate
 /// entry point to remember and no background task to supervise.
-pub(super) async fn prune_unreachable_versions(
+pub async fn prune_unreachable_versions(
     pool: &SqlitePool,
     storage: &CacheStorage,
     current: &RulesVersion,
@@ -323,6 +326,14 @@ mod tests {
 
     /// Rendering exists so an operator sees what a prune did; a silent
     /// 190 MB reclaim reads as "nothing happened".
+    /// Guards: Measured pruning reports retain deletion counts and actual before/after sizes.
+    /// Kind: boundary
+    /// Not a type: `SpaceReclaimed` closes measured unknown-size and skipped-vacuum outcomes.
+    ///   Rendering can access sizes only in the measured variant and skip reasons only in their
+    ///   variant. The supplied 190000-row 86-version measured outcome must render the independent
+    ///   243 MB to 53 MB figures.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_report_renders_rows_versions_and_space() {
         let report = VersionPruneReport {
@@ -341,6 +352,14 @@ mod tests {
 
     /// A rewrite whose size could not be read says so, rather than
     /// reporting a reclaim of 0 bytes.
+    /// Guards: A vacuum with unavailable size cannot invent a measured byte figure.
+    /// Kind: boundary
+    /// Not a type: `SpaceReclaimed` closes measured unknown-size and skipped-vacuum outcomes.
+    ///   Rendering can access sizes only in the measured variant and skip reasons only in their
+    ///   variant. The supplied unknown-size outcome must mention unreadable measurement and omit MB
+    ///   quantities.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn an_unmeasured_vacuum_gives_no_figure() {
         let report = VersionPruneReport {
@@ -355,6 +374,14 @@ mod tests {
 
     /// A skipped rewrite says so, and says why, rather than reporting a
     /// reclaim that did not happen.
+    /// Guards: A skipped vacuum preserves the actual database-busy explanation.
+    /// Kind: boundary
+    /// Not a type: `SpaceReclaimed` closes measured unknown-size and skipped-vacuum outcomes.
+    ///   Rendering can access sizes only in the measured variant and skip reasons only in their
+    ///   variant. The supplied `DatabaseBusy` outcome must report deferred rewriting and the
+    ///   competing-process reason.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_skipped_vacuum_reports_its_reason() {
         let report = VersionPruneReport {

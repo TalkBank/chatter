@@ -20,10 +20,14 @@ members = [
 ]
 exclude = [
     "spec/tools",  # Independent workspace
+    # The vendored typed-view runtime: each is a workspace of its own, built
+    # only as a path dependency. Never run Cargo inside either directory.
+    "vendor/tsgu-kernel",
+    "vendor/tsgu-runtime",
 ]
 
 [workspace.package]
-version = "0.34.3"
+version = "0.35.0"
 edition = "2024"
 authors = ["Franklin Chen <franklinchen@franklinchen.com>"]
 license = "MIT OR Apache-2.0"
@@ -74,8 +78,41 @@ categories = ["parser-implementations", "text-processing"]
 non_snake_case = "deny"
 # The arms-below-are-dead half. Also catches a genuinely duplicated arm.
 unreachable_patterns = "deny"
+# Strict baseline (2026-11-20): no unsafe code; an FFI item that needs it
+# allows it on that item alone, with the reason.
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
+# Strict baseline (2026-11-20): the whole groups at lower priority, so the
+# individual levels below win, and Clippy runs with `-D warnings`.
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+# Allowed until the public API is listed explicitly (planned before 1.0).
+# The library crates publish through `pub use module::*`, so inside those
+# modules `pub(crate)` is the only thing keeping an item out of the public
+# API, and this lint's fix (rewrite it to `pub`) would publish the item. The
+# goal is explicit re-export lists; then this lint is enforced again.
+redundant_pub_crate = "allow"
+dbg_macro = "deny"
+# Cloning an Rc/Arc says so: Rc::clone(&x), not x.clone().
+clone_on_ref_ptr = "deny"
+# A match over an enum names every variant; no catch-all arm.
+wildcard_enum_match_arm = "deny"
+redundant_clone = "deny"
+implicit_clone = "deny"
+unnecessary_to_owned = "deny"
+# Lints in the groups above that contradict the house design rules (the
+# strict lint decision's "Lints the house rules overrule", 2026-11-20).
+# A named Some/None match keeps both cases visible and lets each arm use
+# `?`, `return` and `continue`; `if let ... else` reads as a catch-all.
+single_match_else = "allow"
+# The suggested map_or_else turns named arms into closures that cannot use
+# `?` or `return`, and nests badly; Clippy keeps it in nursery for this.
+option_if_let_else = "allow"
+# Uninhabited enums are typestate markers that must never be values (the
+# std idiom, as Infallible); `!` is one type and cannot tell markers apart.
+empty_enums = "allow"
 unwrap_used   = "deny"
 expect_used   = "deny"
 panic         = "deny"
@@ -85,13 +122,12 @@ unimplemented = "deny"
 
 [workspace.dependencies]
 # Foundational utilities and concurrency
-aho-corasick = "1.1"
 # In-process self-updater for `chatter update` (cargo-dist's updater, as a
 # library). `blocking` provides the sync run; default `github_releases` backend.
 axoupdater = { version = "0.10", features = ["blocking"] }
 blake3 = "1.8"
 # `static` compiles in the America/New_York rules that `RecordedTime` writes.
-jiff = { version = "0.2", features = ["static"] }
+jiff = { version = "1.0", features = ["static"] }
 crossbeam-channel = "0.5"
 dashmap = "6.2"
 dirs = "7.0"
@@ -102,11 +138,13 @@ sha2 = "0.11"
 # spellings of the same accented name (composed "ü" vs. "u" + combining
 # diaeresis) must not report as a real filename mismatch.
 unicode-normalization = "0.1"
+# Unicode general category of a character: a word's spoken text must hold a
+# letter, number or mark (E245).
+unicode-general-category = "1.1.0"
 unicode-segmentation = "1.13.3"
 
 # Serialization, schema, error reporting
-csv = "1"
-jsonschema = { version = "0.60", default-features = false, features = ["resolve-file"] }
+jsonschema = { version = "0.64", default-features = false, features = ["resolve-file"] }
 miette = { version = "7.6.0", features = ["derive"] }
 schemars = { version = "1.2", features = ["indexmap2", "smol_str03"] }
 serde = { version = "1.0", features = ["derive", "rc"] }
@@ -114,7 +152,7 @@ serde_json = "1.0"
 smallvec = { version = "1.16", features = ["serde", "union", "const_generics"] }
 smol_str = { version = "0.3", features = ["serde"] }
 thiserror = "^2.0.21"
-toml = "^1.1.8"
+toml = "^1.2.3"
 
 # Proc-macro infrastructure
 proc-macro2 = "1.0"
@@ -126,14 +164,12 @@ sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite", "migrate"] }
 tokio = { version = "1.54", features = ["full"] }
 
 # Tree-sitter parsing
-tree-sitter = "0.27.1"
+tree-sitter = "0.27.2"
 tree-sitter-talkbank = { path = "grammar", version = "0.1.0" }
 
 # Re2c parser deps
-chumsky = "0.13"
 phf = { version = "0.14", features = ["macros"] }
 phf_codegen = "0.14"
-strum = { version = "0.28", features = ["derive"] }
 
 # CLI surface
 anyhow = "1.0"
@@ -147,46 +183,38 @@ ratatui = { version = "0.30", features = ["serde"] }
 unicode-width = "0.2"
 
 # Filesystem watching
-notify = "8.2"
+notify = "9.0"
 
 # Doc / formatting helpers
-comrak = "0.59.0"
 
 # String matching / NLP utilities
-ferrous-opencc = "0.4.0"
-rand = "0.10"
 regex = "1.13"
 shellexpand = "3.1"
-strsim = "0.11.1"
 walkdir = "^2.5"
 same-file = "1.0.6"
-whatlang = "0.18"
 
 # LSP infrastructure
 tower-lsp = "0.20"
 tower-service = "0.3"
-tree-sitter-highlight = "0.27.1"
+tree-sitter-highlight = "0.27.2"
 
 # C compiler driver for send2clan
-cc = "1.10"
+cc = "1.12"
 
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 # TalkBank crates, path for local dev, version for crates.io publishing
-send2clan = { path = "crates/send2clan", version = "0.34.3" }
-talkbank-cache = { path = "crates/talkbank-cache", version = "0.34.3" }
-chatter = { path = "crates/chatter", version = "0.34.3" }
-talkbank-build = { path = "crates/talkbank-build", version = "0.34.3" }
-talkbank-derive = { path = "crates/talkbank-derive", version = "0.34.3" }
-talkbank-llm = { path = "crates/talkbank-llm", version = "0.34.3" }
-talkbank-lsp = { path = "crates/talkbank-lsp", version = "0.34.3" }
-talkbank-model = { path = "crates/talkbank-model", version = "0.34.3" }
-talkbank-parser = { path = "crates/talkbank-parser", version = "0.34.3" }
-talkbank-parser-re2c = { path = "crates/talkbank-parser-re2c", version = "0.34.3" }
-talkbank-parser-tests = { path = "crates/talkbank-parser-tests", version = "0.34.3" }
-talkbank-transform = { path = "crates/talkbank-transform", version = "0.34.3" }
+send2clan = { path = "crates/send2clan", version = "0.35.0" }
+talkbank-cache = { path = "crates/talkbank-cache", version = "0.35.0" }
+talkbank-build = { path = "crates/talkbank-build", version = "0.35.0" }
+talkbank-derive = { path = "crates/talkbank-derive", version = "0.35.0" }
+talkbank-llm = { path = "crates/talkbank-llm", version = "0.35.0" }
+talkbank-model = { path = "crates/talkbank-model", version = "0.35.0" }
+talkbank-parser = { path = "crates/talkbank-parser", version = "0.35.0" }
+talkbank-parser-re2c = { path = "crates/talkbank-parser-re2c", version = "0.35.0" }
+talkbank-transform = { path = "crates/talkbank-transform", version = "0.35.0" }
 
 # Testing
 assert_cmd = "2.2"
@@ -194,7 +222,7 @@ divan = "0.1"
 insta = { version = "1.49", features = ["json", "yaml"] }
 predicates = "3.1"
 proptest = "1.12.0"
-rstest = { version = "0.28.0", default-features = false }
+rstest = { version = "0.29.1", default-features = false }
 tempfile = "3.27"
 trybuild = "1.0"
 

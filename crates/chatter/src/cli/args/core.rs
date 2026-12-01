@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use super::cache_commands::CacheCommands;
 use super::cli_types::{AlignmentTier, OutputFormat, ParserBackend};
 use super::debug_commands::DebugCommands;
-use super::flag_modes::{Flag, NormalizeCheckArgs, ToJsonCheckArgs};
+use super::flag_modes::Flag;
 
 command_tree! {
 pub enum Commands {
@@ -88,27 +88,22 @@ pub enum Commands {
         #[command(flatten)]
         strict_linkers: Flag<talkbank_model::LinkerChecks>,
 
-        /// Suppress error codes or named groups. Suppressed errors are not
-        /// reported and do not cause a non-zero exit code.
+        /// Hide individual error codes from the output. The verdict is
+        /// unchanged: a file whose only error is suppressed is still invalid
+        /// and still fails the run.
         ///
-        /// Named groups:
-        ///   "xphon": the whole Phon `%x` dependent-tier validation surface
-        ///            (%xmodsyl/%xphosyl/%xphoaln/%xphoint, codes E725-E728 and
-        ///            E735-E746). These checks run by default; pass
-        ///            `--suppress xphon` to silence the group.
+        /// Several codes can be given: --suppress E316,E726
         ///
-        /// Can mix groups and codes: --suppress xphon,E316
-        ///
-        /// Group and code names are matched case-insensitively. A value that
-        /// names neither a known group nor a known error code is a usage
-        /// error (exit 2, naming the offending value), parsed by clap.
+        /// Codes are matched case-insensitively. A value that names no known
+        /// error code is a usage error (exit 2, naming the offending value),
+        /// parsed by clap.
         #[arg(
             long,
             value_delimiter = ',',
-            value_parser = crate::commands::error_codes::parse_suppression,
-            help = "Suppress error codes or groups (e.g., --suppress xphon,E726)"
+            value_parser = crate::commands::error_codes::parse_error_code,
+            help = "Suppress error codes (e.g., --suppress E316,E726)"
         )]
-        suppress: Vec<crate::commands::error_codes::SuppressionSelector>,
+        suppress: Vec<talkbank_model::ErrorCode>,
 
     } => Shape::Leaf(Contract::Validate),
 
@@ -135,7 +130,7 @@ pub enum Commands {
     } => Shape::Leaf(Contract::Fix),
 
 
-    /// Normalize CHAT file to canonical format
+    /// Normalize a valid CHAT file to canonical format (an invalid file is reported, not written)
     Format {
         /// Input CHAT file path
         input: PathBuf,
@@ -143,10 +138,6 @@ pub enum Commands {
         /// Output CHAT file path (if not specified, prints to stdout)
         #[arg(short, long)]
         output: Option<PathBuf>,
-
-        /// `--validate` and `--skip-alignment`, parsed into one check level.
-        #[command(flatten)]
-        checks: NormalizeCheckArgs,
     } => Shape::Leaf(Contract::Format),
 
 
@@ -209,12 +200,12 @@ pub enum Commands {
         The schema describes the structure of CHAT transcripts serialized to JSON \
         by `chatter convert to-json`. It is auto-generated from the Rust data model \
         and conforms to JSON Schema 2020-12.\n\n\
-        Canonical URL: https://talkbank.org/schemas/v0.1/chat-file.json")]
+        Canonical URL: https://talkbank.org/schemas/v0.2/chat-file.json")]
     Schema {
         /// Print only the canonical schema URL instead of the full schema
         #[arg(
             long,
-            help = "Print only the canonical URL (https://talkbank.org/schemas/v0.1/chat-file.json)"
+            help = "Print only the canonical URL (https://talkbank.org/schemas/v0.2/chat-file.json)"
         )]
         url: bool,
     } => Shape::Leaf(Contract::Schema),
@@ -238,7 +229,10 @@ pub enum ConvertCommands {
     /// Convert CHAT file to JSON
     #[command(long_about = "Convert CHAT transcript(s) to JSON.\n\n\
         Output conforms to the TalkBank CHAT JSON Schema:\n\
-        https://talkbank.org/schemas/v0.1/chat-file.json\n\n\
+        https://talkbank.org/schemas/v0.2/chat-file.json\n\n\
+        Valid files only: each transcript is parsed, aligned and validated under\n\
+        every rule first. A file that is not valid writes no JSON; its diagnostics\n\
+        record (as `chatter validate --format json` writes it) goes to stdout.\n\n\
         Single file: prints JSON to stdout or writes to --output.\n\
         Directory: requires --output-dir. Walks recursively, preserving structure.\n\
         Incremental by default: skips files whose JSON is already up-to-date (mtime check).\n\
@@ -272,21 +266,13 @@ pub enum ConvertCommands {
         #[arg(short, long)]
         jobs: Option<std::num::NonZeroUsize>,
 
-        /// `--skip-validation` and `--skip-alignment`, parsed into one
-        /// check level.
-        #[command(flatten)]
-        checks: ToJsonCheckArgs,
-
-        /// `--skip-schema-validation`, parsed into the schema policy.
-        #[command(flatten)]
-        schema: Flag<talkbank_transform::JsonSchemaPolicy>,
     } => Shape::Leaf(Contract::ToJson),
 
 
     /// Convert JSON file to CHAT
     #[command(long_about = "Convert a JSON file back to CHAT format.\n\n\
         The input should conform to the TalkBank CHAT JSON Schema:\n\
-        https://talkbank.org/schemas/v0.1/chat-file.json\n\n\
+        https://talkbank.org/schemas/v0.2/chat-file.json\n\n\
         Use `chatter schema` to print the full schema.")]
     FromJson {
         /// Input JSON file path

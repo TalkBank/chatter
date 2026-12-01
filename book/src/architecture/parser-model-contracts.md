@@ -40,8 +40,9 @@ The inherent `TreeSitterParser::parse_chat_file` method and the streaming
 There is no `Success / Partial / Failed` status field in `ParseOutcome`.
 A built model can still carry error diagnostics. Conversely, a rejected outcome
 does not authorize discarding diagnostics already emitted to the sink.
-For example, the trait word method is `parse_word`; the Tree-sitter parser's
-inherent helper is `parse_word_fragment`. Do not mix their signatures.
+Fragment parsing has one public API on both backends, the `ChatParser`
+entry points (`parse_word`, `parse_main_tier`, and so on); neither backend has
+an inherent fragment parser of its own.
 
 ## Recovery is not admission
 
@@ -50,7 +51,7 @@ It does not make malformed source valid. A caller must not treat
 `is_built()`, `is_parsed()`, or the absence of a panic as an admission proof.
 
 `parse_validated_with_parser` requires validation and returns `ValidChatFile`
-under the requested `ValidationPolicy`. Its admission boundary checks internal
+under the requested `RuleSelection`, with alignment always checked. Its admission boundary checks internal
 failure evidence before severity filtering, then rejects parse errors or an
 unbuildable product before model validation. Internal failure is not a verdict
 that the transcript is invalid.
@@ -88,6 +89,34 @@ start has no clock reading at all rather than midnight. Their JSON remains a
 string and re-enters the same admission through `try_new`, which refuses
 blank text.
 
+The time readers share numeric decoding and the closed set of field
+counts. The header reader carries each number's fit to the CHECK
+template and retains the resulting assessment. The `%tim` reader
+decodes numbers directly. The destination also determines the units of
+a two-field point. In the authored `clock-contexts.cha` example,
+`17:30` means 17 hours and 30 minutes in a duration range, and 17
+minutes and 30 seconds in the corresponding `%tim` range.
+The same timing tier begins with bare `45` seconds and a range with
+three fields at each endpoint. `TimState::Parsed` owns the complete
+`NonEmptyVec<TimSegment>` beside the original tier text. The first
+decoded segment establishes nonemptiness. A failed later token refuses
+the whole segment sequence, leaving the source text available for validation.
+
+```mermaid
+flowchart LR
+    source["CHAT or JSON clock text"] --> parse["Decode fields and establish arity"]
+    parse --> headers["Header numbers with template evidence"]
+    parse --> tier["%tim numbers"]
+    headers --> duration["Duration range: hours and minutes"]
+    headers --> start["Start: minutes and seconds"]
+    tier --> units["Tier: minutes and seconds"]
+    duration --> admitted["Retain clock and template assessment"]
+    start --> admitted
+    units --> body{"Every segment decoded?"}
+    body -->|Yes| complete["Parsed state owns nonempty segments and original text"]
+    body -->|No| unsupported["Unsupported state retains original text for validation"]
+```
+
 ## Source identity and coordinates
 
 Absorbed anonymous text is read through the generated source-region capability.
@@ -121,8 +150,9 @@ and independently owned diagnostic snippets retain their own coordinates.
 
 Tree-sitter wrappers may explicitly project their own container extents and
 diagnostic ranges onto the caller input before translation. Payload spans are
-checked, not blanket-clipped. The separate in-place `shift_spans_after` operation
-retains its text-edit deletion policy and is not used for fragment translation.
+checked, not blanket-clipped. `try_map_spans` is the model's only span
+operation; an edit-style shift is a closure over it, kept with the tests that
+need one.
 When a diagnostic cannot be translated, the sink reports an internal failure with the
 original message and snippet and no fabricated document location or labels.
 
@@ -131,6 +161,29 @@ document-relative offset is not an index into a fragment string. Legacy
 synthetic wrappers and native fragments are not interchangeable evidence.
 See the [diagnostic contract](../chatter/integrating/diagnostic-contract.md)
 for checked presentation and client coordinate conversion.
+
+### Typed dependent-tier fragments
+
+Each typed request selects the generated registry label, the wrapper
+ending and the returned payload together. A whole tier selects its own
+payload type. A MOR word, grammatical relation or phonological word
+projects a single item before rebasing. A lone MOR word uses the
+wrapper's terminator and returns only the authored word.
+
+```mermaid
+flowchart TD
+    Request[Typed tier or item request] --> Envelope[Registry label and wrapper ending]
+    Input[Caller source and origin] --> Envelope
+    Envelope --> Tier[One lowered tier covers the caller input]
+    Tier --> Payload[Consume the requested typed payload]
+    Payload --> Placed[Rebase the selected result into caller coordinates]
+```
+
+The wrapper selects a single tier directly from the lowered document's
+iterator. A second tier refuses the fragment. The phonological word
+route admits the original source once and shifts only the word it
+returns. Producer kind failures and invalid source shapes still have
+separate diagnostics.
 
 ## Serialization and downstream consumers
 

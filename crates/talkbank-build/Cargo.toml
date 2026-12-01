@@ -11,6 +11,10 @@ categories.workspace = true
 description = "Build-time source fingerprints for TalkBank crates"
 readme = "README.md"
 
+[dependencies]
+# Reads the manifests of the crates a binary links, for `BinaryIdentity`.
+toml = { workspace = true }
+
 [dev-dependencies]
 tempfile = { workspace = true }
 

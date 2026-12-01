@@ -7,57 +7,28 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use talkbank_model::alignment::traits::{IndexPair, TierAlignmentResult};
 use tower_lsp::lsp_types::*;
 
 use crate::backend::utils::LineIndex;
-
-/// Inlay hint label, compact side-left and side-right counts with a role name.
-struct MismatchCounts {
-    /// Count of pairs where the source side is present. For `%mor` alignment
-    /// this is the number of main-tier alignable items; for `%gra` alignment
-    /// it is the number of `%mor` chunks (clitic-expanded).
-    source: usize,
-    /// Count of pairs where the target side is present: `%mor` items or `%gra`
-    /// relations respectively.
-    target: usize,
-}
-
-impl MismatchCounts {
-    /// Derive counts from the canonical alignment pairs. The alignment
-    /// accumulator records one pair per index on whichever side is longer, with
-    /// `None` on the short side, so presence counts give the original tier
-    /// cardinalities without re-tokenising the tier.
-    fn from_pairs<P: IndexPair>(pairs: &[P]) -> Self {
-        let source = pairs.iter().filter(|p| p.source().is_some()).count();
-        let target = pairs.iter().filter(|p| p.target().is_some()).count();
-        Self { source, target }
-    }
-}
 
 /// Only positions inside the requested half-open range may become wire hints.
 struct ScopedHintPosition(Position);
 
 /// The immutable source, its index and the requested viewport travel together.
 struct HintScope<'source> {
-    source: &'source str,
     index: LineIndex<'source>,
     range: Range,
 }
 
 impl<'source> HintScope<'source> {
-    fn new(source: &'source str, range: Range) -> Self {
-        Self {
-            source,
-            index: LineIndex::new(source),
-            range,
-        }
+    fn new(index: LineIndex<'source>, range: Range) -> Self {
+        Self { index, range }
     }
 
     fn tier_end(&self, span: talkbank_model::Span) -> Option<ScopedHintPosition> {
-        let tier = self.source.get(span.to_range())?;
+        let tier = self.index.source().get(span.to_range())?;
         // Tier locations may include a physical line ending. The annotation
         // belongs beside that tier's text, not at the next line's column zero.
         let end = span.start() + tier.trim_end_matches(['\r', '\n']).len();
@@ -74,19 +45,19 @@ impl<'source> HintScope<'source> {
 /// The LSP never does its own tier counting: the canonical validator already
 /// understands clitic expansion (`it's` → two `%gra` indices but one joined
 /// `%mor` token), terminator matching, and other domain subtleties, and it
-/// stores its verdict on `utterance.alignments`. If the verdict is
+/// stores its verdict on `utterance.alignments()`. If the verdict is
 /// `is_error_free()`, no hint is emitted, otherwise the hint surfaces the
 /// canonical pair counts that the model itself used.
-pub fn generate_alignment_hints(
-    chat_file: &talkbank_model::model::ChatFile,
-    text: &str,
+pub(crate) fn generate_alignment_hints(
+    analysis: &crate::backend::diagnostics::DocumentAnalysis,
     range: Range,
 ) -> Vec<InlayHint> {
+    let chat_file = analysis.document();
     let mut hints = Vec::new();
-    let scope = HintScope::new(text, range);
+    let scope = HintScope::new(analysis.line_index(), range);
 
     for utterance in chat_file.utterances() {
-        let Some(alignments) = utterance.alignments.as_ref() else {
+        let Some(alignments) = utterance.alignments() else {
             continue;
         };
 
@@ -95,12 +66,13 @@ pub fn generate_alignment_hints(
             && let Some(main_span) = utterance.main.location.span()
             && let Some(position) = scope.tier_end(main_span)
         {
-            let counts = MismatchCounts::from_pairs(mor_result.pairs());
+            let counts = mor_result.cardinality();
             hints.push(alignment_hint(
                 position,
                 format!(
                     " [alignment: {} main ↔ {} mor]",
-                    counts.source, counts.target
+                    counts.main_words(),
+                    counts.mor_items()
                 ),
                 "Main tier and %mor tier do not align. See the diagnostic for details.",
             ));
@@ -112,12 +84,13 @@ pub fn generate_alignment_hints(
             && let Some(gra_span) = gra_tier.location.span()
             && let Some(position) = scope.tier_end(gra_span)
         {
-            let counts = MismatchCounts::from_pairs(gra_result.pairs());
+            let cardinality = gra_result.cardinality();
             hints.push(alignment_hint(
                 position,
                 format!(
                     " [alignment: {} gra ↔ {} mor]",
-                    counts.target, counts.source
+                    cardinality.gra_relations(),
+                    cardinality.mor_chunks()
                 ),
                 "%gra relations and %mor chunks do not align. See the diagnostic for details.",
             ));
@@ -146,101 +119,78 @@ fn alignment_hint(position: ScopedHintPosition, label: String, tooltip: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use talkbank_model::model::Line;
-    use talkbank_parser::TreeSitterParser;
-    use talkbank_parser_tests::test_error::ParseProductTestExt;
+    use crate::test_fixtures::document_analysis;
 
-    fn parse_and_align(input: &str) -> talkbank_model::model::ChatFile {
-        let parser = TreeSitterParser::new().unwrap();
-        let mut chat_file = parser.parse_chat_file(input).expect_built();
-        for line in &mut chat_file.lines {
-            if let Line::Utterance(utterance) = line {
-                utterance.compute_alignments_default();
-            }
-        }
-        chat_file
-    }
-
-    fn full_range() -> Range {
-        Range {
-            start: Position {
-                line: 0,
-                character: 0,
-            },
-            end: Position {
-                line: 1000,
-                character: 0,
-            },
-        }
-    }
-
+    /// Guards: Source-owned hints preserve actual mismatch counts, clitic expansion and viewport admission.
+    /// Kind: boundary
+    /// Not a type: DocumentAnalysis couples source, native model and completed alignment. HintScope
+    ///   issues only exact half-open viewport positions. The retained source cases still determine
+    ///   wire labels: three main words versus two MOR entries, accepted clitic-expanded GRA chunks,
+    ///   and a real mismatch withheld from a header-only viewport. A no-hint aligned control and
+    ///   positive mismatch control keep suppression from concealing an absent renderer.
+    /// State: One real native analysis per source is required to observe the parser and model's
+    ///   actual alignment results. All full and narrow viewport projections reuse that owner.
+    /// Concurrency: Each case owns its parser outcome and source, with no files, editor or sleeps.
     #[test]
-    fn no_hints_when_aligned() {
-        let input = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|corpus|CHI|||||Child|||\n*CHI:\thello world .\n%mor:\tn|hello n|world .\n@End\n";
-        let chat_file = parse_and_align(input);
-        let hints = generate_alignment_hints(&chat_file, input, full_range());
-        // When counts match, no hint should be generated
-        assert!(hints.is_empty());
-    }
-
-    #[test]
-    fn hint_on_mor_count_mismatch() {
-        // 3 main-tier words but only 2 mor items → mismatch
-        let input = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|corpus|CHI|||||Child|||\n*CHI:\thello big world .\n%mor:\tn|hello n|world .\n@End\n";
-        let chat_file = parse_and_align(input);
-        let hints = generate_alignment_hints(&chat_file, input, full_range());
-        assert_eq!(hints.len(), 1);
-        if let InlayHintLabel::String(label) = &hints[0].label {
-            assert!(label.contains("3 main"));
-            assert!(label.contains("2 mor"));
-        } else {
-            panic!("Expected string label");
+    fn source_owned_hint_contracts_share_completed_alignment_and_geometry() {
+        enum Expected {
+            Aligned,
+            MorMismatch,
+            Clitic,
+            Outside,
         }
-    }
-
-    /// Clitic forms like `it's` expand to two `%gra` indices while remaining a
-    /// single joined token in `%mor` (`pron|it~aux|be-...`). The canonical
-    /// alignment validator in `talkbank-model` accepts this as correctly
-    /// aligned; the LSP inlay-hint counter must agree, or users see spurious
-    /// `[alignment: N gra ↔ M mor]` hints on valid reference-corpus files
-    /// (regression surfaced on `corpus/reference/tiers/mor-gra.cha`, utterance 1).
-    #[test]
-    fn no_hint_for_clitic_expansion_between_gra_and_mor() {
-        let input = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|corpus|CHI|3;00.||||Child|||\n*CHI:\tit's I want cookies .\n%mor:\tpron|it~aux|be-Fin-Ind-Pres-S3 pron|I-Prs-Nom-S1 verb|want-Fin-Ind-Pres noun|cookie-Plur .\n%gra:\t1|4|NSUBJ 2|1|AUX 3|4|NSUBJ 4|0|ROOT 5|4|OBJ 6|4|PUNCT\n@End\n";
-        let chat_file = parse_and_align(input);
-        let hints = generate_alignment_hints(&chat_file, input, full_range());
-        let gra_mor_hints: Vec<_> = hints
-            .iter()
-            .filter_map(|h| match &h.label {
-                InlayHintLabel::String(s) if s.contains("gra") && s.contains("mor") => {
-                    Some(s.as_str())
+        for (source, expected) in [
+            (
+                "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|corpus|CHI|||||Child|||\n*CHI:\thello world .\n%mor:\tn|hello n|world .\n@End\n",
+                Expected::Aligned,
+            ),
+            (
+                "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|corpus|CHI|||||Child|||\n*CHI:\thello big world .\n%mor:\tn|hello n|world .\n@End\n",
+                Expected::MorMismatch,
+            ),
+            (
+                "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|corpus|CHI|3;00.||||Child|||\n*CHI:\tit's I want cookies .\n%mor:\tpron|it~aux|be-Fin-Ind-Pres-S3 pron|I-Prs-Nom-S1 verb|want-Fin-Ind-Pres noun|cookie-Plur .\n%gra:\t1|4|NSUBJ 2|1|AUX 3|4|NSUBJ 4|0|ROOT 5|4|OBJ 6|4|PUNCT\n@End\n",
+                Expected::Clitic,
+            ),
+            (
+                "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|corpus|CHI|||||Child|||\n*CHI:\thello world .\n%mor:\tn|hello n|world adj|big .\n@End\n",
+                Expected::Outside,
+            ),
+        ] {
+            let analysis =
+                document_analysis(&Url::parse("file:///hint-source.cha").unwrap(), source);
+            let full = generate_alignment_hints(
+                &analysis,
+                Range::new(Position::new(0, 0), Position::new(1000, 0)),
+            );
+            match expected {
+                Expected::Aligned => assert!(full.is_empty()),
+                Expected::MorMismatch => {
+                    assert_eq!(full.len(), 1);
+                    let InlayHintLabel::String(label) = &full[0].label else {
+                        panic!("string count label");
+                    };
+                    assert!(label.contains("3 main") && label.contains("2 mor"));
                 }
-                _ => None,
-            })
-            .collect();
-        assert!(
-            gra_mor_hints.is_empty(),
-            "clitic expansion is semantically aligned; expected no gra↔mor hint, got: {:?}",
-            gra_mor_hints,
-        );
-    }
-
-    #[test]
-    fn hints_filtered_by_range() {
-        let input = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|corpus|CHI|||||Child|||\n*CHI:\thello world .\n%mor:\tn|hello n|world adj|big .\n@End\n";
-        let chat_file = parse_and_align(input);
-        // Request only lines 0-1, utterance is further down
-        let narrow = Range {
-            start: Position {
-                line: 0,
-                character: 0,
-            },
-            end: Position {
-                line: 1,
-                character: 0,
-            },
-        };
-        let hints = generate_alignment_hints(&chat_file, input, narrow);
-        assert!(hints.is_empty()); // Utterance is outside the requested range
+                Expected::Clitic => {
+                    assert!(full.iter().all(|hint| match &hint.label {
+                        InlayHintLabel::String(label) =>
+                            !(label.contains("gra") && label.contains("mor")),
+                        InlayHintLabel::LabelParts(_) => true,
+                    }));
+                }
+                Expected::Outside => assert!(
+                    !full.is_empty(),
+                    "the narrow control must contain a real hidden mismatch"
+                ),
+            }
+            assert!(
+                generate_alignment_hints(
+                    &analysis,
+                    Range::new(Position::new(0, 0), Position::new(1, 0))
+                )
+                .is_empty()
+            );
+        }
     }
 }

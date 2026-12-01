@@ -1,0 +1,34 @@
+---
+source: crates/talkbank-parser-re2c/src/ast/native_tests/fixtures.rs
+expression: model
+---
+speaker:
+  Speaker: CHI
+tier_body:
+  linkers: []
+  langcode: ~
+  contents:
+    - Word:
+        category: ~
+        body:
+          - Text: mo
+          - Lengthening: ":"
+          - Text: re
+        form_marker: ~
+        lang: ~
+        pos_tag: ~
+        annotations: []
+        raw_text: "mo:re"
+    - Word:
+        category: ~
+        body:
+          - Text: please
+        form_marker: ~
+        lang: ~
+        pos_tag: ~
+        annotations: []
+        raw_text: please
+  terminator:
+    type: period
+  postcodes: []
+  media_bullet: ~

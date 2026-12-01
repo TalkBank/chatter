@@ -33,7 +33,7 @@ fn main() -> Result<(), std::env::VarError> {
         .warnings(true)
         .extra_warnings(true);
 
-    if let NativeLinkage::WindowsLibraries = linkage {
+    if matches!(linkage, NativeLinkage::WindowsLibraries) {
         build.define("_WIN32", None);
         // We always compile send2clan as a static library (cc::Build::compile
         // produces a static archive). Without SEND2CLAN_STATIC_BUILD, the

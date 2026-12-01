@@ -18,7 +18,7 @@ mod sin_tier;
 pub use gra_tier::find_gra_tier_hover_info;
 pub use main_tier::find_main_tier_hover_info;
 pub use mor_tier::find_mor_tier_hover_info;
-pub use pho_tier::find_pho_tier_hover_info;
+pub use pho_tier::{find_mod_tier_hover_info, find_pho_tier_hover_info};
 pub use phon_tiers::{
     find_modsyl_tier_hover_info, find_phoaln_tier_hover_info, find_phosyl_tier_hover_info,
 };

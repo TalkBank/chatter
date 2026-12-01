@@ -6,10 +6,10 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
-use crate::generated_traversal::{RecoveryNode, SourceBindingError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::generated_views::SourceBindingError;
 use crate::parser::node_span::span_of;
 use talkbank_model::ParseOutcome;
 use tree_sitter::Node;
@@ -23,7 +23,6 @@ pub fn check_not_missing(node: Node, source: &str, errors: &impl ErrorSink, cont
     if node.is_missing() {
         errors.report(ParseError::new(
             ErrorCode::MissingRequiredElement,
-            Severity::Error,
             DiagnosticLocation::new(span_of(node)),
             ErrorContext::new(source, span_of(node), node.kind()),
             format!(
@@ -33,7 +32,7 @@ pub fn check_not_missing(node: Node, source: &str, errors: &impl ErrorSink, cont
             ),
         ).with_suggestion(
             "This CHAT construct appears to be invalid or malformed. Check the CHAT format specification for correct syntax."
-        ).with_help_url("https://talkbank.org/0info/manuals/CHAT.html"));
+        ));
         false
     } else {
         true
@@ -66,59 +65,6 @@ pub fn extract_utf8_text<'a>(
     }
 }
 
-/// A typed delimiter position (`<`, `>`, a quotation mark, a group bracket).
-/// Present needs nothing and so does Absent; a MISSING placeholder is left to
-/// the whole-tree recovery backstop, which already reports every MISSING
-/// node once, so reporting it here again would double the diagnostic (the
-/// old `kind()` walks let a MISSING delimiter through silently for the same
-/// reason, if by accident); an ERROR or a displaced node is the construct
-/// losing its shape at that node, which `on_bad` reports.
-///
-/// The MISSING policy is deliberate: list walkers and MOR pipe separators
-/// report their missing structural tokens locally; bracketed constructs do not.
-pub(crate) fn expect_delimiter<'tree>(slot: &impl DelimiterSlot<'tree>, on_bad: impl FnOnce(Node)) {
-    if let Some(bad) = slot.displaced() {
-        on_bad(bad);
-    }
-}
-
-/// Normalize raw and range-admitted positions without changing delimiter policy.
-pub(crate) trait DelimiterSlot<'tree> {
-    fn displaced(&self) -> Option<Node<'tree>>;
-}
-
-impl<'tree, T, M, E: RecoveryNode<'tree>, U: RecoveryNode<'tree>, A> DelimiterSlot<'tree>
-    for crate::generated_traversal::NodeSlot<T, M, E, U, A>
-{
-    fn displaced(&self) -> Option<Node<'tree>> {
-        use crate::generated_traversal::NodeSlot;
-        match self {
-            NodeSlot::Present(_) | NodeSlot::Missing(_) | NodeSlot::Absent(_) => None,
-            NodeSlot::Error(bad) => Some(bad.node()),
-            NodeSlot::Unexpected(bad) => Some(bad.node()),
-        }
-    }
-}
-
-impl<'tree, T, M, A> DelimiterSlot<'tree>
-    for crate::generated_traversal::ReadableSlot<
-        T,
-        M,
-        crate::generated_traversal::SourceSlice<'tree, '_>,
-        crate::generated_traversal::Never,
-        A,
-    >
-{
-    fn displaced(&self) -> Option<Node<'tree>> {
-        use crate::generated_traversal::{AsRawNode, ReadableSlot};
-        match self {
-            ReadableSlot::Present(_) | ReadableSlot::Missing(_) | ReadableSlot::Absent(_) => None,
-            ReadableSlot::Error(bad) => Some(bad.raw_node()),
-            ReadableSlot::Unexpected(never) => match *never {},
-        }
-    }
-}
-
 /// The first direct child of `node` whose kind is `kind`.
 ///
 /// One owner for a five-line idiom that had grown three byte-identical private
@@ -145,22 +91,26 @@ mod text_boundary_tests {
 
     // Raw-node compatibility boundary: a mismatched source must neither panic
     // on indexing nor manufacture an empty successful text value.
+    /// Guards: Raw node text extraction refuses an unrelated empty source with one internal fault.
+    /// Kind: contract
+    /// Not a type: Production SourceBound readers retain origin, while this raw node adapter admits
+    ///   independent external arguments. The raw adapter still accepts node and source separately,
+    ///   so an actual native root versus empty bytes must cross its range edge.
+    /// State: One native reference parse supplies the root and actual bytes. The second source is
+    ///   intentionally unrelated to exercise the remaining raw API.
+    /// Concurrency: The parser tree and sink belong exclusively to this invocation.
     #[test]
     fn text_read_rejects_out_of_source_ranges() {
-        let source = include_str!(
-            "../../../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E502_1.cha"
-        );
+        let source = include_str!("../../../../../../spec/rules/E502/no-end-header.cha");
         let parser = TreeSitterParser::new().expect("grammar");
-        let parsed = parser
-            .parse_source_incremental(source, None)
-            .expect("parse");
+        let parsed = parser.parse_source(source).expect("parse");
         let errors = ErrorCollector::new();
         assert_eq!(
-            extract_utf8_text(parsed.root_node(), source, &errors, "root").into_option(),
+            extract_utf8_text(parsed.root_node().node(), source, &errors, "root").into_option(),
             Some(source),
         );
         assert!(errors.to_vec().is_empty());
-        assert!(extract_utf8_text(parsed.root_node(), "", &errors, "root").is_none());
+        assert!(extract_utf8_text(parsed.root_node().node(), "", &errors, "root").is_none());
         let diagnostics = errors.into_vec();
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0].code, ErrorCode::InternalError);

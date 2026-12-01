@@ -3,72 +3,45 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use miette::{GraphicalReportHandler, GraphicalTheme, NamedSource, Report};
-use std::sync::Arc;
-use talkbank_model::{ParseError, SourceDiagnostic, enhance_errors_with_source};
+use miette::{GraphicalReportHandler, GraphicalTheme, Report};
+use talkbank_model::SourceDiagnostic;
 
-/// Which decorations a caller wants out of [`render_diagnostics`].
-///
-/// The rendering algorithm is identical across surfaces; the only variability is
-/// *data* (does the caller also need an ANSI-colored form?), so an enum argument
-/// is the right abstraction here rather than a trait. `Plain` is the CLI's
-/// stderr/clipboard form; `Ansi` additionally produces the colored form the
-/// desktop converts to HTML.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RenderMode {
-    /// Plain miette text only (CLI stderr, "Copy to clipboard").
-    Plain,
-    /// Plain text plus a forced-ANSI form (desktop GUI, converted to HTML).
-    Ansi,
-}
-
-/// One rendered diagnostic: the enhanced error plus its rendered form(s).
-///
-/// This is the single typed result every surface consumes, so the CLI and the
-/// desktop GUI cannot drift apart in how an error is enhanced or rendered.
-#[derive(Debug, Clone)]
+/// Both display forms of one projected diagnostic. The ANSI form is
+/// present by construction for consumers that convert it to HTML.
 pub struct RenderedDiagnostic {
-    /// Original evidence with a separate checked presentation or an explicit
-    /// context failure. This cannot re-enter an absolute-source enhancement API.
+    /// Original evidence and its checked presentation or explicit refusal.
     pub error: SourceDiagnostic,
-    /// miette plain-text render. This is the CLI's stderr output and the
-    /// desktop's "Copy" form. Failed context admission shows no source caret.
+    /// Display text using the installed miette handler.
     pub text: String,
-    /// Forced-ANSI render. `Some` exactly when [`RenderMode::Ansi`] was
-    /// requested; `None` under [`RenderMode::Plain`]. The desktop converts the
-    /// ANSI to HTML; it is byte-aligned with `text` on line numbering.
-    pub ansi: Option<String>,
+    /// Forced-ANSI text.
+    pub ansi: String,
 }
 
-/// THE single error-rendering orchestration shared by every surface.
-///
-/// Replaces the duplicated "clone -> enhance -> render" inline blocks that the
-/// CLI (`output.rs`) and the desktop bridge (`events.rs`) used to each maintain
-/// separately, and which silently diverged (the desktop rendered carets at the
-/// wrong line). Both now route through here, so a divergence is impossible by
-/// construction and is locked by the `render_parity` cross-surface test.
-///
-/// Presentation owns its windowed source. An unavailable context never falls
-/// back to rendering stale coordinates against the supplied source.
-pub fn render_diagnostics(
-    errors: &[ParseError],
-    _source_name: &str,
-    source: &str,
-    mode: RenderMode,
-) -> Vec<RenderedDiagnostic> {
-    enhance_errors_with_source(errors, source)
-        .map(|error| {
-            let text = format!("{:?}", Report::new(error.clone()));
-            let ansi = match mode {
-                RenderMode::Plain => None,
-                RenderMode::Ansi => Some(render_error_with_miette(&error)),
-            };
-            RenderedDiagnostic { error, text, ansi }
-        })
-        .collect()
+/// Stream console reports from one source index. Each completed projection
+/// moves into miette, which owns it until its text has been formatted.
+pub fn render_text_diagnostics(
+    findings: impl Iterator<Item = SourceDiagnostic>,
+) -> impl Iterator<Item = String> {
+    findings.map(render_text)
+}
+
+/// Produce the two display forms from the same source projection. The
+/// consumer receives the checked evidence needed for navigation.
+pub fn render_text_and_ansi_diagnostics(
+    findings: impl Iterator<Item = SourceDiagnostic>,
+) -> impl Iterator<Item = RenderedDiagnostic> {
+    findings.map(|error| RenderedDiagnostic {
+        text: render_text(error.clone()),
+        ansi: render_error_with_miette(&error),
+        error,
+    })
+}
+
+fn render_text(error: SourceDiagnostic) -> String {
+    format!("{:?}", Report::new(error))
 }
 
 /// Render an already checked diagnostic. Reusing it is safe and idempotent.
@@ -84,46 +57,4 @@ pub fn render_error_with_miette(error: &SourceDiagnostic) -> String {
         Ok(()) => output,
         Err(_) => error.to_string(),
     }
-}
-
-/// Admit an absolute-source diagnostic, then render without mutating evidence.
-///
-/// Uses `{:?}` (Debug) formatting which delegates to miette's installed handler.
-/// This respects terminal color detection, produces ANSI codes when stderr is a
-/// terminal, plain text otherwise. For forced ANSI output regardless of terminal,
-/// use [`render_error_with_miette_with_source_colored`].
-pub fn render_error_with_miette_with_source(
-    error: &ParseError,
-    _source_name: &str,
-    source: &str,
-) -> String {
-    let checked =
-        SourceDiagnostic::with_index(error.clone(), &talkbank_model::SourceIndex::new(source));
-    format!("{:?}", Report::new(checked))
-}
-
-/// Render a ParseError with miette, forcing ANSI color output regardless of terminal.
-///
-/// Used by the desktop app (Tauri) where output is converted to HTML, not displayed
-/// in a terminal. The standard [`render_error_with_miette_with_source`] would produce
-/// uncolored output because miette detects no terminal.
-///
-/// Both paths use the same checked projection. No full-file fallback can
-/// reinterpret display-local spans or revive an unavailable source context.
-pub fn render_error_with_miette_with_source_colored(
-    error: &ParseError,
-    _source_name: &str,
-    source: &str,
-) -> String {
-    let checked =
-        SourceDiagnostic::with_index(error.clone(), &talkbank_model::SourceIndex::new(source));
-    render_error_with_miette(&checked)
-}
-
-/// Render a ParseError using miette with a shared NamedSource.
-pub fn render_error_with_miette_with_named_source(
-    error: &ParseError,
-    source: &NamedSource<Arc<String>>,
-) -> String {
-    render_error_with_miette_with_source(error, source.name(), source.inner().as_str())
 }

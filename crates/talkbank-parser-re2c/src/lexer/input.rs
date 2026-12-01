@@ -14,11 +14,11 @@ pub(super) enum InputSymbol {
 }
 
 impl<'a> LexerInput<'a> {
-    pub(super) fn new(source: &'a str) -> Self {
+    pub(super) const fn new(source: &'a str) -> Self {
         Self(source)
     }
 
-    pub(super) fn text(self) -> &'a str {
+    pub(super) const fn text(self) -> &'a str {
         self.0
     }
 
@@ -33,14 +33,14 @@ impl<'a> LexerInput<'a> {
 impl InputSymbol {
     /// Encoding required by re2c:eof = 0. This is only DFA lookahead, never
     /// a token payload or a completion decision; the EOF bound check follows.
-    pub(super) fn lookahead(self) -> u8 {
+    pub(super) const fn lookahead(self) -> u8 {
         match self {
             Self::Byte(byte) => byte,
             Self::End => 0,
         }
     }
 
-    pub(super) fn is_end(self) -> bool {
+    pub(super) const fn is_end(self) -> bool {
         matches!(self, Self::End)
     }
 }

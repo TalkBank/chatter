@@ -7,7 +7,7 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 use std::collections::BTreeSet;
 use talkbank_model::model::{FormType, Word, WordCategory, WordContent, WordLanguageMarker};
@@ -67,6 +67,8 @@ pub enum ContentKind {
     UnderlineBegin,
     /// End of underlined region.
     UnderlineEnd,
+    /// Linkage marker `_` joining the parts of one word.
+    Linkage,
 }
 
 impl ContentKind {
@@ -86,6 +88,7 @@ impl ContentKind {
             WordContent::UnderlineBegin(_) => ContentKind::UnderlineBegin,
             WordContent::UnderlineEnd(_) => ContentKind::UnderlineEnd,
             WordContent::CliticBoundary(_) => ContentKind::Compound, // grouped with compound for signature purposes
+            WordContent::LinkageMarker(_) => ContentKind::Linkage,
         }
     }
 }
@@ -93,18 +96,41 @@ impl ContentKind {
 /// Form type classification for signatures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FormTypeClass {
-    /// Built-in single-letter form type (e.g. `@b`, `@c`, `@d`).
-    SingleLetter,
-    /// User-defined multi-character form type (e.g. `@si:lm`).
+    /// Registered label-free form type (such as `@b` or `@si`).
+    BuiltIn,
+    /// Registered user-defined form type with an admitted label (such as `@z:lm`).
     UserDefined,
+    /// Recovery for a suffix the registry could not admit.
+    Undeclared,
 }
 
 impl FormTypeClass {
     /// Convert a `FormType` into the coarse form-type class.
     fn from_form_type(form: &FormType) -> Self {
         match form {
-            FormType::UserDefined { .. } => FormTypeClass::UserDefined,
-            _ => FormTypeClass::SingleLetter,
+            FormType::UserDefined(_) => Self::UserDefined,
+            FormType::Undeclared(_) => Self::Undeclared,
+            FormType::B
+            | FormType::C
+            | FormType::D
+            | FormType::F
+            | FormType::FP
+            | FormType::G
+            | FormType::I
+            | FormType::K
+            | FormType::L
+            | FormType::LS
+            | FormType::N
+            | FormType::O
+            | FormType::P
+            | FormType::Q
+            | FormType::SAS
+            | FormType::SI
+            | FormType::SL
+            | FormType::T
+            | FormType::U
+            | FormType::WP
+            | FormType::X => Self::BuiltIn,
         }
     }
 }
@@ -154,31 +180,31 @@ impl ContentCountClass {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WordFeatureSignature {
     /// Which category class, if any
-    pub category: Option<WordCategoryClass>,
+    category: Option<WordCategoryClass>,
 
     /// Set of content types present
-    pub content_types: BTreeSet<ContentKind>,
+    content_types: BTreeSet<ContentKind>,
 
     /// Form type classification
-    pub form_type_class: Option<FormTypeClass>,
+    form_type_class: Option<FormTypeClass>,
 
     /// Language marker presence
-    pub lang_type: LangPresence,
+    lang_type: LangPresence,
 
     /// Has POS tag
-    pub has_pos: bool,
+    has_pos: bool,
 
     /// Has untranscribed status
-    pub has_untranscribed: bool,
+    has_untranscribed: bool,
 
     /// Content count class
-    pub content_count: ContentCountClass,
+    content_count: ContentCountClass,
 }
 
 impl WordFeatureSignature {
     /// Extract feature signature from a parsed Word.
     pub fn from_word(word: &Word) -> Self {
-        let category = word.category.as_ref().map(WordCategoryClass::from_category);
+        let category = word.category().map(WordCategoryClass::from_category);
 
         let content_types: BTreeSet<ContentKind> = word
             .content()
@@ -226,6 +252,9 @@ impl WordFeatureSignature {
 
     /// Returns a human-readable description of this signature.
     pub fn describe(&self) -> String {
+        if self.is_plain_text() {
+            return "plain_text".to_owned();
+        }
         let mut parts = Vec::new();
 
         if let Some(cat) = &self.category {
@@ -257,33 +286,16 @@ impl WordFeatureSignature {
             parts.push("untrans".to_string());
         }
 
-        if self.is_plain_text() {
-            "plain_text".to_string()
-        } else {
-            parts.push(format!("count:{:?}", self.content_count));
-            parts.join(", ")
-        }
+        parts.push(format!("count:{:?}", self.content_count));
+        parts.join(", ")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use talkbank_model::ChatParser;
     use talkbank_parser::TreeSitterParser;
-
-    /// Tests plain text signature.
-    #[test]
-    fn test_plain_text_signature() {
-        // A word with only text content should be plain text
-        let word = Word::new(
-            talkbank_model::Location::Unlocated,
-            talkbank_model::WordText::from(talkbank_model::non_empty_literal!("hello")),
-        );
-
-        let sig = WordFeatureSignature::from_word(&word);
-        assert!(sig.is_plain_text());
-        assert_eq!(sig.describe(), "plain_text");
-    }
 
     /// A word carrying several features at once, PARSED rather than fabricated.
     ///
@@ -295,17 +307,35 @@ mod tests {
     /// carrying none of them. `from_word` reads `content_types` and
     /// `content_count` straight off `word.content()`, so the assertions below
     /// were made against a shape the parser does not produce for this text.
+    /// Guards: Parsed word features retain their authored coarse classification
+    /// Kind: policy
+    /// Not a type: WordFeatureSignature fields are private and the sole public constructor derives
+    ///   all facts from one Word. Plain and featured source controls share the same native parser;
+    ///   the fabricated plain Word setup is removed. Actual hello and omission-shortening-form-POS
+    ///   spellings must retain plain rendering, category, content-kind and count classifications
+    ///   after native lowering.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_complex_signature() {
         let parser = TreeSitterParser::new().expect("the grammar is linked in");
+        let plain = parser
+            .parse_word("hello", 0, &talkbank_model::NullErrorSink)
+            .into_option()
+            .expect("plain lexical control");
+        let signature = WordFeatureSignature::from_word(&plain);
+        assert!(signature.is_plain_text());
+        assert_eq!(signature.describe(), "plain_text");
+
         let word = parser
-            .parse_word("0hel(lo)@b$n")
+            .parse_word("0hel(lo)@b$n", 0, &talkbank_model::NullErrorSink)
+            .into_option()
             .expect("`0hel(lo)@b$n` is a word this grammar admits");
 
         let sig = WordFeatureSignature::from_word(&word);
         assert!(!sig.is_plain_text());
         assert_eq!(sig.category, Some(WordCategoryClass::Omission));
-        assert_eq!(sig.form_type_class, Some(FormTypeClass::SingleLetter));
+        assert_eq!(sig.form_type_class, Some(FormTypeClass::BuiltIn));
         assert!(sig.has_pos);
         // The two fields the fabrication was wrong about, and the reason this
         // test was converted rather than left alone. `from_word` reads both

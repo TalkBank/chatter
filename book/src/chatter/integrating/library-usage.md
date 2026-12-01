@@ -21,10 +21,19 @@ helpers still place the input inside a minimal CHAT wrapper. That wrapper
 supplies parsing context, not evidence about the enclosing document. Use
 full-file parsing when you need document-level validation. For embedded words,
 `parse_word_with_context` accepts a `FragmentSemanticContext` for semantic
-options and a byte offset for source locations. Retain its diagnostics and
+mode and a byte offset for source locations. Derive the context from the
+flags with `FragmentSemanticContext::from_flags`, or supply the mode
+already held by the enclosing scope with `for_mode`. Retain its diagnostics and
 handle `ParseOutcome::Rejected` explicitly. Fragment parsing alone does not
 produce the validated-document capability shown below, and a wrapper-based
 result is not an independent oracle for the other backend.
+
+When regenerating dependent tiers, use
+`TreeSitterParser::admit_replacing_tiers` with
+`ReplacementTiers::Morphosyntax` or `ReplacementTiers::WordTiming`.
+It removes the selected concrete tiers and validates the retained file.
+The result retains the producing source and removal receipts. Use ordinary
+admission when preserving the supplied tiers.
 
 ## Adding Dependencies
 
@@ -112,8 +121,11 @@ rendering remain available. The batch runner, its cache and worker-pool exports
 do not. Cargo features are additive across a dependency graph: another dependency
 can enable a feature even if this declaration disables defaults.
 
-For an existing model in a Tokio application, `validate_async` consumes the
-`ChatFile` and returns `ValidChatFile` only after complete validation. A validation
+For a Tokio application, `validate_async` consumes opaque `ValidationInput`
+and returns `ValidChatFile` after complete validation. Pass `file.into()` from
+a raw model or immutable parse owner. A parse owner transfers the unchanged AST
+directly into task ownership. These model-only operations retain model findings;
+consumers needing input parse warnings keep that record before transfer. A validation
 refusal and a failed blocking task are separate `AsyncValidationError` variants.
 `validate_with_rules_async` instead reports selected-rule findings to the supplied
 sink; its `Ok(())` means task completion, not document validity. The async rustdoc
@@ -179,7 +191,7 @@ or certifies CHAT validity.
 ## Parsing and Validating a CHAT File
 
 The convenience entry point is `parse_and_validate` from `talkbank-transform`.
-It returns a `ChatFile` after the checks selected by `ParseValidateOptions`,
+It returns a `ParsedChatFile` retaining the phase selected by `ParseValidateOptions`,
 or a `PipelineError`. The example explicitly requests structural validation;
 this is not a claim that every optional policy or tier-alignment check ran.
 
@@ -187,9 +199,16 @@ this is not a claim that every optional policy or tier-alignment check ran.
 {{#include ../../../../crates/talkbank-transform/tests/integration/book_library_usage_examples.rs:book_parse}}
 ```
 
-`parse_and_validate` returns a mutable `ChatFile` and may skip validation
-according to its options. Use `parse_validated_with_parser` for an immutable
-`ValidChatFile` whose policy cannot skip validation.
+`ParsedChatFile::Parsed` retains parse admission. Its `Validated` variant
+retains `ErrorFreeChatFile<ValidChatFile>` with policy, transcript name,
+validation findings and computed alignment. Both expose read-only model access
+and parse warnings. Read-only JSON, rewrite and merge APIs accept their sealed
+`ErrorFreeDocument` capability. Consume `into_editable()` to obtain the default
+`ChatFileEdit` for an in-place edit. Complete it through `admit()` to obtain
+a recovery-free `ErrorFreeChatFile<EditedChatFile>`. Its `validated` transition
+uses construction validation and retains newly computed metadata. Use
+`parse_validated_with_parser` for a model-only `ValidChatFile` under a required
+policy, or `parse_error_free_validated` to retain both admission records.
 Both `parse_validated_with_parser` and `parse_source_with_parser` accept either
 backend through `ChatParser`. Tree-sitter and re2c share the admission policy,
 `ParseProduct` recovery carrier and `ValidChatFile` result; neither backend
@@ -208,11 +227,11 @@ A successful admission retains warnings; the recipe prints them rather than
 silently discarding them. It does not assert identical diagnostics across
 backends. `TreeSitterParser::new()` is fallible; `Re2cParser::new()` is not.
 
-For an existing model, `talkbank_model::validate_chat_file_with_options` runs
-only the selected validation phase. It does not parse or certify recovery-free
-input: `Ok(())` can mean validation was skipped, and any emitted diagnostic
-(including a warning) produces `Err(Vec<ParseError>)`. It has no filename, so
-filename-dependent checks require a named validation entry point instead.
+For an existing model, `ChatFile::report(ReportCoverage, sink, name)` reports
+every diagnostic under a coverage (`ReportCoverage::complete()` for default
+rules with alignment). It returns nothing and certifies nothing; a verdict needs
+a proof (`ChatFile::validate_construction`, or a parse through
+`ErrorFreeChatFile::admit`, `align` and validation).
 When original bytes must be returned unchanged, use `parse_source_with_parser`.
 Its opaque `ParsedSourceChat` permits read-only inspection before `admit`
 validates that same parse with complete rules and tier alignment; this
@@ -253,7 +272,7 @@ These optional APIs return mutable `ChatFile` values and have distinct policies:
 | Entry point and options | Result policy |
 | --- | --- |
 | `parse_and_validate_with_parser`, parse-only | Reject parse errors; model validation is skipped. |
-| `parse_and_validate_streaming_with_parser`, parse-only | Return a model the parser recovered, while forwarding diagnostics. Recovery does not establish validity. |
+| `parse_and_validate_streaming_with_parser`, parse-only | Return `StreamedChatFile::Lenient`, the parser's read-only model, possibly recovered, while forwarding diagnostics. Recovery does not establish validity. With validation enabled it returns `StreamedChatFile::Validated`; read either through `document()`. |
 | Either optional API with validation enabled | Require the selected model checks; errors refuse the result even when the caller discards diagnostics. |
 | `parse_validated_with_parser` | Retain an immutable `ValidChatFile` and its required validation policy. |
 
@@ -274,11 +293,89 @@ immediate delivery of every parse diagnostic.
 `with_validation()`, additionally validates cross-tier alignment for
 `%mor`, `%gra`, `%pho`, `%wor`), `with_level(CheckLevel)` to choose the
 level directly (`CheckLevel::ParseOnly` or
-`CheckLevel::Validate(AlignmentValidation::Structure | IncludeTierAlignment)`),
+`CheckLevel::Validate(AlignmentValidation::Structure | IncludeTierAlignment)`;
+a validated result always aligns, so the level only matters to a report),
 and
 `with_strict_linkers()` (enables the
 opt-in cross-utterance quotation and completion checks; `chatter
 checks list` marks each code it turns on as `[Opt-in]`).
+
+## Retained admission and consuming edits
+
+`parse_source_with_parser(parser, source).admit(name, sink)` produces an
+`AdmittedSourceChat` binding the exact source to its `ValidChatFile`. Its
+`document()` view retains completed alignment for immutable consumers. Hold
+that owner through analysis. `into_owned()` stores the source for later use.
+`into_valid_file()` consumes the source binding and retains model admission.
+Applications with an already admitted source/digest record can bind that record
+and the validated model in their own private constructor, reusing their captured
+source digest.
+
+Choose admission to match the consumer's claim. `ErrorFreeChatFile::admit`
+consumes a `ParseProduct` and establishes error-free, recovery-free parsing,
+retaining parse warnings. It supplies a syntax-admitted model for readers whose
+policy permits unresolved model diagnostics. Complete semantic admission is
+established by `ValidChatFile` under its recorded rules, after
+`ErrorFreeChatFile::align`: every valid file had its alignment checked.
+`ParsedSourceChat::admit` selects default rules and tier alignment for its
+source-preservation claim.
+
+`file.align().observe_validation(..)` retains the original parse owner through
+the accepted or rejected model outcome in `ErrorFreeChatFile<ValidationAttempt>`.
+Its `validation_result()` exposes that completed outcome and its findings.
+`into_shared()` carries the same distinction through `SharedParsedValidation`.
+An integration can preserve its existing narrower input policy by keeping the
+appropriate parse/observed-validation owner and its source identity. A no-op
+plan keeps that immutable owner. An actual edit consumes editing authority and
+requires construction readmission for the changed model.
+
+Begin document mutation by consuming `ValidChatFile::into_unchecked()`. This
+withdraws source parse health, alignment observations and findings. Change an utterance through `edit_tiers()`, then
+consume `validate_construction` to admit the completed model and
+compute its current alignment. Construction admission uses the typed model
+without reparsing serialized CHAT. Keep input digests associated with their
+original source lineage through a transformation.
+
+```mermaid
+flowchart TD
+    source[Retained exact source] --> parse[ParsedSourceChat]
+    parse --> admitted[AdmittedSourceChat with ValidChatFile and computed alignment]
+    admitted --> read[Immutable analysis reuses completed results]
+    admitted --> model[Consume into_valid_file]
+    model --> edit[Consume into_unchecked and withdraw document evidence]
+    edit --> tiers[edit_tiers lends authored data]
+    tiers --> construction[Consume construction validation]
+    construction --> accepted[Current model admission and alignment]
+    construction --> refused[Owned rejection with findings]
+```
+
+`UtteranceTiers` is an immutable read view through `tiers()` and utterance
+dereferencing. Existing reads of `main` and `dependent_tiers` use that view.
+Mutable access uses `edit_tiers().main` or `edit_tiers().dependent_tiers`.
+`into_tiers()` consumes an utterance to extract owned authored fields.
+Every tier edit withdraws utterance parse and alignment evidence, including
+dependent-tier-only changes. Held language-analysis borrows prevent tier edits.
+
+An `ErrorFreeChatFile` instead enters editing through its consuming
+`into_editable()` transition. `ChatFileEdit::admit()` issues a recovery-free
+completed edit. Its construction-aware validation methods retain accepted or
+rejected model outcomes. Consumers can keep native parse warnings through
+`validated()` and its shared parsed-validation owner where that is required.
+
+Timing observations have distinct domains. An occupied terminal slot and a
+positive measurable interval support different claims. Individual `%wor` word
+bullets require positive duration. Missing word bullets describe partial timing.
+Raw `ParseProduct` and refused admission retain malformed/recovered observations
+for inspection. Source-bound adaptive admission retains explicit removal receipts
+when a concrete word tier is refused. The timing rules and examples are collected
+in [bullet validation](../../architecture/bullet-validation.md).
+
+Merged drafts expose structured `draft_order_reviews()`. Each
+`DraftOrderReview` contains a `DraftOrderReason` and an
+`OutputUtteranceBoundary`. Its `utterances_before()` counts output utterances,
+including the boundary before the first utterance. Consumers project the closed
+reason variants and this ordinal into their own review format. The records
+represent unresolved ordering conventions and live outside the transcript.
 
 ## Admission for dependent-tier regeneration
 
@@ -336,24 +433,44 @@ every remaining word tier was removed, sharing those diagnostics) or
 returns the diagnostics that cost the tier, so a consumer can report which
 codes cost which tier.
 
-`PendingTimingChatFile` is checked working structure, **not valid CHAT**.
-The payload has no `into_valid_file`, accepted-document serialization or
-validity constructor. It keeps its document and its `MediaTimingObligation`
-together: write the regenerated timing through `document_mut`, then
-`discharge` checks the payload's document with the very rule that issued the
-obligation (E544), handing that document out once the rule no longer fires
-and the payload back while it would. The obligation alone has no discharge,
-so the verdict always concerns the document the consumer goes on to admit.
-UTR/FA must establish actual timing, and final output must still pass
-complete checked construction, including E544. No header is
-changed and no emitted diagnostic is filtered. Normal validation still reports
-E544; unrelated retained faults, internal failures and preservation/NoAlign
-paths still refuse. Missing timing without concrete discarded timing is not
-eligible for this adaptive state.
+`PendingTimingChatFile` retains an immutable working model, the observed
+`MediaTimingObligation`, its actual validation warnings and transcript name.
+`into_editable` consumes this snapshot into `TimingRegenerationEdit`. Mutations
+belong to that draft. Its `complete` operation consumes the draft, withdraws
+stale source/computation metadata, checks recovery and performs full
+construction-aware regeneration validation with the retained name. The result
+is `TimingRegenerationAdmission::Ready` or a fresh `Pending` snapshot.
+`TimingRegenerationFailure` retains a refused draft and its name, or the full
+validation failure. The complete validator owns the actual media/timing verdict.
+
+```mermaid
+flowchart TD
+    snapshot[Pending snapshot and transcript name] -->|into_editable| draft[TimingRegenerationEdit]
+    draft -->|complete consumes draft| recovery[Complete edit admission]
+    recovery -->|recovery remains| refused[Refused draft and original name]
+    recovery --> validation[Construction-aware regeneration validation]
+    validation --> ready[ValidChatFile with current findings]
+    validation --> pending[Fresh pending snapshot and current findings]
+    validation --> invalid[ValidationFailure with model and original name]
+    pending -->|into_editable| draft
+```
+
+The draft exposes mutation and read-only inspection. Completion supplies its
+original identity for filename-dependent rules. A named W110 observation is
+recomputed for the edited model with that same stored name. Successful model
+validation carries the already-owned identity in its result record. Pending
+admission supersedes prior warnings when editing begins, and completion retains
+the new attempt's warnings.
+
+UTR/FA establishes actual timing through the draft. Complete output admission
+runs all applicable rules, including E544. Unrelated retained faults, intrinsic
+failures and preservation/NoAlign paths retain their own refusals. Missing
+timing without concrete discarded timing is ineligible for the adaptive
+source-bound state.
 
 ## Working with the Model
 
-`ChatFile` derives participant and language metadata from its current typed
+`ChatFile` derives participant and language declarations from its current typed
 headers. Use `declared_speakers()` for the roster, `all_participants()` for
 borrowed declaration/ID pairs and `language_declaration()` for the language
 header. Utterances live in `lines` and are iterated via `chat_file.utterances()`.
@@ -370,41 +487,54 @@ has a main `MorWord` plus optional post-clitics.
 
 ## Serializing to CHAT
 
-Bring the `WriteChat` trait into scope and call `to_chat_string()` for a
-fully-rendered CHAT string, or `write_chat(&mut writer)` to stream into
-any `std::fmt::Write`.
+Only a valid transcript is written. The canonical writer, the `WriteChat`
+trait, is implemented for `ValidChatFile` (and the owners that carry one), not
+for a bare `ChatFile`: parse and validate first, then bring `WriteChat` into
+scope and call `to_chat_string()` for a fully rendered CHAT string, or
+`write_chat(&mut writer)` to stream into any `std::fmt::Write`.
 
 ```rust,ignore
 {{#include ../../../../crates/talkbank-transform/tests/integration/book_library_usage_examples.rs:book_chat}}
 ```
 
-Serialization is not validation and need not preserve the original bytes.
-Editing a mutable `ChatFile` can invalidate previous findings. Validate the
-edited model before publishing its output; retain the source-admission carrier
-described above when the requirement is unchanged original bytes.
+A model the parser recovered cannot be written (it would silently drop or
+alter the lines it could not read), and neither can one that parses but
+breaks a validation rule. The transforms that produce a transcript (merge,
+speaker relabeling, rediarization, sanitization, normalization) read a valid
+transcript through the sealed `ErrorFreeDocument` capability and validate
+their result under the same rules and name
+(`ErrorFreeDocument::validate_successor`) before it can be written.
+
+Serialization need not preserve the original bytes. Editing a model consumes
+its proof: `ErrorFreeChatFile::into_editable` gives a `ChatFileEdit`, and only
+validation of the completed edit (`admit()` then `validated`) yields something
+writable again. Retain the source-admission carrier described above when the
+requirement is unchanged original bytes; it writes the source, not the model.
 
 ## Serializing to JSON
 
-Prefer the schema-validated helpers in `talkbank_transform::json`:
-`to_json_pretty_validated` checks the output against the JSON schema and
-catches drift between the data model and the schema. Schema conformance and
-CHAT semantic validity are different checks: one does not replace the other.
-The explicitly unvalidated variants skip the schema check; use that path only
-when your application deliberately does not require that guarantee.
+Model JSON describes valid transcripts only. The one writer,
+`talkbank_transform::json::to_json(&ValidChatFile, JsonLayout)`, takes the
+validity proof, so a parse-only, recovered or rejected model has no route to
+JSON. A transcript that is not valid is described by its diagnostics instead
+(`talkbank_transform::diagnostics_wire`).
 
 ```rust,ignore
 {{#include ../../../../crates/talkbank-transform/tests/integration/book_library_usage_examples.rs:book_json}}
 ```
 
 The schema for `ChatFile` lives at `schema/chat-file.schema.json` and is
-regenerated from the Rust types via `just schema-gen`. For arbitrary
-serde values (not just `ChatFile`), `to_json_unvalidated` /
-`to_json_pretty_unvalidated` work the same way without the schema step.
+regenerated from the Rust types via `just schema-gen`. The writer does not
+check its output against the schema at run time; the reference-corpus tests
+check that what it writes conforms, which is where drift between the model and
+the schema is caught. `talkbank_transform::validate_json_string` checks any
+JSON string against it.
 
-To go straight from CHAT text to JSON, `talkbank_transform::chat_to_json`
-parses, performs the checks selected by `ParseValidateOptions` and serializes
-in one call. It takes a `JsonLayout` (`Pretty` or `Compact`) rather than a
-bare `bool`. It does not implicitly upgrade a parse-only option to validation.
+To go straight from CHAT text to JSON, `talkbank_transform::chat_to_json(content,
+name, layout)` parses, aligns, validates under every rule and serializes in
+one call, returning a `JsonRefusal` with every diagnostic for a transcript
+that is not valid. It takes a `JsonLayout` (`Pretty` or `Compact`) rather than
+a bare `bool`.
 
 ## Extracting `%mor` words in runs
 
@@ -433,7 +563,7 @@ run's length.
 Lower-level parser entry points stream diagnostics through the
 `ErrorSink` trait. Implement it to collect, count, filter, or forward
 errors as they arrive, useful when you need finer-grained control than
-the `Result<ChatFile, PipelineError>` shape `parse_and_validate` returns.
+the `Result<ParsedChatFile, PipelineError>` shape `parse_and_validate` returns.
 
 ```rust,ignore
 {{#include ../../../../crates/talkbank-transform/tests/integration/book_library_usage_examples.rs:book_sink}}

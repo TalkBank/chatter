@@ -1,41 +1,101 @@
-//! Public entry points lex caller-owned source into temporary token storage.
+#![deny(clippy::wildcard_enum_match_arm)]
+
+//! Crate-internal entry points that lex caller-owned source into temporary
+//! token storage, behind the public whole-file funnel and the `ChatParser`
+//! fragment entry points.
 //!
 //! Chumsky parsers borrow tokens only during parsing. Parser-specific source
-//! carriers borrow the original input; text tiers return shared BulletContent
+//! carriers borrow the original input; text tiers return shared `BulletContent`
 //! directly. Token and recovery buffers are dropped when parsing returns.
 //!
 //! `parse_chat_file_to_model` also converts the AST into a fully owned model.
 
 use crate::ast::*;
-use talkbank_model::{DiagnosticLocation, ErrorSink, ParseError, ParseOutcome, Severity, Span};
+use talkbank_model::{DiagnosticLocation, ErrorSink, ParseError, ParseOutcome, Span};
 
-use super::{dependent_tiers, file, headers, lex_to_tokens, main_tier};
+use talkbank_model::validation::ControlAdmittedText;
+
+use super::{dependent_tiers, file, headers, main_tier};
 
 /// Caller input admitted against the shared control policy before lexing.
 /// This proves only the shared control-character policy, not fragment grammar.
-struct ControlCheckedFragment<'source> {
-    source: &'source str,
-}
+pub(crate) struct ControlCheckedFragment<'source>(ControlAdmittedText<'source>);
 
 impl<'source> ControlCheckedFragment<'source> {
-    fn admit(source: &'source str) -> Option<Self> {
-        Self::admit_reporting(source, &talkbank_model::NullErrorSink).into_option()
+    pub(crate) fn admit_reporting(
+        source: &'source str,
+        errors: &impl ErrorSink,
+    ) -> ParseOutcome<Self> {
+        match ControlAdmittedText::admit(source, errors) {
+            Ok(source) => ParseOutcome::Parsed(Self(source)),
+            Err(_) => ParseOutcome::Rejected,
+        }
     }
 
-    fn admit_reporting(source: &'source str, errors: &impl ErrorSink) -> ParseOutcome<Self> {
-        let findings = talkbank_model::ErrorCollector::new();
-        talkbank_model::validation::report_control_characters(source, &findings);
-        let outcome = if findings.has_errors() {
-            ParseOutcome::Rejected
-        } else {
-            ParseOutcome::Parsed(Self { source })
+    fn lex(
+        self,
+        condition: crate::lexer::StartCondition,
+        errors: &impl ErrorSink,
+    ) -> ParseOutcome<super::LexedSource<'source>> {
+        super::LexedSource::admit(self.0.text(), condition, errors)
+    }
+
+    /// Parse the lexical word required by `ChatParser`, excluding attached syntax.
+    /// The rich-word API retains annotations in its native carrier.
+    /// A lexer failure is reported into `errors` as a tool failure.
+    pub(crate) fn parse_standalone_word(
+        self,
+        errors: &impl ErrorSink,
+    ) -> Option<talkbank_model::Word> {
+        use chumsky::Parser as _;
+        let lexed = self
+            .lex(crate::lexer::COND_MAIN_CONTENT, errors)
+            .into_option()?;
+        main_tier::standalone_word(lexed.source_text())
+            .parse(lexed.tokens())
+            .into_result()
+            .ok()
+    }
+
+    /// Lower the control-admitted PHO body. A lexer failure is reported
+    /// into `errors` as the tool failure it is, so the fragment's refusal
+    /// adds no input finding after it.
+    pub(crate) fn parse_pho_body(
+        self,
+        errors: &impl ErrorSink,
+    ) -> ParseOutcome<talkbank_model::PhoTier> {
+        use chumsky::Parser as _;
+        let ParseOutcome::Parsed(lexed) = self.lex(crate::lexer::COND_PHO_CONTENT, errors) else {
+            return ParseOutcome::Rejected;
         };
-        errors.report_all(findings.into_vec());
-        outcome
+        let extent = lexed.source_text().whole();
+        match dependent_tiers::pho_tier_parser(extent, lexed.source_text())
+            .parse(lexed.tokens())
+            .into_result()
+        {
+            Ok(tier) => ParseOutcome::parsed(tier),
+            Err(_) => ParseOutcome::rejected(),
+        }
     }
 
-    fn lex(self, condition: crate::lexer::StartCondition) -> super::LexedSource<'source> {
-        super::LexedSource::new(self.source, condition)
+    /// Lower the control-admitted SIN body, reporting a lexer failure into
+    /// `errors` as a tool failure (see [`Self::parse_pho_body`]).
+    pub(crate) fn parse_sin_body(
+        self,
+        errors: &impl ErrorSink,
+    ) -> ParseOutcome<talkbank_model::SinTier> {
+        use chumsky::Parser as _;
+        let ParseOutcome::Parsed(lexed) = self.lex(crate::lexer::COND_SIN_CONTENT, errors) else {
+            return ParseOutcome::Rejected;
+        };
+        let extent = lexed.source_text().whole();
+        match dependent_tiers::sin_tier_parser(extent)
+            .parse(lexed.tokens())
+            .into_result()
+        {
+            Ok(tier) => ParseOutcome::parsed(tier),
+            Err(_) => ParseOutcome::rejected(),
+        }
     }
 }
 
@@ -50,31 +110,47 @@ impl<'source> ControlCheckedFragment<'source> {
 pub fn parse_chat_file_to_model(
     input: &str,
     errors: &impl ErrorSink,
-) -> talkbank_model::model::ChatFile {
-    let ast = parse_chat_file_streaming(input, errors);
-    crate::convert::chat_file_to_model(&ast, errors)
+) -> ParseOutcome<talkbank_model::LenientChatFile> {
+    // Every error this parse reports is kept with where it stands, so the
+    // model records a recovery for each one (see `ReportedParseErrors`).
+    talkbank_model::ParseFindings::parse::<crate::Re2cParser, _>(
+        crate::chat_parser_impl::Re2cFunnelKey::new(),
+        errors,
+        |findings| {
+            parse_chat_file_recorded(input, findings)
+                .map(|ast| crate::convert::chat_file_to_model(ast, findings))
+        },
+    )
+}
+
+/// [`parse_chat_file_streaming`] inside a whole-file parse: the sink is the
+/// parse's `ParseFindings`, by type, so the lexer and parser cannot be handed
+/// the caller's outer sink there.
+fn parse_chat_file_recorded<'a, S: ErrorSink + ?Sized>(
+    input: &'a str,
+    findings: &talkbank_model::ParseFindings<'_, S>,
+) -> ParseOutcome<ChatFile<'a>> {
+    parse_chat_file_streaming(input, findings)
 }
 
 // ═══════════════════════════════════════════════════════════════
 // AST-returning entry points (for tests and direct AST inspection)
 // ═══════════════════════════════════════════════════════════════
 
-/// Parse a main tier string starting with '*'.
-pub fn parse_main_tier(input: &str) -> Option<MainTier<'_>> {
-    parse_main_tier_with_source(input).map(|line| line.main_tier.tier().clone())
-}
-
 /// One main tier parsed from a caller's line, with what model conversion
 /// needs beside the AST: the located tier and the source its slices point
 /// into, already admitted as the text the converter locates against.
-pub struct ParsedMainTierLine<'a> {
+#[cfg(test)]
+pub(crate) struct ParsedMainTierLine<'a> {
     /// The parsed tier with the line machine's locations for it.
-    pub main_tier: crate::ast::LocatedMainTier<'a>,
+    pub(crate) main_tier: crate::ast::LocatedMainTier<'a>,
 }
 
+#[cfg(test)]
 impl<'a> ParsedMainTierLine<'a> {
     /// The original source owned by the located tier, never a replacement input.
-    pub fn source(&self) -> crate::source_text::SourceText<'a> {
+    #[must_use]
+    pub(crate) fn source(&self) -> crate::source_text::SourceText<'a> {
         self.main_tier.source()
     }
 }
@@ -84,15 +160,15 @@ impl<'a> ParsedMainTierLine<'a> {
 /// `None` when the grammar refuses the line. The line machine then places
 /// the line it accepted; that cannot fail for a line the grammar accepted,
 /// since both read the same unfiltered token stream here.
-pub fn parse_main_tier_with_source(input: &str) -> Option<ParsedMainTierLine<'_>> {
+#[cfg(test)]
+#[must_use]
+pub(crate) fn parse_main_tier_with_source(input: &str) -> Option<ParsedMainTierLine<'_>> {
     use chumsky::Parser as _;
-    let lexed = ControlCheckedFragment::admit(input)?.lex(crate::lexer::COND_INITIAL);
-    // This AST-only convenience API has no diagnostic sink. Both an invalid
-    // lexer range and grammar refusal remain rejection, never fabricated text.
-    let region = match lexed.whole_region() {
-        Ok(region) => region?,
-        Err(_) => return None,
-    };
+    let lexed = ControlCheckedFragment::admit_reporting(input, &talkbank_model::NullErrorSink)
+        .into_option()?
+        .lex(crate::lexer::COND_INITIAL, &talkbank_model::NullErrorSink)
+        .into_option()?;
+    let region = lexed.whole_region()?;
     let source = region.source_text();
     let tier = main_tier::main_tier_parser(source)
         .parse(region.tokens())
@@ -104,92 +180,18 @@ pub fn parse_main_tier_with_source(input: &str) -> Option<ParsedMainTierLine<'_>
     })
 }
 
-/// Parse an @ID header content (after `@ID:\t`).
-pub fn parse_id_header(input: &str) -> Option<talkbank_model::model::IDHeader> {
-    use chumsky::Parser as _;
-    let lexed = ControlCheckedFragment::admit(input)?.lex(crate::lexer::COND_ID_CONTENT);
-    headers::id_header_parser()
-        .parse(lexed.tokens())
-        .into_result()
-        .ok()
-}
-
-/// Parse a complete @Languages body into shared codes, or explicitly reject it.
-pub fn parse_languages_header(input: &str) -> ParseOutcome<talkbank_model::LanguageCodes> {
-    parse_languages_header_with_errors(input, &talkbank_model::NullErrorSink)
-}
-
-/// Parse a language-list body with diagnostics in caller-input coordinates.
-/// Syntax failure never becomes an empty successful language list.
-pub fn parse_languages_header_with_errors(
-    input: &str,
-    errors: &impl ErrorSink,
-) -> ParseOutcome<talkbank_model::LanguageCodes> {
-    use chumsky::Parser as _;
-    let findings = talkbank_model::ErrorCollector::new();
-    talkbank_model::validation::report_control_characters(input, &findings);
-    let tokens = lex_to_tokens(input, crate::lexer::COND_LANGUAGES_CONTENT);
-    let parsed = headers::languages_header_parser()
-        .parse(tokens.as_slice())
-        .into_result();
-    let outcome = match parsed {
-        Ok(codes) if !findings.has_errors() => ParseOutcome::Parsed(codes),
-        Ok(_) => ParseOutcome::Rejected,
-        Err(_) => {
-            findings.report(ParseError::at_span(
-                talkbank_model::ErrorCode::UnparsableContent,
-                Severity::Error,
-                Span::new(0, input.len()),
-                "Expected a complete nonempty comma-separated language list",
-            ));
-            ParseOutcome::Rejected
-        }
-    };
-    errors.report_all(findings.into_vec());
-    outcome
-}
-
 /// Parse a @Participants header content (after `@Participants:\t`).
-pub fn parse_participants_header(
+pub(crate) fn parse_participants_header(
     input: &str,
     errors: &impl ErrorSink,
-) -> talkbank_model::model::ParticipantEntries {
+) -> ParseOutcome<talkbank_model::model::ParticipantEntries> {
     talkbank_model::validation::report_control_characters(input, errors);
-    let lexed = super::LexedSource::new(input, crate::lexer::COND_PARTICIPANTS_CONTENT);
-    headers::parse_participants_tokens(lexed.located(), errors)
-}
-
-/// Parse a single word (content item) from main tier content.
-pub fn parse_word(input: &str) -> Option<WordWithAnnotations<'_>> {
-    use chumsky::Parser as _;
-    let lexed = ControlCheckedFragment::admit(input)?.lex(crate::lexer::COND_MAIN_CONTENT);
-    let source = lexed.source_text();
-    let word_parser = main_tier::rich_word(source);
-    let item = word_parser.parse(lexed.tokens()).into_result().ok()?;
-    match item {
-        ContentItem::Word(w) => Some(w),
-        _ => None,
-    }
-}
-
-/// Parse the lexical word required by `ChatParser`, excluding attached syntax.
-/// The rich-word API above retains annotations in its native carrier instead.
-pub(crate) fn parse_standalone_word(input: &str) -> Option<talkbank_model::Word> {
-    use chumsky::Parser as _;
-    let lexed = ControlCheckedFragment::admit(input)?.lex(crate::lexer::COND_MAIN_CONTENT);
-    main_tier::standalone_word(lexed.source_text())
-        .parse(lexed.tokens())
-        .into_result()
-        .ok()
-}
-
-/// Parse a shared MOR word, rejecting lexical or grammar failures explicitly.
-pub fn parse_mor_word(input: &str) -> ParseOutcome<talkbank_model::MorWord> {
-    parse_mor_word_with_errors(input, &talkbank_model::NullErrorSink)
+    super::LexedSource::admit(input, crate::lexer::COND_PARTICIPANTS_CONTENT, errors)
+        .map(|lexed| headers::parse_participants_tokens(lexed.located(), errors))
 }
 
 /// Parse a shared MOR word with diagnostics in caller-input coordinates.
-pub fn parse_mor_word_with_errors(
+pub(crate) fn parse_mor_word_with_errors(
     input: &str,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<talkbank_model::MorWord> {
@@ -198,89 +200,38 @@ pub fn parse_mor_word_with_errors(
     else {
         return ParseOutcome::Rejected;
     };
-    let findings = talkbank_model::ErrorCollector::new();
-    let lexed = checked.lex(crate::lexer::COND_MOR_CONTENT);
-    let parsed = dependent_tiers::mor_word_parser()
+    let ParseOutcome::Parsed(lexed) = checked.lex(crate::lexer::COND_MOR_CONTENT, errors) else {
+        return ParseOutcome::Rejected;
+    };
+    let parsed = dependent_tiers::mor_word_parser(lexed.source_text(), errors)
         .parse(lexed.tokens())
         .into_result();
-    admit_mor_fragment(input, parsed, findings, errors)
-}
-
-/// Parse exactly one shared grammatical relation.
-pub fn parse_gra_relation(input: &str) -> ParseOutcome<talkbank_model::GrammaticalRelation> {
-    parse_gra_relation_with_errors(input, &talkbank_model::NullErrorSink)
+    admit_mor_fragment(input, parsed, errors)
 }
 
 /// Parse one shared relation, retaining diagnostics in caller-input coordinates.
-pub fn parse_gra_relation_with_errors(
+pub(crate) fn parse_gra_relation_with_errors(
     input: &str,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<talkbank_model::GrammaticalRelation> {
-    let findings = talkbank_model::ErrorCollector::new();
-    let parsed = parse_gra_tier_with_errors(input, &findings);
-    let outcome = match parsed {
-        ParseOutcome::Parsed(tier) if tier.relations().len() == 1 => {
-            ParseOutcome::Parsed(tier.relations()[0].clone())
-        }
-        ParseOutcome::Parsed(_) | ParseOutcome::Rejected => {
-            if !findings.has_errors() {
-                findings.report(ParseError::at_span(
-                    talkbank_model::ErrorCode::ParseFailed,
-                    Severity::Error,
-                    Span::new(0, input.len()),
-                    "Expected exactly one GRA relation",
-                ));
-            }
-            ParseOutcome::Rejected
-        }
-    };
-    errors.report_all(findings.into_vec());
-    outcome
-}
-
-/// Parse a `%pho` body directly into the shared model, retaining rejection.
-/// An empty body can be represented; this outcome does not certify validity.
-pub fn parse_pho_tier(input: &str) -> ParseOutcome<talkbank_model::PhoTier> {
     use chumsky::Parser as _;
-    let Some(source) = ControlCheckedFragment::admit(input) else {
-        return ParseOutcome::rejected();
-    };
-    let lexed = source.lex(crate::lexer::COND_PHO_CONTENT);
-    let extent = lexed.source_text().whole();
-    match dependent_tiers::pho_tier_parser(extent, talkbank_model::PhoTierType::Pho)
-        .parse(lexed.tokens())
-        .into_result()
-    {
-        Ok(tier) => ParseOutcome::parsed(tier),
-        Err(_) => ParseOutcome::rejected(),
-    }
-}
-
-/// Parse a `%sin` body directly into the shared model, retaining rejection.
-pub fn parse_sin_tier(input: &str) -> ParseOutcome<talkbank_model::SinTier> {
-    use chumsky::Parser as _;
-    let Some(source) = ControlCheckedFragment::admit(input) else {
-        return ParseOutcome::rejected();
-    };
-    let lexed = source.lex(crate::lexer::COND_SIN_CONTENT);
-    let extent = lexed.source_text().whole();
-    match dependent_tiers::sin_tier_parser(extent)
-        .parse(lexed.tokens())
-        .into_result()
-    {
-        Ok(tier) => ParseOutcome::parsed(tier),
-        Err(_) => ParseOutcome::rejected(),
-    }
-}
-
-/// Parse a text tier body (content after `%com:\t`, `%act:\t`, etc.).
-pub fn parse_text_tier(input: &str) -> ParseOutcome<talkbank_model::BulletContent> {
-    parse_text_tier_with_errors(input, &talkbank_model::NullErrorSink)
+    lex_gra_fragment(input, errors).and_then(|lexed| {
+        let source = lexed.source_text();
+        let parsed = dependent_tiers::gra_relation_fragment(source, errors)
+            .parse(lexed.tokens())
+            .into_result();
+        complete_gra_fragment(
+            parsed,
+            source.whole(),
+            "Expected exactly one GRA relation",
+            errors,
+        )
+    })
 }
 
 /// Parse text-tier content with inline-bullet diagnostics in source coordinates.
 /// Grammar refusal is `Rejected`, never a successful empty-content fallback.
-pub fn parse_text_tier_with_errors(
+pub(crate) fn parse_text_tier_with_errors(
     input: &str,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<talkbank_model::BulletContent> {
@@ -301,64 +252,47 @@ fn parse_text_tier_in_condition(
     errors: &impl ErrorSink,
 ) -> ParseOutcome<talkbank_model::BulletContent> {
     use chumsky::Parser as _;
-    let findings = talkbank_model::ErrorCollector::new();
-    talkbank_model::validation::report_control_characters(input, &findings);
-    let lexed = super::LexedSource::new(input, condition);
-    let tokens = dependent_tiers::DiagnosedTextTierTokens::admit(lexed.whole_tokens(), &findings);
-    let tokens = match tokens {
-        ParseOutcome::Parsed(tokens) => tokens,
-        ParseOutcome::Rejected => {
-            return admit_fragment_diagnostics(ParseOutcome::Rejected, findings, errors);
-        }
+    // Every finding reaches `errors`; content lowered past a lexical or
+    // bullet error is still returned, and the fragment admission around the
+    // lowering refuses it.
+    talkbank_model::validation::report_control_characters(input, errors);
+    let ParseOutcome::Parsed(lexed) = super::LexedSource::admit(input, condition, errors) else {
+        return ParseOutcome::Rejected;
     };
-    let parsed = match dependent_tiers::text_tier_parser()
+    let ParseOutcome::Parsed(tokens) =
+        dependent_tiers::DiagnosedTextTierTokens::admit(lexed.whole_tokens(), errors)
+    else {
+        return ParseOutcome::Rejected;
+    };
+    let source = tokens.source_text();
+    let whole_input_error = |message: String| {
+        ParseError::new(
+            talkbank_model::ErrorCode::UnparsableContent,
+            DiagnosticLocation::from_offsets(0, input.len()),
+            talkbank_model::ErrorContext::new(
+                input,
+                talkbank_model::Span::new(0, input.len()),
+                "text-tier body",
+            ),
+            message,
+        )
+    };
+    let Ok(body) = dependent_tiers::text_tier_parser()
         .parse(tokens.tokens())
         .into_result()
-    {
-        Ok(body) => ParseOutcome::parsed(body),
-        Err(_) => {
-            findings.report(ParseError::new(
-                talkbank_model::ErrorCode::UnparsableContent,
-                Severity::Error,
-                DiagnosticLocation::from_offsets(0, input.len()),
-                talkbank_model::ErrorContext::new(
-                    input,
-                    talkbank_model::Span::new(0, input.len()),
-                    "text-tier body",
-                ),
-                "Native text-tier grammar cannot consume the complete caller input",
-            ));
-            ParseOutcome::rejected()
-        }
+    else {
+        errors.report(whole_input_error(
+            "Native text-tier grammar cannot consume the complete caller input".to_owned(),
+        ));
+        return ParseOutcome::Rejected;
     };
-    // Filtered lexical/bullet errors cannot become successful shortened content.
-    admit_fragment_diagnostics(parsed, findings, errors).map(|tokens| {
-        crate::convert::tokens_to_bullet_content(tokens, crate::source_text::SourceText::new(input))
-    })
-}
-
-fn admit_fragment_diagnostics<T>(
-    parsed: ParseOutcome<T>,
-    findings: talkbank_model::ErrorCollector,
-    errors: &impl ErrorSink,
-) -> ParseOutcome<T> {
-    match talkbank_model::CompletedDiagnostics::admit(findings.into_vec()) {
-        Ok(completed) => {
-            let outcome = if completed
-                .diagnostics()
-                .iter()
-                .any(|error| error.severity == Severity::Error)
-            {
-                ParseOutcome::rejected()
-            } else {
-                parsed
-            };
-            errors.report_all(completed.into_diagnostics());
-            outcome
-        }
-        Err(failure) => {
-            errors.report_all(failure.into_diagnostics());
-            ParseOutcome::rejected()
+    match crate::convert::tokens_to_bullet_content(body, source) {
+        Ok(content) => ParseOutcome::Parsed(content),
+        Err(error) => {
+            errors.report(whole_input_error(format!(
+                "Native text-tier content refused: {error}"
+            )));
+            ParseOutcome::Rejected
         }
     }
 }
@@ -369,7 +303,11 @@ pub(crate) fn parse_dependent_fragment<'a>(
     input: &'a str,
     errors: &impl ErrorSink,
 ) -> Option<DependentTierEntryParsed<'a>> {
-    let lexed = lex_file_source(input, errors);
+    let lexed = lex_file_source(input, errors).into_option()?;
+    // The same token-level findings a whole file gets (a bullet time's
+    // leading zero, E748, among them): without them a dependent-tier
+    // fragment accepted what its whole file rejects.
+    file::report_lexical_findings(&lexed, errors);
     let mut cursor = lexed.cursor();
     let mut tiers = file::parse_dependent_tiers(&mut cursor, errors).into_iter();
     match (tiers.next(), tiers.next()) {
@@ -378,25 +316,23 @@ pub(crate) fn parse_dependent_fragment<'a>(
     }
 }
 
-/// Parse a complete CHAT file (AST, borrows from the input).
-pub fn parse_chat_file(input: &str) -> ChatFile<'_> {
-    parse_chat_file_streaming(input, &talkbank_model::NullErrorSink)
-}
-
 /// Parse a complete CHAT file with streaming error reporting (AST, borrows).
-pub fn parse_chat_file_streaming<'a>(input: &'a str, errors: &impl ErrorSink) -> ChatFile<'a> {
-    let lexed = lex_file_source(input, errors);
-    file::parse_file_with_errors(&lexed, errors)
+/// Crate-private: the AST is reached from outside only through the funnel.
+pub(crate) fn parse_chat_file_streaming<'a>(
+    input: &'a str,
+    errors: &impl ErrorSink,
+) -> ParseOutcome<ChatFile<'a>> {
+    lex_file_source(input, errors).map(|lexed| file::parse_file_with_errors(&lexed, errors))
 }
 
 /// File and header-fragment admission share source-level diagnostics and one lexer run.
 pub(super) fn lex_file_source<'a>(
     input: &'a str,
     errors: &impl ErrorSink,
-) -> super::LexedSource<'a> {
+) -> ParseOutcome<super::LexedSource<'a>> {
     talkbank_model::validation::report_control_characters(input, errors);
     report_header_colon_without_tab(input, errors);
-    super::LexedSource::new(input, crate::lexer::COND_INITIAL)
+    super::LexedSource::admit(input, crate::lexer::COND_INITIAL, errors)
 }
 
 /// Report E303 at the source boundary before lexing malformed headers.
@@ -444,7 +380,6 @@ fn report_header_colon_without_tab(input: &str, errors: &impl ErrorSink) {
         errors.report(
             ParseError::new(
                 talkbank_model::errors::codes::ErrorCode::SyntaxError,
-                Severity::Error,
                 DiagnosticLocation::new(physical_line.span()),
                 None,
                 format!("{found} after the header colon; CHAT requires a single TAB"),
@@ -454,82 +389,108 @@ fn report_header_colon_without_tab(input: &str, errors: &impl ErrorSink) {
     }
 }
 
-/// Parse a shared MOR tier. Failure never becomes an empty successful tier.
-pub fn parse_mor_tier(input: &str) -> ParseOutcome<talkbank_model::MorTier> {
-    parse_mor_tier_with_errors(input, &talkbank_model::NullErrorSink)
-}
-
 /// Parse a shared MOR tier with diagnostics in caller-input coordinates.
-pub fn parse_mor_tier_with_errors(
+pub(crate) fn parse_mor_tier_with_errors(
     input: &str,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<talkbank_model::MorTier> {
-    use chumsky::Parser as _;
     let ParseOutcome::Parsed(checked) = ControlCheckedFragment::admit_reporting(input, errors)
     else {
         return ParseOutcome::Rejected;
     };
-    let findings = talkbank_model::ErrorCollector::new();
-    let lexed = checked.lex(crate::lexer::COND_MOR_CONTENT);
-    let source = lexed.source_text();
-    let parsed = dependent_tiers::mor_tier_parser(source, source.whole().into())
-        .parse(lexed.tokens())
-        .into_result();
-    admit_mor_fragment(input, parsed, findings, errors)
+    let ParseOutcome::Parsed(lexed) = checked.lex(crate::lexer::COND_MOR_CONTENT, errors) else {
+        return ParseOutcome::Rejected;
+    };
+    // The file parser's reader, so a fragment's unreadable items are named
+    // as they are in a file; the body's own E316 is over the whole input.
+    match super::mor_body::read_mor_body(
+        &lexed.whole_tokens(),
+        lexed.source_text().whole().into(),
+        errors,
+    ) {
+        super::mor_body::MorBody::Parsed(tier) => ParseOutcome::Parsed(tier),
+        super::mor_body::MorBody::Rejected => ParseOutcome::Rejected,
+        // The model's one E305, as Tree-sitter reports the same body.
+        super::mor_body::MorBody::Unterminated(body) => {
+            errors.report(talkbank_model::unterminated_mor_body(body));
+            ParseOutcome::Rejected
+        }
+        super::mor_body::MorBody::UnreadableBody => {
+            report_unconsumed_mor_fragment(input, errors);
+            ParseOutcome::Rejected
+        }
+    }
 }
 
+/// A fragment the MOR grammar consumed keeps its own outcome (a refused word
+/// was reported where it was refused); one it could not consume is refused
+/// here, over the whole caller input.
 fn admit_mor_fragment<T, E>(
     input: &str,
-    parsed: Result<T, E>,
-    findings: talkbank_model::ErrorCollector,
+    parsed: Result<ParseOutcome<T>, E>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<T> {
-    let parsed = match parsed {
-        Ok(value) => ParseOutcome::parsed(value),
+    match parsed {
+        Ok(outcome) => outcome,
         Err(_) => {
-            findings.report(ParseError::new(
-                talkbank_model::ErrorCode::UnparsableContent,
-                Severity::Error,
-                DiagnosticLocation::from_offsets(0, input.len()),
-                talkbank_model::ErrorContext::new(input, Span::new(0, input.len()), "MOR fragment"),
-                "Native MOR grammar cannot consume the complete caller input",
-            ));
+            report_unconsumed_mor_fragment(input, errors);
             ParseOutcome::rejected()
         }
-    };
-    admit_fragment_diagnostics(parsed, findings, errors)
+    }
 }
 
-/// Parse a %gra tier body, or decline it.
-///
-/// Rejected relations reject the entire tier; no partial graph is returned.
-pub fn parse_gra_tier(input: &str) -> ParseOutcome<talkbank_model::GraTier> {
-    parse_gra_tier_with_errors(input, &talkbank_model::NullErrorSink)
+/// The E316 for a MOR fragment the grammar could not consume, over the
+/// whole caller input.
+fn report_unconsumed_mor_fragment(input: &str, errors: &impl ErrorSink) {
+    errors.report(ParseError::new(
+        talkbank_model::ErrorCode::UnparsableContent,
+        DiagnosticLocation::from_offsets(0, input.len()),
+        talkbank_model::ErrorContext::new(input, Span::new(0, input.len()), "MOR fragment"),
+        "Native MOR grammar cannot consume the complete caller input",
+    ));
 }
 
 /// Parse a shared GRA tier, reporting numeric errors before rejecting construction.
-pub fn parse_gra_tier_with_errors(
+pub(crate) fn parse_gra_tier_with_errors(
     input: &str,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<talkbank_model::GraTier> {
     use chumsky::Parser as _;
-    let ParseOutcome::Parsed(checked) = ControlCheckedFragment::admit_reporting(input, errors)
-    else {
-        return ParseOutcome::Rejected;
-    };
-    let lexed = checked.lex(crate::lexer::COND_GRA_CONTENT);
-    let source = lexed.source_text();
-    let parsed = dependent_tiers::gra_tier_parser(source, source.whole(), errors)
-        .parse(lexed.tokens())
-        .into_result();
+    lex_gra_fragment(input, errors).and_then(|lexed| {
+        let source = lexed.source_text();
+        let parsed = dependent_tiers::gra_tier_parser(source, source.whole(), errors)
+            .parse(lexed.tokens())
+            .into_result();
+        complete_gra_fragment(
+            parsed,
+            source.whole(),
+            "Failed to parse nonempty GRA tier",
+            errors,
+        )
+    })
+}
+
+fn lex_gra_fragment<'source>(
+    input: &'source str,
+    errors: &impl ErrorSink,
+) -> ParseOutcome<super::LexedSource<'source>> {
+    ControlCheckedFragment::admit_reporting(input, errors)
+        .and_then(|checked| checked.lex(crate::lexer::COND_GRA_CONTENT, errors))
+}
+
+fn complete_gra_fragment<T, E>(
+    parsed: Result<ParseOutcome<T>, E>,
+    extent: Span,
+    message: &'static str,
+    errors: &impl ErrorSink,
+) -> ParseOutcome<T> {
     match parsed {
         Ok(outcome) => outcome,
         Err(_) => {
             errors.report(ParseError::at_span(
                 talkbank_model::ErrorCode::ParseFailed,
-                Severity::Error,
-                source.whole(),
-                "Failed to parse nonempty GRA tier",
+                extent,
+                message,
             ));
             ParseOutcome::Rejected
         }
@@ -539,68 +500,80 @@ pub fn parse_gra_tier_with_errors(
 #[cfg(test)]
 mod tests {
     use super::parse_chat_file_streaming;
-    use talkbank_model::ErrorCollector;
+    use crate::Re2cParser;
+    use talkbank_model::{ChatParser, ErrorCollector, NullErrorSink};
 
+    /// Guards: Every native fragment entry refuses embedded NUL and hidden trailing input.
+    /// Kind: boundary
+    /// Not a type: `ControlCheckedFragment` is the only route into native fragment parsing after
+    ///   shared raw-control admission. Five legal compiled reference fragments become NUL-suffixed
+    ///   and NUL-separated raw byte witnesses.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn fragment_helpers_refuse_embedded_end_of_input() {
+    fn fragment_helpers_refuse_embedded_end_of_input() -> Result<(), Box<dyn std::error::Error>> {
         let reference = include_str!("../../../../corpus/reference/tiers/pho.cha");
         let signs = include_str!("../../../../corpus/reference/tiers/sin.cha");
-        let body = |source: &'static str, prefix: &str| {
-            source
+        let body = |source: &'static str,
+                    prefix: &str|
+         -> Result<&'static str, Box<dyn std::error::Error>> {
+            Ok(source
                 .lines()
                 .find_map(|line| line.strip_prefix(prefix))
-                .unwrap()
+                .ok_or("expected a reference line with the prefix")?)
         };
         let mut accepted = Vec::new();
         for (name, input, parse) in [
-            (
-                "main tier",
-                reference
-                    .lines()
-                    .find(|line| line.starts_with('*'))
-                    .unwrap(),
-                (|s| super::parse_main_tier(s).is_some()) as fn(&str) -> bool,
-            ),
             (
                 "located main tier",
                 reference
                     .lines()
                     .find(|line| line.starts_with('*'))
-                    .unwrap(),
+                    .ok_or("expected a reference main tier line")?,
                 (|s| super::parse_main_tier_with_source(s).is_some()) as fn(&str) -> bool,
             ),
             (
                 "pho",
-                body(reference, "%pho:\t"),
+                body(reference, "%pho:\t")?,
                 (|s| {
                     matches!(
-                        super::parse_pho_tier(s),
+                        Re2cParser.parse_pho_tier(s, 0, &NullErrorSink),
                         talkbank_model::ParseOutcome::Parsed(_)
                     )
                 }) as fn(&str) -> bool,
             ),
             (
                 "sin",
-                body(signs, "%sin:\t"),
+                body(signs, "%sin:\t")?,
                 (|s| {
                     matches!(
-                        super::parse_sin_tier(s),
+                        Re2cParser.parse_sin_tier(s, 0, &NullErrorSink),
                         talkbank_model::ParseOutcome::Parsed(_)
                     )
                 }) as fn(&str) -> bool,
             ),
             (
                 "id",
-                body(reference, "@ID:\t"),
-                (|s| super::parse_id_header(s).is_some()) as fn(&str) -> bool,
+                body(reference, "@ID:\t")?,
+                (|s| {
+                    Re2cParser
+                        .parse_id_header(&format!("@ID:\t{s}"), 0, &NullErrorSink)
+                        .into_option()
+                        .is_some()
+                }) as fn(&str) -> bool,
             ),
             (
                 "word",
-                body(reference, "*CHI:\t")
+                body(reference, "*CHI:\t")?
                     .split_whitespace()
                     .next()
-                    .unwrap(),
-                (|s| super::parse_word(s).is_some()) as fn(&str) -> bool,
+                    .ok_or("expected a word on the reference utterance")?,
+                (|s| {
+                    Re2cParser
+                        .parse_word(s, 0, &NullErrorSink)
+                        .into_option()
+                        .is_some()
+                }) as fn(&str) -> bool,
             ),
         ] {
             assert!(parse(input), "legal reference {name}: {input:?}");
@@ -614,28 +587,7 @@ mod tests {
             accepted.is_empty(),
             "silently accepted hidden input: {accepted:?}"
         );
-    }
-
-    #[test]
-    fn fragment_control_admission_uses_shared_chat_policy() {
-        for input in [
-            "",
-            "\t\r\n",
-            "\u{15}0_10\u{15}",
-            "\u{2}\u{1}word\u{2}\u{2}",
-            "café",
-        ] {
-            assert!(
-                super::ControlCheckedFragment::admit(input).is_some(),
-                "{input:?}"
-            );
-        }
-        for input in ["\0", "\u{1}", "\u{2}", "\u{2}\u{3}", "\u{7}", "\u{7f}"] {
-            assert!(
-                super::ControlCheckedFragment::admit(input).is_none(),
-                "{input:?}"
-            );
-        }
+        Ok(())
     }
 
     fn diagnostic_codes(input: &str) -> Vec<String> {
@@ -648,6 +600,13 @@ mod tests {
             .collect()
     }
 
+    /// Guards: Malformed supported header separators each produce one E303.
+    /// Kind: boundary
+    /// Not a type: `ControlCheckedFragment` is the only route into native fragment parsing after
+    ///   shared raw-control admission. Situation and Comment space absent-tab and absent-content
+    ///   spellings exercise native header lexing.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn malformed_header_separators_report_e303() {
         for header in ["@Situation: at home", "@Comment:note", "@Comment:"] {
@@ -661,6 +620,13 @@ mod tests {
         }
     }
 
+    /// Guards: Unrelated or supported colon forms avoid the header-separator diagnostic.
+    /// Kind: boundary
+    /// Not a type: `ControlCheckedFragment` is the only route into native fragment parsing after
+    ///   shared raw-control admission. Seven exact source spellings distinguish recognized
+    ///   malformed headers from other grammar or empty-value cases.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn valid_or_non_header_colons_do_not_report_e303() {
         for header in [

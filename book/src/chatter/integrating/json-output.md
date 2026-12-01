@@ -12,24 +12,37 @@ must not be inferred from these illustrations.
 ## Quick Start
 
 ```bash
-# Default: parse + validate + align, pretty-printed, schema-checked
+# Parse, align and validate, then print pretty-printed JSON
 chatter convert to-json file.cha
 
 # Write to file
 chatter convert to-json file.cha -o file.json
 
-# Skip CHAT validation and alignment; parsing and schema checks still run
-chatter convert to-json file.cha --skip-validation
-
-# Skip alignment only
-chatter convert to-json file.cha --skip-alignment
+# A directory tree, mirrored under --output-dir
+chatter convert to-json corpus/ --output-dir corpus-json/
 ```
 
-Validation and alignment are **on by default**. `--skip-validation` skips
-both CHAT validation and alignment; `--skip-alignment` retains structural CHAT
-validation. These two flags conflict. JSON Schema validation remains enabled
-unless `--skip-schema-validation` is also supplied. Parsing still must succeed;
-none of these flags grants recovery from parser errors.
+Model JSON describes **valid files only**. Every transcript is parsed,
+aligned and validated under every rule before it is serialized, and there is
+no flag that skips any of it. A file that is not valid writes no JSON.
+Instead its diagnostics record goes to standard output, one line, the same
+`type: file` record `chatter validate --format json` writes for it (see
+[the diagnostic contract](diagnostic-contract.md)):
+
+```json
+{"type":"file","status":"invalid","file":"broken.cha","error_count":1,"errors":[{"code":"E316","severity":"Error","message":"...","line":7,"column":12}]}
+```
+
+The command then exits 1 (3 when the tool itself failed on the file, with a
+`status: internal_failure` record). In directory mode each refused file gets
+its record, any JSON an earlier run wrote for it is removed, and the summary
+on stderr counts the files that were not valid separately from those that
+failed. `chatter validate` explains each diagnostic in full.
+
+Because only valid files are written, the JSON never holds a recovery shape
+(a header or tier that did not parse, a rejected bullet, an orphan
+annotation), and the published schema (`v0.2`) omits them; see
+[JSON Schema](json-schema.md#what-changed-in-v02).
 
 ## Top-Level Structure
 
@@ -43,7 +56,7 @@ A `ChatFile` serializes one top-level field, `lines`, which preserves file
 order. Participant declarations, ID metadata, languages, options and media
 remain in their header lines; there are no separate top-level copies. Rust
 metadata accessors derive their views from the current headers. The source
-line index is not serialized. Each line has a `line_type` discriminator:
+coordinate indexes belong to separate source owners. Each line has a `line_type` discriminator:
 
 | `line_type` | Description |
 |-------------|-------------|
@@ -100,8 +113,10 @@ streams that display projection directly. The cleaned-text cache is
 invalidated by content mutation; no raw-text cache can become stale after
 public marker mutation.
 
-- **`cleaned_text`**: Concatenates spoken `Text`, `Shortening`, and `Phonetic`
-  elements from `content`. Text inside CA segment-repetition delimiters
+- **`cleaned_text`**: Concatenates spoken `Text` and `Phonetic` elements from
+  `content`, including the text of each `shortening` item's body (an array
+  of `text` and `linkage_marker` items), and writes each `linkage_marker` as
+  `_`. Text inside CA segment-repetition delimiters
   (`↫ ... ↫`) is retained in the model but excluded from this projection.
   Excludes lengthening markers (`:`), stress markers, CA elements, overlap points,
   compound markers, and underline markers. Example: `sit(ting)` → `"sitting"`.
@@ -243,9 +258,9 @@ A multi-word switch is an ANNOTATION on the group, not a field on each word:
 `{"type": "code_switch", "kind": "shortcut"}`, and `[@s:hin]` as
 `{"type": "code_switch", "kind": "explicit", "code": "hin"}`. The words inside
 omit `lang` unless they carry a suffix of their own, so a consumer
-reading only `lang` will under-report language switches. Read
-`language_metadata` instead, which is where the resolved answer lives for
-every word regardless of which mark produced it.
+reading only `lang` will under-report language switches. Rust consumers use
+`ChatFile::analyze_languages()` for resolved word assignments and their actual
+provenance. The analysis borrows the document and retains its completed results.
 
 ## Utterances
 
@@ -263,9 +278,7 @@ An utterance line contains:
     }
   },
   "dependent_tiers": [ ... ],
-  "alignments": { ... },
-  "utterance_language": { "status": "resolved_default", "code": "eng" },
-  "language_metadata": { ... }
+  "alignments": { ... }
 }
 ```
 
@@ -277,41 +290,35 @@ Key structural points:
   `"exclamation"`, etc.), not a bare string.
 - `bullet` (utterance-level timing) is inside `main.content`, **omitted
   when absent** (not present as `null`).
-- `dependent_tiers`, `alignments`, `utterance_language`, and
-  `language_metadata` are top-level siblings of `main`. Empty
+- `dependent_tiers` and `alignments` are top-level siblings of `main`. Empty
   `dependent_tiers` and `alignments` are omitted when there is nothing
   to report.
 
-### `language_metadata`
+### Completed language analysis
 
-The `language_metadata` field is omitted when language analysis has not run,
-as in a parse-only export. If present, inspect `language_metadata.status`.
-An explicit `"uncomputed"` value likewise means the analysis has not run;
-it is not an empty result and must not be
-replaced with a guessed language. A `"computed"` value contains `metadata`,
-with one entry per word in main-tier traversal order under
-`language_metadata.metadata.word_languages`:
+Language analysis is requested through `ChatFile::analyze_languages()` and
+retained in `DocumentLanguages`. Transcript JSON contains the authored markers.
+The runtime analysis owns completed baseline and word-resolution values outside
+the mutable AST. The obsolete `utterance_language` and `language_metadata`
+transcript fields were retired for 0.35.
+
+`ResolvedUtteranceLanguages::metadata()` supplies a `LanguageMetadata` value.
+An application serializing that explicit analysis value receives this shape.
 
 ```json
-"language_metadata": {
-  "status": "computed",
-  "metadata": {
-    "tier_language": "zho",
-    "word_languages": [
-      { "languages": { "Single": "zho" }, "source": "default" },
-      { "languages": { "Single": "eng" }, "source": "word_shortcut" }
-    ]
-  }
+{
+  "tier_language": "zho",
+  "word_languages": [
+    { "languages": { "Single": "zho" }, "source": "default" },
+    { "languages": { "Single": "eng" }, "source": "word_shortcut" }
+  ]
 }
 ```
 
-The explicit uncomputed form is `{"status": "uncomputed"}`, with no `metadata`
-field; normal transcript serialization omits that state instead.
-Computation also does not guarantee that a language could be resolved: consume
-each entry's language state rather than substituting the tier language.
-The `languages` wire forms are case-sensitive: `{"Single": "eng"}`,
-`{"Multiple": ["eng", "zho"]}`, `{"Ambiguous": ["eng", "zho"]}`, or the
-string `"Unresolved"`. These differ from the lowercase word-suffix `lang` tags.
+Resolution can complete with unresolved words. Read each assignment's language
+state. The case-sensitive forms are `{"Single": "eng"}`,
+`{"Multiple": ["eng", "zho"]}`, `{"Ambiguous": ["eng", "zho"]}` and
+`"Unresolved"`.
 
 Properties of computed metadata:
 
@@ -324,9 +331,8 @@ Properties of computed metadata:
   can resolve to the identical CODE, so a consumer asking "did the transcriber
   mark this word, or the stretch around it?" can only answer from this field.
   Precedence is innermost-first: the word's own mark beats an enclosing span,
-  which beats the utterance. The values are enumerated with a description each
-  in `schema/chat-file.schema.json`, generated from the enum; they are
-  deliberately not copied here, because a copy would go stale.
+  which beats the utterance. `LanguageSource` in the model API documents each
+  provenance value.
 - **Position is the array subscript**, and nothing else. There is no index
   field: read it with the equivalent of `enumerate()`. In particular this
   order is **not** an alignment index. The tier domains disagree about what

@@ -50,9 +50,10 @@ pub type ErrorVec = SmallVec<[ParseError; 2]>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
-    /// Invalid CHAT syntax - must be fixed
+    /// An invalidity or a tool failure: the file is not accepted.
     Error,
-    /// Valid but deprecated/stylistic issue - should be fixed
+    /// An unmodeled construct, a style notice or a deprecation: reported, but
+    /// the file is still accepted.
     Warning,
 }
 
@@ -60,8 +61,8 @@ impl fmt::Display for Severity {
     /// Render severity as the lowercase label expected by CLI/UI reporters.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Severity::Error => write!(f, "error"),
-            Severity::Warning => write!(f, "warning"),
+            Self::Error => write!(f, "error"),
+            Self::Warning => write!(f, "warning"),
         }
     }
 }
@@ -81,6 +82,7 @@ pub struct LineColumn {
 
 impl LineColumn {
     /// A position from one-based numbers, or `None` if either is zero.
+    #[must_use]
     pub const fn one_based(line: usize, column: usize) -> Option<Self> {
         match (NonZeroUsize::new(line), NonZeroUsize::new(column)) {
             (Some(line), Some(column)) => Some(Self { line, column }),
@@ -90,6 +92,7 @@ impl LineColumn {
 
     /// The one-based position of a zero-based line and byte column, as
     /// [`crate::LineMap`] reports them.
+    #[must_use]
     pub const fn from_zero_based(line: usize, column: usize) -> Self {
         Self {
             line: NonZeroUsize::MIN.saturating_add(line),
@@ -105,6 +108,7 @@ impl LineColumn {
     /// `line_col_of` method (zero-indexed), or enrich a batch of diagnostics.
     /// An offset past the end of `source` keeps counting columns on the last
     /// line, so callers with untrusted offsets bound them first.
+    #[must_use]
     pub fn of_offset(offset: usize, source: &str) -> Self {
         let mut line = NonZeroUsize::MIN;
         let mut line_start = 0;
@@ -250,6 +254,7 @@ pub enum SourceLocationError {
 
 impl DiagnosticLocation {
     /// A location at a byte span, without line/column information.
+    #[must_use]
     pub const fn new(span: Span) -> Self {
         Self::Known {
             span,
@@ -258,6 +263,7 @@ impl DiagnosticLocation {
     }
 
     /// A location at a byte span whose line and column are known.
+    #[must_use]
     pub const fn known_at(span: Span, position: LineColumn) -> Self {
         Self::Known {
             span,
@@ -269,7 +275,8 @@ impl DiagnosticLocation {
     ///
     /// Equivalent to `DiagnosticLocation::new(Span::new(start, end))`.
     #[track_caller]
-    pub fn from_offsets(start: usize, end: usize) -> Self {
+    #[must_use]
+    pub const fn from_offsets(start: usize, end: usize) -> Self {
         Self::new(Span::new(start, end))
     }
 
@@ -313,13 +320,15 @@ impl DiagnosticLocation {
     ///
     /// Useful for insertion diagnostics that point *between* characters rather
     /// than *at* a range.
-    pub fn at_offset(offset: usize) -> Self {
+    #[must_use]
+    pub const fn at_offset(offset: usize) -> Self {
         Self::new(Span::at(offset))
     }
 
     /// A location from a `Range<usize>` produced by a trusted producer.
     #[track_caller]
-    pub fn from_range(range: std::ops::Range<usize>) -> Self {
+    #[must_use]
+    pub const fn from_range(range: std::ops::Range<usize>) -> Self {
         Self::new(Span::new(range.start, range.end))
     }
 
@@ -327,6 +336,7 @@ impl DiagnosticLocation {
     ///
     /// `project` maps the span; the line and column are dropped because they
     /// described the old coordinates. An unlocated diagnostic stays unlocated.
+    #[must_use]
     pub fn rebased(self, project: impl FnOnce(Span) -> Span) -> Self {
         match self {
             Self::Known { span, .. } => Self::new(project(span)),
@@ -335,6 +345,7 @@ impl DiagnosticLocation {
     }
 
     /// The byte span, if the diagnostic has one.
+    #[must_use]
     pub const fn span(&self) -> Option<Span> {
         match self {
             Self::Known { span, .. } => Some(*span),
@@ -343,6 +354,7 @@ impl DiagnosticLocation {
     }
 
     /// The line and column, if the diagnostic has a span and they were computed.
+    #[must_use]
     pub const fn position(&self) -> Option<LineColumn> {
         match self {
             Self::Known { position, .. } => *position,
@@ -401,8 +413,8 @@ impl From<Severity> for miette::Severity {
     /// Map parser severity to `miette` severity.
     fn from(s: Severity) -> Self {
         match s {
-            Severity::Error => miette::Severity::Error,
-            Severity::Warning => miette::Severity::Warning,
+            Severity::Error => Self::Error,
+            Severity::Warning => Self::Warning,
         }
     }
 }
@@ -412,21 +424,31 @@ mod source_identity_tests {
     use super::LineColumn;
     use std::num::NonZeroUsize;
 
-    fn at(line: usize, column: usize) -> LineColumn {
-        LineColumn {
-            line: NonZeroUsize::new(line).expect("test line is nonzero"),
-            column: NonZeroUsize::new(column).expect("test column is nonzero"),
-        }
+    fn at(line: usize, column: usize) -> Result<LineColumn, Box<dyn std::error::Error>> {
+        Ok(LineColumn {
+            line: NonZeroUsize::new(line).ok_or("test line is nonzero")?,
+            column: NonZeroUsize::new(column).ok_or("test column is nonzero")?,
+        })
     }
 
+    /// Guards: Editing a reused allocation changes the line position derived from its current
+    ///   bytes.
+    /// Kind: boundary
+    /// Not a type: `LineColumn` pairs nonzero coordinates and `DiagnosticLocation` admits tagged spans
+    ///   through a private wire type. Allocation identity cannot certify immutable source content
+    ///   across separate raw calls.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn edited_source_at_same_address_does_not_reuse_stale_line_positions() {
+    fn edited_source_at_same_address_does_not_reuse_stale_line_positions()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut source = String::from("a\nbc");
         let address = source.as_ptr();
-        assert_eq!(LineColumn::of_offset(3, &source), at(2, 2));
+        assert_eq!(LineColumn::of_offset(3, &source), at(2, 2)?);
         source.replace_range(.., "ab\nc");
         assert_eq!(source.as_ptr(), address);
-        assert_eq!(LineColumn::of_offset(3, &source), at(2, 1));
+        assert_eq!(LineColumn::of_offset(3, &source), at(2, 1)?);
+        Ok(())
     }
 }
 
@@ -436,15 +458,21 @@ mod wire_tests {
     use crate::Span;
     use serde_json::json;
 
-    fn position(line: usize, column: usize) -> LineColumn {
-        LineColumn::one_based(line, column).expect("test position is one-based")
+    fn position(line: usize, column: usize) -> Result<LineColumn, Box<dyn std::error::Error>> {
+        Ok(LineColumn::one_based(line, column).ok_or("test position is one-based")?)
     }
 
+    /// Guards: Known positions, span-only locations and unlocated findings retain exact JSON tags.
+    /// Kind: wire
+    /// Not a type: `LineColumn` pairs nonzero coordinates and `DiagnosticLocation` admits tagged spans
+    ///   through a private wire type. External JSON fields must pass actual wire admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn known_and_unlocated_have_tagged_wire_forms() {
+    fn known_and_unlocated_have_tagged_wire_forms() -> Result<(), Box<dyn std::error::Error>> {
         let cases = [
             (
-                DiagnosticLocation::known_at(Span::new(1, 3), position(2, 4)),
+                DiagnosticLocation::known_at(Span::new(1, 3), position(2, 4)?),
                 json!({"kind": "known", "start": 1, "end": 3, "line": 2, "column": 4}),
             ),
             (
@@ -454,13 +482,24 @@ mod wire_tests {
             (DiagnosticLocation::Unlocated, json!({"kind": "unlocated"})),
         ];
         for (location, wire) in cases {
-            assert_eq!(serde_json::to_value(location).expect("serialize"), wire);
-            let decoded: DiagnosticLocation =
-                serde_json::from_value(wire).expect("decode tagged location");
+            assert_eq!(
+                serde_json::to_value(location).map_err(|error| format!("serialize: {error:?}"))?,
+                wire
+            );
+            let decoded: DiagnosticLocation = serde_json::from_value(wire)
+                .map_err(|error| format!("decode tagged location: {error:?}"))?;
             assert_eq!(decoded, location);
         }
+        Ok(())
     }
 
+    /// Guards: JSON rejects reversed geometry, zero coordinates and half positions.
+    /// Kind: wire
+    /// Not a type: `LineColumn` pairs nonzero coordinates and `DiagnosticLocation` admits tagged spans
+    ///   through a private wire type. The outside wire can express contradictory states before
+    ///   constructor admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn wire_refuses_inverted_spans_zero_positions_and_half_positions() {
         for wire in [
@@ -477,10 +516,16 @@ mod wire_tests {
         }
     }
 
+    /// Guards: Each location state emits its specified human-readable position text.
+    /// Kind: transcript
+    /// Not a type: `LineColumn` pairs nonzero coordinates and `DiagnosticLocation` admits tagged spans
+    ///   through a private wire type. A closed state cannot establish exact Display wording.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn display_names_each_variant() {
+    fn display_names_each_variant() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(
-            DiagnosticLocation::known_at(Span::new(1, 3), position(2, 4)).to_string(),
+            DiagnosticLocation::known_at(Span::new(1, 3), position(2, 4)?).to_string(),
             "line 2, column 4, bytes 1..3"
         );
         assert_eq!(
@@ -491,5 +536,6 @@ mod wire_tests {
             DiagnosticLocation::Unlocated.to_string(),
             "location unknown"
         );
+        Ok(())
     }
 }

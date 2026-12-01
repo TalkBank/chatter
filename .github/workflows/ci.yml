@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
 
 
       # `just` owns every command this workflow runs, so that the local
@@ -125,11 +125,16 @@ jobs:
         timeout-minutes: 15
         run: cargo test -p talkbank-derive --features ui-tests --tests ui_tests --locked
 
-      # Clippy is RELEASE-TIME, not per push: `release-lint.yml` runs
-      # `just release-lint` on every tag and on demand. Per-push CI runs
-      # exactly what `just gate` runs locally, so a green local gate is a
-      # green CI; a lint pass that recompiles the workspace on every push
-      # bought nothing that the release-time pass does not.
+      # Clippy over all targets with `-D warnings`, per push, as the strict
+      # lint baseline requires (decided 2026-11-20). The same recipes run in
+      # `just gate`. `release-lint.yml` still adds the feature-off build.
+      - name: cargo clippy (root workspace)
+        timeout-minutes: 20
+        run: just clippy
+
+      - name: cargo clippy (spec workspace)
+        timeout-minutes: 15
+        run: just clippy-spec
   # Pins the wasm-cleanliness contract: talkbank-model and the pure-Rust
   # re2c parser must keep compiling for wasm32 (no C toolchain, no
   # tree-sitter runtime). External consumers depend on exactly this
@@ -141,7 +146,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
 
 
       # `just` owns every command this workflow runs, so that the local
@@ -175,7 +180,7 @@ jobs:
           # last commit and refuses a shallow clone, where every file would
           # carry the checkout's date.
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
 
       - name: Install just
         uses: taiki-e/install-action@v2
@@ -211,7 +216,7 @@ jobs:
           # check_doc_dates.py needs per-file commit dates, so it refuses to
           # run on a shallow clone rather than passing vacuously.
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
 
 
       # `just` owns every command this workflow runs, so that the local
@@ -223,13 +228,15 @@ jobs:
           tool: just
       - name: Documentation date headers are honest
         run: just doc-dates
+      - name: Every new or changed test says why it exists
+        run: just test-rubric
   app-version-sync:
     name: App version in sync
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
 
 
       # `just` owns every command this workflow runs, so that the local
@@ -253,7 +260,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
 
 
       # `just` owns every command this workflow runs, so that the local
@@ -277,7 +284,7 @@ jobs:
         working-directory: grammar
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
 
 
       # `just` owns every command this workflow runs, so that the local
@@ -293,60 +300,47 @@ jobs:
       - name: Desktop release candidate verifier tests
         run: just release-verifier-test
 
-      # Install ONLY the tree-sitter CLI, not the package's full dev tree.
-      # `npm ci` here would also build the `tree-sitter` Node BINDING, whose
-      # postinstall runs `node-gyp-build` and needs a native toolchain; that
-      # binding is only used by the Node-binding tests, which this job does not
-      # run. Installing the CLI alone removes a compile step and a whole class
-      # of CI-only failure.
+      # THE GENERATOR IS UPSTREAM TREE-SITTER, the same release `just regen`
+      # uses. `grammar/src/parser.c`, `grammar.json` and `node-types.json` are
+      # written by the upstream CLI at the release `tree-sitter-version` pins;
+      # the recipe below admits the executable by the version it reports, so
+      # this job cannot silently drift onto a different generator.
       #
-      # The version range is read out of `grammar/package.json` rather than
-      # written here, so the manifest stays the single source of truth and this
-      # job cannot silently drift onto a different generator than developers
-      # use. Verified 2026-08-24: the declared range resolves to the version the
-      # local CLI runs. The version is deliberately not restated here; the whole
-      # point of reading it from the manifest is that this file does not carry a
-      # second copy to go stale. A generator skew would make the
-      # staleness check below emit spurious diffs, so this matters.
-      - name: Install pinned tree-sitter CLI
-        run: |
-          version=$(node -p "require('./package.json').devDependencies['tree-sitter-cli']")
-          echo "installing tree-sitter-cli@${version}"
-          npm install -g "tree-sitter-cli@${version}"
-          tree-sitter --version
+      # Install ONLY the CLI, not the package's full dev tree: `npm ci` here
+      # would also build the `tree-sitter` Node binding, whose postinstall
+      # needs a native toolchain and which only the Node-binding tests use.
+      #
+      # The runtime library is a separate dependency: Cargo takes the
+      # `tree-sitter` crate from crates.io at the version in Cargo.lock.
+      - name: Read the pinned upstream Tree-sitter release
+        id: generator
+        run: echo "version=$(cat ../tree-sitter-version)" >> "$GITHUB_OUTPUT"
 
-      # DANGER RULE 3 (AGENTS.md), now actually enforced. `src/parser.c` is
-      # GENERATED from `grammar.js`, and a stale parser.c is invisible to every
-      # other gate we have: the Rust build compiles whatever parser.c is on
-      # disk, so the entire Rust suite happily tests the OLD grammar and passes.
-      # `tree-sitter test` does not catch it either. Until 2026-07-26 nothing in
-      # the CI that actually runs checked this at all; the check existed only in
-      # `grammar/.github/workflows/ci.yml`, which GitHub never executes because
-      # workflows are read solely from the repository root. Verified in sync at
-      # the time this job was added.
-      - name: Generated parser is in sync with grammar.js
-        run: |
-          tree-sitter generate
-          git diff --exit-code src/parser.c src/grammar.json src/node-types.json
+      - name: Install the pinned upstream Tree-sitter CLI
+        run: npm install -g "tree-sitter-cli@${{ steps.generator.outputs.version }}"
+
+      - name: Select the upstream Tree-sitter CLI
+        run: echo "TREE_SITTER_STOCK_CLI=$(command -v tree-sitter)" >> "$GITHUB_ENV"
+
+      # DANGER RULE 3 (AGENTS.md). `src/parser.c` is GENERATED from
+      # `grammar.js`, and a stale parser.c is invisible to every other gate we
+      # have: the Rust build compiles whatever parser.c is on disk, so the
+      # entire Rust suite happily tests the OLD grammar and passes.
+      # `tree-sitter test` does not catch it either. The recipe admits the
+      # selected executable, generates into staging and fails on any generated
+      # file that differs.
+      - name: Generated parser files are current
+        run: just grammar-generate-check
 
       # The grammar's own corpus, including the wild-data-derived
-      # marker-density tests under test/corpus/manual/word_markers/ that exist because
-      # of the v0.3.3 word-fragmentation regression. 199 parses at time of
-      # wiring.
-      - name: tree-sitter test
+      # marker-density tests under test/corpus/manual/word_markers/ that exist
+      # because of the v0.3.3 word-fragmentation regression, and the editor
+      # queries. Queries reference grammar node types by name, so they rot
+      # silently whenever a node is renamed or removed: nothing else reads
+      # them. `tree-sitter query` fails if a pattern does not compile against
+      # the grammar, which is the property being gated.
+      - name: tree-sitter test and editor queries
         run: just grammar-test
-      # Editor queries reference grammar node types by name, so they rot
-      # silently whenever a node is renamed or removed: nothing else reads them.
-      # `tree-sitter query` fails if a pattern does not compile against the
-      # grammar, which is the property being gated. All four were valid when
-      # this job was added.
-      - name: Validate highlight and editor queries
-        run: |
-          for query_file in queries/*.scm; do
-            echo "checking $query_file"
-            tree-sitter query "$query_file" \
-              ../corpus/reference/edge-cases/postcodes-and-gems.cha >/dev/null
-          done
 
   dependency-audit:
     name: Dependency policy (cargo-deny)
@@ -354,7 +348,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
 
 
       # `just` owns every command this workflow runs, so that the local
@@ -398,10 +392,12 @@ jobs:
         with:
           # The configured book-command control reads real commit dates.
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
       - uses: dtolnay/rust-toolchain@stable
       - name: Install just
         uses: taiki-e/install-action@v2
         with:
           tool: just
       - run: just python-tools-check
+      - name: Strict lint baseline in every manifest
+        run: just strict-lints-check

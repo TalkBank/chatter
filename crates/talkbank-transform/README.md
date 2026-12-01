@@ -17,13 +17,18 @@ Key capabilities:
   `ChatFile`; `ParseValidateOptions` determines whether model validation runs
   and whether it includes tier alignment. Use `parse_validated_with_parser()`
   when the caller needs a retained `ValidChatFile` capability instead.
-- **CHAT to JSON**: `chat_to_json()` checks serialized JSON against the
-  embedded schema. CHAT validation remains a separate option; schema success
-  does not establish CHAT validity, parser provenance or original source bytes.
-- **Normalization**: `normalize_chat()` returns a checked `Rewrite`, not a
-  string. Its source-loss check can refuse serialization even when CHAT is
-  valid; it is not a universal byte-preservation or safe-overwrite guarantee.
-- **Caching**: `UnifiedCache` provides SQLite-based caching for validation
+- **CHAT to JSON**: `chat_to_json()` converts valid transcripts only: it
+  parses, aligns and validates under every rule, then serializes. An invalid
+  transcript returns a `JsonRefusal` with every diagnostic, which
+  `diagnostics_wire::FileRecord` carries to other programs. JSON does not
+  carry parser provenance or original source bytes.
+- **Normalization**: `normalize_chat()` accepts a `NormalizationSource` that
+  retains text and explicit transcript identity, and returns a checked
+  `Rewrite`, not a string. File callers retain their input name for validation;
+  unnamed content explicitly selects `TranscriptName::Anonymous`. Its
+  source-loss check can refuse serialization even when CHAT is valid; it is
+  not a universal byte-preservation or safe-overwrite guarantee.
+- **Caching**: `CachePool` provides SQLite-based caching for validation
   and round-trip results for large file collections.
 - **Parallel validation**: `validate_directory_streaming()` takes a
   `ValidationRun` and returns an event receiver and cancellation handle.

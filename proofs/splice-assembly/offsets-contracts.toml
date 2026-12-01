@@ -1,0 +1,73 @@
+specification = '''
+pub(super) closed spec fn source_end(prefix: &MappedPrefix) -> int {
+    prefix.source_end as int
+}
+
+pub(super) closed spec fn untouched_before(prefix: &MappedPrefix, source_offset: usize) -> int {
+    source_offset as int - prefix.removed as int
+}
+
+pub(super) closed spec fn inserted(prefix: &MappedPrefix) -> int {
+    prefix.inserted as int
+}
+
+// Length of the already-assembled prefix ending at source_end.
+pub(super) closed spec fn prefix_len(prefix: &MappedPrefix) -> int {
+    prefix.source_end as int - prefix.removed as int + prefix.inserted as int
+}
+
+pub(super) closed spec fn valid_prefix(prefix: &MappedPrefix) -> bool {
+    prefix.removed <= prefix.source_end && prefix_len(prefix) <= usize::MAX
+}
+
+// The next gap starts at the prior source end and appends its unchanged bytes.
+pub(super) closed spec fn gap_end(prefix: &MappedPrefix, next_source_start: usize) -> int {
+    prefix_len(prefix) + (next_source_start as int - prefix.source_end as int)
+}
+'''
+
+[functions]
+checked_offset = '''
+    ensures
+        match result {
+            Ok(offset) => offset as int == base as int + added as int,
+            Err(error) => base as int + added as int > usize::MAX
+                && error.base == base && error.added == added,
+        },
+'''
+empty = '''
+        ensures valid_prefix(&result), source_end(&result) == 0, prefix_len(&result) == 0,
+'''
+source_end = '''
+        ensures result as int == source_end(self),
+'''
+extend = '''
+        requires valid_prefix(&self), source_end(&self) <= start as int <= end as int,
+        ensures
+            match result {
+                Ok((next, output)) => valid_prefix(&next) && source_end(&next) == end as int
+                    && output.start as int == gap_end(&self, start)
+                    && output.end as int == gap_end(&self, start) + replacement_len as int
+                    && prefix_len(&next) == output.end as int
+                    && untouched_before(&next, end) == untouched_before(&self, start)
+                    && inserted(&next) == inserted(&self) + replacement_len as int,
+                Err(error) => if gap_end(&self, start) > usize::MAX {
+                    error.base as int == untouched_before(&self, start)
+                        && error.added as int == inserted(&self)
+                } else {
+                    gap_end(&self, start) + replacement_len as int > usize::MAX
+                        && error.base as int == gap_end(&self, start)
+                        && error.added == replacement_len
+                },
+            },
+'''
+finish = '''
+        requires valid_prefix(&self), source_end(&self) <= source_len as int,
+        ensures
+            match result {
+                Ok(output_len) => output_len as int == gap_end(&self, source_len),
+                Err(error) => gap_end(&self, source_len) > usize::MAX
+                    && error.base as int == untouched_before(&self, source_len)
+                    && error.added as int == inserted(&self),
+            },
+'''

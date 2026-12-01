@@ -31,7 +31,7 @@ pub struct Cli {
     #[arg(short, long, action = clap::ArgAction::Count, global = true)]
     pub verbose: u8,
 
-    /// Logging format on stderr; command --format selects result encoding
+    /// Format of log messages on stderr; never changes a command's results
     #[arg(long, value_enum, default_value = "text", global = true)]
     pub log_format: LogFormat,
 
@@ -41,7 +41,7 @@ pub struct Cli {
 
 fn long_help_footer() -> String {
     format!(
-        "Getting started:\n  chatter validate myfile.cha          Validate a CHAT file\n  chatter validate corpus/             Validate an entire corpus\n  chatter convert to-json myfile.cha    Convert to JSON\n  chatter commands list --format json  Discover commands and process statuses\n\n{}\nFull documentation: https://talkbank.org/tools/",
+        "Getting started:\n  chatter validate myfile.cha          Validate a CHAT file\n  chatter validate corpus/             Validate an entire corpus\n  chatter convert to-json myfile.cha    Convert to JSON\n  chatter commands list --format json  Discover commands and process statuses\n\n{}\nFull documentation: https://talkbank.github.io/chatter/",
         crate::exit_codes::ExitStatus::help()
     )
 }

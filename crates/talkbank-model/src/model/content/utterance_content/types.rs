@@ -1,7 +1,7 @@
 //! Main-line utterance content union (`*SPK:` body items between speaker and terminator).
 //!
 //! CHAT reference anchors:
-//! - [Main line](https://talkbank.org/0info/manuals/CHAT.html#Main_Line)
+//! - [Main line](https://talkbank.org/0info/manuals/CHAT.html#Utterances)
 //! - [Annotations](https://talkbank.org/0info/manuals/CHAT.html#Annotations)
 //! - [Local Event](https://talkbank.org/0info/manuals/CHAT.html#Local_Event)
 //! - [Overlap](https://talkbank.org/0info/manuals/CHAT.html#Overlap)
@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 use talkbank_derive::{SemanticEq, SpanShift};
 
 use crate::model::{
-    Action, Annotated, Event, Freecode, Group, LongFeatureBegin, LongFeatureEnd, NonvocalBegin,
-    NonvocalEnd, NonvocalSimple, OtherSpokenEvent, OverlapPoint, Pause, PhoGroup, Quotation,
-    ReplacedWord, Retrace, Separator, SinGroup, UnderlineMarker, Word,
+    Action, Annotated, BulletState, Event, Freecode, Group, LongFeatureBegin, LongFeatureEnd,
+    NonvocalBegin, NonvocalEnd, NonvocalSimple, OtherSpokenEvent, OverlapPoint, Pause, PhoGroup,
+    Quotation, ReplacedWord, Retrace, Separator, SinGroup, UnderlineMarker, Word,
 };
 
 /// Content items that can appear on the main tier of a CHAT utterance.
@@ -51,7 +51,7 @@ use crate::model::{
 ///
 /// # References
 ///
-/// - [Main line](https://talkbank.org/0info/manuals/CHAT.html#Main_Line)
+/// - [Main line](https://talkbank.org/0info/manuals/CHAT.html#Utterances)
 /// - [Group scopes](https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes)
 /// - [Annotations](https://talkbank.org/0info/manuals/CHAT.html#Annotations)
 /// - [Error Coding](https://talkbank.org/0info/manuals/CHAT.html#Error_Coding)
@@ -62,7 +62,7 @@ pub enum UtteranceContent {
     /// Boxed to keep enum size bounded.
     Word(Box<Word>),
     /// Word WITH scoped annotations (e.g., "hello [* m]", "hello [= greeting]")
-    /// `Annotated<T>` MUST have nonempty scoped_annotations
+    /// `Annotated<T>` MUST have nonempty `scoped_annotations`
     /// Boxed to reduce enum size (216 bytes → 8 bytes)
     #[serde(rename = "annotated_word")]
     AnnotatedWord(Box<Annotated<Word>>),
@@ -138,8 +138,15 @@ pub enum UtteranceContent {
     AnnotatedAction(Annotated<Action>),
     /// Freecode - free-form inline annotation (e.g., `[^ comment]`)
     Freecode(Freecode),
+    /// A stretch neither parser could read, kept as written (E316).
+    /// Recovery-only: omitted from the valid-transcript schema.
+    #[schemars(skip)]
+    Unreadable(super::super::UnreadableContent),
     /// Annotation source with no preceding host; always invalid recovery.
     #[serde(rename = "orphan_annotation")]
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
     OrphanAnnotation(crate::model::OrphanAnnotation),
     /// CA separator (e.g., Comma, Semicolon, Colon, intonation markers)
     /// Can appear between content items or at end of utterance in CA mode
@@ -151,7 +158,7 @@ pub enum UtteranceContent {
     #[serde(rename = "overlap_point")]
     OverlapPoint(OverlapPoint),
 
-    /// Internal bullet/timestamp (media_url within content, not terminal)
+    /// Internal bullet/timestamp (`media_url` within content, not terminal)
     /// These mark timing for content segments, distinct from terminal bullets
     #[serde(rename = "internal_bullet")]
     InternalBullet(super::super::BulletState),
@@ -190,19 +197,57 @@ pub enum UtteranceContent {
 }
 
 impl UtteranceContent {
+    /// Borrow the written bullet state of this item, including rejected timing.
+    pub(crate) const fn as_internal_bullet(&self) -> Option<&BulletState> {
+        match self {
+            Self::InternalBullet(bullet) => Some(bullet),
+            Self::Word(_)
+            | Self::AnnotatedWord(_)
+            | Self::ReplacedWord(_)
+            | Self::Event(_)
+            | Self::AnnotatedEvent(_)
+            | Self::Pause(_)
+            | Self::Group(_)
+            | Self::AnnotatedGroup(_)
+            | Self::AnnotatedQuotation(_)
+            | Self::Retrace(_)
+            | Self::AnnotatedRetrace(_)
+            | Self::PhoGroup(_)
+            | Self::SinGroup(_)
+            | Self::Quotation(_)
+            | Self::Action(_)
+            | Self::AnnotatedAction(_)
+            | Self::Freecode(_)
+            | Self::OrphanAnnotation(_)
+            | Self::Unreadable(_)
+            | Self::Separator(_)
+            | Self::OverlapPoint(_)
+            | Self::LongFeatureBegin(_)
+            | Self::LongFeatureEnd(_)
+            | Self::UnderlineBegin(_)
+            | Self::UnderlineEnd(_)
+            | Self::NonvocalBegin(_)
+            | Self::NonvocalEnd(_)
+            | Self::NonvocalSimple(_)
+            | Self::OtherSpokenEvent(_) => None,
+        }
+    }
+
     /// Returns `true` if this item is an opening overlap marker (`⌈` or `⌊`).
     ///
     /// Opening overlap markers should NOT have a space after them in serialization.
     /// Example: `⌈very⌉` not `⌈ very⌉`
-    pub fn is_opening_overlap(&self) -> bool {
-        matches!(self, UtteranceContent::OverlapPoint(marker) if marker.is_opening())
+    #[must_use]
+    pub const fn is_opening_overlap(&self) -> bool {
+        matches!(self, Self::OverlapPoint(marker) if marker.is_opening())
     }
 
     /// Returns `true` if this item is a closing overlap marker (`⌉` or `⌋`).
     ///
     /// Closing overlap markers should NOT have a space before them in serialization.
     /// Example: `⌈very⌉` not `⌈very ⌉`
-    pub fn is_closing_overlap(&self) -> bool {
-        matches!(self, UtteranceContent::OverlapPoint(marker) if marker.is_closing())
+    #[must_use]
+    pub const fn is_closing_overlap(&self) -> bool {
+        matches!(self, Self::OverlapPoint(marker) if marker.is_closing())
     }
 }

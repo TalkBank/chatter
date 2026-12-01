@@ -8,8 +8,8 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //!
 //! ## Architecture
 //!
@@ -53,6 +53,7 @@ pub use talkbank_cache::{
 };
 pub use types::{
     AbortReason, CacheUse, CompleteStats, FailedAttempt, FileCompleteEvent, FileDiagnostics,
-    FileStatus, InvalidDiagnostics, LossCause, PartialStats, RoundtripVerdict, RunEnding,
-    ShownDiagnostics, ValidationEvent, ValidationStatsSnapshot, WorkerFault, WorkerFaults,
+    FileStatus, InvalidDiagnostics, LossCause, OwnedShownDiagnostics, PartialStats,
+    RoundtripVerdict, RunEnding, ShownDiagnostics, ValidationEvent, ValidationStatsSnapshot,
+    WorkerFault, WorkerFaults,
 };

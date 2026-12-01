@@ -1,5 +1,4 @@
 //! Native Rust boundary contracts, not canonical CHAT coverage.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 // Deliberately shadow primitive names to verify generated paths.
 #![allow(clippy::builtin_type_shadow)]
 
@@ -8,6 +7,25 @@ use talkbank_model::model::{
     SemanticDiff, SemanticDiffContext, SemanticDiffReport, SemanticEq, SemanticPath,
 };
 use talkbank_model::{Span, SpanShift};
+
+/// `value` with every span starting at or after `offset` moved by `delta`,
+/// through the derived consuming map: the test's displacement, not a model
+/// operation.
+fn moved<T: talkbank_model::SpanShift>(value: T, offset: usize, delta: isize) -> T {
+    let mapped = value.try_map_spans(&mut |span: talkbank_model::Span| {
+        Ok::<_, std::convert::Infallible>(match span.start() >= offset {
+            true => talkbank_model::Span::new(
+                span.start().saturating_add_signed(delta),
+                span.end().saturating_add_signed(delta),
+            ),
+            false => span,
+        })
+    });
+    match mapped {
+        Ok(value) => value,
+        Err(never) => match never {},
+    }
+}
 
 #[derive(Equality)]
 struct RawContext {
@@ -23,6 +41,13 @@ enum RawOptionalContext {
     Tuple(u32, #[semantic_eq(skip)] r#Option<r#Span>),
 }
 
+/// Guards: Raw identifier spellings preserve preferred diagnostic location selection.
+/// Kind: contract
+/// Not a type: Admitted Semantic and Shift plans retain hygienic bindings participation and
+///   selected diagnostic context. Compiled location and optional Span fields must select the
+///   left-side location ahead of fallback spans.
+/// State: none
+/// Concurrency: none
 #[test]
 fn raw_context_names_preserve_location_selection() {
     let value = |number| RawContext {
@@ -59,6 +84,13 @@ mod macro_shadowing {
         Unit,
     }
 
+    /// Guards: Caller stringify cannot hijack generated variant mismatch descriptions.
+    /// Kind: contract
+    /// Not a type: Admitted Semantic and Shift plans retain hygienic bindings participation and
+    ///   selected diagnostic context. Three consumer enum shapes must preserve real variant names
+    ///   despite an intentionally shadowing macro.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn variant_descriptions_do_not_resolve_caller_macros() {
         assert_eq!(stringify!(control), "caller macro");
@@ -91,6 +123,13 @@ struct PrimitiveName<bool> {
     opaque: bool,
 }
 
+/// Guards: A generic parameter named bool cannot capture equality's return type.
+/// Kind: contract
+/// Not a type: Admitted Semantic and Shift plans retain hygienic bindings participation and
+///   selected diagnostic context. The compiled consumer uses an opaque skipped bool parameter while
+///   generated comparisons return the Rust primitive.
+/// State: none
+/// Concurrency: none
 #[test]
 fn generic_names_do_not_capture_equality_return_type() {
     let value = PrimitiveName {
@@ -131,8 +170,16 @@ enum ConstBindings<
     Tuple(u32, #[semantic_eq(skip)] Span),
 }
 
+/// Guards: Const-generic names cannot capture generated traversal bindings or arguments.
+/// Kind: contract
+/// Not a type: Admitted Semantic and Shift plans retain hygienic bindings participation and
+///   selected diagnostic context. Eleven collision-prone names must survive named tuple equality
+///   diff shift and consuming-map emission.
+/// State: none
+/// Concurrency: none
 #[test]
-fn const_generic_names_cannot_capture_equality_diff_or_field_bindings() {
+fn const_generic_names_cannot_capture_equality_diff_or_field_bindings()
+-> Result<(), Box<dyn std::error::Error>> {
     let named = |value| ConstBindings::Named {
         value,
         span: Span::new(10, 20),
@@ -162,15 +209,16 @@ fn const_generic_names_cannot_capture_equality_diff_or_field_bindings() {
             .path,
         "[0]"
     );
-    tuple.shift_spans_after(10, 5);
+    tuple = moved(tuple, 10, 5);
     let mapped = tuple
         .try_map_spans(&mut |span| Ok::<_, ()>(Span::new(span.start() + 1, span.end() + 1)))
-        .unwrap();
+        .map_err(|error| format!("{error:?}"))?;
     let ConstBindings::Tuple(value, span) = mapped else {
-        panic!("variant changed")
+        return Err("variant changed".into());
     };
     assert_eq!(value, 1);
     assert_eq!(span, Span::new(16, 26));
+    Ok(())
 }
 
 // Inherent methods must never replace the generated trait's recursive calls.
@@ -181,28 +229,36 @@ struct MethodCollision {
     span: Span,
 }
 
-#[allow(dead_code)] // Deliberate traps: correct generated calls bypass these.
+// Deliberate traps: correct generated calls bypass these. Each answers wrongly
+// rather than panicking, so selecting one fails the dispatch tests' own
+// assertions: equality and diffing invert, and shifting and mapping move the
+// span to the empty span at 0.
+#[allow(dead_code)] // Reason: reachable only through a dispatch defect.
 impl MethodCollision {
-    fn semantic_eq(&self, _other: &Self) -> bool {
-        panic!("inherent equality selected instead of SemanticEq")
+    fn semantic_eq(&self, other: &Self) -> bool {
+        self.value != other.value
     }
 
     fn semantic_diff_into(
         &self,
-        _other: &Self,
-        _path: &mut SemanticPath,
-        _report: &mut SemanticDiffReport,
+        other: &Self,
+        path: &SemanticPath,
+        report: &mut SemanticDiffReport,
         _ctx: &mut SemanticDiffContext,
     ) {
-        panic!("inherent diff selected instead of SemanticDiff")
+        if self.value == other.value {
+            report.push(
+                path,
+                talkbank_model::model::SemanticDiffKind::ValueMismatch,
+                self.value.clone(),
+                other.value.clone(),
+                talkbank_model::Location::Unlocated,
+            );
+        }
     }
 
-    fn shift_spans_after(&mut self, _offset: usize, _delta: isize) {
-        panic!("inherent shift selected instead of SpanShift")
-    }
-
-    fn try_map_spans<E>(self, _map: &mut impl FnMut(Span) -> Result<Span, E>) -> Result<Self, E> {
-        panic!("inherent map selected instead of SpanShift")
+    fn try_map_spans<E>(self, map: &mut impl FnMut(Span) -> Result<Span, E>) -> Result<Self, E> {
+        map(Span::new(0, 0)).map(|span| Self { span, ..self })
     }
 }
 
@@ -233,6 +289,13 @@ fn collision_variants(value: &str) -> [CollisionEnum; 2] {
     ]
 }
 
+/// Guards: Generated equality dispatches through the trait despite inherent-name collisions.
+/// Kind: contract
+/// Not a type: Admitted Semantic and Shift plans retain hygienic bindings participation and
+///   selected diagnostic context. Real nested consumer types provide wrong-answer inherent equality
+///   methods that correct generated calls must bypass.
+/// State: none
+/// Concurrency: none
 #[test]
 fn equality_dispatch_cannot_select_an_inherent_field_method() {
     let left = CollisionStruct {
@@ -254,6 +317,13 @@ fn equality_dispatch_cannot_select_an_inherent_field_method() {
     }
 }
 
+/// Guards: Generated diff dispatches through the trait despite inherent-name collisions.
+/// Kind: contract
+/// Not a type: Admitted Semantic and Shift plans retain hygienic bindings participation and
+///   selected diagnostic context. Real nested consumer types provide silent inherent diff
+///   methods and still produce one observed difference.
+/// State: none
+/// Concurrency: none
 #[test]
 fn diff_dispatch_cannot_select_an_inherent_field_method() {
     let left = CollisionStruct {
@@ -283,15 +353,22 @@ fn diff_dispatch_cannot_select_an_inherent_field_method() {
     }
 }
 
+/// Guards: Generated shifting dispatches through the trait despite inherent-name collisions.
+/// Kind: contract
+/// Not a type: Admitted Semantic and Shift plans retain hygienic bindings participation and
+///   selected diagnostic context. Nested named and tuple consumer variants must move spans without
+///   selecting inert inherent shift methods.
+/// State: none
+/// Concurrency: none
 #[test]
 fn shift_dispatch_cannot_select_an_inherent_field_method() {
     let mut node = CollisionStruct {
         payload: collision("left"),
     };
-    node.shift_spans_after(10, 5);
+    node = moved(node, 10, 5);
     assert_eq!(node.payload.span, Span::new(15, 25));
     for mut node in collision_variants("left") {
-        node.shift_spans_after(10, 5);
+        node = moved(node, 10, 5);
         let payload = match node {
             CollisionEnum::Tuple(payload) | CollisionEnum::Named { payload } => payload,
         };
@@ -323,8 +400,16 @@ enum Raw {
     Empty,
 }
 
+/// Guards: Raw fields and generator-like names preserve selected diff context and shifts.
+/// Kind: contract
+/// Not a type: Admitted Semantic and Shift plans retain hygienic bindings participation and
+///   selected diagnostic context. Compiled keyword fields and an opaque skipped payload must retain
+///   exact paths and source spans.
+/// State: none
+/// Concurrency: none
 #[test]
-fn raw_fields_and_generated_name_spellings_preserve_diff_and_shift() {
+fn raw_fields_and_generated_name_spellings_preserve_diff_and_shift()
+-> Result<(), Box<dyn std::error::Error>> {
     let left = Raw::Named {
         r#type: 1,
         r#match: Some(Span::new(10, 12)),
@@ -343,16 +428,25 @@ fn raw_fields_and_generated_name_spellings_preserve_diff_and_shift() {
         report.differences()[0].location,
         crate::Location::Located(Span::new(10, 12))
     );
-    right.shift_spans_after(20, -5);
+    right = moved(right, 20, -5);
     match right {
         Raw::Named { r#match, .. } => assert_eq!(r#match, Some(Span::new(15, 17))),
-        _ => panic!("wrong variant"),
+        Raw::Tuple(..) | Raw::Empty => return Err("wrong variant".into()),
     }
     assert!(Raw::Empty.semantic_eq(&Raw::Empty));
+    Ok(())
 }
 
+/// Guards: Tuple diffs bind skipped left context without traversing opaque payloads.
+/// Kind: contract
+/// Not a type: Admitted Semantic and Shift plans retain hygienic bindings participation and
+///   selected diagnostic context. The consumer tuple's skipped Span must locate the value
+///   difference while Frozen needs no semantic or shift trait.
+/// State: none
+/// Concurrency: none
 #[test]
-fn tuple_enum_keeps_skipped_context_without_requiring_payload_traits() {
+fn tuple_enum_keeps_skipped_context_without_requiring_payload_traits()
+-> Result<(), Box<dyn std::error::Error>> {
     let left = Raw::Tuple(1, Span::new(10, 12), Frozen);
     let mut right = Raw::Tuple(2, Span::new(20, 22), Frozen);
     let report = left.semantic_diff(&right);
@@ -361,11 +455,12 @@ fn tuple_enum_keeps_skipped_context_without_requiring_payload_traits() {
         report.differences()[0].location,
         crate::Location::Located(Span::new(10, 12))
     );
-    right.shift_spans_after(20, 5);
+    right = moved(right, 20, 5);
     match right {
         Raw::Tuple(_, span, _) => assert_eq!(span, Span::new(25, 27)),
-        _ => panic!("wrong variant"),
+        Raw::Named { .. } | Raw::Empty => return Err("wrong variant".into()),
     }
+    Ok(())
 }
 
 #[derive(Shift)]
@@ -377,6 +472,13 @@ enum ParameterNames {
     },
 }
 
+/// Guards: Fields named offset and delta cannot capture generated shift arguments.
+/// Kind: contract
+/// Not a type: Admitted Semantic and Shift plans retain hygienic bindings participation and
+///   selected diagnostic context. Three colliding named fields must retain the 10-byte threshold
+///   and five-byte displacement.
+/// State: none
+/// Concurrency: none
 #[test]
 fn field_names_cannot_shadow_shift_parameters() {
     let mut value = ParameterNames::Named {
@@ -384,7 +486,7 @@ fn field_names_cannot_shadow_shift_parameters() {
         delta: Span::new(10, 12),
         r#type: Span::new(20, 22),
     };
-    value.shift_spans_after(10, 5);
+    value = moved(value, 10, 5);
     let ParameterNames::Named {
         offset,
         delta,
@@ -411,6 +513,13 @@ struct GenericShift<T> {
     values: Vec<T>,
 }
 
+/// Guards: Generated implementations preserve user generics and recursive field bounds.
+/// Kind: contract
+/// Not a type: Admitted Semantic and Shift plans retain hygienic bindings participation and
+///   selected diagnostic context. Compiled borrowed defaulted semantic payloads and generic vectors
+///   must retain their original where clauses.
+/// State: none
+/// Concurrency: none
 #[test]
 fn generics_preserve_lifetimes_defaults_where_clauses_and_recursive_bounds() {
     let left: Generic<'_> = Generic {
@@ -428,7 +537,7 @@ fn generics_preserve_lifetimes_defaults_where_clauses_and_recursive_bounds() {
     let mut shifted = GenericShift {
         values: vec![Span::new(10, 20)],
     };
-    shifted.shift_spans_after(10, 5);
+    shifted = moved(shifted, 10, 5);
     assert_eq!(shifted.values, vec![Span::new(15, 25)]);
 }
 
@@ -441,6 +550,13 @@ struct Fallback {
     later: Option<Span>,
 }
 
+/// Guards: Named diff context uses the last candidate and preserves optional absence.
+/// Kind: policy
+/// Not a type: Admitted Semantic and Shift plans retain hygienic bindings participation and
+///   selected diagnostic context. The fallback policy must select the later optional span and
+///   remain unlocated when it is absent.
+/// State: none
+/// Concurrency: none
 #[test]
 fn named_context_keeps_last_candidate_and_absent_option_policy() {
     let make = |value, later| Fallback {
@@ -472,6 +588,13 @@ struct Priority {
     speaker_span: Span,
 }
 
+/// Guards: Truncated diff traversal restores the caller's path and source context.
+/// Kind: contract
+/// Not a type: Admitted Semantic and Shift plans retain hygienic bindings participation and
+///   selected diagnostic context. A one-difference limit must stop nested emission yet leave
+///   subsequent caller diagnostics under parent context.
+/// State: none
+/// Concurrency: none
 #[test]
 fn truncation_restores_caller_path_and_context_after_selected_span() {
     let left = Priority {
@@ -515,22 +638,34 @@ fn truncation_restores_caller_path_and_context_after_selected_span() {
     assert_eq!(left.speaker_span, Span::new(20, 22));
 }
 
+/// Guards: Consuming span mapping dispatches through the trait for all aggregate shapes.
+/// Kind: contract
+/// Not a type: Admitted Semantic and Shift plans retain hygienic bindings participation and
+///   selected diagnostic context. A checked `FragmentSource` must rebase nested spans while bypassing
+///   inert inherent mapping methods.
+/// State: none
+/// Concurrency: none
 #[test]
-fn consuming_map_dispatch_cannot_select_an_inherent_field_method() {
-    let source = talkbank_model::FragmentSource::new("01234567890123456789", 5).expect("source");
+fn consuming_map_dispatch_cannot_select_an_inherent_field_method()
+-> Result<(), Box<dyn std::error::Error>> {
+    let source = talkbank_model::FragmentSource::new("01234567890123456789", 5)
+        .map_err(|error| format!("source: {error:?}"))?;
     let value = source
         .rebase(CollisionStruct {
             payload: collision("payload"),
         })
-        .expect("contained");
+        .map_err(|error| format!("contained: {error:?}"))?;
     assert_eq!(value.payload.span, Span::new(15, 25));
     for value in collision_variants("payload") {
-        let mapped = source.rebase(value).expect("contained");
+        let mapped = source
+            .rebase(value)
+            .map_err(|error| format!("contained: {error:?}"))?;
         let payload = match mapped {
             CollisionEnum::Tuple(value) | CollisionEnum::Named { payload: value } => value,
         };
         assert_eq!(payload.span, Span::new(15, 25));
     }
+    Ok(())
 }
 
 /// Neither this payload nor its aggregate can be cloned or span-mapped.
@@ -545,21 +680,33 @@ struct OwnedSpans<T> {
     payload: T,
 }
 
+/// Guards: Checked mapping consumes opaque payload ownership and rejects a later invalid span.
+/// Kind: contract
+/// Not a type: Admitted Semantic and Shift plans retain hygienic bindings participation and
+///   selected diagnostic context. Two independently admitted fragment ranges must produce either
+///   the complete mapped aggregate or exact rejection without a partial result.
+/// State: none
+/// Concurrency: none
 #[test]
-fn checked_mapping_moves_opaque_ownership_and_rejects_later_invalid_spans() {
-    let source = talkbank_model::FragmentSource::new("abcd", 10).expect("source");
+fn checked_mapping_moves_opaque_ownership_and_rejects_later_invalid_spans()
+-> Result<(), Box<dyn std::error::Error>> {
+    let source = talkbank_model::FragmentSource::new("abcd", 10)
+        .map_err(|error| format!("source: {error:?}"))?;
     let make = |end| OwnedSpans {
         first: Span::new(0, 1),
         second: Some(Box::new(Span::new(2, end))),
         payload: OwnedPayload("retained".into()),
     };
-    let mapped = source.rebase(make(4)).expect("contained spans");
+    let mapped = source
+        .rebase(make(4))
+        .map_err(|error| format!("contained spans: {error:?}"))?;
     assert_eq!(mapped.first, Span::new(10, 11));
     assert_eq!(mapped.second.as_deref(), Some(&Span::new(12, 14)));
     assert_eq!(mapped.payload, OwnedPayload("retained".into()));
     let failure = source
         .rebase(make(5))
-        .expect_err("no partly mapped aggregate");
+        .err()
+        .ok_or("no partly mapped aggregate")?;
     assert_eq!(
         failure,
         talkbank_model::FragmentRebaseError::OutsideInput {
@@ -567,4 +714,5 @@ fn checked_mapping_moves_opaque_ownership_and_rejects_later_invalid_spans() {
             input: Span::new(0, 4),
         }
     );
+    Ok(())
 }

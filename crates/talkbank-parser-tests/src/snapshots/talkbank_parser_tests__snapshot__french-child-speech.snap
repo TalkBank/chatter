@@ -391,7 +391,12 @@ expression: snapshot
                   "type": "text"
                 },
                 {
-                  "content": "e",
+                  "content": [
+                    {
+                      "content": "e",
+                      "type": "text"
+                    }
+                  ],
                   "type": "shortening"
                 }
               ],

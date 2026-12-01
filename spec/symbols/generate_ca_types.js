@@ -14,7 +14,7 @@
 // that needs to know "is this CA" must now ask the symbol, and will get an
 // answer that excludes blocking and segment repetition, which is correct.
 
-const path = require('node:path');
+const { emitGenerated } = require('./generated_output.js');
 const {
   PARSE_ROLES,
   NOTATION_FAMILIES,
@@ -25,7 +25,6 @@ const {
   rustLiteral,
   rustVariant,
   rustfmt,
-  writeGenerated,
 } = require('./registry.js');
 
 const fail = failWith('CA type generation failed');
@@ -68,9 +67,18 @@ function renderType(role, symbols) {
   const members = symbols.filter((s) => s.parse_role === role);
   if (members.length === 0) fail(`no symbols with parse_role ${role}`);
 
-  // One arm shape, five right-hand sides. Indentation is left to rustfmt, which
-  // reindents every arm anyway.
-  const arms = (rhs) => members.map((s) => `${typeName}::${s.rustVariant} => ${rhs(s)},`).join('\n');
+  // One arm shape, five right-hand sides. Variants sharing a right-hand side
+  // share one arm (Clippy's match_same_arms), in first-appearance order.
+  // Indentation is left to rustfmt, which reindents every arm anyway.
+  const arms = (rhs) => {
+    const groups = new Map();
+    for (const s of members) {
+      const value = rhs(s);
+      if (!groups.has(value)) groups.set(value, []);
+      groups.get(value).push(`Self::${s.rustVariant}`);
+    }
+    return [...groups].map(([value, patterns]) => `${patterns.join(' | ')} => ${value},`).join('\n');
+  };
 
   const variants = members
     .map((s) => {
@@ -99,10 +107,11 @@ ${variants}
 
 impl ${typeName} {
     /// Every variant, in registry order.
-    pub const ALL: &'static [${typeName}] = &[${members.map((s) => `${typeName}::${s.rustVariant}`).join(', ')}];
+    pub const ALL: &'static [Self] = &[${members.map((s) => `Self::${s.rustVariant}`).join(', ')}];
 
     /// The CHAT symbol this variant is written as.
-    pub fn to_symbol(&self) -> &'static str {
+    #[must_use]
+    pub const fn to_symbol(&self) -> &'static str {
         match self {
 ${arms((s) => rustLiteral(s.char))}
         }
@@ -112,29 +121,33 @@ ${arms((s) => rustLiteral(s.char))}
     ///
     /// Total, so a caller cannot reach a panicking "this was already checked"
     /// branch by forgetting a guard.
-    pub fn from_char(ch: char) -> Option<${typeName}> {
+    #[must_use]
+    pub const fn from_char(ch: char) -> Option<Self> {
         match ch {
-${members.map((s) => `${rustCharPattern(s.char)} => Some(${typeName}::${s.rustVariant}),`).join('\n')}
+${members.map((s) => `${rustCharPattern(s.char)} => Some(Self::${s.rustVariant}),`).join('\n')}
             _ => None,
         }
     }
 
     /// Which notation this symbol belongs to. NOT implied by this type's name.
-    pub fn notation_family(&self) -> NotationFamily {
+    #[must_use]
+    pub const fn notation_family(&self) -> NotationFamily {
         match self {
 ${arms((s) => `NotationFamily::${rustVariant(s.notation_family)}`)}
         }
     }
 
     /// A one-line human meaning, the same text the book tables carry.
-    pub fn gloss(&self) -> &'static str {
+    #[must_use]
+    pub const fn gloss(&self) -> &'static str {
         match self {
 ${arms((s) => rustLiteral(s.gloss))}
         }
     }
 
     /// A CHAT main tier that uses this symbol and must parse.
-    pub fn example(&self) -> &'static str {
+    #[must_use]
+    pub const fn example(&self) -> &'static str {
         match self {
 ${arms((s) => rustLiteral(s.example))}
         }
@@ -171,11 +184,9 @@ ${PARSE_ROLES.map((role) => renderType(role, symbols)).join('\n')}`);
 
 function main() {
   const { repoRoot, symbols } = loadRegistry();
-  writeGenerated(
-    repoRoot,
-    path.join(repoRoot, 'crates', 'talkbank-model', 'src', 'generated', 'ca_symbols.rs'),
-    render(symbols),
-  );
+  emitGenerated(repoRoot, process.argv.slice(2), [
+    ['crates/talkbank-model/src/generated/ca_symbols.rs', render(symbols)],
+  ]);
 }
 
 main();

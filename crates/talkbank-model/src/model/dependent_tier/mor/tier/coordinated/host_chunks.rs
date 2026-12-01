@@ -24,23 +24,26 @@
 //!     kept -->|"Geometry::translate"| post["PostChunk"]
 //!     replaced -->|"ChunkRedirects::target"| block["BlockChunk"]
 //!     block -->|"Geometry::place"| post
-//!     post -->|"PostChunk::get"| written["written relation"]
+//!     post -->|"PostChunk::position"| written["written relation"]
 //! ```
 //!
 //! [`Geometry::translate`] is the only route from a pre-splice chunk to a
-//! post-splice one, and it takes only a [`KeptChunk`], which only
-//! [`Geometry::locate`] makes: a replaced chunk has no post-splice number and
-//! cannot be given one. [`Geometry::place`] is the only route from a block
+//! post-splice one, and it takes only a [`KeptChunk`]. [`HostWindow::retained`]
+//! makes those while walking the unchanged relations. [`Geometry::locate`]
+//! classifies authored heads that can point into the replacement range.
+//! [`Geometry::place`] is the only route from a block
 //! chunk. A [`PostChunk`] is never built from a number, so no pre-splice index
 //! can be written into the post-splice tier. A [`PreChunk`] is made only from
 //! what is already in the pre-splice numbering: a position of the admitted
 //! host, a head the host wrote ([`PreHead::of`]), a chunk the caller named
-//! ([`PreChunk::named`]), or the range's own bounds, for a refusal to name.
+//! ([`PreChunk::named`]), or the range's own bounds, read from the host's
+//! relations, for a refusal to name. [`PostChunk::position`] is the one
+//! narrowing edge: a renumbered chunk past the `%gra` range is refused.
 //! [`ReplacedChunk::position`] stays a bare `usize` because it indexes the
 //! redirect table built in the range's order; only [`Geometry::locate`] makes
 //! one, from the same range, so it is in bounds.
 
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 
 use super::CoordinatedMutationError;
 use super::block::BlockChunk;
@@ -55,12 +58,12 @@ pub(super) struct PreChunk(SemanticWordIndex1);
 impl PreChunk {
     /// The host chunk a caller named: the public API numbers host chunks as
     /// before the splice, the numbering the caller read them in.
-    pub(super) fn named(chunk: SemanticWordIndex1) -> Self {
+    pub(super) const fn named(chunk: SemanticWordIndex1) -> Self {
         Self(chunk)
     }
 
     /// The chunk as the public API, and its refusals, name it.
-    pub(super) fn as_semantic(self) -> SemanticWordIndex1 {
+    pub(super) const fn as_semantic(self) -> SemanticWordIndex1 {
         self.0
     }
 }
@@ -77,8 +80,8 @@ pub(super) enum PreHead {
 
 impl PreHead {
     /// The head of `relation`.
-    pub(super) fn of(relation: &GrammaticalRelation) -> Self {
-        match relation.head_ref() {
+    pub(super) const fn of(relation: &GrammaticalRelation) -> Self {
+        match relation.head() {
             GraHeadRef::Root => Self::Root,
             GraHeadRef::Word(chunk) => Self::Chunk(PreChunk(chunk)),
         }
@@ -99,18 +102,24 @@ impl<'a> AdmittedHost<'a> {
     pub(super) fn admit(
         relations: &'a [GrammaticalRelation],
     ) -> Result<Self, CoordinatedMutationError> {
-        match numbered(relations).find(|(chunk, relation)| relation.index != chunk.0.as_usize()) {
-            Some((chunk, relation)) => Err(CoordinatedMutationError::HostIndexOutOfOrder {
-                chunk: chunk.0,
-                index: relation.index,
+        let out_of_order = relations
+            .iter()
+            .enumerate()
+            .find(|(position, relation)| relation.index().as_usize() != position + 1);
+        match out_of_order {
+            Some((position, relation)) => Err(CoordinatedMutationError::HostIndexOutOfOrder {
+                chunk: position + 1,
+                index: relation.index(),
             }),
             None => Ok(Self { relations }),
         }
     }
 
-    /// Every relation with its chunk, in order.
-    pub(super) fn chunks(&self) -> impl Iterator<Item = (PreChunk, &'a GrammaticalRelation)> {
-        numbered(self.relations)
+    /// The chunk at 0-based `position`, or `None` past the host.
+    fn chunk_at(&self, position: usize) -> Option<PreChunk> {
+        self.relations
+            .get(position)
+            .map(|relation| PreChunk(relation.index()))
     }
 
     /// The relation of `chunk`, or `None` past the host.
@@ -120,26 +129,77 @@ impl<'a> AdmittedHost<'a> {
     }
 
     /// How many chunks (relations) the host has.
-    pub(super) fn chunk_count(&self) -> usize {
+    pub(super) const fn chunk_count(&self) -> usize {
         self.relations.len()
     }
 }
 
-/// `relations` with the chunk each stands at: the one place a pre-splice
-/// chunk is made from a position.
-fn numbered(
-    relations: &[GrammaticalRelation],
-) -> impl Iterator<Item = (PreChunk, &GrammaticalRelation)> {
-    relations.iter().enumerate().map(|(position, relation)| {
-        let chunk = SemanticWordIndex1::from_nonzero(NonZeroUsize::MIN.saturating_add(position));
-        (PreChunk(chunk), relation)
-    })
+/// An ordered, nonempty range of actual items from one host MOR tier.
+pub(super) struct ReplacementItems<'a> {
+    before: &'a [Mor],
+    first: &'a Mor,
+    rest: &'a [Mor],
+}
+
+impl<'a> ReplacementItems<'a> {
+    pub(super) fn admit(
+        items: &'a [Mor],
+        range: &std::ops::Range<usize>,
+    ) -> Result<Self, CoordinatedMutationError> {
+        let Some((first, rest)) = items.get(range.clone()).and_then(<[Mor]>::split_first) else {
+            return Err(if range.is_empty() {
+                CoordinatedMutationError::InvalidItemRange {
+                    start: range.start,
+                    end: range.end,
+                }
+            } else {
+                CoordinatedMutationError::ItemIndexOutOfBounds {
+                    index: range.end,
+                    len: items.len(),
+                }
+            });
+        };
+        Ok(Self {
+            before: &items[..range.start],
+            first,
+            rest,
+        })
+    }
+
+    pub(super) const fn len(&self) -> usize {
+        1 + self.rest.len()
+    }
+
+    pub(super) fn range(&self) -> std::ops::Range<usize> {
+        let start = self.before.len();
+        start..start + self.len()
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = &'a Mor> {
+        std::iter::once(self.first).chain(self.rest)
+    }
+
+    fn chunk_offset(&self) -> usize {
+        self.before.iter().map(Mor::count_chunks).sum()
+    }
+
+    fn chunk_count(&self) -> NonZeroUsize {
+        let additional =
+            self.first.post_clitics.len() + self.rest.iter().map(Mor::count_chunks).sum::<usize>();
+        NonZeroUsize::MIN.saturating_add(additional)
+    }
 }
 
 /// A host chunk outside the replaced range, as [`Geometry::locate`] found
 /// it: the only thing [`Geometry::translate`] takes.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct KeptChunk(PreChunk);
+
+impl KeptChunk {
+    pub(super) const fn original(self) -> PreChunk {
+        self.0
+    }
+}
 
 /// A chunk of the replaced range, 0-based within it.
 #[derive(Debug, Clone, Copy)]
@@ -148,13 +208,8 @@ pub(super) struct ReplacedChunk(usize);
 impl ReplacedChunk {
     /// Its position within the range, for the per-chunk redirect table
     /// built in the same order.
-    pub(super) fn position(self) -> usize {
+    pub(super) const fn position(self) -> usize {
         self.0
-    }
-
-    /// Whether it is the range's first chunk, where the block goes.
-    pub(super) fn is_first(self) -> bool {
-        self.0 == 0
     }
 }
 
@@ -173,9 +228,15 @@ pub(super) enum Place {
 pub(super) struct PostChunk(NonZeroUsize);
 
 impl PostChunk {
-    /// The number written into the result.
-    pub(super) fn get(self) -> usize {
-        self.0.get()
+    /// The position written into the result, refused when the renumbered
+    /// host would pass the `%gra` range (a block far larger than any
+    /// utterance): the one narrowing edge of the splice.
+    pub(super) fn position(self) -> Result<SemanticWordIndex1, CoordinatedMutationError> {
+        NonZeroU32::try_from(self.0)
+            .map(SemanticWordIndex1::from_nonzero)
+            .map_err(|_| CoordinatedMutationError::RenumberedBeyondGraRange {
+                chunk: self.0.get(),
+            })
     }
 }
 
@@ -189,11 +250,11 @@ pub(super) enum PostHead {
 }
 
 impl PostHead {
-    /// The head as `%gra` writes it.
-    pub(super) fn written(self) -> usize {
+    /// The head as the result's relation holds it.
+    pub(super) fn written(self) -> Result<GraHeadRef, CoordinatedMutationError> {
         match self {
-            Self::Root => 0,
-            Self::Chunk(chunk) => chunk.get(),
+            Self::Root => Ok(GraHeadRef::Root),
+            Self::Chunk(chunk) => chunk.position().map(GraHeadRef::Word),
         }
     }
 }
@@ -208,17 +269,42 @@ pub(super) struct Geometry {
     old: NonZeroUsize,
     /// Chunks of the block that replaces them; a block has a root chunk.
     new: NonZeroUsize,
+    /// The range's first and last host chunks, as a refusal names them.
+    first: PreChunk,
+    last: PreChunk,
 }
 
 impl Geometry {
-    /// The range of `old` chunks after the host's first `before`, replaced
-    /// by `new` chunks.
-    pub(super) fn new(before: usize, old: NonZeroUsize, new: NonZeroUsize) -> Self {
-        Self { before, old, new }
+    /// The range of `old` chunks after the admitted host's first `before`,
+    /// replaced by `new` chunks. Refused when the range runs past the host,
+    /// which is the only place that is checked.
+    fn new(
+        host: &AdmittedHost<'_>,
+        before: usize,
+        old: NonZeroUsize,
+        new: NonZeroUsize,
+    ) -> Result<Self, CoordinatedMutationError> {
+        let too_short = || CoordinatedMutationError::GraTierTooShort {
+            gra_len: host.chunk_count(),
+            needed: before + old.get(),
+            chunk_offset: before,
+            old_chunks: old.get(),
+        };
+        let first = host.chunk_at(before).ok_or_else(too_short)?;
+        let last = host
+            .chunk_at(before + old.get() - 1)
+            .ok_or_else(too_short)?;
+        Ok(Self {
+            before,
+            old,
+            new,
+            first,
+            last,
+        })
     }
 
     /// Where `chunk` lies: kept (before or after the range), or replaced.
-    pub(super) fn locate(self, chunk: PreChunk) -> Place {
+    pub(super) const fn locate(self, chunk: PreChunk) -> Place {
         // How far past the range's first chunk it is; `None` before it.
         match chunk.0.as_usize().checked_sub(self.before + 1) {
             Some(offset) if offset < self.old.get() => Place::Replaced(ReplacedChunk(offset)),
@@ -229,33 +315,79 @@ impl Geometry {
     /// THE translation: a kept host chunk's post-splice number. A chunk
     /// before the range keeps its number; one after it moves by the change
     /// in the range's size.
-    pub(super) fn translate(self, kept: KeptChunk) -> PostChunk {
+    pub(super) const fn translate(self, kept: KeptChunk) -> PostChunk {
         let chunk = kept.0.0.as_usize();
-        match chunk <= self.before {
-            true => PostChunk(NonZeroUsize::MIN.saturating_add(chunk - 1)),
-            // After the range, `chunk > before + old`, so `chunk - old` is
-            // at least `before + 1` and cannot wrap.
-            false => PostChunk(self.new.saturating_add(chunk - self.old.get())),
+        if chunk <= self.before {
+            PostChunk(NonZeroUsize::MIN.saturating_add(chunk - 1))
+        } else {
+            PostChunk(self.new.saturating_add(chunk - self.old.get()))
         }
     }
 
     /// A block chunk's post-splice host number.
-    pub(super) fn place(self, chunk: BlockChunk) -> PostChunk {
+    pub(super) const fn place(self, chunk: BlockChunk) -> PostChunk {
         PostChunk(chunk.as_nonzero().saturating_add(self.before))
     }
 
     /// The range's first chunk, as a refusal names it.
-    pub(super) fn first_replaced(self) -> PreChunk {
-        PreChunk(SemanticWordIndex1::from_nonzero(
-            NonZeroUsize::MIN.saturating_add(self.before),
-        ))
+    pub(super) const fn first_replaced(self) -> PreChunk {
+        self.first
     }
 
     /// The range's last chunk, as a refusal names it.
-    pub(super) fn last_replaced(self) -> PreChunk {
-        PreChunk(SemanticWordIndex1::from_nonzero(
-            self.old.saturating_add(self.before),
-        ))
+    pub(super) const fn last_replaced(self) -> PreChunk {
+        self.last
+    }
+}
+
+/// The admitted MOR replacement and its checked GRA window.
+pub(super) struct HostWindow<'a> {
+    host: AdmittedHost<'a>,
+    items: ReplacementItems<'a>,
+    geometry: Geometry,
+    before: &'a [GrammaticalRelation],
+    after: &'a [GrammaticalRelation],
+}
+
+impl<'a> HostWindow<'a> {
+    pub(super) fn admit(
+        host: AdmittedHost<'a>,
+        items: ReplacementItems<'a>,
+        new: NonZeroUsize,
+    ) -> Result<Self, CoordinatedMutationError> {
+        let geometry = Geometry::new(&host, items.chunk_offset(), items.chunk_count(), new)?;
+        Ok(Self {
+            before: &host.relations[..geometry.before],
+            after: &host.relations[geometry.before + geometry.old.get()..],
+            host,
+            items,
+            geometry,
+        })
+    }
+
+    pub(super) const fn host(&self) -> &AdmittedHost<'a> {
+        &self.host
+    }
+
+    pub(super) const fn geometry(&self) -> Geometry {
+        self.geometry
+    }
+
+    pub(super) const fn items(&self) -> &ReplacementItems<'a> {
+        &self.items
+    }
+
+    pub(super) const fn replaced_count(&self) -> NonZeroUsize {
+        self.geometry.old
+    }
+
+    pub(super) fn retained(
+        &self,
+    ) -> [impl Iterator<Item = (KeptChunk, &'a GrammaticalRelation)>; 2] {
+        [self.before, self.after].map(|part| {
+            part.iter()
+                .map(|relation| (KeptChunk(PreChunk(relation.index())), relation))
+        })
     }
 }
 
@@ -278,7 +410,7 @@ impl ReplacedItem {
     }
 
     /// Its position, as a refusal names it.
-    pub(super) fn get(self) -> usize {
+    pub(super) const fn get(self) -> usize {
         self.0
     }
 }

@@ -29,7 +29,7 @@
 //! Re-exported from `word/` submodule
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterance_Linkers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Bullets>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#LongEvent>
@@ -59,8 +59,9 @@ mod separator;
 mod structure;
 mod terminator;
 mod tier_content;
-mod tier_separator;
 mod timed_pause;
+mod unreadable;
+mod unreadable_gaps;
 mod utterance_content;
 
 pub use action::*;
@@ -87,18 +88,25 @@ pub use structure::{
 };
 pub use terminator::*;
 pub use tier_content::*;
-pub use tier_separator::TierSeparator;
 pub use timed_pause::*;
+pub use unreadable::{UnreadableContent, UnreadableLastLine, UnreadableStretch};
 pub use utterance_content::*;
 
 // Re-export word types at content level
 pub use word::{
-    CADelimiter, CADelimiterType, CAElement, CAElementType, ConflictingWordSuffixes, FormLabel,
-    FormMarkerPayload, FormType, InvalidFormLabel, InvalidWordPosTag, UndeclaredFormMarker,
-    UnderlineMarker, Word, WordCategory, WordCliticBoundary, WordCompoundMarker, WordContent,
-    WordContents, WordLanguageMarker, WordLengthening, WordMaterial, WordPhonetic, WordPosTag,
-    WordShortening, WordStressMarker, WordStressMarkerType, WordSuffix, WordSyllablePause,
-    WordText, WordUnderlineBegin, WordUnderlineEnd,
+    AdjacentRunLeaves, AuthoredWordRole, CADelimiter, CADelimiterType, CAElement, CAElementType,
+    ConflictingWordSuffixes, CountingPolicy, FormLabel, FormMarkerPayload, FormType,
+    InvalidFormLabel, InvalidWordPosTag, LeafRun, LexicalSpelling, OmissionKind, RecoveredWordRole,
+    ReplacementCounting, RetraceCounting, ShorteningItem, ShorteningMarker, UndeclaredFormMarker,
+    UnderlineMarker, UntranscribedStatus, UntranscribedStretch, VocalizationKind, Word,
+    WordCategory, WordCliticBoundary, WordCompoundMarker, WordContent, WordContents, WordInclusion,
+    WordLanguageMarker, WordLengthening, WordLinkageMarker, WordMaterial, WordPhonetic, WordPosTag,
+    WordRecoveryKind, WordShortening, WordStressMarker, WordStressMarkerType, WordSuffix,
+    WordSyllablePause, WordText, WordTextLiteral, WordTextRefusal,
+};
+pub use word::{
+    EmptyWordPart, Join, LexicalPart, LexicalPartRefusal, Linkage, PartIndex, PartMaterial,
+    WordComposition, WordPart, WordParts, WordPartsRefusal,
 };
 
 // Re-export types needed by submodules via super::

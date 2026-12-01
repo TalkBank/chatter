@@ -3,37 +3,32 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 (() => {
-    const darkThemes = ['ayu', 'navy', 'coal'];
-    const lightThemes = ['light', 'rust'];
+    /** @typedef {'default' | 'dark'} DiagramTheme */
+    const darkThemes = new Set(['ayu', 'navy', 'coal']);
+    const root = document.documentElement;
 
-    const classList = document.getElementsByTagName('html')[0].classList;
-
-    let lastThemeWasLight = true;
-    for (const cssClass of classList) {
-        if (darkThemes.includes(cssClass)) {
-            lastThemeWasLight = false;
-            break;
+    /** Resolve the active mdBook CSS theme to Mermaid's two rendering modes.
+     * @returns {DiagramTheme}
+     */
+    function diagramTheme() {
+        for (const cssClass of root.classList) {
+            if (darkThemes.has(cssClass)) {
+                return 'dark';
+            }
         }
+        return 'default';
     }
 
-    const theme = lastThemeWasLight ? 'default' : 'dark';
-    mermaid.initialize({ startOnLoad: true, theme });
+    // This immutable value belongs to the diagrams initialized on this page.
+    // Sidebar and same-polarity theme changes do not invalidate it.
+    const renderedTheme = diagramTheme();
+    mermaid.initialize({ startOnLoad: true, theme: renderedTheme });
 
-    // Simplest way to make mermaid re-render the diagrams in the new theme is via refreshing the page
-
-    for (const darkTheme of darkThemes) {
-        document.getElementById(darkTheme).addEventListener('click', () => {
-            if (lastThemeWasLight) {
-                window.location.reload();
-            }
-        });
-    }
-
-    for (const lightTheme of lightThemes) {
-        document.getElementById(lightTheme).addEventListener('click', () => {
-            if (!lastThemeWasLight) {
-                window.location.reload();
-            }
-        });
-    }
+    // mdBook owns the CSS theme. Observe its result rather than depending on
+    // menu IDs or event ordering. Reload only when diagram colors must change.
+    new MutationObserver(() => {
+        if (diagramTheme() !== renderedTheme) {
+            window.location.reload();
+        }
+    }).observe(root, { attributes: true, attributeFilter: ['class'] });
 })();

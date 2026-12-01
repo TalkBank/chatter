@@ -6,11 +6,11 @@
 
 use talkbank_model::model::{DependentTier, DependentTierEntry, ParseHealthTier};
 use talkbank_model::{
-    ChatFile, ChatParser, ErrorCode, ErrorCollector, ParseOutcome, SemanticEq, Span,
-    TranscriptName, Utterance,
+    ChatParser, ErrorCode, ErrorCollector, ParseOutcome, SemanticEq, Span, TranscriptName,
+    Utterance,
 };
 use talkbank_parser::TreeSitterParser;
-use talkbank_parser::generated_traversal::{
+use talkbank_parser::generated_views::{
     AsRawNode, ComDependentTierNode, EngDependentTierNode, GraDependentTierNode, MainTierNode,
     MorDependentTierNode, XDependentTierNode,
 };
@@ -19,6 +19,10 @@ const CONTROL: &str = include_str!("../../../../corpus/reference/tiers/dependent
 const MIDDLE: usize = 1;
 const TURN_COUNT: usize = 3;
 const TIERS_PER_TURN: usize = 5;
+
+/// The media-bullet delimiter (U+0015) that an unreadable body's one E316
+/// points at.
+const NAK: &str = "\u{15}";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tier {
@@ -30,7 +34,10 @@ enum Tier {
 }
 
 impl Tier {
+    /// Whether `entry` is this tier: parsed, retained as recovery, or (for a
+    /// free-text tier) the marker an unreadable body leaves in its place.
     fn matches(self, entry: &DependentTierEntry) -> bool {
+        let unreadable = |label: &str| matches!(&entry.tier, DependentTier::UnreadableText(marker) if marker.label() == label);
         match self {
             Self::Mor => matches!(
                 entry.tier,
@@ -40,10 +47,11 @@ impl Tier {
                 entry.tier,
                 DependentTier::Gra(_) | DependentTier::UnparsedGra(_)
             ),
-            Self::Com => matches!(entry.tier, DependentTier::Com(_)),
-            Self::Eng => matches!(entry.tier, DependentTier::Eng(_)),
+            Self::Com => matches!(entry.tier, DependentTier::Com(_)) || unreadable("com"),
+            Self::Eng => matches!(entry.tier, DependentTier::Eng(_)) || unreadable("eng"),
             Self::Xnote => {
                 matches!(&entry.tier, DependentTier::UserDefined(t) if t.label.as_str() == "xnote")
+                    || unreadable("xnote")
             }
         }
     }
@@ -55,29 +63,80 @@ impl Tier {
 mod admitted;
 
 #[derive(Clone, Copy, Debug)]
+enum TextTier {
+    Com,
+    Eng,
+    Xnote,
+}
+
+impl TextTier {
+    fn tier(self) -> Tier {
+        match self {
+            Self::Com => Tier::Com,
+            Self::Eng => Tier::Eng,
+            Self::Xnote => Tier::Xnote,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum GraFault {
+    IndexDeletion,
+    Structural,
+    ZeroIndex,
+    OversizedIndex,
+}
+
+impl GraFault {
+    fn carrier(self) -> Carrier {
+        match self {
+            Self::IndexDeletion | Self::Structural => Carrier::Recovery,
+            Self::ZeroIndex | Self::OversizedIndex => Carrier::Healthy,
+        }
+    }
+    fn native_code(self) -> ErrorCode {
+        match self {
+            Self::IndexDeletion | Self::OversizedIndex => ErrorCode::MalformedGrammarRelation,
+            Self::Structural => ErrorCode::UnparsableContent,
+            Self::ZeroIndex => ErrorCode::InvalidGrammarIndex,
+        }
+    }
+    fn document_code(self) -> ErrorCode {
+        match self {
+            Self::IndexDeletion | Self::Structural => ErrorCode::UnparsableContent,
+            Self::ZeroIndex | Self::OversizedIndex => self.native_code(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 enum Policy {
     Mor,
-    GraIndexDeletion,
-    GraError,
-    GraLexical(ErrorCode),
-    TextRecovery,
-    EmptyText,
+    Gra(GraFault),
+    TextRecovery(TextTier),
+    EmptyText(TextTier),
+}
+
+impl Policy {
+    fn tier(self) -> Tier {
+        match self {
+            Self::Mor => Tier::Mor,
+            Self::Gra(_) => Tier::Gra,
+            Self::TextRecovery(tier) | Self::EmptyText(tier) => tier.tier(),
+        }
+    }
 }
 
 struct Case {
-    tier: Tier,
     replacement: &'static str,
     fixture: &'static str,
     policy: Policy,
 }
 
+/// One `spec/rules/E330/` example file, by name.
 macro_rules! specimen {
-    ($index:literal) => {
-        include_str!(concat!(
-            "../error_corpus/validation_errors/E330_dependent_composition_",
-            $index,
-            ".cha"
-        ))
+    ($name:literal) => {
+        include_str!(concat!("../../../../spec/rules/E330/", $name))
     };
 }
 
@@ -99,137 +158,143 @@ struct NativeObservation {
     healthy_tiers: Vec<Span>,
 }
 
+struct ParsedCandidate<'a, 'control> {
+    candidate: &'a admitted::Candidate<'control>,
+    file: talkbank_model::LenientChatFile,
+    source: talkbank_parser::generated_views::ParsedSource<'a>,
+    diagnostics: talkbank_model::CompletedDiagnostics,
+}
+
+struct ReviewedCandidate<'a, 'control> {
+    candidate: &'a admitted::Candidate<'control>,
+    review: talkbank_model::validation::ModelReview<talkbank_model::LenientChatFile>,
+    diagnostics: talkbank_model::CompletedDiagnostics,
+    native: NativeObservation,
+}
+
+impl<'a, 'control> ParsedCandidate<'a, 'control> {
+    fn observe(parser: &TreeSitterParser, candidate: &'a admitted::Candidate<'control>) -> Self {
+        let errors = ErrorCollector::new();
+        let (file, source) = parser.parse_chat_file_with_source(candidate.source(), &errors);
+        let diagnostics = talkbank_model::CompletedDiagnostics::admit(errors.into_vec())
+            .expect("candidate parse completed");
+        Self {
+            candidate,
+            file,
+            source: source.expect("candidate producing source"),
+            diagnostics,
+        }
+    }
+    fn review(self, case: &Case, failures: &mut Vec<String>) -> ReviewedCandidate<'a, 'control> {
+        let native = native_contract(&self, case, failures);
+        let review = self
+            .file
+            .review_with_policy(
+                talkbank_model::RuleSelection::new(),
+                TranscriptName::Anonymous,
+            )
+            .expect("candidate model review completed");
+        ReviewedCandidate {
+            candidate: self.candidate,
+            review,
+            diagnostics: self.diagnostics,
+            native,
+        }
+    }
+}
+
 /// Inspect the actual source-bound native carrier before making retention claims.
 /// No tier/source pair, reconstructed CST or independently chosen range enters.
 fn native_contract(
-    candidate: &admitted::Candidate<'_>,
+    observed: &ParsedCandidate<'_, '_>,
     case: &Case,
     failures: &mut Vec<String>,
 ) -> NativeObservation {
-    let parser = TreeSitterParser::new().expect("parser");
-    let parsed = parser
-        .parse_source_incremental(candidate.source(), None)
-        .expect("native owner");
-    let root = parsed.root().expect("native root");
+    let candidate = observed.candidate;
+    let root = observed.source.root().expect("native root");
     let span = candidate.span();
-    let selected = root
-        .descendants()
-        .map(|node| node.expect("bound descendant"))
-        .find(|node| {
-            node.raw_node().start_byte() == span.start() && node.raw_node().end_byte() == span.end()
-        })
-        .expect("selected native tier has its own range");
+    let mut selected = None;
+    let mut healthy_mains = Vec::new();
+    let mut healthy_tiers = Vec::new();
+    for node in root.descendants() {
+        let node = node.expect("bound descendant");
+        let raw = node.raw_node();
+        let range = Span::new(raw.start_byte(), raw.end_byte());
+        if selected.is_none() && range == span {
+            selected = Some(node);
+        }
+        if !raw.has_error() {
+            if node.typed::<MainTierNode>().is_some() {
+                healthy_mains.push(range);
+            }
+            if node.typed::<MorDependentTierNode>().is_some()
+                || node.typed::<GraDependentTierNode>().is_some()
+                || node.typed::<ComDependentTierNode>().is_some()
+                || node.typed::<EngDependentTierNode>().is_some()
+                || node.typed::<XDependentTierNode>().is_some()
+            {
+                healthy_tiers.push(range);
+            }
+        }
+    }
+    let selected = selected.expect("selected native tier has its own range");
     let raw = selected.raw_node();
     let carrier = if raw.has_error() {
         Carrier::Recovery
     } else {
         Carrier::Healthy
     };
-    let errors = ErrorCollector::new();
-    match case.tier {
-        Tier::Mor => {
-            let node = selected
+    match case.policy {
+        Policy::Mor => {
+            selected
                 .typed::<MorDependentTierNode>()
                 .expect("native MOR identity");
-            // A recovery carrier never enters the typed MOR parser: admission
-            // refuses it by type, so ERROR-owned lexical material cannot become
-            // an item. Admission is the one observation here (it reads the
-            // same flag `carrier` did); the document path reports the tier
-            // and substitutes the placeholder, which the whole-file checks
-            // below observe.
-            if !matches!(
-                talkbank_parser::api::tiers::TierAdmission::admit(node),
-                talkbank_parser::api::tiers::TierAdmission::Recovery(_)
-            ) {
-                failures.push("MOR mutation must be refused by tier admission".into());
+            // A recovery carrier never enters the typed MOR parser (its
+            // admission is crate-private and refuses one by type); the
+            // document path reports the tier and keeps its source, which the
+            // whole-file checks below observe.
+            if carrier != Carrier::Recovery {
+                failures.push("MOR mutation must be a native recovery".into());
             }
         }
-        Tier::Gra => {
-            let node = selected
+        Policy::Gra(fault) => {
+            selected
                 .typed::<GraDependentTierNode>()
                 .expect("native GRA identity");
-            let actual = talkbank_parser::api::tiers::parse_gra_tier(node, &errors)
-                .expect("native root range admission");
-            if !matches!(actual, talkbank_model::ParseOutcome::Rejected) {
-                failures.push("rejected native GRA must not expose a partial graph".into());
-            }
-            let expected_code = match case.policy {
-                Policy::GraLexical(code) => {
-                    assert_eq!(carrier, Carrier::Healthy);
-                    code
-                }
-                Policy::GraError => {
-                    assert_eq!(carrier, Carrier::Recovery);
-                    ErrorCode::UnparsableContent
-                }
-                Policy::GraIndexDeletion => {
-                    assert_eq!(carrier, Carrier::Recovery);
-                    ErrorCode::MalformedGrammarRelation
-                }
-                Policy::Mor | Policy::TextRecovery | Policy::EmptyText => panic!("non-GRA policy"),
-            };
-            if !errors
-                .to_vec()
-                .iter()
-                .any(|error| error.code == expected_code)
-            {
-                failures.push(format!(
-                    "missing native GRA rejection diagnostic {expected_code:?}: {:?}",
-                    errors.to_vec()
-                ));
-            }
+            // The tier's refusal and its code are observed on the whole-file
+            // parse below (`fault.document_code()`).
+            assert_eq!(carrier, fault.carrier());
         }
-        Tier::Com => {
+        Policy::TextRecovery(TextTier::Com) | Policy::EmptyText(TextTier::Com) => {
             selected
                 .typed::<ComDependentTierNode>()
                 .expect("native comment identity");
         }
-        Tier::Eng => {
+        Policy::TextRecovery(TextTier::Eng) | Policy::EmptyText(TextTier::Eng) => {
             selected
                 .typed::<EngDependentTierNode>()
                 .expect("native translation identity");
         }
-        Tier::Xnote => {
+        Policy::TextRecovery(TextTier::Xnote) | Policy::EmptyText(TextTier::Xnote) => {
             selected
                 .typed::<XDependentTierNode>()
                 .expect("native x identity");
         }
     }
-    if matches!(case.policy, Policy::TextRecovery) && carrier != Carrier::Recovery {
+    if matches!(case.policy, Policy::TextRecovery(_)) && carrier != Carrier::Recovery {
         failures.push("bare bullet must retain native body recovery".into());
     }
-    if matches!(case.policy, Policy::EmptyText) && carrier != Carrier::Healthy {
+    if matches!(case.policy, Policy::EmptyText(_)) && carrier != Carrier::Healthy {
         failures.push("optional empty content is not native recovery".into());
     }
-    // Every unchanged main tier has an independent healthy native owner.
     for expected in candidate.control().file().utterances() {
         let expected_span = candidate.translated(expected.main.location);
-        if !root.descendants().any(|node| {
-            let node = node.expect("main descendant");
-            node.typed::<MainTierNode>().is_some_and(|main| {
-                !main.raw_node().has_error()
-                    && main.raw_node().byte_range() == (expected_span.start()..expected_span.end())
-            })
-        }) {
+        if !healthy_mains.contains(&expected_span) {
             failures.push(format!(
                 "unchanged main carrier is not healthy: {expected_span:?}"
             ));
         }
     }
-    let healthy_tiers = root
-        .descendants()
-        .filter_map(|node| {
-            let node = node.expect("healthy tier descendant");
-            let raw = node.raw_node();
-            (!raw.has_error()
-                && (node.typed::<MorDependentTierNode>().is_some()
-                    || node.typed::<GraDependentTierNode>().is_some()
-                    || node.typed::<ComDependentTierNode>().is_some()
-                    || node.typed::<EngDependentTierNode>().is_some()
-                    || node.typed::<XDependentTierNode>().is_some()))
-            .then(|| Span::new(raw.start_byte(), raw.end_byte()))
-        })
-        .collect();
     NativeObservation {
         carrier,
         healthy_tiers,
@@ -237,25 +302,48 @@ fn native_contract(
 }
 
 fn observe(control: &admitted::Control, case: Case, failures: &mut Vec<String>) {
-    let candidate = control
-        .edit(case.tier)
+    let input = control
+        .edit(case.policy.tier())
         .replace(case.replacement, case.fixture);
-    let native = native_contract(&candidate, &case, failures);
-    let carrier = native.carrier;
     let parser = TreeSitterParser::new().expect("parser");
-    let errors = ErrorCollector::new();
-    let mut file = parser.parse_chat_file_streaming(candidate.source(), &errors);
-    let diagnostics = errors.to_vec();
-    let validation = ErrorCollector::new();
-    file.validate_with_alignment(&validation, TranscriptName::Anonymous);
-    let findings = validation.to_vec();
+    let observation = ParsedCandidate::observe(&parser, &input).review(&case, failures);
+    let candidate = observation.candidate;
+    let native = &observation.native;
+    let carrier = native.carrier;
+    let file = observation.review.document();
+    let diagnostics = observation.diagnostics.diagnostics();
+    let findings = observation.review.diagnostics();
     let expected_code = match case.policy {
         Policy::Mor => Some(ErrorCode::InvalidMorphologyFormat),
-        Policy::GraLexical(code) => Some(code),
-        Policy::GraError | Policy::GraIndexDeletion => Some(ErrorCode::UnparsableContent),
-        Policy::TextRecovery => Some(ErrorCode::TreeParsingError),
-        Policy::EmptyText => None,
+        Policy::Gra(fault) => Some(fault.document_code()),
+        Policy::TextRecovery(_) => Some(ErrorCode::UnparsableContent),
+        Policy::EmptyText(_) => None,
     };
+    if matches!(case.policy, Policy::TextRecovery(_)) {
+        let unreadable: Vec<_> = diagnostics
+            .iter()
+            .filter(|error| error.code == ErrorCode::UnparsableContent)
+            .collect();
+        match unreadable.as_slice() {
+            [error] => {
+                let span = error.location.span().expect("located diagnostic");
+                if candidate.source().get(span.start()..span.end()) != Some(NAK) {
+                    failures.push(format!(
+                        "E316 does not point at the unreadable NAK: {error:?}"
+                    ));
+                }
+            }
+            _ => failures.push(format!("expected exactly one E316: {diagnostics:?}")),
+        }
+        if diagnostics
+            .iter()
+            .any(|error| error.code == ErrorCode::TreeParsingError)
+        {
+            failures.push(format!(
+                "unreadable text also reported E330: {diagnostics:?}"
+            ));
+        }
+    }
     if let Some(code) = expected_code {
         if !diagnostics.iter().any(|error| {
             error.code == code
@@ -271,7 +359,7 @@ fn observe(control: &admitted::Control, case: Case, failures: &mut Vec<String>) 
     } else if !diagnostics.is_empty() {
         failures.push(format!("unexpected parse diagnostic: {diagnostics:?}"));
     }
-    for error in diagnostics.iter().chain(&findings) {
+    for error in diagnostics.iter().chain(findings) {
         let span = error.location.span().expect("located diagnostic");
         if candidate.source().get(span.start()..span.end()).is_none() {
             failures.push(format!("diagnostic escapes caller UTF-8 source: {error:?}"));
@@ -314,7 +402,7 @@ fn observe(control: &admitted::Control, case: Case, failures: &mut Vec<String>) 
             ));
         }
         for expected_entry in &expected.dependent_tiers {
-            if index == MIDDLE && case.tier.matches(expected_entry) {
+            if index == MIDDLE && case.policy.tier().matches(expected_entry) {
                 continue;
             }
             let span = candidate.translated(expected_entry.location());
@@ -332,9 +420,7 @@ fn observe(control: &admitted::Control, case: Case, failures: &mut Vec<String>) 
                 ));
                 continue;
             };
-            if !retained.semantic_eq(expected_entry)
-                || retained.separator != expected_entry.separator
-            {
+            if !retained.semantic_eq(expected_entry) {
                 failures.push(format!(
                     "changed independent tier {}: {span:?}",
                     expected_entry.kind()
@@ -352,10 +438,8 @@ fn observe(control: &admitted::Control, case: Case, failures: &mut Vec<String>) 
     }
     let damaged = match case.policy {
         Policy::Mor => Some(ParseHealthTier::Mor),
-        Policy::GraLexical(_) | Policy::GraError | Policy::GraIndexDeletion => {
-            Some(ParseHealthTier::Gra)
-        }
-        Policy::EmptyText | Policy::TextRecovery => None,
+        Policy::Gra(_) => Some(ParseHealthTier::Gra),
+        Policy::EmptyText(_) | Policy::TextRecovery(_) => None,
     };
     for tier in [
         ParseHealthTier::Mor,
@@ -365,7 +449,10 @@ fn observe(control: &admitted::Control, case: Case, failures: &mut Vec<String>) 
         ParseHealthTier::Wor,
         ParseHealthTier::Sin,
     ] {
-        let should_taint = damaged == Some(tier) || matches!(case.policy, Policy::TextRecovery);
+        // Damage stays with the tier it is in. A text or custom tier has no
+        // alignment domain, so its recovery taints none of these: until
+        // 0.35.0 this backend tainted all of them for `Policy::TextRecovery`.
+        let should_taint = damaged == Some(tier);
         if health.is_tier_tainted(tier) != should_taint
             || health.is_tier_clean(tier) == should_taint
         {
@@ -385,7 +472,7 @@ fn observe(control: &admitted::Control, case: Case, failures: &mut Vec<String>) 
                 "MOR recovery retains healthy GRA"
             );
         }
-        Policy::GraLexical(_) | Policy::GraError | Policy::GraIndexDeletion => {
+        Policy::Gra(_) => {
             assert!(
                 middle.gra_tier().is_none(),
                 "recovery cannot expose a graph"
@@ -396,29 +483,36 @@ fn observe(control: &admitted::Control, case: Case, failures: &mut Vec<String>) 
             };
             assert_eq!(raw.source(), candidate.tier_input());
         }
-        Policy::TextRecovery => {
-            let retained = entry(middle, case.tier);
-            match case.tier {
-                Tier::Com | Tier::Eng | Tier::Xnote => {
-                    if retained.is_some() {
-                        failures
-                            .push("unreadable text body was fabricated as a retained tier".into());
-                    }
-                    if findings
-                        .iter()
-                        .any(|error| error.code == ErrorCode::EmptyDependentTier)
-                    {
-                        failures.push("body rejection manufactured empty-tier validation".into());
-                    }
+        Policy::TextRecovery(_) => {
+            let retained = entry(middle, case.policy.tier());
+            // The unreadable line leaves a marker at the tier: its
+            // label and where the line is, no body text.
+            match retained.map(|entry| &entry.tier) {
+                Some(DependentTier::UnreadableText(marker))
+                    if marker.location() == talkbank_model::Location::Located(candidate.span()) => {
                 }
-                Tier::Mor | Tier::Gra => panic!("structured text policy"),
+                other => failures.push(format!(
+                    "unreadable text body must leave a marker at the tier: {other:?}"
+                )),
+            }
+            if findings
+                .iter()
+                .any(|error| error.code == ErrorCode::UnparsableContent)
+            {
+                failures.push("validation reported the unreadable body again".into());
+            }
+            if findings
+                .iter()
+                .any(|error| error.code == ErrorCode::EmptyDependentTier)
+            {
+                failures.push("body rejection manufactured empty-tier validation".into());
             }
             assert!(
                 middle.gra_tier().is_some(),
                 "text recovery retains intact GRA"
             );
         }
-        Policy::EmptyText => {
+        Policy::EmptyText(_) => {
             let retained = entry(middle, candidate.tier()).expect("empty text tier is retained");
             if retained.location() != talkbank_model::Location::Located(candidate.span())
                 || !health.is_clean()
@@ -440,48 +534,37 @@ fn observe(control: &admitted::Control, case: Case, failures: &mut Vec<String>) 
             }
         }
     }
-    if let Some(retained) = entry(middle, case.tier) {
-        let original = entry(
-            control
-                .file()
-                .utterances()
-                .nth(MIDDLE)
-                .expect("control middle"),
-            case.tier,
-        )
-        .expect("control tier");
-        if retained.location() != talkbank_model::Location::Located(candidate.span())
-            || retained.separator != original.separator
-        {
-            failures.push("edited tier lost its slot/separator provenance".into());
-        }
+    if let Some(retained) = entry(middle, case.policy.tier())
+        && retained.location() != talkbank_model::Location::Located(candidate.span())
+    {
+        failures.push("edited tier lost its slot provenance".into());
     }
-    let alignments = file.validate_alignments();
-    // Alignment warnings describe withheld comparisons of parsed tiers.
-    // Raw recovery has its own explicit invalidity; it exposes no graph to compare.
-    let expected_warnings = if middle.mor_tier().is_some() {
-        usize::from(!health.can_align_main_to_mor())
-            + usize::from(middle.gra_tier().is_some() && !health.can_align_mor_to_gra())
-    } else {
-        0
-    };
+    // Full validation's tier-pair count errors: a tainted domain is
+    // skipped, so a damaged tier is not reported again as a count.
+    let alignments: Vec<_> = findings
+        .iter()
+        .filter(|error| MAIN_TIER_COUNT_CODES.contains(&error.code))
+        .collect();
     if !alignments.is_empty() {
         failures.push(format!(
             "file alignment validation must skip tainted domains: {alignments:?}"
         ));
     }
-    let actual_warnings = middle
-        .alignment_diagnostics
-        .iter()
-        .filter(|error| {
-            error.code == ErrorCode::TierValidationError
-                && error.severity == talkbank_model::Severity::Warning
-        })
-        .count();
-    if actual_warnings != expected_warnings {
+    // No case here withholds an alignment: a `%mor` fault removes the
+    // parsed `%mor`, a `%gra` fault removes the parsed `%gra` and taints
+    // nothing else, and a text fault taints no alignment domain (all checked
+    // above), so recovered provenance must not surface as W600. Where a
+    // parsed tier IS tainted, W600 is covered by
+    // `a_gra_taint_suppresses_only_the_gra_alignment` and
+    // `a_main_taint_keeps_the_mor_gra_alignment` (utterance metadata) and by
+    // `spec/rules/W600/doubled-percent-on-tier.cha`.
+    if middle
+        .alignment_errors()
+        .any(|error| error.code == ErrorCode::AlignmentNotChecked)
+    {
         failures.push(format!(
-            "metadata alignment did not honor recovered provenance: {:?}",
-            middle.alignment_diagnostics
+            "recovered provenance manufactured a withheld-alignment warning: {:?}",
+            middle.alignment_errors().collect::<Vec<_>>()
         ));
     }
     // Reuse the existing coordinate contract, including inverse diagnostic
@@ -506,7 +589,8 @@ fn observe(control: &admitted::Control, case: Case, failures: &mut Vec<String>) 
             failures.push(format!("document/native/strict fragment distinction: {fragment:?}, {:?}, carrier={carrier:?}", fragment_errors.to_vec()));
         }
         if let ParseOutcome::Parsed(actual) = fragment {
-            let retained = entry(middle, case.tier).expect("accepted fragment's document tier");
+            let retained =
+                entry(middle, case.policy.tier()).expect("accepted fragment's document tier");
             let supplied = Span::new(
                 candidate.span().start(),
                 candidate.span().start() + input.len(),
@@ -518,23 +602,34 @@ fn observe(control: &admitted::Control, case: Case, failures: &mut Vec<String>) 
             }
         }
     }
-    let decoded: ChatFile =
-        serde_json::from_str(&serde_json::to_string(&file).expect("wire encode"))
-            .expect("wire decode");
-    if !decoded.semantic_eq(&file)
-        || decoded
-            .utterances()
-            .any(|utterance| !utterance.parse_health().is_unknown())
-    {
-        failures.push("wire import changed semantics or fabricated parser trust".into());
+    // A file holding a line that did not parse has no import; any other
+    // decodes, accepted or refused by validation, without parser trust. The
+    // wire is the parse's own, with its file-level record; computed
+    // alignments are presentation the import discards, so the uncomputed
+    // parse writes the same model.
+    let (parse, _) = observation.review.into_uncomputed();
+    match talkbank_parser_tests::test_error::json_import(
+        &serde_json::to_string(&parse).expect("wire encode"),
+    ) {
+        Ok(decoded) => {
+            if !decoded.lines().semantic_eq(parse.lines())
+                || decoded
+                    .utterances()
+                    .any(|utterance| !utterance.parse_health().is_unknown())
+            {
+                failures.push("wire import changed semantics or fabricated parser trust".into());
+            }
+        }
+        Err(talkbank_model::validation::JsonImportRefusal::Recovered(_)) => {}
+        Err(other) => failures.push(format!("wire import was not CHAT model JSON: {other}")),
     }
 }
 
 fn run(cases: impl IntoIterator<Item = Case>) {
-    let control = admitted::Control::new();
+    let control = admitted::Control::shared();
     let mut failures = Vec::new();
     for case in cases {
-        observe(&control, case, &mut failures);
+        observe(control, case, &mut failures);
     }
     assert!(
         failures.is_empty(),
@@ -543,107 +638,158 @@ fn run(cases: impl IntoIterator<Item = Case>) {
     );
 }
 
-#[test]
-fn admitted_control_retains_every_source_owned_tier() {
-    let control = admitted::Control::new();
-    assert_eq!(CONTROL, specimen!(1));
-    for tier in [Tier::Mor, Tier::Gra, Tier::Com, Tier::Eng, Tier::Xnote] {
-        control.edit(tier);
-    }
-}
+// Test concurrency talkbank-parser-tests-dependent-composition-corpus-isolation: all five policy
+// families share one immutable admitted control per process. Each case owns its candidate, parser,
+// source/CST bundle and completed review; computed findings are borrowed rather than revalidated.
 
+// Test state talkbank-parser-tests-dependent-composition-corpus-state: immutable authored E330
+// cases are admitted as exact control-owned edits. One native parse/CST and consuming model review
+// provide actual grammar, source bounds, recovery and alignment facts; no mutable files, caches or
+// external processes are created.
+
+/// Guards: MOR recovery retains healthy neighbors and taints only its actual MOR domain
+/// Kind: contract
+/// Not a type: Closed Policy/GraFault/TextTier payloads derive the selected tier and forbid
+///   contradictory setup. ParsedCandidate owns one producing model/CST/findings bundle, then
+///   consumes it into ReviewedCandidate retaining native facts and ModelReview computations. The
+///   two E330 malformed MOR bodies must retain an unparsed slot while preserving independent
+///   GRA/text tiers and exact source-local refusal behavior.
+/// State: [talkbank-parser-tests-dependent-composition-corpus-state]
+/// Concurrency: [talkbank-parser-tests-dependent-composition-corpus-isolation]
 #[test]
 fn morphology_recovery_keeps_healthy_tiers_and_only_mor_taint() {
     run([
         Case {
-            tier: Tier::Mor,
             replacement: "middle .",
-            fixture: specimen!(2),
+            fixture: specimen!("a-mor-item-without-its-pos-separator-between-healthy-tiers.cha"),
             policy: Policy::Mor,
         },
         Case {
-            tier: Tier::Mor,
             replacement: "co| .",
-            fixture: specimen!(3),
+            fixture: specimen!("a-mor-item-without-its-stem-between-healthy-tiers.cha"),
             policy: Policy::Mor,
         },
     ]);
 }
 
+/// Guards: Structural GRA recovery preserves source and distinguishes native versus document
+///   diagnostics
+/// Kind: contract
+/// Not a type: Closed Policy/GraFault/TextTier payloads derive the selected tier and forbid
+///   contradictory setup. ParsedCandidate owns one producing model/CST/findings bundle, then
+///   consumes it into ReviewedCandidate retaining native facts and ModelReview computations. The
+///   missing/nonnumeric E330 indices must have actual native recovery, explicit raw document
+///   retention and the expected strict-fragment rejection.
+/// State: [talkbank-parser-tests-dependent-composition-corpus-state]
+/// Concurrency: [talkbank-parser-tests-dependent-composition-corpus-isolation]
 #[test]
 fn structural_gra_recovery_distinguishes_native_document_and_fragment() {
     run([
         Case {
-            tier: Tier::Gra,
             replacement: "|0|ROOT 2|1|PUNCT",
-            fixture: specimen!(4),
-            policy: Policy::GraIndexDeletion,
+            fixture: specimen!("a-missing-gra-index-beside-healthy-mor.cha"),
+            policy: Policy::Gra(GraFault::IndexDeletion),
         },
         Case {
-            tier: Tier::Gra,
             replacement: "bad|0|ROOT 2|1|PUNCT",
-            fixture: specimen!(12),
-            policy: Policy::GraError,
+            fixture: specimen!("a-nonnumeric-gra-index-creates-native-error-recovery.cha"),
+            policy: Policy::Gra(GraFault::Structural),
         },
     ]);
 }
 
+/// Guards: Lexically invalid GRA indices retain later relations without exposing a partial graph
+/// Kind: contract
+/// Not a type: Closed Policy/GraFault/TextTier payloads derive the selected tier and forbid
+///   contradictory setup. ParsedCandidate owns one producing model/CST/findings bundle, then
+///   consumes it into ReviewedCandidate retaining native facts and ModelReview computations. The
+///   zero/oversized E330 index bytes must preserve their healthy native carrier, exact index code
+///   and GRA-only taint while rejecting graph construction.
+/// State: [talkbank-parser-tests-dependent-composition-corpus-state]
+/// Concurrency: [talkbank-parser-tests-dependent-composition-corpus-isolation]
 #[test]
 fn lexical_gra_rejection_keeps_later_relation_and_only_gra_taint() {
     run([
         Case {
-            tier: Tier::Gra,
             replacement: "0|0|ROOT 2|1|PUNCT",
-            fixture: specimen!(5),
-            policy: Policy::GraLexical(ErrorCode::InvalidGrammarIndex),
+            fixture: specimen!("a-zero-gra-index-followed-by-an-intact-relation.cha"),
+            policy: Policy::Gra(GraFault::ZeroIndex),
         },
         Case {
-            tier: Tier::Gra,
             replacement: "99999999999999999999999|0|ROOT 2|1|PUNCT",
-            fixture: specimen!(6),
-            policy: Policy::GraLexical(ErrorCode::MalformedGrammarRelation),
+            fixture: specimen!("an-overflowing-gra-index-followed-by-an-intact-relation.cha"),
+            policy: Policy::Gra(GraFault::OversizedIndex),
         },
     ]);
 }
 
+/// Guards: Unreadable COM ENG and user text retain source markers without alignment taint
+/// Kind: contract
+/// Not a type: Closed Policy/GraFault/TextTier payloads derive the selected tier and forbid
+///   contradictory setup. ParsedCandidate owns one producing model/CST/findings bundle, then
+///   consumes it into ReviewedCandidate retaining native facts and ModelReview computations. The
+///   three actual NAK-prefixed E330 bodies must emit exactly one fault-local E316, preserve
+///   neighboring tiers and avoid duplicate semantic or empty-tier findings.
+/// State: [talkbank-parser-tests-dependent-composition-corpus-state]
+/// Concurrency: [talkbank-parser-tests-dependent-composition-corpus-isolation]
 #[test]
-fn free_text_recovery_preserves_independent_tiers_and_conservative_health() {
+fn free_text_recovery_preserves_independent_tiers_and_taints_no_alignment_domain() {
     run([
         Case {
-            tier: Tier::Com,
             replacement: "\u{15}middle comment",
-            fixture: specimen!(7),
-            policy: Policy::TextRecovery,
+            fixture: specimen!("a-comment-body-beginning-with-a-bare-bullet-opener.cha"),
+            policy: Policy::TextRecovery(TextTier::Com),
         },
         Case {
-            tier: Tier::Eng,
             replacement: "\u{15}middle translation",
-            fixture: specimen!(8),
-            policy: Policy::TextRecovery,
+            fixture: specimen!("a-translation-body-beginning-with-a-bare-bullet-opener.cha"),
+            policy: Policy::TextRecovery(TextTier::Eng),
         },
         Case {
-            tier: Tier::Xnote,
             replacement: "\u{15}middle café",
-            fixture: specimen!(9),
-            policy: Policy::TextRecovery,
+            fixture: specimen!("a-user-defined-body-beginning-with-a-bare-bullet-opener.cha"),
+            policy: Policy::TextRecovery(TextTier::Xnote),
         },
     ]);
 }
 
+/// Guards: Empty optional text retains its source slot and semantic empty-content diagnosis
+/// Kind: contract
+/// Not a type: Closed Policy/GraFault/TextTier payloads derive the selected tier and forbid
+///   contradictory setup. ParsedCandidate owns one producing model/CST/findings bundle, then
+///   consumes it into ReviewedCandidate retaining native facts and ModelReview computations. The
+///   COM/user E330 empty bodies must remain syntactically healthy, preserve their slots and yield
+///   source-local EmptyDependentTier without recovery taint.
+/// State: [talkbank-parser-tests-dependent-composition-corpus-state]
+/// Concurrency: [talkbank-parser-tests-dependent-composition-corpus-isolation]
 #[test]
 fn empty_text_is_retained_for_validation_without_parse_taint() {
     run([
         Case {
-            tier: Tier::Com,
             replacement: "",
-            fixture: specimen!(10),
-            policy: Policy::EmptyText,
+            fixture: specimen!("an-empty-comment-keeps-parsed-provenance-until-validation.cha"),
+            policy: Policy::EmptyText(TextTier::Com),
         },
         Case {
-            tier: Tier::Xnote,
             replacement: "",
-            fixture: specimen!(11),
-            policy: Policy::EmptyText,
+            fixture: specimen!("an-empty-user-defined-tier-keeps-its-label-until-validation.cha"),
+            policy: Policy::EmptyText(TextTier::Xnote),
         },
     ]);
 }
+
+/// The count checks of the five tier pairs the removed
+/// `ChatFile::validate_alignments` gate ran (main tier to `%mor`, `%mor` to
+/// `%gra`, main tier to `%pho`, `%mod` and `%sin`), as full validation
+/// reports them.
+const MAIN_TIER_COUNT_CODES: [talkbank_model::ErrorCode; 9] = [
+    talkbank_model::ErrorCode::MorCountMismatchTooFew,
+    talkbank_model::ErrorCode::MorCountMismatchTooMany,
+    talkbank_model::ErrorCode::MorGraCountMismatch,
+    talkbank_model::ErrorCode::PhoCountMismatchTooFew,
+    talkbank_model::ErrorCode::PhoCountMismatchTooMany,
+    talkbank_model::ErrorCode::ModCountMismatchTooFew,
+    talkbank_model::ErrorCode::ModCountMismatchTooMany,
+    talkbank_model::ErrorCode::SinCountMismatchTooFew,
+    talkbank_model::ErrorCode::SinCountMismatchTooMany,
+];

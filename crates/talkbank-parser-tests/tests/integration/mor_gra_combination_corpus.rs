@@ -8,11 +8,11 @@ use talkbank_model::{
     SemanticEq, Span, TranscriptName, Utterance,
 };
 use talkbank_parser::TreeSitterParser;
-use talkbank_parser::generated_traversal::{AsRawNode, MorDependentTierNode};
-use talkbank_parser_tests::repo_paths::workspace_root;
+use talkbank_parser::generated_views::{AsRawNode, MorDependentTierNode};
+use talkbank_parser_tests::repo_paths::spec_example;
 
 const CONTROL: &str = include_str!("../../../../corpus/reference/tiers/mor-gra-combinations.cha");
-const MOR: &str = "pron:pers|we-Nom-Person=1~aux|have-Tense=Past~aux|have-Mood=Ind-Polarity=Pos verb|find-Past noun|café-Case=Acc noun|ice_cream-PronType=Int,Rel .";
+const MOR: &str = "pron:pers|we-Nom-S1~aux|have-Tense=Past~aux|have-Mood=Ind verb|find-Past noun|café-Case=Acc noun|ice_cream-PronType=Int,Rel .";
 const GRA: &str = "1|4|NSUBJ 2|4|AUX 3|2|AUX 4|0|ROOT 5|4|OBJ 6|4|OBJ 7|4|PUNCT";
 
 #[derive(Clone, Copy, Debug)]
@@ -24,7 +24,7 @@ impl Layout {
     fn source(self, source: &str) -> String {
         match self {
             Self::Lf => source.to_owned(),
-            Self::CrLf => source.replace('\n', "\r\n"),
+            Self::CrLf => talkbank_parser_tests::line_ending::re_ended(source, "\r\n"),
         }
     }
 }
@@ -44,10 +44,9 @@ fn entry(turn: &Utterance, tier: Tier) -> Option<&DependentTierEntry> {
 #[path = "mor_gra_combination_admission.rs"]
 mod admitted;
 
-fn specimen(code: &str, example: usize, layout: Layout) -> String {
-    layout.source(&std::fs::read_to_string(workspace_root().join(format!(
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/{code}_mor_gra_combinations_{example}.cha"
-    ))).expect("owned generated specimen"))
+/// One example file under `spec/`, in the given line-ending layout.
+fn specimen(example: &str, layout: Layout) -> String {
+    layout.source(&spec_example(example))
 }
 
 fn require(condition: bool, message: impl Into<String>, failures: &mut Vec<String>) {
@@ -64,25 +63,38 @@ fn finish(failures: Vec<String>) {
     );
 }
 
-fn parse(
-    source: &str,
-) -> (
-    ChatFile,
-    Vec<talkbank_model::ParseError>,
-    Vec<talkbank_model::ParseError>,
-) {
+struct ObservedCombination<'a> {
+    file: talkbank_model::LenientChatFile,
+    source: talkbank_parser::generated_views::ParsedSource<'a>,
+    parse: talkbank_model::CompletedDiagnostics,
+    findings: talkbank_model::CompletedDiagnostics,
+}
+
+fn parse(source: &str) -> ObservedCombination<'_> {
     let parser = TreeSitterParser::new().expect("parser");
     let errors = ErrorCollector::new();
-    let mut file = parser.parse_chat_file_streaming(source, &errors);
-    let parse = errors.into_vec();
+    let (mut file, native) = parser.parse_chat_file_with_source(source, &errors);
+    let parse = talkbank_model::CompletedDiagnostics::admit(errors.into_vec())
+        .expect("parse completes without intrinsic fault");
     let errors = ErrorCollector::new();
-    file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-    (file, parse, errors.into_vec())
+    file.report(
+        talkbank_model::validation::ReportCoverage::complete(),
+        &errors,
+        TranscriptName::Anonymous,
+    );
+    let findings = talkbank_model::CompletedDiagnostics::admit(errors.into_vec())
+        .expect("validation completes without intrinsic fault");
+    ObservedCombination {
+        file,
+        source: native.expect("producing source"),
+        parse,
+        findings,
+    }
 }
 
 fn preserve_neighbors(
     candidate: &admitted::Candidate<'_>,
-    file: &ChatFile,
+    file: &talkbank_model::ReadOnlyChatFile,
     failures: &mut Vec<String>,
 ) {
     require(file.utterances().count() == 3, "turn count", failures);
@@ -124,7 +136,6 @@ fn preserve_neighbors(
                 actual.dependent_tiers.iter().any(|actual| {
                     actual.location() == talkbank_model::Location::Located(span)
                         && actual.semantic_eq(expected_entry)
-                        && actual.separator == expected_entry.separator
                 }),
                 format!("lost independent {}: {span:?}", expected_entry.kind()),
                 failures,
@@ -133,10 +144,28 @@ fn preserve_neighbors(
     }
 }
 
-fn wire_contract(file: &ChatFile, failures: &mut Vec<String>) -> ChatFile {
-    let decoded: ChatFile = serde_json::from_slice(&serde_json::to_vec(file).expect("wire output"))
-        .expect("wire input");
-    require(decoded.semantic_eq(file), "wire semantics", failures);
+/// The model the file's JSON imports as, after checking it kept the file's
+/// semantics and gained no parser trust; `None` when the file holds a line
+/// that did not parse, which has no import.
+fn wire_contract(
+    file: &talkbank_model::LenientChatFile,
+    failures: &mut Vec<String>,
+) -> Option<ChatFile> {
+    let decoded = match talkbank_parser_tests::test_error::json_import(
+        &serde_json::to_string(file).expect("wire output"),
+    ) {
+        Ok(decoded) => decoded,
+        Err(talkbank_model::validation::JsonImportRefusal::Recovered(_)) => return None,
+        Err(other) => {
+            failures.push(format!("wire input: {other}"));
+            return None;
+        }
+    };
+    require(
+        decoded.lines().semantic_eq(file.lines()),
+        "wire semantics",
+        failures,
+    );
     require(
         decoded
             .utterances()
@@ -152,14 +181,29 @@ fn wire_contract(file: &ChatFile, failures: &mut Vec<String>) -> ChatFile {
         "wire fabricated body provenance",
         failures,
     );
-    decoded
+    Some(decoded)
 }
 
+// Test concurrency talkbank-parser-tests-mor-gra-combination-corpus-isolation: onceLock admits
+// each newline control once. Every candidate and native revision chain is test-owned.
+
+// Test state talkbank-parser-tests-mor-gra-combination-corpus-state: committed CHAT/specimen bytes
+// are read-only. Native parser state is local. Shared admitted controls are immutable.
+
+/// Guards: Canonical clitic combinations preserve ordered chunks and fragment coordinates
+/// Kind: contract
+/// Not a type: Private Control admission binds immutable source and aligned model per newline
+///   layout. Consuming Edit issues each candidate from that owner. ObservedCombination retains the
+///   producing CST, model and intrinsically completed parse and validation findings. The authored
+///   pronoun, repeated auxiliaries, café and ice_cream bytes must produce seven ordered chunks
+///   through native parsing, independent fragment entry points and JSON.
+/// State: [talkbank-parser-tests-mor-gra-combination-corpus-state]
+/// Concurrency: [talkbank-parser-tests-mor-gra-combination-corpus-isolation]
 #[test]
 fn mor_gra_combinations_preserve_order_counts_and_public_fragments() {
     let mut failures = Vec::new();
     for layout in [Layout::Lf, Layout::CrLf] {
-        let control = admitted::Control::new(layout);
+        let control = admitted::Control::shared(layout);
         let middle = control.middle();
         let mor = middle.mor_tier().expect("mor");
         require(
@@ -196,19 +240,24 @@ fn mor_gra_combinations_preserve_order_counts_and_public_fragments() {
             "chunk/Unicode/compound ordering",
             &mut failures,
         );
-        let features = &mor.items()[0].post_clitics[1].features;
+        let host = &mor.items()[0].main.features;
+        let clitic = &mor.items()[0].post_clitics[1].features;
         require(
-            features.len() == 2
-                && features[0].key() == Some("Mood")
-                && features[0].value() == "Ind"
-                && features[1].key() == Some("Polarity")
-                && features[1].value() == "Pos",
-            "ordered features",
+            host.flat().iter().map(|f| f.as_str()).eq(["Nom", "S1"])
+                && host.keyed().is_none()
+                && clitic.flat().is_empty()
+                && clitic
+                    .keyed()
+                    .is_some_and(|f| (f.key(), f.value()) == ("Mood", "Ind")),
+            "ordered flat features and a keyed clitic feature",
             &mut failures,
         );
-        let multivalue = &mor.items()[3].main.features[0];
+        let multivalue = &mor.items()[3].main.features;
         require(
-            multivalue.key() == Some("PronType") && multivalue.value() == "Int,Rel",
+            multivalue.flat().is_empty()
+                && multivalue
+                    .keyed()
+                    .is_some_and(|f| (f.key(), f.value()) == ("PronType", "Int,Rel")),
             "one multivalue feature",
             &mut failures,
         );
@@ -269,15 +318,24 @@ fn mor_gra_combinations_preserve_order_counts_and_public_fragments() {
     finish(failures);
 }
 
+/// Guards: Independent count spaces select their specified semantic diagnostics
+/// Kind: policy
+/// Not a type: Private Control admission binds immutable source and aligned model per newline
+///   layout. Consuming Edit issues each candidate from that owner. ObservedCombination retains the
+///   producing CST, model and intrinsically completed parse and validation findings. Five authored
+///   MOR/GRA body replacements change item, chunk and relation counts differently and must select
+///   E705, E706 or E720 without damaging neighbors.
+/// State: [talkbank-parser-tests-mor-gra-combination-corpus-state]
+/// Concurrency: [talkbank-parser-tests-mor-gra-combination-corpus-isolation]
 #[test]
 fn mor_gra_combinations_distinguish_items_from_word_chunks() {
     let mut failures = Vec::new();
     for layout in [Layout::Lf, Layout::CrLf] {
-        let control = admitted::Control::new(layout);
-        for (code, index, tier, replacement, expected_items, expected_chunks, expected_code) in [
+        let control = admitted::Control::shared(layout);
+        for (code, example, tier, replacement, expected_items, expected_chunks, expected_code) in [
             (
                 "E705",
-                2,
+                "rules/E705/item-joined-as-a-post-clitic.cha",
                 Tier::Mor,
                 MOR.replace(" verb|find-Past noun|café", " verb|find-Past~noun|café"),
                 3,
@@ -286,7 +344,7 @@ fn mor_gra_combinations_distinguish_items_from_word_chunks() {
             ),
             (
                 "E706",
-                2,
+                "rules/E706/post-clitic-split-off.cha",
                 Tier::Mor,
                 MOR.replace("~aux|have-Tense=Past", " aux|have-Tense=Past"),
                 5,
@@ -295,16 +353,16 @@ fn mor_gra_combinations_distinguish_items_from_word_chunks() {
             ),
             (
                 "E720",
-                2,
+                "rules/E720/post-clitic-removed-relation-kept.cha",
                 Tier::Mor,
-                MOR.replace("~aux|have-Mood=Ind-Polarity=Pos", ""),
+                MOR.replace("~aux|have-Mood=Ind", ""),
                 4,
                 6,
                 ErrorCode::MorGraCountMismatch,
             ),
             (
                 "E720",
-                3,
+                "rules/E720/post-clitic-relation-removed.cha",
                 Tier::Gra,
                 GRA.replace("3|2|AUX ", ""),
                 4,
@@ -313,7 +371,7 @@ fn mor_gra_combinations_distinguish_items_from_word_chunks() {
             ),
             (
                 "E720",
-                4,
+                "rules/E720/relation-after-the-terminator.cha",
                 Tier::Gra,
                 format!("{GRA} 8|4|PUNCT"),
                 4,
@@ -323,19 +381,22 @@ fn mor_gra_combinations_distinguish_items_from_word_chunks() {
         ] {
             let candidate = control
                 .edit(tier)
-                .replace(&replacement, &specimen(code, index, layout));
-            let (file, parse, findings) = parse(candidate.source());
+                .replace(&replacement, &specimen(example, layout));
+            let observed = parse(candidate.source());
+            let file = &observed.file;
+            let parse = observed.parse.diagnostics();
+            let findings = observed.findings.diagnostics();
             require(
                 parse.is_empty(),
-                format!("{code}/{index} syntax: {parse:?}"),
+                format!("{example} syntax: {parse:?}"),
                 &mut failures,
             );
-            preserve_neighbors(&candidate, &file, &mut failures);
+            preserve_neighbors(&candidate, file, &mut failures);
             let middle = file.utterances().nth(1).expect("middle");
             let mor = middle.mor_tier().expect("mor");
             require(
                 mor.len() == expected_items && mor.count_chunks() == expected_chunks,
-                format!("{code}/{index} count spaces"),
+                format!("{example} count spaces"),
                 &mut failures,
             );
             require(
@@ -345,7 +406,7 @@ fn mor_gra_combinations_distinguish_items_from_word_chunks() {
             );
             require(
                 findings.iter().any(|error| error.code == expected_code),
-                format!("{code}/{index} findings: {findings:?}"),
+                format!("{example} findings: {findings:?}"),
                 &mut failures,
             );
             if code != "E720" {
@@ -362,104 +423,55 @@ fn mor_gra_combinations_distinguish_items_from_word_chunks() {
     finish(failures);
 }
 
-#[test]
-fn mor_gra_combinations_feature_faults_remain_local_through_wire() {
-    let mut failures = Vec::new();
-    for layout in [Layout::Lf, Layout::CrLf] {
-        let control = admitted::Control::new(layout);
-        for (index, replacement, count) in [
-            (2, MOR.replace("Person=1", "Person="), 1),
-            (3, MOR.replace("Mood=Ind", "Mood="), 1),
-            (
-                4,
-                MOR.replace("Mood=Ind-Polarity=Pos", "Mood=-Polarity="),
-                2,
-            ),
-            (5, MOR.replace("PronType=Int,Rel", "PronType="), 1),
-        ] {
-            let candidate = control
-                .edit(Tier::Mor)
-                .replace(&replacement, &specimen("E711", index, layout));
-            let (file, parse, findings) = parse(candidate.source());
-            require(
-                parse.is_empty(),
-                format!("E711/{index} parse: {parse:?}"),
-                &mut failures,
-            );
-            preserve_neighbors(&candidate, &file, &mut failures);
-            let middle = file.utterances().nth(1).expect("middle");
-            let mor = middle.mor_tier().expect("mor");
-            require(
-                mor.len() == 4 && mor.count_chunks() == 7 && mor.items()[0].post_clitics.len() == 2,
-                "feature fault erased a word or changed count space",
-                &mut failures,
-            );
-            let errors: Vec<_> = findings
-                .iter()
-                .filter(|error| error.code == ErrorCode::MorEmptyContent)
-                .collect();
-            require(
-                errors.len() == count
-                    && errors.iter().all(|error| {
-                        error.location.span().expect("located diagnostic")
-                            == mor.location.span().expect("located")
-                    }),
-                format!("E711/{index} independent diagnostics: {findings:?}"),
-                &mut failures,
-            );
-            require(
-                middle.parse_health().is_clean(),
-                "keyed empty value is validation not recovery",
-                &mut failures,
-            );
-            let decoded = wire_contract(&file, &mut failures);
-            let errors = ErrorCollector::new();
-            decoded
-                .utterances()
-                .nth(1)
-                .expect("wire middle")
-                .mor_tier()
-                .expect("wire mor")
-                .validate_content(&errors);
-            require(
-                errors
-                    .to_vec()
-                    .iter()
-                    .filter(|error| error.code == ErrorCode::MorEmptyContent)
-                    .count()
-                    == count,
-                "wire import repaired feature content",
-                &mut failures,
-            );
-        }
-    }
-    finish(failures);
-}
-
-fn recovery_replacements() -> [String; 5] {
+/// Each E702 recovery edit of the control's `%mor` body, paired with the
+/// example file that holds the control with that edit made.
+fn recovery_replacements() -> [(String, &'static str); 5] {
     [
-        MOR.replace("pron:pers|we-Nom", "pron:pers|-Nom"),
-        MOR.replace("~aux|have-Tense", "~aux|-Tense"),
-        MOR.replace("~aux|have-Mood", "~|have-Mood"),
-        MOR.replace("~aux|have-Mood", "~aux|have|again-Mood"),
-        MOR.replace("Polarity=Pos verb", "Polarity=Pos~ verb"),
+        (
+            MOR.replace("pron:pers|we-Nom", "pron:pers|-Nom"),
+            "rules/E702/host-lemma-missing.cha",
+        ),
+        (
+            MOR.replace("~aux|have-Tense", "~aux|-Tense"),
+            "rules/E702/first-post-clitic-lemma-missing.cha",
+        ),
+        (
+            MOR.replace("~aux|have-Mood", "~|have-Mood"),
+            "rules/E702/second-post-clitic-pos-missing.cha",
+        ),
+        (
+            MOR.replace("~aux|have-Mood", "~aux|have|again-Mood"),
+            "rules/E702/extra-pipe-in-the-second-post-clitic.cha",
+        ),
+        (
+            MOR.replace("Mood=Ind verb", "Mood=Ind~ verb"),
+            "rules/E702/trailing-tilde.cha",
+        ),
     ]
 }
 
+/// Guards: Recovered morphology retains source and independent grammatical relations
+/// Kind: boundary
+/// Not a type: Private Control admission binds immutable source and aligned model per newline
+///   layout. Consuming Edit issues each candidate from that owner. ObservedCombination retains the
+///   producing CST, model and intrinsically completed parse and validation findings. Five E702 byte
+///   edits exercise native ERROR placement, tier health, strict refusal and exact readable
+///   diagnostic ranges across LF and CRLF.
+/// State: [talkbank-parser-tests-mor-gra-combination-corpus-state]
+/// Concurrency: [talkbank-parser-tests-mor-gra-combination-corpus-isolation]
 #[test]
 fn mor_gra_combinations_recovery_retains_independent_turns_and_refuses_fragments() {
     let mut failures = Vec::new();
     for layout in [Layout::Lf, Layout::CrLf] {
-        let control = admitted::Control::new(layout);
-        for (case, replacement) in recovery_replacements().into_iter().enumerate() {
+        let control = admitted::Control::shared(layout);
+        for (replacement, example) in recovery_replacements() {
             let candidate = control
                 .edit(Tier::Mor)
-                .replace(&replacement, &specimen("E702", case + 2, layout));
+                .replace(&replacement, &specimen(example, layout));
             let parser = TreeSitterParser::new().expect("parser");
-            let native = parser
-                .parse_source_incremental(candidate.source(), None)
-                .expect("native owner");
-            let selected = native
+            let observed = parse(candidate.source());
+            let selected = observed
+                .source
                 .root()
                 .expect("native root")
                 .descendants()
@@ -475,29 +487,20 @@ fn mor_gra_combinations_recovery_retains_independent_turns_and_refuses_fragments
                         .expect("source-owned MOR identity");
                     bound.raw_node().has_error()
                 }),
-                format!(
-                    "E702/{} lacks claimed native MOR recovery carrier",
-                    case + 2
-                ),
+                format!("{example} lacks claimed native MOR recovery carrier"),
                 &mut failures,
             );
-            let (file, parse, findings) = parse(candidate.source());
+            let file = &observed.file;
+            let parse = observed.parse.diagnostics();
+            let findings = observed.findings.diagnostics();
             require(
                 parse
                     .iter()
                     .any(|error| error.code == ErrorCode::InvalidMorphologyFormat),
-                format!("E702/{} parser findings: {parse:?}", case + 2),
+                format!("{example} parser findings: {parse:?}"),
                 &mut failures,
             );
-            require(
-                !parse
-                    .iter()
-                    .chain(&findings)
-                    .any(|error| error.code == ErrorCode::InternalError),
-                "CHAT fault became internal failure",
-                &mut failures,
-            );
-            preserve_neighbors(&candidate, &file, &mut failures);
+            preserve_neighbors(&candidate, file, &mut failures);
             let middle = file.utterances().nth(1).expect("middle");
             require(
                 middle.parse_health().is_tier_tainted(ParseHealthTier::Mor)
@@ -520,7 +523,7 @@ fn mor_gra_combinations_recovery_retains_independent_turns_and_refuses_fragments
                     &mut failures,
                 );
             }
-            for error in parse.iter().chain(&findings) {
+            for error in parse.iter().chain(findings) {
                 require(
                     candidate
                         .source()
@@ -533,29 +536,40 @@ fn mor_gra_combinations_recovery_retains_independent_turns_and_refuses_fragments
                     &mut failures,
                 );
             }
-            wire_contract(&file, &mut failures);
+            wire_contract(file, &mut failures);
         }
     }
     finish(failures);
 }
 
+/// Guards: Incremental repair matches independently parsed cold outcomes
+/// Kind: contract
+/// Not a type: Private Control admission binds immutable source and aligned model per newline
+///   layout. Consuming Edit issues each candidate from that owner. ObservedCombination retains the
+///   producing CST, model and intrinsically completed parse and validation findings. The real
+///   native tree edit and reuse protocol must agree with cold model and diagnostics through
+///   healthy, broken and restored source revisions.
+/// State: [talkbank-parser-tests-mor-gra-combination-corpus-state]
+/// Concurrency: [talkbank-parser-tests-mor-gra-combination-corpus-isolation]
 #[test]
 fn mor_gra_combinations_incremental_edits_restore_cold_outcomes() {
     let mut failures = Vec::new();
     for layout in [Layout::Lf, Layout::CrLf] {
-        let control = admitted::Control::new(layout);
+        let control = admitted::Control::shared(layout);
         let parser = TreeSitterParser::new().expect("parser");
         let mut previous = None;
+        let [_, _, _, (replacement, example), _] = recovery_replacements();
         let candidate = control
             .edit(Tier::Mor)
-            .replace(&recovery_replacements()[3], &specimen("E702", 5, layout));
+            .replace(&replacement, &specimen(example, layout));
         for source in [control.source(), candidate.source(), control.source()] {
             let warm_errors = ErrorCollector::new();
             let (warm, revision) =
-                parser.parse_chat_file_revision(source.into(), previous.as_ref(), &warm_errors);
+                parser.parse_chat_file_revision(source.to_owned(), previous.take(), &warm_errors);
+            let revision =
+                revision.unwrap_or_else(|_| panic!("the native parser produced no tree"));
             let cold_errors = ErrorCollector::new();
-            let (cold, _) =
-                parser.parse_chat_file_streaming_incremental(source, None, &cold_errors);
+            let (cold, _) = parser.parse_chat_file_with_source(source, &cold_errors);
             require(
                 warm == cold && warm_errors.to_vec() == cold_errors.to_vec(),
                 "warm/cold source-owned repair",

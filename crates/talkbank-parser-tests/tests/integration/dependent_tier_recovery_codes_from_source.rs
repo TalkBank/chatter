@@ -20,7 +20,7 @@
 //! and so was junk after a well-formed `%gra` relation. E710 has one honest
 //! producer, the typed relation parser (E710.md); an ERROR inside any tier
 //! is the generic E316 unless a rule about its TEXT applies (E258 for a
-//! main-tier double comma, E760 for a `%mor` item with an empty part of speech). Every
+//! main-tier double comma, E702 for an unreadable `%mor` item). Every
 //! row names every code the file reports.
 
 use talkbank_parser_tests::from_source::{Rules, diagnostics_of};
@@ -35,24 +35,30 @@ fn file(tier: &str) -> String {
 
 /// Each row: the tier line and every code the file reports, sorted.
 const ROWS: &[(&str, &[&str])] = &[
-    // The substring `%gra:` inside an `%eng` body's recovery node is E316,
-    // beside E330 for the content node the reader does not have.
-    ("%eng:\t\u{15}has %gra: inside", &["E316", "E330"]),
+    // An `%eng` body that cannot be read is one E316, at its first NAK that
+    // does not begin a media bullet, whatever substring (here `%gra:`) the
+    // body contains.
+    ("%eng:\t\u{15}has %gra: inside", &["E316"]),
     // The same inside a `%x` tier.
-    ("%xfoo:\t\u{15}with %gra: text", &["E316", "E330"]),
+    ("%xfoo:\t\u{15}with %gra: text", &["E316"]),
     // Junk after a well-formed relation is E316 at the junk, not E710.
     // Parse rejection and retained raw-model invalidity each report E316.
     ("%gra:\t1|0|ROOT %gra: x", &["E316", "E316", "E604"]),
     // E258 governs main-tier separator structure, not opaque dependent text.
-    ("%eng:\t\u{15}one,,two", &["E316", "E330"]),
+    ("%eng:\t\u{15}one,,two", &["E316"]),
     // The substring `%mor:` inside an `%eng` body, beside a token that would
-    // be a `%mor` item with an empty part of speech, is still E316: E760 is
+    // be a `%mor` item with an empty part of speech, is still E316: E702 is
     // about `%mor` tiers, and this is not one.
-    ("%eng:\t\u{15}note %mor: |bad text", &["E316", "E330"]),
+    ("%eng:\t\u{15}note %mor: |bad text", &["E316"]),
 ];
 
 /// The code a dependent tier's recovery ERROR gets does not depend on a
 /// substring the tier's text happens to contain.
+/// Guards: dependent-tier recovery keeps tier-owned diagnostics when body text mentions other tier labels
+/// Kind: wire
+/// Not a type: A retained tier identity cannot predict which ERROR nodes the native grammar emits for NAK bytes or guarantee the diagnostic code chosen from their text.
+/// State: The Tree-sitter adapter parses five in-memory CHAT cases through the shared diagnostics owner.
+/// Concurrency: The parser and completed observations are local to this test.
 #[test]
 fn a_recovery_error_is_classified_by_its_tier_not_by_a_substring() -> Result<(), TestError> {
     for (tier, expected_codes) in ROWS {

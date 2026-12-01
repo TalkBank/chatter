@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*CHI:	Mommy's the hero .
+%mor:	propn|Mommy~aux|be-Fin-Ind-Pres-S3 det|the-Def-Art noun|hero .
+@End

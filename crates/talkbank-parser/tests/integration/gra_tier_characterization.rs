@@ -18,12 +18,8 @@
 //! Structural recovery at document dispatch reports the actual tier range;
 //! numeric rejection in a healthy carrier retains its field-specific diagnostic.
 
-use talkbank_model::ErrorCollector;
-use talkbank_model::model::{DependentTier, Line};
+use talkbank_model::model::DependentTier;
 use talkbank_parser::TreeSitterParser;
-
-/// One diagnostic: (code, span start, span end, message).
-type Diag = (String, usize, usize, String);
 
 /// A valid `%gra` line with five `index|head|relation` triples on a single
 /// utterance. Exercises the reachable path: a `Present` `gra_contents` body slot
@@ -44,67 +40,64 @@ const ZERO_INDEX_RELATION: &str = "@UTF8\n@Begin\n*CHI:\thi .\n%gra:\t0|0|ROOT\n
 const EMPTY_BODY: &str = "@UTF8\n@Begin\n*CHI:\thi .\n%gra:\t\n@End\n";
 
 /// One grammatical relation rendered as a stable structural tuple for assertions.
-fn rel_tuple(rel: &talkbank_model::model::GrammaticalRelation) -> (usize, usize, String) {
-    (rel.index, rel.head, rel.relation.as_str().to_string())
+type RelationRecord = (u32, u32, String);
+
+fn rel_tuple(rel: &talkbank_model::model::GrammaticalRelation) -> RelationRecord {
+    (
+        rel.index().get(),
+        rel.head().as_raw(),
+        rel.relation().as_str().to_string(),
+    )
 }
 
 /// Parse `input` at the streaming boundary and return, in document order, the
-/// relations of every `%gra` tier as `(index, head, relation)` tuples, whether
-/// at least one `%gra` tier was attached at all, and every collected diagnostic
+/// relations of every `%gra` tier as a separate list of structured tuples,
+/// preserving tier presence even for an empty relation list, and each diagnostic
 /// as `(code, start, end, message)`.
-fn parse_gra(input: &str) -> (Vec<(usize, usize, String)>, bool, Vec<Diag>) {
+fn parse_gra(input: &str) -> (Vec<Vec<RelationRecord>>, Vec<crate::common::DiagRecord>) {
     let parser = TreeSitterParser::new().expect("grammar loads");
-    let errors = ErrorCollector::new();
-    let chat = parser.parse_chat_file_streaming(input, &errors);
-
-    let mut relations = Vec::new();
-    let mut saw_gra_tier = false;
-    for line in chat.lines.as_slice() {
-        if let Line::Utterance(u) = line {
-            for dt in &u.dependent_tiers {
-                if let DependentTier::Gra(t) = &dt.tier {
-                    saw_gra_tier = true;
-                    relations.extend(t.relations().iter().map(rel_tuple));
-                }
-            }
-        }
-    }
-
-    let diags = errors
-        .to_vec()
-        .into_iter()
-        .map(|d| {
-            (
-                d.code.as_str().to_string(),
-                d.location.span().expect("located diagnostic").start(),
-                d.location.span().expect("located diagnostic").end(),
-                d.message,
-            )
+    let observed = crate::common::SourceObservation::observe(&parser, input);
+    let tiers = observed
+        .dependent_tiers()
+        .filter_map(|tier| {
+            let DependentTier::Gra(tier) = tier else {
+                return None;
+            };
+            Some(tier.relations().iter().map(rel_tuple).collect())
         })
         .collect();
-
-    (relations, saw_gra_tier, diags)
+    (tiers, observed.diagnostic_records())
 }
+
+// Test concurrency test-owns-source-observation-isolation: each test owns its source observation. No mutable parser
+// or model is shared across tests.
 
 /// VALID: a five-relation `%gra` line must parse to the exact ordered relation
 /// model and produce ZERO diagnostics. Pins the
 /// `NodeSlot::Present(gra_contents)` -> `extract_gra_contents` ->
 /// `NodeSlot::Present(gra_relation)` -> `parse_gra_relation` path that valid CHAT
 /// always takes.
+/// Guards: Multi-relation grammar source preserves ordered per-tier relation payloads.
+/// Kind: boundary
+/// Not a type: SourceObservation carries actual native source model and completed diagnostics.
+///   Consuming review changes its model payload to ModelReview, and raw phase operations cannot be
+///   repeated on that reviewed payload. Five actual NSUBJ ROOT OBJ ADVMOD and PUNCT relations must
+///   decode as one complete grammar tier with exact indices and heads.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [test-owns-source-observation-isolation]
 #[test]
 fn valid_multi_relation_gra_parses_byte_identical_with_zero_diagnostics() {
-    let (relations, saw_gra_tier, diags) = parse_gra(VALID_MULTI_RELATION);
+    let (relations, diags) = parse_gra(VALID_MULTI_RELATION);
 
-    assert!(saw_gra_tier, "a valid %gra line must attach a gra tier");
     assert_eq!(
         relations,
-        vec![
+        vec![vec![
             (1, 2, "NSUBJ".to_string()),
             (2, 0, "ROOT".to_string()),
             (3, 2, "OBJ".to_string()),
             (4, 2, "ADVMOD".to_string()),
             (5, 2, "PUNCT".to_string()),
-        ],
+        ]],
         "every relation must decode to its exact index|head|relation, in order"
     );
     assert!(
@@ -118,14 +111,18 @@ fn valid_multi_relation_gra_parses_byte_identical_with_zero_diagnostics() {
 /// (E709) at the relation span (30..38); file recovery keeps raw source without
 /// a parsed graph. This exercises `parse_gra_tier`
 /// relation iteration + `parse_gra_relation` rejection.
+/// Guards: Zero-index grammar source refuses parsed graph construction with precise findings.
+/// Kind: boundary
+/// Not a type: SourceObservation carries actual native source model and completed diagnostics.
+///   Consuming review changes its model payload to ModelReview, and raw phase operations cannot be
+///   repeated on that reviewed payload. The raw zero-index relation must yield no grammar tier and
+///   exactly E709 at bytes thirty through thirty-eight without E708.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [test-owns-source-observation-isolation]
 #[test]
 fn zero_index_relation_does_not_construct_a_gra_tier() {
-    let (relations, saw_gra_tier, diags) = parse_gra(ZERO_INDEX_RELATION);
+    let (relations, diags) = parse_gra(ZERO_INDEX_RELATION);
 
-    assert!(
-        !saw_gra_tier,
-        "rejected lowering must not expose a parsed graph"
-    );
     assert!(
         relations.is_empty(),
         "the rejected relation must not be recovered as a fabricated default: {relations:?}"
@@ -151,14 +148,18 @@ fn zero_index_relation_does_not_construct_a_gra_tier() {
 
 /// Empty-body structural recovery reports its source range without a graph or
 /// a fabricated relation-level diagnostic.
+/// Guards: Empty grammar source refuses parsed tier attachment at native recovery.
+/// Kind: boundary
+/// Not a type: SourceObservation carries actual native source model and completed diagnostics.
+///   Consuming review changes its model payload to ModelReview, and raw phase operations cannot be
+///   repeated on that reviewed payload. The raw empty GRA body must yield zero parsed tiers and
+///   structural E316 at bytes twenty-four through thirty without E708.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [test-owns-source-observation-isolation]
 #[test]
 fn empty_body_gra_tier_is_handled_upstream_without_a_gra_tier() {
-    let (relations, saw_gra_tier, diags) = parse_gra(EMPTY_BODY);
+    let (relations, diags) = parse_gra(EMPTY_BODY);
 
-    assert!(
-        !saw_gra_tier,
-        "an empty-body %gra line must NOT attach a gra tier (handled upstream)"
-    );
     assert!(
         relations.is_empty(),
         "no relations can exist without a gra tier: {relations:?}"

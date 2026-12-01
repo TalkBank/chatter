@@ -1,33 +1,63 @@
-//! Reconcile a document's timing evidence with its `@Media` declaration.
+//! Reconcile an edit's timing evidence with its `@Media` declaration.
 //!
-//! A timing-producing transform starts with ordinary [`ChatFile`] and ends in
-//! one of two explicit states: the document still has no timing, or it has
-//! timing and exactly one usable, linked media declaration. The timed state is
-//! the only route that removes `unlinked`, so callers cannot serialize fresh
-//! timings while forgetting the header transition.
+//! A timing-producing transform edits a transcript and ends in one of two
+//! explicit states: the document still has no timing, or it has timing and
+//! exactly one usable, linked media declaration. The timed state is the only
+//! route that removes `unlinked`, so callers cannot serialize fresh timings
+//! while forgetting the header transition.
+//!
+//! # Why the transition consumes the edit
+//!
+//! The document a timing transform hands over cannot be validated first:
+//! fresh timing beside a declaration that still says `unlinked` is exactly
+//! the contradiction this transition exists to remove. So its input is the
+//! edit in progress, a [`ChatFileEdit`], which only an admitted owner opens
+//! (`into_editable()` or `edit_copy()` on a parse, a valid transcript or a
+//! pending-timing snapshot). A recovered parse cannot open one, and a raw
+//! model reaches one only by validating first. That does not make an edit
+//! recovery-free: it lends `&mut ChatFile` (`DerefMut`, `document_mut()`),
+//! so a mutation can leave a line that did not parse, and an edit reopened
+//! from a refused one already holds such a line. The edit's admission
+//! refuses it at run time, which is why this transition can fail with
+//! [`MediaTimingError::UnreadableContent`].
+//!
+//! The transition completes the edit itself: it decides the state, rewrites
+//! the declaration when timing exists, and passes the result through the
+//! edit's own admission ([`ChatFileEdit::admit`]). Each state therefore holds
+//! the completed edit that construction validation consumes next, and reaches
+//! the writer only through [`MediaTimingState::validate`].
 
-use talkbank_model::WriteChat;
-use talkbank_model::model::{ChatFile, Header, Line, MediaStatus, MediaType, WorTimingEvidence};
+use talkbank_model::model::{
+    ChatFile, Header, Line, MediaStatus, MediaType, TranscriptName, WorTimingEvidence,
+};
+use talkbank_model::validation::{ValidChatFile, ValidationFailure};
+use talkbank_model::{
+    ChatFileEdit, EditedChatFile, ErrorFreeChatFile, ErrorSink, RecoveredContent, RuleSelection,
+};
+
+/// The completed edit each reconciled state owns: recovery-free structure
+/// awaiting construction validation.
+type CompletedEdit = ErrorFreeChatFile<EditedChatFile>;
 
 /// A document proved to contain no main-tier or `%wor` timing bullets.
 #[derive(Debug)]
-pub struct UntimedChatFile(ChatFile);
+pub struct UntimedChatFile(CompletedEdit);
 
 impl UntimedChatFile {
     /// Borrow the proved untimed document.
     pub fn as_chat_file(&self) -> &ChatFile {
-        &self.0
+        self.0.document()
     }
 }
 
 /// A timed document whose sole media declaration is usable and linked.
 #[derive(Debug)]
-pub struct LinkedMediaChatFile(ChatFile);
+pub struct LinkedMediaChatFile(CompletedEdit);
 
 impl LinkedMediaChatFile {
     /// Borrow the proved timed, media-linked document.
     pub fn as_chat_file(&self) -> &ChatFile {
-        &self.0
+        self.0.document()
     }
 }
 
@@ -50,13 +80,31 @@ impl MediaTimingState {
         }
     }
 
-    /// Serialize the reconciled document to canonical CHAT text.
-    pub fn to_chat_string(&self) -> String {
-        self.as_chat_file().to_chat_string()
+    /// Validate the reconciled document under `rules` and `name`: the only
+    /// route from either state to a transcript that may be written.
+    ///
+    /// The state holds a completed edit, so this is the edit's own
+    /// construction validation: recovery was refused once, when the
+    /// transition completed the edit, and is not looked for again.
+    ///
+    /// # Errors
+    /// The reconciled model failed validation; nothing may be written.
+    pub fn validate(
+        self,
+        rules: RuleSelection,
+        errors: &impl ErrorSink,
+        name: TranscriptName<'_>,
+    ) -> Result<ValidChatFile, ValidationFailure> {
+        let completed = match self {
+            Self::Untimed(UntimedChatFile(completed))
+            | Self::Timed(LinkedMediaChatFile(completed)) => completed,
+        };
+        completed.validate(rules, errors, name)
     }
 }
 
-/// Why a timed document could not transition to linked media.
+/// Why an edit could not leave timing reconciliation. The refused candidate
+/// is not retained: a refusal means the transform's result is not written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MediaTimingError {
     /// Timing bullets have no media timeline to index.
@@ -80,31 +128,56 @@ pub enum MediaTimingError {
         /// Typed status that contradicts successful timing.
         status: MediaStatus,
     },
+    /// The edit left a line that did not parse, so it cannot be completed.
+    #[error("the edited CHAT holds content that did not parse: {0}")]
+    UnreadableContent(RecoveredContent),
 }
 
-/// Consume a transformed document and reconcile its media/timing state.
+/// Consume a timing transform's edit, reconcile its media/timing state and
+/// complete the edit.
 ///
-/// Untimed documents remain byte-semantically unchanged. A timed document must
-/// have exactly one audio or video declaration. Its `unlinked` status is
-/// consumed by this transition; an already-linked declaration remains linked,
-/// while contradictory statuses are refused with a typed error.
-pub fn reconcile_media_timing(mut file: ChatFile) -> Result<MediaTimingState, MediaTimingError> {
-    if !has_timing_evidence(&file) {
-        return Ok(MediaTimingState::Untimed(UntimedChatFile(file)));
+/// An untimed document keeps its declaration exactly as received. A timed
+/// document must have exactly one audio or video declaration. Its `unlinked`
+/// status is consumed by this transition; an already-linked declaration
+/// remains linked, while contradictory statuses are refused with a typed
+/// error.
+///
+/// # Errors
+/// [`MediaTimingError`] when a timed document's declaration cannot be linked,
+/// or when the edit left a line that did not parse.
+pub fn reconcile_media_timing(
+    mut edit: ChatFileEdit,
+) -> Result<MediaTimingState, MediaTimingError> {
+    if !has_timing_evidence(edit.document()) {
+        return complete(edit)
+            .map(|completed| MediaTimingState::Untimed(UntimedChatFile(completed)));
     }
+    link_sole_declaration(edit.document_mut())?;
+    complete(edit).map(|completed| MediaTimingState::Timed(LinkedMediaChatFile(completed)))
+}
 
+/// The edit's own admission, the one place this transition refuses recovery.
+fn complete(edit: ChatFileEdit) -> Result<CompletedEdit, MediaTimingError> {
+    edit.admit()
+        .map_err(|refused| MediaTimingError::UnreadableContent(refused.recovered().clone()))
+}
+
+/// Make a timed document's one usable `@Media` declaration linked.
+fn link_sole_declaration(file: &mut ChatFile) -> Result<(), MediaTimingError> {
     // Retain the actual exclusive borrow while establishing uniqueness: a
     // separate count must not stand in for the declaration it purportedly proves.
     let mut declarations = file
-        .lines
+        .lines_mut()
         .as_mut_slice()
         .iter_mut()
-        .filter_map(|line| match line {
-            Line::Header { header, .. } => match header.as_mut() {
-                Header::Media(media) => Some(media),
-                _ => None,
-            },
-            Line::Utterance(_) => None,
+        .filter_map(|line| {
+            if let Line::Header(header) = line
+                && let Header::Media(media) = header.header_mut()
+            {
+                Some(media)
+            } else {
+                None
+            }
         });
     let Some(media) = declarations.next() else {
         return Err(MediaTimingError::MissingMedia);
@@ -118,7 +191,7 @@ pub fn reconcile_media_timing(mut file: ChatFile) -> Result<MediaTimingState, Me
 
     match &media.media_type {
         MediaType::Audio | MediaType::Video => {}
-        MediaType::Missing | MediaType::Unsupported(_) => {
+        MediaType::Unsupported(_) => {
             return Err(MediaTimingError::UnusableMediaType {
                 media_type: media.media_type.clone(),
             });
@@ -136,22 +209,24 @@ pub fn reconcile_media_timing(mut file: ChatFile) -> Result<MediaTimingState, Me
             });
         }
     }
-
-    Ok(MediaTimingState::Timed(LinkedMediaChatFile(file)))
+    Ok(())
 }
 
 fn has_timing_evidence(file: &ChatFile) -> bool {
-    use talkbank_model::alignment::helpers::{ContentItem, walk_content};
+    use std::ops::ControlFlow;
+    use talkbank_model::alignment::helpers::{ContentItem, try_walk_content};
 
     file.utterances().any(|utterance| {
-        let mut internal_timing = false;
-        walk_content(&utterance.main.content.content, None, &mut |item| {
-            if let ContentItem::InternalBullet(_) = item {
-                internal_timing = true;
-            }
-        });
-        internal_timing
-            || utterance.main.content.bullet.is_some()
+        let content = &utterance.main.content;
+        content.bullet.is_some()
+            || try_walk_content(&content.content, None, &mut |item| {
+                if let ContentItem::InternalBullet(_) = item {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            })
+            .is_break()
             || utterance.wor_tier().is_some_and(|tier| {
                 matches!(tier.timing_evidence(), WorTimingEvidence::Recorded(_))
             })

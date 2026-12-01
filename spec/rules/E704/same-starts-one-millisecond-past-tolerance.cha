@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	same-starts-one-millisecond-past-tolerance, audio
+*CHI:	first . 1000_1501
+*CHI:	second . 1000_2500
+@End

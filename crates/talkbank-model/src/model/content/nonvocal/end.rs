@@ -43,7 +43,9 @@ use super::NonvocalLabel;
 /// # References
 ///
 /// - [Long Nonverbal Event](https://talkbank.org/0info/manuals/CHAT.html#LongNonverbalEvent)
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct NonvocalEnd {
     /// Label used to pair begin/end boundaries.
     pub label: NonvocalLabel,
@@ -53,15 +55,6 @@ pub struct NonvocalEnd {
     #[schemars(skip)]
     pub location: crate::Location,
 }
-
-impl PartialEq for NonvocalEnd {
-    /// Equality is label-based; source span is intentionally ignored.
-    fn eq(&self, other: &Self) -> bool {
-        self.label == other.label
-    }
-}
-
-impl Eq for NonvocalEnd {}
 
 impl NonvocalEnd {
     /// Construct this marker with an admitted label and explicit source location.

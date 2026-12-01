@@ -54,7 +54,22 @@ fn assert_example_is_valid_chat(gloss: &str, symbol: &str, example: &str) {
     );
 }
 
+// Test concurrency talkbank-parser-symbol-registry-examples-isolation: each example has local
+// parsing and review state. Registry data is immutable.
+
+// Test state talkbank-parser-symbol-registry-examples-state: the example controls own native
+// parsers and completed named model reviews over immutable generated registry strings. The
+// classifier control uses only pure generated enum and Unicode values.
+
 /// Every word-attached symbol's documented example parses and validates clean.
+/// Guards: Every CA element example remains usable valid CHAT source.
+/// Kind: boundary
+/// Not a type: Generated CA symbol enums and the registry keep lexical roles disjoint. Native
+///   parsing still needs to recognize each documented usage and actual Unicode classifier mapping.
+///   Every current generated word-attached symbol example must parse and pass named alignment
+///   validation without findings.
+/// State: [talkbank-parser-symbol-registry-examples-state]
+/// Concurrency: [talkbank-parser-symbol-registry-examples-isolation]
 #[test]
 fn every_ca_element_example_is_valid_chat() {
     for element in CAElementType::ALL {
@@ -63,6 +78,14 @@ fn every_ca_element_example_is_valid_chat() {
 }
 
 /// Every paired-stretch symbol's documented example parses and validates clean.
+/// Guards: Every CA delimiter example remains usable valid CHAT source.
+/// Kind: boundary
+/// Not a type: Generated CA symbol enums and the registry keep lexical roles disjoint. Native
+///   parsing still needs to recognize each documented usage and actual Unicode classifier mapping.
+///   Every current paired-stretch symbol example must parse and pass named alignment validation
+///   without findings.
+/// State: [talkbank-parser-symbol-registry-examples-state]
+/// Concurrency: [talkbank-parser-symbol-registry-examples-isolation]
 #[test]
 fn every_ca_delimiter_example_is_valid_chat() {
     for delimiter in CADelimiterType::ALL {
@@ -88,6 +111,14 @@ fn every_ca_delimiter_example_is_valid_chat() {
 /// `parse_role`, which is what sorts it into one of these two types, and
 /// `registry.js` refuses duplicate codepoints across every symbol, so a registry
 /// whose element and delimiter sets overlap cannot be built.
+/// Guards: Unicode symbol classification inverts the generated writer mapping.
+/// Kind: boundary
+/// Not a type: Generated CA symbol enums and the registry keep lexical roles disjoint. Native
+///   parsing still needs to recognize each documented usage and actual Unicode classifier mapping.
+///   Every actual element and delimiter glyph must decode back to the exact registry variant after
+///   converting its literal scalar.
+/// State: [talkbank-parser-symbol-registry-examples-state]
+/// Concurrency: [talkbank-parser-symbol-registry-examples-isolation]
 #[test]
 fn from_char_inverts_to_symbol() {
     for element in CAElementType::ALL {

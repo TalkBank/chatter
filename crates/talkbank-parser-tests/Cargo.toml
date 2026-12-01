@@ -8,12 +8,6 @@ repository.workspace = true
 description = "Shared parser test harness and fixtures"
 publish = false
 
-[features]
-default = ["conformance"]
-# Inventory generation must compile before its generated consumer is current.
-# Normal tests retain that consumer; only the generator opts out of defaults.
-conformance = []
-
 [dependencies]
 talkbank-repo = { path = "../talkbank-repo" }
 clap = { workspace = true }
@@ -22,16 +16,12 @@ clap = { workspace = true }
 # so the main test graph does not inherit the spec loader's comrak/tera/clap.
 # Before it, this crate kept its own copy of the closed sets, and they diverged.
 talkbank-spec-vocabulary = { path = "../../spec/vocabulary", features = ["model-runtime"] }
-comrak = { workspace = true }
 insta = { workspace = true, features = ["json"] }
 regex = { workspace = true } #unified
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 shellexpand = { workspace = true }
-# `syn` parses the generated typed CST traversal to derive the mechanical
-# conformance inventory (see `conformance_inventory`). This crate is
-# `publish = false` test infrastructure, so a normal (non-dev) dep is fine and
-# lets the guard test call the generator's core function directly.
+# Test-source auditing and coverage selection parse Rust syntax.
 syn = { workspace = true, features = ["visit"] }
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 sha2 = { workspace = true }
@@ -71,15 +61,13 @@ workspace = true
 # `test = false` cargo builds and LAUNCHES each one during `cargo test`
 # purely to run zero tests, which on macOS also pays a per-binary
 # first-execution assessment. Declared explicitly so the cost is visible.
-# `bootstrap_spec_examples` is omitted deliberately: it DOES carry tests.
 #
 # The flag is target SELECTION, not a note about cost, and that has bitten
 # once: it also excludes a target from the set `--tests` chooses, so a
 # `#[test]` written inside one of these bins passes under `--bins` and is
 # invisible to the command CI runs. The answer is NOT to flip the flag per
 # bin. A bin that needs a gate puts its logic in a library module and its
-# assertion in `tests/integration/`, the way `conformance_inventory` and
-# `content_catch_alls` do; then this rule stays uniform and nobody has to
+# assertion in `tests/integration/`, the way `content_catch_alls` does; then this rule stays uniform and nobody has to
 # reason about cargo target selection to be sure a check runs.
 
 [[bin]]
@@ -115,16 +103,6 @@ test = false
 [[bin]]
 name = "compare_parsers"
 path = "src/bin/compare_parsers.rs"
-test = false
-
-[[bin]]
-name = "generate_error_corpus"
-path = "src/bin/generate_error_corpus.rs"
-test = false
-
-[[bin]]
-name = "generate_error_words"
-path = "src/bin/generate_error_words.rs"
 test = false
 
 [[bin]]
@@ -172,7 +150,3 @@ name = "validate_golden_words"
 path = "src/bin/validate_golden_words.rs"
 test = false
 
-[[bin]]
-name = "verify_error_coverage"
-path = "src/bin/verify_error_coverage.rs"
-test = false

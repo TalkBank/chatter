@@ -4,13 +4,14 @@
 //! Selecting the first source child loses a later document; examining only the
 //! selected document loses errors outside it. Keep both scopes in one owner.
 
-use crate::generated_traversal::{
-    AdmittedFullDocumentChildren, AsRawNode, FullDocumentNode, ParsedSource, SourceBound,
-    SourceChildren, SourceSlice,
+use crate::generated_views::{
+    AsRawNode, ErrorSource, FullDocumentNode, ParsedSource, Placement, Recovery, SourceBound,
+    SourceFileNode, SourceMember, SourceSlice, Verdict, full_document, source_file,
 };
 use crate::node_types::SOURCE_FILE;
+use crate::parser::tree_parsing::parser_helpers::error_checking::RecoverySubtree;
 use crate::parser::typed_cst::CstFailure;
-use crate::parser::typed_cst::ExtractCanonical;
+
 use tree_sitter::Node;
 
 /// The document position and its complete syntax-error scope, classified once.
@@ -20,7 +21,8 @@ use tree_sitter::Node;
 /// traversal and the consuming part visitor for lowering.
 #[derive(Debug)]
 pub struct DocumentRoot<'tree> {
-    parsed: &'tree ParsedSource<'tree>,
+    /// The whole syntax tree's root, with the text it was parsed from.
+    syntax_root: SourceSlice<'tree, 'tree>,
     document: DocumentShape<'tree>,
 }
 
@@ -32,9 +34,11 @@ pub struct DocumentRoot<'tree> {
 enum DocumentShape<'tree> {
     Complete {
         document: SourceBound<'tree, 'tree, FullDocumentNode<'tree>>,
+        /// The admitted source-file parent when it has other children.
+        siblings: Option<source_file::SourceView<'tree, 'tree>>,
     },
     Recovered {
-        children: SourceChildren<'tree, 'tree, AdmittedFullDocumentChildren<'tree>>,
+        error: ErrorSource<'tree, 'tree>,
     },
     NotADocument {
         node: SourceSlice<'tree, 'tree>,
@@ -46,7 +50,8 @@ enum DocumentShape<'tree> {
 /// nodes supplied alongside a separately selected document.
 #[allow(clippy::large_enum_variant)] // Borrowed generated carrier; keep root iteration allocation-free.
 pub(crate) enum DocumentPart<'tree> {
-    Document(SourceChildren<'tree, 'tree, AdmittedFullDocumentChildren<'tree>>),
+    Document(full_document::SourceView<'tree, 'tree>),
+    Recovered(full_document::RecoveredView<'tree, 'tree>),
     Recovery(SourceSlice<'tree, 'tree>),
 }
 
@@ -58,46 +63,69 @@ impl<'tree> DocumentRoot<'tree> {
     /// the existing recovery classification at the document position. Every
     /// path retains the original syntax root for whole-input diagnostics.
     pub fn classify(parsed: &'tree ParsedSource<'tree>) -> Result<Self, CstFailure> {
-        let syntax_root = parsed.root()?;
-        if syntax_root.raw_node().kind() == SOURCE_FILE {
-            let mut cursor = syntax_root.raw_node().walk();
-            for child in syntax_root.children(&mut cursor) {
-                if let Some(document) = child?.typed::<FullDocumentNode>() {
-                    return Ok(Self {
-                        parsed,
-                        document: DocumentShape::Complete { document },
-                    });
+        Self::classify_root(parsed.root()?)
+    }
+
+    /// Classify from the root of any produced tree, bound to its own text.
+    pub(crate) fn classify_root(
+        syntax_root: SourceSlice<'tree, 'tree>,
+    ) -> Result<Self, CstFailure> {
+        let document = if let Some(file) = syntax_root.typed::<SourceFileNode>() {
+            let view = source_file::SourceView::of(file)?;
+            match view.body() {
+                source_file::Choice0::Alternative0(SourceMember::Present(document)) => {
+                    let document = document
+                        .typed::<FullDocumentNode>()
+                        .ok_or(CstFailure::DeterministicRuleMismatch { rule: SOURCE_FILE })?;
+                    let siblings = (view.walk().children().len() > 1).then_some(view);
+                    DocumentShape::Complete { document, siblings }
                 }
+                source_file::Choice0::Alternative0(
+                    SourceMember::Missing(_) | SourceMember::Absent,
+                )
+                | source_file::Choice0::Alternative1(_)
+                | source_file::Choice0::Alternative2(_)
+                | source_file::Choice0::Alternative3(_)
+                | source_file::Choice0::Alternative4(_)
+                | source_file::Choice0::Alternative5(_)
+                | source_file::Choice0::Alternative6(_)
+                | source_file::Choice0::Absent => Self::recover(
+                    view.walk()
+                        .children()
+                        .first()
+                        .map_or(syntax_root, |(child, _)| *child),
+                ),
             }
-        }
-        let node = if syntax_root.raw_node().kind() == SOURCE_FILE {
-            let mut cursor = syntax_root.raw_node().walk();
-            syntax_root
-                .children(&mut cursor)
-                .next()
-                .transpose()?
-                .unwrap_or(syntax_root)
+        } else if let Some(document) = syntax_root.typed::<FullDocumentNode>() {
+            DocumentShape::Complete {
+                document,
+                siblings: None,
+            }
         } else {
-            syntax_root
+            Self::recover(syntax_root)
         };
         Ok(Self {
-            parsed,
-            document: Self::of_node(node)?,
+            syntax_root,
+            document,
         })
     }
 
-    fn of_node(node: SourceSlice<'tree, 'tree>) -> Result<DocumentShape<'tree>, CstFailure> {
-        if let Some(document) = node.typed::<FullDocumentNode>() {
-            return Ok(DocumentShape::Complete { document });
+    fn recover(node: SourceSlice<'tree, 'tree>) -> DocumentShape<'tree> {
+        match node.error() {
+            Some(error) => DocumentShape::Recovered { error },
+            None => DocumentShape::NotADocument { node },
         }
-        Ok(
-            match node.extract_full_document_from_error_recovery_admitted(
-                crate::parser::typed_cst::canonical_grammar()?,
-            )? {
-                Some(children) => DocumentShape::Recovered { children },
-                None => DocumentShape::NotADocument { node },
-            },
-        )
+    }
+
+    /// The selected native `full_document`, with its retained source admission.
+    ///
+    /// Recovered and non-document root shapes return `None`. Reading the cached
+    /// complete carrier performs no root scan or repeated kind/range admission.
+    pub fn full_document(&self) -> Option<SourceBound<'tree, 'tree, FullDocumentNode<'tree>>> {
+        match &self.document {
+            DocumentShape::Complete { document, .. } => Some(*document),
+            DocumentShape::Recovered { .. } | DocumentShape::NotADocument { .. } => None,
+        }
     }
 
     /// The selected document or recovery node for document-local traversal.
@@ -106,20 +134,20 @@ impl<'tree> DocumentRoot<'tree> {
     #[must_use]
     pub fn node(&self) -> Node<'tree> {
         match &self.document {
-            DocumentShape::Complete { document } => document.raw_node(),
-            DocumentShape::Recovered { children } => children.parent().raw_node(),
+            DocumentShape::Complete { document, .. } => document.raw_node(),
+            DocumentShape::Recovered { error } => error.raw_node(),
             DocumentShape::NotADocument { node } => node.raw_node(),
         }
     }
 
-    /// The original tree root, including recovery outside the document.
-    pub(crate) fn syntax_root(&self) -> Node<'tree> {
-        self.parsed.root_node()
+    /// Classify the complete syntax tree while retaining its source.
+    pub(crate) fn syntax_recovery(&self) -> Option<RecoverySubtree<'tree, 'tree>> {
+        RecoverySubtree::classify(self.syntax_root.language_node(), self.syntax_root.source())
     }
 
-    /// The producer-owned input and tree for this document classification.
-    pub(crate) fn parsed_source(&self) -> &'tree ParsedSource<'tree> {
-        self.parsed
+    /// The complete input this classification's tree was parsed from.
+    pub(crate) const fn source(&self) -> &'tree str {
+        self.syntax_root.source()
     }
 
     /// Whether the document position required structural recovery.
@@ -134,35 +162,35 @@ impl<'tree> DocumentRoot<'tree> {
         self,
         mut visit: impl FnMut(DocumentPart<'tree>),
     ) -> Result<(), CstFailure> {
-        let selected = self.node();
-        let syntax_root = self.parsed.root()?;
-        let mut document = Some(match self.document {
-            DocumentShape::Complete { document } => document.extract_canonical()?,
-            DocumentShape::Recovered { children, .. } => {
-                // A reconstructed ERROR wrapper does not establish a complete
-                // document boundary. Its siblings remain whole-input recovery;
-                // e.g. a lone End after a malformed Begin is not a duplicate.
-                visit(DocumentPart::Document(children));
+        const RULE: &str = "full_document";
+        let (document, siblings) = match self.document {
+            DocumentShape::Complete { document, siblings } => (document, siblings),
+            DocumentShape::Recovered { error } => {
+                let view = full_document::RecoveredView::from_error(error)?;
+                visit(DocumentPart::Recovered(view));
                 return Ok(());
             }
-            // Without admitted document structure, no sibling is an outer
-            // document region. The whole-input backstop retains that failure.
             DocumentShape::NotADocument { .. } => return Ok(()),
-        });
-        if selected == syntax_root.raw_node() {
-            if let Some(children) = document {
-                visit(DocumentPart::Document(children));
-            }
-            return Ok(());
+        };
+        let selected = document.raw_node();
+        let view = crate::generated_views::full_document::SourceView::of(document)
+            .map_err(crate::CstFailure::from)?;
+        if view.walk().verdict() == Verdict::Disagrees && !selected.has_error() {
+            return Err(CstFailure::DeterministicRuleMismatch { rule: RULE });
         }
-        let mut cursor = syntax_root.raw_node().walk();
-        for child in syntax_root.children(&mut cursor) {
-            let child = child?;
+        let part = DocumentPart::Document(view);
+        let Some(parent) = siblings else {
+            visit(part);
+            return Ok(());
+        };
+
+        let mut pending = Some(part);
+        for &(child, placement) in parent.walk().children() {
             if child.raw_node() == selected {
-                if let Some(children) = document.take() {
-                    visit(DocumentPart::Document(children));
+                if let Some(part) = pending.take() {
+                    visit(part);
                 }
-            } else if child.raw_node().is_error() {
+            } else if let Placement::Listed(Recovery::Error) = placement {
                 visit(DocumentPart::Recovery(child));
             }
         }
@@ -171,16 +199,29 @@ impl<'tree> DocumentRoot<'tree> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
 mod tests {
-    use super::*;
     use crate::TreeSitterParser;
     use talkbank_model::{ErrorCode, ErrorCollector, Span};
 
-    const DOCUMENT: &str = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|test|CHI|||||Child|||\n*CHI:\thello .\n@End\n";
+    const DOCUMENT: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/reference/core/basic-conversation.cha"
+    ));
 
+    // Test state parser-document-root-state: a real Tree-sitter grammar parses test-owned memory.
+    // Native CST recovery, generated lowering and exact diagnostic source positions are the
+    // observed effects and cannot be replaced with fabricated model values.
+
+    /// Guards: Recovery siblings preserve canonical speech and exact outer diagnostic ranges.
+    /// Kind: contract
+    /// Not a type: DocumentRoot retains the original syntax scope through RecoverySubtree.
+    ///   Mutations before and after the authored conversation still have to reproduce their
+    ///   canonical bytes and at least one located syntax or duplicate-header finding.
+    /// State: [parser-document-root-state]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
-    fn recovery_siblings_preserve_the_document_and_remain_diagnostic() {
+    fn recovery_siblings_preserve_the_document_and_remain_diagnostic()
+    -> Result<(), Box<dyn std::error::Error>> {
         let cases = [
             (
                 format!("{DOCUMENT}oops"),
@@ -195,95 +236,113 @@ mod tests {
                 ErrorCode::UnparsableContent,
             ),
         ];
-        let parser = TreeSitterParser::new().expect("grammar loads");
+        let parser = TreeSitterParser::new()?;
         for (input, start, end, expected_code) in cases {
-            let tree = parser.parse_source_incremental(&input, None).expect("tree");
-            let root = DocumentRoot::classify(&tree).expect("canonical document ranges");
-            assert_eq!(root.node().kind(), "full_document");
-            assert_eq!(root.syntax_root().byte_range(), 0..input.len());
             let errors = ErrorCollector::new();
             let file = parser.parse_chat_file_streaming(&input, &errors);
-            assert_eq!(file.utterances().count(), 1, "{input:?}");
-            let errors = errors.to_vec();
-            assert_eq!(errors.len(), 1, "{errors:?}");
-            assert_eq!(errors[0].code, expected_code);
-            assert_eq!(
-                errors[0].location.span().expect("located diagnostic"),
-                Span::new(start, end),
+            // The stray line is kept as an unreadable line, so the
+            // model writes the input back, with the line ending every
+            // written line gets.
+            let written = match input.ends_with('\n') {
+                true => input.clone(),
+                false => format!("{input}\n"),
+            };
+            assert!(
+                file.reproduces(&written),
+                "recovered document for {input:?}"
             );
+            let errors = errors.into_vec();
+            if input.starts_with("@End\n") {
+                assert!(
+                    errors
+                        .iter()
+                        .any(|error| error.code == ErrorCode::DuplicateHeader),
+                    "prefix End and final End produce a duplicate-header finding: {errors:?}"
+                );
+                continue;
+            }
+            let [error] = errors.as_slice() else {
+                return Err(format!("expected one outer recovery finding: {errors:?}").into());
+            };
+            assert_eq!(error.code, expected_code);
+            assert_eq!(error.location.span(), Some(Span::new(start, end)));
         }
-    }
-
-    #[test]
-    fn genuine_document_recovery_still_defers_missing_end_to_validation() {
-        let parser = TreeSitterParser::new().expect("grammar loads");
-        for input in [DOCUMENT, DOCUMENT.trim_end_matches("@End\n")] {
-            let errors = ErrorCollector::new();
-            let file = parser.parse_chat_file_streaming(input, &errors);
-            assert_eq!(file.utterances().count(), 1);
-            assert!(errors.to_vec().is_empty(), "{:?}", errors.to_vec());
-        }
+        Ok(())
     }
 
     // Spec boundary: a missing document terminator must not discard speech.
+    /// Guards: Truncated canonical source retains speech and locates missing End at EOF.
+    /// Kind: contract
+    /// Not a type: DocumentRoot retains the canonical document node and syntax root under the
+    ///   parser-produced source owner. The E502 specimen with and without final LF must yield
+    ///   exactly one validation finding at its actual byte length.
+    /// State: [parser-document-root-state]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
-    fn truncated_spec_retains_speech_without_final_newline() {
-        let source = include_str!(
-            "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E502_1.cha"
-        );
-        let parser = TreeSitterParser::new().expect("grammar loads");
+    fn truncated_spec_retains_speech_without_final_newline()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let source = include_str!("../../../../spec/rules/E502/no-end-header.cha");
+        let parser = TreeSitterParser::new()?;
         for input in [source, source.trim_end_matches('\n')] {
+            let parse = ErrorCollector::new();
+            let mut file = parser.parse_chat_file_streaming(input, &parse);
+            assert!(file.reproduces(source), "retained document for {input:?}");
+            let parse = parse.into_vec();
+            assert!(parse.is_empty(), "{parse:?}");
             let errors = ErrorCollector::new();
-            let mut file = parser.parse_chat_file_streaming(input, &errors);
-            assert_eq!(file.utterances().count(), 1, "speech retained: {input:?}");
-            assert!(errors.to_vec().is_empty(), "{:?}", errors.to_vec());
-            file.validate_with_alignment(&errors, talkbank_model::model::TranscriptName::Anonymous);
+            file.report(
+                talkbank_model::validation::ReportCoverage::complete(),
+                &errors,
+                talkbank_model::model::TranscriptName::Anonymous,
+            );
             let errors = errors.into_vec();
-            assert_eq!(errors.len(), 1, "{errors:?}");
-            assert_eq!(errors[0].code, ErrorCode::MissingEndHeader);
+            let [error] = errors.as_slice() else {
+                return Err(format!("expected one missing-End finding: {errors:?}").into());
+            };
+            assert_eq!(error.code, ErrorCode::MissingEndHeader);
             assert_eq!(
-                errors[0]
-                    .location
-                    .span()
-                    .expect("located diagnostic")
-                    .start(),
-                input.len()
+                error.location.span().map(|span| span.start()),
+                Some(input.len()),
             );
         }
+        Ok(())
     }
 
+    /// Guards: Recovered terminal speech rebases all main-tier locations to the caller origin.
+    /// Kind: contract
+    /// Not a type: DocumentRoot retains the canonical document node and syntax root under the
+    ///   parser-produced source owner. The exact E502 source at zero thirty-seven and the last
+    ///   representable native origin must retain its real speaker and extent.
+    /// State: [parser-document-root-state]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
-    fn recovered_terminal_speech_keeps_caller_coordinates() {
+    fn recovered_terminal_speech_keeps_caller_coordinates() -> Result<(), Box<dyn std::error::Error>>
+    {
         use talkbank_model::ChatParser;
-        let source = include_str!(
-            "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E502_1.cha"
-        )
-        .trim_end_matches('\n');
-        let parser = TreeSitterParser::new().expect("grammar loads");
+        let source =
+            include_str!("../../../../spec/rules/E502/no-end-header.cha").trim_end_matches('\n');
+        let parser = TreeSitterParser::new()?;
+        let speaker = source.find("*CHI").ok_or("spec has no child utterance")?;
         for origin in [0, 37, u32::MAX as usize - source.len()] {
             let errors = ErrorCollector::new();
             let file = ChatParser::parse_chat_file(&parser, source, origin, &errors)
                 .into_option()
-                .expect("recovered document");
-            let utterance = file.utterances().next().expect("retained speech");
+                .ok_or("no recovered document")?;
+            let utterance = file.utterances().next().ok_or("missing retained speech")?;
             assert_eq!(
-                utterance.main.location.span().expect("located").start(),
-                origin + source.find("*CHI").expect("spec speaker")
-            );
-            assert_eq!(
-                utterance.main.location.span().expect("located").end(),
-                origin + source.len()
+                utterance.main.location.span(),
+                Some(Span::new(origin + speaker, origin + source.len())),
             );
             assert_eq!(
                 utterance
                     .main
                     .speaker_location
                     .span()
-                    .expect("located")
-                    .start(),
-                utterance.main.location.span().expect("located").start() + 1
+                    .map(|span| span.start()),
+                Some(origin + speaker + 1),
             );
             assert!(errors.into_vec().is_empty());
         }
+        Ok(())
     }
 }

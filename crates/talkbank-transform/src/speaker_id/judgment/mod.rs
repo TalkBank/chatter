@@ -12,7 +12,7 @@ pub mod request;
 pub mod sample;
 pub mod session_context;
 
-pub use consume::{ConsumeError, ProvenanceMeta, judgment_to_pending};
+pub use consume::{ProvenanceMeta, judgment_to_pending};
 pub use context::{JudgmentContext, session_context};
 pub use output::{AdultRole, DonorCode, HolisticJudgment, SampleTypeVerdict, SpeakerVerdict};
 pub use prompt::{CURRENT_PROMPT_VERSION, ChatMessage, Role, render_messages};

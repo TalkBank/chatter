@@ -1,0 +1,74 @@
+---
+source: crates/talkbank-parser-re2c/src/ast/native_tests/fixtures.rs
+expression: file
+---
+lines:
+  - Header:
+      header:
+        type: utf8
+  - Header:
+      header:
+        type: begin
+  - Header:
+      header:
+        type: languages
+        codes:
+          - eng
+  - Header:
+      header:
+        type: participants
+        entries:
+          - speaker_code: CHI
+            details:
+              state: complete
+              name: ~
+              role: Child
+          - speaker_code: MOT
+            details:
+              state: complete
+              name: ~
+              role: Mother
+  - Header:
+      header:
+        type: id
+        language:
+          - eng
+        corpus: corpus
+        speaker: CHI
+        age: 3;00.
+        role: Child
+  - Utterance:
+      main_tier:
+        speaker:
+          Speaker: CHI
+        tier_body:
+          linkers: []
+          langcode: ~
+          contents:
+            - Word:
+                category: ~
+                body:
+                  - Text: hello
+                form_marker: ~
+                lang: ~
+                pos_tag: ~
+                annotations: []
+                raw_text: hello
+          terminator:
+            type: period
+          postcodes: []
+          media_bullet: ~
+      dependent_tiers:
+        - tier:
+            Mor:
+              tier_type: Mor
+              items:
+                - main:
+                    pos: n
+                    lemma: hello
+              terminator:
+                type: period
+  - Header:
+      header:
+        type: end
+source: "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child, MOT Mother\n@ID:\teng|corpus|CHI|3;00.||||Child|||\n*CHI:\thello .\n%mor:\tn|hello .\n@End\n"

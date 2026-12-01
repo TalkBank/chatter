@@ -4,27 +4,21 @@
 use talkbank_model::model::DependentTierEntry;
 use talkbank_model::model::dependent_tier::DependentTierContentSpan;
 use talkbank_model::{
-    ChatFile, ChatParser, ErrorCollector, ParseOutcome, SemanticEq, Span, SpanShift,
+    ChatParser, CompletedDiagnostics, ErrorCollector, LenientChatFile, ParseOutcome, SemanticEq,
+    Span,
 };
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_re2c::Re2cParser;
 
 const CONTROL: &str = include_str!("../../../../corpus/reference/tiers/mor-gra-combinations.cha");
 
-fn parse(parser: &impl ChatParser, source: &str, offset: usize) -> ChatFile {
+fn parse(parser: &impl ChatParser, source: &str, offset: usize) -> LenientChatFile {
     let errors = ErrorCollector::new();
     let ParseOutcome::Parsed(file) = ChatParser::parse_chat_file(parser, source, offset, &errors)
     else {
         panic!("reference-derived document rejected: {:?}", errors.to_vec());
     };
-    assert!(
-        !errors
-            .to_vec()
-            .iter()
-            .any(|error| error.code == talkbank_model::ErrorCode::InternalError),
-        "source admission failed: {:?}",
-        errors.to_vec()
-    );
+    CompletedDiagnostics::admit(errors.into_vec()).expect("source producer completed");
     file
 }
 
@@ -61,12 +55,11 @@ fn verify(parser: &impl ChatParser, backend: &str) -> Vec<String> {
             let middle = middle.replace('\n', ending);
             let local = parse(parser, &source, 0);
             let shifted = parse(parser, &source, 23);
-            let mut translated = local.clone();
-            translated.shift_spans_after(0, 23);
+            let translated = talkbank_parser_tests::span_offset::shifted(local.clone(), 0, 23);
             if translated != shifted {
                 failures.push(format!("{label}: whole-file forward rebase"));
             }
-            translated.shift_spans_after(23, -23);
+            let translated = talkbank_parser_tests::span_offset::shifted(translated, 23, -23);
             if translated != local {
                 failures.push(format!("{label}: whole-file inverse rebase"));
             }
@@ -130,27 +123,17 @@ fn verify_eof() {
     for ending in ["\n", "\r\n", "\r"] {
         let source = source.replace('\n', ending);
         let errors = ErrorCollector::new();
-        let ParseOutcome::Parsed(native) =
-            ChatParser::parse_chat_file(&canonical, &source, 0, &errors)
-        else {
-            panic!("native recovery must retain independent turns");
-        };
-        let original = canonical
-            .parse_source_incremental(&source, None)
-            .expect("native source owner");
+        let (native, original) = canonical.parse_chat_file_with_source(&source, &errors);
+        let original = original.expect("native source owner");
+        let completed =
+            CompletedDiagnostics::admit(errors.into_vec()).expect("EOF producer completed");
         assert!(
-            original.root_node().has_error(),
+            original.root_node().node().has_error(),
             "actual native recovery evidence"
         );
         assert!(
-            !errors.is_empty(),
+            !completed.diagnostics().is_empty(),
             "unterminated input must have diagnostics"
-        );
-        assert!(
-            !errors
-                .to_vec()
-                .iter()
-                .any(|error| error.code == talkbank_model::ErrorCode::InternalError)
         );
         // Native document recovery can omit the whole unterminated final
         // utterance. Do not demand a made-up last main or body to match re2c.
@@ -178,6 +161,15 @@ fn verify_eof() {
 }
 
 /// Surviving boundary category: native runtime ranges and original source bytes.
+/// Guards: Dependent bodies retain exact native bytes through coordinate shifts
+/// Kind: contract
+/// Not a type: DependentTierContentSpan admits ordered contained geometry before attaching
+///   provenance. Imports and payload construction cannot issue producer ranges. The EOF control
+///   keeps the actual CST with its lowered model and completed findings. Actual UTF-8 comments,
+///   continuation lines, alternate endings, EOF recovery and offsets must agree with their emitted
+///   geometry.
+/// State: none
+/// Concurrency: none
 #[test]
 fn dependent_content_ranges_follow_both_native_producers_and_rebase() {
     let mut failures = verify(&TreeSitterParser::new().expect("grammar"), "tree-sitter");
@@ -191,6 +183,15 @@ fn dependent_content_ranges_follow_both_native_producers_and_rebase() {
 }
 
 /// Surviving wire category: provenance is absent even if a payload retains spans.
+/// Guards: Imported dependent entries cannot restore native range authority
+/// Kind: wire
+/// Not a type: DependentTierContentSpan admits ordered contained geometry before attaching
+///   provenance. Imports and payload construction cannot issue producer ranges. The EOF control
+///   keeps the actual CST with its lowered model and completed findings. Concrete serde payloads
+///   and forged source_content fields must leave producer evidence absent while preserving semantic
+///   tier content.
+/// State: none
+/// Concurrency: none
 #[test]
 fn dependent_content_ranges_do_not_cross_construction_or_wire_boundaries() {
     for file in [
@@ -208,8 +209,7 @@ fn dependent_content_ranges_do_not_cross_construction_or_wire_boundaries() {
                 serde_json::from_value(encoded.clone()).expect("entry import");
             assert!(decoded.content_span().is_none());
             assert!(decoded.semantic_eq(entry));
-            let constructed =
-                DependentTierEntry::with_separator(entry.tier.clone(), entry.separator);
+            let constructed = DependentTierEntry::new(entry.tier.clone());
             assert!(constructed.content_span().is_none());
             let mut forged = encoded;
             forged.as_object_mut().expect("entry wire object").insert(
@@ -229,6 +229,15 @@ fn dependent_content_ranges_do_not_cross_construction_or_wire_boundaries() {
 /// known empty does not collapse to unknown or to the old DUMMY sentinel.
 /// The body bounds come from two different tokens, so an inverted pair is
 /// refused here rather than panicking in a `Span` constructor.
+/// Guards: Raw body coordinates require ordered contained admission
+/// Kind: boundary
+/// Not a type: DependentTierContentSpan admits ordered contained geometry before attaching
+///   provenance. Imports and payload construction cannot issue producer ranges. The EOF control
+///   keeps the actual CST with its lowered model and completed findings. The external start/end
+///   pairs include an empty interval, two out-of-tier bounds and inversion, which must choose the
+///   actual admission result.
+/// State: none
+/// Concurrency: none
 #[test]
 fn dependent_content_ranges_admit_only_ordered_contained_geometry() {
     let tier = Span::new(10, 30);
@@ -240,6 +249,15 @@ fn dependent_content_ranges_admit_only_ordered_contained_geometry() {
 
 /// Surviving source boundary: an embedded NUL is a malformed byte, not EOF.
 /// Recovery retains the real body endpoint and the following source tiers.
+/// Guards: Embedded NUL bytes preserve subsequent tier source boundaries
+/// Kind: contract
+/// Not a type: DependentTierContentSpan admits ordered contained geometry before attaching
+///   provenance. Imports and payload construction cannot issue producer ranges. The EOF control
+///   keeps the actual CST with its lowered model and completed findings. Actual NUL-bearing MOR and
+///   comment bodies must report ordinary findings and retain all three following entries with exact
+///   endpoints.
+/// State: none
+/// Concurrency: none
 #[test]
 fn dependent_content_ranges_do_not_treat_nul_as_eof() {
     for (kind, original, stopped) in [
@@ -249,17 +267,11 @@ fn dependent_content_ranges_do_not_treat_nul_as_eof() {
         let source = CONTROL.replacen(original, stopped, 1);
         let errors = ErrorCollector::new();
         let outcome = ChatParser::parse_chat_file(&Re2cParser::new(), &source, 0, &errors);
+        let completed =
+            CompletedDiagnostics::admit(errors.into_vec()).expect("NUL producer completed");
         assert!(
-            !errors
-                .to_vec()
-                .iter()
-                .any(|error| error.code == talkbank_model::ErrorCode::InternalError),
-            "caller bytes are not a producer fault: {:?}",
-            errors.to_vec()
-        );
-        assert!(
-            !errors.is_empty(),
-            "stopped malformed source requires diagnostics"
+            !completed.diagnostics().is_empty(),
+            "malformed source requires diagnostics"
         );
         let file = outcome
             .into_option()

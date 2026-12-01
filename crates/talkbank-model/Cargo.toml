@@ -27,10 +27,12 @@ talkbank-derive = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true, optional = true, features = ["rt", "sync"] }
+unicode-general-category = { workspace = true }
 unicode-normalization = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+regex = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 

@@ -6,7 +6,8 @@ This guide covers changes from 0.33.0 to 0.34.0. Check the
 [release page](https://github.com/TalkBank/chatter/releases) for published
 artifacts. If upgrading from an earlier version, apply the
 [0.33 migration guide](migration-0.33.md) first. Pin one exact tag or commit
-across the CHAT library crates and rebuild dependent applications.
+across the CHAT library crates and rebuild dependent applications. After
+this guide, continue with the [0.35 migration guide](migration-0.35.md).
 
 The release has one theme: a header's content is decided once. A
 colon-bearing header with nothing after its colon is one model state that
@@ -17,16 +18,16 @@ either parser, and the model state each outcome produces.
 
 ```mermaid
 flowchart TD
-    line["colon-bearing header line\n(not @Languages, @Participants, @ID)"]
-    sep{"WrittenSeparator::admit\ncolon, tab, then only spaces?"}
-    whole{"body read in full?\n(no ERROR, no malformed token)"}
+    line["colon-bearing header line<br/>(not @Languages, @Participants, @ID)"]
+    sep{"WrittenSeparator::admit<br/>colon, tab, then only spaces?"}
+    whole{"body read in full?<br/>(no ERROR, no malformed token)"}
     classify{"HeaderContent::classify"}
-    empty["Header::EmptyContent(EmptyHeader)\nE553 at validation"]
-    build["payload from_content(HeaderText)\n(TextKind::header, QualifiedKind::header, ...)"]
-    structured{"structured reader admits it?\n(ChatOptionFlags::parse, @Media fields)"}
+    empty["Header::EmptyContent(EmptyHeader)<br/>E553 at validation"]
+    build["payload from_content(HeaderText)<br/>(TextKind::header, QualifiedKind::header, ...)"]
+    structured{"structured reader admits it?<br/>(ChatOptionFlags::parse, @Media fields)"}
     header["typed Header"]
-    unknown["Header::Unknown\nE316, then E525"]
-    malformed["malformed separator: E303,\nkept as an unknown header"]
+    unknown["Header::Unknown<br/>E316, then E525"]
+    malformed["malformed separator: E303,<br/>kept as an unknown header"]
 
     line --> sep
     sep -->|"no"| malformed

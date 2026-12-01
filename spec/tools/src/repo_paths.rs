@@ -44,20 +44,3 @@ impl AsRef<Path> for RepoRoot {
         self.as_path()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn refuses_a_directory_that_is_not_a_chatter_checkout() -> Result<(), std::io::Error> {
-        let empty = tempfile::tempdir()?;
-        match RepoRoot::resolve(Some(empty.path().to_path_buf())) {
-            Err(NotARepoRoot::NotAChatterCheckout { missing, .. }) => {
-                assert_eq!(missing, "spec/errors");
-            }
-            other => panic!("an empty directory must not resolve as a root: {other:?}"),
-        }
-        Ok(())
-    }
-}

@@ -98,9 +98,25 @@ mod tests {
         let src = format!(
             "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|c|CHI|{age_field}||||Target_Child|||\n*CHI:\thi . \u{15}0_1\u{15}\n@End\n"
         );
-        parse_and_validate(&src, ParseValidateOptions::default()).expect("parse")
+        parse_and_validate(&src, ParseValidateOptions::default())
+            .expect("parse")
+            .into_document()
     }
 
+    // Test concurrency judgment-context-isolation: independent parsers and immutable context
+    // values have no cross-test state.
+
+    // Test state judgment-context-state: each case owns a native parse of its age-bearing CHAT
+    // fixture and a pure typed context map.
+
+    /// Guards: Explicit session metadata takes precedence over the donor age.
+    /// Kind: boundary
+    /// Not a type: SessionContextFile holds admitted records and AgeValue supplies parsed numeric
+    ///   components. Context selection operates on those retained values without reinterpreting
+    ///   their original strings. The 101-month override must win over a parsed 42-month ID while
+    ///   all context labels are preserved.
+    /// State: [judgment-context-state]
+    /// Concurrency: [judgment-context-isolation]
     #[test]
     fn record_fills_labels_and_age() {
         let file = file_with(
@@ -140,6 +156,14 @@ mod tests {
         assert_eq!(ctx.age_months, Some(AgeMonths(101)));
     }
 
+    /// Guards: Missing record age uses the donor ID while retaining explicit consent.
+    /// Kind: boundary
+    /// Not a type: SessionContextFile holds admitted records and AgeValue supplies parsed numeric
+    ///   components. Context selection operates on those retained values without reinterpreting
+    ///   their original strings. The parsed 8;05 age must project to 101 months without replacing
+    ///   the audio-only consent label.
+    /// State: [judgment-context-state]
+    /// Concurrency: [judgment-context-isolation]
     #[test]
     fn falls_back_to_id_age_when_record_age_absent() {
         let file = file_with(
@@ -162,6 +186,14 @@ mod tests {
         assert_eq!(ctx.age_months, Some(AgeMonths(101)));
     }
 
+    /// Guards: An unmatched context key leaves labels unknown and retains the donor age.
+    /// Kind: boundary
+    /// Not a type: SessionContextFile holds admitted records and AgeValue supplies parsed numeric
+    ///   components. Context selection operates on those retained values without reinterpreting
+    ///   their original strings. The OTHER record must not supply metadata for S01-1, whose 3;06
+    ///   age projects to 42 months.
+    /// State: [judgment-context-state]
+    /// Concurrency: [judgment-context-isolation]
     #[test]
     fn absent_session_yields_unknown_but_keeps_id_age() {
         let file = file_with("OTHER", SessionContextRecord::default());
@@ -173,6 +205,14 @@ mod tests {
         assert_eq!(ctx.age_months, Some(AgeMonths(42))); // 3*12 + 6
     }
 
+    /// Guards: Omitting the context file still uses available donor age.
+    /// Kind: boundary
+    /// Not a type: SessionContextFile holds admitted records and AgeValue supplies parsed numeric
+    ///   components. Context selection operates on those retained values without reinterpreting
+    ///   their original strings. The None input must retain the 42-month native ID projection and
+    ///   leave all external labels absent.
+    /// State: [judgment-context-state]
+    /// Concurrency: [judgment-context-isolation]
     #[test]
     fn no_context_file_uses_id_age_only() {
         let chat = chat_with_id_age("3;06.");

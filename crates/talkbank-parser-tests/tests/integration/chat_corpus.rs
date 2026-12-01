@@ -3,6 +3,19 @@
 
 use talkbank_parser_tests::chat_corpus::ChatCorpus;
 
+// Test concurrency talkbank-parser-tests-chat-corpus-isolation: unique temporary directories; each
+// admitted corpus is immutable.
+
+// Test state talkbank-parser-tests-chat-corpus-state: per-test temporary trees contain exact byte
+// witnesses for discovery/UTF-8/order claims.
+
+/// Guards: missing empty and non-CHAT-only directories refuse corpus admission
+/// Kind: contract
+/// Not a type: ChatCorpus has no empty or partial successful constructor: admission owns each
+///   sorted path and decoded source before lending fixtures. Real directory entries and extension
+///   filtering are external effects.
+/// State: [talkbank-parser-tests-chat-corpus-state]
+/// Concurrency: [talkbank-parser-tests-chat-corpus-isolation]
 #[test]
 fn missing_and_empty_corpora_are_rejected() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
@@ -13,6 +26,13 @@ fn missing_and_empty_corpora_are_rejected() -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
+/// Guards: invalid UTF-8 in one member refuses the whole corpus naming its path
+/// Kind: contract
+/// Not a type: ChatCorpus has no empty or partial successful constructor: admission owns each
+///   sorted path and decoded source before lending fixtures. Actual source byte decoding must not
+///   silently drop a member.
+/// State: [talkbank-parser-tests-chat-corpus-state]
+/// Concurrency: [talkbank-parser-tests-chat-corpus-isolation]
 #[test]
 fn unreadable_source_rejects_the_whole_corpus() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
@@ -26,6 +46,13 @@ fn unreadable_source_rejects_the_whole_corpus() -> Result<(), Box<dyn std::error
     Ok(())
 }
 
+/// Guards: nested upper-case CHAT paths retain sorted exact path/source pairs
+/// Kind: contract
+/// Not a type: ChatCorpus has no empty or partial successful constructor: admission owns each
+///   sorted path and decoded source before lending fixtures. Filesystem traversal case filtering
+///   ordering and read identity remain adapter behavior.
+/// State: [talkbank-parser-tests-chat-corpus-state]
+/// Concurrency: [talkbank-parser-tests-chat-corpus-isolation]
 #[test]
 fn nested_sources_are_bound_to_sorted_paths() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;

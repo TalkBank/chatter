@@ -5,6 +5,45 @@
 Canonical guidance for all coding agents. Read applicable nested guidance and
 the task-relevant references below.
 
+## The goal: Chatter decides what valid CHAT is
+
+The goal is to determine what reasonable validation means, and enforce it.
+The project decides what validation means. Read this before every narrower
+rule below; each of them is a case of it.
+
+- `chatter validate` is the authority on validity, under the maintainer's
+  rulings. Reproducing current behavior is not the goal. Neither an earlier
+  build nor any collection of existing transcripts is a reference: they
+  record what was written and accepted, not what is valid.
+- Chatter stands on the shoulders of others: CLAN CHECK, the CHAT manual
+  and decades of TalkBank practice. CHECK, although not authoritative, is a
+  very good first approximation to validity, and every change uses it: run
+  the newest CHECK on each new rule's examples and on every file claimed
+  valid (`just examples-check`), and keep the CHECK parity inventory
+  (`crates/talkbank-parser-tests/tests/check_parity/`) green and re-grounded
+  (`clan_check_grounding`) before further refinement.
+- The worst outcome is accepting invalid CHAT. Chatter accepting a file
+  CHECK rejects is never left silent: it is a missing rule or a recorded
+  divergence with its reason. Chatter rejecting what CHECK accepts is
+  allowed, since Chatter may be stricter, and CHECK accepting something is
+  not a rule by itself.
+- The work changes validation semantics so that bad data surfaces as errors.
+  Existing files turning invalid under a stricter rule is the intended
+  effect, never damage, and a count of them decides nothing. A refactor is
+  checked against the authored spec and reference corpus, which record what
+  was decided, never against an earlier build's output on other data.
+- The test for any development step: a contributor holding only this
+  repository must be able to do it. Nothing in development depends on
+  transcripts, or on anything derived from them, that the repository does
+  not contain.
+- For a rule: propose it with the reasoning for why that validation is
+  reasonable, the maintainer decides, then Chatter enforces it with an
+  authored error example for each bad form and a legal control for each
+  allowed one, in `spec/` and `corpus/reference/`.
+- Chatter is verified only against that authored material. External
+  transcript collections are never a test, gate or qualification input; a
+  pattern worth keeping from one is authored here as an example.
+
 ## First principle: typestate
 
 Typestate and type-driven design are a firm mandate for every change, in every
@@ -13,6 +52,18 @@ test harnesses alike. Nothing below overrides this. Every project here is
 long-term, never a one-off: a type is paid for once, while a bug the
 architecture permits recurs for the life of the project.
 
+- Test work is aggressive typestate discovery. Ask "What types and consuming transitions can I invent so this invalid setup or operation fails to compile?"
+  Invent the missing types and consuming transitions across production code,
+  harnesses and fixtures. A retained test's justification must explain the
+  residual gap after that design search. Remove the checks and setup that the
+  new graph makes redundant, and count those reductions separately from rubric
+  annotations.
+- No rubberstamping. Test review is groundwork for the
+  typestate improvement of production code and what it delivers, never the
+  goal. Decide keep, delete or replace-by-type for each test first; only a kept
+  test gets rubric lines, and accurate lines never make a weak test worth
+  keeping. Never generate rubric text in bulk or report rubric counts or an
+  empty baseline as progress; a found type change not made is still owed.
 - Before writing code or a test, ask which type change makes the defect
   unrepresentable, and make it. The compiler is the first test.
 - Give each distinct meaning its own type and each step a transition
@@ -29,17 +80,35 @@ architecture permits recurs for the life of the project.
   [design principle](book/src/architecture/chat-model/chat-model.md#no-silent-defaults-or-sentinels).
 - After each type change, count what it removed (checks, branches, panics,
   tests). If it removed nothing, the defect was moved, not eliminated.
+- Carry computed artifacts and their source/phase identity through transitions.
+  Consumers use that evidence instead of reparsing, revalidating or traversing
+  again to recover facts already established. Mutation consumes or invalidates
+  affected evidence. Review repeated work explicitly and justify each additional
+  pass by the distinct result it establishes.
 - Every review checks for typestate opportunities explicitly. A fix that could
   have been a type is not finished.
 
 ## Scope and safety
 
+- **Non-goal: identical errors across backends.** It is unimportant for re2c
+  and Tree-sitter to report the same error codes, messages, counts, places or
+  recovery. Do not spend work on cross-backend diagnostic parity, and do not
+  add tests or harness checks that require it. What both backends must do is
+  accept every valid CHAT file into an identical data model (critical: the
+  shared model from both backends must be equal), and flag every invalid one
+  as invalid (some error); see the
+  [backend compatibility mandate](book/src/architecture/parser-backends.md#backend-compatibility-mandate).
 - Tree-sitter and re2c are peers. Both can drive changes to the shared model,
   including malformed/recovery states; follow
   [shared model ownership](book/src/architecture/parser-backends.md#equal-backends-one-shared-model).
 - This is the canonical, self-contained CHAT format implementation. Keep
   grammar, spec, parsing, validation and generic transforms here. Corpus-specific
   workflow belongs downstream; use documented corpus-agnostic input seams.
+- Chatter is a standalone project. Its tests and release gates use only
+  Chatter-owned inputs committed to this repository. When a production or
+  upstream input exposes a rule, author a minimal example with no sensitive
+  data in `spec/` or `corpus/reference/`. Keep the original evidence outside
+  Chatter and perform production measurements outside the test suite.
 - All content is public. Follow `CONTRIBUTING.md`; do not introduce private
   identities, paths, hosts, operational records or data.
 - Keep the existing checkout and unrelated changes. Push/release needs explicit
@@ -62,6 +131,23 @@ Authorized work includes implementation, investigation, review and verification;
 no repeated design approval is needed. Use types to express invariants and
 transitions. Validating constructors still need tests; keep policy, serialization
 and external-boundary tests. Remove only tests whose checks are truly redundant.
+Design the whole provenance and dependency graph. Carry completed computations
+and admission proofs through consuming transitions. Use phantom state parameters
+to share implementations while restricting methods, and state payloads or enums
+for phase-specific data. Remove bypass fixture APIs and redundant traversals,
+checks and tests. See the [graph and phantom-state examples](book/src/contributing/testing.md#design-the-dependency-graph-before-retaining-a-test).
+A test is the last resort. Every test created, changed or deliberately reviewed
+receives retrospective review. Retained tests carry the rubric as `///`
+lines (Rust) or docstring lines (Python): `Guards:` (the behaviour and the
+defect, report or person that made it necessary), `Kind:` (boundary, wire,
+policy, measurement, contract, journey or transcript), `Not a type:` (why no
+type, typestate or state machine can make the failure unrepresentable),
+`State:` and `Concurrency:` (each `none` or what it builds or shares and why).
+`just test-rubric`, in the gate and CI, enforces it; tests from before the
+policy await review in `test-rubric-baseline.tsv`. Inspection or reliance during
+work triggers migration of retained tests out of that baseline. The list only
+shrinks. `scripts/test_rubric.py` is a copy kept identical upstream;
+never edit it here.
 Documentation/configuration edits receive proportional verification.
 Publication metadata is Git-derived, not a claim of content review. Use the
 book's page-date placeholder or a source-bound Git-history link; handwritten
@@ -72,14 +158,18 @@ dates still require real `date` output on edits. See
 inputs require `just regen`, then tests. Review the final diff for reuse,
 simplicity, efficiency, abstraction boundaries and typestate before committing.
 Review production-change evidence and breaking-change notes explicitly.
+CLI-affecting changes must follow the
+[CLIARE compliance review](book/src/contributing/cliare-compliance.md#required-development-review)
+and update its evidence ledger at the coherent acceptance boundary. Record
+no CLI impact when reusing applicable evidence; do not add a per-edit sweep.
 Commit hooks only chain to optional contributor-owned local hooks; do not
 reintroduce automatic date, evidence or changelog commit gates.
 
 Before an authorized push, run `just gate` on final content. Reuse its receipt
 only while the checked inputs/tooling remain valid. `just test` omits doctests
 and cannot replace the gate. Never run concurrent cargo-family commands in the
-same workspace. Clippy and feature-off builds belong to `just release-lint`,
-not an expanded per-push gate. Release sequence: `just fmt`,
+same workspace. Clippy (both workspaces, `-D warnings`) is part of `just gate`
+and per-push CI; the feature-off build belongs to `just release-lint`. Release sequence: `just fmt`,
 `just release-lint`, `just gate`, reviewed squash of unpublished work, authorized
 push, verified CI, then `just release-tag X.Y.Z`.
 

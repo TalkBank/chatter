@@ -164,15 +164,15 @@ impl ValidationRenderer for AuditRenderer {
                     file.path.display()
                 );
             }
-            FileStatus::Valid { .. } | FileStatus::Invalid { .. } => {}
+            FileStatus::Valid { .. }
+            | FileStatus::Unverified { .. }
+            | FileStatus::Invalid { .. } => {}
         }
         let failed = file.status.failed();
-        match file.status.shown() {
-            Some(shown) => self.handle.report_file_results(
-                &file.path.to_string_lossy(),
-                shown.errors.to_vec(),
-                failed,
-            ),
+        match file.status.into_shown() {
+            Some(shown) => self
+                .handle
+                .report_file(&file.path.to_string_lossy(), shown, failed),
             None => self.handle.mark_file_done(failed),
         }
         Ok(())

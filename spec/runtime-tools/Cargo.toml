@@ -14,7 +14,6 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 walkdir = { workspace = true }
 tree-sitter = { workspace = true }
-tree-sitter-talkbank = { workspace = true }
 
 generators = { path = "../tools" }
 talkbank-spec-vocabulary = { workspace = true, features = ["model-runtime"] }
@@ -34,11 +33,6 @@ path = "src/bin/ca_census.rs"
 test = false
 
 [[bin]]
-name = "coverage"
-path = "src/bin/coverage.rs"
-test = false
-
-[[bin]]
 name = "extract_corpus_candidates"
 path = "src/bin/extract_corpus_candidates.rs"
 test = false
@@ -49,16 +43,9 @@ path = "src/bin/spec_gen.rs"
 test = false
 
 [[bin]]
-name = "spec_status"
-path = "src/bin/spec_status.rs"
-test = false
-
-[[bin]]
-name = "validate_error_specs"
-path = "src/bin/validate_error_specs.rs"
-test = false
-
-[[bin]]
 name = "mutation_candidates"
 path = "src/bin/mutation_candidates.rs"
 test = false
+
+[lints]
+workspace = true

@@ -86,6 +86,16 @@ impl SpeakerRename {
 mod tests {
     use super::*;
 
+    /// Guards: Speaker rename admission enforces token grammar original identity and collision
+    ///   policy.
+    /// Kind: boundary
+    /// Not a type: SpeakerRename privately retains an admitted original/replacement pair and its
+    ///   closed decision distinguishes unchanged from actual rename. Only admission can construct
+    ///   the transformation capability. The supplied forbidden and allowed byte spellings plus
+    ///   missing/colliding/unchanged identities must produce their precise outcomes, retaining
+    ///   model diagnostics for CHILDREN.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn rename_admission_preserves_identity_and_token_boundaries() {
         for target in [

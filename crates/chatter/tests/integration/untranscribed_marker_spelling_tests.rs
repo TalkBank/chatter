@@ -47,7 +47,7 @@
 use talkbank_model::ErrorCode;
 use talkbank_parser_tests::test_error::TestError;
 
-use crate::common::{Verdict, assert_validation};
+use crate::common::{Verdict, assert_source_validation};
 
 /// Build a one-utterance English file whose only variable is the main-tier text.
 fn chat_file(words: &str) -> String {
@@ -66,10 +66,17 @@ fn chat_file(words: &str) -> String {
 // The canonical spellings stay valid. Without these, "reject everything" passes.
 // ---------------------------------------------------------------------------
 
+/// Guards: xxx yyy and www remain canonical accepted markers
+/// Kind: policy
+/// Not a type: CompletedDiagnostics owns the parse/review, and typed word prefixes distinguish
+///   fragments from untranscribed markers before the shared spelling policy. The current vocabulary
+///   must admit these exact source spellings.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_accepts_the_three_canonical_markers() -> Result<(), TestError> {
     for marker in ["xxx", "yyy", "www"] {
-        assert_validation(
+        assert_source_validation(
             &format!("canonical_{marker}.cha"),
             &chat_file(marker),
             Verdict::Valid,
@@ -82,10 +89,17 @@ fn validate_accepts_the_three_canonical_markers() -> Result<(), TestError> {
 // Shortened forms: the ruling. `xx` and `yy` already failed here; `ww` is new.
 // ---------------------------------------------------------------------------
 
+/// Guards: xx yy and ww all select E241
+/// Kind: policy
+/// Not a type: CompletedDiagnostics owns the parse/review, and typed word prefixes distinguish
+///   fragments from untranscribed markers before the shared spelling policy. The maintainer ruling
+///   applies consistently to these raw shortened spellings.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_rejects_every_shortened_marker() -> Result<(), TestError> {
     for short in ["xx", "yy", "ww"] {
-        assert_validation(
+        assert_source_validation(
             &format!("short_{short}.cha"),
             &chat_file(short),
             Verdict::Rejected(ErrorCode::IllegalUntranscribed),
@@ -99,10 +113,17 @@ fn validate_rejects_every_shortened_marker() -> Result<(), TestError> {
 // Reported by an external integrator (rustling integration notes, 2026-07-31).
 // ---------------------------------------------------------------------------
 
+/// Guards: full marker case variants select E241
+/// Kind: policy
+/// Not a type: CompletedDiagnostics owns the parse/review, and typed word prefixes distinguish
+///   fragments from untranscribed markers before the shared spelling policy. Exact case-sensitive
+///   vocabulary policy remains a lexical decision.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_rejects_every_miscased_marker() -> Result<(), TestError> {
     for miscased in ["XXX", "YYY", "WWW", "Xxx", "Yyy", "Www", "xXx"] {
-        assert_validation(
+        assert_source_validation(
             &format!("miscased_{miscased}.cha"),
             &chat_file(miscased),
             Verdict::Rejected(ErrorCode::IllegalUntranscribed),
@@ -120,19 +141,33 @@ fn validate_rejects_every_miscased_marker() -> Result<(), TestError> {
 /// 95 of the ~730 corpus occurrences of the token `ww` are this shape. Shipping
 /// the widening without this exemption would hand the corpus authority 95 wrong
 /// errors on the first run.
+/// Guards: phonological fragment &+ww remains legal
+/// Kind: policy
+/// Not a type: CompletedDiagnostics owns the parse/review, and typed word prefixes distinguish
+///   fragments from untranscribed markers before the shared spelling policy. The parser must
+///   preserve the typed prefix instead of judging only cleaned letters.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_accepts_a_phonological_fragment_spelled_like_a_marker() -> Result<(), TestError> {
-    assert_validation("fragment_ww.cha", &chat_file("&+ww"), Verdict::Valid)
+    assert_source_validation("fragment_ww.cha", &chat_file("&+ww"), Verdict::Valid)
 }
 
 /// The exemption is about the CATEGORY, not about one prefix, so it is stated
 /// over every prefixed form rather than over the one that occurs in the corpus.
 /// Without this, an implementation that special-cases `&+` passes and leaves the
 /// invariant unwritten.
+/// Guards: all tested nonmarker prefix categories retain the exemption
+/// Kind: policy
+/// Not a type: CompletedDiagnostics owns the parse/review, and typed word prefixes distinguish
+///   fragments from untranscribed markers before the shared spelling policy. The source-category
+///   policy covers &+ &- and &~ rather than one spelling.
+/// State: none
+/// Concurrency: none
 #[test]
 fn validate_accepts_other_prefixed_forms_spelled_like_a_marker() -> Result<(), TestError> {
     for prefixed in ["&+xx", "&-ww", "&~ww"] {
-        assert_validation(
+        assert_source_validation(
             &format!(
                 "prefixed_{}.cha",
                 prefixed.replace(['&', '+', '-', '~'], "_")

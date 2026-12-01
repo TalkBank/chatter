@@ -4,9 +4,9 @@ use super::catalog::{CatalogResolution, catalog_fix};
 use super::{FixKind, SpliceEdit};
 use std::collections::HashSet;
 use talkbank_model::model::TranscriptName;
-use talkbank_model::validation::ValidationPolicy;
-use talkbank_model::{ChatFile, ErrorCode, ErrorCollector, ParseError};
-use talkbank_parser::{TreeSitterParser, generated_traversal::ParsedSource};
+use talkbank_model::validation::ReportCoverage;
+use talkbank_model::{BuiltSourceParse, ErrorCode, ErrorCollector, LenientChatFile, ParseError};
+use talkbank_parser::{TreeSitterParser, generated_views::ParsedSource};
 
 mod phases;
 pub use phases::{AdmittedRepairs, SelectedRepairs, VerifiedRepairs};
@@ -51,9 +51,11 @@ impl<'source> DiagnosisSource<'source> {
 /// ```
 pub struct FixDiagnosis<'source> {
     source: DiagnosisSource<'source>,
-    document: ChatFile,
+    /// The parse's model, read-only: a fix edits the source text and parses
+    /// again, never this model.
+    document: LenientChatFile,
     diagnostics: Vec<ParseError>,
-    policy: ValidationPolicy,
+    policy: ReportCoverage,
     name: TranscriptName<'source>,
 }
 
@@ -76,19 +78,23 @@ impl<'source> FixDiagnosis<'source> {
     pub fn observe(
         parser: &TreeSitterParser,
         source: &'source str,
-        policy: ValidationPolicy,
+        policy: ReportCoverage,
         name: TranscriptName<'source>,
     ) -> Self {
+        let (attempt, parsed) = BuiltSourceParse::observe(source, |source, sink| {
+            parser.parse_chat_file_with_source(source, sink)
+        });
+        let (mut document, mut diagnostics) = attempt.into_report();
         let sink = ErrorCollector::new();
-        let (mut document, parsed) = parser.parse_chat_file_with_source(source, &sink);
-        document.validate_at(policy, &sink, name);
+        document.report(policy, &sink, name);
+        diagnostics.extend(sink.into_vec());
         Self {
             source: match parsed {
                 Some(parsed) => DiagnosisSource::Parsed(parsed),
                 None => DiagnosisSource::Unavailable(source),
             },
-            document,
-            diagnostics: sink.into_vec(),
+            document: document.into_document(),
+            diagnostics,
             policy,
             name,
         }
@@ -98,9 +104,9 @@ impl<'source> FixDiagnosis<'source> {
     pub fn source(&self) -> &'source str {
         self.source.source()
     }
-    /// Read-only produced model; cloning it does not issue diagnosis authority.
-    pub fn document(&self) -> &ChatFile {
-        &self.document
+    /// Read-only produced model.
+    pub fn document(&self) -> &talkbank_model::ReadOnlyChatFile {
+        self.document.document()
     }
     /// Optional readonly CST from the actual producer; absence is not fabricated.
     pub fn parsed_source(&self) -> Option<&ParsedSource<'source>> {
@@ -111,7 +117,7 @@ impl<'source> FixDiagnosis<'source> {
         &self.diagnostics
     }
     /// The policy actually used before selection; reused by output verification.
-    pub fn policy(&self) -> ValidationPolicy {
+    pub fn policy(&self) -> ReportCoverage {
         self.policy
     }
     /// The original validation name, not inferred from rewritten content.
@@ -254,40 +260,5 @@ impl std::fmt::Display for SelectionSkip {
                 write!(f, "ambiguous, several valid fixes ({})", labels.join("; "))
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{CatalogResolution, DiagnosisSource, FixDiagnosis};
-
-    #[test]
-    fn unavailable_source_retains_bytes_without_issuing_a_cst() {
-        // Native absence-state boundary only: no fabricated diagnostic/model,
-        // and no claim of witnessing the parser's external failure path.
-        let source = include_str!(
-            "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E241_illegal_untranscribed_marker_2.cha"
-        );
-        let parser = talkbank_parser::TreeSitterParser::new().expect("parser");
-        let diagnosis = FixDiagnosis::observe(
-            &parser,
-            source,
-            talkbank_model::validation::ValidationPolicy::new(
-                talkbank_model::RuleSelection::new(),
-                talkbank_model::validation::AlignmentValidation::Structure,
-            ),
-            talkbank_model::model::TranscriptName::Anonymous,
-        );
-        let finding = diagnosis
-            .findings()
-            .find(|finding| finding.code.as_str() == "E241")
-            .expect("actual finding");
-        let unavailable = DiagnosisSource::Unavailable(source);
-        assert_eq!(unavailable.source(), source);
-        assert!(unavailable.parsed().is_none());
-        assert!(matches!(
-            unavailable.resolve(finding.diagnostic()),
-            CatalogResolution::SourceUnavailable
-        ));
     }
 }

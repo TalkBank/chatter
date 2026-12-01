@@ -1,6 +1,6 @@
 # Removed commands: `merge`, `pipeline`, and `batch`
 
-**Last modified:** 2026-09-28 20:59 EDT
+**Last modified:** {{git-dates:page}}
 
 The experimental `chatter merge`, `chatter pipeline`, and `chatter batch`
 commands have been removed from the CLI.
@@ -23,8 +23,8 @@ Removing this CLI does not remove or change those library contracts.
 
 Structural assembly normally refuses unresolved cross-source ordering. A caller
 can explicitly opt in through
-`SourceBoundDonorSelection::with_flagged_draft_order`, bound to the exact
-reference document. This uses reference-first serialization at unresolved
+`SourceBoundDonorSelection::with_flagged_draft_order`, which applies to the
+reference the selection was bound to. This uses reference-first serialization at unresolved
 frontiers and preserves both source sequences. Uncertainty is returned only as
 structured `DraftOrderReview` records; no generated review `@Comment` lines are
 inserted. Contributor comments remain unchanged. Callers present review information

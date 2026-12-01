@@ -38,6 +38,14 @@ use talkbank_model::model::TranscriptName;
 /// An empty replacement `word [:]` is detected by the structural replacement
 /// path (E376 `ContentAnnotationParseError`, plus the MISSING-word E342), NOT by
 /// any `[:]` ERROR-text scan, and must NOT regress to a generic E316.
+/// Guards: Empty replacement source retains its precise annotation recovery finding.
+/// Kind: boundary
+/// Not a type: SourceObservation<ModelReview> retains the exact native source parse diagnostics and completed
+///   ModelReview together. Raw recovery serialization and diagnostic selection reuse that single
+///   observation without granting valid-CHAT admission. The literal word followed by empty colon
+///   replacement brackets must emit E376 while avoiding generic E316.
+/// State: [regression-parse-and-review]
+/// Concurrency: [regression-parse-isolation]
 #[test]
 fn empty_replacement_detected_structurally_not_e316() {
     let input = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\tword [:] .\n@End\n";
@@ -60,6 +68,14 @@ fn empty_replacement_detected_structurally_not_e316() {
 
 /// A well-formed replacement `word [: corrected]` must NOT be flagged (no false
 /// positive) and must not produce E316.
+/// Guards: Nonempty replacement source avoids false annotation recovery findings.
+/// Kind: boundary
+/// Not a type: SourceObservation<ModelReview> retains the exact native source parse diagnostics and completed
+///   ModelReview together. Raw recovery serialization and diagnostic selection reuse that single
+///   observation without granting valid-CHAT admission. The literal word replacement-corrected
+///   document must avoid E376 and E316 through parse and alignment validation.
+/// State: [regression-parse-and-review]
+/// Concurrency: [regression-parse-isolation]
 #[test]
 fn well_formed_replacement_not_flagged() {
     let input = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\tword [: corrected] .\n@End\n";

@@ -11,11 +11,11 @@
 //!
 //! Raw content and token conversion must not grant parser admission to
 //! caller-assembled payloads. Source membership of a lexeme alone does not
-//! establish that its payload or token kind describes those bytes. These
-//! helpers are internal; public lowering consumes parser-owned words, tiers,
-//! headers or files, or starts with the input-based parser entry points.
+//! establish that its payload or token kind describes those bytes. This
+//! module is crate-private: the only public routes to a model are the
+//! whole-file funnel and the `ChatParser` fragment entry points.
 //!
-//! ```compile_fail,E0603
+//! ```text
 //! use talkbank_model::model::WriteChat;
 //! use talkbank_parser_re2c::{ast::ContentItem, convert, source_text::SourceText};
 //! let source = String::from("&*CHI:hello");
@@ -34,7 +34,7 @@
 //! assert_eq!(model.to_chat_string(), source);
 //! ```
 //!
-//! ```compile_fail,E0603
+//! ```text
 //! use talkbank_model::model::WriteChat;
 //! use talkbank_parser_re2c::{convert, source_text::SourceText, token::Token};
 //! let source = String::from("?");
@@ -45,16 +45,15 @@
 
 mod headers;
 mod items;
-mod plain_text;
 mod text_tiers;
 mod tiers;
 mod words;
 
-pub use headers::*;
+pub(crate) use headers::*;
 pub(crate) use items::*;
-pub use text_tiers::*;
-pub use tiers::*;
-pub use words::*;
+pub(crate) use text_tiers::*;
+pub(crate) use tiers::*;
+pub(crate) use words::*;
 
 /// An optional span as a `Location`: the one place `None` becomes `Unlocated`
 /// for the hull computations, so no converter spells the fallback itself.

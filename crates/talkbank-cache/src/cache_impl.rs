@@ -12,8 +12,8 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
@@ -71,7 +71,9 @@ pub struct ValidationScope {
 
 /// A validation identity opened to READ verdicts only: no maintenance ran
 /// when it opened (no expiry, no generation prune) and it has no way to
-/// write a verdict or delete a row. What an audit, a reporting sweep, uses.
+/// write a verdict or delete a row.
+///
+/// What an audit, a reporting sweep, uses.
 pub struct ReadOnlyScope {
     identity: CacheIdentity,
 }
@@ -80,7 +82,9 @@ pub struct ReadOnlyScope {
 pub type ReadOnlyCache = CachePool<ReadOnlyScope>;
 
 /// The whole cache opened to INSPECT only: counts and statistics, read-only,
-/// for no identity. Opening it writes nothing to the database, as
+/// for no identity.
+///
+/// Opening it writes nothing to the database, as
 /// [`ReadOnlyScope`]'s open does not (SQLite may still create its
 /// shared-memory and write-ahead-log files beside an existing database); it
 /// serves no verdict and deletes no row. Reached only as
@@ -131,9 +135,11 @@ pub struct MaintenanceScope;
 /// database, so maintenance never creates a cache to act on.
 pub type MaintenanceCache = CachePool<MaintenanceScope>;
 
-/// What is in a cache directory, found by one read-only look that creates,
-/// migrates and writes nothing: the value a preview and the operation it
-/// previews both start from, so the two cannot disagree about the schema.
+/// What is in a cache directory, found by one read-only look that writes nothing.
+///
+/// The look creates and migrates nothing: it is the value a preview and the
+/// operation it previews both start from, so the two cannot disagree about
+/// the schema.
 ///
 /// A database written by a NEWER build is not a state here but an error
 /// ([`CacheError::SchemaNewer`]): this build can neither read nor migrate it.
@@ -155,11 +161,13 @@ pub struct NoDatabase {
 
 impl NoDatabase {
     /// The directory looked in.
+    #[must_use]
     pub fn cache_dir(&self) -> &Path {
         &self.cache_dir
     }
 
     /// The database file that is not there.
+    #[must_use]
     pub fn database(&self) -> PathBuf {
         cache_location::cache_db_path(&self.cache_dir)
     }
@@ -174,11 +182,13 @@ pub struct OlderSchema {
 
 impl OlderSchema {
     /// The cache directory.
+    #[must_use]
     pub fn cache_dir(&self) -> &Path {
         &self.cache_dir
     }
 
     /// The database file whose schema is older.
+    #[must_use]
     pub fn database(&self) -> PathBuf {
         cache_location::cache_db_path(&self.cache_dir)
     }
@@ -187,6 +197,11 @@ impl OlderSchema {
     /// lock, and open it for maintenance. Migration can delete rows (a later
     /// schema's unique index drops duplicates), so what it holds afterwards
     /// is counted on the handle this returns, never before.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError`] when the lock cannot be taken, the migration fails or
+    /// the migrated database cannot be opened.
     pub fn migrate(self) -> Result<MaintenanceCache, CacheError> {
         MaintenanceCache::open_writable(self.cache_dir)
     }
@@ -194,6 +209,11 @@ impl OlderSchema {
 
 impl CacheOnDisk {
     /// Look at the default cache directory; see [`Self::inspect_directory`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`default_cache_dir`](crate::default_cache_dir) and
+    /// [`Self::inspect_directory`].
     pub fn inspect() -> Result<Self, CacheError> {
         Self::inspect_directory(cache_location::default_cache_dir()?)
     }
@@ -203,6 +223,11 @@ impl CacheOnDisk {
     /// is opened read-only; SQLite may still create its shared-memory and
     /// write-ahead-log files beside it, which every reader of a WAL database
     /// needs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError`] when the directory or database cannot be read, or the
+    /// database's schema is newer than this build's.
     pub fn inspect_directory(cache_dir: PathBuf) -> Result<Self, CacheError> {
         Ok(match look_read_only(&cache_dir)? {
             Found::Absent => Self::Absent(NoDatabase { cache_dir }),
@@ -261,11 +286,21 @@ fn confined_runtime() -> Result<blocking::ConfinedRuntime, CacheError> {
 
 impl CachePool {
     /// Open the default directory for a fully specified validation identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`default_cache_dir`](crate::default_cache_dir) and
+    /// [`Self::with_directory`].
     pub fn new(identity: CacheIdentity) -> Result<Self, CacheError> {
         Self::with_directory(cache_location::default_cache_dir()?, identity)
     }
 
     /// Open a directory for one rule generation and parser namespace.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError`] when the directory cannot be created, the runtime
+    /// cannot start, or the database cannot be opened or migrated.
     pub fn with_directory(cache_dir: PathBuf, identity: CacheIdentity) -> Result<Self, CacheError> {
         let OpenedDatabase { pool, rt } =
             Self::open_directory_storage(&cache_dir, WhenMissing::Create)?;
@@ -299,6 +334,11 @@ impl CachePool {
     }
 
     /// Create a single-connection in-memory cache for an explicit identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError`] when the runtime cannot start or the in-memory
+    /// database cannot be opened or migrated.
     pub fn in_memory(identity: CacheIdentity) -> Result<Self, CacheError> {
         let rt = confined_runtime()?;
 
@@ -342,7 +382,7 @@ impl<S> CachePool<S> {
                 std::fs::create_dir_all(cache_dir).map_err(|source| CacheError::Io {
                     path: cache_dir.display().to_string(),
                     source,
-                })?
+                })?;
             }
             // A vanished directory fails the lock below; nothing recreates it.
             WhenMissing::Refuse => {}
@@ -471,7 +511,18 @@ impl<S> CachePool<S> {
                     || message.contains("UNIQUE constraint failed")
                     || message.contains("already exists")
             }
-            _ => false,
+            CacheError::Metadata { .. }
+            | CacheError::CacheDirMissing
+            | CacheError::NoCacheDatabase { .. }
+            | CacheError::SchemaNotCurrent { .. }
+            | CacheError::SchemaNewer { .. }
+            | CacheError::InitLockTimeout { .. }
+            | CacheError::Database { .. }
+            | CacheError::Io { .. }
+            | CacheError::ModifiedOutOfRange { .. }
+            | CacheError::CorruptColumn { .. }
+            | CacheError::CountOutOfRange { .. }
+            | CacheError::Message(_) => false,
         }
     }
 
@@ -502,7 +553,8 @@ impl CachePool {
     /// not an option though, which is why it is a value the caller must go out
     /// of its way to ignore: a 190 MB reclaim nobody is told about reads as a
     /// fix that did nothing.
-    pub fn version_prune(&self) -> &VersionPruneOutcome {
+    #[must_use]
+    pub const fn version_prune(&self) -> &VersionPruneOutcome {
         &self.scope.version_prune
     }
 }
@@ -529,6 +581,10 @@ impl<S> CachePool<S> {
     /// How many entries the scope covers, from the database alone: no
     /// filesystem read, so a caller that needs only a count cannot fail on
     /// the database file's metadata.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError::Database`] when the count query fails.
     pub fn count(&self, scope: &CacheScope) -> Result<usize, CacheError> {
         self.rt.block_on(maintenance_ops::count(&self.pool, scope))
     }
@@ -536,6 +592,11 @@ impl<S> CachePool<S> {
     /// Get cache statistics: the entry count, and the storage's own facts
     /// (for a directory cache, its database file's size and modification
     /// time, read now).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError`] when the count query fails or the storage's file
+    /// metadata cannot be read.
     pub fn stats(&self) -> Result<CacheStats, CacheError> {
         Ok(CacheStats {
             total_entries: self.count(&CacheScope::All)?,
@@ -550,6 +611,10 @@ impl<S> CachePool<S> {
 impl<S: WritableScope> CachePool<S> {
     /// Delete the entries the scope covers; returns how many the delete
     /// removed, from the same statement.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError::Database`] when the delete fails.
     pub fn clear(&self, scope: &CacheScope) -> Result<usize, CacheError> {
         self.rt.block_on(maintenance_ops::clear(&self.pool, scope))
     }
@@ -562,6 +627,10 @@ impl<S: WritableScope> CachePool<S> {
     /// file's [`ResolvedPath`]), and two non-UTF-8 names that share a lossy
     /// spelling cannot clear each other's rows. One bulk statement per
     /// chunk, so a corpus-sized refresh stays linear in the file count.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError::Database`] when a delete fails.
     pub fn clear_paths<'a>(
         &self,
         paths: impl IntoIterator<Item = &'a ResolvedPath>,
@@ -578,6 +647,10 @@ impl<S: WritableScope> CachePool<S> {
     }
 
     /// Purge cache entries for files that no longer exist on disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError::Database`] when the scan or a delete fails.
     pub fn purge_nonexistent(&self) -> Result<usize, CacheError> {
         self.rt
             .block_on(maintenance_ops::purge_nonexistent(&self.pool))
@@ -586,6 +659,11 @@ impl<S: WritableScope> CachePool<S> {
 
 impl ReadOnlyCache {
     /// Open the default cache to read one identity's verdicts.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`default_cache_dir`](crate::default_cache_dir) and
+    /// [`Self::open_directory`].
     pub fn open(identity: CacheIdentity) -> Result<Self, CacheError> {
         Self::open_directory(cache_location::default_cache_dir()?, identity)
     }
@@ -601,6 +679,11 @@ impl ReadOnlyCache {
     /// SQLite may still create its shared-memory and write-ahead-log files
     /// beside an existing database, which every reader of a WAL database
     /// needs.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusals named above, and [`CacheError`] when the runtime cannot
+    /// start or the database cannot be read.
     pub fn open_directory(cache_dir: PathBuf, identity: CacheIdentity) -> Result<Self, CacheError> {
         let path = || {
             cache_location::cache_db_path(&cache_dir)
@@ -625,6 +708,11 @@ impl InspectionCache {
     /// Reopen this current cache writable, for maintenance. Its schema is
     /// this build's, so the open migrates nothing; it does take the
     /// initialization lock, as every writable open does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError`] when the lock cannot be taken or the database cannot
+    /// be reopened writable.
     pub fn into_maintenance(self) -> Result<MaintenanceCache, CacheError> {
         let Self {
             pool, rt, scope, ..
@@ -839,8 +927,8 @@ impl ValidationCache for CachePool {
 }
 
 /// Compile-time assertion that `CachePool` is `Send + Sync`.
-fn _assert_cache_pool_send_sync() {
+const fn _assert_cache_pool_send_sync() {
     /// Helper used only for type-checking trait bounds.
-    fn assert_send_sync<T: Send + Sync>() {}
+    const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<CachePool>();
 }

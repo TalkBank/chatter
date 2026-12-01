@@ -1,6 +1,6 @@
 //! Empty delimiters cannot stand in for the grammar's required contents.
 
-use talkbank_model::{ChatParser, ErrorCode, ErrorCollector, ParseError, ParseOutcome, Severity};
+use talkbank_model::{ChatParser, CompletedDiagnostics, ErrorCollector, ParseOutcome};
 
 #[derive(Clone, Copy, Debug)]
 enum Api {
@@ -12,6 +12,18 @@ enum Api {
     Sin,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Contents {
+    Authored,
+    Emptied,
+}
+
+impl Contents {
+    const fn requires_error(self) -> bool {
+        matches!(self, Self::Emptied)
+    }
+}
+
 /// Only body APIs have a standalone native tier outcome.
 #[derive(Clone, Copy)]
 enum BodyApi {
@@ -20,28 +32,38 @@ enum BodyApi {
 }
 
 impl BodyApi {
-    fn public_api(self) -> Api {
+    const fn public_api(self) -> Api {
         match self {
             Self::Pho => Api::Pho,
             Self::Sin => Api::Sin,
         }
     }
 
-    fn check_native(self, input: &str, faulty: bool) {
-        use talkbank_parser_re2c::parser;
+    fn check_native(self, input: &str, expected: Contents) {
+        use talkbank_model::{ChatParser, NullErrorSink};
+        let parser = talkbank_parser_re2c::Re2cParser;
         let location = match self {
-            Self::Pho => parser::parse_pho_tier(input).map(|tier| tier.location),
-            Self::Sin => parser::parse_sin_tier(input).map(|tier| tier.location),
+            Self::Pho => parser
+                .parse_pho_tier(input, 0, &NullErrorSink)
+                .map(|tier| tier.location),
+            Self::Sin => parser
+                .parse_sin_tier(input, 0, &NullErrorSink)
+                .map(|tier| tier.location),
         };
         match location {
             ParseOutcome::Parsed(location) => {
-                assert!(!faulty, "malformed group became a successful tier");
+                assert!(
+                    !expected.requires_error(),
+                    "malformed group became a successful tier"
+                );
                 assert_eq!(
                     location.span(),
                     Some(talkbank_model::Span::new(0, input.len()))
                 );
             }
-            ParseOutcome::Rejected => assert!(faulty, "authored control rejected"),
+            ParseOutcome::Rejected => {
+                assert!(expected.requires_error(), "authored control rejected");
+            }
         }
     }
 }
@@ -51,7 +73,7 @@ fn observe(
     source: &str,
     api: Api,
     origin: usize,
-) -> (bool, Vec<ParseError>) {
+) -> Result<(bool, CompletedDiagnostics), String> {
     let errors = ErrorCollector::new();
     let parsed = match api {
         Api::File => matches!(
@@ -79,9 +101,21 @@ fn observe(
             ParseOutcome::Parsed(_)
         ),
     };
-    (parsed, errors.into_vec())
+    let completed =
+        CompletedDiagnostics::admit(errors.into_vec()).map_err(|error| error.to_string())?;
+    Ok((parsed, completed))
 }
 
+/// Guards: Empty required containers retain native grammar errors
+/// Kind: contract
+/// Not a type: The admitted specification population and private `SpecCorpus` construction
+///   carry admitted names, examples and rule selection. Native parse findings remain associated
+///   with the invocation until completion. Contents and `BodyApi` close the selected grammar and
+///   mutation expectation. `CompletedDiagnostics` admits the full native finding batch before policy
+///   uses it.  Deleting only the interior of authored regular quotation phonological and sign
+///   groups must produce ordinary errors through three public APIs.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn required_container_contents_cannot_disappear_without_error() -> Result<(), String> {
     let primary = talkbank_parser::TreeSitterParser::new().map_err(|error| error.to_string())?;
@@ -103,7 +137,10 @@ fn required_container_contents_cannot_disappear_without_error() -> Result<(), St
             "unique mutation target: {fixture}"
         );
         let invalid = control.replacen(written, emptied, 1);
-        for (source, needle, faulty) in [(&control, written, false), (&invalid, emptied, true)] {
+        for (source, needle, expected) in [
+            (&control, written, Contents::Authored),
+            (&invalid, emptied, Contents::Emptied),
+        ] {
             let main = source
                 .lines()
                 .find(|line| line.starts_with('*') && line.contains(needle))
@@ -115,21 +152,21 @@ fn required_container_contents_cannot_disappear_without_error() -> Result<(), St
             ] {
                 for origin in [0, "Préface café\n".len()] {
                     let reports = [
-                        observe(&primary, input, api, origin),
-                        observe(&native, input, api, origin),
+                        observe(&primary, input, api, origin)?,
+                        observe(&native, input, api, origin)?,
                     ];
                     observations += 1;
                     for (backend, (parsed, diagnostics)) in
                         ["primary", "native"].into_iter().zip(reports)
                     {
                         let has_error = diagnostics
+                            .diagnostics()
                             .iter()
-                            .any(|error| error.severity == Severity::Error);
-                        let tool_failure = diagnostics
-                            .iter()
-                            .any(|error| error.code == ErrorCode::InternalError);
-                        if tool_failure || has_error != faulty || (!faulty && !parsed) {
-                            failures.push(format!("{fixture} {api:?} origin={origin} faulty={faulty} {backend}: parsed={parsed}, {diagnostics:?}"));
+                            .any(|error| error.is_error());
+                        if has_error != expected.requires_error()
+                            || (!expected.requires_error() && !parsed)
+                        {
+                            failures.push(format!("{fixture} {api:?} origin={origin} expected={expected:?} {backend}: parsed={parsed}, {diagnostics:?}"));
                         }
                     }
                 }
@@ -144,6 +181,16 @@ fn required_container_contents_cannot_disappear_without_error() -> Result<(), St
     }
 }
 
+/// Guards: Dependent empty groups cannot silently lose required contents
+/// Kind: contract
+/// Not a type: The admitted specification population and private `SpecCorpus` construction
+///   carry admitted names, examples and rule selection. Native parse findings remain associated
+///   with the invocation until completion. Contents and `BodyApi` close the selected grammar and
+///   mutation expectation. `CompletedDiagnostics` admits the full native finding batch before policy
+///   uses it.  Authored pho mod and sin group bodies and their empty mutations exercise body
+///   dependent utterance and file parsing at original and shifted origins.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn dependent_group_contents_cannot_disappear_without_error() -> Result<(), String> {
     let primary = talkbank_parser::TreeSitterParser::new().map_err(|error| error.to_string())?;
@@ -189,7 +236,10 @@ fn dependent_group_contents_cannot_disappear_without_error() -> Result<(), Strin
             "unique deletion target"
         );
         let invalid = control.replacen(written, emptied, 1);
-        for (source, faulty) in [(&control, false), (&invalid, true)] {
+        for (source, expected) in [
+            (&control, Contents::Authored),
+            (&invalid, Contents::Emptied),
+        ] {
             let main = source
                 .lines()
                 .find(|line| line.starts_with('*'))
@@ -199,7 +249,7 @@ fn dependent_group_contents_cannot_disappear_without_error() -> Result<(), Strin
                 .find(|line| line.starts_with(prefix))
                 .expect("reference dependent tier");
             let (_, body) = dependent.split_once('\t').expect("authored separator");
-            body_api.check_native(body, faulty);
+            body_api.check_native(body, expected);
             let utterance = format!("{main}\n{dependent}\n");
             for (api, input) in [
                 (Api::File, source.as_str()),
@@ -209,21 +259,21 @@ fn dependent_group_contents_cannot_disappear_without_error() -> Result<(), Strin
             ] {
                 for origin in [0, "Préface café\n".len()] {
                     let reports = [
-                        observe(&primary, input, api, origin),
-                        observe(&native, input, api, origin),
+                        observe(&primary, input, api, origin)?,
+                        observe(&native, input, api, origin)?,
                     ];
                     observations += 1;
                     for (backend, (parsed, diagnostics)) in
                         ["primary", "native"].into_iter().zip(reports)
                     {
                         let has_error = diagnostics
+                            .diagnostics()
                             .iter()
-                            .any(|error| error.severity == Severity::Error);
-                        let tool_failure = diagnostics
-                            .iter()
-                            .any(|error| error.code == ErrorCode::InternalError);
-                        if tool_failure || has_error != faulty || (!faulty && !parsed) {
-                            failures.push(format!("{prefix} {api:?} origin={origin} faulty={faulty} {backend}: parsed={parsed}, {diagnostics:?}"));
+                            .any(|error| error.is_error());
+                        if has_error != expected.requires_error()
+                            || (!expected.requires_error() && !parsed)
+                        {
+                            failures.push(format!("{prefix} {api:?} origin={origin} expected={expected:?} {backend}: parsed={parsed}, {diagnostics:?}"));
                         }
                     }
                 }

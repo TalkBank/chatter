@@ -30,7 +30,7 @@ use talkbank_derive::{SemanticEq, SpanShift};
 ///
 /// ```rust
 /// # use talkbank_model::model::{Participant, ParticipantEntry, IDHeader, SpeakerCode, ParticipantRole, ParticipantName, LanguageCode};
-/// let entry = ParticipantEntry::new(SpeakerCode::new("CHI"), Some(ParticipantName::new("Ruth")), ParticipantRole::new("Target_Child"));
+/// let entry = ParticipantEntry::new(SpeakerCode::new("CHI"), ParticipantName::new("Ruth").ok(), ParticipantRole::new("Target_Child"));
 ///
 /// let id = IDHeader::new(LanguageCode::new("eng")?, "CHI", "Target_Child");
 ///
@@ -38,7 +38,9 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// assert_eq!(participant.code.as_str(), "CHI");
 /// # Ok::<_, Box<dyn std::error::Error>>(())
 /// ```
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Participant {
     /// Speaker code used on main tiers (`*CHI: ...`).
@@ -61,12 +63,14 @@ pub struct Participant {
 
 impl Participant {
     /// Name established by the participant declaration's syntax.
-    pub fn name(&self) -> Option<&ParticipantName> {
+    #[must_use]
+    pub const fn name(&self) -> Option<&ParticipantName> {
         self.details.name()
     }
 
     /// Observed declared role, independent of ID metadata.
-    pub fn role(&self) -> Option<&crate::model::ParticipantRole> {
+    #[must_use]
+    pub const fn role(&self) -> Option<&crate::model::ParticipantRole> {
         self.details.role()
     }
 
@@ -87,7 +91,7 @@ impl Participant {
     ///
     /// ```rust
     /// # use talkbank_model::model::{Participant, ParticipantEntry, IDHeader, SpeakerCode, ParticipantRole, ParticipantName, LanguageCode};
-    /// let entry = ParticipantEntry::new(SpeakerCode::new("CHI"), Some(ParticipantName::new("Ruth")), ParticipantRole::new("Target_Child"));
+    /// let entry = ParticipantEntry::new(SpeakerCode::new("CHI"), ParticipantName::new("Ruth").ok(), ParticipantRole::new("Target_Child"));
     ///
     /// let id = IDHeader::new(LanguageCode::new("eng")?, "CHI", "Target_Child");
     ///
@@ -101,6 +105,7 @@ impl Participant {
     /// assert_eq!(participant.birth_date, None);
     /// # Ok::<_, Box<dyn std::error::Error>>(())
     /// ```
+    #[must_use]
     pub fn new(entry: ParticipantEntry, id: IDHeader) -> Self {
         Self {
             code: entry.speaker_code,
@@ -131,6 +136,7 @@ impl Participant {
     /// );
     /// # Ok::<_, Box<dyn std::error::Error>>(())
     /// ```
+    #[must_use]
     pub fn with_birth_date(mut self, date: ChatDate) -> Self {
         self.birth_date = Some(date);
         self

@@ -43,7 +43,7 @@ git init -q "$work/repo"
 cd "$work/repo"
 git config user.email t@example.invalid
 git config user.name t
-mkdir -p crates/x/src crates/x/tests spec/errors corpus/reference
+mkdir -p crates/x/src crates/x/tests spec/rules/E999 corpus/reference
 echo "# readme" > README.md
 echo "fn seed() {}" > crates/x/src/lib.rs
 git add -A
@@ -64,11 +64,11 @@ stage_only crates/x/src/lib.rs
 check "an in-file #[cfg(test)] module is evidence" 0 "$(run_gate 'feat(x): add a function')"
 
 printf 'fn seed() {}\nfn added2() {}\n' > crates/x/src/lib.rs
-echo "# E999" > spec/errors/E999.md
-stage_only crates/x/src/lib.rs spec/errors/E999.md
+echo "# E999" > spec/rules/E999/README.md
+stage_only crates/x/src/lib.rs spec/rules/E999/README.md
 check "a spec file is evidence" 0 "$(run_gate 'feat(x): add a function')"
 
-git rm -q --cached spec/errors/E999.md >/dev/null 2>&1 || true
+git rm -q --cached spec/rules/E999/README.md >/dev/null 2>&1 || true
 echo "@UTF8" > corpus/reference/probe.cha
 stage_only crates/x/src/lib.rs corpus/reference/probe.cha
 check "a corpus file is evidence" 0 "$(run_gate 'feat(x): add a function')"

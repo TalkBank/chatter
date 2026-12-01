@@ -23,6 +23,17 @@
 use std::process::Command;
 
 /// Experimental workflows are discoverable under one explicit namespace.
+/// Guards: Experimental workflows appear only under their declared help namespace
+/// Kind: contract
+/// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
+///   and source admission establish typed command and transcript capabilities. Native outcomes must
+///   still be observed at the actual filesystem process descriptor or OS boundary. Four actual
+///   namespace help paths and root help require exact clap-to-stdout wiring and successful native
+///   process termination.
+/// State: Native --help children only construct clap output and exit. They read no transcript or
+///   user cache and mutate no environment. Captured stdout carries the actual public help surface.
+/// Concurrency: Each child is spawned straight from the built binary and inherits this process's
+///   environment. Argument parsing answers `--help`, so no home, cache or input file is touched.
 #[test]
 fn experimental_command_help_is_scoped() {
     for path in [

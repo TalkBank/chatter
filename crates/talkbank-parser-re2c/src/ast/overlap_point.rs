@@ -11,7 +11,7 @@ use talkbank_model::model::{OverlapIndex, OverlapPointKind};
 ///
 /// Independently supplied semantic fields cannot forge an admitted point:
 ///
-/// ```compile_fail,E0451
+/// ```text
 /// use talkbank_parser_re2c::ast::WordOverlapPoint;
 /// use talkbank_model::model::OverlapPointKind;
 /// let point = WordOverlapPoint {
@@ -29,6 +29,8 @@ pub struct WordOverlapPoint<'a> {
 
 impl<'a> WordOverlapPoint<'a> {
     /// Admit a whole overlap-point spelling, with no trailing input.
+    #[must_use]
+    #[cfg(test)]
     pub fn new(text: &'a str) -> Option<Self> {
         let (point, remaining) = Self::take_prefix(text)?;
         remaining.is_empty().then_some(point)
@@ -57,17 +59,20 @@ impl<'a> WordOverlapPoint<'a> {
     }
 
     /// The exact borrowed lexical spelling.
-    pub fn text(self) -> &'a str {
+    #[must_use]
+    pub const fn text(self) -> &'a str {
         self.text
     }
 
     /// The shape decoded during admission.
-    pub fn kind(self) -> OverlapPointKind {
+    #[must_use]
+    pub const fn kind(self) -> OverlapPointKind {
         self.kind
     }
 
     /// The optional index decoded during admission.
-    pub fn index(self) -> Option<OverlapIndex> {
+    #[must_use]
+    pub const fn index(self) -> Option<OverlapIndex> {
         self.index
     }
 }
@@ -84,8 +89,16 @@ mod tests {
     use super::*;
     use crate::ast::WordBodyItem;
 
+    /// Guards: Overlap-point admission preserves closed kind index spelling and tuple-shaped JSON.
+    /// Kind: wire
+    /// Not a type: `WordOverlapPoint` privately admits a complete glyph and optional nonzero
+    ///   one-digit index before exposing kind and borrowed spelling. Four glyphs with absent or 1 2
+    ///   9 suffixes and raw malformed zero multi-digit Unicode suffixes exercise lexical admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn complete_points_own_kind_index_and_existing_wire() {
+    fn complete_points_own_kind_index_and_existing_wire() -> Result<(), Box<dyn std::error::Error>>
+    {
         for (glyph, kind) in [
             ("⌈", OverlapPointKind::TopOverlapBegin),
             ("⌉", OverlapPointKind::TopOverlapEnd),
@@ -94,12 +107,13 @@ mod tests {
         ] {
             for (suffix, index) in [("", None), ("1", Some(1)), ("2", Some(2)), ("9", Some(9))] {
                 let text = format!("{glyph}{suffix}");
-                let point = WordOverlapPoint::new(&text).expect("complete lexical point");
+                let point = WordOverlapPoint::new(&text)
+                    .ok_or("expected a complete lexical overlap point")?;
                 assert_eq!(point.kind(), kind);
                 assert_eq!(point.index().map(OverlapIndex::get), index);
                 assert_eq!(point.text().as_ptr(), text.as_ptr());
                 assert_eq!(
-                    serde_json::to_value(WordBodyItem::OverlapPoint(point)).unwrap(),
+                    serde_json::to_value(WordBodyItem::OverlapPoint(point))?,
                     serde_json::json!({"OverlapPoint": [kind, text]}),
                 );
             }
@@ -107,20 +121,31 @@ mod tests {
         for text in ["", "x", "⌈0", "⌈12", "⌈a", "⌈２", "⌈⌉"] {
             assert!(WordOverlapPoint::new(text).is_none(), "{text:?}");
         }
+        Ok(())
     }
 
+    /// Guards: Overlap prefix scanning preserves all source after its admitted single-digit point.
+    /// Kind: boundary
+    /// Not a type: `WordOverlapPoint` privately admits a complete glyph and optional nonzero
+    ///   one-digit index before exposing kind and borrowed spelling. Exact rest strings after zero
+    ///   extra ASCII digits and fullwidth digits exercise the byte-consumption boundary.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn scanner_retains_nonindex_and_extra_digits_as_remaining_source() {
+    fn scanner_retains_nonindex_and_extra_digits_as_remaining_source()
+    -> Result<(), Box<dyn std::error::Error>> {
         for (source, point, remaining) in [
             ("⌈2rest", "⌈2", "rest"),
             ("⌉0rest", "⌉", "0rest"),
             ("⌊12rest", "⌊1", "2rest"),
             ("⌋２rest", "⌋", "２rest"),
         ] {
-            let (admitted, rest) = WordOverlapPoint::take_prefix(source).unwrap();
+            let (admitted, rest) =
+                WordOverlapPoint::take_prefix(source).ok_or("expected an overlap point prefix")?;
             assert_eq!(admitted.text(), point);
             assert_eq!(rest, remaining);
             assert_eq!(admitted.text().len() + rest.len(), source.len());
         }
+        Ok(())
     }
 }

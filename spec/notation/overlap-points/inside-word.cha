@@ -1,0 +1,11 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*MOT:	pass the butt⌈er⌉ .
+%mor:	verb|pass-Imp det|the-Def-Art noun|butter .
+*CHI:	⌊here⌋ .
+%mor:	adv|here .
+@End

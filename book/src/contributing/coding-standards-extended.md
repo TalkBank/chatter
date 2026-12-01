@@ -15,8 +15,8 @@ Set enforceable, language-specific standards that reduce ambiguity and improve l
 
 ## Rust Standards
 - Follow [Developer Verification Checks](dev-checks.md) and
-  [Quality Gates](quality-gates.md): formatting and release-time Clippy have
-  different execution scopes; do not add per-edit or commit gates.
+  [Quality Gates](quality-gates.md): formatting and Clippy run in the pre-push
+  gate, not per edit; do not add per-edit or commit gates.
 - Minimize `#[allow(clippy::...)]`; each allowance needs rationale.
 - Prefer small focused modules with clear ownership.
 - Public APIs require doc comments with examples and error behavior.

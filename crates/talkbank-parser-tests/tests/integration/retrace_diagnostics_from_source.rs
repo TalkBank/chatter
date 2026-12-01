@@ -33,9 +33,12 @@ use talkbank_parser_tests::test_error::TestError;
 
 /// A CHAT file around one `CHI` utterance.
 fn file(utterance: &str) -> String {
-    format!(
-        "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\t{utterance}\n@End\n"
-    )
+    let reference = include_str!("../../../../corpus/reference/core/basic-conversation.cha");
+    let (headers, speech) = reference
+        .split_once("*CHI:\t")
+        .expect("authored speech anchor");
+    assert!(speech.ends_with("@End\n"));
+    format!("{headers}*CHI:\t{utterance}\n@End\n")
 }
 
 /// Each row: the utterance, the marker E370 must point at, and every code
@@ -43,7 +46,7 @@ fn file(utterance: &str) -> String {
 const ROWS: &[(&str, &str, &[&str])] = &[
     ("<hello there> [/] .", "[/]", &["E370"]),
     ("<hello  there> [/] .", "[/]", &["E370"]),
-    ("< hello there> [/] .", "[/]", &["E750", "E370"]),
+    ("< hello there> [/] .", "[/]", &["E370"]),
     ("hi <hello there> [//] .", "[//]", &["E370"]),
     ("hi <hello there> [///] .", "[///]", &["E370"]),
     ("the cat [/-] .", "[/-]", &["E370"]),
@@ -56,6 +59,17 @@ const ROWS: &[(&str, &str, &[&str])] = &[
 ];
 
 /// E370's span is the marker's own bytes in the source.
+/// Guards: E370 points at the original retrace marker across whitespace and annotation chains
+/// Kind: boundary
+/// Not a type: The existing completed source-diagnostic owner retains actual parse and model
+///   findings. Each control derives its speech-region mutation from complete reference headers and
+///   retains the exact source used by the producer. Locations are model-owned source spans rather
+///   than rendered offsets.  Eight explicit source mutations preserve double spaces leading group
+///   space correction/reformulation kinds and chained annotations. Actual diagnostic multisets and
+///   exact marker byte slices remain native parsing/validation observations. Rendering-derived
+///   offsets would fail these unchanged source controls.
+/// State: [spec-registry-inputs]
+/// Concurrency: [spec-registry-inputs-isolation]
 #[test]
 fn e370_points_at_the_marker_in_the_source() -> Result<(), TestError> {
     for (utterance, marker, expected_codes) in ROWS {
@@ -74,7 +88,7 @@ fn e370_points_at_the_marker_in_the_source() -> Result<(), TestError> {
             .find(|e| e.code.to_string() == "E370")
             .expect("E370 reported");
         let span = e370.location.span().expect("located diagnostic");
-        let pointed = &source[span.start() as usize..span.end() as usize];
+        let pointed = &source[span.start()..span.end()];
         assert_eq!(
             pointed,
             *marker,

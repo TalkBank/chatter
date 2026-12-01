@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Child
+@ID:	eng|sample|CHI|||||Child|||
+@Media:	wor-timing-partial, audio
+@Comment:	A known word interval among several words whose timings are unknown.
+*CHI:	hello world again now . 0_500
+%wor:	hello world 100_300 again now .
+@End

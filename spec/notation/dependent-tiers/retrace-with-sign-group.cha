@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|example|CHI|||||Target_Child|||
+*CHI:	<look there> [/] look 〔red ball〕 0 .
+%mor:	verb|look adj|red noun|ball .
+%sin:	0 0 point 〔g:toy:dpoint〕 0
+@End

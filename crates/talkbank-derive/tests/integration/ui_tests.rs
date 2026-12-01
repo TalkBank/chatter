@@ -1,15 +1,3 @@
-// Test code: the panic-family clippy lints are relaxed by policy
-// (assertions and fixture unwraps are the testing idiom); the
-// workspace [lints] table holds production code to deny.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented
-)]
-
 /// Every derive macro's compile-failure message, pinned against a fixture.
 ///
 /// Surviving category: behaviour a signature cannot describe. What a proc macro
@@ -26,6 +14,16 @@
     not(feature = "ui-tests"),
     ignore = "trybuild spawns a cargo build per fixture (~16 s); enable with --features ui-tests"
 )]
+/// Guards: Compiler diagnostics reject malformed macro inputs and accept supported consumer
+///   declarations.
+/// Kind: contract
+/// Not a type: Typed admitted plans exclude invalid syntax from emitters and compiler fixtures
+///   exercise the rejection edge. Actual rustc expansion must preserve diagnostic locality hygiene
+///   and pass/fail results for the fixture Rust tokens.
+/// State: Trybuild uses real rustc and Cargo subprocesses plus generated files to observe
+///   compilation and diagnostics, the claim unavailable from token-only doubles.
+/// Concurrency: The single UI harness owns its trybuild case population. Qualification runs one
+///   Cargo command for this workspace and retains its output.
 #[test]
 fn ui() {
     let t = trybuild::TestCases::new();

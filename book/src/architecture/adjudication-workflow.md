@@ -34,10 +34,10 @@ Review recordings and other relevant evidence separately.
 
 ## The pending-adjudications artifact
 
-`PendingAdjudications` is a version-two TOML document with an ordered
+`PendingAdjudications` is a version-three TOML document with an ordered
 `entries` array. Each entry has `session_id`, `created_at` and a flattened
 `kind` payload. Scores, margin and threshold are optional evidence; engine
-defaults to deterministic and judgment provenance is optional.
+is required and judgment provenance is optional.
 
 The kind-specific payload is:
 
@@ -51,9 +51,20 @@ session ID. A pending file is not an archive: successful adjudication removes
 resolved entries, including evidence not copied into the override record.
 Preserve the original pending input when its full evidence matters.
 
-Both pending readers reject unsupported schema versions.
+Both pending readers reject unsupported schema versions: the top-level
+`schema_version` is read before the body, and a file that states another
+version, or none, is refused with a message naming the version found and the
+version supported. Files written with version two are refused this way.
 `read` requires an existing file; `read_or_default` starts empty only for a
 missing path. These are different contracts.
+
+The in-memory pending queue carries entries under the current schema. Its
+version is fixed serialization metadata. Raw unsupported metadata cannot be
+assigned to the model. Versioned native readers parse TOML once, admit the
+schema associated with their selected body type, and consume that same table
+for body decoding. The spanned tree borrows its exact source, preserving native
+error coordinates and marked lines. Direct serde admission checks its external
+version too.
 
 ## Command and terminal behavior
 
@@ -105,10 +116,10 @@ scripted decision also refuses, naming the first unused session. The CLI exits
 2 before writing either document; check that the script belongs to this pending
 population before retrying. Empty pending and empty scripted lists may complete.
 
-The scripted reader admits versions one and two with the current choice
-representation. Other numeric versions, missing versions and incorrectly typed
-versions refuse before a prompter is constructed. This scripted version domain
-is independent of the pending/override readers, which require version two.
+The scripted reader requires version two with the current choice
+representation. Version one, other numeric versions, missing versions and
+incorrectly typed versions refuse before a prompter is constructed. This scripted version domain
+is independent of the pending/override readers, which require version three.
 Successful version admission does not prove that the decisions are appropriate
 for the pending entries. Successful adjudication additionally requires consuming
 all scripted decisions.
@@ -119,7 +130,10 @@ all scripted decisions.
 `AdjudicationError`. `Prompter::finish(self)` consumes the source and admits
 completion; scripted sources refuse leftover decisions, while the terminal
 finishes without reading an extra response. The CLI implements `TerminalPrompter`;
-the library provides `ScriptedPrompter::from_decisions` and `read_toml`.
+the library provides `ScriptedPrompter::from_decisions`, in-memory `from_toml`
+and native `read_toml`. `run_adjudication_at` accepts one already admitted
+recorded instant for deterministic replay. Ordinary execution observes its
+system clock for each decision.
 There is no separate `ScriptedTomlPrompter` or proposed context wrapper in
 the shipped API.
 

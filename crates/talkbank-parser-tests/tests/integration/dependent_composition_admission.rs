@@ -5,16 +5,31 @@ use super::*;
 use std::ops::Range;
 
 pub(super) struct Control {
-    file: ChatFile,
+    file: talkbank_model::LenientChatFile,
 }
 
 impl Control {
-    pub(super) fn new() -> Self {
+    pub(super) fn shared() -> &'static Self {
+        static CONTROL: std::sync::OnceLock<Control> = std::sync::OnceLock::new();
+        CONTROL.get_or_init(Self::admit)
+    }
+
+    fn admit() -> Self {
+        assert_eq!(
+            CONTROL,
+            include_str!(
+                "../../../../spec/rules/E330/complete-dependent-tier-composition-control.cha"
+            )
+        );
         let parser = TreeSitterParser::new().expect("parser");
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(CONTROL, &errors);
         assert!(errors.is_empty(), "{:?}", errors.to_vec());
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
         assert!(errors.is_empty(), "{:?}", errors.to_vec());
         assert_eq!(file.utterances().count(), TURN_COUNT);
         for utterance in file.utterances() {
@@ -24,8 +39,8 @@ impl Control {
         Self { file }
     }
 
-    pub(super) fn file(&self) -> &ChatFile {
-        &self.file
+    pub(super) fn file(&self) -> &talkbank_model::ReadOnlyChatFile {
+        self.file.document()
     }
 
     pub(super) fn edit(&self, tier: Tier) -> Edit<'_> {

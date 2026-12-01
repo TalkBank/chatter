@@ -44,15 +44,18 @@ pub struct AgeComponents {
 
 impl AgeComponents {
     /// Declared whole years.
-    pub fn years(&self) -> u16 {
+    #[must_use]
+    pub const fn years(&self) -> u16 {
         self.years
     }
     /// Declared months, or absence when the component was empty.
-    pub fn months(&self) -> Option<u8> {
+    #[must_use]
+    pub const fn months(&self) -> Option<u8> {
         self.months
     }
     /// Declared days, or absence when the component was empty.
-    pub fn days(&self) -> Option<u8> {
+    #[must_use]
+    pub const fn days(&self) -> Option<u8> {
         self.days
     }
 }
@@ -188,6 +191,7 @@ impl AgeState {
 impl AgeValue {
     /// Admit numeric components and spelling together, retaining unsupported
     /// input without inventing numeric values. Range validation is separate.
+    #[must_use]
     pub fn from_text(value: &str) -> Self {
         Self {
             state: AgeState::from_text(value),
@@ -199,7 +203,8 @@ impl AgeValue {
     /// Years fit in `u16`, months and days in `u8`. Unrepresentable spellings
     /// retain their complete text through [`Self::as_str`]. Numeric admission
     /// alone does not establish contextual validity or legal CHAT spelling.
-    pub fn components(&self) -> Option<&AgeComponents> {
+    #[must_use]
+    pub const fn components(&self) -> Option<&AgeComponents> {
         match &self.state {
             AgeState::Valid { components, .. } => Some(components),
             AgeState::Unsupported(_) => None,
@@ -209,6 +214,7 @@ impl AgeValue {
     /// Returns the age as a string.
     ///
     /// Returns the original text for both valid and unsupported ages.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match &self.state {
             AgeState::Valid { raw, .. } => raw.as_str(),
@@ -241,7 +247,8 @@ impl AgeValue {
     /// `Unsupported` tag), so this method returns `false` for
     /// `Unsupported` to avoid double-reporting. The two checks are
     /// chained in `check_id_header`.
-    pub fn violates_depfile_pattern(&self) -> bool {
+    #[must_use]
+    pub const fn violates_depfile_pattern(&self) -> bool {
         let AgeState::Valid { spelling, .. } = &self.state else {
             return false;
         };
@@ -253,11 +260,6 @@ impl AgeValue {
                 day_width,
             } => *month_width != 2 || !matches!(day_width, 0 | 2),
         }
-    }
-
-    /// Backward-compatible constructor matching the old `string_newtype` API.
-    pub fn new(value: impl AsRef<str>) -> Self {
-        Self::from_text(value.as_ref())
     }
 }
 
@@ -334,8 +336,16 @@ mod tests {
     /// `Unsupported` is the answer the enum already had for this. It keeps
     /// the original text byte for byte, so nothing is lost and the validator
     /// still reports it.
+    /// Guards: Overflowing age components remain unsupported with their original JSON bytes.
+    /// Kind: boundary
+    /// Not a type: `AgeValue` privately binds admitted components, spelling evidence and exact
+    ///   source, with unsupported overflow retained explicitly. Outside decimal input must be
+    ///   refused at numeric admission instead of manufacturing zero components.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn a_component_too_large_for_its_type_is_unsupported_not_zero() {
+    fn a_component_too_large_for_its_type_is_unsupported_not_zero()
+    -> Result<(), Box<dyn std::error::Error>> {
         for text in [
             "2;300.",
             "2;300",
@@ -353,26 +363,43 @@ mod tests {
                 !age.violates_depfile_pattern(),
                 "unsupported values use their own validation tag"
             );
-            let wire = serde_json::to_string(&age).unwrap();
-            assert_eq!(wire, serde_json::to_string(text).unwrap());
-            let restored: AgeValue = serde_json::from_str(&wire).unwrap();
+            let wire = serde_json::to_string(&age)?;
+            assert_eq!(wire, serde_json::to_string(text)?);
+            let restored: AgeValue = serde_json::from_str(&wire)?;
             assert!(restored.components().is_none());
             assert_eq!(restored.as_str(), text);
         }
+        Ok(())
     }
 
+    /// Guards: The u16/u8 age limits 65535 and 255 remain exactly represented.
+    /// Kind: boundary
+    /// Not a type: `AgeValue` privately binds admitted components, spelling evidence and exact
+    ///   source, with unsupported overflow retained explicitly. The constructor must accept numeric
+    ///   boundary bytes without narrowing or accidental overflow refusal.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn the_largest_representable_component_still_parses() {
+    fn the_largest_representable_component_still_parses() -> Result<(), Box<dyn std::error::Error>>
+    {
         let age = AgeValue::from_text("65535;255.255");
-        let components = age.components().unwrap();
+        let components = age.components().ok_or("`components` was None")?;
         assert_eq!(
             (components.years(), components.months(), components.days()),
             (65535, Some(255), Some(255))
         );
+        Ok(())
     }
 
+    /// Guards: Conventional age spellings retain years and genuine month/day absence.
+    /// Kind: boundary
+    /// Not a type: `AgeValue` privately binds admitted components, spelling evidence and exact
+    ///   source, with unsupported overflow retained explicitly. The raw semicolon and dot grammar
+    ///   must preserve these specific optional components.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn conventional_ages_are_unaffected() {
+    fn conventional_ages_are_unaffected() -> Result<(), Box<dyn std::error::Error>> {
         for (text, y, m, d) in [
             ("3;06.15", 3, Some(6), Some(15)),
             ("2;08.", 2, Some(8), None),
@@ -380,22 +407,31 @@ mod tests {
             ("0;11.30", 0, Some(11), Some(30)),
         ] {
             let age = AgeValue::from_text(text);
-            let components = age.components().unwrap();
+            let components = age.components().ok_or("`components` was None")?;
             assert_eq!(
                 (components.years(), components.months(), components.days()),
                 (y, m, d)
             );
             assert_eq!(age.as_str(), text);
         }
+        Ok(())
     }
+    /// Guards: Age spelling evidence preserves depfile width policy and exact JSON for accepted and
+    ///   refused shapes.
+    /// Kind: wire
+    /// Not a type: `AgeValue` privately binds admitted components, spelling evidence and exact
+    ///   source, with unsupported overflow retained explicitly. Private source association prevents
+    ///   mutation, while external spelling widths and output bytes remain observable choices.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn admitted_spelling_keeps_the_depfile_policy_and_wire() {
+    fn admitted_spelling_keeps_the_depfile_policy_and_wire()
+    -> Result<(), Box<dyn std::error::Error>> {
         for text in ["1;", "2;08.", "3;06.15", "0003;00.00"] {
             let age = AgeValue::from_text(text);
             assert!(age.components().is_some(), "{text}");
             assert!(!age.violates_depfile_pattern(), "{text}");
-            let restored: AgeValue =
-                serde_json::from_str(&serde_json::to_string(&age).unwrap()).unwrap();
+            let restored: AgeValue = serde_json::from_str(&serde_json::to_string(&age)?)?;
             assert_eq!(restored, age);
         }
         for text in [
@@ -404,17 +440,16 @@ mod tests {
             let age = AgeValue::from_text(text);
             assert!(age.components().is_some(), "representable spelling: {text}");
             assert!(age.violates_depfile_pattern(), "{text}");
-            let restored: AgeValue =
-                serde_json::from_str(&serde_json::to_string(&age).unwrap()).unwrap();
+            let restored: AgeValue = serde_json::from_str(&serde_json::to_string(&age)?)?;
             assert_eq!(restored, age);
         }
         for text in ["", ";", "x;", "1;x.", "1;00.x", "1;00.00.", "65536;"] {
             let age = AgeValue::from_text(text);
             assert!(age.components().is_none(), "{text}");
             assert_eq!(age.as_str(), text);
-            let restored: AgeValue =
-                serde_json::from_str(&serde_json::to_string(&age).unwrap()).unwrap();
+            let restored: AgeValue = serde_json::from_str(&serde_json::to_string(&age)?)?;
             assert_eq!(restored, age);
         }
+        Ok(())
     }
 }

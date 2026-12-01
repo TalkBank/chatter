@@ -1,12 +1,12 @@
-# The CA option: legacy exceptions, not notation
+# CA notation and the legacy file option
 
 **Status:** Reference
 **Last modified:** {{git-dates:page}}
 
-`@Options: CA` is not required merely because a transcript uses notation that
-originated in Conversation Analysis. Overlap brackets, intonation arrows,
-pauses, lengthening and other supported symbols belong to the CHAT grammar;
-their origin does not make a file exempt from ordinary processing.
+Overlap brackets, intonation arrows, pauses, lengthening and other supported
+Conversation Analysis symbols belong to the CHAT grammar. Chatter reads
+them in any transcript. The legacy `@Options: CA` header selects two
+specific file rules.
 
 Do not add this header by copying a convention from an older edition or by
 looking for CA symbols. The direction for maintained data is to remove the
@@ -14,30 +14,62 @@ option where its actual exceptions are unnecessary, preserving the notation
 and source meaning. Supporting legacy files does not require perpetuating the
 option in newly generated transcripts.
 
-## What Chatter actually changes
+## What Chatter does with CA notation
 
-The header has several concrete effects. They must be evaluated separately:
+Each supported symbol has a spelling and a role. [Symbol catalog](symbols.md)
+For example, in `*CHI:\twell→ .` the arrow is a separator and the
+period terminates the utterance. With `@Options: CA` the period can be
+omitted. The arrow's role stays the same. [Terminator resolution](../architecture/parser-and-grammar/ca-terminator-resolution.md)
+
+Word adjacency determines where an overlap point is stored. A later
+file-level pass pairs points across speakers and resolves region ends.
+Numbered openings can pair at any distance until another source turn
+uses the same number. Unnumbered openings have a 30-utterance search limit.
+It reports an unresolved indexed opening as E347, an unresolved unindexed
+opening as W347, and an end without an open region as E348. An onset may
+have no end. Column padding is layout, so the
+canonical writer trims it. [Overlap binding](../architecture/overlap-binding.md) ·
+[Overlap pairing](../architecture/overlap-pairing.md) ·
+[Whitespace](whitespace.md)
+
+Prosodic delimiters pair with the same symbol across an utterance.
+The content walk holds at most one open location per symbol. A second
+occurrence closes and removes that opening. At the end of the utterance
+only unmatched openings reach E230, in source order. Underline scopes
+have their own begin and end diagnostics, E356 and E357. These checks
+apply with or without the option.
+
+## What the legacy option changes
+
+Write `@Options` immediately after `@Participants`, before the `@ID`
+block. E551 reports an out-of-order option header.
 
 | Effect | Current behavior | Consequence when removing CA |
 | --- | --- | --- |
-| Utterance terminators | The missing-terminator check is waived. | An utterance must have an ordinary CHAT terminator. CA arrows remain separators, not substitute terminators. |
-| Standalone parentheticals | `(word)` is interpreted as a CA omission. This changes meaning, rather than merely relaxing validation. | Check the intended interpretation; a successful parse alone does not prove semantic equivalence. |
-| Source separator whitespace | The E758 separator check is waived for spaces after the tab on headers, main tiers and dependent tiers. | Review padding on all three line kinds; do not infer an acoustic alignment problem from column layout. |
+| Utterance terminators | Chatter waives E305 for a missing terminator. | Check whether each utterance has an ordinary CHAT terminator. |
+| Standalone parentheticals | Both backends interpret standalone `(word)` as a CA omission in file context. | Check the intended meaning. The ordinary CHAT spelling for a word omission is `0word`. |
 
-These are not general permissions to use arbitrary notation or ignore validity.
-CA does not disable timing checks: E362, E701 and E704 still apply. It does not
-turn malformed syntax, invalid language markers or missing media evidence into
-valid CHAT. See [bullet validation](../architecture/bullet-validation.md).
+```mermaid
+flowchart TD
+    Source[CHAT document] --> Grammar[Symbols and word adjacency]
+    Grammar --> Content[Typed utterance content]
+    Source --> Options[File options]
+    Options --> Omission[Standalone parenthetical interpretation]
+    Content --> Omission
+    Omission --> Scope[Utterance delimiters and file overlap checks]
+    Options --> E305[Missing terminator policy]
+    E305 --> Validation[File validation]
+    Scope --> Validation
+```
 
-The model names the terminator waiver and parenthetical reinterpretation
-separately in `CaOptionEffect`. A broad predicate such as "is this a CA file?"
-is inadequate when the caller needs to know one particular effect.
+Unsupported option tokens such as `CA-Unicode` are recorded for E534
+and select neither behavior. Timing checks including E362, E701 and E704
+continue to apply. [Bullet validation](../architecture/bullet-validation.md)
 
-See [CA terminator resolution](../architecture/parser-and-grammar/ca-terminator-resolution.md)
-and [contextual parsing](../architecture/parser-backends.md) for the parser
-boundaries. The [CHAT manual](https://talkbank.org/0info/manuals/CHAT.html)
-documents the optional header and its terminator convention; it does not prove
-that a transcript is unsuitable for modern acoustic or morphological analysis.
+The model names the terminator waiver and parenthetical meaning
+separately in `CaOptionEffect`. The parsers select parenthetical
+meaning from the parsed options. Validation retains file context for
+the terminator rule. [Parser backends](../architecture/parser-backends.md)
 
 ## Processing conventions are a separate layer
 
@@ -83,8 +115,8 @@ occurred. The implementation still supports the legacy behavior described here.
 
 A source-preserving migration should:
 
-1. Identify whether missing terminators, standalone parentheticals or alignment
-   padding actually depend on the option. Preserve intended meaning.
+1. Locate missing terminators and standalone parentheticals before removing
+   the option. Preserve intended meaning.
 2. Remove the option from a new version and validate with the normal parser and
    full applicable checks, including serialization roundtrip.
 3. Compare source content and interpretations. Roundtrip proves stability of

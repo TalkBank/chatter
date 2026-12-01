@@ -3,12 +3,11 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 use std::fs;
 use std::path::Path;
 
-use talkbank_model::ChatFile;
 use talkbank_model::ParseValidateOptions;
 
 use super::error::PipelineError;
@@ -24,12 +23,13 @@ use talkbank_parser::TreeSitterParser;
 ///
 /// # Returns
 ///
-/// * `Ok(ChatFile)` - Successfully parsed (and validated if requested)
+/// * `Ok(ErrorFreeChatFile)` - Parsed with no parse error (and validated if
+///   requested)
 /// * `Err(PipelineError)` - I/O, parse, or validation errors
 pub fn parse_file_and_validate(
     path: &Path,
     options: ParseValidateOptions,
-) -> Result<ChatFile, PipelineError> {
+) -> Result<talkbank_model::ParsedChatFile, PipelineError> {
     let stored = crate::paths::StoredTranscript::resolve(path)?;
     let content = fs::read_to_string(path)?;
     // Reading from disk means the transcript HAS a name, so the rules that

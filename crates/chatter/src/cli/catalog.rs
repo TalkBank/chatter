@@ -103,6 +103,23 @@ enum StdoutProduct {
     Discovery,
 }
 
+impl StdoutProduct {
+    /// The result shape determines whether completion is finite.
+    const fn completion(&self) -> &'static str {
+        match self {
+            Self::StreamingValidation => "Streaming until interrupted; no finite success receipt",
+            Self::NoResult
+            | Self::ValidationResults
+            | Self::HumanReport
+            | Self::ChatArtifact
+            | Self::JsonArtifact
+            | Self::TextOrJsonReport
+            | Self::SchemaOrUrl
+            | Self::Discovery => "Wait for process exit; output alone does not establish success",
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct Semantics {
     operation: Contract,
@@ -138,7 +155,7 @@ impl Contract {
             ToJson => (
                 E::ArtifactDestination,
                 S::JsonArtifact,
-                "File input: stdout or --output. Directory input: --output-dir required; --prune explicitly removes orphan outputs",
+                "Valid CHAT only: a file that is not valid writes no JSON and its diagnostics record goes to stdout. File input: stdout or --output. Directory input: --output-dir required; --prune explicitly removes orphan outputs",
             ),
             Watch => (
                 E::ValidationCache,
@@ -215,12 +232,9 @@ impl Contract {
             operation: self,
             maturity,
             effects,
+            completion: stdout.completion(),
             stdout,
             prerequisites,
-            completion: match self {
-                Watch => "Streaming until interrupted; no finite success receipt",
-                _ => "Wait for process exit; output alone does not establish success",
-            },
             stderr: "Diagnostics, progress and logging; preserve separately from stdout",
         }
     }

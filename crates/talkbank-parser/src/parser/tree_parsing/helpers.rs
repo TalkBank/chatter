@@ -5,12 +5,12 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_and_Repetition>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError, Severity};
-use crate::generated_traversal::{AsRawNode, SourceSlice};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
+use crate::generated_views::{AsRawNode, SourceSlice};
 use crate::parser::node_span::span_of;
 use tree_sitter::Node;
 
@@ -56,7 +56,6 @@ impl<'tree, 'source> ReadableRecovery<'tree, 'source> {
     ) -> ParseError {
         ParseError::new(
             code,
-            Severity::Error,
             DiagnosticLocation::from_offsets(self.node.start_byte(), self.node.end_byte()),
             ErrorContext::new(
                 self.text,
@@ -80,7 +79,7 @@ pub(crate) fn analyze_error_node(node: Node, source: &str, context: &str) -> Par
             return crate::parser::typed_cst::cst_failure_diagnostic(
                 node,
                 source,
-                crate::generated_traversal::SourceBindingError::InvalidRange,
+                crate::generated_views::SourceBindingError::InvalidRange,
             );
         }
     };
@@ -97,7 +96,6 @@ fn analyze_readable_error(recovery: ReadableRecovery<'_, '_>, context: &str) -> 
     if is_whitespace_only {
         return ParseError::new(
             ErrorCode::UnexpectedSyntax,
-            Severity::Error,
             DiagnosticLocation::new(span_of(node)),
             ErrorContext::new(source, span_of(node), ""),
             format!("Unexpected syntax in {}", context),
@@ -140,7 +138,6 @@ pub(crate) fn unexpected_node_error(node: Node, source: &str, context: &str) -> 
     // Regular unexpected node (not an ERROR) - report the kind
     ParseError::new(
         ErrorCode::UnexpectedNodeInContext,
-        Severity::Error,
         DiagnosticLocation::new(span_of(node)),
         ErrorContext::new(source, span_of(node), node.kind()),
         format!("Unexpected '{}' in {}", node.kind(), context),
@@ -155,17 +152,23 @@ mod tests {
     use crate::TreeSitterParser;
 
     /// A recovery slice proves location, not an unclosed delimiter.
+    /// Guards: A lone bracket error reports its actual location without invented unclosed syntax.
+    /// Kind: contract
+    /// Not a type: ReadableRecovery admits exact native error slices before diagnostic
+    ///   classification. The canonical E312 native ERROR and empty or split-UTF8 source controls
+    ///   must distinguish recovery from intrinsic read failure.
+    /// State: A real E312 parse is required to witness the native lone-bracket ERROR. Constructed
+    ///   incompatible source strings exercise raw read refusal.
+    /// Concurrency: All trees source values and diagnostic observations are local.
     #[test]
     fn lone_bracket_recovery_retains_location_without_guessing_syntax() {
         let source = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../talkbank-parser-tests/tests/error_corpus/validation_errors/E312_2.cha"
+            "/../../spec/rules/E316/an-opening-bracket-inside-a-scoped-group.cha"
         ));
         let parser = TreeSitterParser::new().expect("grammar");
-        let parsed = parser
-            .parse_source_incremental(source, None)
-            .expect("parse");
-        let mut pending = vec![parsed.root_node()];
+        let parsed = parser.parse_source(source).expect("parse");
+        let mut pending = vec![parsed.root_node().node()];
         let mut witnessed = false;
         while let Some(node) = pending.pop() {
             let mut cursor = node.walk();

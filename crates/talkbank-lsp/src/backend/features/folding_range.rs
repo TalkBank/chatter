@@ -16,16 +16,15 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use talkbank_model::Span;
 use tower_lsp::lsp_types::*;
 
 use super::gem_navigation::GemNavigation;
 use crate::backend::diagnostics::DocumentAnalysis;
-use crate::backend::utils::LineIndex;
 
 /// Build the list of folding ranges for a CHAT file.
 ///
@@ -36,10 +35,10 @@ use crate::backend::utils::LineIndex;
 /// than one line (i.e., has at least one dependent tier), plus an optional
 /// header-block fold if a header section exists.
 pub(crate) fn folding_range(analysis: &DocumentAnalysis) -> Vec<FoldingRange> {
-    let chat_file = analysis.file();
-    let document = analysis.source();
+    let shared = analysis.file();
+    let chat_file = shared.file();
     let mut ranges: Vec<FoldingRange> = Vec::new();
-    let index = LineIndex::new(document);
+    let index = analysis.line_index();
 
     // Track the byte offset of the first utterance for the header fold.
     let mut first_utterance_start: Option<usize> = None;
@@ -122,6 +121,19 @@ mod tests {
     const GEMS: &str =
         include_str!("../../../../../corpus/reference/edge-cases/multiline-paired-gems.cha");
 
+    // Test concurrency features-folding-range-isolation: source models and cached structural
+    // observations belong to the individual test without editor or filesystem state.
+
+    // Test state features-folding-range-state: each control owns one native DocumentAnalysis
+    // snapshot over an immutable reference source.
+
+    /// Guards: A main tier and following dependent tiers expose a multiline fold.
+    /// Kind: boundary
+    /// Not a type: DocumentAnalysis retains source-owned utterance header and admitted gem blocks.
+    ///   Folding renders those existing ranges without reconstructing CHAT scope state. The actual
+    ///   MOR/GRA reference must include the line-eleven utterance fold extending beyond its start.
+    /// State: [features-folding-range-state]
+    /// Concurrency: [features-folding-range-isolation]
     #[test]
     fn fold_utterance_with_dependent_tiers() {
         let input = MOR_GRA;
@@ -136,6 +148,13 @@ mod tests {
         assert!(utt_fold.end_line > utt_fold.start_line);
     }
 
+    /// Guards: Single-line speech does not receive a redundant utterance fold.
+    /// Kind: boundary
+    /// Not a type: DocumentAnalysis retains source-owned utterance header and admitted gem blocks.
+    ///   Folding renders those existing ranges without reconstructing CHAT scope state. The actual
+    ///   BASIC reference must contain only any opening-header fold at line zero.
+    /// State: [features-folding-range-state]
+    /// Concurrency: [features-folding-range-isolation]
     #[test]
     fn no_fold_for_single_line_utterance() {
         let input = BASIC;
@@ -146,6 +165,13 @@ mod tests {
         assert!(ranges.iter().all(|r| r.start_line == 0));
     }
 
+    /// Guards: Opening metadata exposes its complete header-block fold.
+    /// Kind: boundary
+    /// Not a type: DocumentAnalysis retains source-owned utterance header and admitted gem blocks.
+    ///   Folding renders those existing ranges without reconstructing CHAT scope state. The actual
+    ///   BASIC snapshot must supply a line-zero fold extending through at least line three.
+    /// State: [features-folding-range-state]
+    /// Concurrency: [features-folding-range-isolation]
     #[test]
     fn header_block_fold() {
         let input = BASIC;
@@ -154,10 +180,16 @@ mod tests {
 
         // Header fold starts at line 0
         let header_fold = ranges.iter().find(|r| r.start_line == 0);
-        assert!(header_fold.is_some());
-        assert!(header_fold.unwrap().end_line >= 3);
+        assert!(header_fold.expect("header fold").end_line >= 3);
     }
 
+    /// Guards: A matched gem exposes its exact source block fold.
+    /// Kind: boundary
+    /// Not a type: DocumentAnalysis retains source-owned utterance header and admitted gem blocks.
+    ///   Folding renders those existing ranges without reconstructing CHAT scope state. The actual
+    ///   GEMS reference must supply the line-six through line-eleven fold.
+    /// State: [features-folding-range-state]
+    /// Concurrency: [features-folding-range-isolation]
     #[test]
     fn gem_block_fold() {
         let input = GEMS;

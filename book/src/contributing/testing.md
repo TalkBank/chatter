@@ -17,16 +17,1835 @@ they are not an instruction to rerun every population after each edit.
 
 The shared `talkbank_parser_tests::test_error::strict_parse` adapter admits
 the complete diagnostic batch before applying severity policy. Internal faults
-reject even when downgraded to warnings; ordinary warnings may accompany a
+reject (an E001 is always an error, since severity is derived from the code's
+kind); ordinary warnings may accompany a
 successful model, while error-severity findings and unbuildable products reject.
 Rejection retains every diagnostic. This is test-instrument admission, not model
 validation or a proof that a production parser emits the injected fault cases.
+
+Source-based fixture readers retain their immutable parse or validation owner.
+When a contract needs model diagnostics, `observe_validation` carries either
+completed outcome alongside the same model and input warnings. Avoid releasing
+a raw model merely to invoke validation or serialization. A raw producer-effect
+double may deliberately start before admission, as long as its source bytes and
+injected observations remain explicit. Actual edits consume `ChatFileEdit` and
+complete admission before supplying a sealed reader capability.
+
+The shared `from_source` method harness uses one native parse. Its immutable
+`ModelReview` retains model findings until the expected code-set check completes.
+`into_uncomputed` returns the original raw input after withdrawing validation
+computations in one line pass, preserving source health and coordinates.
+Findings-only callers drop the model directly. `CompletedDiagnostics::append`
+combines completed batches by ownership transfer. The
+[fixture ownership graph](../architecture/memory-and-ownership.md#uncomputed-fixture-inputs)
+distinguishes this producer-method input from admitted reader capabilities.
+
+Phon section fixtures retain the grammar's `NonEmptyVec` through construction
+of `PhonTierBody::Declared`. Their first-word and first-pair observations use
+the collection's total `first()` method. Group fixtures take a required first
+part and a remaining slice, then construct `PhoGroupWords` from that same
+nonempty owner. This removes fixture conversions to plain vectors, repeated
+empty-list admission and removable-first-element setup.
+
+```mermaid
+flowchart TD
+    raw[Raw companion body] --> body[PhonBody admission]
+    body --> grammar[Section grammar]
+    grammar --> items[NonEmptyVec of admitted items]
+    items --> declared[PhonTierBody Declared]
+    declared --> observations[Tier and wire observations]
+```
+
+Retained lexical controls name the exact outside bytes and semantic choice
+left after admission. Examples include empty JSON versus explicit recovery,
+ASCII digits versus signed offsets, ordinary spaces versus CHAT continuation,
+and the field-specific meaning of a two-component time. Immutable types carry
+those decisions forward. The Phon rule table's distinct increasing numbers are
+admitted during const evaluation, so duplicate or reordered numbers fail
+compilation. Rule citations and generated code membership retain their concrete
+output contracts.
+
+The alignment-segment schema retains its completed Unicode classification in
+`OnceLock`. Schema controls observe the real generated regex and constructor
+agreement. Their shared-state documentation records safe immutable publication
+and avoids depending on which parallel test performs initialization.
+
+The fixture completion contract exercises accepted input, short GRA and short
+MOR input, source metadata retention and uncomputed output. A recovered-source
+control compares exact native parser-health states across withdrawal.
+Those three verdict rows replace separate checks that repeated the fixture's validation verdict. The
+producer-failure matrix also exercises refusal through model review and draft
+repair. Public compiler controls pin immutable shared rejection access and
+accepted/rejected capability separation. Review counts distinguish these
+boundary obligations from merely running all source-based fixture callers.
+
+Repair-boundary compiler controls prohibit splitting rejection into a raw tuple,
+accessing a draft before planning and retaining a mutable callback borrow after
+completion. The existing producer-failure contract exercises planner and
+application refusals with their exact error messages. Its positive plan derives
+a speech-line position from the original immutable model and applies that plan
+to its owned draft, checking the actual removal. Native replacement contracts
+retain their concrete parser, timing and attribution obligations after the
+candidate's consuming phases are introduced.
+
+The pure splice-engine contracts retain five concrete assembly outputs and
+seven invalid-coordinate admissions in two value matrices. The source-bound
+`MappedPlan` already owns checked geometry and source identity. Those types
+remove forged post-admission inputs while the real concatenation and raw
+UTF-8/integer admission still need their byte-level verdicts. The numeric
+output-offset contract retains `usize::MAX + 1` refusal separately from physical
+string allocation. The [static-verification targets](correctness-architecture.md#static-verification-targets)
+state the residual algorithmic properties.
+
+The independent splice oracle constructs disjoint targets from `NonEmptyGap`,
+whose required first Unicode scalar makes empty-gap fixture setup
+unconstructible. A `Segment` keeps that gap, removed text and typed
+`Replacement` together. Expected output uses reverse in-place edits against
+original coordinates. It shares neither the production cumulative-delta mapper
+nor its assembly gap walk. `NonEmptyOutput` retains its actual first scalar and
+last scalar boundary for tampering and truncation. Reading the two ends shares one iterator and removes an unwrap. Rust already
+implements `CharIndices::last` through `next_back`, so both forms have
+constant-time end lookup.
+The runner retains its configurable seed and case count. Qualification records
+those values, and failure persistence is disabled for this in-memory byte
+contract.
+
+```mermaid
+flowchart TD
+    gap[First scalar and gap remainder] --> segment[Segment with removed text and Replacement]
+    segment --> population[Source-bound DisjointCase]
+    population --> reverse[Independent reverse edits]
+    population --> mapper[Production mapping and assembly]
+    reverse --> expected[Expected bytes]
+    mapper --> compare[Compare bytes and replacement spans]
+    expected --> compare
+    expected --> observed[NonEmptyOutput observations]
+    observed --> altered[Changed first scalar and truncated tail]
+    altered --> refusal[Actual verifier refusal]
+```
+
+The Lean splice foundation package uses source-indexed plans to encode model
+geometry and ordering. Its five theorem-dependency guards carry a shared
+compiler-contract rubric and check the actual compiled constants. Current
+runtime rubric inventory and compiler-proof evidence have their own counts.
+The [proof frontier](correctness-architecture.md#checked-foundations-and-the-rust-bridge)
+records the remaining Rust correspondence and string-model obligations.
+
+## Retrospective rubric review
+
+The November 14, 2026 checkpoint records 1,000 rubric-compliant functions among
+3,956 recognized tests, with 2,956 awaiting retrospective disposition. The
+continuation from 500 reviews 546 functions, retains 500 concrete obligations
+and removes 46 redundant functions. Model-library tests and derive-owner tests
+have complete rubric coverage within this inventory. This count measures
+reviewed obligations rather than exercised statements or release readiness.
+
+Retained controls describe the exact imported JSON, raw lexical input, generated
+Rust, semantic policy or allocation behavior that remains after type design.
+Constructor/getter replays leave when their claim is already carried by the
+type or checked by the owning wire or semantic contract. Complete snapshots
+retain native recovery observations. A recovered main tier can lack a
+terminator, with `MissingTerminator` emitted later by validation.
+
+The review strengthens two previously incomplete observations. Header-family
+coverage now checks each exact resulting header label. The missing-terminator
+location contract selects the typed diagnostic, requires exactly one finding
+and compares its location with the actual parsed tier. Its former E304 branch
+never checked the current E305 finding. Fingerprint code-set sensitivity now
+holds the model-behavior input constant while varying the code set.
+
+Completed validation-rule fingerprinting is published once through `OnceLock`.
+Calls retain the existing owned-string API and copy its short result. The
+registry and behavior bytes are folded only during initialization. The fixed
+37-element universal-relation table also proves uniqueness during constant
+evaluation, replacing its runtime distinct-count replay.
+
+### Native query resources and source-owned fixture observations
+
+The continuation toward 2,000 compliant tests first reaches 1,217 among 3,924
+recognized functions. This batch reviews 249 existing functions, retains 217
+concrete obligations and removes 32 redundant functions. Parser-native metadata,
+source ranges, public fragment coordinates, header recovery, word timing and
+transform lexical policies receive explicit retained-test justifications.
+
+`SourceBound` already owns its readable source slice. Dependent-tier recovery
+uses that slice directly in six paths, removing six repeated UTF-8 range
+admissions and their rejection branches. A source-bound tier can still contain
+CHAT errors, so lexical and semantic rejection controls remain. Equal source
+bytes parsed into another native tree still require identity admission.
+
+The native metadata controls share a private `NativeGraph` owner. It retains
+the linked language alongside a non-null graph and destroys the graph before
+releasing that language. Whole-rule and prefix queries accept fixed arrays of
+C strings. The array length supplies the native count and whole-rule optional
+position, removing independently supplied counts from these controls. Native
+query results remain observed ABI values.
+
+```mermaid
+flowchart LR
+    language[Linked language] --> create[Create native graph]
+    create --> owner[NativeGraph with non-null graph and language]
+    args[Fixed array of C string arguments] --> query[Borrow owner and derive array count]
+    owner --> query
+    query --> verdict[Observe native query result]
+    owner --> drop[Drop graph then release language]
+    source[Immutable CHAT source] --> capture[HeaderObservation owns source model and findings]
+    capture --> recovery[Inspect retained rejected-language source]
+    recovery --> consume[Consume observation into model representations and findings]
+```
+
+Header recovery controls inspect one `HeaderObservation` before consuming its
+model representations and diagnostic list. This removes two repeated native
+parses of language rejection examples. Shared utterance capture moves models
+from the consumed line stream. Alignment controls consume their parsed model
+for mutable validation, removing ten deep-clone call sites. The top-level
+native recovery control borrows a locally owned parsed source, eliminating its
+leaked tree.
+
+Seven artificial hundred-read loops now make one observation of each immutable
+admitted value. The nonempty morphology-run constructor makes a later empty-run
+assertion redundant. A wall-clock round-trip replay leaves because explicit
+summer, winter, fractional-second and TOML controls already exercise the
+whole-second timestamp wire policy. Property tests retain their generated
+lexical values and identify the runner's random draws and failure persistence.
+
+### Fragment admission and retained model review
+
+The next checkpoint reaches 1,345 compliant functions among 3,880. Every
+recognized Tree-sitter parser test now carries its retained obligation. The
+cumulative audit removes 77 functions. One existing `rstest` function becomes
+visible to the checker after removal of an intervening ordinary comment.
+
+`SourceObservation<Model>` retains one immutable source, its native findings
+and its model. Utterance and dependent-tier fixtures borrow the original
+model and consult its completed parse diagnostics. A fixture that expects
+one utterance checks cardinality once before borrowing it. Tests that assert
+diagnostic wording can project records for comparison. Tests that check
+absence or diagnostic codes borrow the original findings directly.
+Consuming `review` replaces the raw `ChatFile` payload with the
+completed `ModelReview`, including alignment computations and findings. Shared
+read-only methods preserve source identity across phases. Only the raw phase
+exposes parse-only diagnostic records. Validation consumers borrow the retained
+review instead of parsing the same source again.
+
+```mermaid
+flowchart TD
+    bytes[Immutable source bytes] --> native[Native parse]
+    native --> raw[SourceObservation of ChatFile]
+    raw --> recovery[Borrow utterances, tiers and original findings]
+    raw --> review[Consume into completed ModelReview]
+    review --> checked[SourceObservation of ModelReview]
+    checked --> findings[Borrow retained parse and model findings]
+    generator[Generated fragment spelling] --> admit[Concrete word or tier admission]
+    admit --> observation[FragmentObservation owns source and model]
+    observation --> serialize[Compare canonical source and serialization]
+    form[Form registry admission] --> declared[Declared form requires successful parse]
+    form --> refused[Undeclared form requires E203]
+```
+
+Fragment properties use private `FragmentObservation` constructors for word,
+main, GRA, MOR-tier and MOR-word admission. Positive properties require a model
+and an empty finding set. The unchanged form domain includes undeclared `@a`.
+Its registry refusal now requires E203, preserving the negative case that the
+old success-only branch silently skipped. Failure seeds retain that discovered
+input. Complete MOR inputs carry their required terminator, while isolated MOR
+words enter through the word-specific parser.
+
+The native backend fixture returns a fixed single-element array. Destructuring
+it removes heap-backed parser suites and the possibility of an empty iteration.
+A dead two-backend comparison and three properties of a test-only alignment
+simulation are removed. Nested-span and translatable-span fixture payloads
+carry their construction constraints, removing conditional success skips from
+the geometry properties.
+
+`DocumentRoot::full_document` returns the source-bound carrier retained by root
+classification. Shared native fixtures reuse that result, replacing duplicated
+root searches and range admission. Five range families share one admitted
+native metadata bridge, and repeated hundred-read loops become single
+observations. Native-tree identity and actual layout measurements remain
+external obligations. The source-index integration consumer also uses the
+source owner's line bounds after removal of the earlier independent line-end
+API.
+
+### Transform and editor fixture computations
+
+The next checkpoint reaches 1,600 compliant functions among 3,865. The cumulative
+audit removes 92 test functions. Retained transform controls now distinguish
+actual file adapters from JSON shape policy. Six session-context temporary-file
+setups leave the pure wire matrix. Real successful, malformed-file and missing-file
+reads retain their separate adapter contracts. Fixed timestamps replace two
+unneeded wall-clock observations.
+
+Ten JSON semantic journeys export their retained `ParsedChatFile` directly,
+removing ten repeated native parses. Rendering controls require an actual input
+refusal and compare the resulting diagnostic code across all three renderer
+entry points. Their source-name arguments remain advisory in the current API.
+The rendering implementation uses the diagnostic's checked source context.
+
+`QuietChatReview` has private construction and retains the diagnostic-free
+native model review. Aligned editor fixtures borrow its real computed
+relationships. Parse-only fixtures consume it through `into_uncomputed`, which
+withdraws those computations while preserving source health. The former
+whole-model validation clone and alignment rebuilding pass leave this path.
+Explicit raw utterance copies remain for tests of public unavailable-evidence
+states.
+
+```mermaid
+flowchart TD
+    parse[Native model and complete parse findings] --> review[Consume raw model into ModelReview]
+    review --> quiet[Admit empty parse and model findings]
+    quiet --> retained[QuietChatReview owns computed alignment]
+    retained --> feature[Borrow graph or hover relationships]
+    retained --> withdraw[Consume into uncomputed parse-only fixture]
+    source[Current request source] --> decomposition[SelectionDocument builds line table and final extent once]
+    cursors[Protocol cursor positions] --> line[Admit SelectedLine against that same document]
+    decomposition --> line
+    line --> chain[Consuming SelectionChain admits nested candidates]
+    chain --> wire[Return protocol selection ranges]
+```
+
+`SelectionDocument` shares one line decomposition and final protocol extent
+across a nonempty multi-cursor request. `SelectedLine` privately binds a cursor
+to its actual line and document. Block-end discovery carries the observed end
+line with its number, removing a missing-line fallback and a redundant endpoint
+repair branch. Empty requests return without decomposing the source. Word,
+content and block selection still perform their distinct local computations.
+These are structural work reductions without a throughput or peak-memory claim.
+
+`TerminalGuard::disarm` consumes the armed guard, preventing a second completion
+operation. Its real channel and unwind contracts remain. Runner coverage
+fixtures carry a nonzero discovered-file count, while cache-identity admission
+uses the recording double instead of opening SQLite merely to compare identities.
+Native worker scheduling, real file reading and permission effects retain
+explicit isolation and lifecycle explanations.
+
+### Stateful adapters and admitted effect observations
+
+The next checkpoint reaches **1,805 compliant functions out of 3,822**, with
+2,017 baseline functions remaining. This is a source-review count. Runtime
+execution, platform qualification and release readiness have separate evidence.
+
+Review each stateful test by identifying the observation its claim consumes.
+A decision matrix can consume admitted observations from a shared effect double.
+A focused adapter contract establishes how actual files, sockets, runtimes or
+processes produce those observations. Retain real journeys for interactions
+that cross these boundaries. A double must preserve the effect protocol and
+fail when a consumer requests an observation outside its admitted script.
+
+The HTTP provider now passes classified `AttemptOutcome` values into one retry
+policy. A private `RetryBudget` consumes its remaining authority after each
+retryable failure. Fatal status ends the attempt graph immediately. The final
+error carries the actual failure reason, eliminating the empty last-error
+sentinel. Total attempts use `u64`, which represents every supported `u32`
+retry count plus its initial attempt. Four existing policy/decoder controls
+now use finite `ScriptedAttempts` or literal response bytes without sockets.
+Two retained HTTP adapter controls verify authenticated request serialization
+and real 500/400 classification, including actual attempt counts. The cache-hit
+journey retains its loopback server and persistent cache because suppression of
+an actual second request is its claim.
+
+```mermaid
+flowchart TB
+    HTTP[HTTP status and body observation] --> Outcome[Closed AttemptOutcome]
+    Script[Finite ScriptedAttempts double] --> Outcome
+    Outcome --> Policy[Consuming RetryBudget policy]
+    Policy -->|Retryable and authority remains| Next[Next attempt]
+    Next --> Outcome
+    Policy -->|Body| Decode[Completion byte admission]
+    Policy -->|Fatal or exhausted| Refusal[Provider refusal with observed reason]
+    Decode --> Judgment[Typed judgment or decoding refusal]
+```
+
+The cache fixture `FileSnapshot` resolves one canonical location and hashes the
+bytes read there once. Its methods query that captured identity without more
+filesystem access. Observing a changed external file requires a new snapshot.
+The two-generation/two-parser rotation contract now uses **one file observation
+instead of 32**, and **four cache reopens instead of 12**, retaining all eight
+stored values and a terminal eight-row population check. The build toolchain
+matrix hashes pure admitted settings directly, reducing full source-closure
+passes from seven to two. Cache runtime contracts own unique temporary roots,
+and maintenance shares one ambient runtime. A duplicated file-backed runtime
+open probe has been removed. Real runtime/SQLite interaction still requires
+those adapters.
+
+The editor harness carries `Editor<ChildStdin>` into `Editor<StdinClosed>` by
+consuming the input capability. Exit observation consumes the editor and joins
+its stdout reader. A process guard owns cleanup even during partial startup.
+Diagnostic observations match the exact document revision, and close waits for
+its clearing publication. A queued publication from an earlier revision cannot
+satisfy either observation. Consolidating same-capability policy populations
+removes ten server starts while retaining the existing cases. Semantic-token
+kinds and legend order come from one declaration, replacing a bounds replay.
+
+```mermaid
+stateDiagram-v2
+    [*] --> ProcessOwned: spawn under cleanup guard
+    ProcessOwned --> InputOpen: admit stdin and stdout reader
+    InputOpen --> InputClosed: consume and close stdin
+    InputOpen --> Exited: observe exit and join reader
+    InputClosed --> Exited: observe exit and join reader
+    ProcessOwned --> Cleaned: startup failure
+    InputOpen --> Cleaned: failure or abandonment
+    InputClosed --> Cleaned: failure or abandonment
+    Exited --> [*]
+    Cleaned --> [*]
+```
+
+The CLAN bridge audit removes print-only GUI probes, an unsupported concurrent
+send probe, environment self-comparisons and duplicate ABI projections. NUL
+admission and error-policy controls remain pure. The native capability contract
+is explicitly opt-in and requires success when run. The Windows C double harness
+continues to own deterministic Win32 effect contracts. Native Windows execution
+and live macOS GUI delivery remain separately qualified. The native bridge's
+`1.0.0` ABI version is independent of the Rust workspace's `0.35.0` version.
+
+### Completed 2,000-review target
+
+The completed batch has **2,004 compliant source-declared tests out of 3,798**,
+with **1,794 baseline tests remaining**. It adds 1,004 retained reviews to the
+initial 1,000 and removes 156 test functions. Eight existing functions move
+between unit/integration modules for their proper effect boundary. Their moves
+add no test cases. One pre-existing parameterized function becomes recognizable
+after its intervening comment is removed.
+
+The canonical rubric scanner now constructs `RustSource`, retaining raw lines
+and a position-preserving lexical code view together. Literals and comments are
+masked once before attribute discovery and body-boundary detection. This removes
+three fixture-text false positives from the baseline. The Rust hygiene scanner
+similarly constructs one `SourceFile` observation and passes that owner to its
+consumers, eliminating independently supplied raw/blanked strings and an empty
+fallback for mismatched source coordinates. These are source-declaration counts.
+Macro expansion, executed cases and runtime coverage have their own evidence.
+
+The lexical mask allocates region/line chunks instead of a list slot for every
+source character. Both implementations produce identical views for all 1,574
+tracked Rust files at this checkpoint. On the largest file (5,800,312 bytes), one
+traced call per implementation reduced peak Python allocations from 52,203,265
+to 12,976,969 bytes. This observation measures the masking function on that file.
+
+Two retired runtime-vacuity exceptions have been removed. Their exception
+representation, two filtering traversals, two temporary result vectors and the
+stale-exception probe are also removed. The book's interface-only sink recipe
+is compiled as a const expression. Runtime recipes retain concrete source,
+wire-format or semantic observations.
+
+The stateful-test search now includes the adjudication clock. Four existing
+operator-policy scenarios move next to the decision engine and combine
+`ScriptedPrompter` with a fixed-clock function. The public entry point supplies
+the system clock to that same private engine. Each scenario asserts the exact
+recorded instant, alongside mapping, role, evidence and queue effects. Native
+terminal and persistence journeys keep their actual adapters.
+
+`ObservedRun` consumes discovery, start, file outcomes, terminal outcome and
+channel EOF before issuing its completed transcript. Three directory journeys
+reuse that owner, removing six independent observation flags, three duplicated
+event loops and three config clones. Cache-corpus `CompletedRun` likewise returns
+only from its actual terminal observation, removing its optional terminal state
+and the guard repeated for every event.
+
+### Ranked evidence and static metadata admission
+
+Speaker identification builds every donor speaker bag in **one document pass**.
+The old path performed a speaker-discovery pass and one document scan for each
+donor speaker. Reference presence and lexical support now come from one pass
+together. Each `ScoredSpeaker` carries its source-order tie key and counted
+support through sorting. `RankedDonors` requires actual winner and runner-up
+payloads before constructing `DonorMatchReport`. Sorting and report construction
+use those retained observations, removing the old indexed ranking/map lookups.
+The source-order tie policy and counted-score semantics retain their existing
+source-based controls. This is a structural reduction without a measured
+throughput or peak-memory claim.
+
+```mermaid
+flowchart TB
+    Source[Parsed donor speech] --> Bags[Collect speaker bags in one pass]
+    Reference[Reference anchor presence and token bag] --> Scores
+    Bags --> Scores[ScoredSpeaker retains support and source order]
+    Scores --> Ranking[RankedDonors owns winner and runner-up]
+    Ranking --> Report[DonorMatchReport retains all counted evidence]
+    Report --> Confidence[Confidence policy admits or refuses the decision]
+```
+
+The language-metadata fixture now consumes its producing utterance into
+`LanguageObservation`. Its completed metadata and utterance-wide resolution
+travel together. Ten deep metadata clones and repeated `Computed` projections
+are removed. Source-derived MOR/WOR fixtures move their tiers from consumed
+owners. The MOR-repair scenario retains `ModelReview` through diagnosis and
+consumes it back into editable raw data, removing its full-model clone.
+
+Every CHECK reference row admits its number as `CheckErrorNumber`, a handle to
+its static definition. The 161 definitions check order and nonempty messages
+during const evaluation. The direct mapping table names Chatter enum variants
+and admits their CHECK definitions at compile time. The mapping report indexes
+the direct table once, consumes each matching group, and adds the curated
+supplemental links. Duplicate reference rows and out-of-range numbers refuse
+admission. Report messages come from the input reference, which may contain
+several observed messages for the same number.
+
+```mermaid
+flowchart TB
+    Definitions[161 const-checked definitions] --> Admission[Admit unique external CHECK references]
+    Reference[External numbers and observed messages] --> Admission
+    Definitions --> Mapping[Const-admitted direct links]
+    Mapping --> Index[Group direct links by CHECK number once]
+    Admission --> Join[Consume each reference row and its matching links]
+    Index --> Join
+    Supplemental[Additional curated links] --> Join
+    Join --> Report[Render curated or unmapped evidence]
+```
+
+The original mapping contract replayed declarations from within the table.
+The committed report comparison observes the full generated link inventory and
+message bytes. A separate contract feeds repeated and out-of-range numbers
+through JSON admission. The mapping stays separate from the fixture run that
+measures behavior against the authored CHECK assessment.
+
+Gate readers now retain shared immutable UTF-8 text through `ReadTree::read_text`.
+A cache hit increments the evidence for the tree that asked, even when the
+bytes were first read by a different overlay. A plant can contribute admitted
+text, a UTF-8 refusal or a deletion before its read-only phase. An invalid
+plant is classified when installed, and repeated reads carry that failure
+without decoding again. Successful base-file observations share one cache.
+
+```mermaid
+flowchart LR
+    Plant[Apply in-memory plant] --> Read[Consume edit phase into ReadTree]
+    Read --> Choice{Overlay has a decision}
+    Choice -->|Present text| Shared[Return shared text and record this read]
+    Choice -->|Invalid bytes or deletion| Refused[Return the path-bound refusal]
+    Choice -->|No override| Base[Reuse or load the base-file text]
+    Base --> Shared
+```
+
+The alignment fixture matrix admits each of 24 authored source rows once.
+A closed `Projection` distinguishes positional domains from WOR timing membership,
+removing the fallible conversion and its catch-all interpretation. Public WOR
+membership and slot counts share those source observations and their independently
+adjudicated expectations. The removed second test's self-comparisons require no
+second fixture parse. Catalog controls similarly select their actual finding
+once, removing sixteen existence preflights. Retired participant-cache wire
+projections are removed while current header-mutation, declaration and JSON
+contracts remain. Retained raw models are explicit editable/import states.
+
+Local qualification includes the full parser-test library and integration target,
+transform library and integration target, LSP library and stdio journeys, and
+cache/build/repository/HTTP/CLAN bridge boundaries. Scoped Clippy uses denied
+warnings. Existing ignored controls and native Windows/live GUI qualification
+are recorded separately from executed results. The book diagrams and built
+internal links have their own inspection receipts. The remaining 1,794 baseline
+tests and broader release qualification continue beyond this source-review target.
+
+### Continuing toward 3,000 reviewed tests
+
+The next completed source-review checkpoint has **2,328 compliant functions out
+of 3,753**, with **1,425 baseline functions remaining**. From the 2,004 checkpoint,
+320 retained baseline functions receive review and 49 functions are removed.
+Four pre-existing functions become recognizable after intervening attribute
+comments or a multiline ignore declaration are corrected. Two already-compliant
+contracts receive further ownership review. These counts describe declarations.
+
+`FixtureEntries` now admits a nonempty population of newline-terminated logical
+entries. Its filesystem adapter passes successful bytes into the same pure text
+admission used by empty/comment/continuation controls. Consumers borrow complete
+entries. This removes 28 newline-repair branches and their per-entry allocations.
+Eight separate snapshot functions move their sampled assertions into the existing
+full-population parse passes, removing eight repeated population reads and 55
+sampled reparses while retaining the original snapshot names and payloads.
+Prefix extraction refuses a mismatched fixture family explicitly.
+
+```mermaid
+flowchart TD
+    File[Read fixture file] -->|bytes| Decode[Pure logical-entry admission]
+    Script[Literal empty and continuation controls] --> Decode
+    File -->|read error| Refused[Typed fixture refusal]
+    Decode -->|empty population| Refused
+    Decode -->|nonempty terminated entries| Entries[FixtureEntries owns complete population]
+    Entries --> Borrow[Borrow each complete input]
+    Borrow --> Parse[Parse once into the native model]
+    Parse --> Population[Check complete-population admission]
+    Parse --> Sample[Compare the existing sampled snapshot]
+```
+
+The lexer reference contract uses complete checked corpus discovery and verifies
+lossless UTF-8 token partitions. Missing directories cannot turn it into a pass.
+A rich-word observation is constructed only by matching `Token::Word`, so the
+40-row suffix matrix loses its temporary word vectors and unreachable variant
+branch. Smaller contracts reuse completed source observations, including one
+parse for each linker's two policy selections and one parsed filler/WOR pair.
+
+The CLI harness retains its admitted `TestProgram` for its command sequence.
+The program-admission decision uses a scripted metadata observation for negative
+cases, with one focused native file-metadata control. Actual process startup
+still observes execution failure. A supplied missing program keeps its real child
+process contract. No negative metadata matrix needs scratch directories.
+
+`SuccessfulJson` consumes one complete process result, requires success and
+retains its decoded JSON alongside the original stdout. Pretty/compact and
+phonetic-word consumers borrow that carried result. They cannot inspect its JSON
+before status and decoding admission, and no longer clone captured stdout.
+Conversion journeys inspect saved output bytes, including exact CHAT roundtrip
+fidelity. The previously ignored warning-headline contract now uses a canonical
+W111-only fixture and executes normally. Real permissions, links, broken pipes,
+mtime reuse and publication continue to require focused process/OS contracts.
+
+```mermaid
+flowchart TD
+    Selection[Selected program path] --> Observation[Observe regular-file admission]
+    Scripted[Scripted metadata outcomes] --> Observation
+    Observation --> Program[TestProgram retained by harness]
+    Program --> Child[Spawn actual child]
+    Child --> Output[Complete process Output]
+    Output -->|failed status| Failure[Admission failure with evidence]
+    Output -->|successful status| Decode[Decode stdout once]
+    Decode -->|invalid JSON| Failure
+    Decode --> JSON[SuccessfulJson retains Output and Value]
+    JSON --> Wire[Transport and wire assertions]
+```
+
+These test-harness changes preserve CLI behavior. Parser checks cover both
+backends' current public boundaries. Re2c's broader refactoring and parity work
+retain their separately recorded schedule after the Phon release.
+
+#### Generator and effect-boundary checkpoint
+
+The next checkpoint has **2,511 compliant functions out of 3,725**, with
+**1,214 baseline functions remaining**. This adds 183 retained baseline reviews
+and removes 28 functions after the 2,328 checkpoint. Across the continuation
+from 2,004, 503 retained baseline functions have been reviewed and 77 functions
+removed. Four pre-existing declarations became recognizable, and two previously
+compliant contracts received further review. **489 additional compliant
+functions remain toward the 3,000 target.**
+
+Generator admission now retains normalized nonempty construct names and a closed
+fragment or complete-document expectation. Markdown is traversed once into an
+admitted owner holding the exact CST block's exclusive typed borrow. Replacement
+consumes that owner, checks the replacement text, releases the write borrow, and
+then serializes the document. Source-only wrapping fixtures carry source, fence
+and level directly. They require no fabricated name, description or unused CST.
+Missing participant identity is an explicit generation failure.
+
+```mermaid
+flowchart TD
+    Bytes[Markdown bytes] --> Admit[Admit name input and balanced CST]
+    Admit --> Owner[AdmittedMarkdown retains typed CST block]
+    Owner --> Read[Immutable construct observation]
+    Owner --> Edit[Consume owner for CST replacement]
+    Edit --> Render[Release write borrow then serialize]
+    Read --> Mode{Expectation mode}
+    Mode --> Fragment[Wrap fragment through template effect]
+    Mode --> Document[Retain authored document and CST together]
+    Fragment --> Parse[Parse exact normalized source once]
+    Document --> Parse
+    Parse --> Capture[CapturedCorpusCase owns source and selected CST]
+    Capture --> Corpus[Render corpus entry from carried evidence]
+```
+
+The complete immutable core artifact registry is checked during const evaluation
+for disjoint component-aware roots and named-file ownership of the shared
+construct destination. Two runtime registry replays are removed. `ErrorSpec`
+keeps source, definition and registry facts private after admission. A test that
+previously changed a checked claim now changes raw frontmatter before admission.
+`SpecOrigin` carries the completed basename range into its exact UTF-8 path text,
+removing the empty-name fallback and repeated filename interpretation. Code-page
+rendering derives its title identity from its required-first `CodeSpecs` owner.
+Consuming append refuses a foreign code. Fixtures share that constructor and
+cannot request an empty page through a sentinel-producing helper.
+
+Lexer qualification uses authored CHAT committed to the repository. Token
+snapshots borrow payload text and retain their structured `Debug` projection.
+
+Twenty prefix/retrace policy cases now consume completed in-memory native
+parse/validation observations. This removes 20 subprocesses and temporary source
+files per suite run. Representative CLI verdict and formatting contracts remain.
+Eleven weak cache/CLI replays are removed in favor of exact row-state and output
+journeys. The cache invalidation journey changes bytes while retaining both file
+size and modification time, then requires E370 and zero cache hits. It uses no
+clock wait. Phon journeys retain an isolated harness and an owning fixture path.
+Audit absence is admitted only for `NotFound`. Other read failures propagate,
+and present output passes strict JSONL admission.
+
+### Three-thousand-function checkpoint
+
+The completed continuation has **3,006 compliant functions out of 3,691
+recognized tests (81.4%)**, with **685 baseline entries remaining**. The requested
+3,000-function threshold is reached. This does not mean that all tests or all
+possible typestate improvements are finished.
+
+Relative to the 2,004-function starting point, the disposition ledger records
+998 newly reviewed baseline identities, two previously compliant contracts
+reviewed again, and four pre-existing declarations newly recognized by the
+scanner. Eleven class/name moves preserve existing tests; they are not new
+coverage. There are **115 deleted test functions**, including **111 recognized
+by the scanner** and four previously unrecognized ignored probes. Rubric
+annotation, removal and compile-time verification have separate counts.
+
+The final batch removes 38 functions after the 2,511 checkpoint: 34 recognized
+tests and four ignored probes. Three public error-type nameability tests now
+exist as unconditional compile-time references. A fourth runtime test, for
+syntax-exclusion disjointness, becomes a const-evaluated assertion. The two
+previously established const artifact-registry checks remain in effect.
+
+The ignored morphology tests demanding an obsolete CLAN interpretation are
+removed. They do not define current CHAT behavior. Current CA rules remain
+intentional language policy. Former `xmodsyl`, `xphosyl`, `xphoaln` and
+`xphoint` labels still carry uninterpreted user-tier text; suspicious commented
+standard-tier warnings remain required through parsing, JSON and validation.
+
+#### Carry review artifacts and withdraw them deliberately
+
+`ObservedFile` keeps a `ModelReview` behind an immutable `ReviewedFile` view.
+The view lends the model and its completed diagnostics, delegates serialization,
+and exposes no mutable model borrow. The consuming `into_uncomputed` transition
+uses the model owner's withdrawal operation. A fresh-validation contract cannot
+clear two remembered cache fields by hand or mutate the still-reviewed model.
+The raw source's parse provenance survives the transition.
+
+The validation-manifest runner also retains one parse while comparing selected
+and default rule scopes. Each scope requires its own semantic review, but the
+second review consumes the first review's uncomputed model. It no longer
+reparses source or substitutes a storage filename for the declared transcript
+identity. Intrinsic internal failures are admitted before code matching.
+
+```mermaid
+flowchart TD
+    Source[Exact fixture source and transcript identity] --> Parse[One native parse and completed findings]
+    Parse --> Review[ModelReview retains computed model and findings]
+    Review --> Read[Immutable ReviewedFile observation]
+    Review --> Withdraw[Consume into uncomputed model]
+    Withdraw --> Fresh[Review under a distinct rule policy]
+    Read --> Wire[Serialize the same model]
+    Read --> Findings[Borrow completed findings]
+    Fresh --> Compare[Compare independent policy outcomes]
+    Findings --> Compare
+```
+
+Phon tests borrow authored CHAT from the reference corpus or exercise a
+specific rule with an in-repository control. Golden tier validation borrows
+its fixture strings, eliminating three extra owned-string populations. Overlap
+anchor checks retain one utterance index for all anchors in the dialogue.
+
+#### Put effects behind the boundary that needs them
+
+`GrammarProducer` is shared by the native pinned producer and a finite scripted
+producer. A complete grammar-output owner derives every source/target pair from
+its held staging directory. Generation failure, incomplete output and completed
+output are distinct states; only complete output reaches check/publication.
+The native adapter revalidates its producer before and after execution, before
+publication begins. Tests no longer replace process-global subprocess or grammar
+root functions to select an outcome.
+
+```mermaid
+flowchart TD
+    Selection[Pin and explicit environment selection] --> Checkout[Clean pinned checkout]
+    Checkout --> Native[Native GrammarProducer]
+    Script[Finite scripted GrammarProducer] --> Stage[Owned temporary grammar stage]
+    Native --> Stage
+    Stage --> Outcome{Producer outcome}
+    Outcome --> Failed[Retain failure and discard stage]
+    Outcome --> Required[Admit every required artifact]
+    Required --> Incomplete[Refuse incomplete batch]
+    Required --> Complete[CompleteGrammarOutput retains artifact plans]
+    Complete --> Check[Check committed bytes]
+    Complete --> Publish[Publish changed artifacts]
+```
+
+`CoverageFiles` makes report inputs, outputs and source-header reads explicit.
+A finite effect double replaces global argv, file and stdout patches.
+`CoverageSources` retains each generated-header observation once per report.
+Source-bound ranges still require the exact source digest; export shape
+admission does not certify that an export was produced by a particular command
+or that every LLVM metric uses the same arithmetic.
+
+Other concrete reductions in this batch include:
+
+- Twenty-five CLI processes and temporary source files per ordinary suite run
+  move to completed in-memory lexical-policy observations. Together with the
+  earlier twenty, this continuation removes forty-five such process/file pairs.
+  Representative real command contracts remain.
+- Three mdBook rendering-policy cases lose their temporary Git repositories;
+  renderer probing is pure. Pin-selection and date-header policy cases likewise
+  use admitted values rather than observing presumed ambient state.
+- The checks command borrows the generated static code sequence and counts
+  statuses while rendering. One vocabulary allocation and three preliminary
+  counting traversals are removed.
+- One redundant concurrent-cache test removes 200 temporary source files from
+  the ordinary suite. Three parser smoke functions and three ignored scale
+  variants are removed. The retained native isolation contract checks actual
+  valid/invalid findings and alternating source identity.
+- Source-claim planning uses `ErrorSpec::from_frontmatter` directly for three
+  policy cases, removing their temporary spec files and directory scans. The
+  real artifact-loader/publication contracts remain.
+- `FixFixture` keeps its written source and isolated command environment in one
+  owner, passes paths directly to the child, and removes the repeated UTF-8 path
+  conversion helper. Failed coordinated edits now assert actual MOR/GRA
+  preservation, not just the returned error tag.
+
+The Python development helpers pass their scoped strict type checks and native
+contracts. Rust qualification covers the changed library/integration targets,
+the CLI binary's unit contracts and the separate spec workspace. These are local
+results, not a hosted-CI, foreign-platform or release qualification. Platform
+metadata tests remain platform-qualified. The external raw-corpus sweep remains
+opt-in and separate from this committed-fixture audit.
+
+## Completed baseline audit
+
+All **685 original baseline functions have dispositions (100%)**. The audit
+retains **624 reviewed functions** and removes **61 original baseline functions**.
+The current inventory contains **3,617 rubric-compliant functions**, with **zero
+baseline entries remaining**. Across this pass, 80 existing runtime test
+functions were removed, including nineteen previously compliant functions.
+Six focused runtime functions were added, giving a net reduction of 74.
+Rubric annotations and runtime-function reductions are separate measurements.
+
+### Carry source coordinates and completed outcomes
+
+The fixture-only `NativeCapture` binds the exact source and actual origin to
+the native model and `CompletedDiagnostics`. A consuming transition selects
+model review, raw JSON replay or error-free admission. Each wire replay encodes
+and decodes once. Construction review consumes the decoded raw model while
+retaining its native peer, source coordinates, exact JSON and accepted/refused
+outcome. A consumer cannot substitute another source after observing a span or
+clone a decoded model merely to satisfy a consuming validation API.
+
+```mermaid
+flowchart TD
+    Source[Exact source and origin] --> Capture[NativeCapture]
+    Capture --> Findings[CompletedDiagnostics]
+    Findings --> Warnings[ParseWarnings admission]
+    Warnings --> Admitted[Recovery-free source owner]
+    Capture --> Review[Consuming ModelReview]
+    Capture --> Replay[RawReplay]
+    Replay --> Peer[Retain native peer and JSON]
+    Replay --> Construction[Consume decoded model]
+    Construction --> Outcome[Retain construction outcome]
+    Peer --> Bound[Source-bound comparison]
+    Outcome --> Bound
+```
+
+The public `ParseWarnings::from_completed` transition consumes existing
+intrinsic-completion evidence before input-severity admission. It reuses the
+completed batch and retains the first input-error position and count on refusal.
+`ParseWarnings::admit` delegates after its own intrinsic admission. Structural
+recovery still has its distinct admission edge.
+
+Canonical fixture lookup borrows an exact stored path with binary search over
+the admitted sorted population. Admission establishes native path-component
+ordering explicitly, because slash-separated path strings can order differently.
+Display, rediarization, WOR generation, splice,
+per-file parsing, roundtrip and golden consumers share immutable native parses
+where their producer and origin coincide. Shifted origins, independent backends
+and parsing newly rendered bytes retain their separate native observations.
+The historical whole-file golden population remains 104 named snapshots. The
+complete reference parsing and roundtrip populations contain 167 files.
+
+The ID recovery matrix removes fifteen native whole-file parses, ten raw ID
+parses, ten header-fragment parses, twenty-nine control transforms and twenty-nine
+mapping admissions. The phonology recovery matrix keeps all 72 damaged cases
+while reducing accepted-control parses from 72 to 36. Interposed-word controls
+reuse the admitted spec deck and schema, removing 48 repeated whole-file
+renderings. These reductions describe the actual fixture matrices.
+
+### Observe real effects before admitting completion
+
+A process exit alone can succeed when a libtest selector matches nothing.
+The cache-race journey now selects the fully qualified child name. Every child
+admits all harness paths, performs real open/write/read operations and publishes
+a unique receipt. The parent owns cleanup and consumes the completed child only
+after observing that receipt. Four rounds exercise eight actual children each.
+
+```mermaid
+flowchart TD
+    Running[RunningChild owns process] --> Selected[Qualified libtest selection]
+    Selected --> Invocation[Admit all child paths]
+    Invocation --> Cache[SQLite open and write/read]
+    Cache --> Receipt[Publish unique child receipt]
+    Receipt --> Verify[Consume completed child]
+    Running --> Failure[Early failure]
+    Failure --> Cleanup[Kill and reap owned process]
+```
+
+The holistic LLM contracts carry actual pending records through flag-selected
+cache fill and environment-selected replay. Three children and two loopback
+servers replace six children and four servers. The replay compares the complete
+relevant result against the first observation and requires one actual HTTP call.
+Unknown-annotation policy matrices use twenty in-process native observations.
+Two native CLI controls retain exact rendered diagnostic-count qualification.
+
+Documentation synchronization now runs directly in the xtask test target.
+`DocumentationPopulation` retains its actual root and every successfully read
+source through consuming policy checking. A typed source double covers discovery
+failure, empty populations, read failure, clean text and stale-flag text. The
+focused current-checkout contract preserves native reader coverage. This removes
+the recursive Cargo subprocess formerly launched by a CLI integration test.
+
+The independent recovery-node oracle admits intrinsic completion before it can
+count a finding. Rejection without a diagnostic remains silent in that oracle.
+The CA registry admits a closed role and actual expected symbol kind before
+parsing examples, and requires the complete generated element/delimiter sets.
+Unknown metadata roles can no longer disappear through a catch-all branch.
+
+The optional external-model survey also admits every discovered/read source and
+both complete parser attempts before publication. Its nonempty completed survey
+owns the report. Discovery/read failures and intrinsic producer faults refuse
+publication, and prepared JSON bytes publish through an atomic stage. A bounded
+public-source contract and the shared parser-effect double qualify these edges.
+The external corpus survey remains an explicitly selected investigation.
+
+### Earlier accepted ownership reductions
+
+The updater audit replaces six overlapping native tests with two retained
+native contracts and two pure effect contracts. The retained receipt matrix
+owns five authored filesystem cases and their child configuration. It clears
+the working-directory override, selects its owned receipt directory explicitly
+and uses the shared isolated command harness. Group and leaf help share one
+journey. The retired launcher test only reached missing-receipt refusal, so its
+hard link, two executable shell scripts, permission changes, restricted PATH and
+sentinel are removed. Alternate-receipt precedence setup is retired as well.
+
+`InstalledUpdater<Backend>` retains the exact loaded receipt backend after its
+only source/installation admission edge. The backend's install operation itself
+requires that admitted owner, and execution consumes it. A shared typed double
+covers seven admission refusals and three execution outcomes without native
+files, subprocesses, network, credentials or installation. The real adapter
+retains axoupdater's installation-identity observation immediately before its
+network decision. That changing external state remains the upstream library's
+responsibility. These local contracts qualify receipt admission and effect
+wiring. Actual download and executable replacement require release-install
+qualification.
+
+The private pseudonymization prototype shares one admitted golden proof across
+its publication and receipt adapters. Separate immutable `OnceLock` owners keep
+the name map, source/CST/validated input and completed stable output alive through
+genuine borrows. Seven former constructions become one. This removes twelve
+whole-document parses, twelve alignment-aware admission passes, six map decodes
+and twelve lexical plan computations from the combined population. The
+low-level staging-abandonment observations join the publication lifecycle
+contract, removing one function and one temporary destination allocation while
+preserving actual cleanup checks.
+
+No-clobber installation now constructs `InstalledOutput`. Consuming
+synchronization alone constructs `PublishedOutput`, removing the repeatable
+sync capability and withholding the completed-publication view until the file
+has actually synchronized. A sync failure leaves the installed file with an
+honestly prepared receipt. Six retained native contracts require real cleanup,
+Unix permissions and symlinks, collision preservation and committed SQLite
+visibility. Their input semantics come from the shared completed proof. The refusal-receipt audit additionally removes the independent source/reason
+pair and the recorder's separate key parameter. Input admission alone constructs
+`InputRejection`, borrowing the exact failed bytes while keeping Display, Debug
+and error chains value-free. The private receipt outcome binds the selected key
+to unmapped, rejected or actual plan evidence. Recording consumes that owner.
+Two native receipt contracts pin real SQL row encodings, carried source hashes
+and clean zero-edit publication. Three existing source-policy contracts also
+qualify the new error owner. One redundant missing-map assertion is removed.
+This source-association change adds no runtime test functions and removes no
+native parsing or validation observations.
+
+CLI formatting now obtains `PreparedNormalization` from the exact snapshot's
+fixed normalization operation. Repair diagnosis similarly constructs a private
+`SourceFix` retaining that snapshot and its completed `PostCheckedFix`.
+Publication consumes either associated owner. This removes the independent
+snapshot/fix pair, its whole-source equality comparison, conditional refusal,
+`WrongSource` error variant and source-projection accessor. Source reads before
+and after staging remain necessary observations of changing external files.
+
+The native publication contracts merge snapshot identity and before/after-stage
+refusals under one owned path fixture. The hardlink-only repair observations
+join the batch-continuation journey while retaining both native command
+executions and their original platform coverage. Two test functions, two
+temporary directories, two initial source writes and one hardlink setup are
+removed. Three low-level filesystem contracts now stage literal adapter bytes,
+removing their unrelated full CHAT normalization pipelines. Actual macOS ACL
+failure and Unix SIGXFSZ termination remain focused native contracts. The kernel
+signal assertion uses the platform's `libc::SIGXFSZ` constant.
+
+The following rewrite audit replaces twelve functions with eight retained
+contracts and adds one in-memory source-origin contract. `SourceFixture` keeps
+actual written/read bytes, their path and the isolated child adapter together.
+Completed child observations borrow that exact owner, and their preservation
+operation takes no independent source argument. Fixed operations pass native
+paths directly,
+removing 24 UTF-8 path unwrap sites. Five explicit source-anchor checks admit
+controlled mutations, and a UTF-8 stdout observation replaces status-only
+acceptance for whitespace rewrites. Authored E375 and E708 fixtures plus source-truncated and complete curated references replace independent inline CHAT builders. The
+original 25-byte non-CHAT failure packet remains verbatim.
+
+The formatting refusals now target the actual input file, where the historical
+loss occurred. In-place language editors require exact status 1 and whole-source
+preservation. Direct, hardlink and Unix symlink refusals share their source
+owner, and canonical whitespace controls assert the actual rewritten fragments.
+Twelve baseline entries are dispositioned, including four removed functions.
+
+Redaction consumes `RedactionSource` into `PreparedRedaction`, carrying its
+actual input identity and completed `SanitizedDocument`. `DistinctOutput` consumes
+that owner before serialization or writing, and its write method takes no raw
+byte argument. The original full input buffer ends at the admission edge.
+Three alias-refusal observations avoid output serialization. Input reading
+uses File::open followed by a UTF-8 read through the retained handle.
+
+Generic redaction admission shares its implementation across source origins.
+The real file origin carries the held handle and path. A typed in-memory spec
+origin carries its case provenance and borrowed source bytes through the same
+actual parser and sanitizer. Only the file-origin prepared state can enter the
+native publication adapter.
+
+Seven in-memory source-refusal observations and three native adapter probes
+replace the former seven-by-three filesystem/process cross-product. Closed
+prepared-output construction keeps each refused source before destination
+admission. This removes eighteen native child executions, six recovery-case harness roots,
+six recovery input-file writes and 21 temporary argument vectors. Across the
+whole rewritten population, shared sources remove ten harness roots and nine
+initial source writes. The
+complete Unix population has 40 native child observations by source-derived
+call counting, plus seven in-memory parser observations. There is no end-to-end
+speedup measurement for this batch. Full input/output validity through both
+peers and redaction idempotence remain separate native obligations, since
+`SanitizedDocument` alone establishes no full CHAT validity claim.
+
+Each immutable `ChatFixture` now owns an optional completed ordinary tree-sitter
+parse, admitted through `ErrorFreeChatFile` and the private no-warning edge of
+`CleanTreeSitterFixture`. `OnceLock` retains the successful
+proof or original refusal with its exact source. Boxed phase payloads keep the
+uninitialized fixture small. Three reference consumers share this result,
+removing 334 native parses across 167 sources. Contextual, incremental and
+independent-backend contracts still invoke their selected producer.
+
+```mermaid
+flowchart TD
+    Read["Read and admit exact fixture bytes"] --> Fixture["ChatFixture owns immutable source"]
+    Fixture --> Once["OnceLock ordinary native parse"]
+    Once --> Accepted["CleanTreeSitterFixture with no parser findings"]
+    Once --> Refused["Native refusal or warning-bearing model"]
+    Accepted --> Consumers["Read-only word and JSON sink consumers"]
+    Refused --> Failure["Retain failure with source owner"]
+```
+
+The tree-sitter parser suite borrows the same admitted fixture model for
+headers, dependent tiers, main tiers and selected whole utterances. Its reference
+work removes 154 repeated native parses, 175 repeated source-file reads and one
+full discovery walk. Borrowed iteration removes 38 header clones and 654
+dependent-tier clones. Both duplicated discovery implementations and their
+intermediate header/tier vector builders are gone.
+
+`CleanFragment` keeps an operation's exact bytes and read-only model together.
+Its constructor supplies the sink, admits complete diagnostics and requires
+absence of ordinary findings before exposing the model. `GoldenInputs` admits
+the nonempty corpus once. Six tier populations share these capabilities, and
+`TierSource` binds a native dependent tier to its rendered line, admitted body
+offset and selected typed entry point. Consumers cannot pair an independent
+body with that expected tier.
+
+The former singleton parser-suite factory and compatibility alias are removed,
+along with seventeen singleton loops. The empty golden bug manifest and its
+suppression framework are retired, including six already-compliant tests and
+two TOML decodes. All 768 golden words now run unconditionally. Main-tier context
+comes from typed source headers, covering all 167 files and 852 turns, including
+the 21 option-bearing files previously skipped. The two concrete CA context
+controls share one contract and parser while retaining both native operations.
+Reviewed word, morphology and utterance snapshots retain their exact bytes.
+
+The superseded root-corpus generator and its sole-consumer raw string builder
+are retired, removing two path-arithmetic tests and six already-compliant builder
+tests. New fixtures come from authored specifications through the pinned
+pipeline. The retained root corpus still supplies nineteen ordinary-rejection
+byte contracts. Its inventory uses `ChatCorpus`, and its failures retain the
+`ParseRefusal` variant. An internal fault or unreported recovery cannot satisfy
+an ordinary rejection. Historical filenames provide attribution. Current spec
+controls pin the individual rule identities. An authored spec example's `source`
+retains its historical origin label and supplies the transcript-name stem used
+by filename-sensitive rules such as E531. Its inline `chat` carries the actual
+fixture bytes. Preserve both facts through admission.
+
+The W108 contract consumes actual current violating and legal spec fixtures,
+with parse admission preceding completed model findings and exact warning
+severity. Its directory walk and retired-code exclusion are gone.
+`WordFeatureSignature` fields are private, so classification comes through its
+single model-derived constructor. Parsed plain and featured controls share one
+contract, and plain descriptions skip unused feature-string assembly. Inventory
+rendering reuses one body character count for both layout judgments.
+
+Native fragment comparison retains both independently admitted outcomes in
+`PairObservation`. Agreement borrows them, and original document meaning consumes
+the retained native result. `ParseWarnings` supplies the common diagnostic
+admission. Original main and utterance comparisons borrow `ErrorFreeUtterance`
+capabilities, removing fake parse callbacks and 17,542 model clones across the
+qualified populations. One pair replaces 852 duplicate native fragment parses.
+The low-level AST-returning main-tier API retains its own acceptance contract
+because the public model adapter uses a separate file-dispatch route.
+
+Opaque source modules own native witness constructors. Their consumers can only
+borrow real witnesses and complete decks. Missing-route controls borrow filtered
+populations, removing 9,819 deep witness clones and 156 fabricated API witnesses.
+Raw UTF-8 geometry admission yields a generic `SourceFragment`, which carries no
+API-specific witness authority. Whole-utterance operations derive their offsets
+from a closed local/document origin choice inside the source owner.
+
+The leaf deck retains the producing CST from the same lowering operation.
+Immutable authored decks share admission, and derived transport decks drop at
+the end of their phase. Together with shared ordinary reference models, this
+removes 1,002 repeated full-source parses. The 11,103 native leaf and typed-tier
+witnesses share per-source context and attribution through Arc. Each witness
+measures 64 bytes on the qualified 64-bit target. A closed in-memory `Meaning`
+double supplies the comparison policy matrix, removing two native setup parses.
+
+```mermaid
+flowchart TD
+    Source["Source and admitted file"] --> Expected["ErrorFreeUtterance"]
+    Source --> Input["Bound fragment input"]
+    Input --> Native["Admit each native call"]
+    Native --> Pair["PairObservation"]
+    Pair --> Agreement["Peer agreement"]
+    Pair --> Meaning["Consume native outcome"]
+    Expected --> Meaning
+    Meaning --> Verdict["Original document meaning"]
+```
+
+The error-spec harness shares one resolved immutable source snapshot and one
+privately constructed `SpecCorpus` measurement plan. Every example retains its
+declared transcript name and rule selection. `SpecInput` borrows authored CHAT
+bytes and names from that snapshot. `Cow` allocates text for changed transport
+endings. Across the reviewed population, sharing removes fifteen full spec
+reloads and six repeated plan constructions. Tests that modify an input tree
+continue to use the fresh repository loader.
+
+Header observation identities retain exact bytes, origin and invocation.
+Deduplication borrows the offered bytes before creating a retained key, removing
+119,940 repeated header-string copies from the measured spec population.
+`HeaderProbe` carries an admitted `FragmentSource` to both backends, including
+its already representable extent.
+
+Contextual samples retain their own `FragmentSource`, and source judgments
+read its bytes and extent directly. Local coordinates and actual rebasing
+judgments have separate enum payloads. A local sample carries no fabricated
+successful rebasing flags. Before consuming a model for coordinate comparison,
+`ModelWitness` retains its native word category and shortening count or text
+continuation count. Rejected outcomes have their own variant. These facts
+remove eight repeated word parses and fold the two-parse comment continuation
+test into the existing matrix. All 630 text controls now compare independently
+specified continuation counts across nine APIs. Native group contracts transfer
+the actual parsed main tier by ownership, removing six deep model clones.
+
+```mermaid
+flowchart TD
+    Specs[Resolved immutable spec snapshot] --> Plan[Private SpecCorpus plan]
+    Plan --> Input[Borrowed bytes with declared name and rules]
+    Input --> Transport[Borrow authored text or own changed endings]
+    Transport --> Source[Admitted FragmentSource]
+    Source --> Parse[Native model and findings]
+    Parse --> Facts[Retain word or text semantic witness]
+    Parse --> Move[Consume model for coordinate comparison]
+    Facts --> Verdict[Source and semantic judgments]
+    Move --> Verdict
+```
+
+The remaining native admission contracts use
+`NativeObservation<'source, State>`. Shared `impl<State>` source access preserves
+its admitted `FragmentSource`. Only `Unparsed` offers fixed native operations,
+and each operation consumes that source owner. Its private capture function
+supplies the actual input, origin and sink. The completed state retains the
+native outcome and `CompletedDiagnostics` together. Its consuming clean and
+reported-refusal edges establish their actual predicates before exposing the
+corresponding capabilities.
+
+A completed file can instead consume full model review. This reuses
+`ModelReview` and retains its alignment computations, source name, parse findings
+and validation findings with the original source owner. The reviewed state
+exposes immutable model inspection. A refusal retains either the original
+rejected parse or the validation failure with its source and parse findings.
+These payload states keep phase-specific data together.
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 20}}}%%
+flowchart TD
+    Bytes[Caller bytes and origin] --> Source[Admitted NativeSource]
+    Source -->|Consume native operation| Completed[Completed native observation]
+    Completed -->|Zero findings| Clean[Clean model]
+    Completed -->|Rejection and error| Refused[Reported refusal]
+    Completed -->|Model review| Reviewed[Computed review]
+    Completed -->|Review failure| Failure[Retained failure]
+    Clean --> Meaning[Semantic fields]
+    Reviewed --> Meaning
+    Refused --> Rejection[Original error]
+```
+
+The action route population uses a fixed two-origin, three-route array,
+removing fourteen temporary observation vectors across seven authored cases.
+Phon companion checks borrow their single retained tier and compare user-label
+iterators directly, removing ten further temporary vectors. Empty-POS and
+postcode diagnostics use singleton iterators, and four named text-case lookups
+also avoid intermediate vectors. These retain exact cardinality checks on
+externally produced results.
+
+The empty-POS selector includes both violating and subsumed claims. Its previous
+`Violates`-only selector omitted all four authored faults after their canonical
+classification moved to E702. A nonempty authored population now supplies the
+first case before the derived mutation can be appended. The resulting five
+cases retain ten native observations, restoring eight authored observations
+that had disappeared. This contract continues to pin the re2c-specific empty-POS
+diagnostic and its exact item location.
+
+The numeric-phonology contract borrows the primary model already retained by
+`PairObservation`, removing two whole-file reparses before source-tier selection.
+Its eighteen native semantic comparisons remain. Separator review carries
+computed alignment through its judgments, and diagnostic snapshots share one
+lazily constructed `SourceIndex` per finding batch. The owned diagnostic rendering
+API still requires a finding snapshot copy. Changed canonical output receives
+its own native parse and review.
+
+The word-wire population carries one original encoding through import,
+identifier updates and typed-leaf reconstruction. Across 3,100 words this
+removes 6,200 serializations and 3,100 intermediate content-vector clones.
+The zero-offset forwarding golden-word test is removed, leaving the standalone
+admission population and dedicated coordinate contracts. Closed suffix variants
+bind scalar and candidate-list payloads, removing its unknown-tag panic.
+Parsed rule expectations exclude refusal, and replacement roles carry their own
+spelling, removing a dead rule arm and an impossible-state panic. The EOF range
+contract retains the producing CST with its lowered model, removing three
+independent parses. Raw body coordinates and forged wire fields continue to
+exercise their actual admission edges.
+
+The error-word fixture admits a complete nonempty header/word population before
+parsing begins. It rejects overwritten pending headers, unpaired words and
+unfinished entries. Native diagnostic batches complete before ordinary negative
+assertions. Bounded `Cursor` writers provide the shared write-exhaustion double,
+while the channel contract retains actual sender closure and disconnection.
+
+Desktop session selection uses the native and scripted cancellation capabilities
+through the same lease-admission graph. Complete native stream observations
+retain unique file completions and computed statistics once. The desktop
+reference contract now compares `Severity` directly. Its previous JSON spelling
+comparison overlooked an actual E531 in a constructed timed-gem reference, whose
+media basename now matches its transcript name. The dedicated E531 rejection
+contract continues to require a filename mismatch.
+
+Diagnostic contracts retain intrinsic completion evidence before semantic
+predicates, so a tool fault cannot satisfy a malformed-input rejection. Their
+source-coordinate graph admits each readable range once and lends that exact
+slice to rebasing, excerpt projection and coordinate checks.
+
+```mermaid
+flowchart TD
+    Native[Native parser and validator findings] --> Completion[CompletedFindings retains intrinsic completion]
+    Source[Immutable exact fixture source] --> Bind[LocatedFindings admits source ranges]
+    Completion --> Bind
+    Bind --> Range[LocatedFinding retains raw finding span and source slice]
+    Range --> Rebase[Document translation and inverse translation]
+    Range --> Excerpt[Snippet-relative context and JSON projection]
+    Range --> Display[Checked coordinate and rendering contracts]
+```
+
+This removes four silent range-skip guards, a repeated location-variant guard
+and a downstream span unwrap, replacing them with two admission checks per
+finding. Immutable diagnostic borrows remove a full diagnostic-vector clone
+and two mutation-replay assertions per source. A duplicate render-replay block
+removes three rendering calls per diagnostic. The CLAN coordinate matrix now
+uses its two representable states directly, eliminating three redundant cases
+per physical line in each newline transport.
+
+Catalog policies carry one computed resolution through each branch. The full
+catalog population computes original finding counts once, and verified assembly
+owns splice-fidelity verification. The redundant second verification is removed.
+Unchanged LF source/control strings are borrowed alongside their CRLF transports.
+Incremental peer comparisons retain admitted completed findings before comparing
+actual models and recovery. The native desktop, catalog and incremental
+contracts retain their focused real effects and independent source expectations.
+
+Canonical reference discovery admits one immutable process snapshot in
+`OnceLock`, shared as `Arc<[ChatFixture]>`. Fresh `ChatCorpus::read` remains the
+entry point for test-owned directories whose contents change. Failed canonical
+admission retains the typed original error. Sharing source snapshots avoids
+repeated directory reads while each contract still chooses its required parser
+and semantic policy.
+
+Source-derived fragment and recovery observations retain the CST that actually
+produced their model. `ReferenceObservation`, `ObservedCombination` and
+`MainObservation` carry source association into native-slot inspection. Model
+review retains completed alignment and diagnostics. A fragment's parent tier
+also supplies semantic provenance. Tree-sitter uses `PhoWordsNode` for both
+`%mod` and `%pho`, so a native-item cursor consumes the preceding model-IPA
+nodes even when its current contract selects only actual-IPA model items.
+A node's shape alone cannot distinguish these tier domains.
+
+```mermaid
+flowchart TD
+    Control[Admitted immutable control and producing CST] --> Edit[Consume source-owned token edit]
+    Edit --> Candidate[Exact candidate bytes and translated ranges]
+    Candidate --> Parse[One parse yields model CST and findings]
+    Parse --> Review[ModelReview retains alignment and completed diagnostics]
+    Review --> Native[Inspect held CST and parent-tier ownership]
+    Review --> Model[Inspect held model and semantic findings]
+    Native --> Compare[Compare authored retention and refusal policy]
+    Model --> Compare
+```
+
+The dependent-composition graph closes policy and tier selection together.
+`GraFault` derives its native carrier and diagnostic codes, removing two
+impossible-state panics. One native census replaces five full walks per
+candidate. Eleven candidates reuse their producing CST and completed alignment,
+removing 11 reparses, 11 full-model clones and 11 duplicate alignment validations.
+Five families share their admitted control, removing four repeated admissions.
+The repeated-clitic deck similarly admits one control per newline transport.
+
+Runner policy contracts share a synchronized `MemoryCache` effect double with
+separate typed validation and roundtrip stores. Its key retains resolved path,
+content hash and alignment coverage. The focused SQLite replay contract keeps
+real adapter behavior. Five SQLite database constructions leave the policy,
+partial-write and disconnect matrices. Actual worker channels remain necessary
+for disconnection, cancellation, unwind and completion ordering. Expected
+results borrow source bytes and retain intrinsically completed diagnostics.
+
+Generated extraction conformance checks every observed field through the
+mechanically generated dispatch inventory. Two duplicate corpus walks that
+discarded their results, a hand-maintained 113-arm dispatch and its stale empty
+allowlist machinery are removed. Source-bound speaker parity compares borrowed
+values from the same producing CST and model. A separate test of standard vector
+equality and six redundant miniature extraction/option tests are removed.
+
+Immutable pseudonymization plans share one admitted name map across 12 consumers.
+Four before/after serialization pairs that replayed immutable input observations
+are removed. The authored full-output golden and the genuinely different
+idempotence pass retain their byte-level obligations. Tuple semantic-diff
+projections borrow source words, while cross-fixture comparisons retain owned
+payloads only where the preceding native owner has ended.
+
+Gate probe reports retain one completed `Result<CleanVerdict, String>`.
+`into_result` consumes that report, removing problem-vector cloning and the
+unreachable probe-level unavailable outcome. Gate-level missing-input policy
+still has its three explicit outcomes. A clean verdict admits actual tree-read
+evidence at its single private constructor.
+
+```mermaid
+flowchart TD
+    Suite[ProbeSuite requires refusal and supplies control] --> Overlay[Fresh typed Tree overlay]
+    Overlay --> Gate[Actual gate Outcome]
+    Gate --> Judgment[Judge against declared probe obligation]
+    Judgment --> Report[ProbeReport retains observations and completed Result]
+    Report --> Consume[Consume into clean witness or actual problems]
+```
+
+The CHECK fixture harness retains assessed manifest admission behind private
+constructors. Fixture views borrow only admitted named obligations, and closed
+grounding alternatives distinguish numeric evidence, exact message evidence and
+an exclusive CHECK-code banner. The external process adapter must admit both a
+successful exit and an actual CHECK result. Its retained negative controls use
+in-memory `Output` values. Current upstream CLAN behavior remains an explicitly
+configured real-adapter contract.
+
+The closed-collection consumer API inventory is an anonymous const function.
+The compiler still checks every inherent method signature from outside the model
+crate, with no runtime test wrapper. Its source census propagates directory-entry
+failures. Content-shape fixtures use closed variants and admit all native findings
+before classifying annotations or borrowing retrace content. Repeated source
+controls now share the same annotation matrix.
+
+Bullet-text fixture capabilities come from the registered body-family table.
+Only a bullet-text kind can issue those sources, removing the separate nine-label
+string table and duplicate document scaffolding. Ordinary-text controls now
+require complete clean admission and exact payload output. Retained recovery
+specifications share one immutable snapshot across peer backends. Sanitization
+consumes each encoded import once, and rejected text models retain their owning
+validation failure through inspection instead of cloning a document to validate
+it. Diagnostic multiset keys borrow code/message values and retain typed severity
+and optional byte geometry.
+
+The authored Phon reference journey shares the reference corpus's fixture
+snapshot and retained Tree-sitter parse. It checks the model, actual and
+paired companion bindings from Tree-sitter, re2c and validating JSON import.
+Refused-companion checks select a sealed `PhonRelation` type, so the relation
+and companion accessor share one identity.
+
+```mermaid
+flowchart TD
+    Source["Chatter-authored Phon reference transcript"] --> Tree["Shared Tree-sitter parse and validation"]
+    Source --> Native["Independent re2c parse and validation"]
+    Tree --> Wire["Serialize and validate JSON import"]
+    Tree --> Relation["Compare retained model, actual and paired positions"]
+    Native --> Relation
+    Wire --> Relation
+```
+
+Source-derived bracketed-content checks retain one source/model owner and
+borrow its item slices, removing six detached content-list clones. Alignment
+location checks consume the completed review into diagnostics. GRA cycle
+expectations use closed graph cases that derive required and forbidden codes
+together. Native and decoded models each consume into a completed review.
+
+Language and pause contracts admit actual findings before
+selecting policy codes. The two pause matrices each load their authored source
+inventory once for both backends. One schema result per wire value feeds both
+constructor and serde comparisons. Phon raw-recovery contracts compare writer
+admission against the already decoded model before consuming validation,
+removing twenty-four duplicate JSON decodes. Six whole-document serialization
+replays leave immutable language-resolution queries.
+
+Native CLI observations bind their process result to the records it emitted.
+`CompletedValidation` decodes the whole JSONL stream once and admits exactly
+one summary while retaining file records. Its consuming singleton transition
+changes the file-state payload before `file()` becomes available. Tests reuse
+the carried summary and file observations, removing repeated searches and
+separate file-record vectors. Pure `Output` doubles exercise malformed stream
+roles and singleton refusal without starting child processes.
+
+```mermaid
+flowchart TD
+    Process[Completed native validation process] --> Records[Decode every JSONL record once]
+    Records --> Stream[CompletedValidation owns process summary and file population]
+    Stream --> Many[Borrow complete file population and summary]
+    Stream --> Single[Consume exact singleton admission]
+    Single --> File[Borrow unique file and its producing summary]
+```
+
+Audit-writer policy uses the existing generic `Write` seam. Warning accounting
+uses a byte vector. `RefusingWriter` observes one refused write, zero flushes
+and a queue drained through shutdown. Three temporary report setups and two
+worker threads leave these checks. The failure specimen constructs two
+findings instead of two hundred. Focused native contracts retain real joins,
+publication, cleanup, flush failure and panic propagation. The empty initial
+statistics test is removed, with zero counters exercised by the retained
+warning and aggregate-output contracts.
+
+Three language-rewrite cases share one closed fixture matrix, preserving all
+three native command executions while removing two test wrappers, harnesses
+and temporary directory setups. The no-op writer contract explicitly sets an
+older modification time, removing a one-second sleep and avoiding a false pass
+from coarse filesystem timestamp granularity.
+
+`SurfaceManifest` admits the raw immutable command declarations in compiler
+const evaluation. Empty commands, missing coverage/rationale and duplicate
+names cannot reach executable-surface tests. The previous uniqueness test
+projected names through a `BTreeSet` before checking them and could never fail.
+Both it and the runtime nonempty-metadata test are removed. Three temporary
+compile probes independently require E0080 for a duplicate command, empty
+coverage and empty rationale. Real help, machine discovery and book coverage
+retain their external byte-level contracts. Three help consumers borrow one
+admitted process-wide top-level help observation.
+
+Speaker confidence contracts use the
+[completed-ranking admission graph](../chatter/user-guide/speaker-id.md#implementation-and-evidence).
+Accepted and refused phantom states carry their compared threshold and actual
+report. State-specific record and override builders remove interchangeable
+report/threshold arguments. Two threshold cases consume reassessment instead of
+rebuilding token bags and ranking. Private `TokenBag` retains its completed total,
+and overlap comparison iterates the smaller vocabulary without allocating a
+union set. Symmetric counted-bag controls exercise both size directions.
+
+Eight speaker-advice contracts share six admitted source models, replacing
+fourteen repeated reference admissions across that complete population.
+Fourteen context scenarios reuse two completed sample populations. Fourteen
+second-render prompt replays are removed. Closed speaker layouts bind expected
+roles to their adult population, and each expected role must be present.
+Replacement controls clone retained lines after source selection. Immutable
+mapping and replacement queries lose 159 whole-document serialization replays.
+
+Configured context shape matrices remain in memory. The focused file adapter
+reuses one owned path for syntax, shape and encoding failures, removing five
+temporary-file setups and two duplicated shape cases. Native low-confidence
+and optional-pending checks share one sequential fixture journey, preserving
+both child executions and removing one test wrapper, harness and repeated source
+writes. Actual pending and override artifacts are admitted through their typed
+readers before checking exact mappings, roles, engine and threshold. The pending
+source has PAR1 overlap 8/16 and PAR0 overlap 9/20. Exact assertions now cover
+which source speaker is dropped and which receives the inserted role.
+
+Raw `ParseError` lends its current `ErrorContext` directly to `miette`. Its
+former private rendering cache is gone. Retained immutable source ownership
+removes obsolete cache-mutation replays. Across 1,712 source findings this
+eliminates 3,424 finding clones, 5,136 Debug renders and 3,424 JSON snapshots.
+A single twenty-row kind/profile wire matrix replaces 6,848 repeated rows while
+also exercising every declared kind. Expected severity counts are reused across
+three delivery adapters. Closed `View` variants derive each concrete policy,
+preventing independently paired operation and expectation setup.
+
+The sanitizer population retains the completed first output through inspection
+and consumes its reparsed model only after source comparisons finish. Across
+167 sources this removes 167 duplicate sanitizations and 334 model clones.
+Changed-input fixed-point and actual fallible-writer contracts retain their
+semantic and transport obligations.
+
+Gem specifications retain one raw model and its completed parse findings in a
+private `Observation`, then consume that producing pair into error-free
+admission. A real named header supplies its exterior selector. Unnamed and
+lazy-only cases retain their authored claims without fabricated empty selectors.
+The obsolete partial-validation module, level/error types and ten sole-caller
+tests are retired. Processing uses the existing parser-bound and consuming
+validation/construction capabilities. The mutable-header CA control now observes
+current E305 diagnostics through the full model validator.
+
+
+### Native artifact fixture ownership
+
+The custom-form and POS import probes start from actual successful exports.
+`WordSeed<Field>` discovers its selected word once and retains the completed
+JSON with that position. Marker-specific methods expose only the corresponding
+raw-wire mutations, and each `ImportProbe` holds its producing seed. Immutable
+form seeds are shared across custom-label and conflicting-suffix observations.
+The nested scalar and suffix constructors already cover their byte matrices.
+One native import per refusal family retains the actual status, diagnostics,
+empty stdout and protected-destination obligations. This removes ten child
+executions, nine whole-JSON clones and ten repeated word searches.
+
+```mermaid
+flowchart TD
+    Seed[Successful marker-specific export] --> Probe[Source-bound raw ImportProbe]
+    Probe --> Import[Native import refusal and preservation]
+    World[Owned artifact filesystem fixture] --> Prepare[Consume into PreparedArtifact]
+    Prepare --> Complete[Native child completion]
+    Complete --> Observe[ObservedArtifact with same world]
+    Observe --> Check[Qualify publication or kernel refusal]
+    Check --> World
+```
+
+The seven artifact writers share a consuming filesystem world. Its prepared
+state owns the exact command, target and closed fault state. Completed native
+qualification alone returns the world for reuse. The hardlink path exists only
+in its hardlink state. Unix write-limit setup changes only each child. Native
+inode replacement, destination preservation and stage cleanup still require
+real filesystem and kernel observations. These fixture transitions add no
+production admission checks and remove no runtime test functions.
+
+
+### Adjudication admission and retained replay
+
+The scripted reader requires schema version two. Version one is refused through
+the same byte admission used by `ScriptedPrompter::from_toml` and its native file
+reader. Nine malformed/version controls and four choice/replay controls use
+in-memory TOML. The three policy contracts share an admitted fixed recorded
+instant through `run_adjudication_at`, removing their live-clock dependence. One native obsolete-version probe retains the actual failure
+status and persistent-file preservation contract. This reduces that native
+matrix from eight children to one and removes four temporary choice files.
+
+`PendingAdjudications` represents current-schema pending work. Its writable
+version field is removed. Serialization emits the fixed current version, and
+direct serde admission checks raw metadata. A malformed native input is authored
+as a raw TOML table. It no longer requires an invalid in-memory queue or a clone
+of that queue. Two assertions of a now-static model property are removed.
+
+```mermaid
+flowchart TD
+    Bytes[Untrusted decision bytes] --> Table[Parse TOML once]
+    Table --> Admit[Admit matching version]
+    Body[Body type and required schema] --> Admit
+    Admit --> Pending[AdmittedDocument for PendingBody]
+    Admit --> Override[AdmittedDocument for OverrideFile]
+    Pending --> Queue[Current pending queue]
+    Override --> Records[Read decision records]
+    Queue --> Run[Consume operator decisions]
+    Run --> Retry[Preserve uncommitted suffix]
+    Run --> Complete[Completed decision source]
+```
+
+Version admission owns a spanned parse tree tied by lifetime to its exact
+source and selected body type.
+Body decoding consumes that owner. Callers supply no separate supported-version
+number or later body type. Pending and override file readers each remove one
+full source parse. Direct serde admission remains its own raw-input edge. A plain semantic table
+was rejected during self-review because it lost native error coordinates and
+the marked source line. The retained spanned-tree contract compares its actual
+body diagnostic with the native TOML decoder, including that context.
+The pending version-assignment prohibition has a compile-fail documentation
+control. Native unsupported-version priority remains independently qualified.
+
+Three immutable reference witnesses retain source-selected requests and an
+admitted preserving mapping. Source identity and removal payload checks finish
+once per fixture. Phantom mapping states distinguish preserving and removing
+inputs, and a three-element witness array supplies bounded accepted-prefix
+states. Six refusal/retry cases compare their actual accepted records against
+that carried mapping. This removes 51 identity rewrites, 15 drop transforms,
+15 drop-output native parses, 170 mapping-string admissions and eighteen
+retained-turn vectors from the former cross-product. Four additional source
+reads use the canonical fixture owner, and its ordinary native parse is shared.
+These are source-derived operation counts.
+
+Native scripted and terminal fixtures expose population-specific operations.
+Successful child completion and actual empty-queue/matching-session readback
+alone construct `ResolvedReview`. Typed records replace substring and alternate
+TOML-spelling assertions. Three real PTY journeys retain accept, choose and
+override lexical input after the observed prompt. The shared semantic evidence
+and current multi-adult scripted journey make one standalone scripted function
+redundant. Its child, harness root, directory and two input writes are removed.
+
+
+### Source-bound native rediarization
+
+The track-label constructor and raw JSON edge cover eight accepted labels,
+ten unspellable labels and an overlong model-refused label. Original turn indices
+and rich model diagnostics survive admission. One native spaced-label probe
+retains status two, diagnostic routing and protection of both outputs. This
+replaces ten native label probes. The same machine-summary journey now observes
+both complete flag records and the human diagnostic, removing one redundant
+function and child. Unix native executions fall from 33 to 23. Initial fixture
+writes fall by 29, including eighteen protected-output rewrites. One harness
+root, directory and source/turn pair are removed.
+
+Private fixture factories supply complete curated media/basic inputs. A shared
+timed control uses the actual speaker-mapping library, two anchored main-time
+changes and a distinct utterance from the basic reference. Fresh native syntax
+admission checks its three source-selected speakers. Three distinct payloads
+and complete timing bytes remain independently observable in the native split
+journey. The control retains its final bytes and releases the temporary ASTs.
+Its one-time cost is two reference reads, two native parses and one mapping.
+The handwritten whole-CHAT builder is retired.
+
+```mermaid
+flowchart TD
+    Plain[Request NoSummary] -->|Add summary path| Summary[Request WithSummary]
+    Plain --> Run[Consume into native observation]
+    Summary --> Run
+    Run --> Admit[Check status and exact input readback]
+    Admit --> Refused[Refused retains original request]
+    Admit --> Published[Published retains summary state]
+    Refused -->|Retarget summary| Summary
+    Published --> Chat[Read actual CHAT result]
+    Published -->|WithSummary| Json[Decode actual summary file]
+```
+
+Summary paths live only in `WithSummary`. Summary decoding is exposed by its
+published state. Input-preservation checks take their expected bytes from the
+same request owner. Missing-parent refusal consumes into a reconfigured request
+in the same filesystem world, preserving the original retry obligation. Native
+alias coverage retains all fifteen Unix role/spelling combinations. Two-file
+preparation still has its own real filesystem observations.
+
+Native arguments use paths directly, removing 28 UTF-8 conversion/unwrap sites.
+One native output scan checks all three exact main lines, header ordering and
+terminal End, removing its temporary ID-index vector. The scalar wire control
+replaces two indexing sites with one exact-cardinality admission. Native input
+readback adds three observations across the complete population. These count
+source operations and fixture resources. Elapsed speed and physical memory
+were unmeasured.
+
+
+### Early-exit traversal and native retrace ownership
+
+The shared word walker carries `ControlFlow` through top-level, bracketed,
+annotated-word, replacement and container steps. Full walks use an `Infallible`
+break payload. Early-exit consumers reuse the same domain and leaf policy.
+Reference correspondence contracts retain the exact first leaf returned by a
+break and observe exactly one callback. The complete reference container journey
+applies that control across all five domain choices. Existing mutable and scoped
+observations retain their independent authored byte expectations.
+
+Mutable walk fixtures now consume native parse admission into editing. Fresh
+admission completes before accepted observations or completed model review.
+Validation runs after mutable inspection, preserving the association between its
+findings and the actual observed model. Read-only action and CA-overlap controls
+borrow their source-bound canonical fixture parse. The canonical corpus may
+initialize during a focused invocation; full-suite consumers share its completed
+source reads and native admission.
+
+```mermaid
+flowchart TD
+    Edit[Admitted edit owns source model] --> Scan[Owned adjacent utterances]
+    Scan --> Requirement[Select JoinRequirement]
+    Requirement -->|No eligible retrace| Keep[Keep source utterances]
+    Requirement -->|Repetition| Prefix[Borrow material and successor words]
+    Prefix --> Walk[Shared recursive word walker]
+    Walk -->|Break Matched| Eligible[EligibleJoin owns successor and borrows target]
+    Walk -->|Break Refused or exhausted| Keep
+    Requirement -->|Correction or broad scope| Eligible
+    Eligible --> Apply[Consume into joined edit]
+    Apply --> Admission[Fresh construction admission]
+```
+
+Speaker, successor-attribute and source-adjacency admission precede the eligible
+operation. Prefix matching removes two word-vector allocation sites, both
+word-spelling copy sites and the impurity flag. It also removes the callback's
+repeated collected-length guard and final vector equality operation. The walk
+stops visiting the successor once its answer is determined. Correction and broad
+scopes perform no material walk. These are structural changes; elapsed speed
+and physical memory are unmeasured.
+
+Native fixtures consume `PreparedJoin` into an observation retaining its exact
+source, directory and isolated CLI adapter. Apply and preview observations
+retain distinct mode types. Only apply exposes publication admission. Exact status and complete main-line
+readback construct `PublishedJoin`; its validation uses that same actual file.
+No-change and preview outcomes compare the entire original source. All controls
+derive their speech-region mutation from the complete basic reference, retaining
+its real CHI/MOT declarations. The former single-speaker header builder permitted
+a different-speaker control with an undeclared MOT. That incidental defect is
+removed, so its refusal isolates the intended speaker distinction.
+
+Two redundant native functions are removed. Two conservative-scope probes
+retain their existing in-memory policy obligations. Native executions fall from eighteen to
+fourteen, including five actual post-publication validation children. This removes
+four initial fixture writes, two harness roots and thirteen UTF-8 path-conversion
+sites. The complete dependent-tier loss count, exact preview report, complete
+chain output and whole-file header-barrier preservation are strengthened.
+Twenty-five existing policy controls retain their concrete semantic choices
+through the new requirement graph and source-derived header owner.
+
+The complete reference mutable-container journey borrows its original model
+from canonical native admission. One independent edit supplies the mutable view.
+Recursive comparisons now borrow the original child directly, removing two
+subtree-clone sites and their repeated copying of nested descendants. A final
+whole-model equality check replaces both full CHAT renderings and recursive
+whole-subtree equality checks. One explicit editable model copy per reference is
+added. Its separate leaf-view comparison still retains one content snapshot per
+utterance. These source counts describe the tradeoff without claiming measured
+elapsed or physical-memory improvement.
+
+### Source-bound native sanity scanning
+
+`SanityScanThreshold` admits finite positive factors before scanning. The pure
+constructor/`FromStr` matrix retains NaN, both infinities, signed zeros, negative
+one and malformed text, plus positive wire roundtrips. One native NaN probe
+qualifies argument routing, status two, complete pending preservation and
+still-absent required inputs. Five native children are removed. The remaining
+three missing-input and four real direct/hardlink alias cases retain their
+distinct filesystem admission obligations.
+
+Private fixture constructors write the actual sources before issuing their
+request phase. `PreparedScan<State>` owns the directory, exact protected bytes
+and isolated CLI adapter. Ready records completion of both input writes.
+Their semantic admission occurs in the native command. Consuming execution preserves that state in
+`ObservedScan<State>`. Missing, invalid-threshold and alias observations expose
+only their matching refusal operation. Alias refusal checks both full inputs
+before consuming restoration into the same ready world. The hardlink variant
+carries removal authority for its actual pending path; restoration performs no
+existence probe. Only the ready observation exposes published-review admission.
+
+```mermaid
+flowchart TD
+    Missing[Incomplete inputs] --> Blocked[Matching native refusal and preserved bytes]
+    Threshold[Raw invalid threshold] --> Blocked
+    Blocked ~~~ Ready
+    Ready[Ready source-bound request] --> Alias[Protected input alias]
+    Alias --> Refuse[Alias refusal preserves both inputs]
+    Refuse -->|Consuming restoration| Ready
+    Ready --> Run[Consume native execution]
+    Run --> Admit[Status four and strict pending readback]
+    Admit --> Review[PublishedReview retains observation and exact entry]
+```
+
+The real advisory journey copies the complete phonological-group reference,
+whose authored mean word counts are five and three. Its actual default threshold
+produces one review. Strict decoding checks both exact swapped actions, the
+complete role map, both reason counts, deterministic engine and absent unrelated
+score/margin/judgment data. A flagged ratio is advisory review evidence. Operator
+acceptance retains its separate source-backed policy contract.
+
+This retires the handwritten seven-turn CHAT builder. One runtime canonical
+source read is shared by the alias and publication controls. Native executions
+fall from fourteen to nine. Initial source-write and hardlink populations are
+preserved. Complete input readbacks increase by five net. The standalone
+pending-exists assertion is subsumed by actual typed file decoding. No runtime
+test function is removed in this batch. These source counts do not establish
+elapsed speed or physical-memory improvement.
+
+## Design the dependency graph before retaining a test
+
+The Phon admission contracts retain completed observations in private owners.
+`AdmissionObservation` owns its exact utterance and fresh-validation diagnostics.
+Inspecting warning contents and then consuming the observation into comparisons
+of the quiet/carrying policies reuses that completed validation. Consolidating
+the ten model tests into eight preserves every grammar/count row and removes
+two repeated validation runs, two fixture builds and a fresh-cache setup check.
+The retained policy comparisons execute distinct quiet and reported code paths.
+
+The public acceptance contract selects authored examples by typed `ErrorCode`
+and title from loaded `SpecFile` values. Selection admits the expected clean or
+rule-violation role against the authored claim once. A `SelectedCase` consumes into an
+`ObservedCase` through `ParseProduct`, `ErrorFreeChatFile::admit` and model
+validation. The observation retains the complete accepted or rejected record
+and its original selection until checking consumes it. Raw CHAT strings cannot
+enter this adapter, and parse refusal cannot appear as an empty diagnostic-code
+result. One parser serves eight canonical pause/reconstruction examples.
+Positive controls consume the completed attempt into accepted validation and
+check that its parse warnings and model findings are empty. Negative controls
+retain the rejected owner and check the required typed diagnostic. Migration
+of the caret control exposed a two-phone alignment pair that emitted E739 while
+its old assertions only excluded E740/E741. The canonical example uses one
+phone per side and the stronger clean-result contract.
+
+```mermaid
+flowchart TD
+    specs[Loaded SpecFile and authored example] --> selected[SelectedCase with typed expectation]
+    selected --> product[ParseProduct from the selected source]
+    product --> admitted[ErrorFreeChatFile parse admission]
+    admitted --> observation[ObservedCase retaining ValidationAttempt and selection]
+    observation --> checked[Consume into authored claim and acceptance checks]
+    raw[Owned raw utterance] --> reviewed[AdmissionObservation with completed findings]
+    reviewed --> contents[Inspect warning contents]
+    contents --> modes[Consume into distinct recording-policy comparisons]
+```
+
+Trace the complete path from raw input through effects to outcomes. Record
+which artifact owns each fact and which transition establishes it. Carry
+source identity, provenance, computed indexes, alignment and validation results
+into the next phase. A state marker must retain the work its state certifies.
+Mutation consumes or invalidates the affected evidence.
+
+```mermaid
+flowchart TD
+    raw[Raw source and identity] --> parsed[Parsed model with source provenance]
+    parsed --> validation[Consuming validation]
+    validation --> valid[Validated model and computed relationships]
+    validation --> rejected[Rejected input with diagnostics]
+    valid --> analysis[Analysis with the same input identity]
+    analysis --> outcome[Admitted outcome]
+```
+
+Rust phantom states can share implementations while restricting operations to
+the states that admit them. This API sketch keeps constructors private and
+puts the successful transition in the validation owner.
+
+```rust,ignore
+use std::{marker::PhantomData, sync::Arc};
+
+pub struct Unchecked;
+pub struct Validated;
+
+pub struct Transcript<State> {
+    source: Arc<str>,
+    model: Arc<ChatFile>,
+    state: PhantomData<State>,
+}
+
+impl<State> Transcript<State> {
+    pub fn source(&self) -> &str { &self.source }
+}
+
+impl Transcript<Unchecked> {
+    // Consumes the parsed model and retains validation's computed artifacts.
+    pub fn validate(self) -> Result<Transcript<Validated>, RejectedTranscript>;
+}
+
+impl Transcript<Validated> {
+    pub fn analyze(self) -> Analysis;
+}
+```
+
+The signatures describe the capability boundary. The transition implementation
+must perform real validation and retain its results. Unchecked values have no
+analysis method, and callers cannot forge the private fields or deserialize a
+proof. When states carry different data, use state payloads or closed enum
+variants so each artifact belongs to the state that established it. Shared
+implementations must expose only operations valid for every covered state.
+
+For example, parsing produces a model tied to its exact source. Validation
+consumes that model and retains its computed alignment. Analysis borrows the
+admitted model and alignment. A fixture factory takes the same admitted type,
+so an invalid fixture cannot call analysis. Remove the old repeated validation,
+alignment reconstruction, unchecked fixture constructor and tests that only
+exercised those now-unreachable calls.
+
+Some observations remain dynamic. An immutable snapshot retains valid model
+admission for its own source, while an editor can replace the selected session
+during computation. Check the session at response admission. Keep a boundary
+journey for real editor edits and close/reopen events. Similarly, a type that
+owns an opened file cannot prove what a later filesystem read will return.
+
+Each review names the old and new state graph, proof-carrying artifacts,
+bypass APIs removed and the actual reductions in checks, branches, panics,
+tests, traversals and fixture setup. Rubric annotations are counted separately.
+A retained test's `Not a type` field identifies the exact external bytes, real
+effect or semantic choice that remains after this design. A category label
+alone does not justify retaining a test.
 
 ## Runtime checkout and fixture paths
 
 Tests and checkout-based development tools use `talkbank-repo` to admit a
 `RepoRoot` at runtime. By default it searches upward from the current directory,
-checking for `spec/errors`, `crates`, and the root `Cargo.toml`. Cargo starts tests
+checking for `spec/rules`, `crates`, and the root `Cargo.toml`. Cargo starts tests
 in their package directory; a nested spec workspace does not stop this search.
 A directly launched test binary can instead select an exact checkout:
 
@@ -167,9 +1986,26 @@ rejections. These are generator contracts, not canonical CHAT coverage.
 optional spans and insertion/deletion reversibility. A skipped payload does not
 need to implement `SpanShift` and remains untouched. The compile-pass fixture
 denies unused variables: skipped tuple fields must emit wildcard patterns, not
-unused bindings. The generator retains an optional binding per field and emits
-shift calls only for retained bindings, sharing one skip decision between the
-pattern and recursive calls.
+unused bindings. The generator retains admitted field participation and hygienic
+bindings, then emits shift calls only for active fields. Equality and diff
+consume the same `InputPlan<Semantic>`, while shifting consumes `InputPlan<Shift>`.
+
+Pattern emission accepts `PatternUse::Left`, `Right` or `LeftWithContext`.
+Only the diff's left pattern binds a skipped diagnostic-context field. The
+former independent side/context flags allowed a meaningless right-context
+request. `FieldAccess::Member` and `Binding` distinguish struct member access
+from matched enum bindings for diff calls and their selected source location.
+
+```mermaid
+flowchart TD
+    syntax[Raw derive syntax] --> admission[Field and metadata admission]
+    admission --> semantic[InputPlan Semantic]
+    admission --> shift[InputPlan Shift]
+    semantic --> equality[Equality with Left and Right patterns]
+    semantic --> diff[Diff with LeftWithContext and Right patterns]
+    shift --> movement[Span movement with Left patterns]
+    diff --> location[Member or bound context access]
+```
 
 The `coverage_source_ranges` example accepts a JSON array of repository-relative
 Rust paths on stdin. It parses each file with `syn` and binds byte ranges to the
@@ -317,6 +2153,30 @@ The LSP consumes the same revision owner; its focused tests cover editor
 changes and source-bound diagnostic presentation. Its manual phase benchmark
 measures edit, parse, and lowering together through that same transition.
 
+### Standalone test inputs
+
+Chatter's test suite and release gates run from its own checkout with the
+ordinary build and test tools. Use Chatter-authored examples in the spec and
+reference corpora. When a production or upstream case exposes a gap, find the
+rule, author the smallest equivalent case with synthetic text and metadata,
+and record its expected result. Preserve the original as evidence outside
+Chatter. An operator's independent comparison on other data stays outside
+the test suite.
+
+The re2c integration target resolves its reference corpus and authored
+specifications and fixtures from the selected Chatter checkout. The former
+ignored divergence sampler was removed because it opened transcripts from a
+sibling checkout. The reference equivalence and authored error-parity tests
+provide repeatable comparisons from local inputs.
+
+```mermaid
+flowchart LR
+    found[Observation from a report or comparison] --> rule[Adjudicate the CHAT rule]
+    rule --> authored[Author a synthetic spec or reference case]
+    authored --> engines[Run both parser backends]
+    found --> receipt[Preserve original evidence separately]
+```
+
 ### Retired external corpus
 
 `TalkBank/testchat` belongs to the retired Java Chatter workflow. Do not use it
@@ -324,8 +2184,9 @@ as the current Rust Chatter conformance target, update it for new rules, or
 infer validity from its `good`, `bad` or `check-good` directories. Preserve it
 as historical evidence, not an executable authority.
 
-Current expectations belong in `spec/constructs/`, `spec/errors/` and
-`corpus/reference/`, with reviewed claims and owner-generated fixtures. If an
+Current expectations belong in the example directories
+(`spec/rules/`, `spec/notation/`, `spec/gallery/`) and `corpus/reference/`,
+with reviewed claims. If an
 old example exposes a missing case, adjudicate it against current rules and
 promote the justified case into those canonical sources; do not copy its old
 good/bad label as the expected verdict. This policy does not claim the current
@@ -447,11 +2308,15 @@ recovery location or a new coverage gain. Keep observed recovery and intended
 validity separate when promoting mutation candidates.
 
 E330's free-text recovery specs retain a shared `%eng`/`%com`/`%xnote` control
-and bare-bullet-opener mutations in each dispatch family. Their typed
-clean/recovered test cases distinguish valid roundtrip from refusal evidence:
-recovered tiers must report E316/E330 at the damaged line and preserve healthy
-siblings. `%com` retains an empty tier (also E756); `%xnote` is omitted after
-its parse refusal. These witnesses do not justify removing other recovery arms.
+and bare-bullet-opener mutations in each dispatch family, now claimed
+`subsumed_by` E316. Their typed clean/recovered test cases distinguish valid
+roundtrip from refusal evidence: a damaged tier reports exactly one E316, at
+the first stray U+0015, and no E330, in both backends; it becomes the
+`UnreadableText` marker in its own slot (never an empty tier or E756), and
+its healthy siblings are preserved. The backend-agreement test
+(`unreadable_text_bodies_agree_across_backends`) holds both backends to the
+same model and diagnostic multiset on `%com`, `%eng` and `%xmod`. These
+witnesses do not justify removing other recovery arms.
 
 Disk validation obtains its named context from `StoredTranscript`, not the
 argument's Unicode spelling. `StoredNameResolver` reuses directory snapshots
@@ -594,13 +2459,17 @@ validation, metadata and language-switch normalization cannot supply a second
 word to relocate a selected marker. Both representations use the same private
 state shape and resolver, with no clone for a borrowed word-level marker.
 
-Overlap anchors retain the main-tier span captured during extraction. Orphan
-validation consumes that origin directly rather than reconstructing it with
-an index into a second utterance view. The seven E347 specimens pin the exact
-diagnostic tier for top/bottom/index-mismatched orphans and retain matched,
-unindexed and one-to-many controls. The producer-owned span is a snapshot of
-model provenance, not certification that arbitrary model spans are valid
-ranges in a separately supplied source string.
+Overlap points carry their own location and their utterance's location,
+speaker and bullet, copied once when the overlap relation collects them
+([Overlap Pairing](../architecture/overlap-pairing.md)). Diagnostics point at
+the marker. The relation's two decision tables
+(`overlap_relation_from_source.rs`) state, per row, each opening's evidence,
+preference or reason, each end's closure or fault, the exact diagnostics, and
+that every overlap diagnostic's span is its marker; they replaced seven
+group-count tests and two corpus tests that pinned E347 multiplicity and
+utterance spans. Lexical controls that exhibit a lone overlap marker state
+its W347 or E348 verdict; `beyond_overlap_pairing_warnings` lets a control about
+something else require that nothing beyond those warnings fires.
 
 Existing participant recovery specs remain the witnesses for missing speaker
 placeholders and doubled-comma ERROR groups; source association does not justify
@@ -647,14 +2516,6 @@ once; the formatter must stop immediately and preserve the accepted prefix.
 Canonical specs supply separate witnesses for accepted models, ordinary model
 rejections and incomplete parsing. This tests fallible reporting without
 turning any rejected model into a valid transcript.
-
-Same-speaker overlap validation consumes the extractor's closed top/bottom
-region kind, not a pair of arbitrary marker kinds with an ignored end marker.
-Endpoint completeness still comes from the extracted region's `is_well_paired`
-check: this type restriction does not authorize dropping malformed overlap
-recovery. Existing E704 specs and CA reference workflows retain the behavioral
-obligation. Removing an impossible input branch is recorded as a denominator
-change, not as new fixture coverage or new CHECK parity.
 
 `reference_serialization_propagates_every_writer_refusal` parses each reference
 file and records its normal serialization writes. It then refuses each observed
@@ -768,24 +2629,29 @@ retain boundary inputs, such as an empty tag, that do not require CHAT fixtures.
 Language-metadata queries use the language-switching reference, E504's
 missing-header spec, and E249's bilingual control and context mutations.
 They pin counts, switching decisions and unresolved-word
-counts after the explicit Uncomputed-to-Computed transition, without changing
-CHAT text or language declarations. The single-word ambiguous reference
+counts through completed immutable `DocumentLanguages` observations, without
+changing CHAT text or language declarations. Private constructors and input
+borrows exclude pending payloads, unrelated cached fields and concurrent model
+edits. The tests retain exact semantic decisions over the actual source words. The single-word ambiguous reference
 control distinguishes ambiguity itself from switching between separate words.
 The E249 variants remove the declaration, remove its secondary member, or
 replace the secondary precode with an undeclared language. Ordinary words may
 still inherit a precode while bare shortcuts remain explicitly unresolved;
 metadata computation must not invent an alternate language or repair headers.
-The public validation context and word-language helpers share one ordered-language
-classification: a borrowed alternate declaration, missing alternate, tertiary,
-or undeclared. Primary/secondary switching therefore has one policy owner rather
-than two implementations. Compatibility accessors may return `None`, but the
-shared classification does not conflate why an alternate is unavailable.
-Reference-backed builder contracts preserve speaker sets and declaration order
-while checking copy-on-write isolation: configuring a clone cannot alter the
-empty original, and an explicit mode override cannot alter its parent. Tier
-overrides retain shared file metadata and affect only their local context.
-Alternate-language and tertiary queries are checked against parsed declaration
-order, including the absence of any alternate in an empty context.
+The language resolver uses one ordered classification for a borrowed alternate,
+missing alternate, tertiary or undeclared language. Whole-document source
+contracts retain actual shortcut decisions and declaration failures.
+`ValidationContextBuilder::build()` consumes configuration before the frozen
+context reaches validation. File facts have private fields and a derived default.
+The old copy-on-write configuration matrix and unavailable-language forwarding
+test are retired. Compiler controls challenge phase access, private ownership,
+checked declaration input and the consumed builder. The JSON boundary retains
+actual empty and absent declarations, with the concrete E507 finding.
+Switch-method fixtures retain the whole parsed document and borrow its actual
+main tier and declaration. Seven cases avoid reconstructing separate language
+vectors and defaults beside their source. Mixed-language rewrite fixtures retain
+completed validation through the consuming edit transition. Their independent
+before/after snapshots still observe the real mutation's semantic behavior.
 
 Spec diagnostics also exercise fragment-coordinate projection through single,
 vector and inline-batch sink delivery. Primary and secondary document spans
@@ -900,8 +2766,8 @@ not a second line scanner.
 E347's authored overlap controls start with matching indexed speakers and
 deliberately remove a marker pair or substitute an index. Unindexed orphan
 controls pin the rule's exclusion, and a third speaker pins one-to-many
-matching. The spec claims own diagnostic presence/absence; the corpus boundary
-test additionally checks exact diagnostic multiplicity and utterance spans.
+matching. The spec claims own diagnostic presence/absence; the relation's
+decision tables check exact multiplicity and marker spans.
 These are reviewed, finite mutations with retained valid controls, not goldens
 inferred from whatever diagnostics the current implementation emits.
 
@@ -989,6 +2855,16 @@ discovery, failure reporting, prerequisites, isolation and supported platforms,
 not just a faster small-suite result. One repaired concurrency bug does not
 prove that all tests are independent of process or scheduling behavior.
 
+Compare runners on the same source, compiled test population and worker count.
+Keep compilation outside execution measurements and retain discovery overhead
+in command timing. Include pure contracts, native adapter journeys and shared
+fixture populations. A process-per-test runner initializes process-local
+`OnceLock` caches separately for each test. Account for those source and model
+constructions when comparing CPU and memory. Distinguish native maximum RSS
+from a sampled sum of child-process RSS, which can count shared pages repeatedly.
+Warm scoped runs and whole-workspace first-execution discovery establish
+different platform observations.
+
 Do not use blanket `cargo clean` as a routine diagnostic step. It deletes build
 output and invalidates reusable binaries. Identify the exact target directory,
 preserve required artifacts and receipts, and coordinate with active builds or
@@ -1049,47 +2925,43 @@ that every command on this page was run on the current checkout.
 
 ## Test generation pipeline
 
-Specs are the source of truth. Grammar corpus tests, Rust parser tests, the
-validation fixture corpus and the local error pages are all **generated** from
-specs and are never hand-edited.
+Specs are the source of truth. Grammar corpus tests, the construct example
+table and the local error pages are all **generated** from specs and are never
+hand-edited. Error examples are not generated into anything: they are the
+committed files under `spec/rules/`, `spec/notation/` and `spec/gallery/`.
+
+Spec-tool registry fixtures share one TOML representation built from admitted
+diagnostic-code spellings. In-memory tests use the registry parser directly.
+Tests of file discovery and publication write those same bytes into their own
+checkout and exercise the real loader.
+
+The terminator-mutation tests admit each source once. They use the same
+candidate bytes for comparison with the promoted E305 examples and for
+restoring the deleted span.
 
 ```mermaid
 flowchart LR
-    subgraph sources["Source of Truth"]
-        constructs["spec/constructs/"]
-        errors["spec/errors/"]
-        templates["spec/tools/templates/\n(Tera wrappers)"]
-    end
-
-    subgraph generators["spec/tools generators\n(run only what changed)"]
-        gen_ts["just spec-gen: corpus tests"]
-        gen_rust["just spec-gen: construct test bodies"]
-        gen_validation["just spec-gen: validation fixtures"]
-        gen_docs["docs/errors/ (spec-gen artifact)"]
-    end
-
-    subgraph outputs["Generated Outputs (DO NOT EDIT)"]
-        ts_tests["grammar/test/corpus/generated/"]
-        rust_tests["parser-tests generated tests"]
-        val_corpus["validation fixture corpus\n(.cha + manifest.json)"]
-        error_docs["docs/errors/"]
-    end
-
-    constructs & errors --> gen_ts
-    templates --> gen_ts
-    constructs --> gen_rust
-    errors --> gen_validation
-    errors --> gen_docs
-
-    gen_ts --> ts_tests
-    gen_rust --> rust_tests
-    gen_validation --> val_corpus
-    gen_docs --> error_docs
+    rules["spec/rules/, spec/notation/, spec/gallery/<br/>(example files + claim tables)"]
+    gen_docs["just spec-gen: docs/errors/"]
+    harness["example harness<br/>(reads the files as they are)"]
+    deck["example_fragments<br/>(each file's fragments through each public API)"]
+    grammar["grammar/test/corpus/manual/<br/>(hand-maintained tree shapes)"]
+    rules --> gen_docs
+    rules --> harness
+    rules --> deck
 ```
 
-To add a grammar or error test, add a spec under `spec/constructs/` or
-`spec/errors/` and regenerate. [Spec Workflow](spec-workflow.md) owns those
-commands and writes each one out; they are not repeated here.
+No example becomes a test function of its own: every example is a standalone
+file the example harness (`example_specification`) judges against its page's
+claim on both parsers, with no generated copy in between, and the
+`example_fragments` deck feeds its valid files' fragments to the fragment
+APIs. So adding an example adds data, never a test that would need its own
+rubric. The grammar's own corpus is hand-maintained and pins tree shape only.
+
+To add a valid-construct example, add a file and its `nothing` row under
+`spec/notation/<construct>/`; to add an error example, add a file and its
+claim row under `spec/rules/<CODE>/`. [Spec Workflow](spec-workflow.md) owns
+those commands and writes each one out; they are not repeated here.
 
 ## Never-regress gates
 
@@ -1104,14 +2976,28 @@ change earns the same scrutiny as one that looks worse.
 
 | Gate | Command | What it protects |
 |---|---|---|
-| Valid backend comparison | `cargo test -p talkbank-parser-re2c --test integration equivalence_reference_corpus` | Requires error-free acceptance and shared-model semantics for every readable reference. Recovery and diagnostic identity are not requirements; canonical-suite success does not establish cross-backend acceptance. |
-| One-way backend error detection | `cargo test -p talkbank-parser-re2c --test integration error_parity::backends_report_every_tree_sitter_error` | Measures every authored error-spec example, including legal/deferred claims. A tree-sitter error requires some re2c error; warning-only output and silence fail, and internal failure refuses measurement. Codes and rejection stage may differ. This is finite file-level evidence, not fragment or specification completeness. |
-| Reference corpus parses | `cargo test -p talkbank-parser-tests --tests reference_corpus_parses` | Every reference file parses cleanly with the tree-sitter parser. Checks parser acceptance, not cross-parser equivalence. |
+| Valid backend comparison | `cargo test -p talkbank-parser-re2c --test integration equivalence_reference_corpus` | Requires error-free acceptance and identical models (semantic agreement and structural equality, positions and written spellings included) for every readable reference. Recovery and diagnostic identity are not requirements; canonical-suite success does not establish cross-backend acceptance. |
+| Valid example models | `cargo test -p talkbank-parser-re2c --test integration equivalence_legal_specification_examples` | Requires the same identical models for every specification example that is valid CHAT (claimed `nothing` or warnings only), under LF, CRLF and CR. |
+| Authored invalidity on both parsers | `cargo test -p talkbank-parser-re2c --test integration error_parity::backends_reject_each_invalid_authored_example` | Each authored invalid example must produce an input error through both backends. Valid examples have their own model and JSON comparison. |
+| Reference transcript journey | `cargo test -p talkbank-parser-tests --test integration roundtrip_reference_corpus::` | Each authored file parses cleanly and validates completely through both backends. Each backend's CHAT output is validated and compared semantically. One valid JSON export per file conforms to the schema and preserves semantics through import. |
 | Reference transform workflows | `cargo test -p talkbank-parser-tests --test integration transform_corpus::` | Public normalization admits a loss-checked `Rewrite`, preserves typed semantics and is idempotent. Compact and pretty CHAT-to-JSON output deserialize into semantically equivalent typed models. These wire tests do not imply optional model validation or JSON-schema admission. |
-| Reference semantic roundtrip | `cargo test -p talkbank-parser-tests --test integration roundtrip_reference_corpus::` | Parse, serialize and reparse must yield a semantically equal model for each discovered reference file. This is semantic preservation over that fixture population, not byte-exact output, full model validity or compiler-code coverage. |
-| Generated spec tests | `cargo test -p talkbank-parser-tests --tests generated_tests` | Every construct spec still parses cleanly. (Error specs do not feed this: string-based error tests would be strictly weaker than the fixture corpus plus the observation snapshot.) |
-| Validation error corpus | `cargo test -p talkbank-parser-tests --tests validation_error_corpus` | Every ERROR-spec example (both stages) still satisfies its CLAIM against its generated `.cha` fixture, absences included. |
+| Example specification | `cargo test -p talkbank-parser-tests --test integration example_specification` (`just examples`) | Every rule, notation and gallery example satisfies its page's claim on both parsers, or is a listed known failure; every `nothing` example survives the CHAT and JSON roundtrips; under CRLF and CR line endings an invalid example still reports an error and any other reports exactly what it does with LF. |
 | The gate registry | `cargo test -p talkbank-parser-tests --tests gates` | Runs every gate registered in `gate::ALL`. Ask the registry what that is rather than a list here: `cargo run -p talkbank-parser-tests --bin audit_gate_probes` names each gate, runs every probe against it, and prints the rules no probe reaches. |
+
+An example requesting both a JSON verdict and a roundtrip shares its first
+export. The verdict borrows the result to compare it with the validation
+runner. The roundtrip consumes the JSON and carries the transcript name
+through import and re-export.
+
+```mermaid
+flowchart LR
+    example["Authored CHAT with transcript name"] --> once["Initial JSON export or refusal"]
+    runner["Default-rule validation verdict"] --> comparison["Compare verdicts"]
+    once --> comparison
+    once -->|"Positive roundtrip claim"| imported["Consume JSON into a valid transcript"]
+    imported --> output["Write CHAT and export again"]
+    output --> compare["Compare JSON texts"]
+```
 
 The transform corpus tests also send canonical error-spec inputs through
 required validation under structural and alignment policies. They compare
@@ -1201,13 +3087,6 @@ both at top level and within an annotated group. The changed source must equal
 the paired single-comma control, with no diagnostics. E258 and E259 share exact
 source-bound comma-token admission and require a clean tier body; a comma-shaped
 substring elsewhere is not token evidence. No new raw-text scan is involved.
-E750's group-edge pairs cover complete space runs and nested groups. The catalog
-binds the exact whitespace node and the nearest annotated group's typed content
-field, requiring a content edge rather than guessing from neighboring delimiter
-bytes. All edge edits compose to the exact clean control through normal repair
-admission, preserving interior separators and annotations. Non-space whitespace
-remains refused; unrelated structural recovery within the group also refuses
-a proposal rather than relying on delimiter-shaped neighboring bytes.
 E241's marker-boundary specs sample shortened and miscased forms across the
 three marker categories. Their admitted batch must equal the canonical control
 while preserving identical marker-like text in `%com`. Omission and shortening
@@ -1248,28 +3127,11 @@ APIs must return `AsyncValidationError::Join` carrying that panic, not successfu
 completion, a document-validity refusal, or a `ValidChatFile` proof. This tests
 the task boundary; it introduces neither a new CHAT rule nor a production panic.
 
-Legacy level checks accept only `CompletedDiagnostics`; the canonical source
-loader admits parser findings before requesting a level. Internal failures
-remain separate from data-validation findings, while the existing L0 diagnostic
-code, context and location assertions remain intact.
-
-The legacy output-check contract uses canonical E243 and E362 control/error
-pairs to demonstrate a different boundary: `validate_output` can succeed on
-invalid CHAT because it checks only the explicitly selected `OutputChecks`
-policy. Separate E705 and E362 controls distinguish morphology-count checks
-from terminal-timing checks and terminator-only checks. A standalone
-slash and backwards turn ordering are not covered by those limited checks.
-Consuming full validation must refuse those documents with their authored
-diagnostics, while issuing `ValidChatFile` proofs for the corresponding valid
-controls. Both proof and refusal retain the parsed document unchanged. An
-`Ok(())` from a compatibility check must never substitute for that proof.
-
 Dependent-tier regeneration uses the model's borrowed `DependentTierKey`,
 which identifies a slot by its canonical label across parsed and recovery
 payloads. Every reference tier from both backends must replace itself without
 adding a duplicate. The `%mor`, `%gra`, `%wor` and user-defined controls also
-check remove-and-append, retaining other entries and creating a clean separator. E758's non-CA `%mor` fixture separately proves payload
-replacement retains the original spacing evidence and resulting diagnostic.
+check remove-and-append, retaining other entries.
 A separate contract uses semantically distinct parsed reference donors with a
 matching typed regeneration key (including the user-defined label). The exact
 expected tier sequence changes only the first matching payload, preserving
@@ -1443,14 +3305,14 @@ including multiword and annotated cases. The one-way refusing sink checks every
 observed write boundary; successful output must agree with CHAT serialization.
 Recovered annotation output is not treated as proof of source validity.
 
-E711's post-clitic feature matrix retains flat and keyed valid controls, then
-deletes the main-word value, the clitic value, and both. All five remain
-syntactically parseable. The corpus contract checks zero/one/two diagnostics,
-retained feature keys and host structure, public feature-constructor roundtrip,
-JSON preservation and unchanged CHAT spelling. CHECK accepted these variants
-in the recorded observation; its silence does not weaken Chatter's existing
-nonempty-feature rule. Claims and code-set observations remain separate from
-the diagnostic-multiplicity assertion.
+E702's flat and keyed controls for a host and its clitic hold the two
+feature shapes through both parsers, JSON and CHAT rendering. A keyed feature
+with an empty value no longer reaches validation: `KeyedFeature` refuses it,
+both parsers report the item as unreadable (E702), and the example harness
+holds those claims on E702's page. CHECK accepts an empty keyed value;
+Chatter is stricter. A part of speech is admitted the same way, by
+`PosCategory::new` on every route in, so no test checks a tier for an empty
+one: the retired E711 had nothing left to report.
 
 E220's bare-numeral matrix distinguishes digit-bearing words from numerals:
 tone and homonym digits keep their resolved-language exemption, but a mixed
@@ -1630,6 +3492,22 @@ alignments remain identical. Repeating computation must be stable. Every
 structural family requires a nonzero withdrawal witness; `%wor` timing bindings
 must likewise disappear when their participating tiers lose trust. These are
 trust-transition contracts, not additional Phon syntax or validity rules.
+The provenance fixture borrows each computed utterance and its exact metadata
+in `Snapshot<Quiet>`. Consuming `report()` retains one fresh validation result
+and the same context. `require_unknown()` admits the wire-only helpers.
+Source mutation and repeated reporting are unavailable while that evidence lives.
+Warning lookup borrows retained diagnostics. Explicit recomputation remains for
+the separate stability contract. Companion-free models skip fresh Phon reporting.
+
+```mermaid
+flowchart TB
+    source["Mutable fixture model + context"] -->|"compute once"| quiet["Snapshot Quiet"]
+    quiet -->|"report consumes"| reported["Reported Unexamined + findings"]
+    reported -->|"admit unknown provenance"| wire["Reported Unknown"]
+    wire -->|"borrow"| checks["Metadata + diagnostic checks"]
+    checks -->|"release borrow"| repeat["Independent stability recomputation"]
+```
+
 The wire contract also includes already-computed alignment metadata: decoded
 cached pairs do not restore parse provenance, and recomputation replaces them
 with warnings. Diagnostic contexts that serialize an empty expectation list by
@@ -1782,10 +3660,9 @@ the actual storage filename; authored manifest names remain the responsibility
 of the separate spec-claim runner. A directory must produce an I/O refusal,
 never an empty CHAT model.
 
-Strict quotation/completion validators receive a `UtterancePosition` issued
-by the complete `FileUtterances` view. Its private current/before/after fields
-bind one real utterance to its own neighbourhood; callers cannot supply an
-out-of-range or cross-file index. First-position absence of a predecessor is
+Strict quotation/completion policy runs over the complete `FileUtterances`
+view in two passes over the file, with no per-turn neighbour searches and no
+caller-supplied index into the file. First-position absence of a predecessor is
 still a real diagnostic case, not an impossible-index fallback. Canonical
 strict-linker specs retain policy and diagnostic coverage across this boundary.
 External overlap-analysis indices still use the separate fallible lookup.
@@ -1830,11 +3707,10 @@ changing an overlap index must retain both orphan diagnostics. This is a
 phase-specific policy contract, not full-file validity admission or a new
 claim about CHECK's quotation policy.
 
-The E704 marker pair also distinguishes an ordinary same-speaker continuation
-from one carrying a bottom overlap pair. A later other-speaker response does
-not turn the ordinary continuation into self-overlap, nor excuse an adjacent
-same-speaker top/bottom pair. Both default and strict-linker configurations
-exercise these authored controls; no new CHECK observation is implied.
+The W347 same-speaker pair (formerly E704's marker case) distinguishes an
+ordinary same-speaker continuation from one carrying a bottom overlap pair.
+Both default and strict-linker configurations exercise these authored
+controls; no new CHECK observation is implied.
 
 E220's mixed and ambiguous language cases pair a digit-permitting candidate
 with a candidate substitution that removes that permission. Both `+` and `&`
@@ -1931,8 +3807,8 @@ unproven rules. A separate integration test compares `ALL` with the source
 and entries without implementations.
 
 Standalone inspection binaries are not automatically registered gates.
-`verify_error_coverage` and `validate_golden_words`, for example, have
-`test = false` in the crate manifest. Running compiled test targets does not
+`validate_golden_words`, for example, has `test = false` in the crate
+manifest. Running compiled test targets does not
 execute their `main` functions. Establish the actual caller, failure behavior
 and selected population before citing a tool as enforced coverage; a printed
 percentage or an available executable is not that evidence.
@@ -1985,10 +3861,10 @@ Neither kind of unavailable result proves that the affected check passed.
 
 ```mermaid
 flowchart TD
-    unit["Unit + integration tests\n(cargo test)"]
-    specgen["Spec-generated construct tests\n+ the claim-judging fixture corpus"]
-    grammar["Grammar corpus\n(tree-sitter test)"]
-    ref["Reference corpus\n(corpus/reference/)"]
+    unit["Unit + integration tests<br/>(cargo test)"]
+    specgen["Spec construct examples (one data-driven test)<br/>+ the claim-judging fixture corpus"]
+    grammar["Grammar corpus<br/>(tree-sitter test)"]
+    ref["Reference corpus<br/>(corpus/reference/)"]
     gates["Registered gates + CI"]
 
     unit --> specgen --> grammar --> ref --> gates
@@ -2011,12 +3887,129 @@ grammar structure changes. It does NOT detect a stale `parser.c`; see
 `languages/`, `tiers/`, `word-features/`). It must stay at 100%, but it is a
 SYNTHESIZED regression signal, not a validity authority. When a change rejects
 a reference file, adjudicate the FILE against `spec/`, the grammar and real
-corpus data, and fix the data or move it to `spec/errors/`. Weakening the
+corpus data, and fix the data or move it to `spec/rules/` as an invalid example. Weakening the
 parser to keep a reference file green is the one response that is always wrong.
 The corpus is not "the ultimate arbiter of correctness"; that reasoning would
 entrench a bad fixture.
 
+### Successful reference transcript journeys
+
+Every reference file has one independently attributable journey. Both
+backends must produce an error- and warning-free parse, then pass complete
+model validation under the file's name. Each CHAT output goes through the
+same backend again and must preserve the model's meaning. JSON goes through
+the published schema and validated import. The command-line JSON tests
+exercise both layout choices.
+
+```mermaid
+flowchart LR
+    Source[Authored reference transcript]
+    Source --> Tree[Clean Tree-sitter parse]
+    Source --> Native[Clean re2c parse]
+    Tree --> TreeValid[Complete validation]
+    Native --> NativeValid[Complete validation]
+    TreeValid --> TreeChat[Write CHAT and revalidate with Tree-sitter]
+    NativeValid --> NativeChat[Write CHAT and revalidate with re2c]
+    TreeValid --> Json[Write JSON and check its schema]
+    Json --> Imported[Decode and validate the imported model]
+    TreeChat --> Equivalent[Compare with the producing model]
+    NativeChat --> Equivalent
+    Imported --> Equivalent
+```
+
+The reference suite shares each Tree-sitter fixture parse between the
+roundtrip and the WOR projection journey. The projection builds the word-tier
+model once, then consumes the same source-bound slots to check lexical
+corroboration and word timing. A timed main utterance supplies no implicit
+word intervals. Its authored `%wor` tiers exercise shorter and longer sidecars, equal-count
+lexical drift, one complete sequence with all four adjacency classes,
+and a partly timed sequence that retains every untimed slot in order.
+The timing and CA overlap contracts read both already-admitted reference
+models. The sibling overlap case uses the CHAT already written by the
+roundtrip, with exact original marker order, relation and timing.
+
+The reference population covers the three allowed duration header shapes:
+`HH:MM:SS`, `HH:MM-HH:MM`, and `HH:MM:SS-HH:MM:SS`. The short range in
+[clock contexts](https://github.com/TalkBank/chatter/blob/main/corpus/reference/core/clock-contexts.cha)
+uses the same written endpoints in the duration header and timing tier, with
+different units. The whole-file journey checks exact clock values and written
+text for these cases and for the single-value and full-range duration examples.
+The clock reference combines bare seconds, single points and both range
+forms in one timing tier. The clitic dependency reference checks exact edges
+and host relations from the paired MOR and GRA tiers on both admitted models
+and the validated JSON import.
+The authored specification exercises the public header and tier fragment APIs.
+
+A passing reference journey establishes that the recorded inputs reached all
+these boundaries. The coverage report below records the implementation
+regions added by those journeys. The construct and combination inventories
+track supported syntax, and the error specifications exercise invalid source.
+
 ## Coverage scope and completeness
+
+Run this from a Chatter checkout with Rust's `llvm-tools-preview` component
+and `cargo-llvm-cov` installed.
+
+```sh
+just coverage-authored target/authored-coverage
+```
+
+The report directory must be new so its profiles belong to this run.
+`summary-full-authored.txt` covers standalone rule, notation and gallery CHAT,
+their public parser fragments, reference-corpus conversion journeys and
+alignment projections exercised with both reference and rule examples. `summary-with-deck.txt` retains
+the examples-and-fragments population for comparison with earlier reports.
+Both use the source classes in `scripts/coverage-scope.toml`. Cargo records
+which test executable ran for each document suite. The collector exports
+only those executables and the profiles in the run's own directory.
+This matters when several runs share a Cargo build directory, where
+older executables can still contain source maps from earlier revisions.
+The reference journeys add profiles after the examples export and must
+reuse the same test executable, verified by its path and SHA-256 digest.
+The run records the number of authored reference
+files and requires one successful roundtrip per file. Named controls exercise
+strict linker import, generated word timing, and the fixed point of a
+whole-utterance language rewrite on both parsers. The source-bound repair
+control reuses a reference fixture's parsed model and checks the exact
+output after replacing a comment with UTF-8 text and deleting an utterance.
+The run also includes the alignment contracts.
+The ordered annotation journey observes the source ranges and display order
+on the same models used for the two backend roundtrips. The optional word
+timing journey also checks where each supplied interval binds after validating
+JSON import.
+
+The report retains source identity, executed commands, the executable hashes
+and profile list for each LLVM export, summaries, uncovered spans and a
+digest manifest. A clean checkout yields a
+revision-bound receipt. Reports taken during local edits are marked
+exploratory. The interface subtotal can include instrumented derive macros
+run by the compiler. Use the scoped language rows and uncovered inventories
+to compare fresh builds and builds that reuse intermediates.
+
+```mermaid
+flowchart LR
+    authored["Standalone authored CHAT"] --> documents["Whole-document examples"]
+    authored --> fragments["Public fragment deck"]
+    reference["Authored reference corpus"] --> journeys["Validated models from both parsers"]
+    journeys --> output["CHAT and JSON roundtrips"]
+    journeys --> positions["Check authored scope and timing positions"]
+    reference --> repair["Repair a reference transcript and compare exact output"]
+    authored --> rewrite["Rewrite authored language markers and reparse the output"]
+    documents --> observed["Record executed binaries and run profiles"]
+    observed --> examples["Export examples"]
+    observed -->|Same executable bytes| extended["Admit reference runs and profiles"]
+    journeys -->|Verify observed population| extended
+    repair --> extended
+    rewrite --> extended
+    extended --> allDocs["Export examples and reference journeys"]
+    fragments -->|Cargo artifact and run profiles| deck["Spec workspace LLVM export"]
+    deck --> comparable["Examples and fragments summary"]
+    examples --> comparable
+    deck --> full["Full authored summary"]
+    allDocs --> full
+    comparable --> scoped["Classify source ranges and write the receipt"]
+    full --> scoped
+```
 
 The grammar-node inventory (`corpus_node_coverage`) measures concrete named
 node presence, with explicit exclusions; it does not establish construct
@@ -2182,11 +4175,15 @@ and cycle termination. This is a source-positive workflow, distinct from the
 empty-file filesystem boundary witnesses; native Windows link behavior is not
 established by its Unix-specific assertions.
 
-The word-only regeneration contract also carries the W110 named-media warning
-through pending admission and a refused discharge. The existing reference's
-timing-removal derivative remains the input; naming it with different ASCII
-case does not excuse its outstanding timing obligation. Refusal returns the
-same working document and the located warning, not writable CHAT.
+The word-only regeneration contract carries W110 and the original stored name
+through pending admission, a consuming edit and fresh pending completion.
+Writing an actual reference bullet then completes construction admission.
+Empty-model validation refusal and retained parser recovery exercise the two
+failure outcomes with their original name. Each scenario starts from the
+public timed reference and its authored timing-removal derivative. Compiler
+controls prohibit mutating a pending snapshot, publishing a draft and consuming
+one draft twice. These controls protect the phase graph while the real source
+rows exercise timing policy, W110, model mutation and recovery.
 
 The failure-evidence consumer contract carries an explicitly injected producer
 fault through diagnostic admission, ownership transfer and the public pipeline
@@ -2216,7 +4213,7 @@ sides, preserves confidence/wire evidence, and verifies neither input changes.
 The `replacement_admission_contracts` family owns the existing public fixed,
 planned and adaptive tier-removal contracts. Reference word timing and generated
 error-spec fixtures exercise preservation, selective removal, source-bound loss
-receipts, retained-source refusal and pending word-timing discharge. Its receipt
+receipts, retained-source refusal and consuming pending word-timing completion. Its receipt
 snapshot preserves the original source spans and recovery/validation causes.
 The connected `source_admission_contracts` family carries complete producer
 preservation into borrowed/owned source output, retains authored whitespace,
@@ -2340,3 +4337,44 @@ When a test is the right answer:
 - **A repository-wide invariant**: use its existing owner and verification
   surface. A new automatic gate is a workflow change, not the default answer
   to a missing test; obtain the required approval before adding one.
+
+### Mutable alignment fixture ownership
+
+Use `SingleSpeaker::reviewed` when assertions need completed model findings and
+alignment. The returned `ModelReview` retains the original source-bound model
+and its computation. A test that needs a mutable raw model consumes that review
+through `into_uncomputed`. Reusing the review avoids parsing or aligning the
+same fixture again just to recover its existing results.
+
+GRA row corruption contracts deserialize explicit JSON into an utterance.
+Producer rows are read-only. Keep row-order, first-row precedence, missing-row
+and out-of-range endpoint cases at that wire admission boundary. Native CHAT
+contracts cover actual clitic hosts, punctuation chunks and diagnostic columns.
+Source-coordinate assertions require the producing native cursor.
+
+Mutable-view contracts compare `UtteranceTiers` and serialized CHAT for authored
+content, then observe withdrawn runtime evidence explicitly. Callback repair
+contracts use a real source rejection and consuming repair owner. Independently
+injected cached findings no longer describe a constructible producer state.
+
+### Producer evidence and privileged fixture callers
+
+Computed GRA correspondence carries its counts and matched-head observation.
+Wire decoding reconstructs explicit rows and performs endpoint admission before
+graph rendering. Native/source contracts cover the actual count and diagnostic
+policies. Wire contracts cover row order, first-row precedence, missing sides and
+out-of-range values. Their common serialized representation has no runtime proof.
+
+Private fields belong to the admission module. Compiler controls should attempt
+reconstruction from an ordinary fixture nested under the consuming module. Such
+a fixture can have greater access than a standalone downstream crate. A positive
+control compiles the actual module graph before targeted refusals. A disposable
+relaxed-visibility control establishes that field privacy blocks the attempted
+substitution. Its copied sources stay outside the public tree.
+
+Header-selected word-timing contracts retain actual source bytes and consuming
+admission through their original full, partial, drifted and recovered timing
+outcomes. `WordTimingPlan` cannot route tiers, `RetainAll` cannot hold a deferred
+word value and the selected completion enum cannot be used as a routing owner.
+Those illegal operations require compiler refusals. Source cases retain tests
+for their actual bytes, removal receipts, source order and complete findings.

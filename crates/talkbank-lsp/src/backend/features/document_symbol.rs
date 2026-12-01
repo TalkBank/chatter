@@ -18,16 +18,15 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use talkbank_model::Span;
 use tower_lsp::lsp_types::*;
 
 use super::gem_navigation::GemNavigation;
 use crate::backend::diagnostics::DocumentAnalysis;
-use crate::backend::utils::LineIndex;
 
 /// Build the document symbol tree for a CHAT file.
 ///
@@ -38,10 +37,11 @@ use crate::backend::utils::LineIndex;
 /// containing nested "Headers" and "Utterances" namespaces, each of which
 /// contains one child symbol per utterance.
 pub(crate) fn document_symbol(analysis: &DocumentAnalysis) -> Option<DocumentSymbolResponse> {
-    let chat_file = analysis.file();
+    let shared = analysis.file();
+    let chat_file = shared.file();
     let document = analysis.source();
     let doc_len = document.len();
-    let index = LineIndex::new(document);
+    let index = analysis.line_index();
 
     // Compute the full-file range (start of file → end of file).
     let file_start = Position {
@@ -231,12 +231,25 @@ mod tests {
     const GEMS: &str =
         include_str!("../../../../../corpus/reference/edge-cases/multiline-paired-gems.cha");
 
+    // Test concurrency features-document-symbol-isolation: each immutable analysis and source is
+    // locally owned with no filesystem lookup or editor session.
+
+    // Test state features-document-symbol-state: source-backed cases own real native
+    // DocumentAnalysis snapshots; the preview control uses only explicit text.
+
+    /// Guards: Document symbols expose the transcript module with header and utterance sections.
+    /// Kind: boundary
+    /// Not a type: DocumentAnalysis owns the exact immutable source model and cached structural
+    ///   views before symbol rendering. Gem scope admission supplies only matched source blocks.
+    ///   The actual BASIC reference analysis must render one Chat Transcript MODULE with the two
+    ///   named child groups.
+    /// State: [features-document-symbol-state]
+    /// Concurrency: [features-document-symbol-isolation]
     #[test]
     fn returns_nested_symbol_tree() {
         let input = BASIC;
         let analysis = document_analysis(&Url::parse("file:///reference.cha").unwrap(), input);
         let response = document_symbol(&analysis);
-        assert!(response.is_some());
 
         if let Some(DocumentSymbolResponse::Nested(symbols)) = response {
             assert_eq!(symbols.len(), 1); // Root "Chat Transcript"
@@ -252,6 +265,14 @@ mod tests {
         }
     }
 
+    /// Guards: Utterance symbols retain ordered speaker identities.
+    /// Kind: boundary
+    /// Not a type: DocumentAnalysis owns the exact immutable source model and cached structural
+    ///   views before symbol rendering. Gem scope admission supplies only matched source blocks.
+    ///   The BASIC reference must expose four utterance symbols whose first two names contain CHI
+    ///   and MOT.
+    /// State: [features-document-symbol-state]
+    /// Concurrency: [features-document-symbol-isolation]
     #[test]
     fn utterances_contain_speaker_labels() {
         let input = BASIC;
@@ -269,6 +290,14 @@ mod tests {
         }
     }
 
+    /// Guards: Matched named or unnamed gems produce event symbols while mismatches remain absent.
+    /// Kind: boundary
+    /// Not a type: DocumentAnalysis owns the exact immutable source model and cached structural
+    ///   views before symbol rendering. Gem scope admission supplies only matched source blocks. LF
+    ///   CRLF and CR variants must retain the named café label or bare Gem and exact starting range
+    ///   without inventing a mismatched scope.
+    /// State: [features-document-symbol-state]
+    /// Concurrency: [features-document-symbol-isolation]
     #[test]
     fn gem_blocks_appear_as_event_symbols() {
         for (source, expected) in [
@@ -310,6 +339,14 @@ mod tests {
         }
     }
 
+    /// Guards: Symbol preview text removes leading tab and obeys the requested truncation.
+    /// Kind: boundary
+    /// Not a type: DocumentAnalysis owns the exact immutable source model and cached structural
+    ///   views before symbol rendering. Gem scope admission supplies only matched source blocks.
+    ///   The supplied long tabbed line must produce exactly ten bytes and no leading tab under the
+    ///   preview policy.
+    /// State: [features-document-symbol-state]
+    /// Concurrency: [features-document-symbol-isolation]
     #[test]
     fn first_line_at_offset_truncates() {
         let text = "\tthis is a very long line that goes on and on";

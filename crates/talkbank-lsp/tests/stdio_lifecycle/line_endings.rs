@@ -2,7 +2,7 @@
 
 use super::Editor;
 use serde_json::json;
-use tower_lsp::lsp_types::SymbolInformation;
+use tower_lsp::lsp_types::{SemanticTokens, SymbolInformation};
 
 const SOURCE: &str = include_str!("../../../../corpus/reference/core/basic-conversation.cha");
 const URI: &str = "file:///protocol-lines.cha";
@@ -15,6 +15,16 @@ fn symbols(editor: &mut Editor, id: u64) -> Vec<SymbolInformation> {
     serde_json::from_value(response["result"].clone()).expect("speaker symbols")
 }
 
+/// Guards: Navigation and semantic-token geometry treat LF CRLF and CR consistently.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The real emoji
+///   insertion must increase only its own symbol width by two UTF-16 units and preserve equal token
+///   geometry across all three endings. A real range request for that line must return just its
+///   full-stream tokens, with the first delta rebased to the document origin.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn protocol_line_endings_support_symbol_navigation_and_ranged_edits() {
     let mut expected_tokens = None;
@@ -69,17 +79,42 @@ fn protocol_line_endings_support_symbol_navigation_and_ranged_edits() {
         );
         let response = editor.response(4);
         assert!(response["error"].is_null(), "{response}");
-        let data = response["result"]["data"]
-            .as_array()
-            .expect("semantic tokens");
-        assert!(!data.is_empty());
+        let full: SemanticTokens =
+            serde_json::from_value(response["result"].clone()).expect("full semantic tokens");
+        assert!(!full.data.is_empty());
         match &expected_tokens {
-            None => expected_tokens = Some(data.clone()),
-            Some(expected) => assert_eq!(data, expected, "token geometry for {ending:?}"),
+            None => expected_tokens = Some(full.data.clone()),
+            Some(expected) => assert_eq!(&full.data, expected, "token geometry for {ending:?}"),
         }
-        editor.send(json!({"jsonrpc":"2.0","id":99,"method":"shutdown"}));
-        assert!(editor.response(99)["error"].is_null());
-        editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-        editor.expect_exit(0);
+
+        let mut row = 0;
+        let selected: Vec<_> = full
+            .data
+            .into_iter()
+            .filter_map(|mut token| {
+                row += token.delta_line;
+                if row as usize != line_number {
+                    return None;
+                }
+                if token.delta_line != 0 {
+                    token.delta_line = row;
+                }
+                Some(token)
+            })
+            .collect();
+        assert!(!selected.is_empty(), "native highlight on the edited line");
+        editor.send(
+            json!({"jsonrpc":"2.0","id":5,"method":"textDocument/semanticTokens/range",
+            "params":{"textDocument":{"uri":URI},"range":{
+            "start":{"line":line_number,"character":0},
+            "end":{"line":line_number+1,"character":0}}}}),
+        );
+        let response = editor.response(5);
+        assert!(response["error"].is_null(), "{response}");
+        let range: SemanticTokens =
+            serde_json::from_value(response["result"].clone()).expect("range semantic tokens");
+        assert_eq!(range.data, selected, "range token geometry for {ending:?}");
+
+        editor.shutdown(99).exit();
     }
 }

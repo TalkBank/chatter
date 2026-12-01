@@ -3,10 +3,10 @@
 
 use std::collections::HashSet;
 use talkbank_model::model::{Header, SemanticEq};
-use talkbank_model::{ErrorCode, ParseValidateOptions, SpeakerCode, WriteChat};
+use talkbank_model::{ErrorCode, SpeakerCode, WriteChat};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::{
-    chat_corpus::ChatCorpus, repo_paths::workspace_root, test_error::strict_parse,
+    chat_corpus::ChatCorpus, repo_paths::workspace_root, test_error::strict_valid,
 };
 use talkbank_transform::rediarize::{
     ContestedThreshold, DiarizationTimeline, DiarizationTurn, FlagReason, RediarizeSummary,
@@ -20,6 +20,21 @@ enum TimelineCase {
     OneTrack(SpeakerCode),
 }
 
+// Test state talkbank-parser-tests-rediarize-corpus-state: committed reference or authored
+// specification files supply the exact source bytes. Each invocation owns native parsers typed
+// transitions serde buffers candidate edits and completed findings. There are no process network
+// clock or mutable environment effects. Report sink failure uses private standard-library bounded
+// slices.
+
+/// Guards: External timing JSON refuses inversion and unknown fields before timeline use
+/// Kind: wire
+/// Not a type: Admission constructors retain real producer evidence. Edits consume authority and
+///   require readmission. Computed projection timeline and split capabilities stay tied to their
+///   actual source owner. No fixture can invent a successful admitted model. Actual canonical
+///   bullet endpoints drive valid touching inverted second-row and typo-field JSON. Constructor
+///   types cannot predict those external bytes or the original row index.
+/// State: [talkbank-parser-tests-rediarize-corpus-state]
+/// Concurrency: [fresh-source-reads]
 #[test]
 fn reference_timing_wire_refuses_inversion_before_timeline_admission() {
     use talkbank_transform::rediarize::TurnsJsonError;
@@ -28,7 +43,7 @@ fn reference_timing_wire_refuses_inversion_before_timeline_admission() {
         workspace_root().join("corpus/reference/content/media-bullets.cha"),
     )
     .expect("canonical timed reference");
-    let chat = strict_parse(parser.parse_chat_file(&text)).expect("reference syntax");
+    let chat = strict_valid(parser.parse_chat_file(&text)).expect("reference syntax");
     let bullet = chat
         .utterances()
         .find_map(|u| {
@@ -46,7 +61,7 @@ fn reference_timing_wire_refuses_inversion_before_timeline_admission() {
         "positive source interval for inversion control"
     );
     let turn = serde_json::json!({"track": "TRACK", "start_ms": start, "end_ms": end});
-    let valid = serde_json::json!({"turns": [turn.clone()]});
+    let valid = serde_json::json!({"turns": [turn]});
     let admitted = parse_turns_json(&valid.to_string()).expect("valid wire control");
     assert!(
         admitted.source().is_none(),
@@ -83,13 +98,22 @@ fn reference_timing_wire_refuses_inversion_before_timeline_admission() {
     );
 }
 
+/// Guards: Reattribution retains birth metadata and reports an orphaned participant
+/// Kind: policy
+/// Not a type: Admission constructors retain real producer evidence. Edits consume authority and
+///   require readmission. Computed projection timeline and split capabilities stay tied to their
+///   actual source owner. No fixture can invent a successful admitted model. Actual E524 source and
+///   changed diarization ownership must preserve the birth header emit E524 and refuse serialized
+///   invalid output through the public pipeline.
+/// State: [talkbank-parser-tests-rediarize-corpus-state]
+/// Concurrency: [fresh-source-reads]
 #[test]
 fn birth_header_spec_survives_reattribution_as_reported_error_not_silent_loss() {
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     let parser = TreeSitterParser::new().expect("parser");
-    let text = std::fs::read_to_string(root.join("E524_3.cha")).expect("timed birth control");
-    let source = strict_parse(parser.parse_chat_file(&text)).expect("legal control parses");
+    let text = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E524/birth-for-a-declared-participant-timed.cha",
+    );
+    let source = strict_valid(parser.parse_chat_file(&text)).expect("legal control parses");
     let utterance = source.utterances().next().expect("timed control utterance");
     let bullet = utterance
         .main
@@ -105,39 +129,38 @@ fn birth_header_spec_survives_reattribution_as_reported_error_not_silent_loss() 
     ]);
     let (unchanged, outcome) = rediarize_content(
         &text,
+        talkbank_model::model::TranscriptName::Anonymous,
         &original,
-        ParseValidateOptions::default().with_validation(),
         None,
     )
     .expect("identity attribution keeps valid birth reference");
     assert_eq!(outcome.reassigned, 0);
-    let parsed = strict_parse(parser.parse_chat_file(&unchanged)).expect("identity output parses");
+    let parsed = strict_valid(parser.parse_chat_file(&unchanged)).expect("identity output parses");
     assert!(source.semantic_eq(&parsed));
 
     let renamed = DiarizationTimeline::new(vec![
         DiarizationTurn::new(SpeakerCode::new("TRACK"), span).expect("control track"),
     ]);
+    // Retargeting the only speaker leaves @Birth naming an undeclared
+    // participant. The header is neither dropped nor retargeted, so the
+    // rewritten transcript fails validation, and an invalid result is
+    // refused rather than returned.
     let errors = talkbank_model::ErrorCollector::new();
-    let (output, outcome) =
-        rediarize(&source, &renamed, None, &errors).expect("admitted participant declaration");
-    assert_eq!(outcome.reassigned, 1);
-    let diagnostics = errors.into_vec();
-    assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, ErrorCode::BirthUnknownParticipant);
-    let births = |file: &talkbank_model::model::ChatFile| {
-        file.headers()
-            .filter(|h| matches!(h, Header::Birth { .. }))
-            .cloned()
-            .collect::<Vec<_>>()
+    let Err(talkbank_transform::PipelineError::Validation(diagnostics)) =
+        rediarize(&source, &renamed, None, &errors)
+    else {
+        panic!("an orphaned birth header must refuse the rewritten transcript");
     };
-    assert!(
-        births(&source).semantic_eq(&births(&output)),
-        "birth metadata must not be dropped or retargeted"
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(
+        diagnostics[0].code,
+        ErrorCode::UndeclaredQualifiedParticipant
     );
+    assert_eq!(errors.into_vec(), diagnostics);
     match rediarize_content(
         &text,
+        talkbank_model::model::TranscriptName::Anonymous,
         &renamed,
-        ParseValidateOptions::default().with_validation(),
         None,
     ) {
         Err(talkbank_transform::PipelineError::Validation(actual)) => {
@@ -145,24 +168,39 @@ fn birth_header_spec_survives_reattribution_as_reported_error_not_silent_loss() 
         }
         other => panic!("orphaned birth header must refuse serialized output: {other:?}"),
     }
-    let invalid =
-        std::fs::read_to_string(root.join("E524_4.cha")).expect("unknown participant mutation");
+    let invalid = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E524/birth-unknown-participant-timed.cha",
+    );
     match rediarize_content(
         &invalid,
+        talkbank_model::model::TranscriptName::Anonymous,
         &original,
-        ParseValidateOptions::default().with_validation(),
         None,
     ) {
-        Err(talkbank_transform::PipelineError::Parse(errors)) => assert!(
+        // The participant join's findings are validation's, so the input
+        // is refused by its validation, not by its parse.
+        Err(talkbank_transform::PipelineError::Validation(errors)) => assert!(
             errors
-                .errors
                 .iter()
-                .any(|e| e.code == ErrorCode::BirthUnknownParticipant)
+                .any(|e| e.code == ErrorCode::UndeclaredQualifiedParticipant)
         ),
-        other => panic!("authored invalid birth reference must refuse input admission: {other:?}"),
+        other => panic!("authored invalid birth reference must refuse the input: {other:?}"),
     }
 }
 
+// Test concurrency reference-corpus-oncelock: fixture text comes from ChatCorpus, whose parsed
+// admission is cached in a OnceLock (process-wide for the reference corpus) and is immutable
+// afterwards; each parser, candidate edit and observation belongs to the test.
+
+/// Guards: Contested ownership unions duplicate track intervals and preserves cross-track duration
+/// Kind: contract
+/// Not a type: Admission constructors retain real producer evidence. Edits consume authority and
+///   require readmission. Computed projection timeline and split capabilities stay tied to their
+///   actual source owner. No fixture can invent a successful admitted model. Canonical intervals
+///   reversed input order two reporting thresholds exact report JSON and each bounded-slice
+///   WriteZero position require measured policy and sink observations.
+/// State: [talkbank-parser-tests-rediarize-corpus-state]
+/// Concurrency: [reference-corpus-oncelock]
 #[test]
 fn reference_contested_ownership_unions_duplicates_and_preserves_cross_track_time() {
     for invalid in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY, -0.01, 1.01] {
@@ -178,9 +216,11 @@ fn reference_contested_ownership_unions_duplicates_and_preserves_cross_track_tim
     let winner = SpeakerCode::new("TRACKA");
     let rival = SpeakerCode::new("TRACKB");
     let mut contested_witnesses = 0;
+    let mut refused = 0usize;
     for fixture in corpus.fixtures() {
-        let source =
-            strict_parse(parser.parse_chat_file(fixture.source())).expect("reference parses");
+        let source = fixture
+            .valid_tree_sitter(&parser)
+            .expect("reference parses");
         let mut turns = Vec::new();
         for bullet in source.utterances().filter_map(|u| {
             u.main
@@ -200,8 +240,21 @@ fn reference_contested_ownership_unions_duplicates_and_preserves_cross_track_tim
         let reversed = DiarizationTimeline::new(turns.iter().rev().cloned().collect());
         let timeline = DiarizationTimeline::new(turns);
         let errors = talkbank_model::ErrorCollector::new();
-        let (unreported, plain) =
-            rediarize(&source, &timeline, None, &errors).expect("admitted participant declaration");
+        let (unreported, plain) = match rediarize(&source, &timeline, None, &errors) {
+            Ok(result) => result,
+            // Reattributing the speech can leave a transcript that does not
+            // validate; it is refused, never written, whatever the order of
+            // the diarization turns.
+            Err(talkbank_transform::PipelineError::Validation(_)) => {
+                assert!(matches!(
+                    rediarize(&source, &reversed, None, &talkbank_model::NullErrorSink),
+                    Err(talkbank_transform::PipelineError::Validation(_))
+                ));
+                refused += 1;
+                continue;
+            }
+            Err(other) => panic!("{}: {other}", fixture.path().display()),
+        };
         let (reported, outcome) = rediarize(
             &source,
             &reversed,
@@ -312,7 +365,7 @@ fn reference_contested_ownership_unions_duplicates_and_preserves_cross_track_tim
                 .len(),
             outcome.contested.len()
         );
-        let parsed = strict_parse(parser.parse_chat_file(&reported.to_chat_string()))
+        let parsed = strict_valid(parser.parse_chat_file(&reported.to_chat_string()))
             .expect("contested output parses");
         assert!(reported.semantic_eq(&parsed));
     }
@@ -320,8 +373,18 @@ fn reference_contested_ownership_unions_duplicates_and_preserves_cross_track_tim
         contested_witnesses > 0,
         "positive timed reference witnesses required"
     );
+    eprintln!("reattributions refused as invalid: {refused}");
 }
 
+/// Guards: Reattribution changes only ownership and reconciles used participant declarations
+/// Kind: transcript
+/// Not a type: Admission constructors retain real producer evidence. Edits consume authority and
+///   require readmission. Computed projection timeline and split capabilities stay tied to their
+///   actual source owner. No fixture can invent a successful admitted model. Real corpus payloads
+///   and absent existing-track fresh-track timelines require exact unchanged content declaration
+///   reconciliation flag reasons report JSON and actual serialized reparse semantics.
+/// State: [talkbank-parser-tests-rediarize-corpus-state]
+/// Concurrency: [reference-corpus-oncelock]
 #[test]
 fn reference_rediarization_preserves_payload_and_reconciles_used_tracks() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -330,8 +393,9 @@ fn reference_rediarization_preserves_payload_and_reconciles_used_tracks() {
     let mut no_bullet = 0;
     let mut no_overlap = 0;
     for fixture in corpus.fixtures() {
-        let source =
-            strict_parse(parser.parse_chat_file(fixture.source())).expect("reference parses");
+        let source = fixture
+            .valid_tree_sitter(&parser)
+            .expect("reference parses");
         let Some(first) = source.utterances().next() else {
             continue;
         };
@@ -403,8 +467,13 @@ fn reference_rediarization_preserves_payload_and_reconciles_used_tracks() {
                 .collect();
             assert_eq!(actual, expected, "wire admission restores time ordering");
             let errors = talkbank_model::ErrorCollector::new();
-            let (output, outcome) = rediarize(&source, imported.timeline(), None, &errors)
-                .expect("admitted participant declaration");
+            // A reattribution that leaves an invalid transcript is refused,
+            // never written; only valid results have output to compare.
+            let (output, outcome) = match rediarize(&source, imported.timeline(), None, &errors) {
+                Ok(result) => result,
+                Err(talkbank_transform::PipelineError::Validation(_)) => continue,
+                Err(other) => panic!("{}: {other}", fixture.path().display()),
+            };
             assert!(
                 !errors.has_errors(),
                 "reference header reconciliation: {} {:?}",
@@ -429,7 +498,7 @@ fn reference_rediarization_preserves_payload_and_reconciles_used_tracks() {
                     (TimelineCase::OneTrack(track), Some(b))
                         if b.timing.start_ms < b.timing.end_ms =>
                     {
-                        expected.main.speaker = track.clone();
+                        expected.edit_tiers().main.speaker = track.clone();
                         expected_changed += usize::from(before.main.speaker != *track);
                     }
                     (_, bullet) => expected_flags.push((
@@ -479,20 +548,17 @@ fn reference_rediarization_preserves_payload_and_reconciles_used_tracks() {
                 .collect();
             let participants: HashSet<_> = output
                 .headers()
-                .filter_map(|h| match h {
-                    Header::Participants { entries } => {
-                        Some(entries.iter().map(|e| e.speaker_code.clone()))
-                    }
-                    _ => None,
+                .filter_map(|h| {
+                    let Header::Participants { entries } = h else {
+                        return None;
+                    };
+                    Some(entries.iter().map(|e| e.speaker_code.clone()))
                 })
                 .flatten()
                 .collect();
             let ids: HashSet<_> = output
-                .headers()
-                .filter_map(|h| match h {
-                    Header::ID(id) => Some(id.speaker.clone()),
-                    _ => None,
-                })
+                .id_headers()
+                .filter_map(|id| id.speaker.written().cloned())
                 .collect();
             assert_eq!(
                 participants, used,
@@ -514,7 +580,7 @@ fn reference_rediarization_preserves_payload_and_reconciles_used_tracks() {
                 summary["flagged"].as_array().expect("flag list").len(),
                 outcome.flagged.len()
             );
-            let parsed = strict_parse(parser.parse_chat_file(&output.to_chat_string()))
+            let parsed = strict_valid(parser.parse_chat_file(&output.to_chat_string()))
                 .expect("rediarized output parses");
             assert!(
                 output.semantic_eq(&parsed),

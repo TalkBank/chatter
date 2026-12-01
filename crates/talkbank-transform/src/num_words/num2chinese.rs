@@ -142,11 +142,27 @@ fn convert_group(digits: &[u8], c_basic: &[char], c_unit1: &[&str], prefix: Grou
 mod tests {
     use super::*;
 
+    /// Guards: Chinese zero retains its standalone glyph spelling.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The numeric zero input must render
+    ///   the specific Chinese zero glyph.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_zero() {
         assert_eq!(num2chinese(0, ChineseScript::Simplified), "零");
     }
 
+    /// Guards: Chinese single digits retain their lexical glyphs.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. One five and nine must map to their
+    ///   exact authored Chinese characters.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_single_digits() {
         assert_eq!(num2chinese(1, ChineseScript::Simplified), "一");
@@ -154,6 +170,14 @@ mod tests {
         assert_eq!(num2chinese(9, ChineseScript::Simplified), "九");
     }
 
+    /// Guards: Chinese teens use the selected leading-ten convention.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. Ten eleven and twelve must omit an
+    ///   extra leading one glyph.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_teens() {
         assert_eq!(num2chinese(10, ChineseScript::Simplified), "十");
@@ -161,6 +185,14 @@ mod tests {
         assert_eq!(num2chinese(12, ChineseScript::Simplified), "十二");
     }
 
+    /// Guards: Chinese compound tens preserve correct glyph ordering.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. Twenty twenty-one and forty-two must
+    ///   retain their authored tens and units sequence.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_tens() {
         assert_eq!(num2chinese(20, ChineseScript::Simplified), "二十");
@@ -168,12 +200,29 @@ mod tests {
         assert_eq!(num2chinese(42, ChineseScript::Simplified), "四十二");
     }
 
+    /// Guards: Chinese hundreds preserve scale and lower-place glyphs.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. One hundred and
+    ///   one-hundred-twenty-three require their exact hundred-scale strings.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_hundreds() {
         assert_eq!(num2chinese(100, ChineseScript::Simplified), "一百");
         assert_eq!(num2chinese(123, ChineseScript::Simplified), "一百二十三");
     }
 
+    /// Guards: Chinese thousands compose every nonzero place in order.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. One thousand and
+    ///   twelve-hundred-thirty-four require the authored thousand hundred tens and units glyph
+    ///   order.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_thousands() {
         assert_eq!(num2chinese(1000, ChineseScript::Simplified), "一千");
@@ -184,6 +233,15 @@ mod tests {
     }
 
     /// Golden test: matches Python `num2chinese` output.
+    /// Guards: Simplified Chinese large scales use simplified glyphs.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. Ten thousand and
+    ///   ninety-nine-thousand-nine-hundred-ninety-nine must retain the simplified ten-thousand
+    ///   glyph.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_golden_simplified() {
         assert_eq!(num2chinese(10000, ChineseScript::Simplified), "一万");
@@ -194,6 +252,14 @@ mod tests {
     }
 
     /// Golden test: traditional Chinese.
+    /// Guards: Traditional Chinese large scales use traditional glyphs.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. The same two large cardinal anchors
+    ///   must retain the traditional ten-thousand glyph.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_golden_traditional() {
         assert_eq!(num2chinese(10000, ChineseScript::Traditional), "一萬");
@@ -203,6 +269,14 @@ mod tests {
         );
     }
 
+    /// Guards: Chinese internal zero gaps retain a single linking zero.
+    /// Kind: policy
+    /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+    ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+    ///   establish the dictionary spelling or language policy. One-hundred-one one-thousand-one and
+    ///   ten-thousand-one must use the authored zero-gap spellings.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_with_zeros() {
         assert_eq!(num2chinese(101, ChineseScript::Simplified), "一百零一");
@@ -222,7 +296,22 @@ mod tests {
     }
 
     proptest! {
+        // Test concurrency property-invocation-owns-values-isolation: each property invocation owns its values and
+        // runner. Proptest controls failure persistence for its source-file regression artifact.
+
+        // Test state proptest-owns-generated-values-state: proptest owns generated values and random draws. Its default
+        // runner may persist minimized failing inputs under its regression-file policy. Expansion
+        // itself is pure and uses immutable bundled dictionaries.
+
         /// Output never contains ASCII digits.
+        /// Guards: Chinese expansion removes numeric source digits across scripts.
+        /// Kind: policy
+        /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+        ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+        ///   establish the dictionary spelling or language policy. Generated cardinals below one
+        ///   million must yield no ASCII digits under either script.
+        /// State: [proptest-owns-generated-values-state]
+        /// Concurrency: [property-invocation-owns-values-isolation]
         #[test]
         fn no_ascii_digits_in_output(n in 0..1_000_000u64, script in script_strategy()) {
             let result = num2chinese(n, script);
@@ -233,6 +322,14 @@ mod tests {
         }
 
         /// Output is never empty.
+        /// Guards: Chinese expansion always emits a lexical result.
+        /// Kind: policy
+        /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+        ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+        ///   establish the dictionary spelling or language policy. Generated cardinals below one
+        ///   million must retain some output under both Chinese script policies.
+        /// State: [proptest-owns-generated-values-state]
+        /// Concurrency: [property-invocation-owns-values-isolation]
         #[test]
         fn output_never_empty(n in 0..1_000_000u64, script in script_strategy()) {
             let result = num2chinese(n, script);
@@ -241,6 +338,14 @@ mod tests {
 
         /// Simplified and Traditional agree for small numbers (0-9999).
         /// They only differ at ≥10000 (万/萬, 亿/億, etc.).
+        /// Guards: Chinese script policies agree below their first differing scale.
+        /// Kind: policy
+        /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+        ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+        ///   establish the dictionary spelling or language policy. Generated cardinals below ten
+        ///   thousand must have identical simplified and traditional glyph sequences.
+        /// State: [proptest-owns-generated-values-state]
+        /// Concurrency: [property-invocation-owns-values-isolation]
         #[test]
         fn scripts_agree_below_10000(n in 0..10_000u64) {
             let s = num2chinese(n, ChineseScript::Simplified);
@@ -252,6 +357,15 @@ mod tests {
         }
 
         /// Simplified and Traditional differ for numbers ≥10000.
+        /// Guards: Chinese script policies differ at the ten-thousand scale.
+        /// Kind: policy
+        /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
+        ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
+        ///   establish the dictionary spelling or language policy. Generated cardinals from ten
+        ///   thousand through ninety-nine-thousand-nine-hundred-ninety-nine must expose the
+        ///   script-specific scale glyph.
+        /// State: [proptest-owns-generated-values-state]
+        /// Concurrency: [property-invocation-owns-values-isolation]
         #[test]
         fn scripts_differ_at_10000_plus(n in 10_000..100_000u64) {
             let s = num2chinese(n, ChineseScript::Simplified);

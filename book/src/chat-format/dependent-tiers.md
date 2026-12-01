@@ -58,25 +58,44 @@ the unit inventory; this is not a count of whitespace-separated words alone.
 %mod:	aɪ wɑnt θri kʊkiz .
 ```
 
-Phonological tiers support IPA, UNIBET, X-SAMPA, or custom notation systems. They are used for child language, speech disorders, L2 learning, and dialectal variation studies.
+Phonological tiers record pronunciations in child language, speech disorders,
+second-language learning and dialectal variation studies.
 
 > **Parsing strategy:** We deliberately parse only the minimal word/group-level
 > structure in `%pho` and `%mod` needed for coarse alignment with the main tier.
 > The full IPA phoneme content is stored as opaque strings, deep phonological
 > analysis is handled by [Phon](https://www.phon.ca/), and we avoid duplicating
-> that work. The Phon extension tiers (`%modsyl`, `%phosyl`, `%phoaln`) follow
-> the same strategy.
+> that work. The exception is a `%mod` or `%pho` tier that supplies a Phon
+> companion tier (`%modsyl`, `%phosyl`, `%phoaln`, `%phoint`): its words are
+> then read as phones under the Phon tier specification. See
+> [Phon Tiers](phon-tiers.md).
 
 ### %sin, Gesture and Sign Annotation
 
-The `%sin` tier codes gestures and signs aligned with speech. Each token is either `0` (no gesture) or `g:referent:type` (e.g., `g:ball:dpoint` for a deictic point at a ball).
+The `%sin` tier records signs and gestures in the sign positions of an
+utterance. A token can be `0` for no gesture or an alphanumeric gesture code
+such as `g:ball:dpoint`. A bracketed group carries one or more tokens at
+one position. Main-tier actions and sign groups count as sign positions.
+Pauses and terminators do not.
 
 ```chat
-*CHI:	that ball .
-%sin:	g:ball:dpoint 0 .
+*CHI:	〔here now〕 again .
+%sin:	〔0 g:toy:dpoint〕 0
 ```
 
-Multiple simultaneous gestures use bracket grouping: `〔g:toy:hold g:toy:shake〕`.
+A written `%sin` line needs at least one item, even when the utterance has
+no sign positions. Omit the tier for an utterance with no sign items.
+A sign group also needs at least one token. Both parsers carry
+`NonEmptyVec` into the model and JSON admits the same nonempty arrays.
+
+```mermaid
+flowchart LR
+    source["%sin token or bracketed group"] --> item["Token or group with its first gesture"]
+    item --> tier["Sign tier with its first item"]
+    tier --> align["Align admitted items against main-tier sign positions"]
+    wire["JSON item and gesture arrays"] --> admit["Check that both populations are nonempty"]
+    admit --> tier
+```
 
 ### %wor, Word Timing
 
@@ -111,7 +130,12 @@ word-level alignment rule:
 - **Fillers** (`&-um`, `&-uh`, `&-you_know`) count.
 - **Fragments** (`&+...`) **do NOT count** under the current policy.
 - **Nonwords** (`&~...`) **do NOT count** under the current policy.
-- **Untranscribed placeholders** (`xxx`, `yyy`, `www`) **do NOT count**.
+- **Untranscribed placeholders** (`xxx`, `yyy`, `www`) are not words and
+  do not count. Each has an optional slot: a `%wor` tier may write the
+  same marker at that position, with or without a bullet, and its interval
+  is the time of that untranscribed stretch. A tier that leaves the slot
+  out is equally valid. Generation writes the slot only for a marker that
+  carries a time.
 - **Replacements** keep the **original spoken word slot** for `%wor`; the
   replacement text matters for `%mor`, not `%wor`. If the original slot is untranscribed
   or a fragment/nonword, it is still excluded.
@@ -124,16 +148,30 @@ a known pronunciation or accurate interval. The
 [timing contract](../architecture/wor-timing.md#current-membership-policy)
 owns the policy and its checked consumer transitions.
 
-`%wor` is a timing-annotation tier. Its word count equals the number of Wor-domain
-words and may differ from a naive main-tier word count. CHAT validation does not
-require the `%wor` count to match the current main tier. Timing consumers first
-require equal counts and then require every `%wor` display token to match the
-canonical token derived from its main-tier position. A mismatch refuses timing
-reuse without making the legacy CHAT file invalid.
+`%wor` is a timing-annotation tier. Timing reuse requires a unique placement
+and a matching display token for each recorded slot. A supplied run of
+`xxx`, `yyy` and `www` must match the whole corresponding run of main-tier
+markers in order, each written marker the same kind as the one it stands
+for. A partial run leaves its placement ambiguous. The sidecar and its
+written intervals are retained even when timing reuse is refused.
 
 ```chat
 *CHI:	I want cookies .
 %wor:	I want cookies .
+```
+
+Both of these are valid for `hello xxx world .`. The second writes the
+slot of the unintelligible stretch; a bullet after its `xxx` is the time
+of that stretch. `yyy` and `www` are written the same way:
+
+```chat
+*CHI:	hello xxx world .
+%wor:	hello world .
+```
+
+```chat
+*CHI:	hello xxx world .
+%wor:	hello xxx world .
 ```
 
 For example, `<one &+ss> [/] one play ground` contributes two distinct
@@ -145,13 +183,13 @@ or immutable common origin.
 
 ```mermaid
 flowchart TD
-    A["Main-tier word candidate"] --> B{"Timestamp token /\nomission / empty?"}
+    A["Main-tier generation candidate"] --> B{"Timestamp token /<br/>omission / empty?"}
     B -->|Yes| OUT["Excluded from %wor"]
-    B -->|No| C{"Untranscribed?\n(xxx/yyy/www)"}
+    B -->|No| C{"Untranscribed?<br/>(xxx/yyy/www)"}
     C -->|Yes| OUT
-    C -->|No| D{"Fragment or nonword?\n(&+ or &~)"}
+    C -->|No| D{"Fragment or nonword?<br/>(&+ or &~)"}
     D -->|Yes| OUT
-    D -->|No| IN["Counts for %wor\n(word or filler &-)"]
+    D -->|No| IN["Counts for %wor<br/>(word or filler &-)"]
 
     style IN fill:#afa,stroke:#333
     style OUT fill:#faa,stroke:#333
@@ -161,10 +199,10 @@ flowchart TD
 
 These tiers originate from the [Phon](https://www.phon.ca/)
 project and provide syllable-annotated phonological transcription and segmental
-alignment. Chatter accepts both unprefixed names and `%x`-prefixed aliases
-(`%xmodsyl`, `%xphosyl`, `%xphoaln`, `%xphoint`), and serializes the prefixed
-form. See [Phon Tiers](phon-tiers.md) for interval syntax and the complete
-validation contract; input aliases do not certify any exporter's output.
+alignment. The structured names are `%modsyl`, `%phosyl`, `%phoaln` and
+`%phoint`, and writers emit those same names. All `%x` tiers carry
+uninterpreted custom annotations. See [Phon Tiers](phon-tiers.md) for interval
+syntax and the complete validation contract.
 
 ### %modsyl / %phosyl, Syllabified Phonology
 
@@ -195,19 +233,24 @@ notation; `∅` marks insertions or deletions.
 
 ```chat
 *CHI:	the best .
+%mod:	ðə bɛst
+%pho:	ðə bɛs
 %phoaln:	ð↔ð,ə↔ə b↔b,ɛ↔ɛ,s↔s,t↔∅
 ```
 
-**Alignment:** Word-by-word, with independent source positions. A one-sided
-pause such as `(..)↔∅` consumes a `%mod` slot but no `%pho` slot; `∅↔(..)`
-does the reverse. Other alignment words consume both source slots, including
-ordinary non-pause insertions and deletions.
+**Alignment:** One word per D5 slot derived from both source tiers. Two
+pauses, or two non-pauses, share a slot. A pause opposite a non-pause advances
+only its own source; after one source ends, each remaining word occupies a
+slot. Authored alignment pairs cannot create slots or choose which source
+position advances.
 
-**Parsing strategy:** Same as `%pho`/`%mod`, we parse just enough structure
-for alignment (word boundaries for `%modsyl`/`%phosyl`, alignment pairs for
-`%phoaln`). IPA phoneme content is treated as opaque strings.
+**Parsing strategy:** Preserve the tier's words and pairs, then admit the
+Phon grammar and source phones before source-dependent checks. Generic CHAT
+`%mod` and `%pho` content does not acquire Phon's character restrictions
+unless it supplies a Phon companion tier. Malformed content retains explicit
+recovery rather than becoming an empty successful tier.
 
-### Validation (E725-E728)
+### Validation (E725-E727)
 
 Because these are derived views, word counts must match between each
 syllabification tier and its parent IPA tier:
@@ -216,15 +259,18 @@ syllabification tier and its parent IPA tier:
 |-------|------------|
 | `%modsyl` word count ≠ `%mod` word count | E725 |
 | `%phosyl` word count ≠ `%pho` word count | E726 |
-| `%phoaln` effective model-slot count ≠ `%mod` word count | E727 |
-| `%phoaln` effective actual-slot count ≠ `%pho` word count | E728 |
+| `%phoaln` word count ≠ D5 source-slot count | E727 |
 
-These checks are gated on `ParseHealth`, if either tier in a pair has parse
-errors, the alignment check is suppressed to avoid false positives.
+E728 is retired. These checks require usable `ParseHealth` evidence and the
+ordered source-presence, group-pause, grammar and source-phone admission
+described in [Phon validation](phon-tiers.md#validation-order-and-diagnostics).
+Unavailable source evidence cannot justify a count or reconstruction finding.
 
 Count diagnostics establish a mismatch in the supplied CHAT, not its cause.
-See [Interpreting mismatches](phon-tiers.md#interpreting-mismatches) before
-changing a transcription or attributing a discrepancy to an exporter.
+See [Reading a diagnostic](phon-tiers.md#reading-a-diagnostic) before
+changing a transcription or attributing a discrepancy to an exporter. The
+`%phoint` interval tier and the full rule to code table are in
+[Phon Tiers](phon-tiers.md).
 
 ## Bullet-Content Tiers
 
@@ -242,10 +288,21 @@ These tiers contain free-form text with optional embedded timing markers (`•ST
 | `%gpx` | Extended gesture position coding |
 | `%int` | Intonational contours and prosodic patterns |
 
-`%cod` is bullet-content in the shared TalkBank AST. In the `%cod` coding
-convention, a word selector such as `<w4>` scopes the code that follows it
-(it names which main-tier word the code applies to) rather than being a code
-in its own right.
+Both parsers and the JSON reader admit the `%cod` body into an ordered
+`CodingItem` view. A nonempty dollar-prefixed token is a `CodingCode` with
+its written spelling. A selector such as `<w4>`, a standalone dollar sign,
+and a dollar sign embedded inside a word remain text. Codes can carry a
+project-defined value, as in `$MLU=6`. The coding view also exposes media
+bullets and line continuations in their original positions.
+
+```mermaid
+flowchart LR
+    parse[Either parser] --> body[Admitted bullet-aware body]
+    json[JSON reader] --> body
+    body --> coding[Coding sequence with retained token boundaries]
+    coding --> items[Borrow codes, text and inline controls]
+    body --> output[Write the body as CHAT or JSON]
+```
 
 Example without optional timing:
 
@@ -269,9 +326,15 @@ These tiers contain plain text with no bullets, timing, or structural alignment:
 | `%fac` | Facial expressions |
 | `%flo` | Flow annotation |
 | `%gls` | Glosses |
-| `%ort` | Orthographic representations |
+| `%ort` | Orthographic representations. Put utterance timing on the main tier. |
 | `%par` | Paralinguistic information |
-| `%tim` | Timing information |
+| `%tim` | Times and ranges. A bare number such as `45` is seconds. Two-field range endpoints are minutes and seconds, so `12:00-12:05` spans five seconds. |
+
+For an existing `%ort` with a terminal media bullet, remove the dependent
+bullet when the same interval is already on the main tier. If the main
+tier has no interval, a move is appropriate only when the bullet times
+the utterance and the resulting timeline is valid. Keep differing
+intervals and unsafe moves for review against the recording.
 
 ## User-Defined Tiers
 

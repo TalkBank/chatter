@@ -1,12 +1,11 @@
 //! Immutable diagnostic evidence paired with checked, display-local coordinates.
 
 use super::chat_formatting::ProjectedDisplayRange;
-use super::parse_error::SourceCodeWithOffset;
+use super::positioned::PositionedFinding;
 use super::{DiagnosticLocation, LineColumn, ParseError, SourceIndex, Span};
 use miette::Diagnostic;
 use std::fmt;
 use std::num::NonZeroUsize;
-use std::sync::OnceLock;
 
 /// Why source coordinates could not be admitted for presentation.
 ///
@@ -44,12 +43,12 @@ pub enum DiagnosticSourceError {
 ///
 /// Construction is private. Its primary context and secondary labels share one
 /// display-local coordinate space; the file location retains absolute bytes.
+#[derive(Clone, PartialEq, Eq)]
 pub struct DiagnosticPresentation {
     span: Span,
     position: LineColumn,
     pub(super) context: DiagnosticContext,
     pub(super) labels: Vec<DiagnosticLabel>,
-    source_cache: OnceLock<SourceCodeWithOffset>,
 }
 
 /// A source window in display coordinates, with a mandatory first file line.
@@ -65,16 +64,37 @@ pub struct DiagnosticContext {
 
 impl DiagnosticContext {
     /// Projected display text, not the original file bytes.
+    #[must_use]
     pub fn source_text(&self) -> &str {
         &self.source_text
     }
     /// Primary highlight in `source_text()`.
-    pub fn span(&self) -> DisplaySpan {
+    #[must_use]
+    pub const fn span(&self) -> DisplaySpan {
         self.span
     }
     /// One-based file line at the start of this window.
-    pub fn first_line(&self) -> usize {
+    #[must_use]
+    pub const fn first_line(&self) -> usize {
         self.first_line.get()
+    }
+}
+
+impl miette::SourceCode for DiagnosticContext {
+    fn read_span<'a>(
+        &'a self,
+        span: &miette::SourceSpan,
+        context_lines_before: usize,
+        context_lines_after: usize,
+    ) -> Result<Box<dyn miette::SpanContents<'a> + 'a>, miette::MietteError> {
+        super::context::read_source_span(
+            "input",
+            &self.source_text,
+            self.first_line,
+            span,
+            context_lines_before,
+            context_lines_after,
+        )
     }
 }
 
@@ -85,19 +105,22 @@ pub struct DisplaySpan(Span);
 impl DisplaySpan {
     /// The producer guarantees `start <= end` on UTF-8 boundaries of the
     /// display text, so a projected range is always a valid display span.
-    pub(super) fn from_projected(range: ProjectedDisplayRange<'_>) -> Self {
+    pub(super) const fn from_projected(range: ProjectedDisplayRange<'_>) -> Self {
         Self(Span::new(range.start(), range.end()))
     }
     /// Inclusive display byte offset.
-    pub fn start(self) -> usize {
+    #[must_use]
+    pub const fn start(self) -> usize {
         self.0.start
     }
     /// Exclusive display byte offset.
-    pub fn end(self) -> usize {
+    #[must_use]
+    pub const fn end(self) -> usize {
         self.0.end
     }
     /// A range for slicing the associated display text.
-    pub fn to_range(self) -> std::ops::Range<usize> {
+    #[must_use]
+    pub const fn to_range(self) -> std::ops::Range<usize> {
         self.0.to_range()
     }
 }
@@ -125,17 +148,19 @@ pub struct DiagnosticLabel {
 
 impl DiagnosticLabel {
     /// Range in the presentation's display window.
-    pub fn span(&self) -> DisplaySpan {
+    #[must_use]
+    pub const fn span(&self) -> DisplaySpan {
         self.span
     }
     /// Original label wording.
+    #[must_use]
     pub fn message(&self) -> &str {
         &self.message
     }
 }
 
 impl DiagnosticPresentation {
-    pub(super) fn new(
+    pub(super) const fn new(
         span: Span,
         position: LineColumn,
         context: DiagnosticContext,
@@ -146,42 +171,30 @@ impl DiagnosticPresentation {
             position,
             context,
             labels,
-            source_cache: OnceLock::new(),
         }
     }
 
     /// Checked absolute file location, including one-based byte coordinates.
-    pub fn location(&self) -> DiagnosticLocation {
+    pub const fn location(&self) -> DiagnosticLocation {
         DiagnosticLocation::known_at(self.span, self.position)
     }
     /// Absolute byte span in the file, always known in an admitted presentation.
-    pub fn file_span(&self) -> Span {
+    pub const fn file_span(&self) -> Span {
         self.span
     }
     /// One-based line and byte column, always known in an admitted presentation.
-    pub fn position(&self) -> LineColumn {
+    pub const fn position(&self) -> LineColumn {
         self.position
     }
 
     /// The projected source window and its display-local primary span.
-    pub fn context(&self) -> &DiagnosticContext {
+    pub const fn context(&self) -> &DiagnosticContext {
         &self.context
     }
 
     /// Secondary labels in the same display-local window as `context()`.
     pub fn labels(&self) -> &[DiagnosticLabel] {
         &self.labels
-    }
-}
-
-impl Clone for DiagnosticPresentation {
-    fn clone(&self) -> Self {
-        Self::new(
-            self.span,
-            self.position,
-            self.context.clone(),
-            self.labels.clone(),
-        )
     }
 }
 
@@ -195,22 +208,6 @@ impl fmt::Debug for DiagnosticPresentation {
     }
 }
 
-impl PartialEq for DiagnosticPresentation {
-    fn eq(&self, other: &Self) -> bool {
-        self.location() == other.location()
-            && self.context == other.context
-            && self.labels == other.labels
-    }
-}
-
-/// Original diagnostic evidence and the outcome of checked source projection.
-///
-/// There is no conversion from presentation back to `ParseError`, and no mutable
-/// accessor. Repeated rendering uses this same value without reinterpreting its
-/// display-local labels as absolute file offsets.
-///
-/// Range admission does **not** prove diagnostic/source origin: callers must
-/// retain the producing source snapshot, not reread a potentially edited file.
 /// A different same-length source may contain admissible but unrelated ranges.
 ///
 /// ```compile_fail
@@ -228,27 +225,51 @@ pub struct SourceDiagnostic {
 impl SourceDiagnostic {
     /// Admit every absolute span before projecting any of them. Failure keeps
     /// the original diagnostic and exposes no guessed source coordinates.
+    #[must_use]
     pub fn with_index(original: ParseError, index: &SourceIndex<'_>) -> Self {
-        let presentation = super::enhance::project(&original, index);
+        Self::with_geometry(original, index.geometry())
+    }
+
+    pub(super) fn with_geometry(
+        original: ParseError,
+        geometry: super::line_map::SourceGeometry<'_>,
+    ) -> Self {
+        let presentation = super::enhance::project(&original, geometry, None);
         Self {
             original,
             presentation,
         }
     }
 
+    /// Only a source-owned positioned batch lends its admitted coordinates.
+    pub(super) fn with_positioned(finding: PositionedFinding<'_>) -> Self {
+        let (original, geometry) = finding.evidence();
+        let presentation =
+            super::enhance::project(&original, geometry, original.location.position());
+        Self {
+            original: original.into_owned(),
+            presentation,
+        }
+    }
+
     /// Original code, severity, message, absolute spans, labels and context.
-    pub fn original(&self) -> &ParseError {
+    pub const fn original(&self) -> &ParseError {
         &self.original
     }
 
+    /// Move the original evidence out of the completed projection.
+    pub fn into_original(self) -> ParseError {
+        self.original
+    }
+
     /// Checked presentation, or the explicit reason it is unavailable.
-    pub fn presentation(&self) -> Result<&DiagnosticPresentation, &DiagnosticSourceError> {
+    pub const fn presentation(&self) -> Result<&DiagnosticPresentation, &DiagnosticSourceError> {
         self.presentation.as_ref()
     }
 
     /// Checked file location only; never falls back to stale producer coordinates.
     pub fn location(&self) -> Result<DiagnosticLocation, &DiagnosticSourceError> {
-        self.presentation().map(|p| p.location())
+        self.presentation().map(DiagnosticPresentation::location)
     }
 
     /// Display context only, never the original producer's partial snippet.
@@ -260,7 +281,7 @@ impl SourceDiagnostic {
 impl fmt::Display for SourceDiagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let raw = self.original();
-        write!(f, "{}[{}]: {}", raw.severity, raw.code, raw.message)?;
+        write!(f, "{}[{}]: {}", raw.severity(), raw.code, raw.message)?;
         match (self.presentation(), raw.location) {
             (Ok(p), _) => write!(f, " ({})", p.location()),
             (Err(_), DiagnosticLocation::Unlocated) => write!(f, " ({})", raw.location),
@@ -306,12 +327,8 @@ impl Diagnostic for SourceDiagnostic {
         ))
     }
     fn source_code(&self) -> Option<&dyn miette::SourceCode> {
-        let p = match self.presentation() {
-            Ok(p) => p,
-            Err(_) => return None,
-        };
-        Some(p.source_cache.get_or_init(|| {
-            SourceCodeWithOffset::new("input", p.context.source_text.clone(), p.context.first_line)
-        }))
+        self.context()
+            .ok()
+            .map(|context| context as &dyn miette::SourceCode)
     }
 }

@@ -1,26 +1,41 @@
 //! Canonical inputs travel the diagnosis-owned selection/application phases.
 
-use super::{DiagnosedSource, TreeSitterParser, workspace_root};
+use super::{DiagnosedSource, TreeSitterParser};
 use talkbank_model::ErrorCode;
 use talkbank_transform::splice::{FixCodeSelection, SelectionSkip};
 
+// Test concurrency talkbank-parser-tests-catalog-selection-contracts-isolation: local
+// parsers/models/plans and read-only fixtures.
+
+// Test state talkbank-parser-tests-catalog-selection-contracts-state: immutable canonical
+// source/control files; each distinct selection/policy has its own consuming diagnosis and
+// verified plan.
+
+/// Guards: verified Unicode repairs retain complete baseline findings policy and name
+/// Kind: contract
+/// Not a type: FixDiagnosis owns source, model, findings, policy and name; consuming
+///   selection/admission/verified application retains that exact owner and only source-bound byte
+///   plans can apply. Actual W109 source/control bytes and stored-name policy must survive each
+///   distinct alignment scope.
+/// State: [talkbank-parser-tests-catalog-selection-contracts-state]
+/// Concurrency: [talkbank-parser-tests-catalog-selection-contracts-isolation]
 #[test]
 fn verified_repairs_retain_complete_findings_policy_and_name() {
     use talkbank_model::{
         RuleSelection,
         model::{FileStem, TranscriptName},
-        validation::{AlignmentValidation, ValidationPolicy},
+        validation::{AlignmentValidation, ReportCoverage},
     };
     use talkbank_transform::splice::FixDiagnosis;
     let parser = TreeSitterParser::new().expect("parser");
-    let source = include_str!("../error_corpus/validation_errors/W109_2.cha");
-    let expected = include_str!("../error_corpus/validation_errors/W109_4.cha");
+    let source = include_str!("../../../../spec/rules/W109/decomposed-media-name.cha");
+    let expected = include_str!("../../../../spec/rules/W109/both-precomposed-control.cha");
     let stem = FileStem::from_stem("Schlu\u{0308}ssel").expect("authored stem");
     for alignment in [
         AlignmentValidation::Structure,
         AlignmentValidation::IncludeTierAlignment,
     ] {
-        let policy = ValidationPolicy::new(RuleSelection::new(), alignment);
+        let policy = ReportCoverage::new(RuleSelection::new(), alignment);
         let diagnosis = FixDiagnosis::observe(&parser, source, policy, TranscriptName::Named(stem));
         let complete_codes: Vec<_> = diagnosis
             .diagnostics()
@@ -65,15 +80,21 @@ fn verified_repairs_retain_complete_findings_policy_and_name() {
     }
 }
 
+/// Guards: semantic repair requires explicit code and yields the authored spoken control
+/// Kind: policy
+/// Not a type: FixDiagnosis owns source, model, findings, policy and name; consuming
+///   selection/admission/verified application retains that exact owner and only source-bound byte
+///   plans can apply. The policy distinction between implicit mechanical selection and explicit
+///   semantic intent remains runtime choice.
+/// State: [talkbank-parser-tests-catalog-selection-contracts-state]
+/// Concurrency: [talkbank-parser-tests-catalog-selection-contracts-isolation]
 #[test]
 fn explicit_semantic_selection_preserves_the_authored_control() {
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    let source =
-        std::fs::read_to_string(root.join("E259_initial_comma_2.cha")).expect("semantic spec");
-    let expected =
-        std::fs::read_to_string(root.join("E259_initial_comma_1.cha")).expect("spoken control");
+    let source = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E259/initial-comma-before-one-separating-space.cha",
+    );
+    let expected = talkbank_parser_tests::repo_paths::spec_example("rules/E259/spoken-control.cha");
     let selected = DiagnosedSource::observe(&parser, &source)
         .into_diagnosis()
         .select(&FixCodeSelection::All);
@@ -101,13 +122,19 @@ fn explicit_semantic_selection_preserves_the_authored_control() {
     assert_eq!(verified.bytes().plan().sites().len(), 1);
 }
 
+/// Guards: naming E305 still leaves three alternatives unselected
+/// Kind: policy
+/// Not a type: FixDiagnosis owns source, model, findings, policy and name; consuming
+///   selection/admission/verified application retains that exact owner and only source-bound byte
+///   plans can apply. Caller code selection does not resolve a semantic repair choice.
+/// State: [talkbank-parser-tests-catalog-selection-contracts-state]
+/// Concurrency: [talkbank-parser-tests-catalog-selection-contracts-isolation]
 #[test]
 fn naming_an_ambiguous_code_never_selects_its_alternatives() {
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    let source = std::fs::read_to_string(root.join("E305_standard_terminator_deletions_2.cha"))
-        .expect("alternatives spec");
+    let source = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E305/delete-only-turn-1-s-terminator.cha",
+    );
     for naming in [
         FixCodeSelection::All,
         FixCodeSelection::Only([ErrorCode::MissingTerminator].into_iter().collect()),
@@ -129,13 +156,23 @@ fn naming_an_ambiguous_code_never_selects_its_alternatives() {
     }
 }
 
+/// Guards: two mechanical deletions preserve exact LF/CRLF source and zero-width splice sites
+/// Kind: wire
+/// Not a type: FixDiagnosis owns source, model, findings, policy and name; consuming
+///   selection/admission/verified application retains that exact owner and only source-bound byte
+///   plans can apply. Actual assembled byte output and deletion geometry remain outside plan
+///   ownership alone.
+/// State: [talkbank-parser-tests-catalog-selection-contracts-state]
+/// Concurrency: [talkbank-parser-tests-catalog-selection-contracts-isolation]
 #[test]
 fn accumulated_mechanical_selection_retains_source_and_deletion_sites() {
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    let original = std::fs::read_to_string(root.join("E258_6.cha")).expect("two deletions");
-    let control = std::fs::read_to_string(root.join("E258_2.cha")).expect("single comma control");
+    let original = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E258/three-commas-require-two-distinct-deletions.cha",
+    );
+    let control = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E258/a-single-syntactic-break-comma-is-legal.cha",
+    );
     for (source, expected) in [
         (original.clone(), control.clone()),
         (
@@ -164,4 +201,37 @@ fn accumulated_mechanical_selection_retains_source_and_deletion_sites() {
                 .all(|site| site.spliced().start() == site.spliced().end())
         );
     }
+}
+
+/// Guards: Repair diagnosis retains actual EOF after the parser discards a damaged final turn.
+/// Kind: boundary
+/// Not a type: The source parse retains its observed byte extent. The authored terminal error
+///   still requires both a localized E321 and a missing End at the original EOF, although the
+///   retained model stops on the previous turn.
+/// State: Only the immutable local error fixture, its native CST and a private parser.
+/// Concurrency: No filesystem mutation or shared parser.
+#[test]
+fn repair_diagnosis_keeps_original_eof_after_terminal_rejection() {
+    use talkbank_model::validation::{AlignmentValidation, ReportCoverage};
+    use talkbank_model::{ErrorCode, RuleSelection, Span, TranscriptName};
+    use talkbank_transform::splice::FixDiagnosis;
+
+    let source = include_str!("../../../../spec/rules/E321/unparsable-last-line.cha");
+    let parser = talkbank_parser::TreeSitterParser::new().expect("grammar");
+    let diagnosis = FixDiagnosis::observe(
+        &parser,
+        source,
+        ReportCoverage::new(
+            RuleSelection::new(),
+            AlignmentValidation::IncludeTierAlignment,
+        ),
+        TranscriptName::Anonymous,
+    );
+    let [rejected, end] = diagnosis.diagnostics() else {
+        panic!("terminal and End findings: {:?}", diagnosis.diagnostics());
+    };
+    assert_eq!(rejected.code, ErrorCode::UnparsableUtterance);
+    assert_eq!(end.code, ErrorCode::MissingEndHeader);
+    assert_eq!(end.location.span(), Some(Span::at(source.len())));
+    assert_eq!(diagnosis.document().utterances().count(), 1);
 }

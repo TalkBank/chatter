@@ -4,20 +4,19 @@ use super::super::header_parser::{parse_header_node, parse_pre_begin_header};
 use super::finder::{HeaderLookupError, SelectedHeader, find_header_node_in_tree, first_child};
 use crate::api::fragment::{FragmentCoverageError, ParsedFragment, Synthetic};
 use crate::error::{
-    DiagnosticLocation, ErrorCode, ErrorCollector, ErrorContext, ErrorSink, ParseError,
-    ParseErrors, ParseResult, Severity,
+    DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, ParseErrors, ParseResult,
 };
-use crate::generated_traversal::{AsRawNode, FullDocumentChild1Choice};
+use crate::generated_views::{AsRawNode, PreBeginHeaderChoice};
 use crate::model::Header;
 use crate::node_types::*;
 use crate::parser::node_span::span_of;
-use talkbank_model::ParseOutcome;
+use talkbank_model::{ParseOutcome, TierFindings};
 
 /// How much of the header line the caller supplied.
 #[derive(Clone, Copy)]
 pub(crate) enum HeaderCoverage {
-    /// The caller's input is the whole header line; the node must cover it
-    /// and nothing beyond surrounding whitespace.
+    /// The caller's input is the whole header line; the node must start
+    /// where it starts and leave at most one line ending after it.
     WholeLine,
     /// The wrapper supplied the `@Label:\t` prefix; the node may start in it
     /// but must still account for every non-whitespace byte of caller input.
@@ -61,7 +60,7 @@ impl<'tree, 'source, 'input> HeaderFragment<'tree, 'source, 'input> {
             };
             ParseErrors::from(vec![
                 fragment
-                    .whole_input_error(code, Severity::Error, "header", error.to_string())
+                    .whole_input_error(code, "header", error.to_string())
                     .with_suggestion(
                         "Check that all header lines are well-formed and appear before utterances",
                     ),
@@ -78,7 +77,6 @@ impl<'tree, 'source, 'input> HeaderFragment<'tree, 'source, 'input> {
                 FragmentCoverageError::OutsideInput => fragment
                     .whole_input_error(
                         ErrorCode::TierValidationError,
-                        Severity::Error,
                         "header",
                         "Tier validation error: header node resolved outside input range (wrapper artifact)",
                     )
@@ -87,7 +85,6 @@ impl<'tree, 'source, 'input> HeaderFragment<'tree, 'source, 'input> {
                     ),
                 FragmentCoverageError::Incomplete => fragment.whole_input_error(
                     ErrorCode::TierValidationError,
-                    Severity::Error,
                     "header",
                     "Expected exactly one complete header fragment",
                 ),
@@ -98,29 +95,30 @@ impl<'tree, 'source, 'input> HeaderFragment<'tree, 'source, 'input> {
     }
 
     /// Lower the admitted header. Its spans are synthetic; the wrapper that
-    /// owns `parsed` rebases them.
-    pub(crate) fn lower(self) -> ParseResult<Synthetic<Header>> {
+    /// owns `parsed` rebases them. Every diagnostic reaches `errors`, in the
+    /// caller's coordinates; a header lowered past an error is still
+    /// returned, for the fragment admission to refuse.
+    pub(crate) fn lower(self, errors: &impl ErrorSink) -> ParseOutcome<Synthetic<Header>> {
         let Self { header, parsed } = self;
         let fragment = parsed.fragment();
         let source = header.source();
         let header_node = source.raw_node();
         let wrapped = source.source();
         // Dispatch to appropriate header parser
-        // The source owner projects diagnostics into the caller's input.
-        let inner_sink = ErrorCollector::new();
-        let error_sink = fragment.error_sink(&inner_sink);
+        // The source owner projects diagnostics into the caller's input; the
+        // recorder only says whether an error was reported, for the backstop
+        // below.
+        let projected = fragment.error_sink(errors);
+        let error_sink = TierFindings::new(&projected);
         // SelectedHeader admits only generated named header kinds, never a
         // generic ERROR. MISSING placeholders still require normal lowering
         // and recovery diagnostics; kind admission does not certify validity.
-        let header = if let Some(choice) = source.typed::<FullDocumentChild1Choice>() {
+        let header = if let Some(choice) = source.typed::<PreBeginHeaderChoice>() {
             match parse_pre_begin_header(choice, &error_sink) {
                 Ok(ParseOutcome::Parsed(header)) => header,
                 // A source-admission fault: the fragment's own diagnostics
                 // are the result, and no header is lowered.
-                Ok(ParseOutcome::Rejected) => {
-                    drop(error_sink);
-                    return Err(ParseErrors::from(inner_sink.into_vec()));
-                }
+                Ok(ParseOutcome::Rejected) => return ParseOutcome::Rejected,
                 Err(fault) => {
                     crate::parser::typed_cst::report_cst_failure(
                         header_node,
@@ -128,7 +126,7 @@ impl<'tree, 'source, 'input> HeaderFragment<'tree, 'source, 'input> {
                         fault,
                         &error_sink,
                     );
-                    return Err(ParseErrors::from(inner_sink.to_vec()));
+                    return ParseOutcome::Rejected;
                 }
             }
         } else {
@@ -145,36 +143,28 @@ impl<'tree, 'source, 'input> HeaderFragment<'tree, 'source, 'input> {
                 // `@Location`, `@Options`, `@Time Start`, `@Transcriber`,
                 // ...) parsed correctly INSIDE a document, where
                 // `parse_header_node` matches `HeaderChoice` exhaustively,
-                // and were REJECTED here, out of the public
-                // `parse_header` / `parse_header_fragment` entry points.
-                // Two dispatchers for one job, one of them a drifted subset,
-                // and the tests covered only the arms that existed.
+                // and were REJECTED here, out of the public header fragment
+                // entry point. Two dispatchers for one job, one of them a
+                // drifted subset, and the tests covered only the arms that
+                // existed.
                 //
                 // `dispatch_header_choice` has no `_` arm, so a future
                 // `header` subtype fails to compile until it is handled
                 // rather than silently reaching a catch-all here.
                 unknown => match parse_header_node(source, &error_sink) {
                     ParseOutcome::Parsed(header) => header,
-                    // Not a `header` subtype at all: the same diagnostic and
-                    // the same fallback value the catch-all produced.
+                    // Not a `header` subtype at all: reported, and no
+                    // unknown-header model is constructed.
                     ParseOutcome::Rejected => {
                         error_sink.report(ParseError::new(
-                        ErrorCode::MalformedTierContent,
-                        Severity::Error,
-                        DiagnosticLocation::new(span_of(header_node)),
-                        ErrorContext::new(
-                            wrapped,
-                            span_of(header_node),
-                            "",
-                        ),
-                        format!(
-                            "Unknown header type '{unknown}' - will be flagged during validation"
-                        ),
-                    ));
-                        // Rejection already has diagnostics; do not construct
-                        // an unknown-header model solely to discard it below.
-                        drop(error_sink);
-                        return Err(ParseErrors::from(inner_sink.into_vec()));
+                            ErrorCode::MalformedTierContent,
+                            DiagnosticLocation::new(span_of(header_node)),
+                            ErrorContext::new(wrapped, span_of(header_node), ""),
+                            format!(
+                                "Unknown header type '{unknown}' - will be flagged during validation"
+                            ),
+                        ));
+                        return ParseOutcome::Rejected;
                     }
                 },
             }
@@ -184,28 +174,15 @@ impl<'tree, 'source, 'input> HeaderFragment<'tree, 'source, 'input> {
         // because its body is unparsable (an ERROR where the body belongs)
         // carries no diagnostic of its own, since in a document the backstop
         // reports it; here the fragment reports the header's recovery nodes
-        // itself, so the outcome does not depend on the entry point.
-        if inner_sink.is_empty()
-            && crate::parser::tree_parsing::parser_helpers::is_recovery(header_node)
-        {
-            let mut recovered = Vec::new();
+        // itself, unless its lowering already reported an error, so the
+        // outcome does not depend on the entry point.
+        error_sink.finish().report_consequence(|| {
             crate::parser::tree_parsing::parser_helpers::collect_recovery_nodes(
-                header_node,
+                source.language_node(),
                 wrapped,
-                &mut recovered,
+                |diagnostic| projected.report(diagnostic),
             );
-            for error in recovered {
-                error_sink.report(error);
-            }
-        }
-        drop(error_sink);
-        let parse_errors = inner_sink.into_vec();
-        if !parse_errors.is_empty() {
-            let mut errors = ParseErrors::new();
-            errors.errors.extend(parse_errors);
-            return Err(errors);
-        }
-
-        Ok(parsed.lowered(header))
+        });
+        ParseOutcome::Parsed(parsed.lowered(header))
     }
 }

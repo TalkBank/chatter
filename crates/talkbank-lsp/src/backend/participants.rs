@@ -4,21 +4,16 @@
 //! handlers. These delegate CHAT parsing and serialization to the Rust model so the
 //! TypeScript side remains a thin UI layer.
 
-use std::sync::Arc;
-
 use serde::Serialize;
 use serde_json::Value;
 use talkbank_model::model::{
-    AgeValue, ChatFile, CorpusName, CustomIdField, EducationDescription, GroupName, Header,
-    IDHeader, LanguageCode, Line, ParticipantRole, SesValue, Sex, SpeakerCode,
+    AgeValue, CorpusName, CustomIdField, EducationDescription, GroupName, IDHeader, LanguageCode,
+    Line, ParticipantRole, SesValue, Sex, SpeakerCode,
 };
-use tower_lsp::lsp_types::Url;
 
 use super::LspBackendError;
-use super::documents;
 use super::execute_commands::{DocumentUriRequest, IdLineFieldsRequest, ParticipantCommandRequest};
 use super::state::Backend;
-use super::utils::LineIndex;
 
 /// Feature-oriented execute-command service for participant commands.
 pub(crate) struct ParticipantCommandService;
@@ -80,15 +75,10 @@ pub(crate) fn handle_get_participants(
     backend: &Backend,
     request: &DocumentUriRequest,
 ) -> Result<Value, LspBackendError> {
-    let text = documents::get_document_text(backend, &request.uri)
-        .ok_or(LspBackendError::DocumentNotFound)?;
-
-    let chat_file = get_chat_file(backend, &request.uri, &text)?;
-
-    let entries = extract_participant_entries(&chat_file, &text);
-
-    // `SerializationFailed` converts from `serde_json::Error` via `#[from]`.
-    Ok(serde_json::to_value(&entries)?)
+    crate::backend::chat_file_cache::with_required_analysis(backend, &request.uri, |document| {
+        let entries = extract_participant_entries(document)?;
+        serde_json::to_value(entries).map_err(Into::into)
+    })
 }
 
 /// Handle `talkbank/formatIdLine`, construct a canonical `@ID` line from field values.
@@ -119,17 +109,16 @@ fn build_id_header(input: &IdLineFieldsRequest) -> Result<IDHeader, LspBackendEr
             label: "language",
             reason: error.to_string(),
         })?;
+    // An empty speaker, role or corpus field is a blank required field.
     let mut header = IDHeader::new(
         language,
         SpeakerCode::new(&input.speaker),
         ParticipantRole::new(&input.role),
-    );
+    )
+    .with_corpus(CorpusName::new(&input.corpus));
 
-    if !input.corpus.is_empty() {
-        header = header.with_corpus(CorpusName::new(&input.corpus));
-    }
     if !input.age.is_empty() {
-        header = header.with_age(AgeValue::new(&input.age));
+        header = header.with_age(AgeValue::from_text(&input.age));
     }
     if !input.sex.is_empty() {
         header = header.with_sex(Sex::from_text(&input.sex));
@@ -151,29 +140,31 @@ fn build_id_header(input: &IdLineFieldsRequest) -> Result<IDHeader, LspBackendEr
 }
 
 /// Extract participant entries with line numbers from the parsed `ChatFile`.
-fn extract_participant_entries(chat_file: &ChatFile, text: &str) -> Vec<ParticipantEntry> {
-    let line_index = LineIndex::new(text);
+fn extract_participant_entries(
+    document: &super::documents::AnalyzedRevision,
+) -> Result<Vec<ParticipantEntry>, LspBackendError> {
+    let chat_file = document.file();
+    let line_index = document.line_index();
 
     chat_file
-        .lines
+        .lines()
         .iter()
-        .filter_map(|line| match line {
-            Line::Header {
-                header, location, ..
-            } => match header.as_ref() {
-                Header::ID(id) => {
-                    // Line 0 stands for a header with no source position, as before.
-                    let line_number = location
-                        .span()
-                        .map_or(0, |span| line_index.byte_to_line(span.start()));
-                    Some(ParticipantEntry {
-                        line: line_number,
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let Line::Header(header) = line else {
+                return None;
+            };
+            let location = header.location();
+            let id = header.header().as_id()?;
+            Some(
+                location
+                    .span()
+                    .ok_or(LspBackendError::UnlocatedModelLine { index })
+                    .map(|span| ParticipantEntry {
+                        line: line_index.byte_to_line(span.start()),
                         fields: id_header_to_fields(id),
-                    })
-                }
-                _ => None,
-            },
-            _ => None,
+                    }),
+            )
         })
         .collect()
 }
@@ -187,8 +178,8 @@ fn id_header_to_fields(id: &IDHeader) -> ParticipantFields {
             .map(|c| c.as_str())
             .collect::<Vec<_>>()
             .join(", "),
-        corpus: id.corpus.as_str().to_string(),
-        speaker: id.speaker.as_str().to_string(),
+        corpus: id.corpus.as_written().to_string(),
+        speaker: id.speaker.as_written().to_string(),
         age: id
             .age
             .as_ref()
@@ -202,7 +193,7 @@ fn id_header_to_fields(id: &IDHeader) -> ParticipantFields {
             .as_ref()
             .map_or(String::new(), |g| g.as_str().to_string()),
         ses: id.ses.as_ref().map_or(String::new(), |s| s.as_str()),
-        role: id.role.as_str().to_string(),
+        role: id.role.as_written().to_string(),
         education: id
             .education
             .as_ref()
@@ -212,16 +203,4 @@ fn id_header_to_fields(id: &IDHeader) -> ParticipantFields {
             .as_ref()
             .map_or(String::new(), |c| c.as_str().to_string()),
     }
-}
-
-/// Thin alias for the shared [`chat_file_cache::load_chat_file`]
-/// entry point. Kept named `get_chat_file` because two call sites
-/// in this module use it; new code should reach the shared module
-/// directly.
-fn get_chat_file(
-    backend: &Backend,
-    uri: &Url,
-    doc: &str,
-) -> Result<Arc<ChatFile>, LspBackendError> {
-    crate::backend::chat_file_cache::load_chat_file(backend, uri, doc)
 }

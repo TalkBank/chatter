@@ -5,9 +5,11 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Date_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Role_Field>
 
-use crate::model::{EmptyHeader, IDHeader, PlainKind, QualifiedKind, TextKind, ValidationTagged};
+use crate::model::{
+    EmptyHeader, IDHeader, PlainKind, QualifiedKind, RequiredIdField, TextKind, ValidationTagged,
+};
 use crate::validation::check_speaker_id;
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
+use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
 
 use super::participant::{is_allowed_participant_role, suggest_similar_role};
 
@@ -20,7 +22,6 @@ pub(super) fn check_id_header(
     if id_header.language.is_empty() {
         let err = ParseError::new(
             ErrorCode::EmptyIDLanguage,
-            Severity::Error,
             DiagnosticLocation::from(location),
             ErrorContext::new("", crate::Span::new(0, 0), "id_language"),
             "ID header language field cannot be empty",
@@ -28,10 +29,9 @@ pub(super) fn check_id_header(
         errors.report(err);
     }
 
-    if id_header.corpus.is_empty() {
+    if id_header.corpus.is_blank() {
         let err = ParseError::new(
             ErrorCode::EmptyIDCorpus,
-            Severity::Error,
             DiagnosticLocation::from(location),
             ErrorContext::new("", crate::Span::new(0, 0), "id_corpus"),
             "ID header corpus field (2nd field) cannot be empty: every @ID names its corpus",
@@ -39,47 +39,45 @@ pub(super) fn check_id_header(
         errors.report(err);
     }
 
-    if id_header.speaker.is_empty() {
-        let err = ParseError::new(
-            ErrorCode::EmptyIDSpeaker,
-            Severity::Error,
-            DiagnosticLocation::from(location),
-            ErrorContext::new(
-                id_header.speaker.as_str(),
-                crate::Span::new(0, 0),
-                "id_speaker",
-            ),
-            "ID header speaker field cannot be empty",
-        );
-        errors.report(err);
+    match &id_header.speaker {
+        RequiredIdField::Blank => {
+            let err = ParseError::new(
+                ErrorCode::EmptyIDSpeaker,
+                DiagnosticLocation::from(location),
+                ErrorContext::new("", crate::Span::new(0, 0), "id_speaker"),
+                "ID header speaker field cannot be empty",
+            );
+            errors.report(err);
+        }
+        RequiredIdField::Written(speaker) => check_speaker_id(speaker.as_str(), location, errors),
     }
 
-    check_speaker_id(id_header.speaker.as_str(), location, errors);
-
-    if id_header.role.is_empty() {
-        let err = ParseError::new(
-            ErrorCode::EmptyIDRole,
-            Severity::Error,
-            DiagnosticLocation::from(location),
-            ErrorContext::new(id_header.role.as_str(), crate::Span::new(0, 0), "id_role"),
-            "Empty role field in @ID header: the role (8th field) must not be blank",
-        )
-        .with_suggestion(
-            "Set a valid role such as 'Target_Child', 'Mother', 'Investigator', or 'Participant'",
-        );
-        errors.report(err);
-    } else if !is_allowed_participant_role(id_header.role.as_str()) {
-        // E532: Invalid participant role
-        let suggested = suggest_similar_role(id_header.role.as_str());
-        let err = ParseError::new(
-            ErrorCode::InvalidParticipantRole,
-            Severity::Error,
-            DiagnosticLocation::from(location),
-            ErrorContext::new(id_header.role.as_str(), crate::Span::new(0, 0), "id_role"),
-            format!("Invalid participant role: '{}'", id_header.role.as_str()),
-        )
-        .with_suggestion(format!("Use a valid CHAT role such as: {}", suggested));
-        errors.report(err);
+    match &id_header.role {
+        RequiredIdField::Blank => {
+            let err = ParseError::new(
+                ErrorCode::EmptyIDRole,
+                DiagnosticLocation::from(location),
+                ErrorContext::new("", crate::Span::new(0, 0), "id_role"),
+                "Empty role field in @ID header: the role (8th field) must not be blank",
+            )
+            .with_suggestion(
+                "Set a valid role such as 'Target_Child', 'Mother', 'Investigator', or 'Participant'",
+            );
+            errors.report(err);
+        }
+        RequiredIdField::Written(role) if !is_allowed_participant_role(role.as_str()) => {
+            // E532: Invalid participant role
+            let suggested = suggest_similar_role(role.as_str());
+            let err = ParseError::new(
+                ErrorCode::InvalidParticipantRole,
+                DiagnosticLocation::from(location),
+                ErrorContext::new(role.as_str(), crate::Span::new(0, 0), "id_role"),
+                format!("Invalid participant role: '{}'", role.as_str()),
+            )
+            .with_suggestion(format!("Use a valid CHAT role such as: {suggested}"));
+            errors.report(err);
+        }
+        RequiredIdField::Written(_) => {}
     }
 
     if let Some(ref age) = id_header.age {
@@ -87,10 +85,9 @@ pub(super) fn check_id_header(
             let raw = age.as_str();
             let err = ParseError::new(
                 ErrorCode::InvalidAgeFormat,
-                Severity::Error,
                 DiagnosticLocation::from(location),
                 ErrorContext::new(raw, crate::Span::new(0, raw.len()), "id_age"),
-                format!("Age should be in format years;months.days, got: {}", raw),
+                format!("Age should be in format years;months.days, got: {raw}"),
             );
             errors.report(err);
         } else if age.violates_depfile_pattern() {
@@ -101,12 +98,10 @@ pub(super) fn check_id_header(
             let raw = age.as_str();
             let err = ParseError::new(
                 ErrorCode::InvalidAgeFormat,
-                Severity::Error,
                 DiagnosticLocation::from(location),
                 ErrorContext::new(raw, crate::Span::new(0, raw.len()), "id_age"),
                 format!(
-                    "Illegal date representation: '{}'. Legal forms per CLAN depfile.cut: YY; or YY;MM. or YY;MM.DD (two-digit MM and DD)",
-                    raw
+                    "Illegal date representation: '{raw}'. Legal forms per CLAN depfile.cut: YY; or YY;MM. or YY;MM.DD (two-digit MM and DD)"
                 ),
             )
             .with_suggestion(
@@ -131,7 +126,7 @@ pub(super) enum DateHeader {
 
 impl DateHeader {
     /// The code a malformed date in this header reports.
-    pub(super) fn error_code(self) -> ErrorCode {
+    pub(super) const fn error_code(self) -> ErrorCode {
         match self {
             Self::Date => ErrorCode::InvalidDateFormat,
             Self::BirthOf => ErrorCode::InvalidBirthDateFormat,
@@ -140,7 +135,7 @@ impl DateHeader {
 
     /// The header named in the diagnostic, without the `@`, from the
     /// header-kind label table.
-    pub(super) fn header_name(self) -> &'static str {
+    pub(super) const fn header_name(self) -> &'static str {
         match self {
             Self::Date => TextKind::Date.label(),
             Self::BirthOf => QualifiedKind::Birth.label(),
@@ -174,7 +169,6 @@ pub(super) fn check_empty_header_content(
 
     errors.report(ParseError::new(
         ErrorCode::EmptyHeaderContent,
-        Severity::Error,
         DiagnosticLocation::from(location),
         ErrorContext::new("", crate::Span::new(0, 0), "header"),
         format!("{written} header has no content after its colon; {remedy}"),

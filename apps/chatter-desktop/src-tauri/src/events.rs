@@ -6,10 +6,10 @@
 use serde::Serialize;
 use std::path::Path;
 use talkbank_model::ParseError;
+use talkbank_transform::render_text_and_ansi_diagnostics;
 use talkbank_transform::validation_runner::{
     FileStatus, RunEnding, ValidationEvent, ValidationStatsSnapshot,
 };
-use talkbank_transform::{RenderMode, render_diagnostics};
 
 /// A parse diagnostic paired with its pre-rendered miette HTML.
 #[derive(Debug, Clone, Serialize)]
@@ -146,6 +146,12 @@ pub enum FrontendFileStatus {
     #[serde(rename_all = "camelCase")]
     Invalid { error_count: usize, cache_hit: bool },
 
+    /// A partial check (alignment skipped) found no error: no verdict. The
+    /// desktop always runs the complete check, but the runner's status is
+    /// matched in full.
+    #[serde(rename_all = "camelCase")]
+    Unverified { cache_hit: bool },
+
     #[serde(rename_all = "camelCase")]
     RoundtripFailed { cache_hit: bool, reason: String },
 
@@ -185,17 +191,12 @@ pub fn to_frontend_events(event: ValidationEvent) -> [Option<FrontendEvent>; 2] 
         }
         ValidationEvent::FileComplete(e) => {
             let file = path_string(&e.path);
+            let status = convert_status(&e.status, e.cache);
             let errors = e
                 .status
-                .shown()
+                .into_shown()
                 .map(|shown| frontend_errors(file.clone(), shown));
-            [
-                errors,
-                Some(FrontendEvent::FileComplete {
-                    file,
-                    status: convert_status(e.status, e.cache),
-                }),
-            ]
+            [errors, Some(FrontendEvent::FileComplete { file, status })]
         }
         ValidationEvent::Finished(ending) => [Some(frontend_ending(ending)), None],
     }
@@ -204,44 +205,36 @@ pub fn to_frontend_events(event: ValidationEvent) -> [Option<FrontendEvent>; 2] 
 /// The `errors` event for a file's diagnostics, rendered through the SAME
 /// shared orchestration the CLI uses, so the GUI cannot diverge from the CLI
 /// on how an error is enhanced or which source line the caret lands on.
-/// `Ansi` mode yields both the plain text (for "Copy") and the colored form
-/// (converted to HTML).
+/// The renderer delivers both display forms with the projected evidence.
 fn frontend_errors(
     file: String,
-    shown: talkbank_transform::validation_runner::ShownDiagnostics<'_>,
+    shown: talkbank_transform::validation_runner::OwnedShownDiagnostics,
 ) -> FrontendEvent {
-    let source = shown.source.to_owned();
-    let source_revision = crate::source_revision::SourceRevision::from_source(&source);
-    let diagnostics = render_diagnostics(shown.errors, &file, &source, RenderMode::Ansi)
-        .into_iter()
-        .map(|d| {
-            let rendered_html = match &d.ansi {
-                Some(ansi) => ansi_to_html(ansi),
-                // RenderMode::Ansi always populates `ansi`; escape the plain
-                // text rather than panic or drop the diagnostic if that
-                // invariant ever changes.
-                None => ansi_to_html(&d.text),
+    let mut display = shown.into_display();
+    let source_revision = crate::source_revision::SourceRevision::from_source(display.source());
+    let diagnostics = render_text_and_ansi_diagnostics(display.by_ref())
+        .map(|report| {
+            let source_context = match report.error.presentation() {
+                Ok(presentation) => FrontendSourceContext::Available {
+                    location: presentation.into(),
+                    source_revision,
+                },
+                Err(reason) => FrontendSourceContext::Unavailable {
+                    reason: reason.to_string(),
+                },
             };
             FrontendDiagnostic {
-                error: d.error.original().clone(),
-                source_context: match d.error.presentation() {
-                    Ok(presentation) => FrontendSourceContext::Available {
-                        location: presentation.into(),
-                        source_revision,
-                    },
-                    Err(reason) => FrontendSourceContext::Unavailable {
-                        reason: reason.to_string(),
-                    },
-                },
-                rendered_html,
-                rendered_text: d.text,
+                error: report.error.into_original(),
+                source_context,
+                rendered_html: ansi_to_html(&report.ansi),
+                rendered_text: report.text,
             }
         })
         .collect();
     FrontendEvent::Errors {
         file,
         diagnostics,
-        source,
+        source: display.into_source(),
     }
 }
 
@@ -275,7 +268,7 @@ fn frontend_ending(ending: RunEnding) -> FrontendEvent {
 /// The wire status. `cacheHit` stays a boolean on the wire (a hit or not);
 /// it is read off the event's `CacheUse`, so a run with no cache reports
 /// no hit without claiming a miss.
-fn convert_status(status: FileStatus, cache: talkbank_transform::CacheUse) -> FrontendFileStatus {
+fn convert_status(status: &FileStatus, cache: talkbank_transform::CacheUse) -> FrontendFileStatus {
     let cache_hit = matches!(cache, talkbank_transform::CacheUse::Hit);
     match status {
         FileStatus::InternalFailure { failure, .. } => FrontendFileStatus::InternalFailure {
@@ -286,11 +279,15 @@ fn convert_status(status: FileStatus, cache: talkbank_transform::CacheUse) -> Fr
             error_count: diagnostics.error_count().get(),
             cache_hit,
         },
+        FileStatus::Unverified { .. } => FrontendFileStatus::Unverified { cache_hit },
         // The desktop shows a roundtrip failure's reason, not its diff.
-        FileStatus::RoundtripFailed { reason, .. } => {
-            FrontendFileStatus::RoundtripFailed { cache_hit, reason }
-        }
-        FileStatus::ReadError { message } => FrontendFileStatus::ReadError { message },
+        FileStatus::RoundtripFailed { reason, .. } => FrontendFileStatus::RoundtripFailed {
+            cache_hit,
+            reason: reason.clone(),
+        },
+        FileStatus::ReadError { message } => FrontendFileStatus::ReadError {
+            message: message.clone(),
+        },
     }
 }
 

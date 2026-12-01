@@ -95,7 +95,7 @@ pub enum Separator {
     },
 
     /// „ (U+201E) - TAG marker (double low-9 quotation mark) - Conversation Analysis
-    /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#TAG_Marker>
+    /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#Tag_Satellite_Marker>
     #[serde(rename = "tag")]
     Tag {
         #[serde(skip, default = "crate::Location::unlocated")]
@@ -229,29 +229,25 @@ pub enum Separator {
 
 impl Separator {
     /// Returns source span metadata associated with this separator.
-    pub fn location(&self) -> crate::Location {
+    #[must_use]
+    pub const fn location(&self) -> crate::Location {
         match self {
-            Separator::Comma { location }
-            | Separator::Semicolon { location }
-            | Separator::Colon { location }
-            | Separator::Tag { location }
-            | Separator::Vocative { location }
-            | Separator::CaContinuation { location }
-            | Separator::UnmarkedEnding { location }
-            | Separator::Uptake { location }
-            | Separator::CaNoBreak { location }
-            | Separator::CaTechnicalBreak { location }
-            | Separator::RisingToHigh { location }
-            | Separator::RisingToMid { location }
-            | Separator::Level { location }
-            | Separator::FallingToMid { location }
-            | Separator::FallingToLow { location } => *location,
+            Self::Comma { location }
+            | Self::Semicolon { location }
+            | Self::Colon { location }
+            | Self::Tag { location }
+            | Self::Vocative { location }
+            | Self::CaContinuation { location }
+            | Self::UnmarkedEnding { location }
+            | Self::Uptake { location }
+            | Self::CaNoBreak { location }
+            | Self::CaTechnicalBreak { location }
+            | Self::RisingToHigh { location }
+            | Self::RisingToMid { location }
+            | Self::Level { location }
+            | Self::FallingToMid { location }
+            | Self::FallingToLow { location } => *location,
         }
-    }
-
-    /// Returns `true` when this separator is a comma token.
-    pub fn is_comma(&self) -> bool {
-        matches!(self, Separator::Comma { .. })
     }
 }
 
@@ -259,21 +255,21 @@ impl WriteChat for Separator {
     /// Serializes the canonical CHAT token for this separator.
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         match self {
-            Separator::Comma { .. } => w.write_str(","),
-            Separator::Semicolon { .. } => w.write_str(";"),
-            Separator::Colon { .. } => w.write_str(":"),
-            Separator::Tag { .. } => w.write_char(crate::chars::TAG_MARKER),
-            Separator::Vocative { .. } => w.write_char(crate::chars::VOCATIVE_MARKER),
-            Separator::CaContinuation { .. } => w.write_str("[^c]"),
-            Separator::UnmarkedEnding { .. } => w.write_str("\u{221E}"),
-            Separator::Uptake { .. } => w.write_str("\u{2261}"),
-            Separator::CaNoBreak { .. } => w.write_str("\u{2248}"),
-            Separator::CaTechnicalBreak { .. } => w.write_str("\u{224B}"),
-            Separator::RisingToHigh { .. } => w.write_str("\u{21D7}"),
-            Separator::RisingToMid { .. } => w.write_str("\u{2197}"),
-            Separator::Level { .. } => w.write_str("\u{2192}"),
-            Separator::FallingToMid { .. } => w.write_str("\u{2198}"),
-            Separator::FallingToLow { .. } => w.write_str("\u{21D8}"),
+            Self::Comma { .. } => w.write_str(","),
+            Self::Semicolon { .. } => w.write_str(";"),
+            Self::Colon { .. } => w.write_str(":"),
+            Self::Tag { .. } => w.write_char(crate::chars::TAG_MARKER),
+            Self::Vocative { .. } => w.write_char(crate::chars::VOCATIVE_MARKER),
+            Self::CaContinuation { .. } => w.write_str("[^c]"),
+            Self::UnmarkedEnding { .. } => w.write_str("\u{221E}"),
+            Self::Uptake { .. } => w.write_str("\u{2261}"),
+            Self::CaNoBreak { .. } => w.write_str("\u{2248}"),
+            Self::CaTechnicalBreak { .. } => w.write_str("\u{224B}"),
+            Self::RisingToHigh { .. } => w.write_str("\u{21D7}"),
+            Self::RisingToMid { .. } => w.write_str("\u{2197}"),
+            Self::Level { .. } => w.write_str("\u{2192}"),
+            Self::FallingToMid { .. } => w.write_str("\u{2198}"),
+            Self::FallingToLow { .. } => w.write_str("\u{21D8}"),
         }
     }
 }

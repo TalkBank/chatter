@@ -8,6 +8,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use talkbank_transform::Rewrite;
+use talkbank_transform::source_edit::{EditedSource, NotReproducible, SourceBoundEdit};
 use tempfile::NamedTempFile;
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -32,8 +33,6 @@ pub(super) enum PublicationError {
     FileFlags,
     #[error("output changed before publication")]
     Changed,
-    #[error("the prepared edit belongs to a different source")]
-    WrongSource,
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     #[error("output metadata could not be preserved")]
     MetadataPreservation,
@@ -169,25 +168,24 @@ impl StagedOutput {
     }
 }
 
-/// Consume the filesystem transitions without weakening the rewrite's content guard.
-pub(super) fn publish(
-    source: &SourceSnapshot,
-    path: &Path,
-    rewrite: Rewrite,
-) -> Result<PublishedOutput> {
-    let destination = Destination::admit(path)?;
-    source.recheck(source.path())?;
-    let staged = destination.stage(rewrite.text())?;
-    source.recheck(source.path())?;
-    staged.publish()
-}
-
 /// The bytes used for planning and the identity of the file they came from.
 /// Retaining the handle prevents path replacement from impersonating this source.
 pub(super) struct SourceSnapshot {
     path: PathBuf,
     identity: same_file::Handle,
     text: String,
+}
+
+/// The retained file identity carried alongside the original repair bytes.
+pub(super) struct RepairOrigin {
+    path: PathBuf,
+    identity: same_file::Handle,
+}
+
+impl RepairOrigin {
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
 }
 
 impl SourceSnapshot {
@@ -212,6 +210,52 @@ impl SourceSnapshot {
         &self.path
     }
 
+    pub(super) fn start_repair(
+        self,
+        parse: talkbank_model::ErrorFreeChatFile,
+    ) -> std::result::Result<SourceBoundEdit<'static, RepairOrigin>, NotReproducible> {
+        SourceBoundEdit::open(
+            self.text,
+            RepairOrigin {
+                path: self.path,
+                identity: self.identity,
+            },
+            parse,
+        )
+    }
+
+    pub(super) fn finish_repair(
+        edited: EditedSource<'static, RepairOrigin>,
+    ) -> (Self, String, talkbank_model::ChatFile) {
+        let (original, origin, text, model) = edited.into_parts();
+        let source = Self {
+            path: origin.path,
+            identity: origin.identity,
+            text: original.into_owned(),
+        };
+        (source, text, model)
+    }
+
+    /// Canonicalization (parse, full validation, loss-checked rewrite)
+    /// retains the exact snapshot that supplied source and name.
+    /// The transcript is validated under the name of the file actually
+    /// written: `written` (an `-o` path), or this snapshot's own path when
+    /// the output goes to stdout or over the input.
+    pub(super) fn normalize(
+        &self,
+        written: Option<&Path>,
+    ) -> std::result::Result<PreparedNormalization<'_>, talkbank_transform::PipelineError> {
+        let input = talkbank_transform::NormalizationSource::new(
+            self.text(),
+            talkbank_model::model::TranscriptName::for_path(written.unwrap_or(self.path())),
+        );
+        let rewrite = talkbank_transform::normalize_chat(input)?;
+        Ok(PreparedNormalization {
+            source: self,
+            rewrite,
+        })
+    }
+
     fn recheck(&self, destination: &Path) -> Result<()> {
         let mut file = fs::File::open(destination)?;
         let identity = same_file::Handle::from_file(file.try_clone()?)?;
@@ -221,6 +265,27 @@ impl SourceSnapshot {
             return Err(PublicationError::Changed);
         }
         Ok(())
+    }
+}
+
+/// One completed rewrite remains associated with its producing file snapshot.
+/// Only the snapshot's fixed normalization operation constructs this owner.
+pub(super) struct PreparedNormalization<'source> {
+    source: &'source SourceSnapshot,
+    rewrite: Rewrite,
+}
+
+impl PreparedNormalization<'_> {
+    pub(super) fn text(&self) -> &str {
+        self.rewrite.text()
+    }
+
+    pub(super) fn publish(self, path: &Path) -> Result<PublishedOutput> {
+        let destination = Destination::admit(path)?;
+        self.source.recheck(self.source.path())?;
+        let staged = destination.stage(self.rewrite.text())?;
+        self.source.recheck(self.source.path())?;
+        staged.publish()
     }
 }
 
@@ -248,27 +313,37 @@ impl<'source> StagedReplacement<'source> {
 }
 
 /// Consume a policy-checked fix; a raw string cannot enter this writer.
-pub(super) fn publish_fix(
-    source: &SourceSnapshot,
-    fix: super::fix::PostCheckedFix<'_>,
-) -> Result<PublishedOutput> {
-    if source.text() != fix.source() {
-        return Err(PublicationError::WrongSource);
-    }
-    StagedReplacement::stage(source, fix.text())?.publish()
+pub(super) fn publish_fix(fix: super::fix::SourceFix<'_>) -> Result<PublishedOutput> {
+    let (source, checked) = fix.into_parts();
+    StagedReplacement::stage(source, checked.text())?.publish()
 }
 
-/// Consume the transform's byte-reproduction admission and edited model.
-pub(super) fn publish_transform(edit: super::debug::InPlace) -> Result<PublishedOutput> {
-    use talkbank_model::WriteChat;
-    let (source, model) = edit.into_parts();
-    StagedReplacement::stage(&source, &model.to_chat_string())?.publish()
+/// Publish the completed transform bytes retained with their producing source snapshot.
+pub(super) fn publish_transform(edit: super::debug::PreparedTransform) -> Result<PublishedOutput> {
+    let (source, text) = edit.into_parts();
+    StagedReplacement::stage(&source, &text)?.publish()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Guards: Source byte identity remains current before and after replacement staging
+    /// Kind: contract
+    /// Not a type: SourceSnapshot alone constructs PreparedNormalization through its actual
+    ///   normalization operation. SourceFix privately retains the exact planning snapshot and
+    ///   PostCheckedFix produced by fixed diagnosis and post-checking. Publication consumes those
+    ///   associated owners. The former independently supplied snapshot/fix pairing and WrongSource
+    ///   runtime comparison are removed. Destination and completed staging remain private consuming
+    ///   capabilities.  Actual writes and path replacement can invalidate an immutable snapshot.
+    ///   Native handle identity must distinguish equal bytes at a replaced inode and retain
+    ///   before/after-staging rejection with unchanged current bytes.
+    /// State: An owned temporary directory and retained native snapshot handles qualify actual byte
+    ///   overwrites and equal-byte inode replacement. Supported metadata platforms additionally
+    ///   exercise real staging before and after controlled source changes.
+    /// Concurrency: Competing writes and renames occur on the test thread within its owned
+    ///   directory. Each fresh snapshot observes the newly selected native file, without global
+    ///   state.
     #[test]
     fn source_snapshot_refuses_changed_bytes_and_replaced_identity() {
         let directory = tempfile::tempdir().unwrap();
@@ -287,42 +362,44 @@ mod tests {
             Err(PublicationError::Changed)
         ));
         assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        {
+            let source = SourceSnapshot::read(&path).unwrap();
+            fs::write(&path, "changed before staging").unwrap();
+            assert!(matches!(
+                StagedReplacement::stage(&source, "edit"),
+                Err(PublicationError::Changed)
+            ));
+            let source = SourceSnapshot::read(&path).unwrap();
+            let staged = StagedReplacement::stage(&source, "edit").unwrap();
+            fs::write(&path, "changed after staging").unwrap();
+            assert!(matches!(staged.publish(), Err(PublicationError::Changed)));
+            assert_eq!(fs::read_to_string(&path).unwrap(), "changed after staging");
+        }
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    #[test]
-    fn replacement_refuses_a_source_changed_before_or_after_staging() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("input.cha");
-        fs::write(&path, "original").unwrap();
-        let source = SourceSnapshot::read(&path).unwrap();
-        fs::write(&path, "changed before staging").unwrap();
-        assert!(matches!(
-            StagedReplacement::stage(&source, "edit"),
-            Err(PublicationError::Changed)
-        ));
-        let source = SourceSnapshot::read(&path).unwrap();
-        let staged = StagedReplacement::stage(&source, "edit").unwrap();
-        fs::write(&path, "changed after staging").unwrap();
-        assert!(matches!(staged.publish(), Err(PublicationError::Changed)));
-        assert_eq!(fs::read_to_string(&path).unwrap(), "changed after staging");
-    }
-
-    fn rewrite() -> Rewrite {
-        talkbank_transform::normalize_chat(
-            include_str!("../../../../corpus/reference/annotation/retrace.cha"),
-            talkbank_model::ParseValidateOptions::default(),
-        )
-        .expect("accepted reference rewrite")
-    }
-
+    /// Guards: A destination created after staging retains the competing writer bytes
+    /// Kind: contract
+    /// Not a type: SourceSnapshot alone constructs PreparedNormalization through its actual
+    ///   normalization operation. SourceFix privately retains the exact planning snapshot and
+    ///   PostCheckedFix produced by fixed diagnosis and post-checking. Publication consumes those
+    ///   associated owners. The former independently supplied snapshot/fix pairing and WrongSource
+    ///   runtime comparison are removed. Destination and completed staging remain private consuming
+    ///   capabilities.  Actual no-clobber persistence must refuse a file created after admission.
+    ///   This low-level filesystem adapter accepts literal staged bytes and exercises no CHAT
+    ///   parsing or model semantics.
+    /// State: An owned directory actual staged file and destination created after admission qualify
+    ///   native no-clobber persistence and exact winning bytes. Literal adapter bytes need no CHAT
+    ///   parser.
+    /// Concurrency: The test alone owns its staging and destination paths. It creates the competing
+    ///   file synchronously after staging, with no shared directory or environment changes.
     #[test]
     fn creation_race_never_clobbers_the_winner() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("output.cha");
         let staged = Destination::admit(&path)
             .unwrap()
-            .stage(rewrite().text())
+            .stage("complete staged replacement")
             .unwrap();
         fs::write(&path, b"other writer").unwrap();
         assert!(staged.publish().is_err());
@@ -330,6 +407,21 @@ mod tests {
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    /// Guards: Replacing the destination inode preserves both competing and original files
+    /// Kind: contract
+    /// Not a type: SourceSnapshot alone constructs PreparedNormalization through its actual
+    ///   normalization operation. SourceFix privately retains the exact planning snapshot and
+    ///   PostCheckedFix produced by fixed diagnosis and post-checking. Publication consumes those
+    ///   associated owners. The former independently supplied snapshot/fix pairing and WrongSource
+    ///   runtime comparison are removed. Destination and completed staging remain private consuming
+    ///   capabilities.  The OS can replace a destination after staging. Native metadata
+    ///   re-observation must refuse publication and preserve the competing file and renamed
+    ///   original.
+    /// State: An owned directory retains the admitted original its renamed path a newly created
+    ///   competing inode and a staged replacement. Real native metadata and both file reads qualify
+    ///   refusal and preservation.
+    /// Concurrency: The test performs its controlled rename and replacement within its own
+    ///   directory. Every handle and cleanup guard is local.
     #[test]
     fn replacement_race_refuses_changed_identity() {
         let directory = tempfile::tempdir().unwrap();
@@ -337,7 +429,7 @@ mod tests {
         fs::write(&path, b"old output").unwrap();
         let staged = Destination::admit(&path)
             .unwrap()
-            .stage(rewrite().text())
+            .stage("complete staged replacement")
             .unwrap();
         fs::rename(&path, directory.path().join("kept-old.cha")).unwrap();
         fs::write(&path, b"other writer").unwrap();
@@ -350,6 +442,21 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    /// Guards: Native deny delete ACL refuses late replacement and preserves original bytes
+    /// Kind: contract
+    /// Not a type: SourceSnapshot alone constructs PreparedNormalization through its actual
+    ///   normalization operation. SourceFix privately retains the exact planning snapshot and
+    ///   PostCheckedFix produced by fixed diagnosis and post-checking. Publication consumes those
+    ///   associated owners. The former independently supplied snapshot/fix pairing and WrongSource
+    ///   runtime comparison are removed. Destination and completed staging remain private consuming
+    ///   capabilities.  Actual macOS ACL inheritance and rename denial remain OS behavior after
+    ///   staged metadata admission. The owned directory ACLs must be cleared before temporary
+    ///   cleanup and the original bytes must survive permission failure.
+    /// State: An owned directory native original and staged replacement require actual macOS deny-
+    ///   delete ACL behavior. Child chmod establishes the ACL and removes all owned file ACLs
+    ///   before final assertions so cleanup remains possible.
+    /// Concurrency: ACL mutation and chmod children target only test-owned files. Cleanup runs
+    ///   before outcome assertions and does not change parent permissions or shared paths.
     #[test]
     fn late_rename_failure_keeps_original_bytes() {
         let directory = tempfile::tempdir().unwrap();
@@ -363,7 +470,7 @@ mod tests {
         assert!(status.success());
         let staged = Destination::admit(&path)
             .unwrap()
-            .stage(rewrite().text())
+            .stage("complete staged replacement")
             .unwrap();
         let result = staged.publish();
         // The copied deny-delete ACL can prevent best-effort stage cleanup.

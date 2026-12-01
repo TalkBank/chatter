@@ -18,7 +18,7 @@
 //!
 //! - [Error Coding](https://talkbank.org/0info/manuals/CHAT.html#Error_Coding)
 //! - [Explanation Scope](https://talkbank.org/0info/manuals/CHAT.html#Explanation_Scope)
-//! - [Retracing and Repetition](https://talkbank.org/0info/manuals/CHAT.html#Retracing_and_Repetition)
+//! - [Retracing and Repetition](https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope)
 //! - [Overlap Precedes Scope](https://talkbank.org/0info/manuals/CHAT.html#OverlapPrecedes_Scope)
 //! - [Overlap Follows Scope](https://talkbank.org/0info/manuals/CHAT.html#OverlapFollows_Scope)
 //!
@@ -37,6 +37,6 @@ mod write;
 
 pub use types::{
     CodeSwitchSpan, ContentAnnotation, InvalidOverlapMarkerIndex, OverlapMarkerIndex,
-    ScopedAlternative, ScopedError, ScopedExplanation, ScopedOverlapBegin, ScopedOverlapEnd,
+    ScopedAlternative, ScopedError, ScopedExplanation, ScopedOverlapFollows, ScopedOverlapPrecedes,
     ScopedParalinguistic, ScopedPercentComment, ScopedUnknown,
 };

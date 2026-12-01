@@ -1,0 +1,25 @@
+---
+source: crates/talkbank-parser-re2c/src/ast/native_tests/fixtures.rs
+expression: model
+---
+speaker:
+  Speaker: CHI
+tier_body:
+  linkers: []
+  langcode: ~
+  contents:
+    - Word:
+        category: ~
+        body:
+          - Text: ice
+          - CompoundMarker: +
+          - Text: cream
+        form_marker: ~
+        lang: ~
+        pos_tag: ~
+        annotations: []
+        raw_text: ice+cream
+  terminator:
+    type: period
+  postcodes: []
+  media_bullet: ~

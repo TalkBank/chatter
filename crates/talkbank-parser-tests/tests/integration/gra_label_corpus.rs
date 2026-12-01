@@ -1,13 +1,37 @@
 //! GRA source lowering and lexical admission; graph validity remains separate.
 
-use talkbank_model::model::{
-    ChatFile, GrammaticalRelation, GrammaticalRelationType, TranscriptName, WriteChat,
-};
+use talkbank_model::model::{ChatFile, GraTier, GrammaticalRelation, TranscriptName, WriteChat};
 use talkbank_model::{ChatParser, ErrorCode, ErrorCollector};
-use talkbank_parser_tests::repo_paths::workspace_root;
 
+// Test concurrency talkbank-parser-tests-gra-label-corpus-isolation: both peers borrow immutable
+// fixture snapshots. Their parsers, counts and completed diagnostics are independently owned.
+
+// Test state talkbank-parser-tests-gra-label-corpus-state: committed spec and corpus bytes are
+// form the source inventory. Native parses and JSON imports are local.
+
+/// Guards: GRA wire and schema reject empty tiers and malformed labels while
+///   preserving the spelling of admitted relations.
+/// Kind: wire
+/// Not a type: A constructed GRA tier already has at least one relation.
+///   The JSON array and label bytes still pass through independent schema
+///   and serde readers. They must agree on empty, malformed, and valid inputs.
+/// State: In-memory JSON and generated schema exercise the two wire readers.
+/// Concurrency: none
 #[test]
 fn grammatical_relation_wire_and_schema_refuse_token_boundaries() {
+    let schema = serde_json::to_value(schemars::schema_for!(GraTier)).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let empty = serde_json::json!({"tier_type": "Gra", "relations": []});
+    assert!(!validator.is_valid(&empty));
+    assert!(serde_json::from_value::<GraTier>(empty).is_err());
+    let complete = serde_json::json!({
+        "tier_type": "Gra",
+        "relations": [{"index": 1, "head": 0, "relation": "ROOT"}],
+    });
+    assert!(validator.is_valid(&complete));
+    let tier: GraTier = serde_json::from_value(complete.clone()).unwrap();
+    assert_eq!(serde_json::to_value(tier).unwrap(), complete);
+
     let schema = serde_json::to_value(schemars::schema_for!(GrammaticalRelation)).unwrap();
     let validator = jsonschema::validator_for(&schema).unwrap();
     for invalid in [
@@ -47,21 +71,20 @@ fn grammatical_relation_wire_and_schema_refuse_token_boundaries() {
         let wire = serde_json::json!({"index": 1, "head": 0, "relation": text});
         assert!(validator.is_valid(&wire), "schema refused token {text}");
         let relation: GrammaticalRelation = serde_json::from_value(wire.clone()).unwrap();
-        assert_eq!(relation.relation.as_str(), text);
+        assert_eq!(relation.relation().as_str(), text);
         assert_eq!(relation.to_chat_string(), format!("1|0|{text}"));
         assert_eq!(serde_json::to_value(relation).unwrap(), wire);
     }
 }
 
-fn check_gra_label_contracts(parser: &impl ChatParser) {
-    let specs = talkbank_parser_tests::error_specs::load(workspace_root()).unwrap();
-    let spec = specs
-        .iter()
-        .find(|spec| spec.filename == "E761.md")
-        .unwrap();
-    for example in spec.examples() {
+fn check_gra_label_contracts(
+    parser: &impl ChatParser,
+    directory: &talkbank_parser_tests::example_claims::ExampleDirectory,
+) {
+    for entry in directory.sources() {
+        let (row, text) = entry.unwrap();
         let errors = ErrorCollector::new();
-        let source = example.chat.as_str();
+        let source = text.as_str();
         let mut file = parser
             .parse_chat_file(source, 37, &errors)
             .into_option()
@@ -76,8 +99,6 @@ fn check_gra_label_contracts(parser: &impl ChatParser) {
         for utterance in file.utterances() {
             let gra = utterance.gra_tier().unwrap();
             for relation in gra.relations() {
-                let label = GrammaticalRelationType::new(relation.relation.as_str()).unwrap();
-                assert_eq!(label, relation.relation);
                 let spelling = relation.to_chat_string();
                 assert!(source.contains(&spelling));
                 let fragment = parser
@@ -86,8 +107,8 @@ fn check_gra_label_contracts(parser: &impl ChatParser) {
                     .unwrap();
                 assert_eq!(&fragment, relation);
                 assert_eq!(
-                    serde_json::to_value(&relation.relation).unwrap(),
-                    relation.relation.as_str()
+                    serde_json::to_value(relation.relation()).unwrap(),
+                    relation.relation().as_str()
                 );
                 witnessed += 1;
             }
@@ -99,107 +120,125 @@ fn check_gra_label_contracts(parser: &impl ChatParser) {
             parser.parser_name(),
             errors.to_vec()
         );
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let expected = usize::from(example.claim.demonstrates_own_code());
-        let findings: Vec<_> = errors
-            .into_vec()
-            .into_iter()
-            .filter(|error| error.code == ErrorCode::GraRelationHeadNotUniversal)
-            .collect();
-        assert_eq!(
-            findings.len(),
-            expected,
-            "{} {:?}",
-            parser.parser_name(),
-            example.title
+        file.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
         );
-        let mut restored: ChatFile =
-            serde_json::from_value(serde_json::to_value(&file).unwrap()).unwrap();
-        let errors = ErrorCollector::new();
-        restored.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let findings: Vec<_> = errors
-            .into_vec()
-            .into_iter()
+        // As many E761 findings as the example's claim lists.
+        let expected = row
+            .claim()
+            .decided()
+            .filter(|decided| decided.code == ErrorCode::GraRelationHeadNotUniversal)
+            .count();
+        let completed = talkbank_model::CompletedDiagnostics::admit(errors.into_vec())
+            .expect("GRA label validation completes");
+        let findings: Vec<_> = completed
+            .diagnostics()
+            .iter()
             .filter(|error| error.code == ErrorCode::GraRelationHeadNotUniversal)
             .collect();
         assert_eq!(
             findings.len(),
             expected,
-            "JSON {} {:?}",
+            "{} {}",
             parser.parser_name(),
-            example.title
+            row.file().display()
+        );
+        if source.contains("NSUBJJ-CUSTOM-PART") {
+            let finding = findings.first().expect("the authored nonuniversal head");
+            let tier = file
+                .utterances()
+                .next()
+                .and_then(talkbank_model::Utterance::gra_tier)
+                .expect("authored subtype tier");
+            assert_eq!(finding.location.span(), tier.location.span());
+            assert!(finding.message.contains("1|2|NSUBJJ-CUSTOM-PART"));
+            assert!(finding.message.contains("(head \"NSUBJJ\")"));
+        }
+
+        let mut restored: ChatFile = talkbank_parser_tests::test_error::json_import(
+            &(serde_json::to_value(&file).unwrap()).to_string(),
+        )
+        .unwrap();
+        let errors = ErrorCollector::new();
+        restored.report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            TranscriptName::Anonymous,
+        );
+        let completed = talkbank_model::CompletedDiagnostics::admit(errors.into_vec())
+            .expect("GRA label validation completes");
+        let findings: Vec<_> = completed
+            .diagnostics()
+            .iter()
+            .filter(|error| error.code == ErrorCode::GraRelationHeadNotUniversal)
+            .collect();
+        assert_eq!(
+            findings.len(),
+            expected,
+            "JSON {} {}",
+            parser.parser_name(),
+            row.file().display()
         );
     }
 }
 
+fn check_dependent_tier_order(parser: &impl ChatParser) {
+    use talkbank_model::RuleSelection;
+
+    let source = include_str!(
+        "../../../../spec/rules/E401/duplicate-gra-with-independent-tier-findings.cha"
+    );
+    let checked =
+        crate::source_capture::AdmittedReview::parse(parser, source, RuleSelection::new());
+    let actual: Vec<_> = checked
+        .findings()
+        .map(|(finding, _)| {
+            (
+                finding.code,
+                finding.location.span().expect("native tier span").start(),
+            )
+        })
+        .collect();
+    let expected = [
+        (
+            ErrorCode::DuplicateDependentTier,
+            "%gra:\t1|2|DET 2|0|ROOT 3|2|PUNCT\n",
+        ),
+        (
+            ErrorCode::GraRelationHeadNotUniversal,
+            "%gra:\t1|2|DET 2|0|ROOT 3|2|PUNCTT",
+        ),
+        (ErrorCode::GraWithoutMor, "*CHI:"),
+        (ErrorCode::CommentedStandardTier, "%xmor:"),
+        (ErrorCode::InvalidTimTierFormat, "%tim:"),
+        (ErrorCode::UnsupportedDependentTier, "%foo:"),
+    ]
+    .map(|(code, anchor)| (code, source.find(anchor).expect("authored tier")));
+    assert_eq!(actual, expected, "{}", parser.parser_name());
+}
+
+/// Guards: GRA spelling and vocabulary findings survive native and wire
+///   lowering, including the exact subtype and offending relation. Tier
+///   findings preserve their order and anchors across validation phases.
+/// Kind: contract
+/// Not a type: The tier inventory carries actual labels and syntax trust.
+///   The authored nonuniversal head and the mixed tier sequence still decide
+///   which findings are emitted, their order and their source positions.
+///   Rebased fragments and JSON independently cross transport boundaries.
+/// State: [talkbank-parser-tests-gra-label-corpus-state]
+/// Concurrency: [talkbank-parser-tests-gra-label-corpus-isolation]
 #[test]
 fn authored_gra_labels_preserve_source_wire_and_vocabulary_in_both_backends() {
-    check_gra_label_contracts(&talkbank_parser::TreeSitterParser::new().unwrap());
-    check_gra_label_contracts(&talkbank_parser_re2c::Re2cParser::new());
-}
-
-#[test]
-fn source_lowered_gra_tiers_retain_at_least_one_relation() {
-    fn check(parser: &impl ChatParser) -> std::collections::BTreeMap<std::path::PathBuf, usize> {
-        let mut retained = 0;
-        let mut empty = Vec::new();
-        let mut sources = std::collections::BTreeMap::new();
-        for root in [
-            "corpus/reference",
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors",
-        ] {
-            let corpus =
-                talkbank_parser_tests::chat_corpus::ChatCorpus::read(&workspace_root().join(root))
-                    .unwrap();
-            for fixture in corpus.fixtures() {
-                let errors = ErrorCollector::new();
-                let talkbank_model::ParseOutcome::Parsed(file) =
-                    parser.parse_chat_file(fixture.source(), 0, &errors)
-                else {
-                    continue;
-                };
-                for tier in file
-                    .utterances()
-                    .flat_map(|utterance| &utterance.dependent_tiers)
-                {
-                    if let talkbank_model::model::DependentTier::Gra(gra) = &tier.tier {
-                        retained += 1;
-                        *sources.entry(fixture.path().to_path_buf()).or_insert(0) += 1;
-                        if gra.is_empty() {
-                            empty.push(fixture.path().display().to_string());
-                        }
-                    }
-                }
-            }
-        }
-        assert!(retained > 0, "{} needs GRA witnesses", parser.parser_name());
-        assert!(
-            empty.is_empty(),
-            "{} lowered empty GRA tiers: {empty:?}",
-            parser.parser_name()
-        );
-        eprintln!(
-            "{} nonempty source-lowered GRA tiers: {retained}",
-            parser.parser_name()
-        );
-        sources
-    }
-    let tree = check(&talkbank_parser::TreeSitterParser::new().unwrap());
-    let native = check(&talkbank_parser_re2c::Re2cParser::new());
-    // Recovery products need not be identical. Keep any population difference
-    // visible for adjudication without mistaking it for an empty parsed tier.
-    for path in tree
-        .keys()
-        .chain(native.keys())
-        .collect::<std::collections::BTreeSet<_>>()
-    {
-        if tree.get(path) != native.get(path) {
-            eprintln!(
-                "GRA retention difference {}: Tree-sitter {:?}, re2c {:?}",
-                path.display(),
-                tree.get(path),
-                native.get(path)
-            );
-        }
-    }
+    let directory = talkbank_parser_tests::example_claims::ExampleDirectory::rule(
+        ErrorCode::GraRelationHeadNotUniversal,
+    )
+    .expect("authored GRA label controls");
+    let tree = talkbank_parser::TreeSitterParser::new().unwrap();
+    let native = talkbank_parser_re2c::Re2cParser::new();
+    check_gra_label_contracts(&tree, &directory);
+    check_gra_label_contracts(&native, &directory);
+    check_dependent_tier_order(&tree);
+    check_dependent_tier_order(&native);
 }

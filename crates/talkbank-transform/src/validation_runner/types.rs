@@ -3,8 +3,8 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -23,11 +23,15 @@ pub enum RoundtripVerdict {
     Passed,
 }
 
-/// A file's validation verdict, carrying the diagnostics it showed. Each
-/// variant holds exactly the diagnostics its verdict can have: an invalid
-/// file always has its errors, a valid one at most warnings, and an
-/// unreadable one none, so no consumer pairs a verdict with a list that
-/// contradicts it.
+/// A file's validation verdict, carrying the diagnostics it showed.
+///
+/// The verdict comes from full validation alone: `Valid` only from a
+/// `ValidChatFile` (parse admitted, aligned, validated), `Invalid` only from
+/// an Error-severity finding in the complete, unsuppressed diagnostic set.
+/// What a file *shows* is that set after the run's presentation policy
+/// (`--suppress`, severity changes), which never changes the status: an
+/// invalid file whose every error is suppressed is still invalid, showing
+/// nothing. An unreadable file shows none.
 #[derive(Debug, Clone)]
 pub enum FileStatus {
     /// The tool failed; no valid or invalid verdict was established.
@@ -49,12 +53,18 @@ pub enum FileStatus {
         /// from the cache, which by construction showed nothing.
         warnings: Option<FileDiagnostics>,
     },
-    /// File has validation errors: at least one shown diagnostic of
-    /// `Severity::Error`.
+    /// File has validation errors: at least one `Severity::Error` finding
+    /// in its complete diagnostic set, shown or not.
     Invalid {
-        /// The diagnostics it showed, errors and warnings, with its count
-        /// of errors.
+        /// The diagnostics it showed, with its count of errors.
         diagnostics: InvalidDiagnostics,
+    },
+    /// A partial check (alignment skipped) found no error. Not a verdict:
+    /// only a complete check can say a file is valid.
+    Unverified {
+        /// The warnings it showed, if any. `None` for a file served from the
+        /// cache, which by construction showed nothing.
+        warnings: Option<FileDiagnostics>,
     },
     /// Validation passed but the file did not write back byte for byte.
     RoundtripFailed {
@@ -91,22 +101,27 @@ pub enum FailedAttempt {
 
 impl FileStatus {
     /// The errors this file spends from the run's
-    /// [`ErrorLimit`](super::ErrorLimit): its `Severity::Error` diagnostics
-    /// (after suppression), or 1 for a failed roundtrip. Warnings, unread
-    /// files and tool failures spend nothing.
+    /// [`ErrorLimit`](super::ErrorLimit): its `Severity::Error` diagnostics,
+    /// suppressed ones included (the limit counts what the file has, not what
+    /// a reader chose to see), or 1 for a failed roundtrip. Warnings, unread
+    /// files, partial checks and tool failures spend nothing.
     pub(super) fn errors_found(&self) -> usize {
         match self {
             Self::Invalid { diagnostics } => diagnostics.error_count().get(),
             Self::RoundtripFailed { .. } => 1,
-            Self::Valid { .. } | Self::InternalFailure { .. } | Self::ReadError { .. } => 0,
+            Self::Valid { .. }
+            | Self::Unverified { .. }
+            | Self::InternalFailure { .. }
+            | Self::ReadError { .. } => 0,
         }
     }
 
     /// Whether the file failed: invalid, unreadable, failed its roundtrip,
-    /// or met a tool failure. Only a valid file did not, warnings or not.
+    /// or met a tool failure. A valid file did not, warnings or not; nor did
+    /// a partial check that found no error.
     pub fn failed(&self) -> bool {
         match self {
-            Self::Valid { .. } => false,
+            Self::Valid { .. } | Self::Unverified { .. } => false,
             Self::Invalid { .. }
             | Self::InternalFailure { .. }
             | Self::RoundtripFailed { .. }
@@ -120,23 +135,51 @@ impl FileStatus {
     /// roundtrip reparse, whose spans point into the serialized text.
     pub fn shown(&self) -> Option<ShownDiagnostics<'_>> {
         match self {
-            Self::Valid { warnings, .. } | Self::RoundtripFailed { warnings, .. } => {
+            Self::Valid { warnings, .. }
+            | Self::Unverified { warnings }
+            | Self::RoundtripFailed { warnings, .. } => {
                 warnings.as_ref().map(FileDiagnostics::view)
             }
             Self::Invalid { diagnostics } => Some(diagnostics.shown.view()),
             Self::InternalFailure {
                 failure,
                 attempt: FailedAttempt::Validation { source },
-            } => Some(ShownDiagnostics {
+            } => Some(ShownDiagnostics(ShownSource::ToolAttempt {
                 errors: failure.diagnostics(),
                 source,
-            }),
+            })),
             Self::InternalFailure {
                 attempt: FailedAttempt::RoundtripReparse,
                 ..
             }
             | Self::ReadError { .. } => None,
         }
+    }
+
+    /// Consume the diagnostics and their producing input for an owned output.
+    /// A roundtrip tool failure concerns the serialization, so its findings
+    /// cannot belong to the original input.
+    #[must_use]
+    pub fn into_shown(self) -> Option<OwnedShownDiagnostics> {
+        let source = match self {
+            Self::Valid { warnings, .. }
+            | Self::Unverified { warnings }
+            | Self::RoundtripFailed { warnings, .. } => OwnedShownSource::Positioned(warnings?),
+            Self::Invalid { diagnostics } => OwnedShownSource::Positioned(diagnostics.shown),
+            Self::InternalFailure {
+                failure,
+                attempt: FailedAttempt::Validation { source },
+            } => OwnedShownSource::ToolAttempt {
+                errors: failure.into_diagnostics(),
+                source,
+            },
+            Self::InternalFailure {
+                attempt: FailedAttempt::RoundtripReparse,
+                ..
+            }
+            | Self::ReadError { .. } => return None,
+        };
+        Some(OwnedShownDiagnostics(source))
     }
 }
 
@@ -170,6 +213,7 @@ pub enum CacheUse {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ValidationTally {
     valid_files: usize,
+    unverified_files: usize,
     invalid_files: usize,
     cache_hits: usize,
     cache_misses: usize,
@@ -196,6 +240,7 @@ impl ValidationTally {
                 }
             }
             FileStatus::Invalid { .. } => self.invalid_files += 1,
+            FileStatus::Unverified { .. } => self.unverified_files += 1,
             FileStatus::RoundtripFailed { .. } => {
                 // Roundtrip failures count as invalid files, and as roundtrips.
                 self.invalid_files += 1;
@@ -221,6 +266,7 @@ impl ValidationTally {
     pub(crate) fn add(self, other: Self) -> Self {
         Self {
             valid_files: self.valid_files + other.valid_files,
+            unverified_files: self.unverified_files + other.unverified_files,
             invalid_files: self.invalid_files + other.invalid_files,
             cache_hits: self.cache_hits + other.cache_hits,
             cache_misses: self.cache_misses + other.cache_misses,
@@ -329,6 +375,12 @@ impl ValidationStatsSnapshot {
         self.counts.valid_files
     }
 
+    /// Files a partial check (alignment skipped) found no error in; no
+    /// verdict.
+    pub fn unverified_files(&self) -> usize {
+        self.counts.unverified_files
+    }
+
     /// Files that did not: invalid, unreadable, or failing the roundtrip.
     pub fn invalid_files(&self) -> usize {
         self.counts.invalid_files
@@ -392,6 +444,7 @@ impl ValidationStatsSnapshot {
     /// into `invalid_files`), so this is a count of files, not of events.
     pub fn files_accounted_for(&self) -> usize {
         self.valid_files()
+            .saturating_add(self.unverified_files())
             .saturating_add(self.invalid_files())
             .saturating_add(self.internal_failures())
     }
@@ -417,37 +470,53 @@ impl ValidationStatsSnapshot {
     }
 }
 
-/// The diagnostics a file showed (after suppression), with the source text
-/// they point into. Never empty, and made only by `Shown::of`, which
-/// decides from the same list whether the file is invalid.
+/// The diagnostics a file showed (after the presentation policy), with the
+/// source text they point into, each already positioned in it. Made only by the runner, after the verdict:
+/// the list decides nothing. Empty only for an invalid file whose every
+/// diagnostic the presentation hid.
 #[derive(Debug, Clone)]
-pub struct FileDiagnostics {
-    errors: Vec<ParseError>,
-    source: String,
-}
+pub struct FileDiagnostics(talkbank_model::SourceDiagnostics);
 
 impl FileDiagnostics {
     /// The diagnostics, in the order the validator reported them.
     pub fn errors(&self) -> &[ParseError] {
-        &self.errors
+        self.0.positioned()
     }
 
-    /// The file's text, which every diagnostic's span points into.
+    /// The file's immutable source.
     pub fn source(&self) -> &str {
-        &self.source
+        self.0.source()
+    }
+
+    /// The source-owned absolute findings for wire output.
+    pub const fn positioned(&self) -> &talkbank_model::PositionedDiagnostics {
+        self.0.positioned()
+    }
+
+    /// Release the placed findings.
+    #[must_use]
+    pub fn into_positioned(self) -> talkbank_model::PositionedDiagnostics {
+        self.0.into_positioned()
+    }
+
+    /// Display findings using the retained source index.
+    pub fn display(&self) -> talkbank_model::DisplayDiagnostics<'_> {
+        self.0.display()
+    }
+
+    fn of_source(errors: Vec<ParseError>, source: String) -> Self {
+        Self(talkbank_model::SourceDiagnostics::new(errors, source))
     }
 
     /// The borrowed form every surface renders.
     fn view(&self) -> ShownDiagnostics<'_> {
-        ShownDiagnostics {
-            errors: &self.errors,
-            source: &self.source,
-        }
+        ShownDiagnostics(ShownSource::Positioned(self))
     }
 }
 
-/// An invalid file's diagnostics: at least one of them an error, counted
-/// once, where the list was classified.
+/// An invalid file's diagnostics: what it showed, and how many
+/// Error-severity findings its complete, unsuppressed set has (at least one,
+/// which is why it is invalid), counted once, where the verdict was made.
 #[derive(Debug, Clone)]
 pub struct InvalidDiagnostics {
     shown: FileDiagnostics,
@@ -462,25 +531,20 @@ impl InvalidDiagnostics {
         source: String,
     ) -> Self {
         let mut errors = completed.into_diagnostics();
-        let error_count = match NonZeroUsize::new(
-            errors
-                .iter()
-                .filter(|error| matches!(error.severity, talkbank_model::Severity::Error))
-                .count(),
-        ) {
-            Some(count) => count,
-            None => {
-                errors.push(ParseError::at_span(
-                    talkbank_model::ErrorCode::ParseFailed,
-                    talkbank_model::Severity::Error,
-                    talkbank_model::Span::new(0, source.len()),
-                    "Parser rejected the input without producing a model",
-                ));
-                NonZeroUsize::MIN
-            }
-        };
+        let error_count =
+            match NonZeroUsize::new(errors.iter().filter(|error| error.is_error()).count()) {
+                Some(count) => count,
+                None => {
+                    errors.push(ParseError::at_span(
+                        talkbank_model::ErrorCode::ParseFailed,
+                        talkbank_model::Span::new(0, source.len()),
+                        "Parser rejected the input without producing a model",
+                    ));
+                    NonZeroUsize::MIN
+                }
+            };
         Self {
-            shown: FileDiagnostics { errors, source },
+            shown: FileDiagnostics::of_source(errors, source),
             error_count,
         }
     }
@@ -490,51 +554,121 @@ impl InvalidDiagnostics {
         &self.shown
     }
 
-    /// How many of them are `Severity::Error`.
+    /// How many `Severity::Error` findings the file has, shown or not.
     pub fn error_count(&self) -> NonZeroUsize {
         self.error_count
+    }
+
+    /// The verdict's errors, then the presentation: `invalid` is the file's
+    /// unsuppressed diagnostic set with its error count, as the verdict made
+    /// them.
+    pub(super) fn presented(
+        invalid: super::worker::InvalidSet,
+        suppressed: &crate::SuppressedCodes,
+        source: String,
+    ) -> Self {
+        let (complete, error_count) = invalid.into_parts();
+        Self {
+            shown: FileDiagnostics::of_source(suppressed.apply_all(complete), source),
+            error_count,
+        }
+    }
+}
+
+impl FileDiagnostics {
+    /// The warnings of a file the verdict did not find invalid, after the
+    /// presentation; `None` when it shows nothing.
+    pub(super) fn presented(
+        complete: Vec<ParseError>,
+        suppressed: &crate::SuppressedCodes,
+        source: String,
+    ) -> Option<Self> {
+        let errors = suppressed.apply_all(complete);
+        match errors.is_empty() {
+            true => None,
+            false => Some(Self::of_source(errors, source)),
+        }
+    }
+}
+
+/// One completed file's owned display input. A failed tool attempt retains
+/// its own raw findings. A completed validation retains its placed findings.
+#[derive(Debug)]
+pub struct OwnedShownDiagnostics(OwnedShownSource);
+
+#[derive(Debug)]
+enum OwnedShownSource {
+    Positioned(FileDiagnostics),
+    ToolAttempt {
+        errors: Vec<ParseError>,
+        source: String,
+    },
+}
+
+impl OwnedShownDiagnostics {
+    /// Move original diagnostics through rendering with their producing text.
+    #[must_use]
+    pub fn into_display(self) -> talkbank_model::OwnedDisplayDiagnostics {
+        match self.0 {
+            OwnedShownSource::Positioned(file) => file.0.into_display(),
+            OwnedShownSource::ToolAttempt { errors, source } => {
+                talkbank_model::OwnedDisplayDiagnostics::from_attempt(errors, source)
+            }
+        }
+    }
+
+    /// Transfer absolute findings into the audit writer. A raw attempt gets
+    /// its position from the input it actually retained.
+    #[must_use]
+    pub fn into_positioned(self) -> talkbank_model::PositionedDiagnostics {
+        match self.0 {
+            OwnedShownSource::Positioned(file) => file.into_positioned(),
+            OwnedShownSource::ToolAttempt { errors, source } => {
+                talkbank_model::PositionedDiagnostics::project(errors, &source)
+            }
+        }
     }
 }
 
 /// Diagnostics to show against a file's own text, borrowed from its status
 /// by [`FileStatus::shown`].
 #[derive(Debug, Clone, Copy)]
-pub struct ShownDiagnostics<'a> {
-    /// The diagnostics.
-    pub errors: &'a [ParseError],
-    /// The file's text, which their spans point into.
-    pub source: &'a str,
+pub struct ShownDiagnostics<'a>(ShownSource<'a>);
+
+#[derive(Debug, Clone, Copy)]
+enum ShownSource<'a> {
+    Positioned(&'a FileDiagnostics),
+    ToolAttempt {
+        errors: &'a [ParseError],
+        source: &'a str,
+    },
 }
 
-/// What a freshly validated file showed, classified once from its shown
-/// list: the presentation route to a [`FileDiagnostics`] or an
-/// [`InvalidDiagnostics`]. Structural parser rejection uses its own admission
-/// constructor because presentation cannot supply a missing model.
-pub(crate) enum Shown {
-    /// No diagnostic.
-    Nothing,
-    /// Warnings, no error: the file is valid.
-    Warnings(FileDiagnostics),
-    /// At least one error: the file is invalid.
-    Errors(InvalidDiagnostics),
-}
+impl<'a> ShownDiagnostics<'a> {
+    /// The findings as the status holds them.
+    pub fn errors(self) -> &'a [ParseError] {
+        match self.0 {
+            ShownSource::Positioned(file) => file.errors(),
+            ShownSource::ToolAttempt { errors, .. } => errors,
+        }
+    }
 
-impl Shown {
-    /// Classify `errors`, shown against `source`.
-    pub(crate) fn of(errors: Vec<ParseError>, source: String) -> Self {
-        let error_count = NonZeroUsize::new(
-            errors
-                .iter()
-                .filter(|e| matches!(e.severity, talkbank_model::Severity::Error))
-                .count(),
-        );
-        match (error_count, errors.is_empty()) {
-            (Some(error_count), _) => Self::Errors(InvalidDiagnostics {
-                shown: FileDiagnostics { errors, source },
-                error_count,
-            }),
-            (None, true) => Self::Nothing,
-            (None, false) => Self::Warnings(FileDiagnostics { errors, source }),
+    /// The producing source, shared by all output forms.
+    pub fn source(self) -> &'a str {
+        match self.0 {
+            ShownSource::Positioned(file) => file.source(),
+            ShownSource::ToolAttempt { source, .. } => source,
+        }
+    }
+
+    /// Display against the same input. A tool failure carries raw producer
+    /// evidence; completed validation also carries its computed geometry.
+    pub fn display(self) -> talkbank_model::DisplayDiagnostics<'a> {
+        match self.0 {
+            ShownSource::Positioned(file) => file.display(),
+            ShownSource::ToolAttempt { errors, source } => {
+                talkbank_model::enhance_errors_with_source(errors, source)
+            }
         }
     }
 }

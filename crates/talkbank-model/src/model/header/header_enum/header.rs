@@ -5,7 +5,7 @@
 //! transformation, and serialization.
 //!
 //! CHAT reference anchors:
-//! - [File headers](https://talkbank.org/0info/manuals/CHAT.html#File_Headers)
+//! - [File headers](https://talkbank.org/0info/manuals/CHAT.html#Headers)
 //! - [Participants header](https://talkbank.org/0info/manuals/CHAT.html#Participants_Header)
 //! - [Languages header](https://talkbank.org/0info/manuals/CHAT.html#Languages_Header)
 //! - [Options header](https://talkbank.org/0info/manuals/CHAT.html#Options_Header)
@@ -22,6 +22,7 @@ use super::super::{
     types_header::TypesHeader,
 };
 use super::empty::{HeaderContent, HeaderText};
+use super::kind::ParticipantSpacing;
 use super::options::ChatOptionFlag;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -36,7 +37,9 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// # Reference
 ///
 /// - [Languages header](https://talkbank.org/0info/manuals/CHAT.html#Languages_Header)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(transparent)]
 #[schemars(transparent)]
 pub struct LanguageCodes(Vec<LanguageCode>);
@@ -54,12 +57,14 @@ impl LanguageCodes {
     }
 
     /// Wraps a language-code sequence, including an empty recovery payload.
-    pub fn new(codes: Vec<LanguageCode>) -> Self {
+    #[must_use]
+    pub const fn new(codes: Vec<LanguageCode>) -> Self {
         Self(codes)
     }
 
     /// Returns `true` when no language was declared.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
@@ -167,18 +172,27 @@ impl crate::validation::Validate for LanguageCodes {
         context: &crate::validation::ValidationContext,
         errors: &impl crate::ErrorSink,
     ) {
+        self.report_issues_at(context.field_diagnostic_location(), errors);
+    }
+}
+
+impl LanguageCodes {
+    pub(crate) fn report_issues_at(
+        &self,
+        location: crate::DiagnosticLocation,
+        errors: &impl crate::ErrorSink,
+    ) {
         if self.is_empty() {
             errors.report(crate::ParseError::new(
                 crate::ErrorCode::EmptyLanguagesHeader,
-                crate::Severity::Error,
-                context.field_diagnostic_location(),
+                location,
                 crate::ErrorContext::new("", crate::Span::new(0, 0), "languages"),
                 "@Languages header should specify at least one language code",
             ));
         }
 
         for code in &self.0 {
-            code.validate(context, errors);
+            code.report_code_issues(location, errors);
         }
     }
 }
@@ -191,7 +205,9 @@ impl crate::validation::Validate for LanguageCodes {
 /// # Reference
 ///
 /// - [Participants header](https://talkbank.org/0info/manuals/CHAT.html#Participants_Header)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(transparent)]
 #[schemars(transparent)]
 pub struct ParticipantEntries(Vec<ParticipantEntry>);
@@ -200,12 +216,14 @@ crate::collection_newtype_ops!(ParticipantEntries, ParticipantEntry);
 
 impl ParticipantEntries {
     /// Wraps parsed participant entries in source order.
-    pub fn new(entries: Vec<ParticipantEntry>) -> Self {
+    #[must_use]
+    pub const fn new(entries: Vec<ParticipantEntry>) -> Self {
         Self(entries)
     }
 
     /// Returns `true` when no participants were declared.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
@@ -263,18 +281,27 @@ impl crate::validation::Validate for ParticipantEntries {
         context: &crate::validation::ValidationContext,
         errors: &impl crate::ErrorSink,
     ) {
+        self.report_issues_at(context.field_location, errors);
+    }
+}
+
+impl ParticipantEntries {
+    pub(crate) fn report_issues_at(
+        &self,
+        location: crate::Location,
+        errors: &impl crate::ErrorSink,
+    ) {
         if self.is_empty() {
             errors.report(crate::ParseError::new(
                 crate::ErrorCode::EmptyParticipantsHeader,
-                crate::Severity::Error,
-                context.field_diagnostic_location(),
+                location.into(),
                 crate::ErrorContext::new("", crate::Span::new(0, 0), "participants"),
                 "@Participants header cannot be empty",
             ));
         }
 
         for entry in &self.0 {
-            entry.validate(context, errors);
+            entry.report_issues_at(location, errors);
         }
     }
 }
@@ -291,7 +318,7 @@ impl crate::validation::Validate for ParticipantEntries {
 /// # Reference
 ///
 /// - [Options header](https://talkbank.org/0info/manuals/CHAT.html#Options_Header)
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema, SemanticEq, SpanShift)]
 #[serde(transparent)]
 #[schemars(transparent)]
 pub struct ChatOptionFlags(#[schemars(length(min = 1))] Vec<ChatOptionFlag>);
@@ -312,11 +339,19 @@ pub enum MalformedOptionList {
         /// The 1-based position of the empty name in the list.
         position: usize,
     },
+    /// A position holds a tab. Tabs only mark the start of a CHAT line or
+    /// continuation (CLAN CHECK 132), so `@Options:\t\tCA` is malformed, not
+    /// an option padded by a tab.
+    #[error("@Options option {position} contains a tab; tabs only begin a line")]
+    Tab {
+        /// The 1-based position of the name holding the tab.
+        position: usize,
+    },
 }
 
 impl ChatOptionFlags {
     /// Reads an `@Options` content: comma-separated option names, each
-    /// trimmed of surrounding whitespace. The one reader both parsers use.
+    /// trimmed of surrounding spaces; a tab is refused. The one reader both parsers use.
     ///
     /// Built as a nonempty list from its first name, so no empty list is ever
     /// formed, and an empty name is refused rather than kept as an
@@ -328,11 +363,18 @@ impl ChatOptionFlags {
     /// after a trailing comma, holds no name.
     pub fn parse(text: HeaderText<'_>) -> Result<Self, MalformedOptionList> {
         let mut names = text.as_str().split(',').enumerate();
-        let admit = |(index, name): (usize, &str)| match HeaderContent::classify(name.trim()) {
-            HeaderContent::Text(name) => Ok(ChatOptionFlag::from_text(name)),
-            HeaderContent::Blank => Err(MalformedOptionList::EmptyName {
-                position: index + 1,
-            }),
+        let admit = |(index, name): (usize, &str)| {
+            if name.contains('\t') {
+                return Err(MalformedOptionList::Tab {
+                    position: index + 1,
+                });
+            }
+            match HeaderContent::classify(name.trim()) {
+                HeaderContent::Text(name) => Ok(ChatOptionFlag::from_text(name)),
+                HeaderContent::Blank => Err(MalformedOptionList::EmptyName {
+                    position: index + 1,
+                }),
+            }
         };
         let first = names.next().ok_or(MalformedOptionList::NoOption)?;
         let mut flags = vec![admit(first)?];
@@ -356,6 +398,7 @@ impl ChatOptionFlags {
     }
 
     /// Admits one known flag without a fallible collection check.
+    #[must_use]
     pub fn from_flag(flag: ChatOptionFlag) -> Self {
         Self(vec![flag])
     }
@@ -432,10 +475,12 @@ impl IntoIterator for ChatOptionFlags {
 /// the parsed payload of one line.
 ///
 /// Reference:
-/// - [File Headers](https://talkbank.org/0info/manuals/CHAT.html#File_Headers)
+/// - [File Headers](https://talkbank.org/0info/manuals/CHAT.html#Headers)
 /// - [Begin Header](https://talkbank.org/0info/manuals/CHAT.html#Begin_Header)
 /// - [End Header](https://talkbank.org/0info/manuals/CHAT.html#End_Header)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Header {
     // =========================================================================
@@ -460,14 +505,23 @@ pub enum Header {
     },
 
     /// Rejected @Languages source; never an admitted language declaration.
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
     UnparsedLanguages(super::super::UnparsedLanguageHeader),
 
     /// Rejected participant-header source; establishes no speaker identities.
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
     UnparsedParticipants(super::super::UnparsedParticipantHeader),
 
     /// Recognized ID header whose fields could not be admitted.
     /// Raw source remains invalid through serialization; no identity is inferred.
     #[serde(rename = "unparsed_id")]
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
     UnparsedID(super::super::UnparsedIDHeader),
 
     /// @Participants:\tSPK Name Role, SPK2 Name2 Role2, ...
@@ -489,6 +543,9 @@ pub enum Header {
     /// always refuses it (E553). `@Languages`, `@Participants` and `@ID` are
     /// not represented here: their malformed forms keep their own
     /// declaration-admission states above.
+    /// Recovery only: validation always refuses it, so the public schema,
+    /// which describes valid transcripts, omits it.
+    #[schemars(skip)]
     EmptyContent(super::empty::EmptyHeader),
 
     // =========================================================================
@@ -633,6 +690,12 @@ pub enum Header {
     Birth {
         /// Speaker code of the participant
         participant: SpeakerCode,
+        /// How the participant was written after the label.
+        #[serde(
+            default = "ParticipantSpacing::wire_default",
+            skip_serializing_if = "ParticipantSpacing::is_separated"
+        )]
+        spacing: ParticipantSpacing,
         /// Birth date in DD-MMM-YYYY format. A birth header with no date is
         /// [`Header::EmptyContent`]; an unknown birth date is written by
         /// omitting the header.
@@ -643,6 +706,12 @@ pub enum Header {
     Birthplace {
         /// Speaker code of the participant
         participant: SpeakerCode,
+        /// How the participant was written after the label.
+        #[serde(
+            default = "ParticipantSpacing::wire_default",
+            skip_serializing_if = "ParticipantSpacing::is_separated"
+        )]
+        spacing: ParticipantSpacing,
         /// Birthplace description
         place: BirthplaceDescription,
     },
@@ -651,6 +720,12 @@ pub enum Header {
     L1Of {
         /// Speaker code of the participant
         participant: SpeakerCode,
+        /// How the participant was written after the label.
+        #[serde(
+            default = "ParticipantSpacing::wire_default",
+            skip_serializing_if = "ParticipantSpacing::is_separated"
+        )]
+        spacing: ParticipantSpacing,
         /// First language as an ISO 639-3 code.
         ///
         /// Wild corpus usage is uniformly codes (verified 2026-07-16:
@@ -710,7 +785,7 @@ pub enum Header {
         bck: BackgroundDescription,
     },
 
-    /// @Options:\toptions (CA, CA-Unicode, bullets)
+    /// @Options:\toptions (CA, `NoAlign`)
     Options {
         /// Option flags controlling parser behavior
         options: ChatOptionFlags,

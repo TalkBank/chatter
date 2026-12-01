@@ -41,8 +41,9 @@ source-pointed snippet, and a suggested fix:
 Each diagnostic contains:
 - **File path** and **location** (line:column)
 - **Severity**: `error` or `warning`
-- **Error code**: stable identifier with a URL pointing at its documentation;
-  use the reported severity rather than inferring it solely from the prefix
+- **Error code**: stable identifier with a URL pointing at its documentation.
+  Its letter states its severity: an `E` code is always an error and a `W`
+  code always a warning
 - **Message**: human-readable description
 - **Suggestion**: actionable fix guidance where available
 
@@ -56,8 +57,8 @@ Each diagnostic contains:
 | E4xx | Dependent tier structure | E401: Duplicate dependent tier |
 | E5xx | Headers | E501: Duplicate header, E504: Missing @Participants, E505: Invalid @ID format, E553: Header with nothing after its colon |
 | E6xx | Dependent tier validation | E601: Invalid dependent tier, E604: %gra without %mor |
-| E7xx | Alignment, Phon tiers, structure | E705: Main/%mor count mismatch, E721: %gra index error, E747: Blank line, E748: Leading zero in bullet time, E749: Comma glued to next word, E750: Space inside angle group, E751: Pause glued to word, E752: Timing bullets without @Media, E753: Word only repetition segments, E755: Undeclared utterance language, E756: Empty dependent tier, E757: Bracketed code glued to following word, E758: Leading space on tier (non-CA), E759: Annotation at utterance start, E760: %mor item with empty POS, E761: %gra relation head not a UD relation, E762: Prefix marker `#` standalone or word-initial, E763: Prefix marker `#` in a language that does not use it, E764: Prefixed form glued to the preceding word, E765: Separator glued to following content, E766: Linker not utterance-initial, E767: Whitespace before the @Media comma, E768: @Media filename not representable |
-| W1xx-W6xx | Warnings | W108: Speaker not found in @Participants (non-fatal contexts) |
+| E7xx | Alignment, Phon tiers, structure | E705: Main/%mor count mismatch, E721: %gra index error, E747: Blank line, E748: Leading zero in bullet time, E749: Comma glued to next word, E751: Pause glued to word, E752: Timing bullets without @Media, E753: Word only repetition segments, E755: Undeclared utterance language, E756: Empty dependent tier, E757: Bracketed code glued to following word, E759: Annotation at utterance start, E761: %gra relation head not a UD relation, E762: Prefix marker `#` standalone or word-initial, E763: Prefix marker `#` in a language that does not use it, E764: Prefixed form glued to the preceding word, E765: Separator glued to following content, E766: Linker not utterance-initial, E768: @Media filename not representable, E776: `+` terminator glued to the word before it, E777: Participant code glued to its header label |
+| W1xx-W6xx | Warnings | W109: @Media filename spelled in a non-canonical Unicode form |
 
 ## Common Errors and Fixes
 
@@ -169,11 +170,26 @@ The number of `%mor` items must match the number of alignable words on the main 
   home, ⊖
 ```
 
-### E714 / E715 and E733 / E734: phonology count mismatch
+### E714 / E715, E733 / E734 and E775: phonology count and pause position
 
 E714 and E715 report too few or too many `%pho` tokens. E733 and E734 report
 the corresponding `%mod` mismatch. The tier names use distinct codes because
 actual and model phonology are different evidence layers.
+
+A pause counts as a token. A pause written on `%mod` or `%pho` that the main
+line lacks is therefore E734 or E715. In CHAT a pause appears on the main
+line, `%mod` and `%pho` alike; a pause on only one of `%mod` and `%pho` is
+also E774 when the utterance has `%phoaln` (see
+[A pause on every tier, or on none](../../chat-format/phon-tiers.md#a-pause-on-every-tier-or-on-none)).
+When the counts agree, each pause must also stand at the same position: a
+main-line pause opposite a word on `%mod` or `%pho`, or a pause token there
+opposite a main-line word, is E775, reported once per tier with the positions
+of the pauses on both. A count mismatch is reported by its count code alone,
+never with E775 beside it (see
+[A pause at the same position](../../chat-format/phon-tiers.md#a-pause-at-the-same-position)).
+The codes for the Phon tiers themselves (E725 to E727, E735 to E746, E771 to
+E774, and E601 naming a Phon rule) are listed by rule number in
+[Phon Tiers](../../chat-format/phon-tiers.md#rule-numbers-and-chatter-codes).
 
 `%wor` does **not** use any of these codes. It is a timing sidecar, and a count
 mismatch does not make legacy CHAT invalid. Timing consumers handle the state
@@ -222,17 +238,6 @@ check looks at the word immediately after the comma in document order
 character after the comma (group and overlap marks, CA symbols) are
 not flagged.
 
-### E750: Space inside angle-bracket group delimiters
-
-Group delimiters hug their content: write `<dog> [/]`, never `< dog>`
-or `<dog >`. Mirrors CLAN CHECK error 160. Each offending space gets
-its own diagnostic; the group still parses, so downstream tooling sees
-the intended structure. `chatter fix --apply --code E750` removes only the
-offending delimiter-adjacent space. This mechanical catalog repair carries a
-distinct recovery-safe edit state, so it may repair the parser recovery that
-tainted its own utterance while ordinary edits remain barred from recovered
-content; the standard post-splice reparse still has to prove the result.
-
 ### E751: Pause glued to the preceding word
 
 A pause marker must be space-delimited from the word before it: write
@@ -249,16 +254,44 @@ found on macOS and not on Linux. See
 [File Names and @Media](../../chat-format/file-names.md) for the rule, why it
 matters and how to fix each.
 
+### E543 `@Media` must precede the first utterance
+
+`@Media` declares the recording for the whole transcript. When present, put
+it in the preamble after the `@ID` block and any participant-specific headers,
+before the first speaker turn. This applies to an `unlinked` declaration and
+to a transcript whose first turn has no timing. To fix E543 on a late
+`@Media`, move the existing line into the preamble.
+
+CLAN CHECK can accept a late `@Media` in an untimed transcript or before
+the first timing bullet. Chatter enforces the preamble placement specified
+in the [CHAT manual’s Initial Headers section](https://talkbank.org/0info/manuals/CHAT.html#Initial_Headers).
+See the [header order diagram](../../chat-format/headers.md#header-ordering)
+and the [CHECK comparison](../../architecture/errors-and-validation/check-parity-audit.md#check-112-parity).
+
 ### E752: Timing bullets without an @Media header
 
 The transcript carries timing evidence (an utterance-final bullet, a
 bullet inside an utterance, or %wor word timing) but no `@Media` header
 declares the recording those timestamps index. Add an `@Media` header
-naming the media file (or remove the timing bullets if the transcript is
-genuinely unlinked). Completes the
-media-consistency family: E544 covers declared linkage without timing,
-E552 covers a declared `unlinked` contradicted by timing. Mirrors CLAN
-CHECK error 112.
+naming the media file in the preamble, or remove the timing bullets if
+the transcript is genuinely unlinked. E544 covers declared linkage
+without timing, and E552 covers an `unlinked` declaration contradicted
+by timing. CHECK 112 covers the missing-declaration case.
+
+### E347, W347 and E348 for CA overlap marks
+
+CA overlap openings `⌈` and `⌊` pair across speakers. A closing mark
+`⌉` or `⌋` ends a region opened by the same speaker, on the same side.
+A written close of a numbered region requires the matching number. For
+example, `⌉2` closes the speaker's open `⌈2` region even if `⌈3` is also
+open. A bare close pairs with a bare opening. An opening may stand alone
+when the end of the overlap is unknown.
+
+E347 reports an unresolved numbered opening, W347 warns about an
+unresolved unnumbered opening, and E348 reports a close with no
+compatible opening. CLAN CHECK can accept a transcript with missing
+partners, mismatched numbers, or a stray close. Use Chatter to check
+those relationships. [Developer comparison](../../architecture/overlap-pairing.md#what-clan-check-establishes)
 
 ### E753: Word consisting only of a repetition segment
 
@@ -316,26 +349,12 @@ follows: write `hello [/] x`, not `hello [/]x`. The parse is
 unambiguous either way, which is exactly why this is a style rule: the
 corpus stays canonically spaced. Mirrors CLAN CHECK error 19.
 
-### E758: Leading space before tier content in a non-CA file
-
-A space between the tier's tab delimiter and the first content item
-(`*CHI:<tab><space>dog .`) is invalid unless the file declares
-`@Options: CA`; CA transcripts legitimately column-align content with
-spaces after the tab. Mirrors CLAN CHECK error 123.
-
 ### E759: Annotation at utterance start
 
 Postfix annotations (retraces `[/]` `[//]`, overlap markers `[<]`
 `[>]`, replacements `[: text]`, the quotation code `["]`) scope over
 the material BEFORE them; an utterance whose content begins with one
 has nothing for the code to attach to. Mirrors CLAN CHECK error 52.
-
-### E760: %mor item with an empty part-of-speech field
-
-A `%mor` item beginning with the `|` separator (`|we`) declares no
-part of speech; every item is `pos|stem` with a non-empty POS. The
-modern reading of CLAN CHECK error 11 (the depfile mechanism is
-legacy; the non-empty-symbol invariant is real).
 
 ### E761: %gra relation head is not a Universal Dependencies relation
 
@@ -392,20 +411,6 @@ One deliberate carve-out: a `++` glued to words on both sides (`un++do`) is
 not a linker but a word run with an empty compound part, and keeps its E233
 diagnosis.
 
-### E767: whitespace before the `@Media` comma
-
-In `@Media` the comma separates the filename from the media type, so the
-filename ends where the comma begins and a space between them belongs to
-neither. Real CLAN rejects it too (CHECK 148), and an unambiguous style
-violation that CLAN rejects is an error here.
-
-The construct is unambiguous, so the grammar deliberately PARSES it rather
-than failing, which is the only way to name the rule and point at the exact
-space. Were the line to fail to match, the whole header would be kept as
-unknown and report generic unparsable content (E316) and an unknown header
-(E525) about a header chatter had recognised perfectly well. Deleting the one
-space validates clean.
-
 ### E768: `@Media` filename cannot be written and read back
 
 The filename is delimited by the comma that introduces the media type, so a
@@ -417,6 +422,19 @@ You will not see this one from a transcript. Both parsers end the filename at
 the comma, so no `.cha` file can express a violating value; the rule guards a
 `ChatFile` that arrived as JSON, where deserialization is deliberately lenient
 and validation is what reports the violation.
+
+### E776: a `+` terminator glued to the word before it
+
+Write `tower +/.`, not `tower+/.`: a terminator that begins with `+` needs a
+space before it, because the `+` also joins compound word parts. The plain
+`.`, `?` and `!` may touch the word (`hi.`). See
+[Whitespace](../../chat-format/whitespace.md).
+
+### E777: participant code glued to its header label
+
+Write `@Birth of CHI:`, not `@Birth ofCHI:`; the same holds for
+`@Birthplace of` and `@L1 of`. The header is still read; the missing space
+is the only fault.
 
 ### E757 scope: every bracketed code, not only retraces
 
@@ -446,8 +464,8 @@ error 48.
 
 ## Generated Error Documentation
 
-The source of truth for error-code details is `spec/errors/`.
-The browsable error catalog under `docs/errors/` is generated from those specs
+The source of truth for error-code details is `spec/rules/`, one directory per
+code. The browsable error catalog under `docs/errors/` is generated from those pages
 and committed, so it is regenerated with every other artifact:
 
 ```bash

@@ -59,11 +59,12 @@ an automatic repair. Review the proposed changes and keep an original before
 choosing to apply them; semantic fixes require explicit code selection.
 See [`fix` in the CLI reference](cli-reference.md#fix).
 
-Normalization is a separate operation: it serializes CHAT consistently, not
-a promise to repair invalid input or preserve every original byte.
+Normalization is a separate operation: it serializes a valid transcript
+consistently. It does not repair invalid input (an invalid file is reported,
+not written) or preserve every original byte.
 
 ```bash
-chatter format practice.cha --validate --output practice.normalized.cha
+chatter format practice.cha --output practice.normalized.cha
 chatter --tui-mode disable validate practice.normalized.cha
 ```
 

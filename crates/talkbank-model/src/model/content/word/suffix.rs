@@ -1,7 +1,7 @@
 //! One owner for a word's optional `@` suffix.
 
 use super::{FormType, WordLanguageMarker};
-use crate::model::{ChatWriter, WriteChat};
+use crate::model::{ChatWriter, MultipleLanguageCodes, WriteChat};
 use talkbank_derive::{SemanticEq, SpanShift};
 
 /// Two independently supplied `@` markers cannot occupy one word suffix.
@@ -16,9 +16,10 @@ pub struct ConflictingWordSuffixes;
 /// does not promote a recovery value to valid CHAT.
 ///
 /// ```
-/// use talkbank_model::{FormType, Location, Word, WordSuffix, WordText};
-/// let word = Word::new(Location::Unlocated, WordText::new("word")?)
-///     .with_suffix(WordSuffix::Form(FormType::B));
+/// use talkbank_model::{FormType, Location, Word, WordContent, WordContents, WordSuffix, WordText};
+/// let pieces = WordContents::new([WordContent::Text(WordText::new("word")?)])?;
+/// let word = Word::from_marked_content(Location::Unlocated, pieces, None,
+///     Some(WordSuffix::Form(FormType::B)));
 /// assert_eq!(word.to_chat(), "word@b");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -56,7 +57,8 @@ impl WordSuffix {
     }
 
     /// Borrow the form marker, if this suffix names a form.
-    pub fn form_type(&self) -> Option<&FormType> {
+    #[must_use]
+    pub const fn form_type(&self) -> Option<&FormType> {
         match self {
             Self::Form(form) => Some(form),
             Self::Language(_) => None,
@@ -64,7 +66,8 @@ impl WordSuffix {
     }
 
     /// Borrow the language marker, if this suffix names a language.
-    pub fn language_marker(&self) -> Option<&WordLanguageMarker> {
+    #[must_use]
+    pub const fn language_marker(&self) -> Option<&WordLanguageMarker> {
         match self {
             Self::Form(_) => None,
             Self::Language(language) => Some(language),
@@ -72,7 +75,7 @@ impl WordSuffix {
     }
 
     /// Mutate an existing language payload without creating another suffix.
-    pub fn language_marker_mut(&mut self) -> Option<&mut WordLanguageMarker> {
+    pub const fn language_marker_mut(&mut self) -> Option<&mut WordLanguageMarker> {
         match self {
             Self::Form(_) => None,
             Self::Language(language) => Some(language),
@@ -105,11 +108,11 @@ impl WriteChat for WordSuffix {
 
 fn write_codes<W: ChatWriter>(
     w: &mut W,
-    codes: &[crate::LanguageCode],
+    codes: &MultipleLanguageCodes,
     separator: char,
 ) -> Result<(), W::Error> {
     w.write_char(':')?;
-    for (index, code) in codes.iter().enumerate() {
+    for (index, code) in codes.as_slice().iter().enumerate() {
         if index > 0 {
             w.write_char(separator)?;
         }

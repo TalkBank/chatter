@@ -69,6 +69,14 @@ mod tests {
     use super::*;
     use crate::splice::FixKind;
 
+    /// Guards: Header proposals use the first actual line ending or the explicit absent-style rule.
+    /// Kind: boundary
+    /// Not a type: HeaderRepair is a closed proposal family and its result carries a typed
+    ///   mechanical fix. The raw source still determines the line-ending policy at proposal
+    ///   admission. The supplied mixed CRLF/CR/LF no-ending and empty inputs must produce the exact
+    ///   UTF8/End replacement bytes.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn first_ending_and_absent_style_are_explicit_in_header_proposals() {
         for (source, repair, expected) in [

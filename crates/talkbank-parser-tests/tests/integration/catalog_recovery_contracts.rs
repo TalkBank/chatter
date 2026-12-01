@@ -14,61 +14,93 @@ enum ExpectedFinding {
     Refused,
 }
 
+// Test concurrency talkbank-parser-tests-catalog-recovery-contracts-isolation: each candidate owns
+// its review and edits. No shared mutable filesystem or process state is required.
+
+// Test state talkbank-parser-tests-catalog-recovery-contracts-state: committed reference/spec
+// source bytes are read-only. Native CST, diagnostic binding, edit proposals and verification
+// outputs are local immutable observations.
+
+/// Guards: Mixed recovery preserves finding presence and local repair safety
+/// Kind: policy
+/// Not a type: DiagnosedSource retains the exact candidate source, producing CST, model and
+///   findings. Bound findings issue catalog offers, and consuming edit admission decides whether
+///   their local carriers are safe. Verified assembly owns unchanged-byte fidelity; recovery
+///   elsewhere cannot manufacture a clean local carrier. Fifteen authored duplicate-header, comma,
+///   terminator and stress controls must distinguish absent, refused and proposed catalog findings
+///   while tainted-turn admission still skips unsafe edits.
+/// State: [talkbank-parser-tests-catalog-recovery-contracts-state]
+/// Concurrency: [talkbank-parser-tests-catalog-recovery-contracts-isolation]
 #[test]
 fn mixed_recovery_specs_preserve_findings_without_admitting_unsafe_repairs() {
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     use ExpectedFinding::{Absent, Proposed, Refused};
+    use talkbank_parser_tests::repo_paths::SpecExamplePath;
     for (code, clean, recovered_control, recovered_variant, recovered_finding) in [
         (
             ErrorCode::DuplicateHeader,
-            "E501_3.cha",
-            "E501_recovery_1.cha",
-            "E501_recovery_2.cha",
+            SpecExamplePath::new("rules/E501/second-languages.cha"),
+            SpecExamplePath::new("rules/E501/stray-bracket.cha"),
+            SpecExamplePath::new("rules/E501/duplicate-and-stray-bracket.cha"),
             Refused,
         ),
         (
             ErrorCode::ConsecutiveCommas,
-            "E258_1.cha",
-            "E258_recovery_1.cha",
-            "E258_recovery_2.cha",
+            SpecExamplePath::new("rules/E258/two-adjacent-commas.cha"),
+            SpecExamplePath::new(
+                "rules/E258/a-single-comma-does-not-become-duplicate-punctuation-during.cha",
+            ),
+            SpecExamplePath::new(
+                "rules/E258/a-second-comma-is-still-invalid-but-its-recovered-carrier-ca.cha",
+            ),
             Refused,
         ),
         (
             ErrorCode::CommaAfterNonSpokenContent,
-            "E259_1.cha",
-            "E259_recovery_1.cha",
-            "E259_recovery_2.cha",
+            SpecExamplePath::new("rules/E259/a-comma-after-an-event.cha"),
+            SpecExamplePath::new(
+                "rules/E259/spoken-content-still-licenses-a-comma-before-an-unrelated-st.cha",
+            ),
+            SpecExamplePath::new(
+                "rules/E259/replacing-the-licensing-word-with-an-event-retains-the-findi.cha",
+            ),
             Refused,
         ),
         (
             ErrorCode::MissingTerminator,
-            "E305_1.cha",
-            "E305_recovery_1.cha",
-            "E305_recovery_2.cha",
+            SpecExamplePath::new("rules/E305/no-terminator.cha"),
+            SpecExamplePath::new("rules/E305/stray-bracket-with-terminator.cha"),
+            SpecExamplePath::new("rules/E305/stray-bracket-without-terminator.cha"),
             Absent,
         ),
         (
             ErrorCode::ConsecutiveStressMarkers,
-            "E244_stress_runs_2.cha",
-            "E244_recovery_1.cha",
-            "E244_recovery_2.cha",
+            SpecExamplePath::new(
+                "rules/E244/three-primary-markers-before-a-later-secondary-marker.cha",
+            ),
+            SpecExamplePath::new(
+                "rules/E244/separated-stress-remains-nonconsecutive-with-a-later-stray-b.cha",
+            ),
+            SpecExamplePath::new(
+                "rules/E244/duplicate-primary-stress-in-a-clean-word-retains-its-local-p.cha",
+            ),
             Proposed,
         ),
     ] {
-        for (name, recovery, finding) in [
+        for (example, recovery, finding) in [
             (clean, false, Proposed),
             (recovered_control, true, Absent),
             (recovered_variant, true, recovered_finding),
         ] {
-            let source = std::fs::read_to_string(root.join(name)).expect("authored spec");
+            let name = example.name();
+            let source = example.read();
             let observed = DiagnosedSource::observe(&parser, &source);
             assert_eq!(
                 observed
                     .parsed_source()
                     .expect("source-bound parse")
                     .root_node()
+                    .node()
                     .has_error(),
                 recovery,
                 "{name}"
@@ -120,25 +152,48 @@ fn mixed_recovery_specs_preserve_findings_without_admitting_unsafe_repairs() {
     }
 }
 
+/// Guards: Media normalization requires clean local header provenance
+/// Kind: policy
+/// Not a type: DiagnosedSource retains the exact candidate source, producing CST, model and
+///   findings. Bound findings issue catalog offers, and consuming edit admission decides whether
+///   their local carriers are safe. Verified assembly owns unchanged-byte fidelity; recovery
+///   elsewhere cannot manufacture a clean local carrier. Four W109 recovery controls must permit
+///   only the source-bound clean header edit, retain unrelated E316 recovery and exactly match the
+///   authored normalized output.
+/// State: [talkbank-parser-tests-catalog-recovery-contracts-state]
+/// Concurrency: [talkbank-parser-tests-catalog-recovery-contracts-isolation]
 #[test]
 fn media_normalization_recovery_specs_require_a_clean_header_carrier() {
     use talkbank_model::model::{FileStem, TranscriptName};
     use talkbank_transform::splice::apply_edits_verified;
 
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
+    // spec/rules/W109/transcript-names.toml names all four `Schlüssel`.
+    let root = workspace_root().join("spec/rules/W109");
     let name = TranscriptName::Named(FileStem::from_stem("Schlüssel").expect("authored stem"));
-    let control = std::fs::read_to_string(root.join("W109_recovery_1.cha"))
-        .expect("canonical media with unrelated recovery");
+    let control =
+        std::fs::read_to_string(root.join("precomposed-names-with-unrelated-recovery.cha"))
+            .expect("canonical media with unrelated recovery");
     for (fixture, finding) in [
-        ("W109_recovery_1.cha", ExpectedFinding::Absent),
-        ("W109_recovery_2.cha", ExpectedFinding::Proposed),
-        ("W109_recovery_3.cha", ExpectedFinding::Absent),
+        (
+            "precomposed-names-with-unrelated-recovery.cha",
+            ExpectedFinding::Absent,
+        ),
+        (
+            "decomposed-media-with-unrelated-recovery.cha",
+            ExpectedFinding::Proposed,
+        ),
+        (
+            "precomposed-name-in-a-malformed-media-header.cha",
+            ExpectedFinding::Absent,
+        ),
         // The malformed carrier (`Schlu\u{308}ssel,, audio`) is unparsable
         // text in the @Media body, kept as an unknown header under both
         // parsers: no filename is modeled, so nothing is found to refuse.
-        ("W109_recovery_4.cha", ExpectedFinding::Absent),
+        (
+            "decomposed-name-in-a-malformed-media-header.cha",
+            ExpectedFinding::Absent,
+        ),
     ] {
         let source = std::fs::read_to_string(root.join(fixture)).expect("authored recovery spec");
         let observed = DiagnosedSource::observe_named(&parser, &source, name);
@@ -147,6 +202,7 @@ fn media_normalization_recovery_specs_require_a_clean_header_carrier() {
                 .parsed_source()
                 .expect("source-bound parse")
                 .root_node()
+                .node()
                 .has_error(),
             "{fixture}"
         );
@@ -191,6 +247,7 @@ fn media_normalization_recovery_specs_require_a_clean_header_carrier() {
                         .parsed_source()
                         .expect("source-bound parse")
                         .root_node()
+                        .node()
                         .has_error()
                 );
                 assert!(after.findings().any(|e| e.code.as_str() == "E316"));
@@ -204,10 +261,20 @@ fn media_normalization_recovery_specs_require_a_clean_header_carrier() {
     }
 }
 
+/// Guards: Stress findings retain exact clean or recovered word carriers
+/// Kind: policy
+/// Not a type: DiagnosedSource retains the exact candidate source, producing CST, model and
+///   findings. Bound findings issue catalog offers, and consuming edit admission decides whether
+///   their local carriers are safe. Verified assembly owns unchanged-byte fidelity; recovery
+///   elsewhere cannot manufacture a clean local carrier. Six E244 word-recovery controls must
+///   preserve actual standalone-word ranges and diagnostic ownership, offering edits only for clean
+///   local carriers and admitting only safe whole-turn output.
+/// State: [talkbank-parser-tests-catalog-recovery-contracts-state]
+/// Concurrency: [talkbank-parser-tests-catalog-recovery-contracts-isolation]
 #[test]
 fn stress_word_recovery_specs_separate_typed_findings_from_carrier_safety() {
     use ExpectedFinding::{Absent, Proposed, Refused};
-    use talkbank_parser::generated_traversal::{AsRawNode, StandaloneWordNode};
+    use talkbank_parser::generated_views::{AsRawNode, StandaloneWordNode};
     use talkbank_transform::splice::apply_edits_verified;
 
     enum ExpectedCarrier {
@@ -217,45 +284,55 @@ fn stress_word_recovery_specs_separate_typed_findings_from_carrier_safety() {
     use ExpectedCarrier::{Clean, Recovered};
 
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    let control = std::fs::read_to_string(root.join("E244_word_recovery_1.cha"))
-        .expect("complete separated-stress control");
+    let control = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E244/separated-stress-in-a-complete-shortened-word.cha",
+    );
     for (fixture, recovery, finding, carrier) in [
         (
-            "E244_word_recovery_1.cha",
+            "rules/E244/separated-stress-in-a-complete-shortened-word.cha",
             false,
             Absent,
             Clean("ˈhelˌl(o)"),
         ),
         (
-            "E244_word_recovery_2.cha",
+            "rules/E244/duplicate-primary-stress-in-a-complete-shortened-word.cha",
             false,
             Proposed,
             Clean("ˈˈhelˌl(o)"),
         ),
-        ("E244_word_recovery_3.cha", true, Absent, Clean("ˈhelˌl")),
-        ("E244_word_recovery_4.cha", true, Proposed, Clean("ˈˈhelˌl")),
         (
-            "E244_word_recovery_5.cha",
+            "rules/E244/separated-stress-with-a-missing-shortening-close.cha",
+            true,
+            Absent,
+            Clean("ˈhelˌl"),
+        ),
+        (
+            "rules/E244/duplicate-primary-stress-with-a-missing-shortening-close.cha",
+            true,
+            Proposed,
+            Clean("ˈˈhelˌl"),
+        ),
+        (
+            "rules/E244/separated-stress-with-an-interior-shortening-fault.cha",
             true,
             Absent,
             Recovered("ˈhelˌl(o,)"),
         ),
         (
-            "E244_word_recovery_6.cha",
+            "rules/E244/duplicate-primary-stress-with-an-interior-shortening-fault.cha",
             true,
             Refused,
             Recovered("ˈˈhelˌl(o,)"),
         ),
     ] {
-        let source = std::fs::read_to_string(root.join(fixture)).expect("authored stress spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(fixture);
         let observed = DiagnosedSource::observe(&parser, &source);
         assert_eq!(
             observed
                 .parsed_source()
                 .expect("source-bound parse")
                 .root_node()
+                .node()
                 .has_error(),
             recovery,
             "{fixture}"

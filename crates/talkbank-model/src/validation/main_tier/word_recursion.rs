@@ -74,6 +74,7 @@ fn validate_structure(
                 LeafContent::Pause
                 | LeafContent::Spoken
                 | LeafContent::Notation
+                | LeafContent::Unreadable(_)
                 | LeafContent::UnderlineBegin(_)
                 | LeafContent::UnderlineEnd(_) => {}
             }

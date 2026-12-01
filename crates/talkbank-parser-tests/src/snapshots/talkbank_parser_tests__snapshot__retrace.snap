@@ -151,7 +151,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {
@@ -227,7 +227,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "full",
+              "retrace_kind": "retracing",
               "type": "retrace"
             },
             {
@@ -314,7 +314,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "multiple",
+              "retrace_kind": "reformulation",
               "type": "retrace"
             },
             {
@@ -379,7 +379,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "full",
+              "retrace_kind": "retracing",
               "type": "retrace"
             },
             {
@@ -433,7 +433,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "reformulation",
+              "retrace_kind": "false_start",
               "type": "retrace"
             },
             {
@@ -656,7 +656,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "full",
+              "retrace_kind": "retracing",
               "type": "retrace"
             },
             {
@@ -818,7 +818,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "full",
+              "retrace_kind": "retracing",
               "type": "retrace"
             },
             {
@@ -956,7 +956,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {
@@ -1111,7 +1111,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {
@@ -1154,7 +1154,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "scoped_annotations": [
                 {
                   "code": "p:w",
@@ -1227,7 +1227,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {
@@ -1287,7 +1287,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "full",
+              "retrace_kind": "retracing",
               "type": "retrace"
             },
             {
@@ -1339,14 +1339,14 @@ expression: snapshot
                     "raw_text": "then",
                     "scoped_annotations": [
                       {
-                        "type": "overlap_begin"
+                        "type": "overlap_precedes"
                       }
                     ],
                     "type": "annotated_word"
                   }
                 ]
               },
-              "kind": "full",
+              "retrace_kind": "retracing",
               "type": "retrace"
             },
             {

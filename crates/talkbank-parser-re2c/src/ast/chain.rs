@@ -14,7 +14,7 @@ use super::*;
 /// and so lost the annotation/marker interleaving, and the group path still
 /// split at the FIRST marker and dropped the rest, which is the exact bug the
 /// word path had been fixed for. Covered by `equivalence_marker_chain`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub enum Chain<'a> {
     /// A word, with whatever annotations have attached so far.
     Word(WordWithAnnotations<'a>),
@@ -79,7 +79,7 @@ impl<'a> Chain<'a> {
     }
 
     /// Wrap the chain in a retrace whose marker was written as `marker`.
-    fn retraced(self, kind: RetraceKindParsed, marker: super::RetraceMarker<'a>) -> Self {
+    fn retraced(self, kind: RetraceKind, marker: super::RetraceMarker<'a>) -> Self {
         // A group with no annotations of its own hands its brackets to the
         // retrace, which is what `enclosure` records. Nesting it instead would
         // serialize `<<a b>> [/]`, a bracket pair nobody wrote.
@@ -131,10 +131,10 @@ impl<'a> Chain<'a> {
 
 /// A marker admitted by `base_annotations`, not a word replacement or a
 /// tier-level code. Keep rejected tokens in the stream for normal recovery.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) enum BaseAnnotation<'a> {
     Scoped(ScopedAnnotationParsed<'a>),
-    Retrace(RetraceKindParsed, super::RetraceMarker<'a>),
+    Retrace(RetraceKind, super::RetraceMarker<'a>),
 }
 
 impl<'a> BaseAnnotation<'a> {
@@ -143,10 +143,7 @@ impl<'a> BaseAnnotation<'a> {
             ParsedAnnotation::Replacement(_)
             | ParsedAnnotation::Langcode(_)
             | ParsedAnnotation::Postcode(_) => None,
-            ParsedAnnotation::Scoped(scoped) => match scoped.annotation() {
-                talkbank_model::ContentAnnotation::Unknown(_) => None,
-                _ => Some(Self::Scoped(scoped)),
-            },
+            ParsedAnnotation::Scoped(scoped) => Some(Self::Scoped(scoped)),
             ParsedAnnotation::Retrace(kind, marker) => Some(Self::Retrace(kind, marker)),
         }
     }

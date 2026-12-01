@@ -1,8 +1,12 @@
 ---
 source: crates/talkbank-parser-re2c/tests/integration/parser_fixtures.rs
-assertion_line: 823
 expression: tier
 ---
 segments:
   - type: text
-    text: "|RC|2|0|0|XM|NT|FH|"
+    text: The signal
+  - type: bullet
+    start_ms: 100
+    end_ms: 200
+  - type: text
+    text: fades.

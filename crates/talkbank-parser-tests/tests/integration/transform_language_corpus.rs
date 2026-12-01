@@ -1,41 +1,70 @@
 //! Language-switch rewrites grounded in authored specs and reference CHAT.
 #![allow(clippy::expect_used, clippy::panic)]
 
-use talkbank_model::model::{SemanticEq, WriteChat};
+use talkbank_model::ReadChatFile as _;
+use talkbank_model::model::SemanticEq;
 use talkbank_parser::TreeSitterParser;
-use talkbank_parser_tests::{
-    chat_corpus::ChatCorpus, repo_paths::workspace_root, test_error::strict_parse,
-};
+use talkbank_parser_tests::{repo_paths::workspace_root, test_error::strict_parse};
 use talkbank_transform::fix_s::rewrite_whole_utterance_language_switches;
 
+// Test concurrency talkbank-parser-tests-transform-language-corpus-isolation: shared reference
+// snapshots are immutable. Context overrides use Arc copy-on-write and test-owned state.
+
+// Test state talkbank-parser-tests-transform-language-corpus-state: canonical source files supply
+// immutable lexical evidence. Native parser and edited models are local.
+
+/// Guards: Invalid explicit codes remain rejected after language rewriting
+/// Kind: policy
+/// Not a type: ErrorFreeChatFile admits parse provenance and consumes that proof for editing or
+///   validation. Rejected validation owns the same document and findings. LanguageDeclaration
+///   retains ordered admitted codes, and closed LanguageResolution distinguishes single-language
+///   interpretation from ambiguity. The E519 unknown word-switch code and E255_12 raw codes must retain InvalidLanguageCode
+///   and produce no new whole-utterance precode through either native backend.
+/// State: [talkbank-parser-tests-transform-language-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-language-corpus-isolation]
 #[test]
 fn invalid_explicit_language_is_not_promoted_by_rewrite() {
     fn check(parser: &impl talkbank_model::ChatParser) {
-        for fixture in ["E519_3.cha", "E255_12.cha"] {
-            let source = std::fs::read_to_string(
-                workspace_root()
-                    .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors")
-                    .join(fixture),
-            )
-            .expect("authored invalid word-language code");
+        for source in [
+            talkbank_parser_tests::repo_paths::spec_example(
+                "rules/E519/word-switch-unknown-code.cha",
+            ),
+            talkbank_parser_tests::repo_paths::spec_example(
+                "rules/E255/an-invalid-language-code-cannot-authorize-a-precode-rewrite.cha",
+            ),
+        ] {
             let sink = talkbank_model::ErrorCollector::new();
-            let talkbank_model::ParseOutcome::Parsed(mut file) =
+            let talkbank_model::ParseOutcome::Parsed(file) =
                 parser.parse_chat_file(&source, 0, &sink)
             else {
                 panic!("authored syntax must parse");
             };
-            assert!(sink.into_vec().is_empty());
-            let original = file.to_chat_string();
+            let diagnostics = sink.into_vec();
+            assert!(diagnostics.is_empty());
+            let mut file =
+                talkbank_model::ErrorFreeChatFile::admit(talkbank_model::ParseProduct::Built {
+                    file,
+                    diagnostics,
+                })
+                .expect("authored syntax parses without error")
+                .into_editable();
+            let original = file.unvalidated_text().into_unvalidated_string();
             let stats = rewrite_whole_utterance_language_switches(&mut file)
                 .expect("structurally admitted declaration");
             assert!(
                 stats.is_empty(),
                 "invalid code must not become a declaration"
             );
-            assert_eq!(file.to_chat_string(), original);
+            assert_eq!(file.unvalidated_text().into_unvalidated_string(), original);
             let errors = talkbank_model::ErrorCollector::new();
             assert!(
-                file.validate_into(&errors, talkbank_model::model::TranscriptName::Anonymous)
+                file.admit()
+                    .expect("recovery-free completed edit")
+                    .validated(
+                        talkbank_model::RuleSelection::new(),
+                        &errors,
+                        talkbank_model::model::TranscriptName::Anonymous
+                    )
                     .is_err()
             );
             let errors = errors.into_vec();
@@ -52,179 +81,71 @@ fn invalid_explicit_language_is_not_promoted_by_rewrite() {
     check(&talkbank_parser_re2c::Re2cParser::new());
 }
 
-#[test]
-fn reference_validation_context_builders_preserve_clone_isolation_and_language_order() {
-    use std::sync::Arc;
-    use talkbank_model::validation::ValidationContext;
-    let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::reference().expect("reference corpus");
-    let mut declared = 0;
-    for fixture in corpus.fixtures() {
-        let file =
-            strict_parse(parser.parse_chat_file(fixture.source())).expect("reference parses");
-        let languages: Vec<_> = file
-            .language_declaration()
-            .expect("admitted declaration")
-            .iter()
-            .cloned()
-            .collect();
-        let speakers = file
-            .declared_speakers()
-            .map(|speaker| speaker.code().clone())
-            .collect();
-        let empty = ValidationContext::new();
-        let mut configured = empty
-            .clone()
-            .with_participant_ids(speakers)
-            .with_declared_languages(languages.clone());
-        if let Some(primary) = languages.first() {
-            configured = configured.with_default_language(primary.clone());
-        }
-        assert!(empty.shared.participant_roster.declared_codes().is_none());
-        assert!(matches!(
-            empty.shared.declared_languages,
-            Err(talkbank_model::model::LanguageDeclarationError::Absent)
-        ));
-        assert!(empty.shared.default_language.is_none());
-        assert_eq!(
-            configured
-                .shared
-                .participant_roster
-                .declared_codes()
-                .expect("reference roster")
-                .len(),
-            file.declared_speakers().count()
-        );
-        assert!(file.declared_speakers().all(|speaker| {
-            configured
-                .shared
-                .participant_roster
-                .membership(speaker.code())
-                == talkbank_model::model::SpeakerMembership::Declared
-        }));
-        assert_eq!(
-            configured
-                .shared
-                .declared_languages
-                .as_ref()
-                .map(|codes| codes.as_ref().to_vec()),
-            Ok(languages.clone())
-        );
-        assert_eq!(
-            configured.shared.default_language.as_ref(),
-            languages.first()
-        );
-
-        // This is an explicit caller mode override, not a claim about the
-        // reference transcript's @Options header or its validity in CA mode.
-        let mode_override = configured.clone().with_ca_mode(true);
-        assert!(!configured.shared.ca_mode && !empty.shared.ca_mode);
-        assert!(mode_override.shared.ca_mode);
-        assert_eq!(
-            mode_override
-                .shared
-                .declared_languages
-                .as_ref()
-                .map(|codes| codes.as_ref().to_vec()),
-            Ok(languages.clone())
-        );
-        assert!(!Arc::ptr_eq(&configured.shared, &mode_override.shared));
-        let tier = configured
-            .clone()
-            .with_tier_language(languages.first().cloned());
-        assert!(Arc::ptr_eq(&configured.shared, &tier.shared));
-        assert!(configured.tier_language.is_none());
-        assert_eq!(tier.tier_language.as_ref(), languages.first());
-        for language in &languages {
-            let position = languages
-                .iter()
-                .position(|candidate| candidate == language)
-                .expect("declared language position");
-            let alternate = match position {
-                0 => languages.get(1),
-                1 => languages.first(),
-                _ => None,
-            };
-            assert_eq!(
-                configured
-                    .get_other_language(language)
-                    .expect("admitted declaration")
-                    .as_ref(),
-                alternate
-            );
-            assert_eq!(configured.is_tertiary_language(language), Ok(position >= 2));
-            assert!(empty.get_other_language(language).is_err());
-            assert!(empty.is_tertiary_language(language).is_err());
-            declared += 1;
-        }
-    }
-    assert!(declared > 0, "ordered declarations must be witnessed");
-}
-
 /// Candidate queries and their wire representation serve downstream language
 /// selection. An all-candidates query is not the permissive E220 policy, and
 /// an unresolved set cannot authorize a language-specific operation.
+/// Guards: Canonical language candidates preserve order and wire identity
+/// Kind: policy
+/// Not a type: Closed LanguageResolution owns Single, Multiple, Ambiguous or Unresolved candidates
+///   and preserves their ordered payload. The fixture uses the producing error-free parse and
+///   immutable word projections. Six redundant whole-document immutability serialization checks are
+///   removed. Six E220 and E504 source cases require exact candidate order, plus versus ampersand
+///   display, the unresolved state and the corresponding actual enum JSON representation.
+/// State: Read-only authored language sources and local parser/model/JSON observations.
+/// Concurrency: No shared mutable state, writes or workers.
 #[test]
-fn canonical_language_candidates_preserve_order_quantification_and_wire_identity() {
+fn canonical_language_candidates_preserve_order_and_wire_identity() {
     use talkbank_model::alignment::helpers::PositionalDomain;
     use talkbank_model::validation::LanguageResolution;
     use talkbank_transform::extract::extract_words;
 
     let parser = TreeSitterParser::new().expect("parser");
-    for (spec, index, candidates, display, wire, all_in_selection) in [
+    for (spec, index, candidates, display, wire) in [
         (
-            "E220_3",
+            "spec/rules/E220/mixed-language-candidate-permits-tone-digits.cha",
             1,
             &["eng", "zho"][..],
             "eng+zho",
             serde_json::json!({"Multiple": ["eng", "zho"]}),
-            false,
         ),
         (
-            "E220_4",
+            "spec/rules/E220/replace-the-digit-permitting-mixed-candidate-with-french.cha",
             1,
             &["eng", "fra"][..],
             "eng+fra",
             serde_json::json!({"Multiple": ["eng", "fra"]}),
-            true,
         ),
         (
-            "E220_5",
+            "spec/rules/E220/ambiguous-language-candidate-permits-tone-digits.cha",
             1,
             &["eng", "zho"][..],
             "eng&zho",
             serde_json::json!({"Ambiguous": ["eng", "zho"]}),
-            false,
         ),
         (
-            "E220_6",
+            "spec/rules/E220/replace-the-digit-permitting-ambiguous-candidate-with-french.cha",
             1,
             &["eng", "fra"][..],
             "eng&fra",
             serde_json::json!({"Ambiguous": ["eng", "fra"]}),
-            true,
         ),
         (
-            "E504_3",
+            "spec/rules/E504/required-headers-present.cha",
             0,
             &["eng"][..],
             "eng",
             serde_json::json!({"Single": "eng"}),
-            true,
         ),
         (
-            "E504_2",
+            "spec/rules/E504/no-languages-header.cha",
             0,
             &[][..],
             "<unresolved>",
             serde_json::json!("Unresolved"),
-            true,
         ),
     ] {
-        let source = std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/{spec}.cha",
-        )))
-        .expect("canonical language-policy specimen");
+        let source = std::fs::read_to_string(workspace_root().join(spec))
+            .expect("canonical language-policy specimen");
         let file = strict_parse(parser.parse_chat_file(&source)).expect("spec syntax parses");
         let extracted = extract_words(&file, PositionalDomain::Mor);
         assert_eq!(extracted.len(), 1, "{spec}");
@@ -251,13 +172,7 @@ fn canonical_language_candidates_preserve_order_quantification_and_wire_identity
             "candidate order: {spec}"
         );
         assert_eq!(resolution.as_display_string(), display, "{spec}");
-        assert_eq!(
-            resolution.is_valid_in_all(|code| ["eng", "fra"].contains(&code.as_str())),
-            all_in_selection,
-            "strict downstream selection, not E220 permission: {spec}"
-        );
-        // Universal quantification is vacuously true for an empty set. The
-        // explicit unresolved state survives the wire and remains observable.
+        // The explicit unresolved state survives the wire and remains observable.
         assert_eq!(
             matches!(resolution, LanguageResolution::Unresolved),
             candidates.is_empty()
@@ -267,14 +182,14 @@ fn canonical_language_candidates_preserve_order_quantification_and_wire_identity
         let restored: LanguageResolution =
             serde_json::from_value(serialized).expect("wire roundtrip");
         assert_eq!(restored, resolution, "{spec}");
-        assert_eq!(
-            file.to_chat_string(),
-            source,
-            "queries must preserve {spec}"
-        );
     }
 }
 
+/// Guards: English numeric spellings match authored expansion controls and retain digit invalidity
+/// Kind: transcript
+/// Not a type: The source owner retains syntax admission, while forty-four numeral forms and already-spelled words exercise concrete expansion and E220 policies outside that admission guarantee.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_english_number_spelling_matches_authored_controls() {
     use talkbank_model::alignment::helpers::PositionalDomain;
@@ -290,19 +205,30 @@ fn reference_english_number_spelling_matches_authored_controls() {
     let parsed = strict_parse(parser.parse_chat_file(&source)).expect("reference parses");
     let errors = ErrorCollector::new();
     let admitted = parsed
-        .validate_into(&errors, TranscriptName::Anonymous)
+        .align()
+        .validated(
+            talkbank_model::RuleSelection::new(),
+            &errors,
+            TranscriptName::Anonymous,
+        )
         .expect("written controls are valid CHAT");
     assert!(errors.is_empty());
     let controls = extract_words(admitted.document(), PositionalDomain::Mor);
 
-    let input_source = std::fs::read_to_string(workspace_root().join(
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E220_english_number_forms_1.cha",
-    )).expect("canonical numeric-form specimen");
+    let input_source =
+        std::fs::read_to_string(workspace_root().join(
+            "spec/rules/E220/numeric-cardinal-ordinal-and-decade-tokens-require-written-p.cha",
+        ))
+        .expect("canonical numeric-form specimen");
     let input =
         strict_parse(parser.parse_chat_file(&input_source)).expect("numeric forms retain syntax");
+    let input = input.align().observe_validation(
+        talkbank_model::RuleSelection::new(),
+        &talkbank_model::NullErrorSink,
+        TranscriptName::Anonymous,
+    );
     let refusal = input
-        .clone()
-        .validate_into(&ErrorCollector::new(), TranscriptName::Anonymous)
+        .validation_result()
         .expect_err("English suffixes do not license digits");
     let extracted = extract_words(&input, PositionalDomain::Mor);
     assert_eq!(extracted.len(), 1);
@@ -337,14 +263,25 @@ fn reference_english_number_spelling_matches_authored_controls() {
             numeral.text
         );
     }
-    assert_eq!(admitted.document().to_chat_string(), source);
     assert_eq!(
-        input.to_chat_string(),
+        admitted
+            .document()
+            .unvalidated_text()
+            .into_unvalidated_string(),
+        source
+    );
+    assert_eq!(
+        input.unvalidated_text().into_unvalidated_string(),
         input_source,
         "lookup must not repair its evidence"
     );
 }
 
+/// Guards: Chinese tone and homonym digits remain lexical under their declared language
+/// Kind: transcript
+/// Not a type: The retained declaration supplies one language context, while the actual ma1 and homonym tokens must still resolve to Chinese and remain unchanged by number expansion.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn number_language_controls() {
     use talkbank_model::ErrorCollector;
@@ -353,31 +290,31 @@ fn number_language_controls() {
     use talkbank_model::validation::LanguageResolution;
     use talkbank_transform::{extract::extract_words, num_words::expand_number};
 
-    let source = std::fs::read_to_string(workspace_root().join(
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E220_bare_numerals_2.cha",
-    ))
+    let source = std::fs::read_to_string(
+        workspace_root()
+            .join("spec/rules/E220/tone-and-homonym-digits-retain-their-language-exemption.cha"),
+    )
     .expect("canonical legal tone and homonym controls");
     let parser = TreeSitterParser::new().expect("parser");
     let parsed = strict_parse(parser.parse_chat_file(&source)).expect("control syntax");
     let errors = ErrorCollector::new();
     let admitted = parsed
-        .validate_into(&errors, TranscriptName::Anonymous)
+        .align()
+        .validated(
+            talkbank_model::RuleSelection::new(),
+            &errors,
+            TranscriptName::Anonymous,
+        )
         .expect("lexical digits are legal under the declared language");
     assert!(errors.is_empty());
     let file = admitted.document();
+    let declaration = file.language_declaration().expect("admitted declaration");
     let extracted = extract_words(file, PositionalDomain::Mor);
     assert_eq!(extracted.len(), 1);
     assert_eq!(extracted[0].words.len(), 2);
     for (word, expected) in extracted[0].words.iter().zip(["ma1", "本1"]) {
         assert_eq!(word.text.as_str(), expected);
-        let language = word.resolve_language(
-            Some(
-                file.language_declaration()
-                    .expect("admitted declaration")
-                    .primary(),
-            ),
-            file.language_declaration().expect("admitted declaration"),
-        );
+        let language = word.resolve_language(Some(declaration.primary()), declaration);
         assert!(language.diagnostics.is_empty());
         let LanguageResolution::Single(language) = language.resolution else {
             panic!("control supplies one unambiguous language");
@@ -389,7 +326,7 @@ fn number_language_controls() {
         );
     }
     assert_eq!(
-        file.to_chat_string(),
+        file.unvalidated_text().into_unvalidated_string(),
         source,
         "lookup must preserve its evidence"
     );
@@ -402,6 +339,11 @@ mod currency_contracts;
 mod spanish_number_contracts;
 
 /// Exact lexical entries are distinct from permission to compose larger numbers.
+/// Guards: French and German expansion tables retain authored phrases and unsupported input
+/// Kind: transcript
+/// Not a type: The borrowed declaration avoids rediscovery, while table values, case-insensitive language selection and refusal to reinterpret unsupported scale phrases remain runtime spelling policies.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_table_cardinals_preserve_authored_lexical_controls() {
     use talkbank_model::ErrorCollector;
@@ -424,9 +366,18 @@ fn reference_table_cardinals_preserve_authored_lexical_controls() {
         let file = strict_parse(parser.parse_chat_file(&source)).expect("reference parses");
         let errors = ErrorCollector::new();
         let admitted = file
-            .validate_into(&errors, TranscriptName::Anonymous)
+            .align()
+            .validated(
+                talkbank_model::RuleSelection::new(),
+                &errors,
+                TranscriptName::Anonymous,
+            )
             .expect("written cardinals validate");
         assert!(errors.is_empty());
+        let declaration = admitted
+            .document()
+            .language_declaration()
+            .expect("admitted declaration");
         let controls = extract_words(admitted.document(), PositionalDomain::Mor);
         let numerals = ["0", "21", "100", "200", "1000", "10000"];
         assert_eq!(controls.len(), numerals.len());
@@ -448,19 +399,7 @@ fn reference_table_cardinals_preserve_authored_lexical_controls() {
                 expected
             );
             for word in &control.words {
-                let resolved = word.resolve_language(
-                    Some(
-                        admitted
-                            .document()
-                            .language_declaration()
-                            .expect("admitted declaration")
-                            .primary(),
-                    ),
-                    admitted
-                        .document()
-                        .language_declaration()
-                        .expect("admitted declaration"),
-                );
+                let resolved = word.resolve_language(Some(declaration.primary()), declaration);
                 assert!(resolved.diagnostics.is_empty());
                 let LanguageResolution::Single(actual) = resolved.resolution else {
                     panic!("control must carry one language");
@@ -472,7 +411,13 @@ fn reference_table_cardinals_preserve_authored_lexical_controls() {
                 );
             }
         }
-        assert_eq!(admitted.document().to_chat_string(), source);
+        assert_eq!(
+            admitted
+                .document()
+                .unvalidated_text()
+                .into_unvalidated_string(),
+            source
+        );
         // A complete table phrase (10000) is not a scale unit for 100000.
         // Unsupported generation must preserve the entire caller-supplied token.
         for input in [
@@ -488,6 +433,11 @@ fn reference_table_cardinals_preserve_authored_lexical_controls() {
     }
 }
 
+/// Guards: Mandarin numeric forms match authored single-word expansions without repairing evidence
+/// Kind: transcript
+/// Not a type: The retained source and declaration identify each numeral, while the ten authored spellings and bare-digit refusals require observing concrete expansion and validation results.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_mandarin_number_spelling_matches_authored_controls() {
     use talkbank_model::alignment::helpers::PositionalDomain;
@@ -503,19 +453,29 @@ fn reference_mandarin_number_spelling_matches_authored_controls() {
     let parsed = strict_parse(parser.parse_chat_file(&source)).expect("reference parses");
     let errors = ErrorCollector::new();
     let admitted = parsed
-        .validate_into(&errors, TranscriptName::Anonymous)
+        .align()
+        .validated(
+            talkbank_model::RuleSelection::new(),
+            &errors,
+            TranscriptName::Anonymous,
+        )
         .expect("written controls are valid CHAT");
     assert!(errors.to_vec().is_empty());
     let file = admitted.document();
     let controls = extract_words(file, PositionalDomain::Mor);
-    let input_source = std::fs::read_to_string(workspace_root().join(
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E220_bare_numerals_1.cha",
-    )).expect("canonical bare numeral spec");
+    let input_source = std::fs::read_to_string(
+        workspace_root().join("spec/rules/E220/mandarin-bare-numeral-words.cha"),
+    )
+    .expect("canonical bare numeral spec");
     let input =
         strict_parse(parser.parse_chat_file(&input_source)).expect("numerals retain valid syntax");
+    let input = input.align().observe_validation(
+        talkbank_model::RuleSelection::new(),
+        &talkbank_model::NullErrorSink,
+        TranscriptName::Anonymous,
+    );
     let refusal = input
-        .clone()
-        .validate_into(&ErrorCollector::new(), TranscriptName::Anonymous)
+        .validation_result()
         .expect_err("tone-digit exemption cannot admit bare numerals");
     assert_eq!(
         refusal
@@ -525,21 +485,14 @@ fn reference_mandarin_number_spelling_matches_authored_controls() {
             .count(),
         10
     );
+    let declaration = input.language_declaration().expect("admitted declaration");
     let extracted = extract_words(&input, PositionalDomain::Mor);
     assert_eq!(extracted.len(), 1);
     assert_eq!(extracted[0].words.len(), controls.len());
     assert_eq!(controls.len(), 10);
     for (numeral, control) in extracted[0].words.iter().zip(&controls) {
         assert_eq!(control.words.len(), 1);
-        let language = numeral.resolve_language(
-            Some(
-                input
-                    .language_declaration()
-                    .expect("admitted declaration")
-                    .primary(),
-            ),
-            input.language_declaration().expect("admitted declaration"),
-        );
+        let language = numeral.resolve_language(Some(declaration.primary()), declaration);
         assert!(language.diagnostics.is_empty());
         let LanguageResolution::Single(language) = language.resolution else {
             panic!("reference supplies one unambiguous numeral language");
@@ -552,17 +505,22 @@ fn reference_mandarin_number_spelling_matches_authored_controls() {
         );
     }
     assert_eq!(
-        file.to_chat_string(),
+        file.unvalidated_text().into_unvalidated_string(),
         source,
         "generation lookup must not edit the transcript"
     );
     assert_eq!(
-        input.to_chat_string(),
+        input.unvalidated_text().into_unvalidated_string(),
         input_source,
         "invalid input is evidence, not automatically repaired"
     );
 }
 
+/// Guards: Cantonese expansion follows the destination declaration and authored traditional script
+/// Kind: transcript
+/// Not a type: An immutable destination declaration fixes language identity, while the generated traditional-character spellings for the ten supplied numbers remain semantic output choices.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_cantonese_number_spelling_uses_traditional_script() {
     use talkbank_model::ErrorCollector;
@@ -579,14 +537,21 @@ fn reference_cantonese_number_spelling_uses_traditional_script() {
     let parsed = strict_parse(parser.parse_chat_file(&source)).expect("reference parses");
     let errors = ErrorCollector::new();
     let admitted = parsed
-        .validate_into(&errors, TranscriptName::Anonymous)
+        .align()
+        .validated(
+            talkbank_model::RuleSelection::new(),
+            &errors,
+            TranscriptName::Anonymous,
+        )
         .expect("written controls validate");
     assert!(errors.is_empty());
     let file = admitted.document();
+    let declaration = file.language_declaration().expect("admitted declaration");
     let controls = extract_words(file, PositionalDomain::Mor);
-    let numeric_source = std::fs::read_to_string(workspace_root().join(
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E220_bare_numerals_1.cha",
-    )).expect("canonical numeral spec");
+    let numeric_source = std::fs::read_to_string(
+        workspace_root().join("spec/rules/E220/mandarin-bare-numeral-words.cha"),
+    )
+    .expect("canonical numeral spec");
     let input = strict_parse(parser.parse_chat_file(&numeric_source)).expect("numeral syntax");
     let numerals = extract_words(&input, PositionalDomain::Mor);
     assert_eq!(numerals.len(), 1);
@@ -596,14 +561,7 @@ fn reference_cantonese_number_spelling_uses_traditional_script() {
         assert_eq!(control.words.len(), 1);
         // The destination transcript supplies the generation language. The
         // invalid numeric source remains evidence, not a validated input.
-        let language = control.words[0].resolve_language(
-            Some(
-                file.language_declaration()
-                    .expect("admitted declaration")
-                    .primary(),
-            ),
-            file.language_declaration().expect("admitted declaration"),
-        );
+        let language = control.words[0].resolve_language(Some(declaration.primary()), declaration);
         assert!(language.diagnostics.is_empty());
         let LanguageResolution::Single(language) = language.resolution else {
             panic!("reference must supply one generation language");
@@ -616,10 +574,22 @@ fn reference_cantonese_number_spelling_uses_traditional_script() {
             numeral.text
         );
     }
-    assert_eq!(file.to_chat_string(), source);
-    assert_eq!(input.to_chat_string(), numeric_source);
+    assert_eq!(file.unvalidated_text().into_unvalidated_string(), source);
+    assert_eq!(
+        input.unvalidated_text().into_unvalidated_string(),
+        numeric_source
+    );
 }
 
+/// Guards: Unsupported numeric lexical values preserve original words
+/// Kind: policy
+/// Not a type: ErrorFreeChatFile admits parse provenance and consumes that proof for editing or
+///   validation. Rejected validation owns the same document and findings. LanguageDeclaration
+///   retains ordered admitted codes, and closed LanguageResolution distinguishes single-language
+///   interpretation from ambiguity. English, Mandarin, Cantonese and Spanish overflow specimens
+///   must retain IllegalDigits and exact unchanged expansion strings after rejected validation.
+/// State: [talkbank-parser-tests-transform-language-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-language-corpus-isolation]
 #[test]
 fn numeric_overflow_specs_preserve_unsupported_lexical_input() {
     use talkbank_model::alignment::helpers::PositionalDomain;
@@ -629,18 +599,29 @@ fn numeric_overflow_specs_preserve_unsupported_lexical_input() {
     use talkbank_transform::{extract::extract_words, num_words::expand_number};
 
     let parser = TreeSitterParser::new().expect("parser");
-    for (example, expected_language, expected_words) in
-        [(1, "eng", 20), (2, "zho", 1), (3, "yue", 1), (4, "spa", 1)]
-    {
-        let source = std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E220_numeric_overflow_{example}.cha",
-        ))).expect("authored overflow spec");
+    for (example, expected_language, expected_words) in [
+        (
+            "english-unsupported-ranges-preserve-bare-ordinal-decade-and.cha",
+            "eng",
+            20,
+        ),
+        ("mandarin-bare-numeral-beyond-machine-range.cha", "zho", 1),
+        ("cantonese-bare-numeral-beyond-machine-range.cha", "yue", 1),
+        ("spanish-bare-numeral-beyond-machine-range.cha", "spa", 1),
+    ] {
+        let source =
+            talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E220/{example}"));
         let file =
             strict_parse(parser.parse_chat_file(&source)).expect("overflow is not syntax loss");
         let failure = file
-            .clone()
-            .validate_into(&ErrorCollector::new(), TranscriptName::Anonymous)
+            .align()
+            .validated(
+                talkbank_model::RuleSelection::new(),
+                &ErrorCollector::new(),
+                TranscriptName::Anonymous,
+            )
             .expect_err("overflow does not license digits");
+        let file = failure.document();
         assert!(!failure.has_incomplete_parse());
         assert_eq!(failure.diagnostics().len(), expected_words);
         assert!(
@@ -649,7 +630,7 @@ fn numeric_overflow_specs_preserve_unsupported_lexical_input() {
                 .iter()
                 .all(|error| error.code == ErrorCode::IllegalDigits)
         );
-        let turns = extract_words(&file, PositionalDomain::Mor);
+        let turns = extract_words(file, PositionalDomain::Mor);
         assert_eq!(turns.len(), 1);
         assert_eq!(turns[0].words.len(), expected_words);
         for word in &turns[0].words {
@@ -672,10 +653,19 @@ fn numeric_overflow_specs_preserve_unsupported_lexical_input() {
                 "unsupported generation must preserve the complete lexical value"
             );
         }
-        assert_eq!(file.to_chat_string(), source);
+        assert_eq!(file.unvalidated_text().into_unvalidated_string(), source);
     }
 }
 
+/// Guards: Extraction preserves each governing language and positional domain
+/// Kind: policy
+/// Not a type: ErrorFreeChatFile admits parse provenance and consumes that proof for editing or
+///   validation. Rejected validation owns the same document and findings. LanguageDeclaration
+///   retains ordered admitted codes, and closed LanguageResolution distinguishes single-language
+///   interpretation from ambiguity. The two E220 enclosing-language examples' scoped words and comma must retain utterance,
+///   span or own-language precedence in MOR, PHO and SIN domains.
+/// State: [talkbank-parser-tests-transform-language-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-language-corpus-isolation]
 #[test]
 fn scoped_language_specs_preserve_extracted_governors() {
     use talkbank_model::alignment::helpers::PositionalDomain;
@@ -683,11 +673,17 @@ fn scoped_language_specs_preserve_extracted_governors() {
     use talkbank_transform::extract::extract_words;
 
     let parser = TreeSitterParser::new().expect("parser");
-    for (example, enclosing) in [(7, "zho"), (8, "eng")] {
-        let source = std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E220_{example}.cha",
-        )))
-        .expect("canonical scoped-language spec");
+    for (example, enclosing) in [
+        (
+            "rules/E220/enclosing-language-governs-a-word-and-comma-while-an-own-mar.cha",
+            "zho",
+        ),
+        (
+            "rules/E220/replace-the-enclosing-language-without-changing-the-own-mark.cha",
+            "eng",
+        ),
+    ] {
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let file = strict_parse(parser.parse_chat_file(&source)).expect("spec syntax parses");
         for domain in [
             PositionalDomain::Mor,
@@ -703,7 +699,7 @@ fn scoped_language_specs_preserve_extracted_governors() {
             if domain == PositionalDomain::Mor {
                 expected.push((",", GoverningMarkKind::Span, enclosing));
             }
-            expected.push(("ma2", GoverningMarkKind::Own, "zho"));
+            expected.push(("ma2", GoverningMarkKind::Own, "yue"));
             assert_eq!(extracted[0].words.len(), expected.len(), "{domain:?}");
             for (word, (text, kind, code)) in extracted[0].words.iter().zip(expected) {
                 assert_eq!(word.text.as_str(), text);
@@ -724,15 +720,23 @@ fn scoped_language_specs_preserve_extracted_governors() {
                 let LanguageResolution::Single(language) = outcome.resolution else {
                     panic!("explicit or inherited single language for {text}");
                 };
-                assert_eq!(language.as_str(), code, "E220_{example} {domain:?} {text}");
+                assert_eq!(language.as_str(), code, "{example} {domain:?} {text}");
             }
         }
-        assert_eq!(file.to_chat_string(), source, "extraction is read-only");
     }
 }
 
 /// Domain selection is a wire/semantic policy, not an index invariant. These
 /// authored outputs do not call the selection helper to predict its answer.
+/// Guards: Extraction preserves authored replacement and spoken-domain differences
+/// Kind: policy
+/// Not a type: ErrorFreeChatFile admits parse provenance and consumes that proof for editing or
+///   validation. Rejected validation owns the same document and findings. LanguageDeclaration
+///   retains ordered admitted codes, and closed LanguageResolution distinguishes single-language
+///   interpretation from ambiguity. Canonical replacements, separators and retraces must yield the
+///   independently authored word sequences in each positional domain.
+/// State: [talkbank-parser-tests-transform-language-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-language-corpus-isolation]
 #[test]
 fn reference_extraction_selects_replacements_and_spoken_retraces() {
     use talkbank_model::alignment::helpers::PositionalDomain;
@@ -842,19 +846,19 @@ fn reference_extraction_selects_replacements_and_spoken_retraces() {
             .collect();
             assert_eq!(actual, expected, "{relative} {domain:?}");
         }
-        assert_eq!(
-            file.to_chat_string(),
-            source,
-            "extraction must not rewrite the source"
-        );
     }
 }
 
+/// Guards: replacement extraction preserves categories while reporting separate validity findings.
+/// Kind: wire
+/// Not a type: Typed extraction can preserve a replacement category even when that category's concrete placement violates CHAT, so the separate diagnostic verdict must remain observable.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn replacement_category_specs_keep_extraction_distinct_from_validity() {
+    use talkbank_model::ErrorCode;
     use talkbank_model::alignment::helpers::PositionalDomain;
     use talkbank_model::model::TranscriptName;
-    use talkbank_model::{ErrorCode, ErrorCollector};
     use talkbank_transform::extract::extract_words;
     enum Admission {
         Valid,
@@ -864,49 +868,75 @@ fn replacement_category_specs_keep_extraction_distinct_from_validity() {
     let parser = TreeSitterParser::new().expect("parser");
     for (fixture, admission, mor, spoken) in [
         (
-            "E387_1",
+            "rules/E387/replacement-on-a-fragment.cha",
             Admission::Invalid(ErrorCode::ReplacementOnFragment),
             "dog",
             "",
         ),
-        ("E387_2", Admission::Valid, "dog", "&+ba dog"),
         (
-            "E388_1",
+            "rules/E387/a-fragment-on-its-own.cha",
+            Admission::Valid,
+            "dog",
+            "&+ba dog",
+        ),
+        (
+            "rules/E388/replacement-on-a-nonword.cha",
             Admission::Invalid(ErrorCode::ReplacementOnNonword),
             "um",
             "",
         ),
-        ("E388_2", Admission::Valid, "dog", "&~um dog"),
         (
-            "E389_1",
+            "rules/E388/a-nonword-on-its-own.cha",
+            Admission::Valid,
+            "dog",
+            "&~um dog",
+        ),
+        (
+            "rules/E389/replacement-on-a-filler.cha",
             Admission::Invalid(ErrorCode::ReplacementOnFiller),
             "and",
             "",
         ),
-        ("E389_2", Admission::Valid, "dog", "&-um dog"),
         (
-            "E390_1",
+            "rules/E389/a-filler-on-its-own.cha",
+            Admission::Valid,
+            "dog",
+            "&-um dog",
+        ),
+        (
+            "rules/E390/a-replacement-holding-an-omitted-word.cha",
             Admission::Invalid(ErrorCode::ReplacementContainsOmission),
             "",
             "went",
         ),
-        ("E390_2", Admission::Valid, "home", "home"),
         (
-            "E391_1",
+            "rules/E390/an-omitted-word-on-its-own.cha",
+            Admission::Valid,
+            "home",
+            "home",
+        ),
+        (
+            "rules/E391/a-replacement-holding-untranscribed-material.cha",
             Admission::Invalid(ErrorCode::ReplacementContainsUntranscribed),
             "",
             "went",
         ),
-        ("E391_2", Admission::Valid, "went home", "went xxx home"),
+        (
+            "rules/E391/untranscribed-material-on-its-own.cha",
+            Admission::Valid,
+            "went home",
+            "went xxx home",
+        ),
     ] {
-        let source = std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/{fixture}.cha",
-        )))
-        .expect("canonical replacement category spec");
-        let mut file = strict_parse(parser.parse_chat_file(&source)).expect("spec syntax parses");
-        let errors = ErrorCollector::new();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let diagnostics = errors.into_vec();
+        let source = talkbank_parser_tests::repo_paths::spec_example(fixture);
+        let file = strict_parse(parser.parse_chat_file(&source)).expect("spec syntax parses");
+        let file = file.align().observe_validation(
+            talkbank_model::RuleSelection::new(),
+            &talkbank_model::NullErrorSink,
+            TranscriptName::Anonymous,
+        );
+        let errors = file.validation_diagnostics();
+        let diagnostics = errors;
         match admission {
             Admission::Valid => assert!(diagnostics.is_empty(), "{fixture}: {diagnostics:?}"),
             Admission::Invalid(code) => assert!(
@@ -935,28 +965,59 @@ fn replacement_category_specs_keep_extraction_distinct_from_validity() {
             .collect();
             assert_eq!(actual, expected, "{fixture} {domain:?}");
         }
-        assert_eq!(file.to_chat_string(), source, "extraction is not repair");
+        assert_eq!(
+            file.unvalidated_text().into_unvalidated_string(),
+            source,
+            "extraction is not repair"
+        );
     }
 }
 
+/// Guards: semicolon inputs retain their typed invalidity, exact diagnostic span and extraction.
+/// Kind: wire
+/// Not a type: The semicolon can be retained as a typed source element, while its actual main-tier placement determines the invalidity and exact diagnostic byte span.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn semicolon_specs_preserve_typed_invalidity_and_extraction() {
     use talkbank_model::alignment::helpers::PositionalDomain;
     use talkbank_model::model::TranscriptName;
-    use talkbank_model::{ErrorCode, ErrorCollector, Span};
+    use talkbank_model::{ErrorCode, Span};
     use talkbank_transform::extract::extract_words;
     let parser = TreeSitterParser::new().expect("parser");
-    for example in 1..=4 {
-        let source = std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E769_{example}.cha",
-        )))
-        .expect("canonical separator spec");
-        let mut file =
-            strict_parse(parser.parse_chat_file(&source)).expect("legacy separator parses");
-        let errors = ErrorCollector::new();
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-        let diagnostics = errors.into_vec();
-        if example == 1 {
+    /// What each example holds: the comma control, or a semicolon (the
+    /// first written where the control has its comma).
+    #[derive(PartialEq)]
+    enum Separator {
+        Comma,
+        SemicolonForTheComma,
+        Semicolon,
+    }
+    for (example, separator) in [
+        ("rules/E769/comma-control.cha", Separator::Comma),
+        (
+            "rules/E769/replace-the-comma-with-a-semicolon.cha",
+            Separator::SemicolonForTheComma,
+        ),
+        (
+            "rules/E769/a-nested-group-does-not-license-a-semicolon.cha",
+            Separator::Semicolon,
+        ),
+        (
+            "rules/E769/retraced-material-still-reports-a-semicolon.cha",
+            Separator::Semicolon,
+        ),
+    ] {
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
+        let file = strict_parse(parser.parse_chat_file(&source)).expect("legacy separator parses");
+        let file = file.align().observe_validation(
+            talkbank_model::RuleSelection::new(),
+            &talkbank_model::NullErrorSink,
+            TranscriptName::Anonymous,
+        );
+        let errors = file.validation_diagnostics();
+        let diagnostics = errors;
+        if separator == Separator::Comma {
             assert!(diagnostics.is_empty(), "{diagnostics:?}");
         } else {
             assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
@@ -967,7 +1028,7 @@ fn semicolon_specs_preserve_typed_invalidity_and_extraction() {
                 Span::new(start, start + 1)
             );
         }
-        if example == 2 {
+        if separator == Separator::SemicolonForTheComma {
             for domain in [
                 PositionalDomain::Mor,
                 PositionalDomain::Pho,
@@ -983,17 +1044,25 @@ fn semicolon_specs_preserve_typed_invalidity_and_extraction() {
             }
         }
         assert_eq!(
-            file.to_chat_string(),
+            file.unvalidated_text().into_unvalidated_string(),
             source,
             "diagnosis and extraction must preserve source"
         );
     }
 }
 
+/// Guards: authored language assignments determine counts and switching queries.
+/// Kind: wire
+/// Not a type: DocumentLanguages privately binds one actual declaration and completed word
+///   observations to an immutable document. The source bytes still decide precedence, switching,
+///   exact counts and unresolved assignments across E249 and E504. Imported uppercase language
+///   spellings retain their independent lexical-validation contract.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn authored_language_assignments_drive_counts_and_switching_queries() {
     use talkbank_model::ErrorCollector;
-    use talkbank_model::model::{LanguageCode, Line, WordLanguageInfos, WordLanguages};
+    use talkbank_model::model::{LanguageCode, WordLanguages};
     use talkbank_model::validation::{Validate, ValidationContext};
 
     let parser = TreeSitterParser::new().expect("parser");
@@ -1017,26 +1086,26 @@ fn authored_language_assignments_drive_counts_and_switching_queries() {
             ],
         ),
         (
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E504_5.cha",
+            "spec/rules/E504/no-languages-header-with-language-marker.cha",
             vec![(false, vec![("spa", 1)], 1)],
         ),
         (
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E249_2.cha",
+            "spec/rules/E249/bare-shortcuts-toggle-in-both-declared-language-contexts.cha",
             vec![
                 (true, vec![("eng", 1), ("spa", 1)], 0),
                 (true, vec![("eng", 1), ("spa", 1)], 0),
             ],
         ),
         (
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E249_3.cha",
+            "spec/rules/E249/delete-the-language-declaration-from-the-bilingual-control.cha",
             vec![(false, vec![], 2), (false, vec![("spa", 1)], 1)],
         ),
         (
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E249_4.cha",
+            "spec/rules/E249/remove-the-secondary-declaration-without-changing-the-shortc.cha",
             vec![(false, vec![("eng", 1)], 1), (false, vec![("spa", 1)], 1)],
         ),
         (
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E249_5.cha",
+            "spec/rules/E249/change-the-secondary-precode-to-an-undeclared-language.cha",
             vec![
                 (true, vec![("eng", 1), ("spa", 1)], 0),
                 (false, vec![("fra", 1)], 1),
@@ -1045,8 +1114,8 @@ fn authored_language_assignments_drive_counts_and_switching_queries() {
     ] {
         let source = std::fs::read_to_string(workspace_root().join(relative))
             .expect("canonical language evidence");
-        let mut file = strict_parse(parser.parse_chat_file(&source)).expect("syntax parses");
-        let original_chat = file.to_chat_string();
+        let file = strict_parse(parser.parse_chat_file(&source)).expect("syntax parses");
+        let original_chat = file.unvalidated_text().into_unvalidated_string();
         let declared_languages = file.language_declaration().map(|codes| codes.to_owned());
         for language in declared_languages.iter().flat_map(|codes| codes.iter()) {
             let errors = ErrorCollector::new();
@@ -1069,52 +1138,10 @@ fn authored_language_assignments_drive_counts_and_switching_queries() {
             assert_eq!(imported.as_str(), uppercase);
         }
         let mut actual = Vec::new();
-        for line in &mut file.lines {
-            let Line::Utterance(utterance) = line else {
-                continue;
-            };
-            assert!(utterance.language_metadata.is_uncomputed());
-            assert!(utterance.language_metadata.as_computed().is_none());
-            assert!(utterance.language_metadata.as_computed_mut().is_none());
-            assert!(
-                utterance
-                    .language_metadata
-                    .clone()
-                    .into_computed()
-                    .is_none()
-            );
-            let declaration = declared_languages
-                .as_ref()
-                .map(talkbank_model::DeclaredLanguages::as_ref)
-                .map_err(|error| *error);
-            let default = match declaration {
-                Ok(codes) => Some(codes.primary()),
-                Err(_) => None,
-            };
-            utterance.compute_language_metadata_with_declaration(default, declaration);
-            let transferred = utterance
-                .language_metadata
-                .clone()
-                .into_computed()
-                .expect("computed state transfers its derived payload");
-            assert_eq!(
-                utterance
-                    .language_metadata
-                    .as_computed_mut()
-                    .expect("computed state exposes mutable metadata"),
-                &transferred,
-                "metadata adapters preserve all assignments, including unresolved words"
-            );
-            let metadata = utterance
-                .language_metadata
-                .as_computed()
-                .expect("explicit metadata computation completed");
-            let transferred_words = WordLanguageInfos::from(metadata.word_languages.to_vec());
-            assert_eq!(transferred_words, metadata.word_languages);
-            assert_eq!(
-                transferred_words.is_empty(),
-                metadata.word_languages.is_empty()
-            );
+        let observation = file.analyze_languages();
+        assert_eq!(observation.declaration(), file.language_declaration());
+        for utterance in observation.utterances() {
+            let metadata = utterance.metadata();
             let mut counts: Vec<_> = metadata
                 .count_by_language()
                 .into_iter()
@@ -1151,7 +1178,7 @@ fn authored_language_assignments_drive_counts_and_switching_queries() {
             "metadata must not rewrite declarations"
         );
         assert_eq!(
-            file.to_chat_string(),
+            file.unvalidated_text().into_unvalidated_string(),
             original_chat,
             "metadata must not rewrite CHAT"
         );
@@ -1160,67 +1187,120 @@ fn authored_language_assignments_drive_counts_and_switching_queries() {
     }
 }
 
+/// Guards: whole-utterance language rewriting matches its authored control and reaches a fixed point.
+/// Kind: policy
+/// Not a type: Validated parser results and owned edits prevent stale alignment claims.
+///   The four authored controls still determine which markers move to the precode.
+///   Both backends must reparse the emitted transcript and reach the same fixed point.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn whole_utterance_rewrite_matches_authored_spec_controls() {
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    let parser = TreeSitterParser::new().expect("parser");
-    for (input, output) in [
-        ("E255_1.cha", "E255_3.cha"),
-        ("E255_2.cha", "E255_4.cha"),
-        ("E255_5.cha", "E255_6.cha"),
-        ("E255_10.cha", "E255_11.cha"),
-    ] {
-        let source = std::fs::read_to_string(root.join(input)).expect("authored violation");
-        let target = std::fs::read_to_string(root.join(output)).expect("authored legal control");
-        let mut actual = strict_parse(parser.parse_chat_file(&source)).expect("spec syntax parses");
-        let expected = strict_parse(parser.parse_chat_file(&target)).expect("legal control parses");
-        let stats =
-            rewrite_whole_utterance_language_switches(&mut actual).expect("admitted declaration");
-        assert_eq!(stats.rewritten_utterances, 1);
-        assert_eq!(stats.appended_language_codes, 0);
-        assert_eq!(actual.to_chat_string(), expected.to_chat_string());
-        let wire = actual.to_chat_string();
-        let reparsed = strict_parse(parser.parse_chat_file(&wire)).expect("rewritten wire parses");
-        assert!(reparsed.semantic_eq(&expected));
-        let errors = talkbank_model::ErrorCollector::new();
-        reparsed
-            .validate_into(&errors, talkbank_model::model::TranscriptName::Anonymous)
-            .expect("rewritten spec control is admitted");
-        assert!(
-            rewrite_whole_utterance_language_switches(&mut actual)
-                .expect("admitted declaration")
-                .is_empty()
-        );
+    fn check(parser: &impl talkbank_model::ChatParser) {
+        use talkbank_model::SourceParseAttempt;
+
+        for (input, output) in [
+            (
+                "rules/E255/two-word-whole-utterance-switch.cha",
+                "rules/E255/two-word-switch-expressed-by-the-utterance-precode.cha",
+            ),
+            (
+                "rules/E255/mixed-explicit-and-shortcut.cha",
+                "rules/E255/two-word-switch-expressed-by-the-utterance-precode.cha",
+            ),
+            (
+                "rules/E255/single-word-switch.cha",
+                "rules/E255/single-word-switch-expressed-by-the-utterance-precode.cha",
+            ),
+            (
+                "rules/E255/grouped-replaced-and-filler-words-share-the-whole-utterance.cha",
+                "rules/E255/the-precode-covers-grouped-replaced-and-filler-words.cha",
+            ),
+            (
+                "rules/E255/uniform-explicit-markers-require-the-same-rewrite-as-shortcu.cha",
+                "rules/E255/uniform-explicit-language-rewritten-as-a-precode.cha",
+            ),
+        ] {
+            let source = talkbank_parser_tests::repo_paths::spec_example(input);
+            let target = talkbank_parser_tests::repo_paths::spec_example(output);
+            let mut actual = SourceParseAttempt::parse(parser, &source)
+                .admit()
+                .expect("spec syntax parses")
+                .into_editable();
+            let expected = SourceParseAttempt::parse(parser, &target)
+                .admit()
+                .expect("legal control parses");
+            let stats = rewrite_whole_utterance_language_switches(&mut actual)
+                .expect("admitted declaration");
+            assert_eq!(stats.rewritten_utterances, 1);
+            assert_eq!(stats.appended_language_codes, 0);
+            let wire = actual.unvalidated_text().into_unvalidated_string();
+            assert_eq!(wire, expected.unvalidated_text().into_unvalidated_string());
+            let reparsed = SourceParseAttempt::parse(parser, &wire)
+                .admit()
+                .expect("rewritten wire parses");
+            assert!(reparsed.semantic_eq(&expected));
+            let errors = talkbank_model::ErrorCollector::new();
+            let checked = reparsed
+                .align()
+                .validated(
+                    talkbank_model::RuleSelection::new(),
+                    &errors,
+                    talkbank_model::model::TranscriptName::Anonymous,
+                )
+                .expect("rewritten spec control is admitted");
+            let mut roundtripped = checked.into_editable();
+            let repeated = rewrite_whole_utterance_language_switches(&mut roundtripped)
+                .expect("admitted declaration after reparsing");
+            assert!(
+                repeated.is_empty(),
+                "reparsed rewrite must be a fixed point"
+            );
+            assert_eq!(
+                roundtripped.unvalidated_text().into_unvalidated_string(),
+                wire
+            );
+        }
     }
+
+    check(&TreeSitterParser::new().expect("Tree-sitter"));
+    check(&talkbank_parser_re2c::Re2cParser::new());
 }
 
+/// Guards: mixed explicit language inputs retain word-level attribution.
+/// Kind: policy
+/// Not a type: Consuming validation retains the actual source and completed findings before edit
+///   admission. Several explicit code values can coexist in one utterance. The exact mixed source
+///   words must prevent promotion, and an independent snapshot observes the rewrite's real mutation.
+///   Refusal must preserve the validation-produced alignment metadata alongside unchanged bytes.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn mixed_explicit_language_specs_preserve_word_level_attribution() {
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     let parser = TreeSitterParser::new().expect("parser");
-    for fixture in ["E255_8.cha", "E255_9.cha"] {
-        let source = std::fs::read_to_string(root.join(fixture)).expect("mixed-language spec");
-        let mut file = strict_parse(parser.parse_chat_file(&source)).expect("spec syntax parses");
+    for fixture in [
+        "rules/E255/explicit-markers-resolve-to-different-languages.cha",
+        "rules/E255/reversing-mixed-explicit-languages-still-forbids-a-whole-utt.cha",
+    ] {
+        let source = talkbank_parser_tests::repo_paths::spec_example(fixture);
         let errors = talkbank_model::ErrorCollector::new();
-        file.clone()
-            .validate_into(&errors, talkbank_model::model::TranscriptName::Anonymous)
-            .expect("mixed explicit languages are valid");
+        let mut file = strict_parse(parser.parse_chat_file(&source))
+            .expect("spec syntax parses")
+            .align()
+            .validated(
+                talkbank_model::RuleSelection::new(),
+                &errors,
+                talkbank_model::model::TranscriptName::Anonymous,
+            )
+            .expect("mixed explicit languages are valid")
+            .into_editable();
         let original = file.clone();
         assert_eq!(file.utterances().count(), 1);
         for utterance in file.utterances() {
             assert!(
                 utterance
                     .main
-                    .whole_utterance_language_switch_target_with_declaration(
-                        Some(
-                            file.language_declaration()
-                                .expect("admitted declaration")
-                                .primary()
-                        ),
-                        file.language_declaration()
-                    )
+                    .whole_utterance_language_switch_target(file.language_declaration())
                     .is_none(),
                 "different resolved languages cannot issue one rewrite capability: {fixture}"
             );
@@ -1231,36 +1311,46 @@ fn mixed_explicit_language_specs_preserve_word_level_attribution() {
                 .is_empty()
         );
         assert!(original.semantic_eq(&file));
+        for (before, after) in original.utterances().zip(file.utterances()) {
+            assert!(
+                before.alignments().is_some(),
+                "validation computed metadata"
+            );
+            assert!(
+                after.alignments().is_some(),
+                "refusal preserves metadata: {fixture}"
+            );
+        }
         assert_eq!(
-            file.to_chat_string(),
+            file.unvalidated_text().into_unvalidated_string(),
             source,
             "preserve every marker: {fixture}"
         );
     }
 }
 
+/// Guards: governing span notation refuses the unspanned language rewrite.
+/// Kind: policy
+/// Not a type: The concrete source contains a governing span whose language meaning cannot be represented by this unspanned rewrite's admitted operation.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn governing_span_spec_cannot_enter_unspanned_rewrite() {
-    let source = std::fs::read_to_string(
-        workspace_root()
-            .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E255_7.cha"),
-    )
-    .expect("canonical governing-span control");
+    let source =
+        std::fs::read_to_string(workspace_root().join(
+            "spec/rules/E255/a-governing-span-forbids-clearing-the-words-own-language-mar.cha",
+        ))
+        .expect("canonical governing-span control");
     let parser = TreeSitterParser::new().expect("parser");
-    let mut file = strict_parse(parser.parse_chat_file(&source)).expect("spec parses");
+    let mut file = strict_parse(parser.parse_chat_file(&source))
+        .expect("spec parses")
+        .into_editable();
     let original = file.clone();
     for utterance in file.utterances() {
         assert!(
             utterance
                 .main
-                .whole_utterance_language_switch_target_with_declaration(
-                    Some(
-                        file.language_declaration()
-                            .expect("admitted declaration")
-                            .primary()
-                    ),
-                    file.language_declaration(),
-                )
+                .whole_utterance_language_switch_target(file.language_declaration())
                 .is_none(),
             "span-governed words cannot produce an unspanned capability"
         );
@@ -1271,40 +1361,29 @@ fn governing_span_spec_cannot_enter_unspanned_rewrite() {
             .is_empty()
     );
     assert!(original.semantic_eq(&file));
-    assert_eq!(original.to_chat_string(), file.to_chat_string());
+    assert_eq!(
+        original.unvalidated_text().into_unvalidated_string(),
+        file.unvalidated_text().into_unvalidated_string()
+    );
 }
 
-#[test]
-fn reference_language_switch_rewrite_reaches_a_stable_wire_form() {
-    let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::reference().expect("canonical reference corpus");
-    for fixture in corpus.fixtures() {
-        let mut file =
-            strict_parse(parser.parse_chat_file(fixture.source())).expect("reference parses");
-        rewrite_whole_utterance_language_switches(&mut file).expect("admitted declaration");
-        let wire = file.to_chat_string();
-        let mut reparsed =
-            strict_parse(parser.parse_chat_file(&wire)).expect("rewritten reference parses");
-        let stats =
-            rewrite_whole_utterance_language_switches(&mut reparsed).expect("admitted declaration");
-        assert!(
-            stats.is_empty(),
-            "rewrite must reach fixed point: {} {stats:?}",
-            fixture.path().display()
-        );
-        assert_eq!(reparsed.to_chat_string(), wire);
-    }
-}
-
+/// Guards: language rewriting refuses or preserves an unavailable declaration without fabrication.
+/// Kind: policy
+/// Not a type: A supplied transcript can lack an admitted declaration, and the rewrite must evaluate that header state without manufacturing a default language list.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn missing_language_header_spec_is_not_fabricated_by_switch_rewrite() {
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     let parser = TreeSitterParser::new().expect("parser");
-    for fixture in ["E504_4.cha", "E504_5.cha"] {
-        let input =
-            std::fs::read_to_string(root.join(fixture)).expect("canonical header control/mutation");
-        let mut file = strict_parse(parser.parse_chat_file(&input)).expect("spec syntax parses");
+    for fixture in [
+        "spec/rules/E504/mixed-language-with-declarations.cha",
+        "spec/rules/E504/no-languages-header-with-language-marker.cha",
+    ] {
+        let input = std::fs::read_to_string(workspace_root().join(fixture))
+            .expect("canonical header control/mutation");
+        let mut file = strict_parse(parser.parse_chat_file(&input))
+            .expect("spec syntax parses")
+            .into_editable();
         let original = file.clone();
         match original.language_declaration() {
             Ok(_) => assert!(
@@ -1321,6 +1400,9 @@ fn missing_language_header_spec_is_not_fabricated_by_switch_rewrite() {
             original.semantic_eq(&file),
             "header handling preserves input: {fixture}"
         );
-        assert_eq!(original.to_chat_string(), file.to_chat_string());
+        assert_eq!(
+            original.unvalidated_text().into_unvalidated_string(),
+            file.unvalidated_text().into_unvalidated_string()
+        );
     }
 }

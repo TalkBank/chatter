@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng, spa
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	unintelligible-slot-marked-only-on-the-sidecar, audio
+*CHI:	hello xxx world .
+%wor:	hello 0_100 xxx@s:spa 100_200 world 200_300 .
+@End

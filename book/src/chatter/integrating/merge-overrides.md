@@ -12,7 +12,7 @@ copy of the pending evidence. The Rust owner is
 
 ## File format
 
-The document contains `schema_version = 2` and session-keyed tables.
+The document contains `schema_version = 3` and session-keyed tables.
 Session IDs are strings, not bound recording identities. Quote a TOML key
 when it contains characters requiring quoting.
 
@@ -20,7 +20,7 @@ This complete synthetic example demonstrates the wire shape, not an actual
 speaker decision:
 
 ```toml
-schema_version = 2
+schema_version = 3
 
 [session-demo]
 mode = "explicit"
@@ -28,6 +28,7 @@ adult_roles = { PAR1 = { code = "INV", tag = "Investigator" } }
 mapping = { PAR0 = "drop", PAR1 = "rename" }
 operator = "operator"
 decided_at = "2026-01-01T12:00:00-05:00"
+engine = "deterministic"
 note = "Synthetic example only"
 ```
 
@@ -44,7 +45,7 @@ note = "Synthetic example only"
 | `margin` | Optional numeric value; numeric infinity can represent positive winner/zero runner-up |
 | `note` | Optional string; absent and explicitly empty remain distinct |
 | `flags` | String array, empty by default; not a typed flag enum |
-| `engine` | Defaults to `deterministic`; alternative `llm` |
+| `engine` | Required: `deterministic` or `llm`. It is never defaulted |
 | `judgment` | Optional judgment provenance; engine/provenance coupling is not type-enforced here |
 
 Score and margin fields are raw wire numbers, not the checked lexical-evidence
@@ -117,13 +118,21 @@ input separately when that evidence is needed.
 
 ## Future schema changes
 
-Version one is unsupported; version two uses per-speaker `adult_roles`.
-Do not automatically convert older decisions by inventing role assignments.
-Retain the original and arrange an explicit migration or fresh review appropriate
-to its evidence.
+The reader supports version three only. It reads the top-level
+`schema_version` before any other field, and refuses a file that states
+another version, or none, with a message that names the version found and the
+version supported. Version three requires `engine` on every record and
+`merge_applicable` in recorded judgment provenance; version two wrote
+deterministic records without `engine`, so a version-two file is refused by
+its version and never read as a version-three body with fields missing.
+Version one predates per-speaker `adult_roles`.
 
-Backward-compatible defaults do not establish universal cross-version
-compatibility. Verify each reader/writer pair before claiming it. The override
+Do not automatically convert older decisions by inventing role assignments or
+provenance. Retain the original and arrange an explicit migration or fresh
+review appropriate to its evidence.
+
+Every decision records its engine explicitly; a judgment also records its
+merge-applicable verdict. Missing historical provenance is rejected. The override
 type does not currently export a generated JSON Schema; the CHAT model's
 [JSON Schema](json-schema.md) is not an override-file validator.
 

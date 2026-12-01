@@ -42,16 +42,6 @@ pub fn run_validation_runtime(
     // reaches, so it changes the diagnostics that exist.
     let rule_selection = talkbank_model::RuleSelection::new().with_linkers(rules.linkers);
 
-    // WHAT IS SHOWN: `--suppress` hides computed diagnostics from the reader.
-    // It is applied once, inside the worker, at the boundary where results are
-    // handed to this runtime, so the worker's tallies already reflect it and
-    // nothing filters events afterwards. Named `display_policy` because
-    // `presentation` here is the output SURFACE (text, JSON, audit file).
-    let display_policy = suppress.codes().iter().fold(
-        talkbank_transform::PresentationPolicy::new(),
-        |policy, code| policy.disable(*code),
-    );
-
     let config = ValidationConfig {
         alignment: rules.alignment,
         jobs: execution.jobs,
@@ -61,7 +51,11 @@ pub fn run_validation_runtime(
         error_limit: execution.error_limit,
         parser_kind: rules.parser_kind,
         rules: rule_selection,
-        presentation: display_policy,
+        // WHAT IS SHOWN: `--suppress` hides computed diagnostics from the
+        // reader. It is applied once, inside the worker, at the boundary where
+        // results are handed to this runtime, so the worker's tallies already
+        // reflect it and nothing filters events afterwards.
+        suppressed: suppress,
     };
 
     // The arguments, expanded the one way. What could not be read goes to

@@ -1,0 +1,17 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*CHI:	hello .
+%com:	"foo" isn't just <5> now
+*CHI:	hello .
+%com:	TTHIS can (happen) in "quotes" or even with !! sometimes.
+*CHI:	hello .
+%com:	a-a-and - -- we get *** /this\ or #{this} with @^ +  and the rest.
+*CHI:	hello .
+%com:	then there is IPA ɟɮɬːɟɮːɬʉɨɤθ and so on
+*CHI:	hello .
+%com:	and there are the CA characters ↓↑∆∇t☺ and so on (see manual)
+@End

@@ -23,19 +23,43 @@ use tempfile::tempdir;
 
 use crate::common::CliHarness;
 
+// Test concurrency chatter-speaker-id-tests-isolation: unique home/cache/source roots isolate
+// parallel tests. Every child completes before artifact reading or retry. Unix-only symbolic-link
+// behavior remains explicitly conditional.
+
+// Test state chatter-speaker-id-tests-state: each native contract owns an isolated harness and
+// temporary source/artifact tree. Alias cases require actual filesystem identity. Retry and replay
+// deliberately retain generated or authored artifacts across sequential child invocations.
+// Provider-option refusal uses absent source paths and no provider.
+
+///
+/// Guards: Speaker output preserves same-path hard-link and symbolic-link source aliases
+/// Kind: contract
+/// Not a type: CliHarness owns the admitted native program and isolated state. ConfidenceMatch
+///   binds completed lexical evidence to its accepted/refused threshold state. Real pending and
+///   override readers admit generated artifact schemas before typed field inspection, replacing
+///   broad TOML substring checks. Alias and publication decisions have pure typed contracts, while
+///   these journeys qualify native wiring and actual filesystem identity. The native
+///   explicit-mapping adapter must refuse actual file aliases before source replacement and still
+///   publish to a separate existing destination. Real inode and symlink identity remains a
+///   filesystem boundary.
+/// State: [chatter-speaker-id-tests-state]
+/// Concurrency: [chatter-speaker-id-tests-isolation]
 #[test]
 fn speaker_id_chat_output_preserves_input_aliases() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
     let dir = tempdir()?;
     let donor = dir.path().join("donor.cha");
     fs::write(&donor, FIX_ASR_ANON_2SPK)?;
-    let hard_link = dir.path().join("hard.cha");
+    let hard_link = dir.path().join("hard").join("donor.cha");
+    fs::create_dir_all(hard_link.parent().expect("link directory"))?;
     fs::hard_link(&donor, &hard_link)?;
     let destinations = vec![donor.clone(), hard_link];
     #[cfg(unix)]
     let destinations = {
         let mut destinations = destinations;
-        let symlink = dir.path().join("symbolic.cha");
+        let symlink = dir.path().join("symbolic").join("donor.cha");
+        fs::create_dir_all(symlink.parent().expect("link directory"))?;
         std::os::unix::fs::symlink(&donor, &symlink)?;
         destinations.push(symlink);
         destinations
@@ -52,7 +76,8 @@ fn speaker_id_chat_output_preserves_input_aliases() -> Result<(), TestError> {
             .stderr(predicate::str::contains("output aliases input"));
         assert_eq!(fs::read_to_string(&donor)?, FIX_ASR_ANON_2SPK);
     }
-    let unrelated = dir.path().join("output.cha");
+    let unrelated = dir.path().join("unrelated").join("donor.cha");
+    fs::create_dir_all(unrelated.parent().expect("output directory"))?;
     fs::write(&unrelated, "old unrelated output")?;
     harness
         .chatter_cmd()
@@ -67,12 +92,25 @@ fn speaker_id_chat_output_preserves_input_aliases() -> Result<(), TestError> {
     Ok(())
 }
 
+///
+/// Guards: Final speaker output preserves reference and replay artifacts
+/// Kind: contract
+/// Not a type: CliHarness owns the admitted native program and isolated state. ConfidenceMatch
+///   binds completed lexical evidence to its accepted/refused threshold state. Real pending and
+///   override readers admit generated artifact schemas before typed field inspection, replacing
+///   broad TOML substring checks. Alias and publication decisions have pure typed contracts, while
+///   these journeys qualify native wiring and actual filesystem identity. Actual match and replay
+///   commands must refuse destinations that alias their reference or override inputs and retain
+///   donor/reference/replay bytes.
+/// State: [chatter-speaker-id-tests-state]
+/// Concurrency: [chatter-speaker-id-tests-isolation]
 #[test]
 fn speaker_id_chat_output_preserves_reference_and_replay() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
     let dir = tempdir()?;
     let donor = dir.path().join("donor.cha");
-    let reference = dir.path().join("reference.cha");
+    let reference = dir.path().join("reference").join("donor.cha");
+    fs::create_dir_all(reference.parent().expect("reference directory"))?;
     fs::write(&donor, FIX_DONOR_CLEAN_WINNER)?;
     fs::write(&reference, FIX_REF_CHI_FROG)?;
     harness
@@ -94,7 +132,8 @@ fn speaker_id_chat_output_preserves_reference_and_replay() -> Result<(), TestErr
         .stderr(predicate::str::contains("output aliases input"));
     assert_eq!(fs::read_to_string(reference)?, FIX_REF_CHI_FROG);
     fs::write(&donor, FIX_DONOR_REPLAY)?;
-    let replay = dir.path().join("overrides.toml");
+    let replay = dir.path().join("overrides").join("donor.toml");
+    fs::create_dir_all(replay.parent().expect("override directory"))?;
     fs::write(&replay, FIX_OVERRIDE_FILE)?;
     harness
         .chatter_cmd()
@@ -112,12 +151,26 @@ fn speaker_id_chat_output_preserves_reference_and_replay() -> Result<(), TestErr
     Ok(())
 }
 
+///
+/// Guards: Final CHAT publication preserves already recorded speaker artifacts
+/// Kind: journey
+/// Not a type: CliHarness owns the admitted native program and isolated state. ConfidenceMatch
+///   binds completed lexical evidence to its accepted/refused threshold state. Real pending and
+///   override readers admit generated artifact schemas before typed field inspection, replacing
+///   broad TOML substring checks. Alias and publication decisions have pure typed contracts, while
+///   these journeys qualify native wiring and actual filesystem identity. Actual match-report,
+///   automatic-override and retained-pending destinations must remain protected when also selected
+///   as final CHAT output. The recorded artifacts must retain their admitted outcome or exact
+///   original bytes.
+/// State: [chatter-speaker-id-tests-state]
+/// Concurrency: [chatter-speaker-id-tests-isolation]
 #[test]
 fn speaker_id_chat_output_preserves_recorded_artifacts() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
     let dir = tempdir()?;
     let donor = dir.path().join("donor.cha");
-    let reference = dir.path().join("reference.cha");
+    let reference = dir.path().join("reference").join("donor.cha");
+    fs::create_dir_all(reference.parent().expect("reference directory"))?;
     fs::write(&donor, FIX_DONOR_CLEAN_WINNER)?;
     fs::write(&reference, FIX_REF_CHI_FROG)?;
     enum Artifact {
@@ -131,7 +184,10 @@ fn speaker_id_chat_output_preserves_recorded_artifacts() -> Result<(), TestError
             Artifact::Override => "--write-override",
             Artifact::Pending => "--write-pending",
         };
-        let artifact = dir.path().join(option);
+        // The artifact is also the `-o` destination, validated under its own
+        // name, so it is named after the transcript's media.
+        let artifact = dir.path().join(option).join("donor");
+        fs::create_dir_all(artifact.parent().expect("artifact directory"))?;
         if let Artifact::Pending = kind {
             // High-confidence reference matching leaves this existing artifact
             // alone; final CHAT output must preserve it too.
@@ -181,7 +237,7 @@ const FIX_ASR_ANON_2SPK: &str = "@UTF8
 @Participants:\tPAR0 Participant, PAR1 Participant
 @ID:\teng|corpus|PAR0|||||Participant|||
 @ID:\teng|corpus|PAR1|||||Participant|||
-@Media:\tspkid_smoke, audio
+@Media:\tdonor, audio
 *PAR0:\thello there . \u{15}0_1000\u{15}
 *PAR1:\twhat did you say . \u{15}1500_2500\u{15}
 *PAR0:\tgoodbye . \u{15}3000_4000\u{15}
@@ -199,12 +255,25 @@ const FIX_ASR_ANON_2SPK: &str = "@UTF8
 ///  - @Participants reconciles: PAR0 entry gone, PAR1 entry rewritten
 ///    to INV Investigator
 ///  - @ID for PAR0 dropped; PAR1 @ID rewritten to INV / Investigator
+///
+/// Guards: Explicit native mapping reconciles utterances participant and ID headers
+/// Kind: journey
+/// Not a type: CliHarness owns the admitted native program and isolated state. ConfidenceMatch
+///   binds completed lexical evidence to its accepted/refused threshold state. Real pending and
+///   override readers admit generated artifact schemas before typed field inspection, replacing
+///   broad TOML substring checks. Alias and publication decisions have pure typed contracts, while
+///   these journeys qualify native wiring and actual filesystem identity. The real map command must
+///   drop PAR0 and rename PAR1 to INV with the authored utterance, role and sole ID row. Typed
+///   mapping admission cannot prove executable routing and emitted header bytes.
+/// State: [chatter-speaker-id-tests-state]
+/// Concurrency: [chatter-speaker-id-tests-isolation]
 #[test]
 fn speaker_id_explicit_basic() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
     let dir = tempdir()?;
-    let input = dir.path().join("asr-anon.cha");
-    let out = dir.path().join("relabeled.cha");
+    let input = dir.path().join("donor.cha");
+    let out = dir.path().join("out").join("donor.cha");
+    fs::create_dir_all(out.parent().expect("output directory"))?;
     fs::write(&input, FIX_ASR_ANON_2SPK)?;
 
     harness
@@ -281,22 +350,28 @@ fn speaker_id_explicit_basic() -> Result<(), TestError> {
     Ok(())
 }
 
-/// `--session-context` is only consulted by `--judgment holistic`. When the
-/// operator configures it on a deterministic run, the CLI must say so on
-/// stderr (a warning, not an error: deterministic runs must keep working) so
-/// the configured context is not silently ignored.
+/// Explicit mapping admits its own arguments before touching source paths.
+/// A provider-only option must receive the exact clap usage refusal.
+///
+/// Guards: Explicit speaker mapping rejects provider-only options before file access
+/// Kind: boundary
+/// Not a type: CliHarness owns the admitted native program and isolated state. ConfidenceMatch
+///   binds completed lexical evidence to its accepted/refused threshold state. Real pending and
+///   override readers admit generated artifact schemas before typed field inspection, replacing
+///   broad TOML substring checks. Alias and publication decisions have pure typed contracts, while
+///   these journeys qualify native wiring and actual filesystem identity. Raw --session-context
+///   arguments must receive the exact unexpected-option exit-two refusal and leave output absent.
+///   Source and context file writes are removed because clap admission precedes their access.
+/// State: [chatter-speaker-id-tests-state]
+/// Concurrency: [chatter-speaker-id-tests-isolation]
 #[test]
 fn speaker_mapping_refuses_irrelevant_provider_options() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
     let dir = tempdir()?;
-    let input = dir.path().join("asr-anon.cha");
+    let input = dir.path().join("donor.cha");
     let context = dir.path().join("session-context.json");
-    let out = dir.path().join("relabeled.cha");
-    fs::write(&input, FIX_ASR_ANON_2SPK)?;
-    fs::write(
-        &context,
-        r#"{ "asr-anon": { "sample_type": "clinician interview" } }"#,
-    )?;
+    let out = dir.path().join("out").join("donor.cha");
+    fs::create_dir_all(out.parent().expect("output directory"))?;
 
     harness
         .chatter_cmd()
@@ -330,7 +405,7 @@ const FIX_REF_CHI_POND: &str = "@UTF8
 @Languages:\teng
 @Participants:\tCHI Target_Child
 @ID:\teng|frogstory|CHI|3;06.||||Target_Child|||
-@Media:\tcli_borderline, audio
+@Media:\tdonor, audio
 *CHI:\tthe frog jumped in the pond . \u{15}0_2000\u{15}
 *CHI:\tthe frog is in the pond . \u{15}2000_4000\u{15}
 *CHI:\twhere is the frog . \u{15}4000_5500\u{15}
@@ -347,7 +422,7 @@ const FIX_DONOR_BORDERLINE: &str = "@UTF8
 @Participants:\tPAR0 Participant, PAR1 Participant
 @ID:\teng|frogstory|PAR0|||||Participant|||
 @ID:\teng|frogstory|PAR1|||||Participant|||
-@Media:\tcli_borderline, audio
+@Media:\tdonor, audio
 *PAR0:\twhere is the frog now . \u{15}0_1500\u{15}
 *PAR1:\tthe frog jumped . \u{15}1500_2500\u{15}
 *PAR0:\tyou see the frog . \u{15}2500_3500\u{15}
@@ -357,77 +432,44 @@ const FIX_DONOR_BORDERLINE: &str = "@UTF8
 @End
 ";
 
-/// `chatter speaker-id` in reference mode exits with code 4 (not 2)
-/// when the winner→runner-up Jaccard margin is below the confidence
-/// threshold. Exit 4 is reserved for the adjudication-required
-/// outcome so operator pipelines can distinguish "auto-decide
-/// refused" from "input invalid" (exit 1) and "precondition
-/// violated" (exit 2). Stderr carries the per-speaker scores so the
-/// operator can inspect without re-running.
-#[test]
-fn speaker_id_reference_low_confidence_exits_4() -> Result<(), TestError> {
-    let harness = CliHarness::new()?;
-    let dir = tempdir()?;
-    let donor = dir.path().join("donor.cha");
-    let reference = dir.path().join("ref.cha");
-    let out = dir.path().join("relabeled.cha");
-    fs::write(&donor, FIX_DONOR_BORDERLINE)?;
-    fs::write(&reference, FIX_REF_CHI_POND)?;
-
-    harness
-        .chatter_cmd()
-        .args(["experimental", "speakers", "match"])
-        .arg(&donor)
-        .arg("--reference")
-        .arg(&reference)
-        .arg("--anchor")
-        .arg("CHI")
-        .arg("--inserted-role")
-        .arg("INV:Investigator")
-        .arg("-o")
-        .arg(&out)
-        .assert()
-        .failure()
-        .code(4)
-        .stderr(
-            predicate::str::contains("PAR0")
-                .and(predicate::str::contains("PAR1"))
-                .and(
-                    predicate::str::contains("confidence")
-                        .or(predicate::str::contains("margin"))
-                        .or(predicate::str::contains("score")),
-                ),
-        );
-
-    // No output file is written when the auto-decision is refused,
-    // the operator must adjudicate before any relabeling happens.
-    assert!(
-        !out.exists(),
-        "low-confidence refusal must not produce an output file"
-    );
-    Ok(())
-}
-
 /// A requested match report covers failures that happen before CHAT parsing,
 /// too. This is what makes it an attempt record rather than merely a score
 /// dump: an automation run can account for every donor/reference pair without
 /// guessing why one pair produced no lexical evidence.
+///
+/// Guards: Native match report records exact missing donor or reference input
+/// Kind: contract
+/// Not a type: CliHarness owns the admitted native program and isolated state. ConfidenceMatch
+///   binds completed lexical evidence to its accepted/refused threshold state. Real pending and
+///   override readers admit generated artifact schemas before typed field inspection, replacing
+///   broad TOML substring checks. Alias and publication decisions have pure typed contracts, while
+///   these journeys qualify native wiring and actual filesystem identity. Closed MissingInput roles
+///   select which real source is absent. The actual I/O failure must publish input_rejected with
+///   the exact input tag, io category and empty diagnostic-code list.
+/// State: [chatter-speaker-id-tests-state]
+/// Concurrency: [chatter-speaker-id-tests-isolation]
 #[test]
 fn speaker_id_match_report_records_input_read_failures() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
     let dir = tempdir()?;
 
-    for missing_input in ["donor", "reference"] {
+    enum MissingInput {
+        Donor,
+        Reference,
+    }
+    for missing in [MissingInput::Donor, MissingInput::Reference] {
+        let missing_input = match missing {
+            MissingInput::Donor => "donor",
+            MissingInput::Reference => "reference",
+        };
         let case_dir = dir.path().join(missing_input);
         fs::create_dir(&case_dir)?;
         let donor = case_dir.join("donor.cha");
         let reference = case_dir.join("reference.cha");
         let report = case_dir.join("attempt.json");
-        if missing_input != "donor" {
-            fs::write(&donor, FIX_DONOR_BORDERLINE)?;
-        }
-        if missing_input != "reference" {
-            fs::write(&reference, FIX_REF_CHI_POND)?;
+        match missing {
+            MissingInput::Donor => fs::write(&reference, FIX_REF_CHI_POND)?,
+            MissingInput::Reference => fs::write(&donor, FIX_DONOR_BORDERLINE)?,
         }
 
         harness
@@ -443,7 +485,6 @@ fn speaker_id_match_report_records_input_read_failures() -> Result<(), TestError
             .arg("--write-match-report")
             .arg(&report)
             .assert()
-            .failure()
             .code(1);
 
         let recorded: serde_json::Value =
@@ -460,12 +501,25 @@ fn speaker_id_match_report_records_input_read_failures() -> Result<(), TestError
 /// Match evidence is complete enough for calibration and immutable once
 /// published. A retry must fail rather than replace the observations behind a
 /// prior decision.
+///
+/// Guards: Low-confidence evidence is published once and preserved on retry
+/// Kind: journey
+/// Not a type: CliHarness owns the admitted native program and isolated state. ConfidenceMatch
+///   binds completed lexical evidence to its accepted/refused threshold state. Real pending and
+///   override readers admit generated artifact schemas before typed field inspection, replacing
+///   broad TOML substring checks. Alias and publication decisions have pure typed contracts, while
+///   these journeys qualify native wiring and actual filesystem identity. The actual match-report
+///   JSON must carry the refused threshold and counted support, and a second native publication
+///   must fail without changing the original bytes.
+/// State: [chatter-speaker-id-tests-state]
+/// Concurrency: [chatter-speaker-id-tests-isolation]
 #[test]
 fn speaker_id_match_report_records_support_and_refuses_overwrite() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
     let dir = tempdir()?;
     let donor = dir.path().join("donor.cha");
-    let reference = dir.path().join("reference.cha");
+    let reference = dir.path().join("reference").join("donor.cha");
+    fs::create_dir_all(reference.parent().expect("reference directory"))?;
     let report = dir.path().join("attempt.json");
     fs::write(&donor, FIX_DONOR_BORDERLINE)?;
     fs::write(&reference, FIX_REF_CHI_POND)?;
@@ -486,7 +540,7 @@ fn speaker_id_match_report_records_support_and_refuses_overwrite() -> Result<(),
         command
     };
 
-    command().assert().failure().code(4);
+    command().assert().code(4);
     let original = fs::read(&report)?;
     let recorded: serde_json::Value =
         serde_json::from_slice(&original).expect("typed match report JSON");
@@ -498,7 +552,6 @@ fn speaker_id_match_report_records_support_and_refuses_overwrite() -> Result<(),
 
     command()
         .assert()
-        .failure()
         .code(1)
         .stderr(predicate::str::contains("Error creating match report"));
     assert_eq!(
@@ -514,6 +567,19 @@ fn speaker_id_match_report_records_support_and_refuses_overwrite() -> Result<(),
 /// a `PendingEntry` so the orchestrator can hand it to
 /// `chatter adjudicate` in a later step. Exit code is still 4, the
 /// pending file is the audit trail of refusals, not a success path.
+///
+/// Guards: Ordinary refusal and pending publication retain the same confidence outcome
+/// Kind: journey
+/// Not a type: CliHarness owns the admitted native program and isolated state. ConfidenceMatch
+///   binds completed lexical evidence to its accepted/refused threshold state. Real pending and
+///   override readers admit generated artifact schemas before typed field inspection, replacing
+///   broad TOML substring checks. Alias and publication decisions have pure typed contracts, while
+///   these journeys qualify native wiring and actual filesystem identity. Two native invocations
+///   must first emit exit four with both speakers and no outputs, then publish exactly one typed
+///   pending entry with threshold two, deterministic engine, exact drop/rename mapping and INV role
+///   while withholding CHAT. Consolidation removes one harness and duplicated source writes.
+/// State: [chatter-speaker-id-tests-state]
+/// Concurrency: [chatter-speaker-id-tests-isolation]
 #[test]
 fn speaker_id_reference_writes_pending_on_low_confidence() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -521,9 +587,39 @@ fn speaker_id_reference_writes_pending_on_low_confidence() -> Result<(), TestErr
     let donor = dir.path().join("donor.cha");
     let reference = dir.path().join("ref.cha");
     let pending = dir.path().join("pending.toml");
-    let out = dir.path().join("relabeled.cha");
+    let out = dir.path().join("out").join("donor.cha");
+    fs::create_dir_all(out.parent().expect("output directory"))?;
     fs::write(&donor, FIX_DONOR_BORDERLINE)?;
     fs::write(&reference, FIX_REF_CHI_POND)?;
+
+    harness
+        .chatter_cmd()
+        .args(["experimental", "speakers", "match"])
+        .arg(&donor)
+        .arg("--reference")
+        .arg(&reference)
+        .args(["--anchor", "CHI", "--inserted-role", "INV:Investigator"])
+        .arg("-o")
+        .arg(&out)
+        .assert()
+        .code(4)
+        .stderr(
+            predicate::str::contains("PAR0")
+                .and(predicate::str::contains("PAR1"))
+                .and(
+                    predicate::str::contains("confidence")
+                        .or(predicate::str::contains("margin"))
+                        .or(predicate::str::contains("score")),
+                ),
+        );
+    assert!(
+        !out.exists(),
+        "ordinary refusal must withhold relabeled output"
+    );
+    assert!(
+        !pending.exists(),
+        "ordinary refusal has no pending destination"
+    );
 
     harness
         .chatter_cmd()
@@ -540,7 +636,6 @@ fn speaker_id_reference_writes_pending_on_low_confidence() -> Result<(), TestErr
         .arg("-o")
         .arg(&out)
         .assert()
-        .failure()
         .code(4);
 
     // No relabeled output (low confidence = refused).
@@ -548,32 +643,29 @@ fn speaker_id_reference_writes_pending_on_low_confidence() -> Result<(), TestErr
         !out.exists(),
         "low-confidence refusal must not produce an output file"
     );
-    // Pending file exists with the would-have-been-suggested mapping.
-    assert!(
-        pending.exists(),
-        "--write-pending must write the pending file on low confidence"
+    use talkbank_transform::adjudication::{PendingAdjudications, PendingKindData};
+    use talkbank_transform::speaker_id::{DecisionEngine, SpeakerAction};
+    let record = PendingAdjudications::read(&pending).expect("admitted native pending artifact");
+    let [entry] = record.entries.as_slice() else {
+        panic!("exactly one pending decision")
+    };
+    assert_eq!(entry.session_id, "donor");
+    assert_eq!(entry.threshold_used, Some(2.0));
+    assert_eq!(entry.engine, DecisionEngine::Deterministic);
+    let PendingKindData::SpeakerIdLowConfidence { suggested } = &entry.data else {
+        panic!("native low-confidence record")
+    };
+    // Authored multiset overlap is PAR1 8/16 versus PAR0 9/20.
+    assert_eq!(
+        suggested.mapping,
+        std::collections::BTreeMap::from([
+            ("PAR0".to_owned(), SpeakerAction::Rename),
+            ("PAR1".to_owned(), SpeakerAction::Drop),
+        ])
     );
-    let pending_text = fs::read_to_string(&pending)?;
-    assert!(
-        pending_text.contains("schema_version"),
-        "pending file must declare schema_version:\n{pending_text}"
-    );
-    assert!(
-        pending_text.contains("speaker-id-low-confidence"),
-        "pending entry must record the kind:\n{pending_text}"
-    );
-    assert!(
-        pending_text.contains("PAR0") && pending_text.contains("PAR1"),
-        "pending entry must list both donor speakers in the suggested mapping:\n{pending_text}"
-    );
-    assert!(
-        pending_text.contains("\"drop\"") && pending_text.contains("\"rename\""),
-        "suggested mapping must mark winner=drop and other=rename:\n{pending_text}"
-    );
-    assert!(
-        pending_text.contains("\"INV\"") && pending_text.contains("\"Investigator\""),
-        "suggested inserted_role must come from --inserted-role:\n{pending_text}"
-    );
+    assert_eq!(suggested.adult_roles.len(), 1);
+    assert_eq!(suggested.adult_roles["PAR0"].code, "INV");
+    assert_eq!(suggested.adult_roles["PAR0"].tag, "Investigator");
     Ok(())
 }
 
@@ -585,7 +677,7 @@ const FIX_REF_CHI_FROG: &str = "@UTF8
 @Languages:\teng
 @Participants:\tCHI Target_Child
 @ID:\teng|frogstory|CHI|3;06.||||Target_Child|||
-@Media:\tcli_write_override, audio
+@Media:\tdonor, audio
 *CHI:\twhere did the frog go . \u{15}0_2000\u{15}
 *CHI:\tthe frog fell in the jar . \u{15}2500_4500\u{15}
 *CHI:\twhere is my frog . \u{15}5000_6500\u{15}
@@ -601,7 +693,7 @@ const FIX_DONOR_CLEAN_WINNER: &str = "@UTF8
 @Participants:\tPAR0 Participant, PAR1 Participant
 @ID:\teng|frogstory|PAR0|||||Participant|||
 @ID:\teng|frogstory|PAR1|||||Participant|||
-@Media:\tcli_write_override, audio
+@Media:\tdonor, audio
 *PAR0:\twhere did the frog go . \u{15}0_2000\u{15}
 *PAR1:\ttell me about the picture . \u{15}2000_2500\u{15}
 *PAR0:\tthe frog fell in the jar . \u{15}2500_4500\u{15}
@@ -615,6 +707,19 @@ const FIX_DONOR_CLEAN_WINNER: &str = "@UTF8
 /// the immutable support report in one run. The two artifacts answer different
 /// questions: what mapping to replay, and how much lexical evidence supported
 /// it.
+///
+/// Guards: Accepted native matching publishes coherent CHAT report and automatic override
+/// Kind: journey
+/// Not a type: CliHarness owns the admitted native program and isolated state. ConfidenceMatch
+///   binds completed lexical evidence to its accepted/refused threshold state. Real pending and
+///   override readers admit generated artifact schemas before typed field inspection, replacing
+///   broad TOML substring checks. Alias and publication decisions have pure typed contracts, while
+///   these journeys qualify native wiring and actual filesystem identity. The actual accepted
+///   result must emit renamed CHAT, complete lexical JSON and one admitted automatic override with
+///   the exact mapping and inserted role. Accepted state ownership cannot establish filesystem
+///   publication and external serialization agreement.
+/// State: [chatter-speaker-id-tests-state]
+/// Concurrency: [chatter-speaker-id-tests-isolation]
 #[test]
 fn speaker_id_reference_writes_override_and_match_report() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -623,7 +728,8 @@ fn speaker_id_reference_writes_override_and_match_report() -> Result<(), TestErr
     let reference = dir.path().join("ref.cha");
     let overrides = dir.path().join("batch.overrides.toml");
     let report = dir.path().join("attempt.json");
-    let out = dir.path().join("relabeled.cha");
+    let out = dir.path().join("out").join("donor.cha");
+    fs::create_dir_all(out.parent().expect("output directory"))?;
     fs::write(&donor, FIX_DONOR_CLEAN_WINNER)?;
     fs::write(&reference, FIX_REF_CHI_FROG)?;
 
@@ -647,7 +753,6 @@ fn speaker_id_reference_writes_override_and_match_report() -> Result<(), TestErr
         .success();
 
     // Output file exists with PAR1 renamed to INV (PAR0 dropped).
-    assert!(out.exists(), "relabeled output should be written");
     let relabeled = fs::read_to_string(&out)?;
     assert!(
         !relabeled.contains("*PAR0:"),
@@ -678,33 +783,25 @@ fn speaker_id_reference_writes_override_and_match_report() -> Result<(), TestErr
             .is_some_and(|count| count > 0)
     );
 
-    // Override file exists and carries the decision.
-    assert!(overrides.exists(), "override file should be written");
-    let overrides_text = fs::read_to_string(&overrides)?;
-    assert!(
-        overrides_text.contains("schema_version"),
-        "override file must declare schema_version:\n{overrides_text}"
+    use talkbank_transform::speaker_id::{
+        DecisionEngine, OverrideFile, OverrideMode, SpeakerAction,
+    };
+    let records =
+        OverrideFile::read_or_default(&overrides).expect("admitted native override artifact");
+    assert_eq!(records.session_ids().collect::<Vec<_>>(), ["donor"]);
+    let entry = records.get("donor").expect("persisted automatic decision");
+    assert_eq!(entry.mode, OverrideMode::Auto);
+    assert_eq!(entry.engine, DecisionEngine::Deterministic);
+    assert_eq!(
+        entry.mapping,
+        std::collections::BTreeMap::from([
+            ("PAR0".to_owned(), SpeakerAction::Drop),
+            ("PAR1".to_owned(), SpeakerAction::Rename),
+        ])
     );
-    assert!(
-        overrides_text.contains("PAR0") && overrides_text.contains("PAR1"),
-        "override file should record both donor speakers in mapping:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("\"INV\""),
-        "override file should record inserted role code INV:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("\"Investigator\""),
-        "override file should record inserted role tag Investigator:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("\"drop\"") && overrides_text.contains("\"rename\""),
-        "override file should record both rename and drop actions:\n{overrides_text}"
-    );
-    assert!(
-        overrides_text.contains("\"auto\""),
-        "override file should record mode=auto for reference-mode decision:\n{overrides_text}"
-    );
+    assert_eq!(entry.adult_roles.len(), 1);
+    assert_eq!(entry.adult_roles["PAR1"].code, "INV");
+    assert_eq!(entry.adult_roles["PAR1"].tag, "Investigator");
     Ok(())
 }
 
@@ -714,7 +811,7 @@ fn speaker_id_reference_writes_override_and_match_report() -> Result<(), TestErr
 /// entry that a batch orchestrator writes after a successful
 /// reference-mode run; the replay path applies it verbatim without
 /// re-running the Jaccard step.
-const FIX_OVERRIDE_FILE: &str = r#"schema_version = 2
+const FIX_OVERRIDE_FILE: &str = r#"schema_version = 3
 
 [donor]
 mode = "auto"
@@ -722,6 +819,7 @@ adult_roles = { PAR1 = { code = "INV", tag = "Investigator" } }
 mapping = { PAR0 = "drop", PAR1 = "rename" }
 operator = "fixture"
 decided_at = "2026-01-01T00:00:00Z"
+engine = "deterministic"
 "#;
 
 /// Donor fixture (anonymous 2-speaker ASR output). Reused from the
@@ -733,7 +831,7 @@ const FIX_DONOR_REPLAY: &str = "@UTF8
 @Participants:\tPAR0 Participant, PAR1 Participant
 @ID:\teng|corpus|PAR0|||||Participant|||
 @ID:\teng|corpus|PAR1|||||Participant|||
-@Media:\tcli_replay, audio
+@Media:\tdonor, audio
 *PAR0:\tanchor turn one . \u{15}0_1000\u{15}
 *PAR1:\tclinician turn . \u{15}1500_2500\u{15}
 *PAR0:\tanchor turn two . \u{15}3000_4000\u{15}
@@ -744,13 +842,26 @@ const FIX_DONOR_REPLAY: &str = "@UTF8
 /// decision for the named session: PAR0 utterances are dropped,
 /// PAR1 utterances are renamed to *INV:. No reference file, no
 /// Jaccard work, the prior adjudication is the source of truth.
+///
+/// Guards: Recorded override replay publishes exact admitted speaker mapping
+/// Kind: journey
+/// Not a type: CliHarness owns the admitted native program and isolated state. ConfidenceMatch
+///   binds completed lexical evidence to its accepted/refused threshold state. Real pending and
+///   override readers admit generated artifact schemas before typed field inspection, replacing
+///   broad TOML substring checks. Alias and publication decisions have pure typed contracts, while
+///   these journeys qualify native wiring and actual filesystem identity. The actual replay command
+///   must apply the version-three record to its donor, preserving the authored clinician utterance
+///   and reconciled INV participant header without a reference input.
+/// State: [chatter-speaker-id-tests-state]
+/// Concurrency: [chatter-speaker-id-tests-isolation]
 #[test]
 fn speaker_id_override_file_replay() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
     let dir = tempdir()?;
     let donor = dir.path().join("donor.cha");
     let overrides = dir.path().join("batch.overrides.toml");
-    let out = dir.path().join("relabeled.cha");
+    let out = dir.path().join("out").join("donor.cha");
+    fs::create_dir_all(out.parent().expect("output directory"))?;
     fs::write(&donor, FIX_DONOR_REPLAY)?;
     fs::write(&overrides, FIX_OVERRIDE_FILE)?;
 
@@ -767,7 +878,6 @@ fn speaker_id_override_file_replay() -> Result<(), TestError> {
         .assert()
         .success();
 
-    assert!(out.exists(), "relabeled output should be written");
     let relabeled = fs::read_to_string(&out)?;
     assert!(
         !relabeled.contains("*PAR0:"),

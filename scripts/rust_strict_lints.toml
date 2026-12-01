@@ -1,0 +1,59 @@
+# The strict Rust lint baseline every Cargo workspace in this repository
+# enforces (the root workspace and `spec/`).
+#
+# Each workspace root declares these two tables as [workspace.lints.rust] and
+# [workspace.lints.clippy], at least as strictly as written here, and every
+# member sets `[lints] workspace = true`. Clippy runs over all targets with
+# `-D warnings` in `just gate` and CI, so every "warn" below fails the gate
+# too; "deny" also fails a plain `cargo clippy`.
+#
+# scripts/check_rust_strict_lints.py reads this file and refuses a workspace
+# whose levels are weaker, or a member that does not inherit them.
+#
+# Violations are fixed, not allowed. The only exceptions are item-scoped
+# `#[allow(...)]` attributes with a `// Reason:` comment: `unsafe` FFI items,
+# and the module that includes re2c's generated lexer.
+
+[rust]
+unsafe_code = "deny"
+
+[clippy]
+# Whole groups, at lower priority so the individual lints below win.
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# nursery carries redundant_clone; pedantic carries implicit_clone; perf
+# (inside `all`) carries unnecessary_to_owned.
+nursery = { level = "warn", priority = -1 }
+
+# Restriction lints: production code never panics or leaves holes.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+# Cloning an Rc/Arc must say so: Rc::clone(&x), not x.clone().
+clone_on_ref_ptr = "deny"
+# A match over our own enums names every variant; no catch-all arm.
+wildcard_enum_match_arm = "deny"
+# Clone lints raised from warn to deny so they cannot be silenced by a
+# group-level allow.
+redundant_clone = "deny"
+implicit_clone = "deny"
+unnecessary_to_owned = "deny"
+
+# Lints in the groups above that contradict the house design rules, ruled
+# on their merits on 2026-11-20. Each is allowed for every workspace; a
+# workspace may still raise one.
+# A named Some/None match keeps both cases visible and lets each arm use
+# `?`, `return` and `continue`; `if let ... else` reads as a catch-all.
+single_match_else = "allow"
+# The suggested map_or_else turns named arms into closures that cannot use
+# `?` or `return`, and nests badly; Clippy keeps it in nursery for this.
+option_if_let_else = "allow"
+# Uninhabited enums are typestate markers that must never be values (the
+# std idiom, as Infallible); `!` is one type and cannot tell markers apart.
+empty_enums = "allow"
+
+# Tests are held to the same standard: there is no clippy.toml relaxation of
+# unwrap_used, expect_used or panic, and tests return `Result` instead.

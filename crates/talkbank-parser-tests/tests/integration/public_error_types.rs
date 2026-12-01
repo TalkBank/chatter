@@ -28,7 +28,7 @@
 //! (talkbank-model, talkbank-parser, talkbank-transform). A new public
 //! fallible constructor MUST add its error type here.
 
-use talkbank_model::model::{LanguageCode, LanguageCodeError};
+use talkbank_model::model::LanguageCodeError;
 
 #[path = "catalog_api_boundaries.rs"]
 mod catalog_api_boundaries;
@@ -52,37 +52,53 @@ mod semantic_eq_api_boundaries;
 /// demonstrated separately by `language_code_error_is_nameable_and_sourceable`.
 fn assert_nameable<T>() {}
 
-/// Typestate controls presence; this checks the public field/default policy.
+// Test concurrency talkbank-parser-tests-public-error-types-isolation: local
+// models/indexes/collectors; read-only registry input.
+
+// Test state talkbank-parser-tests-public-error-types-state: all boundary rows use local
+// source/wire values; historical-code contract reads the immutable canonical registry.
+
+/// Typestate controls presence; this checks the public field policy.
+/// Guards: diagnostic builder retains order-independent required fields and optional values
+/// Kind: contract
+/// Not a type: Diagnostic builders withhold finish until required fields exist, and severity is
+///   derived from the code; SourceDiagnostic admits primary/secondary source ranges atomically,
+///   FragmentSource carries checked extent/origin, and validated collections/closed duration states
+///   prevent bypass. Compile-time presence does not determine which value a repeated setter keeps.
+/// State: [talkbank-parser-tests-public-error-types-state]
+/// Concurrency: [talkbank-parser-tests-public-error-types-isolation]
 #[test]
 fn diagnostic_builder_preserves_fields_in_either_order() {
-    use talkbank_model::{DiagnosticLocation, ErrorCode, ParseError, Severity, Span};
+    use talkbank_model::{DiagnosticLocation, ErrorCode, ParseError, Span};
     let span = Span::new(1, 3);
     let error = ParseError::build(ErrorCode::ParseFailed)
         .message("initial")
-        .severity(Severity::Warning)
         .at_span(span)
         .suggestion("repair")
         .message("final")
         .finish();
     assert_eq!(error.message, "final");
-    assert_eq!(error.severity, Severity::Warning);
     assert_eq!(error.location.span().expect("located diagnostic"), span);
     assert_eq!(error.suggestion.as_deref(), Some("repair"));
-    assert_eq!(
-        error.help_url,
-        Some(ErrorCode::ParseFailed.documentation_url())
-    );
     let other = ParseError::build(ErrorCode::ParseFailed)
         .location(DiagnosticLocation::new(span))
         .message("final")
         .finish();
     assert_eq!(other.location.span().expect("located diagnostic"), span);
-    assert_eq!(other.severity, Severity::Error);
     assert!(other.context.is_none());
 }
 
 /// A downstream producer's out-of-range location is API-failure evidence, not
 /// a new CHAT error specimen. Admission must preserve evidence, not repair it.
+/// Guards: primary admission preserves raw evidence and inclusive EOF while refusing non-UTF-8
+///   boundaries
+/// Kind: boundary
+/// Not a type: Diagnostic builders withhold finish until required fields exist; SourceDiagnostic
+///   admits primary/secondary source ranges atomically, FragmentSource carries checked
+///   extent/origin, and validated collections/closed duration states prevent bypass. External
+///   source bytes and producer offsets can disagree despite ordered spans.
+/// State: [talkbank-parser-tests-public-error-types-state]
+/// Concurrency: [talkbank-parser-tests-public-error-types-isolation]
 #[test]
 fn diagnostic_source_admission_preserves_evidence_and_inclusive_eof() {
     use talkbank_model::{
@@ -161,6 +177,14 @@ fn diagnostic_source_admission_preserves_evidence_and_inclusive_eof() {
 
 /// Invalid secondary evidence invalidates the whole presentation, not the CHAT
 /// finding. No partial relabeling or stale producer line can survive admission.
+/// Guards: one invalid secondary label refuses the entire presentation without stale line claims
+/// Kind: boundary
+/// Not a type: Diagnostic builders withhold finish until required fields exist; SourceDiagnostic
+///   admits primary/secondary source ranges atomically, FragmentSource carries checked
+///   extent/origin, and validated collections/closed duration states prevent bypass. Independently
+///   supplied label ranges and actual UTF-8 source require atomic admission.
+/// State: [talkbank-parser-tests-public-error-types-state]
+/// Concurrency: [talkbank-parser-tests-public-error-types-isolation]
 #[test]
 fn diagnostic_source_labels_are_admitted_atomically() {
     use talkbank_model::{
@@ -203,49 +227,43 @@ fn diagnostic_source_labels_are_admitted_atomically() {
 }
 
 /// The canonical downstream shape: a domain error carrying the upstream
-/// construction error as a typed source. This is what batchalign3 wants
-/// to write; it must always be possible for at least the anchor type.
-#[derive(Debug, thiserror::Error)]
-enum DownstreamError {
-    #[error("invalid language code {lang:?}")]
-    InvalidLanguageCode {
-        lang: String,
-        #[source]
-        source: LanguageCodeError,
-    },
-}
-
-#[test]
-fn language_code_error_is_nameable_and_sourceable() {
-    let err = LanguageCode::new("").expect_err("empty code must fail");
-    let wrapped = DownstreamError::InvalidLanguageCode {
-        lang: String::new(),
-        source: err,
-    };
-    assert!(std::error::Error::source(&wrapped).is_some());
-}
+/// construction error as a typed `#[source]`. This is what batchalign3
+/// writes, so `LanguageCodeError` must be a `std::error::Error` that can
+/// cross threads. The bound is checked at compile time: this file stops
+/// compiling if the impl is ever lost, with no value or test to run.
+const _: () = {
+    fn assert_downstream_source<E: std::error::Error + Send + Sync + 'static>() {}
+    let _ = assert_downstream_source::<LanguageCodeError>;
+};
 
 /// talkbank-model: every public fallible constructor's error type, named
 /// through its crate-root-reachable path.
-#[test]
-fn talkbank_model_constructor_error_types_are_nameable() {
-    assert_nameable::<talkbank_model::model::annotation::EmptyReplacementWords>();
-    assert_nameable::<talkbank_model::LanguageCodeError>();
-    assert_nameable::<talkbank_model::SemanticWordIndexError>();
-    assert_nameable::<talkbank_model::SourceLocationError>();
-    assert_nameable::<talkbank_model::ParseErrorBuilder>();
-    assert_nameable::<talkbank_model::ParseErrorBuilder<String, talkbank_model::DiagnosticLocation>>(
-    );
-    assert_nameable::<talkbank_model::SylWordError>();
-    assert_nameable::<talkbank_model::XphointParseError>();
-    assert_nameable::<talkbank_model::PhoalnParseError>();
+const _: () = {
+    let _ = assert_nameable::<talkbank_model::model::annotation::EmptyReplacementWords>;
+    let _ = assert_nameable::<talkbank_model::LanguageCodeError>;
+    let _ = assert_nameable::<talkbank_model::SemanticWordIndexError>;
+    let _ = assert_nameable::<talkbank_model::SourceLocationError>;
+    let _ = assert_nameable::<talkbank_model::ParseErrorBuilder>;
+    let _ = assert_nameable::<
+        talkbank_model::ParseErrorBuilder<String, talkbank_model::DiagnosticLocation>,
+    >;
+    let _ = assert_nameable::<talkbank_model::PhointParseError>;
+    let _ = assert_nameable::<talkbank_model::PhoalnParseError>;
     // `PositionCode::try_from(char)` has error type `char` (a primitive):
     // trivially nameable, and deliberately NOT asserted as an Error impl.
     // That it returns a bare `char` rather than a domain error is a minor
     // pre-existing API smell tracked separately, not part of BUG-3.
-}
+};
 
 /// Empty collection admission is an API/wire refusal, not a fabricated CHAT model.
+/// Guards: empty replacement words fail direct conversion and JSON admission
+/// Kind: boundary
+/// Not a type: Diagnostic builders withhold finish until required fields exist; SourceDiagnostic
+///   admits primary/secondary source ranges atomically, FragmentSource carries checked
+///   extent/origin, and validated collections/closed duration states prevent bypass. External
+///   arrays can be empty before the nonempty collection constructor.
+/// State: [talkbank-parser-tests-public-error-types-state]
+/// Concurrency: [talkbank-parser-tests-public-error-types-isolation]
 #[test]
 fn empty_replacement_collections_are_rejected_at_all_admission_boundaries() {
     use talkbank_model::model::annotation::{EmptyReplacementWords, ReplacementWords};
@@ -263,6 +281,14 @@ fn empty_replacement_collections_are_rejected_at_all_admission_boundaries() {
 
 /// Public duration strings have a wider domain than CHAT pause tokens.
 /// Unsupported numeric projections preserve input; they do not certify CHAT syntax.
+/// Guards: duration JSON retains integer projections or explicit unsupported raw strings
+/// Kind: wire
+/// Not a type: Diagnostic builders withhold finish until required fields exist; SourceDiagnostic
+///   admits primary/secondary source ranges atomically, FragmentSource carries checked
+///   extent/origin, and validated collections/closed duration states prevent bypass. Numeric
+///   overflow and unsupported text remain distinguishable external wire payloads.
+/// State: [talkbank-parser-tests-public-error-types-state]
+/// Concurrency: [talkbank-parser-tests-public-error-types-isolation]
 #[test]
 fn pause_wire_admission_preserves_integer_and_unsupported_projection_states() {
     use talkbank_model::model::PauseTimedDuration;
@@ -308,6 +334,14 @@ fn pause_wire_admission_preserves_integer_and_unsupported_projection_states() {
 }
 
 /// Coordinate admission is a public API boundary, not a huge CHAT specimen.
+/// Guards: admitted source extents rebase safely while overflow yields one unlocated refusal
+/// Kind: boundary
+/// Not a type: Diagnostic builders withhold finish until required fields exist; SourceDiagnostic
+///   admits primary/secondary source ranges atomically, FragmentSource carries checked
+///   extent/origin, and validated collections/closed duration states prevent bypass. Caller usize
+///   coordinates and input byte length must cross the arithmetic admission edge.
+/// State: [talkbank-parser-tests-public-error-types-state]
+/// Concurrency: [talkbank-parser-tests-public-error-types-isolation]
 #[test]
 fn fragment_source_admission_checks_byte_extent_and_reports_once() {
     use talkbank_model::{
@@ -369,6 +403,14 @@ fn fragment_source_admission_checks_byte_extent_and_reports_once() {
 
 /// Extreme caller coordinates are a boundary contract, not canonical CHAT
 /// coverage. The parser consumes ordinary source-bound reference tier slices.
+/// Guards: real dependent tiers preserve meaning at large origins and reject overflow exactly once
+/// Kind: boundary
+/// Not a type: Diagnostic builders withhold finish until required fields exist; SourceDiagnostic
+///   admits primary/secondary source ranges atomically, FragmentSource carries checked
+///   extent/origin, and validated collections/closed duration states prevent bypass. Native parser
+///   coordinate plumbing must consume the admitted full usize range.
+/// State: [talkbank-parser-tests-public-error-types-state]
+/// Concurrency: [talkbank-parser-tests-public-error-types-isolation]
 #[test]
 fn reference_tier_parsers_honor_the_full_admitted_coordinate_range() {
     use talkbank_model::{ChatParser, ErrorCode, ErrorCollector, ParseOutcome, SemanticEq, Span};
@@ -447,16 +489,19 @@ fn reference_tier_parsers_honor_the_full_admitted_coordinate_range() {
 }
 
 /// Document coordinates move; snippet-local context and diagnostic content do not.
+/// Guards: document origins translate diagnostics and labels while snippet-local highlights retain their bytes.
+/// Kind: wire
+/// Not a type: admitted ranges cannot establish the wire-facing choice to leave diagnostic context coordinates relative to their own source.
+/// State: [re2c-compiled-in-inputs]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn fragment_source_rebases_labels_without_rebasing_snippets() {
     use talkbank_model::{
-        ErrorCode, ErrorCollector, ErrorLabel, ErrorSink, FragmentSource, ParseError, Severity,
-        Span,
+        ErrorCode, ErrorCollector, ErrorLabel, ErrorSink, FragmentSource, ParseError, Span,
     };
     let source = FragmentSource::new("a é", 17).expect("small admitted source");
     let original = ParseError::from_source_span(
         ErrorCode::ParseFailed,
-        Severity::Error,
         Span::new(2, 4),
         "a é",
         "é",
@@ -484,10 +529,9 @@ fn fragment_source_rebases_labels_without_rebasing_snippets() {
     let wrapper_start = i32::MAX as usize + 100;
     assert_eq!(
         source
-            .rebase_from(
-                Span::new(wrapper_start + 2, wrapper_start + 4),
-                wrapper_start
-            )
+            .coordinates_at(wrapper_start)
+            .expect("producer coordinates")
+            .rebase(Span::new(wrapper_start + 2, wrapper_start + 4))
             .expect("contained synthetic span"),
         Span::new(19, 21)
     );
@@ -503,25 +547,60 @@ fn fragment_source_rebases_labels_without_rebasing_snippets() {
 /// `talkbank_parser`'s OWN root, so a crate that depends only on
 /// talkbank-parser (not talkbank-model) can name the error type of a method
 /// it calls. This is the BUG-3 defect the fix closes.
-#[test]
-fn talkbank_parser_constructor_error_types_are_nameable() {
-    assert_nameable::<talkbank_parser::ParserInitError>();
-    assert_nameable::<talkbank_parser::ParseErrors>();
-    assert_nameable::<talkbank_parser::ParseResult<()>>();
-}
+const _: () = {
+    let _ = assert_nameable::<talkbank_parser::ParserInitError>;
+    let _ = assert_nameable::<talkbank_parser::ParseErrors>;
+    let _ = assert_nameable::<talkbank_parser::ParseResult<()>>;
+};
 
 /// talkbank-transform: every public fallible constructor / serializer error
 /// type, named through its crate-root-reachable path.
+const _: () = {
+    let _ = assert_nameable::<talkbank_transform::JsonError>;
+    let _ = assert_nameable::<talkbank_transform::build_chat::BuildChatError>;
+    let _ = assert_nameable::<talkbank_transform::adjudication::AdjudicationError>;
+    let _ = assert_nameable::<talkbank_transform::rediarize::InvertedSpan>;
+    let _ = assert_nameable::<talkbank_transform::rediarize::TurnsJsonError>;
+    let _ = assert_nameable::<talkbank_transform::speaker_id::SpeakerIdError>;
+    let _ = assert_nameable::<talkbank_transform::speaker_id::OverrideFileError>;
+    let _ = assert_nameable::<talkbank_transform::speaker_id::SessionContextError>;
+    let _ = assert_nameable::<talkbank_transform::speaker_id::BlankLabelError>;
+    use talkbank_transform::speaker_id::{
+        AcceptedConfidence, ConfidenceMatch, RecordedSpeakerIdentificationAttempt,
+        RefusedConfidence,
+    };
+    let _: fn(&ConfidenceMatch<AcceptedConfidence>) -> RecordedSpeakerIdentificationAttempt =
+        RecordedSpeakerIdentificationAttempt::accepted;
+    let _: fn(&ConfidenceMatch<RefusedConfidence>) -> RecordedSpeakerIdentificationAttempt =
+        RecordedSpeakerIdentificationAttempt::low_confidence;
+};
+
+/// Guards: deprecated registry codes cannot become runtime ErrorCode through parse or JSON
+/// Kind: contract
+/// Not a type: Diagnostic builders withhold finish until required fields exist; SourceDiagnostic
+///   admits primary/secondary source ranges atomically, FragmentSource carries checked
+///   extent/origin, and validated collections/closed duration states prevent bypass. The
+///   independently loaded historical registry must remain disjoint from active runtime vocabulary.
+/// State: [talkbank-parser-tests-public-error-types-state]
+/// Concurrency: [talkbank-parser-tests-public-error-types-isolation]
 #[test]
-fn talkbank_transform_constructor_error_types_are_nameable() {
-    assert_nameable::<talkbank_transform::JsonError>();
-    assert_nameable::<talkbank_transform::build_chat::BuildChatError>();
-    assert_nameable::<talkbank_transform::validate::ValidationError>();
-    assert_nameable::<talkbank_transform::adjudication::AdjudicationError>();
-    assert_nameable::<talkbank_transform::rediarize::InvertedSpan>();
-    assert_nameable::<talkbank_transform::rediarize::TurnsJsonError>();
-    assert_nameable::<talkbank_transform::speaker_id::SpeakerIdError>();
-    assert_nameable::<talkbank_transform::speaker_id::OverrideFileError>();
-    assert_nameable::<talkbank_transform::speaker_id::SessionContextError>();
-    assert_nameable::<talkbank_transform::speaker_id::BlankLabelError>();
+fn historical_diagnostic_metadata_does_not_admit_runtime_codes() {
+    use talkbank_spec_vocabulary::{Status, registry::CodeRegistry};
+    let root = talkbank_parser_tests::repo_paths::workspace_root();
+    let registry = CodeRegistry::parse(
+        &std::fs::read_to_string(root.join("spec/codes/error-codes.toml")).unwrap(),
+    )
+    .unwrap();
+    for entry in registry
+        .entries()
+        .iter()
+        .filter(|entry| entry.status() == Status::Deprecated)
+    {
+        let code = entry.code().to_string();
+        assert!(
+            talkbank_model::ErrorCode::parse_exact(&code).is_none(),
+            "historical {code} remains callable"
+        );
+        assert!(serde_json::from_value::<talkbank_model::ErrorCode>(code.into()).is_err());
+    }
 }

@@ -3,6 +3,6 @@
 @Languages:	eng
 @Participants:	CHI Target_Child
 @ID:	eng|c|CHI|||||Target_Child|||
-@Media:	foo , audio
+@Media:	CHECK_148_media_space_before_comma , audio, unlinked
 *CHI:	hi .
 @End

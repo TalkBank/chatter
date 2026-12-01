@@ -1,12 +1,12 @@
 //! Core `ChatFile` type and line-container wrappers.
 //!
 //! CHAT reference anchors:
-//! - [File headers](https://talkbank.org/0info/manuals/CHAT.html#File_Headers)
+//! - [File headers](https://talkbank.org/0info/manuals/CHAT.html#Headers)
 //! - [Participants header](https://talkbank.org/0info/manuals/CHAT.html#Participants_Header)
 //! - [ID header](https://talkbank.org/0info/manuals/CHAT.html#ID_Header)
 
+use crate::ErrorSink;
 use crate::validation::{Validate, ValidationContext};
-use crate::{ErrorSink, LineMap};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::ops::Deref;
@@ -17,7 +17,7 @@ use crate::Line;
 /// Top-level CHAT transcript model.
 ///
 /// `ChatFile` preserves transcript line ordering and carries parser-derived
-/// headers plus optional runtime indexing (`line_map`).
+/// headers. Source coordinate indexes belong to immutable source owners.
 ///
 /// # Structure
 ///
@@ -39,9 +39,9 @@ use crate::Line;
 /// # CHAT Manual Reference
 ///
 /// - [CHAT Format Overview](https://talkbank.org/0info/manuals/CHAT.html)
-/// - [File Structure](https://talkbank.org/0info/manuals/CHAT.html#File_Headers)
+/// - [File Structure](https://talkbank.org/0info/manuals/CHAT.html#Headers)
 ///
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema, SemanticEq, SpanShift)]
 pub struct ChatFile {
     /// Sequence of lines (headers + utterances) in file order.
     ///
@@ -52,34 +52,109 @@ pub struct ChatFile {
     /// - Utterances in the middle
     /// - Comments and notes interleaved with utterances
     /// - @End header at the end
-    pub lines: ChatFileLines,
-
-    /// Byte-offset line index for O(log n) offset-to-line lookups.
     ///
-    /// `Some(...)` for files parsed from source text; `None` for programmatically
-    /// constructed files (synthesis pipelines, tests) where no source text exists.
-    /// Rebuilt from source on re-parse, never serialized.
-    #[serde(skip, default)]
-    #[schemars(skip)]
-    #[semantic_eq(skip)]
-    #[span_shift(skip)]
-    pub line_map: Option<LineMap>,
+    /// Private: read them with [`ChatFile::lines`], edit them in place with
+    /// [`ChatFile::lines_mut`], or rebuild them with [`ChatFile::edit_lines`].
+    lines: ChatFileLines,
 }
 
 impl ChatFile {
     /// Build a mutable file whose metadata is derived from its current headers.
+    #[must_use]
     pub fn new(lines: Vec<Line>) -> Self {
         Self {
             lines: lines.into(),
-            line_map: None,
         }
     }
 
-    /// Build a mutable file with its source byte-offset index.
-    pub fn with_line_map(lines: Vec<Line>, line_map: LineMap) -> Self {
-        Self {
-            lines: lines.into(),
-            line_map: Some(line_map),
+    /// The file's lines, in file order, for reading.
+    #[must_use]
+    pub const fn lines(&self) -> &ChatFileLines {
+        &self.lines
+    }
+
+    /// The file's lines, for editing in place.
+    ///
+    /// An editable file never comes from a parse that recovered: a parse's
+    /// model is a read-only [`LenientChatFile`](crate::LenientChatFile),
+    /// released for editing only when it records no recovery, and its view
+    /// ([`ReadOnlyChatFile`](crate::ReadOnlyChatFile)) has no copy route to a
+    /// `ChatFile`. A new file built from lines copied out of a parse is new
+    /// construction: its copied lines keep their records, the file-level
+    /// record line among them, unless the copy leaves them out.
+    pub fn lines_mut(&mut self) -> &mut ChatFileLines {
+        &mut self.lines
+    }
+
+    /// Rebuild the file's owned lines in place with `f`. Like every edit, it
+    /// needs an editable file, which a recovered parse never yields.
+    pub fn edit_lines(&mut self, f: impl FnOnce(Vec<Line>) -> Vec<Line>) {
+        let lines = std::mem::take(&mut self.lines.0);
+        self.lines.0 = f(lines);
+    }
+
+    /// The owned lines of an admitted file. Crate-private, as the release of
+    /// an admitted parse's lines belongs to its admitted owner
+    /// ([`ErrorFreeChatFile::into_lines`](crate::ErrorFreeChatFile::into_lines)).
+    pub(crate) fn into_unrecorded_lines(self) -> Vec<Line> {
+        self.lines.0
+    }
+
+    /// A file of lines read back from model JSON.
+    pub(crate) const fn imported(lines: ChatFileLines) -> Self {
+        Self { lines }
+    }
+}
+
+/// A parser's file-level record: why a reported error is recorded on the
+/// file rather than on a line.
+///
+/// Held as a line of the file ([`crate::Line::Record`]), so it travels with
+/// the lines; only a parse makes one, and construction and JSON admission
+/// refuse a file holding one. Written as `{"line_type": "record",
+/// "recovered": "unplaced_error"}` (or `"tool_failure"`) among the lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileRecovery {
+    /// An invalidity the parser reported with no position, or in a file
+    /// with no line to hold it (an empty file).
+    UnplacedError,
+    /// The tool failed: a diagnostic of kind internal failure. The file is
+    /// refused, without asserting that a particular line is damaged.
+    ToolFailure,
+}
+
+impl FileRecovery {
+    /// Whose fault the record names: an unplaced error is a finding about
+    /// the transcript, a tool failure is not.
+    #[must_use]
+    pub const fn fault(self) -> RecoveryFault {
+        match self {
+            Self::UnplacedError => RecoveryFault::Transcript,
+            Self::ToolFailure => RecoveryFault::Tool,
+        }
+    }
+}
+
+/// Whose fault a recorded recovery is, so a refusal blames the right party:
+/// the transcript (an input defect to fix in the CHAT) or the tool (an
+/// internal failure; the CHAT was not judged).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryFault {
+    /// The CHAT did not parse there.
+    Transcript,
+    /// The tool failed while parsing; nothing is asserted about the CHAT.
+    Tool,
+}
+
+impl FileRecovery {
+    /// `recorded` joined with a newly recorded `recovery`. A tool failure
+    /// outranks an unplaced error: once recorded, the file names the tool
+    /// failure.
+    pub(crate) const fn joined(recorded: Option<Self>, recovery: Self) -> Self {
+        match (recorded, recovery) {
+            (Some(Self::ToolFailure), _) | (_, Self::ToolFailure) => Self::ToolFailure,
+            (Some(Self::UnplacedError) | None, Self::UnplacedError) => Self::UnplacedError,
         }
     }
 }
@@ -90,15 +165,37 @@ impl ChatFile {
 ///
 /// # Reference
 ///
-/// - [File headers](https://talkbank.org/0info/manuals/CHAT.html#File_Headers)
+/// - [File headers](https://talkbank.org/0info/manuals/CHAT.html#Headers)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
 #[serde(transparent)]
 #[schemars(transparent)]
 pub struct ChatFileLines(Vec<Line>);
 
-crate::collection_newtype_ops!(ChatFileLines, Line);
-
+// Deliberately NOT `collection_newtype_ops!`: no consuming accessor (`take`,
+// `into_vec`, owned `IntoIterator`). Owned lines come out only through the
+// file's own transitions (`ChatFile::edit_lines` and `ChatFile::lines_mut`), so a
+// rebuild is always a named shape; anything else is a copy, which is new
+// content. An editable file holds no parse record to protect: a parse's
+// model is the read-only `LenientChatFile`, which has neither these
+// accessors nor `lines_mut`.
 impl ChatFileLines {
+    /// Borrows the lines.
+    #[must_use]
+    pub fn as_slice(&self) -> &[Line] {
+        &self.0
+    }
+
+    /// Borrows the lines for element mutation; the count cannot change
+    /// through it.
+    pub fn as_mut_slice(&mut self) -> &mut [Line] {
+        &mut self.0
+    }
+
+    /// Keeps only the lines matching `f`.
+    pub fn retain(&mut self, f: impl FnMut(&Line) -> bool) {
+        self.0.retain(f);
+    }
+
     /// Inserts a line at `index`, shifting the rest right.
     ///
     /// A NAMED length-changing operation, so insertions happen at sites the
@@ -132,14 +229,16 @@ impl ChatFileLines {
     ///
     /// The wrapper exists to keep a typed boundary around the interleaved line
     /// stream while still exposing `Vec` ergonomics through `Deref`.
-    pub fn new(lines: Vec<Line>) -> Self {
+    #[must_use]
+    pub const fn new(lines: Vec<Line>) -> Self {
         Self(lines)
     }
 
     /// Return `true` when the file has no lines.
     ///
     /// This check is intentionally structural and does not inspect header state.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
@@ -177,16 +276,6 @@ impl<'a> IntoIterator for &'a mut ChatFileLines {
     /// Iterates mutably over file lines.
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter_mut()
-    }
-}
-
-impl IntoIterator for ChatFileLines {
-    type Item = Line;
-    type IntoIter = std::vec::IntoIter<Line>;
-
-    /// Consumes the wrapper and yields owned lines.
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
     }
 }
 

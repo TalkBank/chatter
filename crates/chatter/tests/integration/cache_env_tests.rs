@@ -38,6 +38,15 @@ fn fixture_path() -> std::path::PathBuf {
 
 /// With `TALKBANK_CHAT_CACHE_DIR` set, a validation run must create the
 /// cache database inside that directory and nowhere else.
+/// Guards: The child cache-root override selects the actual SQLite destination
+/// Kind: journey
+/// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
+///   and source admission establish typed command and transcript capabilities. Native outcomes must
+///   still be observed at the actual filesystem process descriptor or OS boundary. The OS resolves
+///   default cache locations differently across platforms. A real CLI child with an explicit
+///   private override must create its database at that selected path.
+/// State: [cli-harness-private-files]
+/// Concurrency: [cli-harness-children]
 #[test]
 fn cache_dir_env_override_is_honored() -> Result<(), TestError> {
     let harness = CliHarness::new()?;

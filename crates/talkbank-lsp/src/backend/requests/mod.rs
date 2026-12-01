@@ -13,7 +13,6 @@
 //! [`super::features`].
 
 mod alignment_sidecar;
-mod context;
 mod execute_command;
 mod formatting;
 mod goto_definition;

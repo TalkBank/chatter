@@ -1,0 +1,11 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	reported-interval-still-becomes-the-predecessor, audio
+*CHI:	first . 1000_4000
+*CHI:	second . 500_1200
+*CHI:	untimed .
+*CHI:	after . 800_2000
+@End

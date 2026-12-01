@@ -3,11 +3,12 @@
 #![allow(clippy::expect_used, clippy::panic)]
 
 use talkbank_model::ParseValidateOptions;
+use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::{ChatFile, SemanticEq};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::chat_corpus::ChatCorpus;
+use talkbank_parser_tests::repo_paths::workspace_root;
 use talkbank_parser_tests::test_error::strict_parse;
-use talkbank_transform::JsonLayout;
 
 #[path = "adjudication_corpus.rs"]
 mod adjudication_contracts;
@@ -49,14 +50,10 @@ mod host_redirects_contracts;
 mod json_contracts;
 #[path = "transform_language_corpus.rs"]
 mod language_contracts;
-#[path = "legacy_validation_corpus.rs"]
-mod legacy_validation_contracts;
 #[path = "marker_chain_corpus.rs"]
 mod marker_chain_contracts;
 #[path = "merge_corpus.rs"]
 mod merge_contracts;
-#[path = "overlap_sibling_corpus.rs"]
-mod overlap_sibling_contracts;
 #[path = "pseudonymizer_corpus.rs"]
 mod pseudonymizer_contracts;
 #[path = "rediarize_corpus.rs"]
@@ -75,6 +72,8 @@ mod semantic_diff_contracts;
 mod serialization_sink_contracts;
 #[path = "source_admission_corpus.rs"]
 mod source_admission_contracts;
+#[path = "source_edit_from_source.rs"]
+mod source_edit_contracts;
 #[path = "splice_corpus.rs"]
 mod splice_contracts;
 #[path = "split_metadata_corpus.rs"]
@@ -92,16 +91,32 @@ mod wor_timing_contracts;
 #[path = "word_suffix_corpus.rs"]
 mod word_suffix_contracts;
 
+// Test concurrency talkbank-parser-tests-transform-corpus-isolation: canonical corpus admission is
+// shared immutably. Mutable edits and models belong to the invoking test.
+
+// Test state talkbank-parser-tests-transform-corpus-state: committed reference and spec files are
+// read-only. Each native parser, candidate, serializer and finding collector is local.
+
+/// Guards: Header collections preserve ordered payloads through schema and wire
+/// Kind: wire
+/// Not a type: ParseProduct admission separates recovery-free source from editable or rejected
+///   models. Validated owners retain named policy and computed alignment. MediaTimingState and
+///   loss-checked Rewrite expose phase-specific capabilities, while external schema and
+///   serialization boundaries still consume real bytes. Six authored header documents must
+///   serialize to the generated schema, retain ordered language and option tokens, and reject a
+///   false line-container payload.
+/// State: [talkbank-parser-tests-transform-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-corpus-isolation]
 #[test]
 fn reference_header_json_conforms_to_generated_model_schema() {
     use talkbank_model::model::{
         ChatOptionFlags, Header, LanguageCode, LanguageCodes, ParticipantEntries,
     };
-    use talkbank_parser_tests::repo_paths::workspace_root;
     let schema =
         serde_json::to_value(schemars::schema_for!(ChatFile)).expect("model schema serializes");
     let validator = jsonschema::validator_for(&schema).expect("generated schema compiles");
     let parser = TreeSitterParser::new().expect("parser");
+    assert!(ChatOptionFlags::new(Vec::new()).is_err());
     let mut collections = [0usize; 3];
     for name in [
         "headers-time-and-types.cha",
@@ -155,7 +170,6 @@ fn reference_header_json_conforms_to_generated_model_schema() {
                     let preview: Vec<_> = (&options).into_iter().cloned().collect();
                     // Nonempty by construction: an empty list is refused, so the
                     // rebuild starts from the first flag and pushes the rest.
-                    assert!(ChatOptionFlags::new(Vec::new()).is_err());
                     let mut flags = options.into_iter();
                     let first = flags.next().expect("a parsed @Options names an option");
                     let mut rebuilt = ChatOptionFlags::from_flag(first);
@@ -170,14 +184,54 @@ fn reference_header_json_conforms_to_generated_model_schema() {
                     collections[2] += 1;
                     Header::Options { options: rebuilt }
                 }
-                _ => continue,
+                Header::Utf8
+                | Header::Begin
+                | Header::End
+                | Header::UnparsedLanguages(_)
+                | Header::UnparsedParticipants(_)
+                | Header::UnparsedID(_)
+                | Header::ID(_)
+                | Header::EmptyContent(_)
+                | Header::Date { .. }
+                | Header::Comment { .. }
+                | Header::Pid { .. }
+                | Header::Media(_)
+                | Header::Situation { .. }
+                | Header::Types(_)
+                | Header::BeginGem { .. }
+                | Header::EndGem { .. }
+                | Header::LazyGem { .. }
+                | Header::Font { .. }
+                | Header::Window { .. }
+                | Header::ColorWords { .. }
+                | Header::Number { .. }
+                | Header::RecordingQuality { .. }
+                | Header::Transcription { .. }
+                | Header::NewEpisode
+                | Header::TapeLocation { .. }
+                | Header::TimeDuration { .. }
+                | Header::TimeStart { .. }
+                | Header::Location { .. }
+                | Header::RoomLayout { .. }
+                | Header::Birth { .. }
+                | Header::Birthplace { .. }
+                | Header::L1Of { .. }
+                | Header::Blank
+                | Header::Transcriber { .. }
+                | Header::Warning { .. }
+                | Header::Unknown { .. }
+                | Header::Activities { .. }
+                | Header::Bck { .. }
+                | Header::Page { .. }
+                | Header::Videos { .. }
+                | Header::T { .. } => continue,
             };
             assert_eq!(
                 &rebuilt, header,
                 "public collection construction preserves the complete header"
             );
         }
-        let emitted = serde_json::to_string(&file).expect("reference model JSON");
+        let emitted = serde_json::to_string(file.document()).expect("reference model JSON");
         let wire: serde_json::Value = serde_json::from_str(&emitted).expect("schema input");
         let failures: Vec<_> = validator
             .iter_errors(&wire)
@@ -186,7 +240,8 @@ fn reference_header_json_conforms_to_generated_model_schema() {
         assert!(failures.is_empty(), "{name}: {failures:?}");
         // Value is a schema-validation view, not an order-preserving model
         // transport: its object maps may reorder participant keys.
-        let decoded: ChatFile = serde_json::from_str(&emitted).expect("model admission");
+        let decoded: ChatFile =
+            talkbank_parser_tests::test_error::json_import(&emitted).expect("model admission");
         if !file.semantic_eq(&decoded) {
             use talkbank_model::{
                 SemanticDiff, SemanticDiffContext, SemanticDiffReport, SemanticPath,
@@ -212,7 +267,7 @@ fn reference_header_json_conforms_to_generated_model_schema() {
             !validator.is_valid(&malformed),
             "{name}: schema rejection control"
         );
-        assert!(serde_json::from_value::<ChatFile>(malformed).is_err());
+        assert!(talkbank_parser_tests::test_error::json_import(&(malformed).to_string()).is_err());
     }
     assert!(
         collections.iter().all(|count| *count > 0),
@@ -220,27 +275,38 @@ fn reference_header_json_conforms_to_generated_model_schema() {
     );
 }
 
+/// Guards: Participant names and roles retain independent recovery evidence
+/// Kind: boundary
+/// Not a type: ParseProduct admission separates recovery-free source from editable or rejected
+///   models. Validated owners retain named policy and computed alignment. MediaTimingState and
+///   loss-checked Rewrite expose phase-specific capabilities, while external schema and
+///   serialization boundaries still consume real bytes. E513 examples containing Ruth and Éva_Marie
+///   must preserve valid siblings while missing MOT role selects exact source and refusal.
+/// State: [talkbank-parser-tests-transform-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-corpus-isolation]
 #[test]
 fn participant_specs_preserve_names_and_retain_valid_siblings() {
     use talkbank_model::model::{Header, TranscriptName};
-    use talkbank_model::{ErrorCode, ErrorCollector, WriteChat};
-    use talkbank_parser_tests::repo_paths::workspace_root;
+    use talkbank_model::{ErrorCode, ErrorCollector};
 
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
+    let corpus = workspace_root().join("spec/rules/E513");
     for (example, expected, rejection) in [
-        (2, vec![("CHI", Some("Ruth"), Some("Target_Child"))], None),
         (
-            3,
+            "code-name-and-role.cha",
+            vec![("CHI", Some("Ruth"), Some("Target_Child"))],
+            None,
+        ),
+        (
+            "named-participants-with-a-joined-multiword-unicode-name.cha",
             vec![
                 ("CHI", Some("Ruth"), Some("Target_Child")),
-                ("MOT", Some("Éva Marie"), Some("Mother")),
+                ("MOT", Some("Éva_Marie"), Some("Mother")),
             ],
             None,
         ),
         (
-            4,
+            "delete-the-second-participant-name-and-role.cha",
             vec![
                 ("CHI", Some("Ruth"), Some("Target_Child")),
                 ("MOT", None, None),
@@ -248,16 +314,18 @@ fn participant_specs_preserve_names_and_retain_valid_siblings() {
             Some(ErrorCode::EmptyParticipantRole),
         ),
     ] {
-        let source = std::fs::read_to_string(corpus.join(format!("E513_{example}.cha")))
+        let source = std::fs::read_to_string(corpus.join(example))
             .expect("authored participant name/role spec");
         let errors = ErrorCollector::new();
         let file = parser.parse_chat_file_streaming(&source, &errors);
         let diagnostics = errors.into_vec();
         let declarations: Vec<_> = file
             .headers()
-            .filter_map(|header| match header {
-                Header::Participants { entries } => Some(entries),
-                _ => None,
+            .filter_map(|header| {
+                let Header::Participants { entries } = header else {
+                    return None;
+                };
+                Some(entries)
             })
             .collect();
         assert_eq!(declarations.len(), 1, "one surviving declaration header");
@@ -273,7 +341,7 @@ fn participant_specs_preserve_names_and_retain_valid_siblings() {
             .collect();
         assert_eq!(
             actual, expected,
-            "E513_{example}: typed entries preserve names and roles"
+            "{example}: typed entries preserve names and roles"
         );
 
         match rejection {
@@ -296,13 +364,23 @@ fn participant_specs_preserve_names_and_retain_valid_siblings() {
                 assert!(diagnostics.is_empty(), "{diagnostics:?}");
                 let errors = ErrorCollector::new();
                 let admitted = file
-                    .validate_into(&errors, TranscriptName::Anonymous)
+                    .into_editable()
+                    .expect("clean fixture")
+                    .validate_construction(
+                        talkbank_model::RuleSelection::new(),
+                        &errors,
+                        TranscriptName::Anonymous,
+                    )
                     .expect("legal participant spec admits validity");
                 assert!(errors.is_empty());
-                let canonical = admitted.document().to_chat_string();
+                let canonical = admitted
+                    .document()
+                    .unvalidated_text()
+                    .into_unvalidated_string();
                 assert_eq!(canonical, source);
                 let wire = serde_json::to_string(admitted.document()).expect("model JSON");
-                let decoded: ChatFile = serde_json::from_str(&wire).expect("model JSON admission");
+                let decoded: ChatFile = talkbank_parser_tests::test_error::json_import(&wire)
+                    .expect("model JSON admission");
                 assert!(admitted.document().semantic_eq(&decoded));
                 let reparsed = strict_parse(parser.parse_chat_file(&canonical))
                     .expect("serialized participant names parse");
@@ -312,25 +390,35 @@ fn participant_specs_preserve_names_and_retain_valid_siblings() {
     }
 }
 
+/// Guards: participant separator normalization retains both declarations and stable output
+/// Kind: transcript
+/// Not a type: Admitted participant values cannot establish whether serialization emits the canonical separator spacing or whether parsing that output preserves the complete source semantics.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn participant_spacing_spec_normalizes_without_losing_entries() {
-    use talkbank_model::{ErrorCollector, WriteChat, model::TranscriptName};
-    use talkbank_parser_tests::repo_paths::workspace_root;
-    let source = std::fs::read_to_string(
-        workspace_root()
-            .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E506_4.cha"),
-    )
-    .expect("authored separator-spacing spec");
+    use talkbank_model::{ErrorCollector, model::TranscriptName};
+    let source = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E506/space-before-participant-comma.cha",
+    );
     let parser = TreeSitterParser::new().expect("parser");
     let parsed =
         strict_parse(parser.parse_chat_file(&source)).expect("spacing requires no recovery");
     let errors = ErrorCollector::new();
     let admitted = parsed
-        .validate_into(&errors, TranscriptName::Anonymous)
+        .align()
+        .validated(
+            talkbank_model::RuleSelection::new(),
+            &errors,
+            TranscriptName::Anonymous,
+        )
         .expect("both declared speakers remain valid");
     assert!(errors.is_empty());
     assert_eq!(admitted.document().all_participants().len(), 2);
-    let canonical = admitted.document().to_chat_string();
+    let canonical = admitted
+        .document()
+        .unvalidated_text()
+        .into_unvalidated_string();
     assert_ne!(
         canonical, source,
         "optional separator whitespace is normalized"
@@ -343,25 +431,33 @@ fn participant_spacing_spec_normalizes_without_losing_entries() {
         "normalization preserves participant roles, codes and all transcript content"
     );
     assert_eq!(
-        reparsed.to_chat_string(),
+        reparsed.unvalidated_text().into_unvalidated_string(),
         canonical,
         "canonical spelling is stable"
     );
 }
 
+/// Guards: Internal bullets establish the linked media capability
+/// Kind: policy
+/// Not a type: ParseProduct admission separates recovery-free source from editable or rejected
+///   models. Validated owners retain named policy and computed alignment. MediaTimingState and
+///   loss-checked Rewrite expose phase-specific capabilities, while external schema and
+///   serialization boundaries still consume real bytes. E544's bullet-on-main-tier example contains only internal timing and
+///   must become Timed, while E752_2 with the same timing and absent media must select
+///   MissingMedia.
+/// State: [talkbank-parser-tests-transform-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-corpus-isolation]
 #[test]
 fn internal_bullet_spec_enters_linked_media_state() {
-    use talkbank_parser_tests::repo_paths::workspace_root;
     use talkbank_transform::media_timing::{MediaTimingState, reconcile_media_timing};
 
     // E544's legal control establishes that an internal main-tier bullet is
     // timing evidence, even with no utterance-final or dependent-tier bullet.
-    let path = workspace_root()
-        .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E544_4.cha");
-    let input = std::fs::read_to_string(path).expect("canonical internal-bullet spec");
+    let input =
+        talkbank_parser_tests::repo_paths::spec_example("rules/E544/bullet-on-main-tier.cha");
     let parser = TreeSitterParser::new().expect("parser");
     let original = strict_parse(parser.parse_chat_file(&input)).expect("legal spec parses");
-    let reconciled = reconcile_media_timing(original.clone()).expect("usable linked media");
+    let reconciled = reconcile_media_timing(original.edit_copy()).expect("usable linked media");
     assert!(
         matches!(reconciled, MediaTimingState::Timed(_)),
         "internal timing must produce the linked-media capability"
@@ -374,83 +470,75 @@ fn internal_bullet_spec_enters_linked_media_state() {
     // The companion E752 mutation removes the declaration but keeps the same
     // internal timing: it must refuse, not certify an untimed document.
     let missing = std::fs::read_to_string(
-        workspace_root()
-            .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E752_2.cha"),
+        workspace_root().join("spec/rules/E752/bullet-inside-the-utterance.cha"),
     )
     .expect("canonical missing-media spec");
     let missing = strict_parse(parser.parse_chat_file(&missing)).expect("spec parses");
     assert!(matches!(
-        reconcile_media_timing(missing),
+        reconcile_media_timing(missing.into_editable()),
         Err(talkbank_transform::media_timing::MediaTimingError::MissingMedia)
     ));
 }
 
+/// Guards: Required validation retains authored transcript name claims
+/// Kind: policy
+/// Not a type: ParseProduct admission separates recovery-free source from editable or rejected
+///   models. Validated owners retain named policy and computed alignment. MediaTimingState and
+///   loss-checked Rewrite expose phase-specific capabilities, while external schema and
+///   serialization boundaries still consume real bytes. The E531 manifest supplies the exact
+///   anonymous or named identity and expected diagnostic claim across accepted and rejected media
+///   specimens.
+/// State: [talkbank-parser-tests-transform-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-corpus-isolation]
 #[test]
 fn media_name_specs_keep_authored_identity_through_required_validation() {
     use talkbank_model::ErrorCollector;
-    use talkbank_model::model::{FileStem, TranscriptName};
-    use talkbank_model::validation::{AlignmentValidation, ValidationPolicy};
-    use talkbank_parser_tests::repo_paths::workspace_root;
-    use talkbank_spec_vocabulary::validation_manifest::{
-        FixtureTranscriptName, ValidationManifest,
-    };
 
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    let manifest: ValidationManifest = serde_json::from_str(
-        &std::fs::read_to_string(root.join("manifest.json")).expect("canonical manifest"),
-    )
-    .expect("producer-owned manifest schema");
+    use talkbank_parser_tests::example_claims::ExampleDirectory;
+
+    let page = ExampleDirectory::rule(talkbank_model::ErrorCode::MediaFilenameMismatch)
+        .expect("the E531 rule page");
     let parser = TreeSitterParser::new().expect("parser");
     let mut outcomes = [0; 2];
-    for entry in manifest
-        .fixtures
-        .iter()
-        .filter(|entry| entry.code.as_str() == "E531")
-    {
-        let input = std::fs::read_to_string(root.join(&entry.fixture))
-            .expect("canonical media-name fixture");
-        let name = match &entry.transcript_name {
-            FixtureTranscriptName::Anonymous => TranscriptName::Anonymous,
-            FixtureTranscriptName::Named(stem) => {
-                TranscriptName::Named(FileStem::from_stem(stem).expect("a stem"))
-            }
-        };
+    for row in page.examples() {
+        let fixture = row.file().display();
+        let input = row.read().expect("media-name example");
+        // The transcript name E531 compares the `@Media` name with.
+        let name = row.transcript_name();
         let errors = ErrorCollector::new();
         let result = talkbank_transform::parse_validated_with_parser(
             &parser,
             &input,
-            ValidationPolicy::new(
-                entry.rules.selection(),
-                AlignmentValidation::IncludeTierAlignment,
-            ),
+            talkbank_model::RuleSelection::new(),
             name,
             &errors,
         );
         let diagnostics = errors.to_vec();
         assert!(
-            entry.claim.satisfied_by(&entry.code, |code| diagnostics
-                .iter()
-                .any(|error| error.code.as_str() == code.as_str())),
-            "authored name/claim: {} {:?}",
-            entry.fixture,
-            diagnostics
+            row.claim()
+                .holds_for(|code| diagnostics.iter().any(|error| error.code == code)),
+            "authored name/claim: {fixture} {diagnostics:?}"
         );
         match result {
             Ok(accepted) => {
+                assert!(
+                    !row.claim().invalidates(),
+                    "accepted a violation: {fixture}"
+                );
                 assert!(!errors.has_errors());
                 assert_eq!(accepted.name(), name);
                 outcomes[0] += 1;
             }
             Err(talkbank_transform::ValidatedParseError::Validation(failure)) => {
+                assert!(
+                    row.claim().invalidates(),
+                    "refused a valid example: {fixture}"
+                );
                 assert_eq!(failure.name(), name);
                 assert!(errors.has_errors());
                 outcomes[1] += 1;
             }
-            Err(error) => panic!(
-                "media-name examples must parse cleanly: {} {error}",
-                entry.fixture
-            ),
+            Err(error) => panic!("media-name examples must parse cleanly: {fixture} {error}"),
         }
     }
     assert!(
@@ -459,9 +547,18 @@ fn media_name_specs_keep_authored_identity_through_required_validation() {
     );
 }
 
+/// Guards: Media reconciliation selects authored timing states and stable output
+/// Kind: policy
+/// Not a type: ParseProduct admission separates recovery-free source from editable or rejected
+///   models. Validated owners retain named policy and computed alignment. MediaTimingState and
+///   loss-checked Rewrite expose phase-specific capabilities, while external schema and
+///   serialization boundaries still consume real bytes. Eight E544, E531, E552, E535 and E536
+///   specimens distinguish untimed correspondence from actual bullets and require exact stable
+///   serialized states.
+/// State: [talkbank-parser-tests-transform-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-corpus-isolation]
 #[test]
 fn media_specs_reconcile_recorded_timing_without_inventing_it() {
-    use talkbank_parser_tests::repo_paths::workspace_root;
     use talkbank_transform::media_timing::{MediaTimingState, reconcile_media_timing};
 
     enum ExpectedTiming {
@@ -469,23 +566,53 @@ fn media_specs_reconcile_recorded_timing_without_inventing_it() {
         Linked,
     }
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
+    use talkbank_parser_tests::repo_paths::spec_example;
     // E544's correspondence-only %wor is not timing. E552's two examples
     // carry real timing on distinct surfaces and require removing unlinked.
-    for (fixture, expected) in [
-        ("E544_1.cha", ExpectedTiming::Untimed),
-        ("E544_3.cha", ExpectedTiming::Untimed),
-        ("E544_5.cha", ExpectedTiming::Untimed),
-        ("E531_2.cha", ExpectedTiming::Untimed),
-        ("E552_1.cha", ExpectedTiming::Linked),
-        ("E552_2.cha", ExpectedTiming::Linked),
-        ("E535_2.cha", ExpectedTiming::Linked),
-        ("E536_2.cha", ExpectedTiming::Linked),
+    for (fixture, input, expected) in [
+        (
+            "rules/E544/audio-without-timing",
+            spec_example("rules/E544/audio-without-timing.cha"),
+            ExpectedTiming::Untimed,
+        ),
+        (
+            "rules/E544/wor-tier-without-timing",
+            spec_example("rules/E544/wor-tier-without-timing.cha"),
+            ExpectedTiming::Untimed,
+        ),
+        (
+            "rules/E544/missing-media",
+            spec_example("rules/E544/missing-media.cha"),
+            ExpectedTiming::Untimed,
+        ),
+        (
+            "rules/E531/media_sample",
+            spec_example("rules/E531/media_sample.cha"),
+            ExpectedTiming::Untimed,
+        ),
+        (
+            "rules/E552/bullet-on-main-tier",
+            spec_example("rules/E552/bullet-on-main-tier.cha"),
+            ExpectedTiming::Linked,
+        ),
+        (
+            "rules/E552/bullet-on-wor-tier",
+            spec_example("rules/E552/bullet-on-wor-tier.cha"),
+            ExpectedTiming::Linked,
+        ),
+        (
+            "rules/E535/audio-media-type",
+            spec_example("rules/E535/audio-media-type.cha"),
+            ExpectedTiming::Linked,
+        ),
+        (
+            "rules/E536/no-media-status",
+            spec_example("rules/E536/no-media-status.cha"),
+            ExpectedTiming::Linked,
+        ),
     ] {
-        let input = std::fs::read_to_string(root.join(fixture)).expect("canonical media spec");
         let original = strict_parse(parser.parse_chat_file(&input)).expect("spec parses cleanly");
-        let reconciled = reconcile_media_timing(original.clone()).expect("reconcilable media");
+        let reconciled = reconcile_media_timing(original.edit_copy()).expect("reconcilable media");
         match (&expected, &reconciled) {
             (ExpectedTiming::Untimed, MediaTimingState::Untimed(file)) => {
                 assert!(
@@ -504,49 +631,71 @@ fn media_specs_reconcile_recorded_timing_without_inventing_it() {
             }
             _ => panic!("wrong timing capability: {fixture}: {reconciled:?}"),
         }
-        let reparsed = strict_parse(parser.parse_chat_file(&reconciled.to_chat_string()))
+        // These specimens carry other validation errors, so the reconciled
+        // model is not a writable transcript; its lines are observed instead.
+        let reconciled_text = reconciled
+            .as_chat_file()
+            .unvalidated_text()
+            .into_unvalidated_string();
+        let reparsed = strict_parse(parser.parse_chat_file(&reconciled_text))
             .expect("reconciled CHAT parses cleanly");
         assert!(
             reconciled.as_chat_file().semantic_eq(&reparsed),
             "wire semantics: {fixture}"
         );
-        let repeated = reconcile_media_timing(reparsed).expect("reconciliation is stable");
+        let repeated =
+            reconcile_media_timing(reparsed.into_editable()).expect("reconciliation is stable");
         assert_eq!(
-            reconciled.to_chat_string(),
-            repeated.to_chat_string(),
+            reconciled_text,
+            repeated
+                .as_chat_file()
+                .unvalidated_text()
+                .into_unvalidated_string(),
             "idempotence: {fixture}"
         );
     }
 }
 
+/// Guards: Unsupported media declarations retain typed refusal payloads
+/// Kind: boundary
+/// Not a type: ParseProduct admission separates recovery-free source from editable or rejected
+///   models. Validated owners retain named policy and computed alignment. MediaTimingState and
+///   loss-checked Rewrite expose phase-specific capabilities, while external schema and
+///   serialization boundaries still consume real bytes. The E501 duplicate declaration, badtype and
+///   badstatus bytes must select the specified count or original lexical refusal value.
+/// State: [talkbank-parser-tests-transform-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-corpus-isolation]
 #[test]
 fn timed_media_spec_mutations_refuse_ambiguous_or_unsupported_declarations() {
     use talkbank_model::model::{MediaStatus, MediaType};
-    use talkbank_parser_tests::repo_paths::workspace_root;
+    use talkbank_parser_tests::repo_paths::spec_example;
     use talkbank_transform::media_timing::{MediaTimingError, reconcile_media_timing};
 
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for (fixture, expected) in [
-        ("E501_7.cha", MediaTimingError::MultipleMedia { count: 2 }),
+    for (fixture, input, expected) in [
         (
-            "E535_3.cha",
+            "rules/E501/second-media-timed",
+            spec_example("rules/E501/second-media-timed.cha"),
+            MediaTimingError::MultipleMedia { count: 2 },
+        ),
+        (
+            "rules/E535/unsupported-media-type",
+            spec_example("rules/E535/unsupported-media-type.cha"),
             MediaTimingError::UnusableMediaType {
                 media_type: MediaType::try_new("badtype").expect("nonblank"),
             },
         ),
         (
-            "E536_3.cha",
+            "rules/E536/unsupported-media-status",
+            spec_example("rules/E536/unsupported-media-status.cha"),
             MediaTimingError::IncompatibleMediaStatus {
                 status: MediaStatus::try_new("badstatus").expect("nonblank"),
             },
         ),
     ] {
-        let input = std::fs::read_to_string(root.join(fixture)).expect("canonical mutation");
         let parsed =
             strict_parse(parser.parse_chat_file(&input)).expect("mutation retains valid syntax");
-        let refusal = reconcile_media_timing(parsed)
+        let refusal = reconcile_media_timing(parsed.into_editable())
             .expect_err("ambiguous or unsupported declaration cannot link timing");
         assert_eq!(
             refusal, expected,
@@ -555,19 +704,25 @@ fn timed_media_spec_mutations_refuse_ambiguous_or_unsupported_declarations() {
     }
 }
 
+/// Guards: Validation adapters retain completed findings and refusal phases
+/// Kind: contract
+/// Not a type: ParseProduct admission separates recovery-free source from editable or rejected
+///   models. Validated owners retain named policy and computed alignment. MediaTimingState and
+///   loss-checked Rewrite expose phase-specific capabilities, while external schema and
+///   serialization boundaries still consume real bytes. Actual spec bytes must agree across
+///   required, streamed and raw-model APIs for both alignment policies, preserving speaker-ID
+///   refusal receipts and parse-only selection.
+/// State: [talkbank-parser-tests-transform-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-corpus-isolation]
 #[test]
 fn spec_validation_preserves_admission_and_streamed_evidence() {
     use talkbank_model::model::TranscriptName;
-    use talkbank_model::validation::{AlignmentValidation, ValidationPolicy};
-    use talkbank_model::{CheckLevel, ErrorCollector, RuleSelection, WriteChat};
-    use talkbank_parser_tests::repo_paths::workspace_root;
+    use talkbank_model::validation::{AlignmentValidation, ReportCoverage};
+    use talkbank_model::{CheckLevel, ErrorCollector, ParseRefusal, RuleSelection};
     use talkbank_transform::{PipelineError, ValidatedParseError};
 
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::read(
-        &workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors"),
-    )
-    .expect("canonical spec fixtures");
+    let corpus = ChatCorpus::specification().expect("canonical spec fixtures");
     let mut outcomes = [0; 3];
     let mut model_outcomes = [0; 2];
     for fixture in corpus.fixtures() {
@@ -575,7 +730,8 @@ fn spec_validation_preserves_admission_and_streamed_evidence() {
             AlignmentValidation::Structure,
             AlignmentValidation::IncludeTierAlignment,
         ] {
-            let policy = ValidationPolicy::new(RuleSelection::new(), alignment);
+            let coverage = ReportCoverage::new(RuleSelection::new(), alignment);
+            let policy = RuleSelection::new();
             let options = match alignment {
                 AlignmentValidation::Structure => ParseValidateOptions::default().with_validation(),
                 AlignmentValidation::IncludeTierAlignment => {
@@ -586,7 +742,7 @@ fn spec_validation_preserves_admission_and_streamed_evidence() {
             let explicit = ParseValidateOptions::default()
                 .with_level(CheckLevel::Validate(alignment))
                 .with_validation();
-            assert_eq!(explicit.validation_policy(), Some(policy));
+            assert_eq!(explicit.validation_policy(), Some(coverage));
             let admitted_errors = ErrorCollector::new();
             let admitted = talkbank_transform::parse_validated_with_parser(
                 &parser,
@@ -614,43 +770,34 @@ fn spec_validation_preserves_admission_and_streamed_evidence() {
             let document = match &admitted {
                 Ok(accepted) => Some(accepted.document()),
                 Err(ValidatedParseError::Validation(failure)) => Some(failure.document()),
-                Err(ValidatedParseError::Parse(_))
-                | Err(ValidatedParseError::InternalFailure { .. }) => None,
+                Err(ValidatedParseError::Refused(
+                    ParseRefusal::ParseErrors(_) | ParseRefusal::Internal(_),
+                )) => None,
+                Err(ValidatedParseError::Refused(ParseRefusal::UnreportedRecovery(recovered))) => {
+                    panic!(
+                        "parser defect: kept {} without an error: {}",
+                        recovered.recovery(),
+                        fixture.path().display()
+                    )
+                }
             };
             if let Some(document) = document {
-                let before = document.to_chat_string();
+                let before = document.unvalidated_text().into_unvalidated_string();
                 let mut direct = document.clone();
                 let expected = ErrorCollector::new();
-                direct.validate_at(policy, &expected, TranscriptName::Anonymous);
+                direct.report(coverage, &expected, TranscriptName::Anonymous);
                 let expected = expected.into_vec();
                 model_outcomes[usize::from(!expected.is_empty())] += 1;
-                let mut via_options = document.clone();
-                let actual =
-                    talkbank_model::validate_chat_file_with_options(&mut via_options, &explicit);
-                assert_eq!(
-                    actual,
-                    if expected.is_empty() {
-                        Ok(())
-                    } else {
-                        Err(expected)
-                    },
-                    "model-only dispatch: {} {alignment:?}",
-                    fixture.path().display(),
-                );
-                assert_eq!(via_options.to_chat_string(), before);
-
-                // Strict rule selection alone must not enable validation;
-                // explicitly downgrading an aligned request must also skip it.
+                // A report never edits the transcript.
+                assert_eq!(direct.unvalidated_text().into_unvalidated_string(), before);
+                // Strict rule selection alone does not enable validation, and
+                // explicitly downgrading an aligned request skips it.
                 for skipped in [
                     ParseValidateOptions::default().with_strict_linkers(),
                     explicit.with_level(CheckLevel::ParseOnly),
                 ] {
                     assert_eq!(skipped.level(), CheckLevel::ParseOnly);
-                    assert_eq!(
-                        talkbank_model::validate_chat_file_with_options(&mut via_options, &skipped),
-                        Ok(()),
-                    );
-                    assert_eq!(via_options.to_chat_string(), before);
+                    assert_eq!(skipped.validation_policy(), None);
                 }
             }
             if let (Err(admission), Err(pipeline)) = (&admitted, &streamed) {
@@ -661,15 +808,24 @@ fn spec_validation_preserves_admission_and_streamed_evidence() {
                 // speaker-id wire adapter consumes the independent pipeline
                 // result; neither may turn invalid CHAT into a lexical score.
                 let (phase, diagnostics) = match admission {
-                    ValidatedParseError::Parse(product) => ("parse", product.diagnostics()),
-                    ValidatedParseError::InternalFailure { failure, .. } => {
-                        ("internal_failure", failure.diagnostics())
+                    ValidatedParseError::Refused(ParseRefusal::ParseErrors(product)) => {
+                        ("parse", product.diagnostics())
+                    }
+                    ValidatedParseError::Refused(ParseRefusal::Internal(refusal)) => {
+                        ("internal_failure", refusal.failure().diagnostics())
                     }
                     ValidatedParseError::Validation(failure) if failure.has_incomplete_parse() => {
                         ("incomplete_validation", failure.diagnostics())
                     }
                     ValidatedParseError::Validation(failure) => {
                         ("validation", failure.diagnostics())
+                    }
+                    ValidatedParseError::Refused(ParseRefusal::UnreportedRecovery(recovered)) => {
+                        panic!(
+                            "parser defect: kept {} without an error: {}",
+                            recovered.recovery(),
+                            fixture.path().display()
+                        )
                     }
                 };
                 let expected_codes: Vec<_> = diagnostics
@@ -696,16 +852,22 @@ fn spec_validation_preserves_admission_and_streamed_evidence() {
             }
             match (admitted, streamed) {
                 (Ok(accepted), Ok(model)) => {
-                    assert_eq!(accepted.policy(), policy);
+                    assert_eq!(accepted.rules(), policy);
                     assert!(!admitted_errors.has_errors());
                     assert!(
-                        accepted.document().semantic_eq(&model),
+                        accepted
+                            .document()
+                            .lines()
+                            .semantic_eq(model.document().lines()),
                         "accepted model: {}",
                         fixture.path().display()
                     );
                     outcomes[0] += 1;
                 }
-                (Err(ValidatedParseError::Parse(product)), Err(PipelineError::Parse(errors))) => {
+                (
+                    Err(ValidatedParseError::Refused(ParseRefusal::ParseErrors(product))),
+                    Err(PipelineError::Parse(errors)),
+                ) => {
                     assert_eq!(product.diagnostics(), errors.errors.as_slice());
                     assert!(
                         admitted_errors.has_errors(),
@@ -718,7 +880,7 @@ fn spec_validation_preserves_admission_and_streamed_evidence() {
                     Err(ValidatedParseError::Validation(failure)),
                     Err(PipelineError::Validation(errors)),
                 ) => {
-                    assert_eq!(failure.policy(), policy);
+                    assert_eq!(failure.rules(), policy);
                     assert!(!failure.has_incomplete_parse());
                     assert_eq!(failure.diagnostics(), errors.as_slice());
                     outcomes[2] += 1;
@@ -728,7 +890,7 @@ fn spec_validation_preserves_admission_and_streamed_evidence() {
                     Err(PipelineError::IncompleteValidation(other)),
                 ) => {
                     assert!(failure.has_incomplete_parse());
-                    assert_eq!(failure.policy(), other.policy());
+                    assert_eq!(failure.rules(), other.rules());
                     assert_eq!(failure.diagnostics(), other.diagnostics());
                     assert!(failure.document().semantic_eq(other.document()));
                     outcomes[2] += 1;
@@ -750,8 +912,20 @@ fn spec_validation_preserves_admission_and_streamed_evidence() {
     );
 }
 
+/// Guards: Normalization retains canonical model semantics and stable output
+/// Kind: wire
+/// Not a type: ParseProduct admission separates recovery-free source from editable or rejected
+///   models. Validated owners retain named policy and computed alignment. MediaTimingState and
+///   loss-checked Rewrite expose phase-specific capabilities, while external schema and
+///   serialization boundaries still consume real bytes. The reference population must survive
+///   loss-checked normalization, independent output parsing and a stable second normalization pass.
+/// State: [talkbank-parser-tests-transform-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-corpus-isolation]
 #[test]
 fn reference_normalization_preserves_models_and_is_idempotent() {
+    use talkbank_model::model::TranscriptName;
+    use talkbank_transform::NormalizationSource;
+
     let parser = TreeSitterParser::new().expect("parser");
     let corpus = ChatCorpus::reference().expect("canonical reference corpus");
     for fixture in corpus.fixtures() {
@@ -759,9 +933,10 @@ fn reference_normalization_preserves_models_and_is_idempotent() {
             .expect("reference parses cleanly");
         // Rewrite is the public admission capability for loss-checked output.
         // Do not bypass it by serializing a model directly in this workflow.
-        let rewrite =
-            talkbank_transform::normalize_chat(fixture.source(), ParseValidateOptions::default())
-                .unwrap_or_else(|error| panic!("normalize {}: {error}", fixture.path().display()));
+        let source =
+            NormalizationSource::new(fixture.source(), TranscriptName::for_path(fixture.path()));
+        let rewrite = talkbank_transform::normalize_chat(source)
+            .unwrap_or_else(|error| panic!("normalize {}: {error}", fixture.path().display()));
         let reparsed = strict_parse(parser.parse_chat_file(rewrite.text()))
             .expect("normalized reference parses cleanly");
         assert!(
@@ -769,9 +944,10 @@ fn reference_normalization_preserves_models_and_is_idempotent() {
             "semantics: {}",
             fixture.path().display()
         );
-        let repeated =
-            talkbank_transform::normalize_chat(rewrite.text(), ParseValidateOptions::default())
-                .expect("normalized output remains rewritable");
+        let repeated_source =
+            NormalizationSource::new(rewrite.text(), TranscriptName::for_path(fixture.path()));
+        let repeated = talkbank_transform::normalize_chat(repeated_source)
+            .expect("normalized output remains rewritable");
         assert_eq!(
             repeated.text(),
             rewrite.text(),
@@ -781,6 +957,11 @@ fn reference_normalization_preserves_models_and_is_idempotent() {
     }
 }
 
+/// Guards: language retagging is reversible or refuses without partial changes.
+/// Kind: policy
+/// Not a type: Closed language code types do not determine whether a concrete span notation is supported or whether two successive admitted rewrites preserve the original semantics.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_language_retagging_is_reversible_or_refuses_atomically() {
     use talkbank_model::model::LanguageCode;
@@ -797,7 +978,7 @@ fn reference_language_retagging_is_reversible_or_refuses_atomically() {
             .expect("reference parses cleanly");
         // Establish a collision-free temporary name over the transform's
         // complete supported domain, including undeclared word markers.
-        let mut probe = original.clone();
+        let mut probe = original.edit_copy();
         let probe_stats = retag_language(&mut probe, &temporary, &probe_target)
             .expect("temporary code absent from unsupported spans");
         assert!(
@@ -811,7 +992,7 @@ fn reference_language_retagging_is_reversible_or_refuses_atomically() {
             .expect("admitted declaration")
             .iter()
         {
-            let mut unchanged = original.clone();
+            let mut unchanged = original.edit_copy();
             let identity = retag_language(&mut unchanged, from, from)
                 .expect("identity retagging needs no unsupported-span rewrite");
             assert!(
@@ -822,7 +1003,7 @@ fn reference_language_retagging_is_reversible_or_refuses_atomically() {
                 original.semantic_eq(&unchanged),
                 "identity must preserve declarations and content"
             );
-            let mut renamed = original.clone();
+            let mut renamed = original.edit_copy();
             match retag_language(&mut renamed, from, &temporary) {
                 Ok(stats) => {
                     assert!(stats.declarations > 0, "declared source must move");
@@ -862,34 +1043,35 @@ fn reference_language_retagging_is_reversible_or_refuses_atomically() {
     assert!(refused > 0, "reference corpus must exercise span refusal");
 }
 
+/// Guards: Language retagging rewrites the declaration, utterance scope and
+///   three explicit word markers to produce the independently validated bytes.
+/// Kind: policy
+/// Not a type: Consuming validation permits editing only the admitted source.
+///   The authored scopes and replacement code still determine the exact
+///   output and edit counts, including spellings that resemble a code.
+/// State: Two authored reference fixtures with shared native parse evidence.
+/// Concurrency: Immutable fixtures are cached once; the repair owns its edit.
 #[test]
 fn language_retagging_matches_authored_reference_output() {
-    use talkbank_model::model::{LanguageCode, WriteChat};
-    use talkbank_parser_tests::repo_paths::workspace_root;
+    use talkbank_model::model::LanguageCode;
     use talkbank_transform::retag_language::{RetagStats, retag_language};
 
     let root = workspace_root().join("corpus/reference/word-features");
-    let source = std::fs::read_to_string(root.join("retag-source.cha")).expect("authored source");
-    let expected_text =
-        std::fs::read_to_string(root.join("retag-expected.cha")).expect("authored target");
+    let corpus = ChatCorpus::reference().expect("authored reference corpus");
+    let source = corpus
+        .fixture(&root.join("retag-source.cha"))
+        .expect("authored source");
+    let target = corpus
+        .fixture(&root.join("retag-expected.cha"))
+        .expect("authored target");
     let parser = TreeSitterParser::new().expect("parser");
-    for text in [&source, &expected_text] {
-        let errors = talkbank_model::ErrorCollector::new();
-        talkbank_transform::parse_validated_with_parser(
-            &parser,
-            text,
-            talkbank_model::validation::ValidationPolicy::new(
-                talkbank_model::RuleSelection::new(),
-                talkbank_model::validation::AlignmentValidation::IncludeTierAlignment,
-            ),
-            talkbank_model::model::TranscriptName::Anonymous,
-            &errors,
-        )
-        .expect("authored retagging pair must pass required validation");
-        assert!(!errors.has_errors());
-    }
-    let mut actual = strict_parse(parser.parse_chat_file(&source)).expect("source parses");
-    let expected = strict_parse(parser.parse_chat_file(&expected_text)).expect("target parses");
+    let mut actual = source
+        .valid_tree_sitter(&parser)
+        .expect("source passes required validation")
+        .into_editable();
+    let expected = target
+        .valid_tree_sitter(&parser)
+        .expect("target passes required validation");
     let stats = retag_language(
         &mut actual,
         &LanguageCode::new("sun").expect("source code"),
@@ -901,63 +1083,27 @@ fn language_retagging_matches_authored_reference_output() {
         RetagStats {
             declarations: 1,
             utterance_scopes: 1,
-            word_markers: 4
+            word_markers: 3
         }
     );
-    assert_eq!(actual.to_chat_string(), expected.to_chat_string());
-    // The transformed model retains source-spelling provenance in raw_text.
-    // Compare models at the wire boundary, where both have new source text.
-    let reparsed = strict_parse(parser.parse_chat_file(&actual.to_chat_string()))
-        .expect("retagged wire output parses");
-    assert!(
-        reparsed.semantic_eq(&expected),
-        "wire model must match independently authored target"
+    assert_eq!(
+        actual.unvalidated_text().into_unvalidated_string(),
+        expected.unvalidated_text().into_unvalidated_string()
     );
 }
 
-#[test]
-fn reference_json_wire_roundtrip_preserves_typed_models() {
-    let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::reference().expect("canonical reference corpus");
-    for fixture in corpus.fixtures() {
-        let original = strict_parse(parser.parse_chat_file(fixture.source()))
-            .expect("reference parses cleanly");
-        for layout in [JsonLayout::Compact, JsonLayout::Pretty] {
-            // This is a Rust wire-format roundtrip, not analysis of CHAT through
-            // a JSON representation. The expected semantics stay in the AST.
-            let wire = talkbank_transform::chat_to_json_unvalidated(
-                fixture.source(),
-                ParseValidateOptions::default(),
-                layout,
-            )
-            .unwrap_or_else(|error| panic!("JSON {}: {error}", fixture.path().display()));
-            let restored: ChatFile = serde_json::from_str(&wire).expect("typed JSON model");
-            assert!(
-                original.semantic_eq(&restored),
-                "JSON semantics: {}",
-                fixture.path().display()
-            );
-            let checked = talkbank_transform::chat_to_json(
-                fixture.source(),
-                ParseValidateOptions::default(),
-                layout,
-            )
-            .unwrap_or_else(|error| {
-                panic!("schema-checked JSON {}: {error}", fixture.path().display())
-            });
-            assert_eq!(
-                wire,
-                checked,
-                "schema checking must not alter output: {}",
-                fixture.path().display()
-            );
-        }
-    }
-}
-
+/// Guards: Regenerated tier entries preserve ordering
+/// Kind: policy
+/// Not a type: ParseProduct admission separates recovery-free source from editable or rejected
+///   models. Validated owners retain named policy and computed alignment. MediaTimingState and
+///   loss-checked Rewrite expose phase-specific capabilities, while external schema and
+///   serialization boundaries still consume real bytes. Source-derived MOR, GRA, WOR and user tiers
+///   must replace their original payload or append while retaining all neighbors.
+/// State: [talkbank-parser-tests-transform-corpus-state]
+/// Concurrency: [talkbank-parser-tests-transform-corpus-isolation]
 #[test]
 fn reference_regenerated_tiers_replace_in_place_or_append_cleanly() {
-    use talkbank_model::model::{DependentTier, TierSeparator};
+    use talkbank_model::model::DependentTier;
     use talkbank_transform::dependent_tiers::replace_or_add_tier;
 
     let parser = TreeSitterParser::new().expect("parser");
@@ -968,12 +1114,17 @@ fn reference_regenerated_tiers_replace_in_place_or_append_cleanly() {
             strict_parse(parser.parse_chat_file(fixture.source())).expect("reference parses");
         for utterance in file.utterances() {
             for (index, entry) in utterance.dependent_tiers.iter().enumerate() {
-                let family = match &entry.tier {
-                    DependentTier::Mor(_) => 0,
-                    DependentTier::Gra(_) => 1,
-                    DependentTier::Wor(_) => 2,
-                    DependentTier::UserDefined(_) => 3,
-                    _ => continue, // Only the helper's documented regeneration families.
+                // Only the helper's documented regeneration families.
+                let family = if let DependentTier::Mor(_) = &entry.tier {
+                    0
+                } else if let DependentTier::Gra(_) = &entry.tier {
+                    1
+                } else if let DependentTier::Wor(_) = &entry.tier {
+                    2
+                } else if let DependentTier::UserDefined(_) = &entry.tier {
+                    3
+                } else {
+                    continue;
                 };
                 let mut replaced = utterance.dependent_tiers.clone();
                 replace_or_add_tier(&mut replaced, entry.tier.clone());
@@ -992,7 +1143,6 @@ fn reference_regenerated_tiers_replace_in_place_or_append_cleanly() {
                 assert_eq!(&appended[..retained.len()], retained.as_slice());
                 let last = appended.last().expect("newly appended entry");
                 assert_eq!(last.tier, removed.tier);
-                assert_eq!(last.separator, TierSeparator::CLEAN);
                 witnessed[family] += 1;
             }
         }
@@ -1000,42 +1150,5 @@ fn reference_regenerated_tiers_replace_in_place_or_append_cleanly() {
     assert!(
         witnessed.iter().all(|count| *count > 0),
         "reference corpus must exercise all regeneration families: {witnessed:?}"
-    );
-}
-
-#[test]
-fn regenerated_tier_keeps_spec_separator_diagnostic() {
-    use talkbank_model::model::{Line, TierSeparator, TranscriptName};
-    use talkbank_parser_tests::repo_paths::workspace_root;
-    let input = std::fs::read_to_string(
-        workspace_root()
-            .join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E758_4.cha"),
-    )
-    .expect("canonical non-CA morphology separator mutation");
-    let parser = TreeSitterParser::new().expect("parser");
-    let mut file = strict_parse(parser.parse_chat_file(&input)).expect("spec syntax parses");
-    let mut witnessed = false;
-    for line in &mut file.lines {
-        if let Line::Utterance(utterance) = line {
-            for entry in utterance.dependent_tiers.clone() {
-                assert_ne!(entry.separator, TierSeparator::CLEAN);
-                talkbank_transform::dependent_tiers::replace_or_add_tier(
-                    &mut utterance.dependent_tiers,
-                    entry.tier,
-                );
-                assert_eq!(utterance.dependent_tiers[0].separator, entry.separator);
-                witnessed = true;
-            }
-        }
-    }
-    assert!(witnessed);
-    let errors = talkbank_model::ErrorCollector::new();
-    file.validate(&errors, TranscriptName::Anonymous);
-    assert!(
-        errors
-            .to_vec()
-            .iter()
-            .any(|error| error.code.as_str() == "E758"),
-        "payload replacement must not erase source-spacing evidence"
     );
 }

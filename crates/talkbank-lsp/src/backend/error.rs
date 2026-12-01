@@ -108,11 +108,11 @@ pub enum LspBackendError {
 
     /// A graph-subsystem failure (edge construction, chunk lookup,
     /// `%gra` head resolution). Wraps
-    /// [`GraphEdgeError`](crate::graph::GraphEdgeError) so callers
+    /// [`GraDependencyError`](crate::graph::GraDependencyError) so callers
     /// that propagate with `?` do not need to pattern-match the
     /// specific graph variant.
     #[error(transparent)]
-    Graph(#[from] crate::graph::GraphEdgeError),
+    Graph(#[from] crate::graph::GraDependencyError),
 
     /// Wraps a failure from the tree-sitter-driven
     /// [`HighlightConfig`](crate::highlight::HighlightConfig) (grammar
@@ -147,6 +147,28 @@ pub enum LspBackendError {
         first_message: Option<String>,
     },
 
+    /// A request that writes transcript text (formatting, filtering) met a
+    /// document whose parse reported errors. Writers take only an
+    /// error-free model: a recovered model is not the file (an unreadable
+    /// tier keeps no text), so no replacement text is built from one.
+    #[error("{}", format_parse_errors(*count, first_message.as_deref()))]
+    DocumentHasParseErrors {
+        /// Number of Error-severity parse diagnostics.
+        count: usize,
+        /// The first of them, for the summary shown to the user.
+        first_message: Option<String>,
+    },
+
+    /// A model line built from the current text has no source location, so
+    /// no source line can be copied for it. An admitted parse of the text
+    /// always locates its lines; this is a defect, refused rather than
+    /// skipped.
+    #[error("model line {index} has no source location")]
+    UnlocatedModelLine {
+        /// Index of the line in the document model.
+        index: usize,
+    },
+
     /// A backing language-services subsystem failed to initialize on
     /// this thread (tree-sitter parser or semantic-tokens provider).
     /// Preserves the full structured
@@ -162,6 +184,14 @@ pub enum LspBackendError {
     /// than retry.
     #[error("Document not found")]
     DocumentNotFound,
+
+    /// The producing immutable revision lost current-session admission.
+    #[error("The producing document revision is no longer current")]
+    DocumentNoLongerCurrent,
+
+    /// Native recovery was retained without its required producer finding.
+    #[error("Parser retained {0} without an error finding")]
+    UnreportedRecovery(talkbank_model::RecoveredContent),
 
     /// The graph request's cursor does not select an utterance.
     #[error("No utterance at cursor position")]
@@ -277,6 +307,15 @@ impl LspBackendError {
 /// Kept out of line so the format attribute can call it without
 /// repeating the pluralization + optional-message logic inline in a
 /// `#[error]` template, which can't express either.
+fn format_parse_errors(count: usize, first_message: Option<&str>) -> String {
+    match first_message {
+        Some(first) => format!(
+            "Document has parse errors and must be fixed first ({count} error(s); first: {first})"
+        ),
+        None => format!("Document has parse errors and must be fixed first ({count} error(s))"),
+    }
+}
+
 fn format_parse_failure(count: usize, first_message: Option<&str>) -> String {
     match (count, first_message) {
         (0, _) => "Failed to parse document (parser returned no diagnostics)".to_string(),

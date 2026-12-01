@@ -3,10 +3,10 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#OverlapMarkers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
-use crate::generated_traversal::{AsRawNode, OverlapPointNode, SourceBound};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::generated_views::{AsRawNode, OverlapPointNode, SourceBound};
 use crate::model::{OverlapIndex, OverlapPoint, OverlapPointKind, UtteranceContent};
 use crate::parser::node_span::span_of;
 use talkbank_model::ParseOutcome;
@@ -58,7 +58,6 @@ pub(crate) fn parse_overlap_point_token<'tree>(
         None => {
             errors.report(ParseError::new(
                 ErrorCode::TreeParsingError,
-                Severity::Error,
                 DiagnosticLocation::new(span_of(node)),
                 ErrorContext::new(source, span_of(node), text),
                 "Empty overlap point token".to_string(),
@@ -76,7 +75,6 @@ pub(crate) fn parse_overlap_point_token<'tree>(
         other => {
             errors.report(ParseError::new(
                 ErrorCode::UnbalancedOverlap,
-                Severity::Error,
                 DiagnosticLocation::new(span_of(node)),
                 ErrorContext::new(source, span_of(node), text),
                 format!(

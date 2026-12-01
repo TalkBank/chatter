@@ -6,165 +6,95 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
 use crate::Utterance;
-use crate::model::{AlignmentUnit, AlignmentUnits};
-use crate::validation::ValidationContext;
+use crate::alignment::{
+    MainMorphologyPositions, MainPhonologyPositions, MainSignPositions, MorChunkInventory,
+    ObservedWorCounts, WorTierSlotCount, WorTimingSidecar,
+};
+use crate::model::{AlignmentUnitSequence, AlignmentUnits, DependentTier, GraTier, SinTier};
+use crate::validation::utterance::{ObservedPhonTiers, PhonUnitCounts};
 
 impl AlignmentUnits {
     /// Build alignment unit inventories for every alignable tier in an utterance.
-    pub fn from_utterance(utterance: &Utterance, _context: &ValidationContext) -> Self {
-        let mut units = AlignmentUnits {
-            main_mor: build_main_units(
-                &utterance.main.content.content,
-                crate::alignment::PositionalDomain::Mor,
-            ),
-            main_pho: build_main_units(
-                &utterance.main.content.content,
-                crate::alignment::PositionalDomain::Pho,
-            ),
-            main_sin: build_main_units(
-                &utterance.main.content.content,
-                crate::alignment::PositionalDomain::Sin,
-            ),
-            // `%wor` slots are the projection's, the one owner of that count.
-            main_wor: (0..utterance.main.wor_projection().slot_count().get())
-                .map(|index| AlignmentUnit {
-                    index,
-                    location: crate::Location::Unlocated,
-                })
-                .collect(),
-            ..Default::default()
-        };
-
-        if let Some(tier) = utterance.mor_tier() {
-            let item_count = tier.items.len();
-            units.mor = (0..item_count)
-                .map(|index| AlignmentUnit {
-                    index,
-                    location: crate::Location::Unlocated,
-                })
-                .collect();
-            let chunk_count = tier.count_chunks();
-            units.mor_chunks = (0..chunk_count)
-                .map(|index| AlignmentUnit {
-                    index,
-                    location: crate::Location::Unlocated,
-                })
-                .collect();
-        }
-
-        if let Some(tier) = utterance.gra_tier() {
-            let item_count = tier.relations.0.len();
-            units.gra = (0..item_count)
-                .map(|index| AlignmentUnit {
-                    index,
-                    location: crate::Location::Unlocated,
-                })
-                .collect();
-        }
-
-        if let Some(tier) = utterance.pho_tier() {
-            let pho_count = tier.items.len();
-            units.pho = (0..pho_count)
-                .map(|index| AlignmentUnit {
-                    index,
-                    location: crate::Location::Unlocated,
-                })
-                .collect();
-        }
-
-        if let Some(tier) = utterance.mod_tier() {
-            let mod_count = tier.items.len();
-            units.mod_ = (0..mod_count)
-                .map(|index| AlignmentUnit {
-                    index,
-                    location: crate::Location::Unlocated,
-                })
-                .collect();
-        }
-
-        if let Some(tier) = utterance.wor_tier() {
-            let wor_count = tier
-                .items
-                .iter()
-                .filter(|item| matches!(item, crate::model::dependent_tier::WorItem::Word(_)))
-                .count();
-            units.wor = (0..wor_count)
-                .map(|index| AlignmentUnit {
-                    index,
-                    location: crate::Location::Unlocated,
-                })
-                .collect();
-        }
-
-        if let Some(tier) = utterance.sin_tier() {
-            let sin_count = tier.items.len();
-            units.sin = (0..sin_count)
-                .map(|index| AlignmentUnit {
-                    index,
-                    location: crate::Location::Unlocated,
-                })
-                .collect();
-        }
-
-        if let Some(tier) = utterance.modsyl_tier() {
-            units.modsyl = (0..tier.word_count())
-                .map(|index| AlignmentUnit {
-                    index,
-                    location: crate::Location::Unlocated,
-                })
-                .collect();
-        }
-
-        if let Some(tier) = utterance.phosyl_tier() {
-            units.phosyl = (0..tier.word_count())
-                .map(|index| AlignmentUnit {
-                    index,
-                    location: crate::Location::Unlocated,
-                })
-                .collect();
-        }
-
-        if let Some(tier) = utterance.phoaln_tier() {
-            units.phoaln = (0..tier.word_count())
-                .map(|index| AlignmentUnit {
-                    index,
-                    location: crate::Location::Unlocated,
-                })
-                .collect();
-        }
-
-        units
+    #[must_use]
+    pub fn from_utterance(utterance: &Utterance) -> Self {
+        AlignmentSources::capture(utterance).0.into_units()
     }
 }
 
-/// One `AlignmentUnit` per alignable position, indexed in traversal order.
-///
-/// # This file used to count for itself
-///
-/// Lines 107-329 were a second implementation of the alignment counting rules:
-/// `count_main_item_units` / `count_bracketed_units` / `retraced_units`,
-/// arm-for-arm identical to `alignment::helpers::count`'s walk (then
-/// `count_alignable_item` / `count_bracketed_item`, now `walk_alignable_item`
-/// / `walk_alignable_bracketed_item`) over all 28 content variants and all 28
-/// bracketed variants (26 when this note was written). Two owners of one rule.
-///
-/// The cost is not hypothetical and this file recorded it: the two copies had
-/// already disagreed about `AnnotatedRetrace` across 8,766 utterances, and
-/// nothing failed to compile. That note is the argument for deleting the copy,
-/// not for keeping a comment about it.
-///
-/// What is built here carries no information the count does not: every unit is
-/// `{ index, span: None }` with `index` running `0..total`, and the only reader
-/// of any `main_*` field in the workspace asks it for `.len()`. So the units
-/// are the count, written longhand.
-fn build_main_units(
-    content: &[crate::model::UtteranceContent],
-    domain: crate::alignment::PositionalDomain,
-) -> Vec<AlignmentUnit> {
-    (0..crate::alignment::helpers::count_tier_positions(content, domain))
-        .map(|index| AlignmentUnit {
-            index,
-            location: crate::Location::Unlocated,
-        })
-        .collect()
+/// Bind the selected tiers and their measured populations to this utterance.
+pub(super) struct AlignmentSources<'utterance> {
+    phon_units: PhonUnitCounts,
+    wor: ObservedWorCounts,
+    pub(super) main_mor: MainMorphologyPositions<'utterance>,
+    pub(super) main_phonology: MainPhonologyPositions<'utterance>,
+    pub(super) main_sin: MainSignPositions<'utterance>,
+    pub(super) mor: Option<MorChunkInventory<'utterance>>,
+    pub(super) gra: Option<&'utterance GraTier>,
+    pub(super) sin: Option<&'utterance SinTier>,
+}
+
+impl<'utterance> AlignmentSources<'utterance> {
+    pub(super) fn capture(
+        utterance: &'utterance Utterance,
+    ) -> (Self, ObservedPhonTiers<'utterance>) {
+        let mut mor = None;
+        let mut gra = None;
+        let mut wor = None;
+        let mut sin = None;
+
+        // These aligners have always selected the first parsed occurrence.
+        // Phon tiers also distinguish a refused first occurrence.
+        let phon = ObservedPhonTiers::capture(utterance, |tier| {
+            if let DependentTier::Mor(tier) = tier {
+                mor.get_or_insert(tier);
+            } else if let DependentTier::Gra(tier) = tier {
+                gra.get_or_insert(tier);
+            } else if let DependentTier::Wor(tier) = tier {
+                wor.get_or_insert(tier);
+            } else if let DependentTier::Sin(tier) = tier {
+                sin.get_or_insert(tier);
+            }
+        });
+        let modeled =
+            crate::alignment::helpers::MorphologyAndSignPositions::observe(&utterance.main);
+        let sources = Self {
+            phon_units: phon.unit_counts(),
+            wor: ObservedWorCounts::observe(&utterance.main, wor),
+            main_mor: MainMorphologyPositions::from_shared(&modeled),
+            main_phonology: MainPhonologyPositions::new(&utterance.main),
+            main_sin: MainSignPositions::from_shared(&modeled),
+            mor: mor.map(MorChunkInventory::observe),
+            gra,
+            sin,
+        };
+        (sources, phon)
+    }
+
+    pub(super) fn wor_sidecar(&self) -> Option<WorTimingSidecar> {
+        self.wor.sidecar()
+    }
+
+    pub(super) fn into_units(self) -> AlignmentUnits {
+        let phon = self.phon_units;
+        AlignmentUnits {
+            main_mor: AlignmentUnitSequence::indexed(self.main_mor.count().get()),
+            main_pho: AlignmentUnitSequence::indexed(self.main_phonology.count_for_units()),
+            main_sin: AlignmentUnitSequence::indexed(self.main_sin.count()),
+            main_wor: AlignmentUnitSequence::indexed(self.wor.main().get()),
+            mor: AlignmentUnitSequence::indexed(
+                self.mor.map_or(0, |inventory| inventory.tier().items.len()),
+            ),
+            mor_chunks: AlignmentUnitSequence::indexed(
+                self.mor.map_or(0, MorChunkInventory::count),
+            ),
+            gra: AlignmentUnitSequence::indexed(self.gra.map_or(0, GraTier::relation_count)),
+            pho: AlignmentUnitSequence::indexed(phon.actual),
+            wor: AlignmentUnitSequence::indexed(self.wor.tier().map_or(0, WorTierSlotCount::get)),
+            mod_: AlignmentUnitSequence::indexed(phon.model),
+            sin: AlignmentUnitSequence::indexed(self.sin.map_or(0, SinTier::item_count)),
+            modsyl: AlignmentUnitSequence::indexed(phon.modsyl),
+            phosyl: AlignmentUnitSequence::indexed(phon.phosyl),
+            phoaln: AlignmentUnitSequence::indexed(phon.phoaln),
+        }
+    }
 }

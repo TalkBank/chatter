@@ -1,198 +1,67 @@
-# Error Spec Format Reference
+# Specification Format Reference
 
 **Last modified:** [Git history](https://github.com/TalkBank/chatter/commits/main/spec/docs/ERROR_SPEC_FORMAT.md)
 
-This document defines the exact format of `spec/errors/*.md` files. These files
-are the **source of truth** for error code test cases. Generators in
-`spec/tools/` read them to produce tree-sitter corpus tests, Rust tests, and
-documentation.
+This document describes the format of the examples under `spec/rules/`,
+`spec/notation/` and `spec/gallery/`. They are the **source of truth** for what
+Chatter must report; generators in `spec/tools/` publish the error pages from
+them, and the example harness in `talkbank-parser-tests` checks them.
 
-## The format is a schema now, and the schema is the reference
+## Example directories
 
-An error spec's metadata is `+++` TOML frontmatter, deserialized into a typed
-struct. The type owns the exact field schema; this page supplies authoring
-context and routes workflow to the book.
+Each directory holds real, standalone CHAT files and one `README.md`:
 
-**The reference is `talkbank_spec_vocabulary::frontmatter`**, whose
-`SpecFrontmatter` and `ExampleFrontmatter` carry every field, its type, whether
-it is required, and why. An unrecognised key is a load error, so the schema is
-also the enforcement.
+```
+spec/rules/E{NNN}/README.md       one rule, named for its registered code
+spec/rules/E{NNN}/*.cha           its examples (subdirectories such as fixed/ allowed)
+spec/notation/<name>/README.md    valid examples of one notation
+spec/gallery/README.md            realistic transcripts combining notations
+```
 
-`code` and `name` belong to the spec; `level`, `claim` and `chat` belong to
-each example. Code-level `kind` and implementation `status` live only in
-`spec/codes/error-codes.toml`. There is no `layer` field. A registered code and
-well-formed frontmatter do not prove that an example's behavioral claim holds.
-
-A spec looks like this:
+A rule page's first line is `# E{NNN}: <title>`; the title is what the
+published page and the error index show. The page's first table with the
+header `File | What it shows | Must report` is the claim, one row per `.cha`
+file under the directory:
 
 ```markdown
-+++
-code = 'E256'
-name = 'Illegal curly single quote'
-
-[[example]]
-level = 'word'
-claim = 'violates'
-chat = '''
-@UTF8
-@Begin
-@Languages:	eng
-@Participants:	CHI Target_Child
-@ID:	eng|corpus|CHI|||||Target_Child|||
-*CHI:	don’t .
-@End
-'''
-+++
-
-## Description
-
-What is illegal here, and why.
-
-## Expected Behavior
-
-## CHAT Rule
-
-## Notes
+| File | What it shows | Must report |
+| --- | --- | --- |
+| `a-curly-apostrophe-in-a-word.cha` | A curly apostrophe in a word | E256 line 6 |
+| `a-legal-shortening-before-a-character-mutation.cha` | A legal shortening before a character mutation | nothing |
 ```
 
-**Declared data goes in the frontmatter; prose goes in the body.** The
-`## Description` and `## CHAT Rule` sections are still read from the body,
-because they are markdown that is republished as markdown on the code's
-page. Everything a generator branches on is a declared field.
+**The reference is `talkbank_parser_tests::example_claims`**, which admits a
+page (`ExampleDirectory::load`) and judges a report against a claim
+(`judge`). It refuses, before anything runs: a page with no claim table, a
+malformed cell, a duplicate row, a row naming a missing file and a file no
+row names.
 
-### File naming
+### Claims
 
-```
-spec/errors/E{NNN}_{suffix}.md
-```
+- `nothing`: no diagnostic of any severity.
+- Otherwise the decided diagnostics, separated by `;`, each `E### line N`
+  or `E### end of file` (where a missing header is reported).
 
-`NNN` is the three-digit code; the suffix is optional and can describe the case.
-Historical `_auto` names do not confer reviewed provenance. A file whose stem is not code-shaped is not
-a spec, which is what `talkbank_spec_vocabulary::spec_file_paths` decides.
+Every claimed code must be reported at its claimed place; for the re2c
+parser, some error at a claimed invalidity's place suffices. Further
+diagnostics at a claimed place are tolerated, and a diagnostic anywhere else
+fails the example. A person writes every claim; no tool writes one.
 
-### Three things worth knowing that the schema cannot tell you
+### What comes from outside the table
 
-- **Every example carries a required `claim`**: `violates`, `legal`, or
-  `subsumed_by <code(s)>`, whose negative halves (absences) are enforced by
-  the runner; see `ExampleFrontmatter::claim`. For example,
-  `claim = { subsumed_by = 'E316' }` names an alternative diagnostic, but
-  selecting that claim requires a reviewed rule, not merely matching output.
-- **The newline before a `'''` block's closing delimiter is not part of the
-  value**, exactly as a fenced code block's closing line was not part of it.
-- A `legal` claim excludes this code, not every possible diagnostic. Deferred
-  implementation does not waive legal/subsumption regression obligations.
+- Code-level `kind`, implementation `status` and the rule profile
+  (`rules = "strict_linkers"`) live only in `spec/codes/error-codes.toml`. A
+  rule directory's examples run under its code's rule profile; notation and
+  gallery pages use the default.
+- `transcript-names.toml` (optional) gives an example a transcript name its
+  file name cannot carry.
+- `spec/known-failures.toml` lists examples a parser does not yet satisfy,
+  each with a reason and an owner.
+- A code the registry marks `unreachable_from_chat` may have an empty table;
+  any other code lists at least one file.
 
-# Construct Spec Format Reference
-
-Construct specs in `spec/constructs/` define **valid** CHAT examples with their
-expected CST (Concrete Syntax Tree). These drive tree-sitter corpus test
-generation.
-
-## File Location
-
-```
-spec/constructs/{category}/{name}.md
-```
-
-Categories: `header/`, `main_tier/`, `tiers/`, `utterance/`, `word/`
-
-## Required Sections
-
-### H1: Name
-
-```markdown
-# mor_basic_3
-```
-
-Used as the test name in the generated tree-sitter corpus file.
-
-### Description (paragraph)
-
-```markdown
-Basic %mor tier with adjective and noun
-```
-
-Brief description (informational).
-
-### Input
-
-````markdown
-## Input
-
-```standalone_word
-a:
-```
-````
-
-The code fence info string specifies the **template** used to wrap the fragment
-into a valid CHAT file for testing.
-
-#### Templates
-
-Templates live in `spec/tools/templates/`. Each wraps a fragment in the minimal
-CHAT structure needed for tree-sitter to parse it:
-
-| Template | Use for |
-|----------|---------|
-| `standalone_word` | Single word fragments |
-| `utterance` | Full utterance, including its main-tier speaker prefix |
-| `main_tier` | Full main tier line (`*CHI: ...`) |
-| `mor_dependent_tier` | %mor tier content |
-| `gra_dependent_tier` | %gra tier content |
-| `pho_dependent_tier` | %pho tier content |
-| `wor_dependent_tier` | %wor tier content |
-| `com_dependent_tier` | %com tier content |
-| `chat` | Full CHAT file (no wrapping needed) |
-| `participants_header` | @Participants header line |
-| `languages_header` | @Languages header line |
-| `overlap_point` | Overlap point markers |
-
-If the info string doesn't match any template, test generation fails.
-This table is a selection, not the complete template inventory; inspect the
-matching file in `spec/tools/templates/` for its exact scaffolding.
-
-### Expected CST
-
-````markdown
-## Expected CST
-
-```cst
-(standalone_word
-  ...)
-```
-````
-
-Record the reviewed relevant subtree as an S-expression, without byte ranges
-or field labels. The ellipsis above is an illustration, not a valid complete
-expectation. Inspect a current construct such as
-[`lengthening.md`](../constructs/word/lengthening.md) for a complete example.
-
-The emitter parses the wrapped input to derive a full-document CST; it does
-not automatically compare that result with the authored fragment's
-`Expected CST`. Review their correspondence explicitly. A passing generated
-test alone cannot prove that correspondence or full semantic validity.
-
-### Metadata
-
-```markdown
-## Metadata
-
-- **Level**: word
-- **Category**: lengthening
-```
-
-Follow the corresponding maintained construct's level and directory category.
-Construct markdown metadata is distinct from the typed error-example
-frontmatter; do not copy this bullet syntax into an error spec.
-
-## Workflow
-
-Follow [Spec Workflow](../../book/src/contributing/spec-workflow.md) for
-authoring, new-code bootstrap, regeneration and focused verification. Changes
-to generated inputs use the root's complete regeneration workflow;
-documentation-only corrections do not require regeneration.
-
----
+The old `spec/errors/*.md` format, with `+++` TOML frontmatter and
+`[[example]]` entries, was retired on 2026-11-25.
 
 # Tools Reference
 
@@ -203,10 +72,9 @@ a second hand-maintained destination inventory.
 - `just spec-gen` writes registered spec artifacts; `just spec-check` checks
   currency without rewriting them.
 - `just spec-status` reports derived counts and dispositions.
-- `just spec-coverage` reports which codes have specs and which examples
-  demonstrate their own codes.
-- `just spec-validate-examples` runs live example checks; inspect observations
-  against the reviewed claims.
+- `just examples` checks every rule, notation and gallery example against its
+  claim on both parsers; `just examples-check` holds the valid ones against
+  the newest CLAN CHECK.
 - `just spec-node-coverage` reports reference-corpus grammar-node reach,
   not complete semantic or recovery coverage.
 - `just spec-corpus-candidates`, `just spec-perturb` and
@@ -221,5 +89,5 @@ owner before running one. Do not infer a complete regeneration workflow from
 a directory's binary count.
 
 Registry implementation status is authored metadata, not an observation.
-Live checks and snapshots establish finite example behavior under selected
+The example harness establishes finite example behavior under selected
 rules; neither counts nor artifact currency prove complete implementation.

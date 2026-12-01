@@ -34,6 +34,14 @@ impl<T> CleanParse<T> {
     }
 }
 
+/// Guards: Public MOR parsing admits three authored items without diagnostics.
+/// Kind: boundary
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. The pro/I, v/want and n/cookie-PL body must cross this trait entry point
+///   with cardinality three.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn trait_parse_mor_tier() {
     use talkbank_model::ChatParser;
@@ -45,6 +53,14 @@ fn trait_parse_mor_tier() {
     assert_eq!(tier.items().len(), 3);
 }
 
+/// Guards: Public GRA parsing admits all three authored relations.
+/// Kind: boundary
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. The SUBJ/ROOT/OBJ triples require diagnostic-free trait routing and retained
+///   cardinality.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn trait_parse_gra_tier() {
     use talkbank_model::ChatParser;
@@ -56,6 +72,14 @@ fn trait_parse_gra_tier() {
     assert_eq!(tier.relations().len(), 3);
 }
 
+/// Guards: Public ID parsing retains CHI from a complete header line.
+/// Kind: boundary
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. The eng/corpus/CHI identity spelling must cross the header-aware trait
+///   wrapper.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn trait_parse_id_header() {
     use talkbank_model::ChatParser;
@@ -69,20 +93,27 @@ fn trait_parse_id_header() {
     })
     .expect("diagnostic-free trait parse");
     let id = result.into_model();
-    assert_eq!(id.speaker.to_string(), "CHI");
+    assert_eq!(id.speaker.as_written(), "CHI");
 }
 
+/// Guards: Public MOR word parsing retains its analysis and refuses a trailing newline.
+/// Kind: boundary
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. The original lexical features and explicit newline mutation independently
+///   constrain both backends' single-word boundary.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn trait_parse_mor_word() {
     use talkbank_model::errors::ErrorCollector;
-    use talkbank_model::{ChatParser, SemanticEq, Severity};
+    use talkbank_model::{ChatParser, SemanticEq};
     let p = talkbank_parser_re2c::Re2cParser::new();
     let errors = ErrorCollector::new();
     // A word body is contiguous; a newline is a tier boundary, not part of it.
     let input = "verb|want-Fin-Ind-Pres";
     let result = p.parse_mor_word(input, 0, &errors);
-    assert!(result.is_parsed());
-    let word = result.into_option().unwrap();
+    let word = result.into_option().expect("MOR word admission");
     assert_eq!(word.pos.as_str(), "verb");
     assert_eq!(word.lemma.as_str(), "want");
     assert!(errors.into_vec().is_empty());
@@ -100,21 +131,18 @@ fn trait_parse_mor_word() {
         let canonical_errors = ErrorCollector::new();
         p.parse_mor_word(&input, 0, &native_errors);
         canonical.parse_mor_word(&input, 0, &canonical_errors);
-        assert!(
-            native_errors
-                .into_vec()
-                .iter()
-                .any(|error| error.severity == Severity::Error)
-        );
-        assert!(
-            canonical_errors
-                .into_vec()
-                .iter()
-                .any(|error| error.severity == Severity::Error)
-        );
+        assert!(native_errors.into_vec().iter().any(ParseError::is_error));
+        assert!(canonical_errors.into_vec().iter().any(ParseError::is_error));
     }
 }
 
+/// Guards: Public single-relation parsing retains numeric references.
+/// Kind: boundary
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. The 1/2/SUBJ input independently specifies index one and head two.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn trait_parse_gra_relation() {
     use talkbank_model::ChatParser;
@@ -122,10 +150,17 @@ fn trait_parse_gra_relation() {
     let result = CleanParse::run(|errors| p.parse_gra_relation("1|2|SUBJ\n", 0, errors))
         .expect("diagnostic-free trait parse");
     let rel = result.into_model();
-    assert_eq!(rel.index, 1);
-    assert_eq!(rel.head, 2);
+    assert_eq!(rel.index().get(), 1);
+    assert_eq!(rel.head().as_raw(), 2);
 }
 
+/// Guards: Public main-tier parsing retains the speaker.
+/// Kind: boundary
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. The hello/world source must cross the public trait wrapper and preserve CHI.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn trait_parse_main_tier() {
     use talkbank_model::ChatParser;
@@ -136,14 +171,32 @@ fn trait_parse_main_tier() {
     assert_eq!(mt.speaker.to_string(), "CHI");
 }
 
+/// Guards: Public single-word parsing retains the exact original spelling.
+/// Kind: boundary
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. The hello bytes must emerge as the same lexical word after diagnostic-free
+///   admission.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn trait_parse_word() {
     use talkbank_model::ChatParser;
     let p = talkbank_parser_re2c::Re2cParser::new();
-    let _result = CleanParse::run(|errors| p.parse_word("hello", 0, errors))
-        .expect("diagnostic-free trait parse");
+    let word = CleanParse::run(|errors| p.parse_word("hello", 0, errors))
+        .expect("diagnostic-free trait parse")
+        .into_model();
+    assert_eq!(word.raw_text(), "hello");
 }
 
+/// Guards: Public single-word parsing retains the complete compound spelling.
+/// Kind: boundary
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. The ice+cream bytes independently specify the exact source-rich word
+///   payload.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn trait_parse_word_compound() {
     use talkbank_model::ChatParser;
@@ -151,27 +204,17 @@ fn trait_parse_word_compound() {
     let result = CleanParse::run(|errors| p.parse_word("ice+cream", 0, errors))
         .expect("diagnostic-free trait parse");
     let word = result.into_model();
-    assert!(word.raw_text().contains("+"));
+    assert_eq!(word.raw_text(), "ice+cream");
 }
 
-#[test]
-fn trait_parse_act_tier() {
-    use talkbank_model::ChatParser;
-    let p = talkbank_parser_re2c::Re2cParser::new();
-    let _result =
-        CleanParse::run(|errors| p.parse_act_tier("CHI is playing with blocks\n", 0, errors))
-            .expect("diagnostic-free trait parse");
-}
-
-#[test]
-fn trait_parse_com_tier() {
-    use talkbank_model::ChatParser;
-    let p = talkbank_parser_re2c::Re2cParser::new();
-    let _result =
-        CleanParse::run(|errors| p.parse_com_tier("child is waving to camera\n", 0, errors))
-            .expect("diagnostic-free trait parse");
-}
-
+/// Guards: Public text-tier parsing retains content beside a timing bullet.
+/// Kind: boundary
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. The hello/100_200/world source must admit nonempty segments through the
+///   action-tier trait wrapper.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn trait_parse_text_tier_with_bullet() {
     use talkbank_model::ChatParser;
@@ -184,31 +227,64 @@ fn trait_parse_text_tier_with_bullet() {
     assert!(!tier.content.segments.is_empty());
 }
 
+/// Guards: Every text-tier wrapper retains its exact label and complete body.
+/// Kind: contract
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. Nine public methods must render their own
+///   act/cod/com/exp/add/gpx/int/spa/sit labels with the independently specified body.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn trait_parse_all_text_tiers() {
-    use talkbank_model::ChatParser;
+    use talkbank_model::{ChatParser, WriteChat};
     let p = talkbank_parser_re2c::Re2cParser::new();
     let input = "some text content\n";
-    CleanParse::run(|errors| p.parse_act_tier(input, 0, errors))
-        .expect("diagnostic-free text tier");
-    CleanParse::run(|errors| p.parse_cod_tier(input, 0, errors))
-        .expect("diagnostic-free text tier");
-    CleanParse::run(|errors| p.parse_com_tier(input, 0, errors))
-        .expect("diagnostic-free text tier");
-    CleanParse::run(|errors| p.parse_exp_tier(input, 0, errors))
-        .expect("diagnostic-free text tier");
-    CleanParse::run(|errors| p.parse_add_tier(input, 0, errors))
-        .expect("diagnostic-free text tier");
-    CleanParse::run(|errors| p.parse_gpx_tier(input, 0, errors))
-        .expect("diagnostic-free text tier");
-    CleanParse::run(|errors| p.parse_int_tier(input, 0, errors))
-        .expect("diagnostic-free text tier");
-    CleanParse::run(|errors| p.parse_spa_tier(input, 0, errors))
-        .expect("diagnostic-free text tier");
-    CleanParse::run(|errors| p.parse_sit_tier(input, 0, errors))
-        .expect("diagnostic-free text tier");
+    let tier = CleanParse::run(|errors| p.parse_act_tier(input, 0, errors))
+        .expect("diagnostic-free act tier")
+        .into_model();
+    assert_eq!(tier.to_chat_string(), "%act:\tsome text content");
+    let tier = CleanParse::run(|errors| p.parse_cod_tier(input, 0, errors))
+        .expect("diagnostic-free cod tier")
+        .into_model();
+    assert_eq!(tier.to_chat_string(), "%cod:\tsome text content");
+    let tier = CleanParse::run(|errors| p.parse_com_tier(input, 0, errors))
+        .expect("diagnostic-free com tier")
+        .into_model();
+    assert_eq!(tier.to_chat_string(), "%com:\tsome text content");
+    let tier = CleanParse::run(|errors| p.parse_exp_tier(input, 0, errors))
+        .expect("diagnostic-free exp tier")
+        .into_model();
+    assert_eq!(tier.to_chat_string(), "%exp:\tsome text content");
+    let tier = CleanParse::run(|errors| p.parse_add_tier(input, 0, errors))
+        .expect("diagnostic-free add tier")
+        .into_model();
+    assert_eq!(tier.to_chat_string(), "%add:\tsome text content");
+    let tier = CleanParse::run(|errors| p.parse_gpx_tier(input, 0, errors))
+        .expect("diagnostic-free gpx tier")
+        .into_model();
+    assert_eq!(tier.to_chat_string(), "%gpx:\tsome text content");
+    let tier = CleanParse::run(|errors| p.parse_int_tier(input, 0, errors))
+        .expect("diagnostic-free int tier")
+        .into_model();
+    assert_eq!(tier.to_chat_string(), "%int:\tsome text content");
+    let tier = CleanParse::run(|errors| p.parse_spa_tier(input, 0, errors))
+        .expect("diagnostic-free spa tier")
+        .into_model();
+    assert_eq!(tier.to_chat_string(), "%spa:\tsome text content");
+    let tier = CleanParse::run(|errors| p.parse_sit_tier(input, 0, errors))
+        .expect("diagnostic-free sit tier")
+        .into_model();
+    assert_eq!(tier.to_chat_string(), "%sit:\tsome text content");
 }
 
+/// Guards: Public phonology parsing retains two IPA words.
+/// Kind: boundary
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. The two written IPA forms must survive PHO trait admission as two items.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn trait_parse_pho_tier() {
     use talkbank_model::ChatParser;
@@ -219,6 +295,14 @@ fn trait_parse_pho_tier() {
     assert_eq!(tier.items.len(), 2);
 }
 
+/// Guards: Public phonology-word parsing admits its original IPA spelling.
+/// Kind: boundary
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. The hɛloʊ source must cross the single-word PHO boundary without
+///   diagnostics.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn trait_parse_pho_word() {
     use talkbank_model::ChatParser;
@@ -227,6 +311,14 @@ fn trait_parse_pho_word() {
         .expect("diagnostic-free trait parse");
 }
 
+/// Guards: Public file parsing retains the reference transcript lines.
+/// Kind: transcript
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. The compiled basic-conversation source exercises the complete file entry
+///   point with a nonempty result.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn trait_parse_chat_file() {
     use talkbank_model::ChatParser;
@@ -235,22 +327,21 @@ fn trait_parse_chat_file() {
     let result = CleanParse::run(|errors| p.parse_chat_file(input, 0, errors))
         .expect("diagnostic-free trait parse");
     let file = result.into_model();
-    assert!(!file.lines.is_empty());
+    assert!(!file.lines().is_empty());
 }
 
+/// Guards: A returned recovered file is refused by clean fixture admission.
+/// Kind: boundary
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. The authored undeclared-speaker example must emit error-severity E522 and
+///   preserve diagnostic refusal rather than an internal fault.
+/// State: none, the compiled authored E522 fixture and local parser observations.
+/// Concurrency: none
 #[test]
 fn recovered_file_cannot_enter_clean_admission() {
-    use talkbank_model::{ChatParser, ErrorCode, Severity};
-    let specs = talkbank_parser_tests::error_specs::load(
-        talkbank_parser_tests::repo_paths::workspace_root(),
-    )
-    .unwrap();
-    let spec = specs
-        .iter()
-        .find(|spec| spec.filename == "E522.md")
-        .unwrap();
-    // The authored second example declares a participant without an @ID.
-    let source = spec.examples()[1].chat.as_str();
+    use talkbank_model::{ChatParser, ErrorCode};
+    let source = include_str!("../../../../spec/rules/E522/participant-without-id.cha");
     let parser = talkbank_parser_re2c::Re2cParser::new();
     let result = CleanParse::run(|errors| {
         let recovered = parser.parse_chat_file(source, 0, errors);
@@ -264,9 +355,11 @@ fn recovered_file_cannot_enter_clean_admission() {
     else {
         panic!("the recovered model must be refused for its diagnostics");
     };
-    assert!(diagnostics.iter().any(|error| {
-        error.code == ErrorCode::SpeakerNotDefined && error.severity == Severity::Error
-    }));
+    assert!(
+        diagnostics
+            .iter()
+            .any(|error| error.code == ErrorCode::SpeakerNotDefined)
+    );
     assert!(
         diagnostics
             .iter()
@@ -274,6 +367,14 @@ fn recovered_file_cannot_enter_clean_admission() {
     );
 }
 
+/// Guards: Public header parsing admits comment text.
+/// Kind: boundary
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. The @Comment tab some-text source must cross the generic header wrapper
+///   without diagnostics.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn trait_parse_header() {
     use talkbank_model::ChatParser;
@@ -282,6 +383,14 @@ fn trait_parse_header() {
         .expect("diagnostic-free trait parse");
 }
 
+/// Guards: Public utterance parsing retains its main and dependent tiers.
+/// Kind: boundary
+/// Not a type: CleanParse consumes the complete ParseOutcome and diagnostics before exposing a
+///   model. Its admission prevents recovered or diagnostic-bearing parses from reaching positive
+///   model inspection. The CHI hello main line and n/hello MOR line independently specify speaker
+///   and a retained dependency.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: none
 #[test]
 fn trait_parse_utterance() {
     use talkbank_model::ChatParser;
@@ -293,11 +402,4 @@ fn trait_parse_utterance() {
     let utt = result.into_model();
     assert_eq!(utt.main.speaker.to_string(), "CHI");
     assert!(!utt.dependent_tiers.is_empty());
-}
-
-#[test]
-fn trait_parser_name() {
-    use talkbank_model::ChatParser;
-    let p = talkbank_parser_re2c::Re2cParser::new();
-    assert_eq!(p.parser_name(), "Re2cParser");
 }

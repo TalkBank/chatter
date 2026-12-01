@@ -22,6 +22,16 @@ fn identity_edit(source: &str, span: Span) -> SpliceEdit {
     )
 }
 
+/// Guards: Splice mapping preserves source scope UTF-8 geometry and verified output
+/// Kind: contract
+/// Not a type: Admission constructors retain real producer evidence. Edits consume authority and
+///   require readmission. Computed projection timeline and split capabilities stay tied to their
+///   actual source owner. No fixture can invent a successful admitted model. Unadmitted external
+///   coordinates and actual canonical multibyte spans require bounds empty-range cross-turn overlap
+///   refusals and independent verification of extra or missing output bytes. The consuming mapped
+///   plan then carries accepted geometry.
+/// State: [committed-source-bytes]
+/// Concurrency: [reference-corpus-oncelock]
 #[test]
 fn reference_splice_mapping_preserves_source_and_refuses_coordinate_corruption() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -33,14 +43,16 @@ fn reference_splice_mapping_preserves_source_and_refuses_coordinate_corruption()
     let mut within_tier_boundaries = 0;
     for fixture in corpus.fixtures() {
         let source = fixture.source();
-        let file = strict_parse(parser.parse_chat_file(source)).expect("reference parses");
+        let file = fixture
+            .parsed_tree_sitter(&parser)
+            .expect("reference parses");
         for utterance in file.utterances() {
             if let Some(last) = utterance.dependent_tiers.last() {
                 let span = Span::new(
                     utterance.main.location.span().expect("located").start(),
                     last.tier.location().span().expect("located").end(),
                 );
-                let accepted = admit_edits(&file, vec![identity_edit(source, span)]);
+                let accepted = admit_edits(&**file, vec![identity_edit(source, span)]);
                 assert!(
                     accepted.skipped().is_empty(),
                     "multiple tiers of the same utterance remain one scope"
@@ -58,7 +70,7 @@ fn reference_splice_mapping_preserves_source_and_refuses_coordinate_corruption()
                     second.main.location.span().expect("located").end(),
                 ),
             );
-            let refused = admit_edits(&file, vec![crossing]);
+            let refused = admit_edits(&**file, vec![crossing]);
             assert!(
                 refused.admitted().is_empty(),
                 "a clean start cannot license a cross-utterance replacement"
@@ -72,7 +84,7 @@ fn reference_splice_mapping_preserves_source_and_refuses_coordinate_corruption()
             .map(|u| identity_edit(source, u.main.location.span().expect("located")))
             .collect();
         proposed.reverse();
-        let admission = admit_edits(&file, proposed);
+        let admission = admit_edits(&**file, proposed);
         assert!(
             admission.skipped().is_empty(),
             "reference main tiers have clean parser provenance"
@@ -186,7 +198,7 @@ fn reference_splice_mapping_preserves_source_and_refuses_coordinate_corruption()
                 )
             })
             .collect();
-        let normalization = admit_edits(&file, normalized);
+        let normalization = admit_edits(&**file, normalized);
         assert!(normalization.skipped().is_empty());
         let normalized = normalization
             .into_admitted()

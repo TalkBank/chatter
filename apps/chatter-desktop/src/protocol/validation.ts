@@ -52,13 +52,13 @@ export interface ParseError {
   labels: ErrorLabel[];
   message: string;
   suggestion?: string;
-  help_url?: string;
 }
 
 /** File validation status, mirrors Rust `FrontendFileStatus` */
 export type FileStatus =
   | { type: "valid"; cacheHit: boolean }
   | { type: "invalid"; errorCount: number; cacheHit: boolean }
+  | { type: "unverified"; cacheHit: boolean }
   | { type: "roundtripFailed"; cacheHit: boolean; reason: string }
   | { type: "internalFailure"; message: string }
   | { type: "readError"; message: string };
@@ -91,6 +91,7 @@ export interface RenderedDiagnostic {
   /** Untouched evidence; labels and location keep absolute file offsets. */
   error: ParseError;
   sourceContext: DiagnosticSourceContext;
+  /** HTML derived from the ANSI form produced by Rust. */
   renderedHtml: string;
   /** Plain text rendering (no ANSI) for clipboard copy */
   renderedText: string;

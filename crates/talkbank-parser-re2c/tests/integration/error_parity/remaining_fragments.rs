@@ -8,7 +8,9 @@ use super::model::{
     BackendReport, CaseReport, Detection, ExampleOrdinal, ParsingFindings, SpecLabel,
     ValidationFindings,
 };
-use talkbank_model::{ChatParser, ErrorCollector, FragmentSemanticContext, SemanticEq, Severity};
+use talkbank_model::{
+    ChatParser, CompletedDiagnostics, ErrorCollector, FragmentSemanticContext, SemanticEq,
+};
 
 #[derive(Clone, Copy, Debug)]
 enum Api {
@@ -94,6 +96,16 @@ fn observe(sink: ErrorCollector) -> BackendReport {
 
 /// Keep parsing and contextual validation distinct. Here both overloads use
 /// identical empty-option parsing policy on the original caller's bytes.
+/// Guards: Remaining fragment APIs retain shape and rejection evidence
+/// Kind: contract
+/// Not a type: The admitted specification population and private `SpecCorpus` construction
+///   carry admitted names, examples and rule selection. Native parse findings remain associated
+///   with the invocation until completion. Api Invocation Fault and Cardinality close the available
+///   operations and expectations. Completion is admitted before the singular-utterance result is
+///   interpreted.  ID participant text and utterance carriers must distinguish malformed shape and
+///   trailing NUL while retaining valid semantic controls.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn remaining_apis_preserve_input_shape_and_error_detection() -> Result<(), String> {
     let ts = talkbank_parser::TreeSitterParser::new().map_err(|error| error.to_string())?;
@@ -177,20 +189,16 @@ fn remaining_apis_preserve_input_shape_and_error_detection() -> Result<(), Strin
                         re2c: observe(re_sink),
                     };
                     match case.detection() {
-                        Detection::Reported => required += 1,
-                        Detection::NotRequired => not_required += 1,
-                        Detection::Missing(_) | Detection::ToolFailure { .. } => {
+                        Detection::BothRejected => required += 1,
+                        Detection::BothAccepted => not_required += 1,
+                        Detection::Disagreement { .. } | Detection::ToolFailure { .. } => {
                             failures.push(format!(
                                 "{api:?} {invocation:?} {fault:?} at {offset}: {}",
                                 case.detail()
-                            ))
+                            ));
                         }
                     }
-                    for error in case
-                        .re2c
-                        .diagnostics()
-                        .filter(|error| error.severity == Severity::Error)
-                    {
+                    for error in case.re2c.diagnostics().filter(|error| error.is_error()) {
                         let span = error.location.span().expect("located diagnostic");
                         if (span.start()) < offset || (span.end()) > offset + input.len() {
                             failures.push(format!("{api:?} {invocation:?} {fault:?}: diagnostic outside caller at {offset}: {span:?}"));
@@ -212,6 +220,16 @@ fn remaining_apis_preserve_input_shape_and_error_detection() -> Result<(), Strin
 
 /// Single-utterance entry points must not silently discard additional main tiers.
 /// All source comes from the public reference; mutations change API cardinality.
+/// Guards: Singular utterance APIs refuse additional main tiers
+/// Kind: contract
+/// Not a type: The admitted specification population and private `SpecCorpus` construction
+///   carry admitted names, examples and rule selection. Native parse findings remain associated
+///   with the invocation until completion. Api Invocation Fault and Cardinality close the available
+///   operations and expectations. Completion is admitted before the singular-utterance result is
+///   interpreted.  Original repeated and distinct main-tier source bytes must distinguish one from
+///   multiple utterances under both overloads origins and newline transports.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn utterance_api_requires_exactly_one_utterance() -> Result<(), String> {
     let reference = include_str!(concat!(
@@ -242,7 +260,7 @@ fn utterance_api_requires_exactly_one_utterance() -> Result<(), String> {
         input: &str,
         cardinality: Cardinality,
         failures: &mut Vec<String>,
-    ) {
+    ) -> Result<(), String> {
         for offset in [0, 200] {
             for invocation in [Invocation::Implicit, Invocation::Explicit] {
                 let sink = ErrorCollector::new();
@@ -255,8 +273,10 @@ fn utterance_api_requires_exactly_one_utterance() -> Result<(), String> {
                         &sink,
                     ),
                 };
-                let errors = sink.into_vec();
-                let has_error = errors.iter().any(|error| error.severity == Severity::Error);
+                let completed = CompletedDiagnostics::admit(sink.into_vec())
+                    .map_err(|error| error.to_string())?;
+                let errors = completed.diagnostics();
+                let has_error = errors.iter().any(|error| error.is_error());
                 let admitted = match cardinality {
                     Cardinality::One => result.is_parsed() && !has_error,
                     Cardinality::Multiple => result.is_rejected() && has_error,
@@ -265,9 +285,6 @@ fn utterance_api_requires_exactly_one_utterance() -> Result<(), String> {
                     failures.push(format!("{} {invocation:?} at {offset}: {cardinality:?}, got parsed={} and diagnostics={errors:?}", parser.parser_name(), result.is_parsed()));
                 }
                 for error in errors {
-                    if error.code == talkbank_model::ErrorCode::InternalError {
-                        failures.push(format!("{}: internal failure", parser.parser_name()));
-                    }
                     if let Some(span) = error.location.span() {
                         assert!(span.start() >= offset && span.end() <= offset + input.len());
                     } else {
@@ -279,17 +296,18 @@ fn utterance_api_requires_exactly_one_utterance() -> Result<(), String> {
                 }
             }
         }
+        Ok(())
     }
     for newline in ["\n", "\r\n"] {
         for control in [mains[0], one_document.as_str()] {
             let input = control.replace('\n', newline);
-            check(&ts, &input, Cardinality::One, &mut failures);
-            check(&native, &input, Cardinality::One, &mut failures);
+            check(&ts, &input, Cardinality::One, &mut failures)?;
+            check(&native, &input, Cardinality::One, &mut failures)?;
         }
         for rejected in [two.as_str(), repeated.as_str(), reference] {
             let input = rejected.replace('\n', newline);
-            check(&ts, &input, Cardinality::Multiple, &mut failures);
-            check(&native, &input, Cardinality::Multiple, &mut failures);
+            check(&ts, &input, Cardinality::Multiple, &mut failures)?;
+            check(&native, &input, Cardinality::Multiple, &mut failures)?;
         }
     }
     if failures.is_empty() {

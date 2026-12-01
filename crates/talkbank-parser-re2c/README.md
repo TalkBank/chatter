@@ -121,7 +121,6 @@ corrected shared-model benchmark. No new performance result is claimed.
 | mor-gra (with dependent tiers) | 69 us | 9.4 us | 7.3x |
 | intonation (CA notation) | 78 us | 19 us | 4.1x |
 | zho-conversation (CJK) | 128 us | 19 us | 6.6x |
-| impdenis (complex, large) | 7,734 us | 970 us | 8.0x |
 
 ### Batch parse (35 representative files)
 

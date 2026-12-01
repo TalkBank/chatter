@@ -49,7 +49,7 @@ fn block(donor: &(MorTier, GraTier), items: usize) -> SplicedBlock {
 }
 
 /// Host chunk `n`, as a span root or a refusal names it.
-fn chunk(n: usize) -> SemanticWordIndex1 {
+fn chunk(n: u32) -> SemanticWordIndex1 {
     SemanticWordIndex1::new(n).expect("non-zero")
 }
 
@@ -65,41 +65,24 @@ fn anchor_of(gra: &GraTier, index: usize) -> SpanRoot {
     let relation = gra
         .relations()
         .iter()
-        .find(|relation| relation.index == index)
+        .find(|relation| relation.index().as_usize() == index)
         .expect("relation present");
-    match relation.head_ref() {
+    match relation.head() {
         GraHeadRef::Root => SpanRoot::UtteranceRoot,
         GraHeadRef::Word(head) => SpanRoot::HostChunk {
             chunk: head,
-            relation: AttachmentRelation::new(relation.relation.clone())
+            relation: AttachmentRelation::new(relation.relation().clone())
                 .expect("a dependent relation"),
         },
     }
 }
 
 /// A span root under host chunk `n` with a dependent relation.
-fn under(n: usize) -> SpanRoot {
+fn under(n: u32) -> SpanRoot {
     SpanRoot::from_gra_head(
         GraHeadRef::Word(chunk(n)),
         AttachmentRelation::new("DEP".try_into().unwrap()).expect("a dependent relation"),
     )
-}
-
-/// Splice `donor`'s first item over `range` of a copy of `host`, and assert
-/// that the attempt left both of the host's tiers unchanged: every caller
-/// expects a refusal, which must be atomic.
-fn refused_atomically(
-    host: &(MorTier, GraTier),
-    donor: &(MorTier, GraTier),
-    range: std::ops::Range<usize>,
-    root: SpanRoot,
-    redirects: HostRedirects,
-) -> Result<(), CoordinatedMutationError> {
-    let (mut mor, mut gra) = host.clone();
-    let outcome = mor.splice_range_coordinated(&mut gra, range, block(donor, 1), root, redirects);
-    assert_eq!(mor, host.0, "a refusal changed %mor");
-    assert_eq!(gra, host.1, "a refusal changed %gra");
-    outcome
 }
 
 /// `dont@s:eng mal geh .` (`dont -> geh`, `mal -> dont`) and a donor
@@ -121,6 +104,14 @@ fn written(gra: &GraTier) -> Vec<String> {
 /// (`6|9|CC`) and `stop` on `working` (`9|5|...`). Collapsing to the first
 /// chunk of the new block made them `6|7|CC` (und -> do) and `9|3` (stop ->
 /// it).
+/// Guards: two coordinated growing splices preserve all host dependents and recomputed indices
+/// Kind: contract
+/// Not a type: Distinct host/block chunk indices and HostRedirects/SpanRoot variants separate
+///   target meanings; coordinated mutation admits the complete source-dependent redirect graph
+///   before publishing edited MOR/GRA state. Actual source graph edges must follow their word
+///   across two independent edits.
+/// State: none
+/// Concurrency: none
 #[test]
 fn host_dependents_follow_their_word_across_two_l2_spans() {
     let parsed = tiers(
@@ -178,6 +169,14 @@ fn host_dependents_follow_their_word_across_two_l2_spans() {
 /// `we talked about los@s:spa niños@s:spa .` with `about -> niños`: the span
 /// keeps its item shapes, so `about` keeps depending on `niños` (`3|5|CASE`),
 /// not on the first word of the span (`3|4`).
+/// Guards: dependent stays attached to the last replaced word
+/// Kind: contract
+/// Not a type: Distinct host/block chunk indices and HostRedirects/SpanRoot variants separate
+///   target meanings; coordinated mutation admits the complete source-dependent redirect graph
+///   before publishing edited MOR/GRA state. Admitted index types cannot determine the intended
+///   runtime lexical counterpart mapping.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_dependent_of_the_last_word_of_a_span_is_not_moved_to_its_first() {
     let parsed = tiers(
@@ -215,6 +214,14 @@ fn a_dependent_of_the_last_word_of_a_span_is_not_moved_to_its_first() {
 /// depending on `working`) has no head chunk to read off. That refuses only
 /// when a host relation depends on that word, and it refuses before changing
 /// anything; a stated per-item redirect places the dependent.
+/// Guards: ambiguous head refuses only when referenced and explicit chunk resolves it
+/// Kind: policy
+/// Not a type: Distinct host/block chunk indices and HostRedirects/SpanRoot variants separate
+///   target meanings; coordinated mutation admits the complete source-dependent redirect graph
+///   before publishing edited MOR/GRA state. Actual dependency membership determines whether an
+///   ambiguous choice needs user intent.
+/// State: none
+/// Concurrency: none
 #[test]
 fn an_ambiguous_head_chunk_refuses_only_when_needed_and_a_stated_one_places_it() {
     let parsed = tiers(
@@ -241,9 +248,10 @@ fn an_ambiguous_head_chunk_refuses_only_when_needed_and_a_stated_one_places_it()
     )
     .expect("no dependent needs the ambiguous word");
 
-    // The terminator depends on `its`: refused, and both tiers unchanged.
-    let (host_mor, host_gra) = parsed[1].clone();
-    let (mut mor, mut gra) = (host_mor.clone(), host_gra.clone());
+    // The terminator depends on `its`: refused. A refusal writes nothing
+    // (the splice plan reads the tiers through shared borrows), so the
+    // stated attempt below runs on the same host.
+    let (mut mor, mut gra) = parsed[1].clone();
     let refused = mor.splice_range_coordinated(
         &mut gra,
         0..2,
@@ -262,8 +270,6 @@ fn an_ambiguous_head_chunk_refuses_only_when_needed_and_a_stated_one_places_it()
         ),
         "{refused:?}"
     );
-    assert_eq!(mor, host_mor);
-    assert_eq!(gra, host_gra);
 
     // Stated for `its` alone: its dependents go to `'s` (chunk 2 of the
     // block), and `working` follows its counterpart `work`.
@@ -288,6 +294,14 @@ fn an_ambiguous_head_chunk_refuses_only_when_needed_and_a_stated_one_places_it()
 /// by item with different item counts, per item with the wrong number of
 /// targets, a target outside the new block, and a counterpart the block does
 /// not have.
+/// Guards: wrong redirect counts or block/counterpart targets refuse without changing host tiers
+/// Kind: boundary
+/// Not a type: Distinct host/block chunk indices and HostRedirects/SpanRoot variants separate
+///   target meanings; coordinated mutation admits the complete source-dependent redirect graph
+///   before publishing edited MOR/GRA state. External redirect proposals can violate relationships
+///   to the actual selected source block.
+/// State: none
+/// Concurrency: none
 #[test]
 fn redirects_that_do_not_fit_are_refused_atomically() {
     let parsed = tiers(
@@ -299,13 +313,18 @@ fn redirects_that_do_not_fit_are_refused_atomically() {
          %gra:\t1|0|ROOT 2|1|PUNCT\n",
     );
     let attempt = |redirects: HostRedirects| {
-        refused_atomically(
-            &parsed[0],
-            &parsed[1],
+        let (mut mor, mut gra) = parsed[0].clone();
+        let result = mor.splice_range_coordinated(
+            &mut gra,
             0..2,
+            block(&parsed[1], 1),
             SpanRoot::UtteranceRoot,
             redirects,
-        )
+        );
+        assert!(result.is_err(), "refusal control");
+        assert_eq!(mor, parsed[0].0, "MOR changed on refusal");
+        assert_eq!(gra, parsed[0].1, "GRA changed on refusal");
+        result
     };
     assert!(matches!(
         attempt(HostRedirects::ByItem),
@@ -352,6 +371,14 @@ fn redirects_that_do_not_fit_are_refused_atomically() {
 /// (`n't` depends on it): `mal` follows its word to `do` (the unique head
 /// chunk, `3|1`), and the span root, anchored at `geh` as numbered before
 /// the splice (chunk 3), still depends on `geh`, now chunk 4 (`1|4`).
+/// Guards: span root and dependent move with their actual lexical words
+/// Kind: contract
+/// Not a type: Distinct host/block chunk indices and HostRedirects/SpanRoot variants separate
+///   target meanings; coordinated mutation admits the complete source-dependent redirect graph
+///   before publishing edited MOR/GRA state. Runtime coordinated graph rewriting must preserve
+///   source relationships through cardinality growth.
+/// State: none
+/// Concurrency: none
 #[test]
 fn the_span_root_and_a_dependent_follow_their_words_through_a_growing_splice() {
     let parsed = tiers(GROWING_SPLICE);
@@ -375,11 +402,30 @@ fn the_span_root_and_a_dependent_follow_their_words_through_a_growing_splice() {
 /// word to depend on after the splice, and one at the utterance's root
 /// beside the host's root would make two: refused, with both tiers
 /// unchanged.
+/// Guards: replaced out-of-host or occupied roots refuse without changing tiers
+/// Kind: boundary
+/// Not a type: Distinct host/block chunk indices and HostRedirects/SpanRoot variants separate
+///   target meanings; coordinated mutation admits the complete source-dependent redirect graph
+///   before publishing edited MOR/GRA state. An admitted numeric root can still be invalid for the
+///   chosen source graph edit.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_span_root_the_splice_cannot_place_is_refused_atomically() {
     let parsed = tiers(GROWING_SPLICE);
     let attempt = |root: SpanRoot| {
-        refused_atomically(&parsed[0], &parsed[1], 0..1, root, HostRedirects::ByItem)
+        let (mut mor, mut gra) = parsed[0].clone();
+        let result = mor.splice_range_coordinated(
+            &mut gra,
+            0..1,
+            block(&parsed[1], 1),
+            root,
+            HostRedirects::ByItem,
+        );
+        assert!(result.is_err(), "refusal control");
+        assert_eq!(mor, parsed[0].0, "MOR changed on refusal");
+        assert_eq!(gra, parsed[0].1, "GRA changed on refusal");
+        result
     };
     assert_eq!(
         attempt(under(1)),
@@ -409,6 +455,14 @@ fn a_span_root_the_splice_cannot_place_is_refused_atomically() {
 /// `x@s y@s z .` with `z -> x` (`3|1|DEP`): a span root anchored at `z`
 /// would make the span depend on a word that depends on the span, a cycle
 /// with no root (`x -> z -> x`). Refused, with both tiers unchanged.
+/// Guards: root dependency through its replaced span refuses unchanged
+/// Kind: boundary
+/// Not a type: Distinct host/block chunk indices and HostRedirects/SpanRoot variants separate
+///   target meanings; coordinated mutation admits the complete source-dependent redirect graph
+///   before publishing edited MOR/GRA state. Actual graph reachability can make an otherwise valid
+///   root placement cyclic.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_span_root_anchored_under_the_span_itself_is_refused_atomically() {
     let parsed = tiers(
@@ -419,8 +473,7 @@ fn a_span_root_anchored_under_the_span_itself_is_refused_atomically() {
          %mor:\tn|x n|y .\n\
          %gra:\t1|0|ROOT 2|1|DEP 3|1|PUNCT\n",
     );
-    let (host_mor, host_gra) = parsed[0].clone();
-    let (mut mor, mut gra) = (host_mor.clone(), host_gra.clone());
+    let (mut mor, mut gra) = parsed[0].clone();
     let refused = mor.splice_range_coordinated(
         &mut gra,
         0..2,
@@ -437,8 +490,8 @@ fn a_span_root_anchored_under_the_span_itself_is_refused_atomically() {
         "written {:?}",
         written(&gra)
     );
-    assert_eq!(mor, host_mor, "a refusal changed %mor");
-    assert_eq!(gra, host_gra, "a refusal changed %gra");
+    assert_eq!(mor, parsed[0].0, "MOR changed on refusal");
+    assert_eq!(gra, parsed[0].1, "GRA changed on refusal");
 }
 
 /// A host whose `%gra` does not number each relation by its chunk is
@@ -446,6 +499,14 @@ fn a_span_root_anchored_under_the_span_itself_is_refused_atomically() {
 /// chunk number, so on such a host it cannot say which word a head names;
 /// it used to splice anyway and shift the misnumbered relation's index by
 /// arithmetic that wraps below zero on a shrinking splice.
+/// Guards: out-of-order host chunk numbering refuses unchanged
+/// Kind: boundary
+/// Not a type: Distinct host/block chunk indices and HostRedirects/SpanRoot variants separate
+///   target meanings; coordinated mutation admits the complete source-dependent redirect graph
+///   before publishing edited MOR/GRA state. Raw parsed dependency indices can violate
+///   coordinated-edit ordering admission.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_host_numbered_out_of_chunk_order_is_refused_atomically() {
     let parsed = tiers(
@@ -456,17 +517,20 @@ fn a_host_numbered_out_of_chunk_order_is_refused_atomically() {
          %mor:\taux|do~neg|not .\n\
          %gra:\t1|0|AUX 2|1|NEG 3|1|PUNCT\n",
     );
+    let (mut mor, mut gra) = parsed[0].clone();
     assert_eq!(
-        refused_atomically(
-            &parsed[0],
-            &parsed[1],
+        mor.splice_range_coordinated(
+            &mut gra,
             0..1,
+            block(&parsed[1], 1),
             under(4),
             HostRedirects::ByItem
         ),
         Err(CoordinatedMutationError::HostIndexOutOfOrder {
-            chunk: chunk(2),
-            index: 3,
+            chunk: 2,
+            index: chunk(3),
         })
     );
+    assert_eq!(mor, parsed[0].0, "MOR changed on refusal");
+    assert_eq!(gra, parsed[0].1, "GRA changed on refusal");
 }

@@ -1,7 +1,7 @@
 //! CHAT serialization for bullet-capable dependent-tier text content.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Bullets>
 //!
 //! Serializers here are the single source of truth for inline bullets, so any
@@ -30,7 +30,7 @@ impl BulletContent {
                     if need_space {
                         w.write_char(' ')?;
                     }
-                    w.write_str(text.text.as_str())?;
+                    w.write_str(text.as_str())?;
                     need_space = true;
                 }
                 BulletContentSegment::Bullet(bullet) => {
@@ -79,6 +79,7 @@ impl BulletContent {
     ///
     /// Prefer [`Self::write_chat`] when writing into existing buffers to avoid
     /// transient allocation in hot paths.
+    #[must_use]
     pub fn to_chat_string(&self) -> String {
         crate::model::ChatString::render(|w| self.write_chat(w))
     }

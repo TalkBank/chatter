@@ -5,7 +5,7 @@ use tower_lsp::lsp_types::Range;
 use tree_sitter::Node;
 
 use crate::backend::requests::find_ancestor_kind;
-use crate::backend::utils;
+use crate::backend::utils::LineIndex;
 
 #[derive(Clone, Copy)]
 pub(crate) enum SpeakerRole {
@@ -14,15 +14,15 @@ pub(crate) enum SpeakerRole {
 }
 
 /// Only a recognized speaker token with readable source enters navigation.
-pub(crate) struct SpeakerOccurrence<'tree, 'source> {
+pub(crate) struct SpeakerOccurrence<'tree, 'source, 'index> {
     node: Node<'tree>,
-    source: &'source str,
+    index: &'index LineIndex<'source>,
     code: &'source str,
     role: SpeakerRole,
 }
 
-impl<'tree, 'source> SpeakerOccurrence<'tree, 'source> {
-    pub(crate) fn read(node: Node<'tree>, source: &'source str) -> Option<Self> {
+impl<'tree, 'source, 'index> SpeakerOccurrence<'tree, 'source, 'index> {
+    pub(crate) fn read(node: Node<'tree>, index: &'index LineIndex<'source>) -> Option<Self> {
         let role = match node.kind() {
             SPEAKER => match node.parent() {
                 Some(parent)
@@ -38,8 +38,8 @@ impl<'tree, 'source> SpeakerOccurrence<'tree, 'source> {
         };
         Some(Self {
             node,
-            source,
-            code: node.utf8_text(source.as_bytes()).ok()?,
+            index,
+            code: node.utf8_text(index.source().as_bytes()).ok()?,
             role,
         })
     }
@@ -54,8 +54,8 @@ impl<'tree, 'source> SpeakerOccurrence<'tree, 'source> {
 
     pub(crate) fn range(&self) -> Range {
         Range::new(
-            utils::offset_to_position(self.source, self.node.start_byte()),
-            utils::offset_to_position(self.source, self.node.end_byte()),
+            self.index.offset_to_position(self.node.start_byte()),
+            self.index.offset_to_position(self.node.end_byte()),
         )
     }
 }

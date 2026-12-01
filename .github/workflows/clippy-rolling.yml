@@ -69,16 +69,17 @@ jobs:
           cargo --version
           cargo clippy --version
 
-      - name: cargo clippy (lib + bins, strict, -D warnings)
-        run: cargo clippy --workspace --lib --bins --locked -- -D warnings
+      # The same recipes the pre-push gate and ci.yml run, so this canary
+      # differs from them only in the compiler. Test code needs no `-A`
+      # flags: its relaxations live in source (crate-root allow blocks), and
+      # the panic lints are not relaxed at all in most crates.
+      - name: Install just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
 
-      - name: cargo clippy (tests, relaxed panic lints, -D warnings)
-        run: |
-          cargo clippy --workspace --tests --locked -- \
-            -A clippy::unwrap_used \
-            -A clippy::expect_used \
-            -A clippy::panic \
-            -A clippy::unreachable \
-            -A clippy::todo \
-            -A clippy::unimplemented \
-            -D warnings
+      - name: cargo clippy (root workspace, all targets, -D warnings)
+        run: just clippy
+
+      - name: cargo clippy (spec workspace, all targets, -D warnings)
+        run: just clippy-spec

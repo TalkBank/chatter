@@ -223,6 +223,10 @@ expression: snapshot
             }
           },
           "type": "Add"
+        },
+        {
+          "data": "7:55 00:01:30-00:02:00",
+          "type": "Tim"
         }
       ],
       "line_type": "utterance",

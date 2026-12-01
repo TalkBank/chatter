@@ -1,4 +1,9 @@
 //! Explicit preservation of a header source line that could not be parsed.
+//!
+//! Writing one back (`write`) is recovery fidelity: these states exist only
+//! for an invalid file, so no valid file is ever written through them.
+
+mod write;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -24,7 +29,9 @@ pub enum LanguageHeaderFailure {
 /// ending owned by the parser span,
 /// not invented codes or other successful payload. Consumers needing parsed
 /// content must use the corresponding parsed `Header` variant instead.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct UnparsedLanguageHeader {
     source: SmolStr,
     failure: LanguageHeaderFailure,
@@ -48,37 +55,21 @@ impl UnparsedLanguageHeader {
     }
 
     /// Observed header source, including its prefix and any owned line ending.
+    #[must_use]
     pub fn source(&self) -> &str {
         &self.source
     }
 
     /// The failed admission boundary, retained through JSON.
-    pub fn failure(&self) -> LanguageHeaderFailure {
+    #[must_use]
+    pub const fn failure(&self) -> LanguageHeaderFailure {
         self.failure
     }
 
     /// Location of the retained source, if known.
-    pub fn location(&self) -> crate::Location {
+    #[must_use]
+    pub const fn location(&self) -> crate::Location {
         self.location
-    }
-}
-
-impl super::WriteChat for UnparsedLanguageHeader {
-    fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
-        // The enclosing file writes the line ending. Remove only one
-        // observed ending; preserve internal continuation and malformed bytes.
-        let source = self.source();
-        let content = match source.strip_suffix("\r\n") {
-            Some(content) => content,
-            None => match source.strip_suffix('\n') {
-                Some(content) => content,
-                None => match source.strip_suffix('\r') {
-                    Some(content) => content,
-                    None => source,
-                },
-            },
-        };
-        w.write_str(content)
     }
 }
 
@@ -89,7 +80,9 @@ impl super::WriteChat for UnparsedLanguageHeader {
 /// ending owned by the parser span,
 /// not invented speaker identities or other successful payload. Consumers needing parsed
 /// content must use the corresponding parsed `Header` variant instead.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(deny_unknown_fields)]
 pub struct UnparsedParticipantHeader {
     source: SmolStr,
@@ -108,32 +101,15 @@ impl UnparsedParticipantHeader {
     }
 
     /// Observed header source, including its prefix and any owned line ending.
+    #[must_use]
     pub fn source(&self) -> &str {
         &self.source
     }
 
     /// Location of the retained source, if known.
-    pub fn location(&self) -> crate::Location {
+    #[must_use]
+    pub const fn location(&self) -> crate::Location {
         self.location
-    }
-}
-
-impl super::WriteChat for UnparsedParticipantHeader {
-    fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
-        // The enclosing file writes the line ending. Remove only one
-        // observed ending; preserve internal continuation and malformed bytes.
-        let source = self.source();
-        let content = match source.strip_suffix("\r\n") {
-            Some(content) => content,
-            None => match source.strip_suffix('\n') {
-                Some(content) => content,
-                None => match source.strip_suffix('\r') {
-                    Some(content) => content,
-                    None => source,
-                },
-            },
-        };
-        w.write_str(content)
     }
 }
 
@@ -144,7 +120,9 @@ impl super::WriteChat for UnparsedParticipantHeader {
 /// ending owned by the parser span,
 /// not invented demographic fields or other successful payload. Consumers needing parsed
 /// content must use the corresponding parsed `Header` variant instead.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 #[serde(deny_unknown_fields)]
 pub struct UnparsedIDHeader {
     source: SmolStr,
@@ -163,31 +141,14 @@ impl UnparsedIDHeader {
     }
 
     /// Observed header source, including its prefix and any owned line ending.
+    #[must_use]
     pub fn source(&self) -> &str {
         &self.source
     }
 
     /// Location of the retained source, if known.
-    pub fn location(&self) -> crate::Location {
+    #[must_use]
+    pub const fn location(&self) -> crate::Location {
         self.location
-    }
-}
-
-impl super::WriteChat for UnparsedIDHeader {
-    fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
-        // The enclosing file writes the line ending. Remove only one
-        // observed ending; preserve internal continuation and malformed bytes.
-        let source = self.source();
-        let content = match source.strip_suffix("\r\n") {
-            Some(content) => content,
-            None => match source.strip_suffix('\n') {
-                Some(content) => content,
-                None => match source.strip_suffix('\r') {
-                    Some(content) => content,
-                    None => source,
-                },
-            },
-        };
-        w.write_str(content)
     }
 }

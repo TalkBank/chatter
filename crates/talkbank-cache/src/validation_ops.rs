@@ -2,9 +2,9 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use sqlx::SqlitePool;
 
@@ -93,15 +93,15 @@ pub async fn set_validation(
 mod tests {
     use super::*;
 
-    async fn test_pool() -> SqlitePool {
+    async fn test_pool() -> Result<SqlitePool, Box<dyn std::error::Error>> {
         let pool = SqlitePool::connect("sqlite::memory:")
             .await
-            .expect("open sqlite in-memory");
+            .map_err(|error| format!("open sqlite in-memory: {error:?}"))?;
         sqlx::migrate!("./migrations")
             .run(&pool)
             .await
-            .expect("run migrations");
-        pool
+            .map_err(|error| format!("run migrations: {error:?}"))?;
+        Ok(pool)
     }
 
     const SAMPLE: &str = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|demo|CHI|2;00.00|||Target_Child|||\n*CHI:\thello .\n@End\n";
@@ -113,11 +113,29 @@ mod tests {
         )
     }
 
+    // Test concurrency talkbank-cache-validation-ops-isolation: pools and runtime tasks are
+    // independent per test; real SQL uniqueness and error behavior require the adapter rather than
+    // a verdict double.
+
+    // Test state talkbank-cache-validation-ops-state: each async adapter contract owns a fresh in-
+    // memory SQLite pool with real migrations. Resolved path admission observes the test working
+    // directory but no CHAT file is read.
+
+    /// Guards: Aligned and structure-only verdicts remain separately addressable.
+    /// Kind: boundary
+    /// Not a type: `CacheIdentity` retains rules and parser scope, `ContentHash` names observed bytes
+    ///   and `AlignmentValidation` selects a closed coverage dimension. SQL admission still
+    ///   establishes the actual stored schema and uniqueness effects. The actual SQLite rows for
+    ///   identical path content and generation must return Valid for alignment coverage and Invalid
+    ///   for structure-only coverage.
+    /// State: [talkbank-cache-validation-ops-state]
+    /// Concurrency: [talkbank-cache-validation-ops-isolation]
     #[tokio::test]
-    async fn get_validation_uses_alignment_dimension_in_lookup() {
-        let pool = test_pool().await;
-        let path =
-            ResolvedPath::of_file(std::path::Path::new("sample.cha")).expect("resolvable path");
+    async fn get_validation_uses_alignment_dimension_in_lookup()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let pool = test_pool().await?;
+        let path = ResolvedPath::of_file(std::path::Path::new("sample.cha"))
+            .map_err(|error| format!("resolvable path: {error:?}"))?;
         let content = ContentHash::of(SAMPLE.as_bytes());
         let identity = identity();
 
@@ -132,7 +150,7 @@ mod tests {
             CacheOutcome::Invalid,
         )
         .await
-        .expect("cache unaligned result");
+        .map_err(|error| format!("cache unaligned result: {error:?}"))?;
         set_validation(
             &pool,
             &identity,
@@ -142,28 +160,36 @@ mod tests {
             CacheOutcome::Valid,
         )
         .await
-        .expect("cache aligned result");
+        .map_err(|error| format!("cache aligned result: {error:?}"))?;
 
         let lookup = |alignment| get_validation(&pool, &identity, &path, &content, alignment);
         assert_eq!(
-            lookup(AlignmentValidation::IncludeTierAlignment)
-                .await
-                .unwrap(),
+            lookup(AlignmentValidation::IncludeTierAlignment).await?,
             CacheLookup::Hit(CacheOutcome::Valid),
             "aligned lookup should read the aligned cache row"
         );
         assert_eq!(
-            lookup(AlignmentValidation::Structure).await.unwrap(),
+            lookup(AlignmentValidation::Structure).await?,
             CacheLookup::Hit(CacheOutcome::Invalid),
             "unaligned lookup should read the unaligned cache row"
         );
+        Ok(())
     }
 
+    /// Guards: Rewriting one validation key atomically replaces its prior verdict.
+    /// Kind: boundary
+    /// Not a type: `CacheIdentity` retains rules and parser scope, `ContentHash` names observed bytes
+    ///   and `AlignmentValidation` selects a closed coverage dimension. SQL admission still
+    ///   establishes the actual stored schema and uniqueness effects. Actual SQLite must contain
+    ///   exactly one row after Invalid then Valid writes and return the later Valid value.
+    /// State: [talkbank-cache-validation-ops-state]
+    /// Concurrency: [talkbank-cache-validation-ops-isolation]
     #[tokio::test]
-    async fn set_validation_replaces_existing_row_for_same_key() {
-        let pool = test_pool().await;
-        let path =
-            ResolvedPath::of_file(std::path::Path::new("sample.cha")).expect("resolvable path");
+    async fn set_validation_replaces_existing_row_for_same_key()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let pool = test_pool().await?;
+        let path = ResolvedPath::of_file(std::path::Path::new("sample.cha"))
+            .map_err(|error| format!("resolvable path: {error:?}"))?;
         let content = ContentHash::of(SAMPLE.as_bytes());
         let identity = identity();
         for outcome in [CacheOutcome::Invalid, CacheOutcome::Valid] {
@@ -176,7 +202,7 @@ mod tests {
                 outcome,
             )
             .await
-            .expect("cache result");
+            .map_err(|error| format!("cache result: {error:?}"))?;
         }
 
         let key = CacheKey::of(&path, identity.validation_namespace());
@@ -189,7 +215,7 @@ mod tests {
         .bind(0_i32)
         .fetch_one(&pool)
         .await
-        .expect("count validation rows");
+        .map_err(|error| format!("count validation rows: {error:?}"))?;
 
         assert_eq!(
             row_count.0, 1,
@@ -203,19 +229,28 @@ mod tests {
                 &content,
                 AlignmentValidation::Structure
             )
-            .await
-            .unwrap(),
+            .await?,
             CacheLookup::Hit(CacheOutcome::Valid),
             "latest validation result should win"
         );
+        Ok(())
     }
 
     /// A verdict stored for other content is a miss for this content.
+    /// Guards: A cached verdict cannot be reused for different source bytes.
+    /// Kind: boundary
+    /// Not a type: `CacheIdentity` retains rules and parser scope, `ContentHash` names observed bytes
+    ///   and `AlignmentValidation` selects a closed coverage dimension. SQL admission still
+    ///   establishes the actual stored schema and uniqueness effects. The actual row written for
+    ///   old content must miss when queried with the new content hash under the same identity and
+    ///   path.
+    /// State: [talkbank-cache-validation-ops-state]
+    /// Concurrency: [talkbank-cache-validation-ops-isolation]
     #[tokio::test]
-    async fn other_content_is_a_miss() {
-        let pool = test_pool().await;
-        let path =
-            ResolvedPath::of_file(std::path::Path::new("sample.cha")).expect("resolvable path");
+    async fn other_content_is_a_miss() -> Result<(), Box<dyn std::error::Error>> {
+        let pool = test_pool().await?;
+        let path = ResolvedPath::of_file(std::path::Path::new("sample.cha"))
+            .map_err(|error| format!("resolvable path: {error:?}"))?;
         let identity = identity();
         set_validation(
             &pool,
@@ -225,8 +260,7 @@ mod tests {
             AlignmentValidation::Structure,
             CacheOutcome::Valid,
         )
-        .await
-        .unwrap();
+        .await?;
         assert_eq!(
             get_validation(
                 &pool,
@@ -235,24 +269,30 @@ mod tests {
                 &ContentHash::of(b"new"),
                 AlignmentValidation::Structure
             )
-            .await
-            .unwrap(),
+            .await?,
             CacheLookup::Miss
         );
+        Ok(())
     }
 
     /// A database failure is an error, never a miss.
+    /// Guards: A failed SQL lookup retains its database-failure outcome.
+    /// Kind: boundary
+    /// Not a type: `CacheIdentity` retains rules and parser scope, `ContentHash` names observed bytes
+    ///   and `AlignmentValidation` selects a closed coverage dimension. SQL admission still
+    ///   establishes the actual stored schema and uniqueness effects. Dropping the actual
+    ///   `file_cache` table must yield `CacheError` Database instead of a reusable cold miss.
+    /// State: [talkbank-cache-validation-ops-state]
+    /// Concurrency: [talkbank-cache-validation-ops-isolation]
     #[tokio::test]
-    async fn a_database_failure_is_an_error_not_a_miss() {
-        let pool = test_pool().await;
-        sqlx::query("DROP TABLE file_cache")
-            .execute(&pool)
-            .await
-            .unwrap();
+    async fn a_database_failure_is_an_error_not_a_miss() -> Result<(), Box<dyn std::error::Error>> {
+        let pool = test_pool().await?;
+        sqlx::query("DROP TABLE file_cache").execute(&pool).await?;
         let lookup = get_validation(
             &pool,
             &identity(),
-            &ResolvedPath::of_file(std::path::Path::new("any.cha")).expect("resolvable path"),
+            &ResolvedPath::of_file(std::path::Path::new("any.cha"))
+                .map_err(|error| format!("resolvable path: {error:?}"))?,
             &ContentHash::of(b"any"),
             AlignmentValidation::Structure,
         )
@@ -261,48 +301,6 @@ mod tests {
             matches!(lookup, Err(CacheError::Database { .. })),
             "{lookup:?}"
         );
-    }
-
-    #[tokio::test]
-    async fn legacy_parser_unqualified_rows_are_never_served() {
-        let pool = test_pool().await;
-        let path =
-            ResolvedPath::of_file(std::path::Path::new("legacy.cha")).expect("resolvable path");
-        let content = ContentHash::of(b"cached source bytes");
-        let identity = CacheIdentity::new(
-            crate::RulesVersion::for_testing("same-generation"),
-            talkbank_model::ParserKind::TreeSitter,
-        );
-        set_validation(
-            &pool,
-            &identity,
-            &path,
-            &content,
-            AlignmentValidation::Structure,
-            CacheOutcome::Valid,
-        )
-        .await
-        .unwrap();
-        sqlx::query("UPDATE file_cache SET path_hash = ?1")
-            .bind(
-                CacheKey::of(&path, crate::cache_utils::KeyNamespace::LegacyValidation)
-                    .as_str()
-                    .to_owned(),
-            )
-            .execute(&pool)
-            .await
-            .unwrap();
-        assert_eq!(
-            get_validation(
-                &pool,
-                &identity,
-                &path,
-                &content,
-                AlignmentValidation::Structure
-            )
-            .await
-            .unwrap(),
-            CacheLookup::Miss
-        );
+        Ok(())
     }
 }

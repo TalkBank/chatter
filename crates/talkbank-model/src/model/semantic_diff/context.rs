@@ -15,6 +15,7 @@ use crate::Location;
 ///
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
 #[derive(Debug, Clone)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct SemanticDiffContext {
     current: Location,
 }
@@ -33,7 +34,8 @@ impl SemanticDiffContext {
     /// Creates a new [`SemanticDiffContext`] with no active span.
     ///
     /// Callers usually allocate one context per semantic diff traversal.
-    pub fn new() -> Self {
+    #[must_use]
+    pub const fn new() -> Self {
         Self {
             current: Location::Unlocated,
         }
@@ -42,14 +44,15 @@ impl SemanticDiffContext {
     /// The location of the nearest enclosing located node, or unlocated.
     ///
     /// This is read by report helpers to attach location metadata to diffs.
-    pub fn current_location(&self) -> Location {
+    #[must_use]
+    pub const fn current_location(&self) -> Location {
         self.current
     }
 
     /// Enter a node: a located node becomes the current location, an unlocated
     /// one leaves the enclosing location in force. Returns the previous value
     /// for restoration.
-    pub fn push_location(&mut self, location: Location) -> Location {
+    pub const fn push_location(&mut self, location: Location) -> Location {
         let prev = self.current;
         if let Location::Located(_) = location {
             self.current = location;
@@ -61,7 +64,7 @@ impl SemanticDiffContext {
     ///
     /// Callers should always restore in reverse traversal order to preserve
     /// context correctness.
-    pub fn pop_location(&mut self, prev: Location) {
+    pub const fn pop_location(&mut self, prev: Location) {
         self.current = prev;
     }
 }

@@ -24,22 +24,28 @@ const MALFORMED_MOR_TIER: &str = "%mor:\tnoun|<sos>tos .";
 
 /// Span of the first `%mor` tier in the parsed file.
 fn recovered_mor_tier_span(source: &str) -> Span {
-    let (utterances, _diags) = crate::common::parse_utterances_and_diags(source);
-    for utterance in &utterances {
-        for entry in &utterance.dependent_tiers {
-            if let DependentTier::UnparsedMor(tier) = &entry.tier {
-                assert!(tier.source().starts_with(MALFORMED_MOR_TIER));
-                return tier
-                    .location()
-                    .span()
-                    .expect("recovered %mor tier still carries no source location");
-            }
-        }
-    }
-    panic!("the malformed tier must be preserved in place, not dropped");
+    let observed = crate::common::SourceObservation::capture(source);
+    let tier = observed
+        .dependent_tiers()
+        .find_map(|tier| {
+            let DependentTier::UnparsedMor(tier) = tier else {
+                return None;
+            };
+            Some(tier)
+        })
+        .expect("recovered MOR tier");
+    assert!(tier.source().starts_with(MALFORMED_MOR_TIER));
+    tier.location().span().expect("recovered source extent")
 }
 
 /// A recovered `%mor` source carries the tier's real location.
+/// Guards: Rejected morphology keeps the original tier source extent.
+/// Kind: boundary
+/// Not a type: Source-bound extraction retains tree identity and lexical ranges before closed model
+///   variants represent the decoded alternatives. The literal angle-bracketed MOR stem must survive
+///   as UnparsedMor with a location inside its original tier line.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [parser-findings-owned]
 #[test]
 fn recovered_mor_tier_keeps_its_source_span() {
     let start = MALFORMED_MOR

@@ -16,9 +16,8 @@
 //! literals so the test suite never depends on real contributor
 //! transcripts. Every test asserts a specific structural-preservation
 //! or content-redaction property; together they cover the v1 leak
-//! surface documented in `book/src/user-guide/sanitize.md`.
+//! surface documented in `book/src/chatter/user-guide/sanitize.md`.
 
-use talkbank_model::WriteChat;
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::test_error::ParseProductTestExt;
 use talkbank_transform::redact::{SanitizationPolicy, sanitize};
@@ -26,20 +25,10 @@ use talkbank_transform::redact::{SanitizationPolicy, sanitize};
 /// Parses `cha` and runs the strict sanitizer; returns the serialized output.
 fn sanitize_to_string(cha: &str) -> String {
     let parser = TreeSitterParser::new().expect("parser construction");
-    let parsed = parser.parse_chat_file(cha).expect_built();
+    let parsed = parser.parse_chat_file(cha).expect_valid();
     let policy = SanitizationPolicy::strict();
-    let sanitized = sanitize(parsed, &policy).expect("sanitize");
+    let sanitized = sanitize(parsed, &policy, &talkbank_model::NullErrorSink).expect("sanitize");
     sanitized.to_chat_string()
-}
-
-/// Parses `cha` and re-serializes it through the model without sanitizing,
-/// gives the round-trip baseline for byte comparisons.
-fn roundtrip_only(cha: &str) -> String {
-    let parser = TreeSitterParser::new().expect("parser construction");
-    let parsed = parser.parse_chat_file(cha).expect_built();
-    let mut out = String::new();
-    parsed.write_chat(&mut out).expect("write_chat");
-    out
 }
 
 const BULLET: char = '\u{0015}';
@@ -51,6 +40,7 @@ fn solo_par(body: &str) -> String {
     format!(
         "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tPAR Adult\n\
 @ID:\teng|test|PAR|||||Adult|||\n\
+@Media:\ttest, audio\n\
 {body}\
 @End\n"
     )
@@ -62,6 +52,7 @@ fn fixture_four_utterances_with_bullets() -> String {
         "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tPAR Adult, INV Investigator\n\
 @ID:\teng|test|PAR|||||Adult|||\n\
 @ID:\teng|test|INV|||||Investigator|||\n\
+@Media:\ttest, audio\n\
 *PAR:\tthe cat sat . {BULLET}1000_2000{BULLET}\n\
 *INV:\tand then ? {BULLET}2100_2900{BULLET}\n\
 *PAR:\tit ran away . {BULLET}3000_4500{BULLET}\n\
@@ -71,17 +62,29 @@ fn fixture_four_utterances_with_bullets() -> String {
     )
 }
 
+/// Guards: Sanitization preserves timing speaker order output admission and canonical placeholder
+///   spelling.
+/// Kind: journey
+/// Not a type: SanitizedDocument owns a valid model and word placeholders exclude CHAT control
+///   bytes. The four emitted main lines must retain speaker, terminator and timing bytes, replace
+///   each word in sequence, and survive readmission and repeat redaction.
+/// State: none
+/// Concurrency: none
 #[test]
 fn t01_bullets_byte_exact() {
     let cha = fixture_four_utterances_with_bullets();
     let out = sanitize_to_string(&cha);
-    for ms in ["1000_2000", "2100_2900", "3000_4500", "4600_5000"] {
-        let needle = format!("{BULLET}{ms}{BULLET}");
-        assert!(
-            out.contains(&needle),
-            "bullet pattern {needle:?} not preserved byte-exactly in:\n{out}"
-        );
-    }
+    let main_lines: Vec<_> = out.lines().filter(|line| line.starts_with('*')).collect();
+    assert_eq!(
+        main_lines,
+        [
+            format!("*PAR:\tworda wordb wordc . {BULLET}1000_2000{BULLET}"),
+            format!("*INV:\twordd worde ? {BULLET}2100_2900{BULLET}"),
+            format!("*PAR:\twordf wordg wordh . {BULLET}3000_4500{BULLET}"),
+            format!("*INV:\twordi ? {BULLET}4600_5000{BULLET}"),
+        ]
+    );
+    assert_eq!(sanitize_to_string(&out), out);
 }
 
 /// `%wor` carries each main-tier word again beside its bullet, so the
@@ -105,10 +108,19 @@ fn t01_bullets_byte_exact() {
 /// six WORDS; the test then checked that those "offsets" survived, which
 /// they did only because the sanitizer wrote `%wor` out untouched, words
 /// and all. The whole line is pinned now, so a leaked word shows.
+/// Guards: WOR rewriting preserves actual timings and only reuses corroborated main-word
+///   placeholders.
+/// Kind: policy
+/// Not a type: Each exclusive WOR target carries its own verdict across main-tier editing.
+///   The type cannot decide whether equal-count byte sequences agree, whether xxx occupies a pairing
+///   slot, how a compound displays, or that a %wor word keeps its own suffix. The seven inputs
+///   pin those policies, timing bytes and output on repeat redaction.
+/// State: none
+/// Concurrency: none
 #[test]
 fn t02_wor_per_word_offsets_byte_exact() {
     let b = BULLET;
-    let rows: [(&str, String, String); 6] = [
+    let rows: [(&str, String, String); 7] = [
         (
             "plain",
             format!(
@@ -163,6 +175,15 @@ fn t02_wor_per_word_offsets_byte_exact() {
                 "*PAR:\tworda+worda wordb . {b}1000_2000{b}\n%wor:\twordaworda {b}1000_1100{b} wordb {b}1100_1500{b} .\n"
             ),
         ),
+        (
+            "a %wor word keeps its own suffix: only its spelling is the main word's",
+            format!(
+                "*PAR:\tthe gato@s:spa . {b}1000_2000{b}\n%wor:\tthe {b}1000_1100{b} gato@s:spa {b}1100_1500{b} .\n"
+            ),
+            format!(
+                "*PAR:\tworda wordb@s:spa . {b}1000_2000{b}\n%wor:\tworda {b}1000_1100{b} wordb@s:spa {b}1100_1500{b} .\n"
+            ),
+        ),
     ];
     for (what, body, expected_body) in &rows {
         let out = sanitize_to_string(&solo_par(body));
@@ -171,51 +192,12 @@ fn t02_wor_per_word_offsets_byte_exact() {
     }
 }
 
-#[test]
-fn t03_structural_counts_preserved() {
-    let cha = fixture_four_utterances_with_bullets();
-    let out = sanitize_to_string(&cha);
-
-    let count_lines =
-        |s: &str, prefix: &str| -> usize { s.lines().filter(|l| l.starts_with(prefix)).count() };
-    assert_eq!(count_lines(&out, "*PAR:"), 2, "main *PAR utterance count");
-    assert_eq!(count_lines(&out, "*INV:"), 2, "main *INV utterance count");
-}
-
-#[test]
-fn t04_speaker_codes_preserved() {
-    let cha = fixture_four_utterances_with_bullets();
-    let out = sanitize_to_string(&cha);
-    assert!(out.contains("*PAR:"), "*PAR speaker code missing");
-    assert!(out.contains("*INV:"), "*INV speaker code missing");
-    assert!(
-        !out.contains("*MAR:") && !out.contains("*JOH:"),
-        "no fabricated speaker codes"
-    );
-}
-
-#[test]
-fn t05_word_content_replaced_with_placeholders() {
-    let cha = solo_par(&format!(
-        "*PAR:\tthe cat sat on the mat . {BULLET}1000_2000{BULLET}\n"
-    ));
-    let out = sanitize_to_string(&cha);
-    for word in ["the ", "cat ", "sat ", "on ", "mat "] {
-        assert!(
-            !out.contains(&format!("\t{word}")) && !out.contains(&format!(" {word}")),
-            "source word {word:?} leaked into output:\n{out}"
-        );
-    }
-    assert!(
-        out.contains("worda"),
-        "expected worda placeholder, got:\n{out}"
-    );
-    assert!(
-        out.contains("wordf"),
-        "expected wordf placeholder, got:\n{out}"
-    );
-}
-
+/// Guards: Redaction preserves compound and clitic structure while removing lexical pieces.
+/// Kind: policy
+/// Not a type: Word mutation retains typed compound and clitic leaves. The parser and writer must
+///   lose lexical material from ice+cream and dog~s while emitting both original separators.
+/// State: none
+/// Concurrency: none
 #[test]
 fn t06_compound_and_clitic_markers_preserved() {
     let cha = solo_par(&format!(
@@ -236,6 +218,12 @@ fn t06_compound_and_clitic_markers_preserved() {
     );
 }
 
+/// Guards: Free-text ID custom metadata is redacted.
+/// Kind: policy
+/// Not a type: ID metadata separates custom text from structural fields. The policy must clear the
+///   parsed custom field containing Jane Smith, so no name component survives serialization.
+/// State: none
+/// Concurrency: none
 #[test]
 fn t07_id_custom_field_anonymized() {
     // t07 has its own skeleton because it puts a name into the @ID
@@ -243,6 +231,7 @@ fn t07_id_custom_field_anonymized() {
     let cha = format!(
         "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tPAR Adult\n\
 @ID:\teng|test|PAR|||||Adult||Jane Smith|\n\
+@Media:\ttest, audio\n\
 *PAR:\thello . {BULLET}1000_2000{BULLET}\n\
 @End\n",
         BULLET = BULLET,
@@ -254,6 +243,12 @@ fn t07_id_custom_field_anonymized() {
     );
 }
 
+/// Guards: Participant names are removed independently of their preserved speaker codes and roles.
+/// Kind: policy
+/// Not a type: Participant details separate names and roles. The policy must remove both names
+///   from the serialized Participants line while preserving PAR Adult and INV Investigator.
+/// State: none
+/// Concurrency: none
 #[test]
 fn t08_participants_name_anonymized() {
     // Names land in @Participants' name field. @ID role slot is reserved for
@@ -263,20 +258,24 @@ fn t08_participants_name_anonymized() {
         "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tPAR Mary_Jones Adult, INV John_Doe Investigator\n\
 @ID:\teng|test|PAR|||||Adult|||\n\
 @ID:\teng|test|INV|||||Investigator|||\n\
+@Media:\ttest, audio\n\
 *PAR:\thello . {BULLET}1000_2000{BULLET}\n\
 @End\n",
         BULLET = BULLET,
     );
     let out = sanitize_to_string(&cha);
-    assert!(
-        !out.contains("Mary")
-            && !out.contains("Jones")
-            && !out.contains("John")
-            && !out.contains("Doe"),
-        "@Participants name leaked:\n{out}"
+    assert_eq!(
+        out.lines().find(|line| line.starts_with("@Participants:")),
+        Some("@Participants:\tPAR Adult, INV Investigator")
     );
 }
 
+/// Guards: Morphological lexical material is redacted while grammar features remain.
+/// Kind: policy
+/// Not a type: MOR lemmas, POS and features are distinct types. The supplied determiner, noun and
+///   verb must lose their lemmas while their categories and the Past feature survive writing.
+/// State: none
+/// Concurrency: none
 #[test]
 fn t09_mor_lemma_replaced_pos_preserved() {
     let cha = solo_par(&format!(
@@ -294,93 +293,28 @@ fn t09_mor_lemma_replaced_pos_preserved() {
     assert!(out.contains("-Past"), "feature -Past missing:\n{out}");
 }
 
-#[test]
-fn t10_phonological_tier_dropped() {
-    let cha = solo_par(&format!(
-        "*PAR:\thello . {BULLET}1000_2000{BULLET}\n\
-%pho:\thəloʊ .\n"
-    ));
-    let out = sanitize_to_string(&cha);
-    assert!(
-        !out.contains("%pho"),
-        "%pho tier should be dropped from output:\n{out}"
-    );
-    assert!(
-        !out.contains("həloʊ"),
-        "phonological content should not appear:\n{out}"
-    );
-}
-
-#[test]
-fn t11_freetext_dependent_tier_redacted() {
-    let cha = solo_par(&format!(
-        "*PAR:\thello . {BULLET}1000_2000{BULLET}\n\
-%com:\tchild was tired and stopped responding\n"
-    ));
-    let out = sanitize_to_string(&cha);
-    assert!(
-        !out.contains("tired") && !out.contains("stopped") && !out.contains("responding"),
-        "%com free-text leaked:\n{out}"
-    );
-    assert!(
-        out.contains("[redacted]"),
-        "expected '[redacted]' marker in %com:\n{out}"
-    );
-}
-
+/// Guards: Recognized untranscribed markers survive lexical sanitization.
+/// Kind: policy
+/// Not a type: PlaceholderToken cannot generate xxx or yyy. The result must retain both supplied
+///   untranscribed markers and replace the intervening word with the first placeholder.
+/// State: none
+/// Concurrency: none
 #[test]
 fn t12_untranscribed_words_preserved() {
     let cha = solo_par(&format!("*PAR:\txxx and yyy . {BULLET}1000_2000{BULLET}\n"));
     let out = sanitize_to_string(&cha);
-    assert!(
-        out.contains("xxx"),
-        "untranscribed marker xxx must be preserved:\n{out}"
-    );
-    assert!(
-        out.contains("yyy"),
-        "untranscribed marker yyy must be preserved:\n{out}"
-    );
-}
-
-#[test]
-fn t13_sanitized_output_parses_back() {
-    let cha = fixture_four_utterances_with_bullets();
-    let out = sanitize_to_string(&cha);
-    let parser = TreeSitterParser::new().expect("parser construction");
-    let product = parser.parse_chat_file(&out);
-    assert!(
-        !product.has_error_diagnostics(),
-        "sanitized output should re-parse cleanly, got diagnostics: {:?}",
-        product.diagnostics()
-    );
-    assert!(
-        product.is_built(),
-        "sanitized output should re-parse to a model"
-    );
-}
-
-#[test]
-fn t14_idempotent_under_repeat() {
-    let cha = fixture_four_utterances_with_bullets();
-    let once = sanitize_to_string(&cha);
-    let twice = sanitize_to_string(&once);
     assert_eq!(
-        once, twice,
-        "sanitize must be idempotent (sanitize(sanitize(x)) == sanitize(x))"
+        out.lines().find(|line| line.starts_with("*PAR:")),
+        Some(format!("*PAR:\txxx worda yyy . {BULLET}1000_2000{BULLET}").as_str())
     );
 }
 
-#[test]
-fn t15_deterministic_across_runs() {
-    let cha = fixture_four_utterances_with_bullets();
-    let a = sanitize_to_string(&cha);
-    let b = sanitize_to_string(&cha);
-    assert_eq!(
-        a, b,
-        "two runs of sanitize on the same input must be byte-identical"
-    );
-}
-
+/// Guards: Event labels and free-code text are redacted with their names.
+/// Kind: policy
+/// Not a type: EventType admits the replacement descriptor. Redaction must still visit the parsed
+///   imitation label, its payload and the separately scoped free code in this source.
+/// State: none
+/// Concurrency: none
 #[test]
 fn t16_event_and_freecode_redacted() {
     let cha = solo_par(&format!(
@@ -396,6 +330,12 @@ fn t16_event_and_freecode_redacted() {
     );
 }
 
+/// Guards: Both sides of lexical replacement and neighboring words are sanitized.
+/// Kind: policy
+/// Not a type: ReplacedWord owns separate original and replacement words. Redaction must visit both
+///   sides of the supplied goed/went pair and the he/home words beside it.
+/// State: none
+/// Concurrency: none
 #[test]
 fn t17_replaced_word_both_sides_sanitized() {
     // ReplacedWord carries the actually-spoken word AND the intended
@@ -415,20 +355,24 @@ fn t17_replaced_word_both_sides_sanitized() {
     );
 }
 
-/// Sanity test on the round-trip helper itself, parser must round-trip
-/// our fixture's bullet patterns without sanitization, so other test
-/// failures aren't parsing problems disguised as sanitization bugs.
+/// Guards: Redacting a `%flo` keeps the utterance's final terminator and its media bullet after
+///   the placeholder, so the redacted tier stays valid (E305) and keeps its timing.
+/// Kind: policy
+/// Not a type: FlowReading types the tier's terminator and bullet; which of them a redaction
+///   keeps is the sanitizer's policy, read from its output.
+/// State: none
+/// Concurrency: none
 #[test]
-fn t00_fixture_roundtrips_without_sanitize() {
-    let cha = fixture_four_utterances_with_bullets();
-    let out = roundtrip_only(&cha);
-    for ms in ["1000_2000", "2100_2900", "3000_4500", "4600_5000"] {
-        let needle = format!("{BULLET}{ms}{BULLET}");
-        assert!(
-            out.contains(&needle),
-            "round-trip without sanitize lost bullet {needle:?}:\n{out}"
-        );
-    }
+fn a_redacted_flow_tier_keeps_its_terminator_and_media_bullet() {
+    let cha = solo_par(&format!(
+        "*PAR:\thello . {BULLET}0_1000{BULLET}\n%flo:\thello . {BULLET}0_1000{BULLET}\n"
+    ));
+    let out = sanitize_to_string(&cha);
+    let flow = out
+        .lines()
+        .find(|line| line.starts_with("%flo:"))
+        .unwrap_or_else(|| panic!("no %flo line in:\n{out}"));
+    assert_eq!(flow, format!("%flo:\t[redacted] . {BULLET}0_1000{BULLET}"));
 }
 
 /// Every dependent-tier kind the model has, through the strict sanitizer.
@@ -436,17 +380,24 @@ fn t00_fixture_roundtrips_without_sanitize() {
 /// The redaction rule is per tier kind (`redact/dependent_tier.rs`): the
 /// bullet-payload tiers and the free-text tiers become the placeholder, the
 /// `%x` tier too, `%mor` lemmas become placeholders, the numeric tiers
-/// (`%gra`, `%tim`) keep their content, `%wor` words take the main tier's
-/// placeholders beside their timings, and the phonological tiers
+/// (`%gra`, `%tim`) keep their content, an uncorroborated `%wor` word takes
+/// a fresh placeholder beside its timing, and the phonological tiers
 /// are dropped whole. Until 2026-09-08 the tests here reached three of the
 /// twenty-odd arms; this row table reaches each one and pins the output line
 /// by line, so an arm that silently kept content would show.
+/// Guards: Each supplied dependent-tier family follows its explicit redaction or preservation rule.
+/// Kind: policy
+/// Not a type: The utterance plan owns selected tiers and the timing verdict. Given a WOR line
+///   preceding MOR in source order, the fresh WOR word follows the main word and MOR lemma in the
+///   placeholder stream. The other raw tier lines pin their individual output policies.
+/// State: none
+/// Concurrency: none
 #[test]
 fn every_dependent_tier_kind_is_redacted_or_dropped_as_its_rule_says() {
     let tiers = "\
+%wor:\tgoodbye \u{15}0_100\u{15} .\n\
 %mor:\tn|hello .\n\
 %gra:\t1|0|ROOT 2|1|PUNCT\n\
-%wor:\thello \u{15}0_100\u{15} .\n\
 %act:\twaves\n\
 %cod:\tsecret code\n\
 %com:\ta private remark\n\
@@ -462,7 +413,7 @@ fn every_dependent_tier_kind_is_redacted_or_dropped_as_its_rule_says() {
 %eng:\tan English gloss\n\
 %err:\tan error note\n\
 %fac:\ta facial note\n\
-%flo:\ta flow note\n\
+%flo:\ta flow note .\n\
 %gls:\ta gloss\n\
 %ort:\tan orthography\n\
 %par:\ta paralinguistic note\n\
@@ -483,28 +434,18 @@ fn every_dependent_tier_kind_is_redacted_or_dropped_as_its_rule_says() {
     // Bullet-payload tiers and free-text tiers: the placeholder.
     for prefix in [
         "%act:", "%cod:", "%com:", "%add:", "%exp:", "%gpx:", "%int:", "%sit:", "%spa:", "%alt:",
-        "%coh:", "%def:", "%eng:", "%err:", "%fac:", "%flo:", "%gls:", "%ort:", "%par:", "%xfoo:",
+        "%coh:", "%def:", "%eng:", "%err:", "%fac:", "%gls:", "%ort:", "%par:", "%xfoo:",
     ] {
         expect_line(prefix, &format!("{prefix}\t[redacted]"));
     }
+    // The flowing version keeps its terminator after the placeholder (E305).
+    expect_line("%flo:", "%flo:\t[redacted] .");
     // Numeric and structural tiers keep their content.
     expect_line("%gra:", "%gra:\t1|0|ROOT 2|1|PUNCT");
     expect_line("%tim:", "%tim:\t17:30-18:00");
-    // `%wor` repeats the main tier's words beside their timings, so it
-    // carries the main tier's placeholders (the same token per aligned
-    // word, which `%wor` corroboration compares) and keeps the timings.
     expect_line("*PAR:", "*PAR:\tworda .");
-    expect_line("%wor:", "%wor:\tworda \u{15}0_100\u{15} .");
-    // `%mor` keeps its shape and loses its lemma.
-    let mor = lines
-        .iter()
-        .find(|line| line.starts_with("%mor:"))
-        .unwrap_or_else(|| panic!("no %mor line in:\n{out}"));
-    assert!(!mor.contains("hello"), "the %mor lemma is redacted: {mor}");
-    assert!(
-        mor.starts_with("%mor:\tn|"),
-        "the %mor shape survives: {mor}"
-    );
+    expect_line("%mor:", "%mor:\tn|lemmab .");
+    expect_line("%wor:", "%wor:\twordc \u{15}0_100\u{15} .");
     // Phonological tiers are dropped whole.
     for prefix in ["%pho:", "%mod:"] {
         assert!(

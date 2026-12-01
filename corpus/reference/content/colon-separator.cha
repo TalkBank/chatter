@@ -3,7 +3,6 @@
 @Languages:	eng
 @Participants:	CHI Target_Child
 @ID:	eng|corpus|CHI|||||Target_Child|||
-@Comment:	Authored from spec/constructs/main_tier/colon_separator.md.
 @Comment:	The standalone colon is a separator rather than word-internal lengthening.
 *CHI:	hello : world .
 @End

@@ -25,7 +25,7 @@ use talkbank_model::{
 /// Only this owner can select an extent from the document it parsed.
 struct SpecDocument<'a> {
     source: &'a str,
-    file: talkbank_model::ChatFile,
+    file: talkbank_model::LenientChatFile,
     context: FragmentSemanticContext,
 }
 
@@ -34,8 +34,7 @@ impl<'a> SpecDocument<'a> {
         let errors = ErrorCollector::new();
         let file = primary.parse_chat_file_streaming(source, &errors);
         CompletedDiagnostics::admit(errors.into_vec()).map_err(|error| error.to_string())?;
-        let context = FragmentSemanticContext::new()
-            .with_option_flags(file.option_flags().cloned().collect());
+        let context = FragmentSemanticContext::from_flags(file.option_flags());
         Ok(Self {
             source,
             file,
@@ -76,6 +75,7 @@ impl<'a> SpecDocument<'a> {
                                     LeafContent::Pause
                                     | LeafContent::Spoken
                                     | LeafContent::Notation
+                                    | LeafContent::Unreadable(_)
                                     | LeafContent::OverlapPoint(_)
                                     | LeafContent::UnderlineBegin(_)
                                     | LeafContent::UnderlineEnd(_) => None,
@@ -196,9 +196,9 @@ impl Invocation {
     fn validation_context(&self) -> ValidationContext {
         match self {
             Self::Implicit => ValidationContext::default(),
-            Self::DocumentContext(context) => {
-                ValidationContext::default().with_ca_mode(context.ca_mode())
-            }
+            Self::DocumentContext(context) => ValidationContext::builder()
+                .with_conversation_mode(context.conversation_mode())
+                .build(),
         }
     }
 }
@@ -296,7 +296,7 @@ fn audit(route: Route) -> Result<(), String> {
     let mut selected = BTreeMap::<Api, usize>::new();
     let mut empty = BTreeMap::<Api, usize>::new();
     let mut unavailable = BTreeMap::<TypedApi, Vec<UnavailableBodyWitness>>::new();
-    for case in &corpus.cases {
+    for case in corpus.cases() {
         for ending in LineEnding::ALL {
             let input = case.input.with_line_ending(ending);
             let document = SpecDocument::parse(input.text(), &primary)?;
@@ -350,11 +350,11 @@ fn audit(route: Route) -> Result<(), String> {
                         policies.push(invocation);
                         comparisons += 1;
                         match report.detection() {
-                            Detection::Reported => required += 1,
-                            Detection::NotRequired => {}
-                            Detection::Missing(_) => failures.push(report.detail()),
+                            Detection::BothRejected => required += 1,
+                            Detection::BothAccepted => {}
+                            Detection::Disagreement { .. } => failures.push(report.detail()),
                             Detection::ToolFailure { finding, .. } => {
-                                failures.push(format!("{}: {}", report.detail(), finding.message))
+                                failures.push(format!("{}: {}", report.detail(), finding.message));
                             }
                         }
                     }
@@ -401,21 +401,53 @@ fn audit(route: Route) -> Result<(), String> {
     }
 }
 
+/// Guards: Dependent source fragments retain each native error obligation
+/// Kind: contract
+/// Not a type: The admitted specification population and private `SpecCorpus` construction
+///   carry admitted names, examples and rule selection. Native parse findings remain associated
+///   with the invocation until completion.  Actual authored dependent lines must retain ordinary
+///   error detection through each independently invoked peer adapter.
+/// State: [spec-examples-reference]
+/// Concurrency: [spec-examples-once]
 #[test]
 fn retained_spec_dependent_tiers_preserve_fragment_error_detection() -> Result<(), String> {
     audit(Route::Dependent)
 }
 
+/// Guards: Main source fragments retain each native error obligation
+/// Kind: contract
+/// Not a type: The admitted specification population and private `SpecCorpus` construction
+///   carry admitted names, examples and rule selection. Native parse findings remain associated
+///   with the invocation until completion.  Original main-tier bytes and their document context
+///   must retain native recognition and shared validation findings.
+/// State: [spec-examples-reference]
+/// Concurrency: [spec-examples-once]
 #[test]
 fn retained_spec_main_tiers_preserve_fragment_error_detection() -> Result<(), String> {
     audit(Route::Main)
 }
 
+/// Guards: Word source fragments retain each native error obligation
+/// Kind: contract
+/// Not a type: The admitted specification population and private `SpecCorpus` construction
+///   carry admitted names, examples and rule selection. Native parse findings remain associated
+///   with the invocation until completion.  Original lexical bytes and their contextual
+///   declarations must reach both independent word grammar implementations.
+/// State: [spec-examples-reference]
+/// Concurrency: [spec-examples-once]
 #[test]
 fn retained_spec_words_preserve_fragment_error_detection() -> Result<(), String> {
     audit(Route::Word)
 }
 
+/// Guards: Typed body fragments retain available and unavailable evidence
+/// Kind: contract
+/// Not a type: The admitted specification population and private `SpecCorpus` construction
+///   carry admitted names, examples and rule selection. Native parse findings remain associated
+///   with the invocation until completion.  Actual typed body recognition and authored empty bodies
+///   must remain distinct from unavailable CST extents.
+/// State: [spec-examples-reference]
+/// Concurrency: [spec-examples-once]
 #[test]
 fn retained_spec_typed_bodies_preserve_fragment_error_detection() -> Result<(), String> {
     audit(Route::TypedBodies)

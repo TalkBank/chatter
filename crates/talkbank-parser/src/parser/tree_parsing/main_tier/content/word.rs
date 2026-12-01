@@ -6,24 +6,23 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Words>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_and_Repetition>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope>
 
 use crate::error::ErrorSink;
-use crate::generated_traversal::{
-    AsRawNode, NoChild, SlotView, SourceBound, WordWithOptionalAnnotationsNode,
+use crate::generated_views::{
+    AsRawNode, BaseAnnotationsNode, ReplacementNode, SourceBound, SourceMember, StandaloneWordNode,
+    WordWithOptionalAnnotationsNode,
 };
-use crate::model::{ReplacedWord, Replacement, UtteranceContent};
+use crate::model::{ReplacedWord, Replacement, UtteranceContent, Word};
 use crate::parser::node_span::span_of;
-use crate::parser::typed_cst::ExtractCanonical;
+use crate::parser::typed_cst::{optional_view_member, report_admission, required_view_member};
 use talkbank_model::ParseOutcome;
 
-use super::super::annotations::{parse_replacement, parse_scoped_annotations};
+use super::super::annotations::{ParsedAnnotation, parse_replacement, parse_scoped_annotations};
 use super::super::word::convert_word_node;
 use super::marker_chain::{MarkerSeed, fold_marker_chain};
-use super::report_tree_shape;
-use crate::parser::tree_parsing::helpers::unexpected_node_error;
-use crate::parser::tree_parsing::parser_helpers::surface_displaced;
+use crate::parser::tree_parsing::parser_helpers::surface_view_displaced;
 
 /// A recovered replacement may fall back to its base word; a producer fault
 /// may not. The latter travels outside this syntax enum as a Result error.
@@ -36,140 +35,64 @@ enum ReplacementSyntax {
     },
 }
 
-/// Parse a `word_with_optional_annotations` node into `UtteranceContent`,
-/// over the generated typed traversal.
-///
-/// Grammar: `seq(field('word', standalone_word), optional(seq(whitespaces,
-/// replacement)), field('annotations', optional(base_annotations)))`. The
-/// word goes through the word converter, the replacement through its own
-/// parser, and the markers fold onto the word through `fold_marker_chain`,
-/// giving a `Word`, a `ReplacedWord`, or the annotated spelling when a
-/// marker actually arrives. Until 2026-09-09 this walked the children by
-/// index and `kind()` string with a catch-all for anything unnamed.
-///
-/// Compiled admission excludes Missing at composite word, replacement and annotation slots. Error,
-/// required absence and source-read refusal remain independently handled; an
-/// unusable word never becomes a fabricated model value.
+/// Resolve replacement and scoped markers around the same placed word.
 pub(crate) fn parse_word_content<'tree>(
     typed: SourceBound<'tree, '_, WordWithOptionalAnnotationsNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<UtteranceContent> {
+    const RULE: &str = "word_with_optional_annotations";
+    let view = crate::generated_views::word_with_optional_annotations::SourceView::of(typed)
+        .map_err(crate::CstFailure::from);
+    let node = typed.raw_node();
     let source = typed.source();
-    let node = typed.node().raw_node();
-    let Ok(associated) = crate::parser::typed_cst::report_admission(
-        typed
-            .extract_canonical()
-            .and_then(|children| children.admit_ranges().map_err(Into::into)),
-        typed.raw_node(),
-        source,
-        errors,
-    ) else {
+    let Ok(view) = report_admission(view, node, source, errors) else {
         return ParseOutcome::Rejected;
     };
-    let children = associated.children();
-
-    let word = match children.word.slot.view() {
-        SlotView::Present(word) => {
-            convert_word_node(*word, errors).map(|lowered| lowered.into_word())
-        }
-        // The word position is required; `Absent` means a well-formed node of
-        // another kind stood where the word should be, which no recovery
-        // node marks and the whole-tree pass cannot see, so the shape fault
-        // is reported here, as the positional check reported it.
-        SlotView::Absent(NoChild) => {
-            report_tree_shape(
-                node,
-                "Expected 'standalone_word' at the start of word_with_optional_annotations"
-                    .to_string(),
-                source,
-                errors,
-            );
-            Ok(ParseOutcome::rejected())
-        }
-        SlotView::Error(bad) => {
-            errors.report(unexpected_node_error(
-                bad.raw_node(),
-                source,
-                "word_with_optional_annotations",
-            ));
-            Ok(ParseOutcome::rejected())
-        }
+    surface_view_displaced(view.walk(), RULE, errors);
+    let body = view.body();
+    let word = required_view_member::<StandaloneWordNode>(body.word(), RULE, "word");
+    let replacement = body
+        .part1()
+        .map_or(SourceMember::Absent, |group| group.replacement());
+    let replacement = optional_view_member::<ReplacementNode>(replacement, RULE, "replacement");
+    let annotations =
+        optional_view_member::<BaseAnnotationsNode>(body.annotations(), RULE, "annotations");
+    let word = report_admission(word, node, source, errors);
+    let replacement = report_admission(replacement, node, source, errors);
+    let annotations = report_admission(annotations, node, source, errors);
+    let (Ok(word), Ok(replacement), Ok(annotations)) = (word, replacement, annotations) else {
+        return ParseOutcome::Rejected;
     };
-
-    let replacement = match children.child_1.slot.as_ref() {
-        Some(group) => match group.view() {
-            SlotView::Present(group) => match group.replacement.slot.view() {
-                SlotView::Present(replacement) => {
-                    // The replacement's own end places the replaced word:
-                    // the construct is the word through this `]`, and any
-                    // marker after it belongs to the wrapper the fold builds.
-                    let end = span_of(replacement.raw_node()).end();
-                    parse_replacement(*replacement, errors).map(|outcome| match outcome {
-                        ParseOutcome::Parsed(replacement) => {
-                            ReplacementSyntax::Complete { replacement, end }
-                        }
-                        ParseOutcome::Rejected => ReplacementSyntax::Recovered,
-                    })
+    let word = convert_word_node(word, errors).map(|lowered| lowered.into_word());
+    let replacement = match replacement {
+        Some(bound) => {
+            let end = bound.raw_node().end_byte();
+            parse_replacement(bound, errors).map(|outcome| match outcome {
+                ParseOutcome::Parsed(replacement) => {
+                    ReplacementSyntax::Complete { replacement, end }
                 }
-                SlotView::Error(bad) => {
-                    errors.report(unexpected_node_error(
-                        bad.raw_node(),
-                        source,
-                        "word_with_optional_annotations",
-                    ));
-                    Ok(ReplacementSyntax::Recovered)
-                }
-                SlotView::Absent(never) => match never {},
-            },
-            // An ERROR where the group should be is classified in context, as
-            // the old walk's catch-all classified it (a bare `[` is an
-            // incomplete annotation, not generic unparsable content).
-            SlotView::Missing(never) => match never {},
-            SlotView::Error(bad) => {
-                errors.report(unexpected_node_error(
-                    bad.raw_node(),
-                    source,
-                    "word_with_optional_annotations",
-                ));
-                Ok(ReplacementSyntax::Recovered)
-            }
-            SlotView::Absent(never) => match never {},
-        },
+                ParseOutcome::Rejected => ReplacementSyntax::Recovered,
+            })
+        }
         None => Ok(ReplacementSyntax::Absent),
     };
+    let markers = annotations
+        .map(|node| parse_scoped_annotations(node, errors))
+        .transpose();
+    match (word, replacement, markers) {
+        (Ok(ParseOutcome::Parsed(word)), Ok(replacement), Ok(markers)) => {
+            finish_annotated_word(node, word, replacement, markers.unwrap_or_default())
+        }
+        _ => ParseOutcome::Rejected,
+    }
+}
 
-    // The markers written after the word, already resolved around the retrace
-    // marker. ONE value rather than an `annotations` list beside a
-    // `retrace_kind`, because those two were a partition of one ordered
-    // sequence and could not say which side of the marker an annotation sat on.
-    let markers = match children.annotations.slot.as_ref() {
-        Some(slot) => match slot.view() {
-            SlotView::Present(annotations) => parse_scoped_annotations(*annotations, errors),
-            SlotView::Error(bad) => {
-                errors.report(unexpected_node_error(
-                    bad.raw_node(),
-                    bad.source(),
-                    "word_with_optional_annotations",
-                ));
-                Ok(Vec::new())
-            }
-            SlotView::Absent(never) => match never {},
-        },
-        None => Ok(Vec::new()),
-    };
-    surface_displaced(
-        &children.unexpected,
-        "word_with_optional_annotations",
-        source,
-        errors,
-    );
-
-    let Ok(ParseOutcome::Parsed(w)) = word else {
-        return ParseOutcome::rejected();
-    };
-    let (Ok(replacement), Ok(markers)) = (replacement, markers) else {
-        return ParseOutcome::rejected();
-    };
+fn finish_annotated_word(
+    node: tree_sitter::Node<'_>,
+    w: Word,
+    replacement: ReplacementSyntax,
+    markers: Vec<ParsedAnnotation>,
+) -> ParseOutcome<UtteranceContent> {
     // The node is the whole chain, word through its final `]`; the fold
     // reads only its start, and each value it builds ends at its own last
     // part. A replaced word ends at the replacement's `]` (through its last

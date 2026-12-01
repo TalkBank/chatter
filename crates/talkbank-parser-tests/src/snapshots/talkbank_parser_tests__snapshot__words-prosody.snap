@@ -439,7 +439,7 @@ expression: snapshot
                   "type": "text"
                 },
                 {
-                  "content": null,
+                  "content": {},
                   "type": "underlinebegin"
                 },
                 {
@@ -529,7 +529,7 @@ expression: snapshot
                   "type": "text"
                 },
                 {
-                  "content": null,
+                  "content": {},
                   "type": "underlinebegin"
                 },
                 {
@@ -537,7 +537,7 @@ expression: snapshot
                   "type": "text"
                 },
                 {
-                  "content": null,
+                  "content": {},
                   "type": "underlineend"
                 },
                 {

@@ -44,7 +44,7 @@
 //! The migration is BEHAVIOUR-PRESERVING: the parsed tier model and the recovery
 //! diagnostics must not change. Coverage split:
 //! - `%eng` (raw) and `%xtra` (`%x*`) are also exercised across the reference
-//!   corpus (`corpus/reference/tiers/`), so the `reference_corpus_parses` + roundtrip
+//!   corpus (`corpus/reference/tiers/`), so the `roundtrip_reference_corpus`
 //!   gate is their exhaustive guard; these are valid CHAT.
 //! - `%custom` (unknown tier) is INVALID CHAT that the parse-don't-validate
 //!   grammar structurally captures as `Unsupported`. The reference corpus contains
@@ -89,7 +89,7 @@ fn parse_tiers(input: &str) -> (Vec<Pair>, Vec<Pair>) {
     let chat = parser.parse_chat_file_streaming(input, &errors);
 
     let mut tiers = Vec::new();
-    for line in chat.lines.as_slice() {
+    for line in chat.lines().as_slice() {
         if let Line::Utterance(u) = line {
             for dt in &u.dependent_tiers {
                 tiers.push(describe_tier(&dt.tier));
@@ -108,6 +108,10 @@ fn parse_tiers(input: &str) -> (Vec<Pair>, Vec<Pair>) {
 
 /// Render one dependent tier as a `(variant, detail)` tuple for assertions,
 /// covering only the variants these tests exercise.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "a tier these tests do not exercise is described by its discriminant alone"
+)]
 fn describe_tier(dt: &DependentTier) -> (String, String) {
     match dt {
         DependentTier::Eng(t) => ("Eng".to_string(), t.as_str().to_string()),
@@ -128,6 +132,13 @@ fn describe_tier(dt: &DependentTier) -> (String, String) {
 
 /// RAW: a `%eng` tier must parse to `Eng(TextTier)` with its exact content and
 /// produce zero diagnostics.
+/// Guards: Recognized English translation tiers retain exact text content.
+/// Kind: boundary
+/// Not a type: The closed dependent-tier variants distinguish recognized text, user-defined and
+///   unsupported labels after lexical admission. The literal eng tier body must decode as Eng with
+///   the dog runs and no parse findings.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn raw_eng_tier_parses_to_text_tier_with_zero_diagnostics() {
     let (tiers, diags) = parse_tiers(RAW_ENG_TIER);
@@ -144,6 +155,13 @@ fn raw_eng_tier_parses_to_text_tier_with_zero_diagnostics() {
 
 /// USER-DEFINED: a `%xtra` tier must parse to `UserDefined` with label `xtra`
 /// (the "x" preserved) and its exact content, with zero diagnostics.
+/// Guards: X-prefixed tier labels retain user-defined identity and content.
+/// Kind: boundary
+/// Not a type: The closed dependent-tier variants distinguish recognized text, user-defined and
+///   unsupported labels after lexical admission. The literal xtra tier must keep its complete label
+///   and extra annotation body without parse findings.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn x_user_tier_parses_to_user_defined_with_zero_diagnostics() {
     let (tiers, diags) = parse_tiers(X_USER_TIER);
@@ -184,6 +202,13 @@ fn x_user_tier_parses_to_user_defined_with_zero_diagnostics() {
 /// body had to be recovered by string-splitting the source text; the `LeafSpan` fix
 /// closed that generator gap, so the text-hack was removed and the body is now read
 /// from the typed span.
+/// Guards: Unknown dependent tier labels retain unsupported source identity.
+/// Kind: boundary
+/// Not a type: The closed dependent-tier variants distinguish recognized text, user-defined and
+///   unsupported labels after lexical admission. The literal custom label and some note body must
+///   remain structurally captured for later validation.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn unknown_tier_is_structurally_captured_as_unsupported() {
     let (tiers, diags) = parse_tiers(UNKNOWN_UNSUPPORTED_TIER);

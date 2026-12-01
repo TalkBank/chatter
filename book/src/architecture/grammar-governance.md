@@ -99,7 +99,7 @@ output. Nonempty malformed suffixes remain E518/E545/E540/E541. No date or
 time value is ever built from empty text.
 
 ## Grammar Test Strategy
-1. Keep corpus tests generated from `spec/constructs`.
+1. Keep the hand-maintained corpus cases covering every node kind and field.
 2. Add targeted hand-authored edge tests for symbol boundary interactions.
 3. Add mutation-style tests for forbidden-character regressions.
 4. Add parser equivalence tests for tokenizer-sensitive cases.

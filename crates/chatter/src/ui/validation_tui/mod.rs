@@ -14,9 +14,9 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 mod models;
 mod rendering;
@@ -251,7 +251,9 @@ fn drain_validation_events(
 /// listed.
 fn record_file(state: &mut TuiState, complete: FileCompleteEvent) {
     let failure = match &complete.status {
-        FileStatus::Valid { .. } | FileStatus::Invalid { .. } => None,
+        FileStatus::Valid { .. } | FileStatus::Unverified { .. } | FileStatus::Invalid { .. } => {
+            None
+        }
         FileStatus::ReadError { message } => Some(FileFailure::Unreadable(message.clone())),
         FileStatus::RoundtripFailed { reason, .. } => {
             Some(FileFailure::RoundtripFailed(reason.clone()))
@@ -260,21 +262,9 @@ fn record_file(state: &mut TuiState, complete: FileCompleteEvent) {
             Some(FileFailure::ToolFailed(failure.to_string()))
         }
     };
-    let (errors, source) = match (complete.status.shown(), &failure) {
-        (Some(shown), _) => (
-            talkbank_model::enhance_errors_with_source(shown.errors, shown.source).collect(),
-            std::sync::Arc::from(shown.source),
-        ),
-        (None, None) => return,
-        (None, Some(_)) => (Vec::new(), std::sync::Arc::from("")),
-    };
-    let file = FileErrors {
-        path: complete.path,
-        errors,
-        source,
-        failure,
-    };
-    state.add_file(file);
+    if let Some(file) = FileErrors::admit(complete.path, complete.status.into_shown(), failure) {
+        state.add_file(file);
+    }
 }
 
 /// UI rendering for streaming validation (shows validation status).
@@ -389,8 +379,23 @@ mod tests {
         (state, phase)
     }
 
+    // Test concurrency ui-validation-tui-isolation: each deck owns its sender/receiver and drops
+    // its sender before draining; no shared mutable state.
+
+    // Test state ui-validation-tui-state: scripted typed event decks use a real local channel to
+    // exercise disconnection/draining; findings/source bytes are in-memory and no CLAN process is
+    // launched.
+
     /// A run whose stream dies without ever reporting its end is shown as
     /// aborted, never as a completed run.
+    /// Guards: disconnected unfinished stream becomes Aborted NoEnding
+    /// Kind: contract
+    /// Not a type: RunPhase/RunEnding retain terminal identity, FileStatus distinguishes
+    ///   read/tool/input outcomes, and SourceDiagnostic exposes presentation only after
+    ///   source-coordinate admission. Real channel disconnection has no serialized terminal event
+    ///   and must be observed at the adapter.
+    /// State: [ui-validation-tui-state]
+    /// Concurrency: [ui-validation-tui-isolation]
     #[test]
     fn a_stream_that_dies_without_finishing_is_not_reported_as_complete() {
         let (_, phase) = drain(vec![
@@ -405,6 +410,14 @@ mod tests {
 
     /// The ending the runner sent is the phase, unchanged: whatever it was,
     /// the TUI shows it rather than a judgement of its own.
+    /// Guards: runner Aborted ending reaches the exact TUI phase
+    /// Kind: contract
+    /// Not a type: RunPhase/RunEnding retain terminal identity, FileStatus distinguishes
+    ///   read/tool/input outcomes, and SourceDiagnostic exposes presentation only after
+    ///   source-coordinate admission. Channel-to-state projection must retain the supplied closed
+    ///   terminal identity.
+    /// State: [ui-validation-tui-state]
+    /// Concurrency: [ui-validation-tui-isolation]
     #[test]
     fn the_runners_ending_is_the_phase() {
         let ending = RunEnding::Aborted(AbortReason::Panicked);
@@ -414,6 +427,14 @@ mod tests {
 
     /// A file that could not be read is listed, with why, so a run over an
     /// unreadable argument never shows an empty, clean-looking list.
+    /// Guards: read failure without diagnostic records still appears with its actual cause
+    /// Kind: policy
+    /// Not a type: RunPhase/RunEnding retain terminal identity, FileStatus distinguishes
+    ///   read/tool/input outcomes, and SourceDiagnostic exposes presentation only after
+    ///   source-coordinate admission. A real adapter failure can have no domain diagnostic and must
+    ///   not disappear.
+    /// State: [ui-validation-tui-state]
+    /// Concurrency: [ui-validation-tui-isolation]
     #[test]
     fn a_file_that_failed_without_diagnostics_is_listed() {
         let (state, _) = drain(vec![
@@ -429,8 +450,8 @@ mod tests {
         assert_eq!(state.files.len(), 1);
         assert_eq!(state.files[0].path, std::path::Path::new("missing.cha"));
         assert_eq!(
-            state.files[0].failure,
-            Some(FileFailure::Unreadable(
+            state.files[0].failure(),
+            Some(&FileFailure::Unreadable(
                 "No such file or directory".to_owned()
             ))
         );
@@ -438,6 +459,14 @@ mod tests {
 
     /// An input with nothing in it ends `NothingFound`, a failing ending,
     /// and the empty pane says so instead of "no errors found".
+    /// Guards: NothingFound displays an error-colored empty message
+    /// Kind: policy
+    /// Not a type: RunPhase/RunEnding retain terminal identity, FileStatus distinguishes
+    ///   read/tool/input outcomes, and SourceDiagnostic exposes presentation only after
+    ///   source-coordinate admission. Empty discovery is a distinct current presentation policy
+    ///   rather than clean validation.
+    /// State: [ui-validation-tui-state]
+    /// Concurrency: [ui-validation-tui-isolation]
     #[test]
     fn an_empty_input_is_not_shown_as_clean() {
         let (state, phase) = drain(vec![
@@ -451,6 +480,14 @@ mod tests {
 
     /// Producer faults keep their evidence and status. Failed presentation is
     /// visible and cannot invoke CLAN with fabricated source coordinates.
+    /// Guards: unrenderable original tool evidence survives while CLAN open is refused
+    /// Kind: boundary
+    /// Not a type: RunPhase/RunEnding retain terminal identity, FileStatus distinguishes
+    ///   read/tool/input outcomes, and SourceDiagnostic exposes presentation only after
+    ///   source-coordinate admission. Actual UTF-8 source and producer coordinates can disagree at
+    ///   response admission.
+    /// State: [ui-validation-tui-state]
+    /// Concurrency: [ui-validation-tui-isolation]
     #[test]
     fn unavailable_source_context_is_retained_and_cannot_open_in_clan() {
         let raw = talkbank_model::ParseError::build(talkbank_model::ErrorCode::InternalError)
@@ -469,11 +506,11 @@ mod tests {
             cache: talkbank_transform::CacheUse::NotConsulted,
         })]);
         assert_eq!(state.files.len(), 1);
-        let shown = state.current_error().expect("retained finding");
+        let shown = &state.files[0].errors()[0];
         assert_eq!(shown.original(), &raw);
         assert!(shown.presentation().is_err());
         assert!(matches!(
-            state.files[0].failure,
+            state.files[0].failure(),
             Some(FileFailure::ToolFailed(_))
         ));
         assert!(matches!(

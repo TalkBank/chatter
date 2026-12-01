@@ -144,10 +144,19 @@ fn exercise_chat_parser<P: ChatParser>(parser: &P) {
     );
 }
 
+/// Guards: Generic trait entries admit their declared source granularities and backend identity.
+/// Kind: boundary
+/// Not a type: The compiler enforces ChatParser implementation while each trait entry owns actual
+///   native admission of its requested raw fragment. The full document header participant utterance
+///   word MOR GRA and text-tier fragments must produce models without findings and identify the
+///   exact TreeSitterParser backend label.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn tree_sitter_parser_implements_chat_parser_trait() {
     let parser = TreeSitterParser::new().expect("grammar failed to load");
     exercise_chat_parser(&parser);
+    assert_eq!(ChatParser::parser_name(&parser), "TreeSitterParser");
 }
 
 /// Regression: `parse_gra_relation` on a bare valid relation must parse
@@ -157,6 +166,14 @@ fn tree_sitter_parser_implements_chat_parser_trait() {
 /// and rejected EVERY single-relation fragment outright, while the re2c
 /// backend parsed the same input cleanly. The scaffold must stay inert
 /// for relations at any index, not just index 1.
+/// Guards: Grammar relation trait entry returns the caller relation indices.
+/// Kind: boundary
+/// Not a type: The compiler enforces ChatParser implementation while each trait entry owns actual
+///   native admission of its requested raw fragment. The raw one-root and five-to-three object
+///   relations must admit with their own exact indices and heads rather than wrapper scaffold
+///   values.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn gra_relation_fragment_parses_bare_relations_without_scaffold_leak() {
     let parser = TreeSitterParser::new().expect("grammar failed to load");
@@ -169,19 +186,9 @@ fn gra_relation_fragment_parses_bare_relations_without_scaffold_leak() {
             errors,
         );
         assert_eq!(
-            (parsed.index, parsed.head),
+            (parsed.index().get(), parsed.head().as_raw()),
             (index, head),
             "returned relation should be the caller's, not the scaffold's"
         );
     }
-}
-
-#[test]
-fn tree_sitter_parser_reports_its_name_via_trait() {
-    let parser = TreeSitterParser::new().expect("grammar failed to load");
-    let name = ChatParser::parser_name(&parser);
-    assert!(
-        name.to_ascii_lowercase().contains("tree"),
-        "parser_name should identify the tree-sitter backend, got {name:?}"
-    );
 }

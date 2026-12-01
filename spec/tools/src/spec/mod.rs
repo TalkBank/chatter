@@ -1,24 +1,9 @@
 //! # Specification Parsing
 //!
-//! Parsers and types for loading CHAT specification Markdown files into
-//! structured Rust types.
-//!
-//! The `spec/constructs/` directory holds valid-input specs (parsed by
-//! [`markdown`] into [`MarkdownExample`] / [`MarkdownCategory`], then converted
-//! to [`ConstructSpec`]). The `spec/errors/` directory holds invalid-input specs
-//! (parsed by [`error`] into [`ErrorSpec`]). Generators in [`crate::output`]
-//! consume these types to emit tree-sitter corpus tests, Rust validation tests,
-//! and error documentation.
+//! Loader and types for the authored specification. Each `spec/rules/<CODE>/`
+//! directory holds one rule's page and its standalone CHAT examples, read by
+//! [`rule_page`] for publication; whether its claims hold is the example
+//! harness's business, in `talkbank-parser-tests`. The generators in
+//! [`crate::output`] consume these types to emit error documentation.
 
-pub mod by_code;
-/// Reading text back out of a comrak AST, shared by every parser here.
-pub(crate) mod comrak_text;
-pub mod construct;
-pub mod error;
-pub mod markdown;
-pub mod metadata;
-
-pub use by_code::{CodeSpecs, CodeSpecsView, SpecsByCode};
-pub use construct::ConstructSpec;
-pub use error::ErrorSpec;
-pub use markdown::{MarkdownCategory, MarkdownExample, WrapperStrategy};
+pub mod rule_page;

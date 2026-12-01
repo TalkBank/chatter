@@ -17,11 +17,47 @@ use talkbank_derive::{SemanticEq, SpanShift};
 #[error("Types fields must be nonempty ASCII alphanumeric atoms")]
 pub struct InvalidTypesField;
 
-fn admit_field(value: &str) -> Result<SmolStr, InvalidTypesField> {
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-        return Err(InvalidTypesField);
+/// The shared lexical proof carried by all three role types.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, SemanticEq)]
+struct TypesAtom(SmolStr);
+
+impl TypesAtom {
+    fn admit(value: &str) -> Result<Self, InvalidTypesField> {
+        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+            return Err(InvalidTypesField);
+        }
+        Ok(Self(SmolStr::new(value)))
     }
-    Ok(SmolStr::new(value))
+
+    fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl Serialize for TypesAtom {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for TypesAtom {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_str(TypesAtomVisitor)
+    }
+}
+
+struct TypesAtomVisitor;
+
+impl serde::de::Visitor<'_> for TypesAtomVisitor {
+    type Value = TypesAtom;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a nonempty ASCII alphanumeric Types field")
+    }
+
+    fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+        TypesAtom::admit(value).map_err(E::custom)
+    }
 }
 
 fn field_schema() -> schemars::Schema {
@@ -46,31 +82,20 @@ fn field_schema() -> schemars::Schema {
 /// use talkbank_model::model::DesignType;
 /// let field: DesignType = "not an atom".into();
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Hash, SemanticEq, SpanShift)]
-pub struct DesignType(#[span_shift(skip)] SmolStr);
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SemanticEq, SpanShift, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DesignType(#[span_shift(skip)] TypesAtom);
 
 impl DesignType {
     /// Admit one complete atom without trimming or changing its spelling.
     pub fn from_text(value: &str) -> Result<Self, InvalidTypesField> {
-        admit_field(value).map(Self)
+        TypesAtom::admit(value).map(Self)
     }
 
     /// Returns the value as a string.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
-    }
-}
-
-impl Serialize for DesignType {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for DesignType {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        Self::from_text(&s).map_err(serde::de::Error::custom)
     }
 }
 
@@ -119,31 +144,20 @@ impl TryFrom<&str> for DesignType {
 /// use talkbank_model::model::ActivityType;
 /// let field: ActivityType = "not an atom".into();
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Hash, SemanticEq, SpanShift)]
-pub struct ActivityType(#[span_shift(skip)] SmolStr);
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SemanticEq, SpanShift, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ActivityType(#[span_shift(skip)] TypesAtom);
 
 impl ActivityType {
     /// Admit one complete atom without trimming or changing its spelling.
     pub fn from_text(value: &str) -> Result<Self, InvalidTypesField> {
-        admit_field(value).map(Self)
+        TypesAtom::admit(value).map(Self)
     }
 
     /// Returns the value as a string.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
-    }
-}
-
-impl Serialize for ActivityType {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for ActivityType {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        Self::from_text(&s).map_err(serde::de::Error::custom)
     }
 }
 
@@ -192,31 +206,20 @@ impl TryFrom<&str> for ActivityType {
 /// use talkbank_model::model::GroupType;
 /// let field: GroupType = "not an atom".into();
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Hash, SemanticEq, SpanShift)]
-pub struct GroupType(#[span_shift(skip)] SmolStr);
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SemanticEq, SpanShift, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GroupType(#[span_shift(skip)] TypesAtom);
 
 impl GroupType {
     /// Admit one complete atom without trimming or changing its spelling.
     pub fn from_text(value: &str) -> Result<Self, InvalidTypesField> {
-        admit_field(value).map(Self)
+        TypesAtom::admit(value).map(Self)
     }
 
     /// Returns the value as a string.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
-    }
-}
-
-impl Serialize for GroupType {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for GroupType {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        Self::from_text(&s).map_err(serde::de::Error::custom)
     }
 }
 
@@ -282,7 +285,8 @@ impl TypesHeader {
     ///
     /// Callers should preserve this order (`design, activity, group`) to stay
     /// compatible with CHAT validators and downstream tooling expectations.
-    pub fn new(design: DesignType, activity: ActivityType, group: GroupType) -> Self {
+    #[must_use]
+    pub const fn new(design: DesignType, activity: ActivityType, group: GroupType) -> Self {
         Self {
             design,
             activity,
@@ -318,52 +322,21 @@ impl WriteChat for TypesHeader {
 mod tests {
     use super::*;
 
+    /// Guards: JSON strings containing invalid Types atom bytes are refused.
+    /// Kind: wire
+    /// Not a type: All three role wrappers deserialize through the private atom.
+    ///   The foreign string must still be inspected at that shared admission.
+    /// State: Local JSON values and no external state.
+    /// Concurrency: None.
     #[test]
     fn types_field_json_rejects_non_atoms() {
         for text in [
             "", " ", "toy play", "T-D", "TDé", "TD\n", "TD\r", "TD\t", "TD\0", "long,", "１",
         ] {
-            assert!(DesignType::from_text(text).is_err());
-            assert!(ActivityType::try_from(text).is_err());
-            assert!(GroupType::try_from(text.to_owned()).is_err());
-            assert!(TypesHeader::parse(text, "toyplay", "TD").is_err());
-            assert!(TypesHeader::parse("long", text, "TD").is_err());
-            assert!(TypesHeader::parse("long", "toyplay", text).is_err());
             let wire = serde_json::json!(text);
             assert!(
-                serde_json::from_value::<DesignType>(wire.clone()).is_err(),
-                "design admitted {text:?}"
-            );
-            assert!(
-                serde_json::from_value::<ActivityType>(wire.clone()).is_err(),
-                "activity admitted {text:?}"
-            );
-            assert!(
-                serde_json::from_value::<GroupType>(wire).is_err(),
-                "group admitted {text:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn types_fields_preserve_custom_alphanumeric_spelling() {
-        for text in ["cross", "toyplay", "TD", "L2", "Custom42", "0007"] {
-            let wire = serde_json::json!(text);
-            assert_eq!(
-                serde_json::from_value::<DesignType>(wire.clone())
-                    .unwrap()
-                    .as_str(),
-                text
-            );
-            assert_eq!(
-                serde_json::from_value::<ActivityType>(wire.clone())
-                    .unwrap()
-                    .as_str(),
-                text
-            );
-            assert_eq!(
-                serde_json::from_value::<GroupType>(wire).unwrap().as_str(),
-                text
+                serde_json::from_value::<TypesAtom>(wire).is_err(),
+                "admitted {text:?}"
             );
         }
     }

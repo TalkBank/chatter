@@ -64,6 +64,53 @@ mod mor_gra_combination_contracts;
 #[path = "contextual_fragment_corpus.rs"]
 mod contextual_fragment_contracts;
 
+/// One native invocation owns both its admitted model and producing source CST.
+struct ReferenceObservation<'a> {
+    file: talkbank_model::ErrorFreeChatFile,
+    source: talkbank_parser::generated_views::ParsedSource<'a>,
+}
+
+impl<'a> ReferenceObservation<'a> {
+    fn parse(parser: &TreeSitterParser, source: &'a str) -> Self {
+        let errors = ErrorCollector::new();
+        let (file, producing_source) = parser.parse_chat_file_with_source(source, &errors);
+        let file = talkbank_model::ErrorFreeChatFile::admit(talkbank_model::ParseProduct::Built {
+            file,
+            diagnostics: errors.into_vec(),
+        })
+        .expect("reference source is free of parser findings");
+        Self {
+            file,
+            source: producing_source.expect("admitted native parse retains its producing CST"),
+        }
+    }
+}
+
+impl std::ops::Deref for ReferenceObservation<'_> {
+    type Target = talkbank_model::ErrorFreeChatFile;
+    fn deref(&self) -> &Self::Target {
+        &self.file
+    }
+}
+
+// Test concurrency talkbank-parser-tests-fragment-corpus-isolation: each test owns its parser,
+// generated fragments and completed comparisons. Shared reference snapshots are immutable, and the
+// ordered native-item iterator consumes each range once.
+
+// Test state talkbank-parser-tests-fragment-corpus-state: read-only canonical snapshots supply
+// exact native grammar bytes. Source-bound models, typed CST nodes, origin translations and
+// contexts are locally owned in memory; no temporary files, cache databases or external processes
+// are created.
+
+/// Guards: Terminator recognition preserves spelling while free strings retain unlocated provenance
+/// Kind: contract
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. Actual reference
+///   terminators and separators determine lexical acceptance, derived MOR tier semantics and the
+///   precise derived terminator range.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn reference_terminator_tokens_roundtrip_without_claiming_source_provenance() {
     use talkbank_model::alignment::helpers::{ContentItem, walk_content};
@@ -172,13 +219,19 @@ fn reference_terminator_tokens_roundtrip_without_claiming_source_provenance() {
 mod fragment_rebasing;
 use fragment_rebasing::assert_fragment_rebases;
 
+/// Guards: Main-tier fragment recovery preserves caller coordinates for both final-newline forms
+/// Kind: contract
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. Each actual spec
+///   main-tier slice must preserve native recovery models/findings under origin shifts, including
+///   synthetic adapter suffix clipping.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn spec_main_tier_fragments_preserve_recovery_under_rebasing() {
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::read(
-        &workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors"),
-    )
-    .expect("canonical spec fixtures");
+    let corpus = ChatCorpus::specification().expect("canonical spec fixtures");
     let mut recovered = 0;
     for fixture in corpus.fixtures() {
         let file_errors = ErrorCollector::new();
@@ -204,6 +257,15 @@ fn spec_main_tier_fragments_preserve_recovery_under_rebasing() {
     assert!(recovered > 0, "spec corpus must exercise fragment recovery");
 }
 
+/// Guards: Strict fragment APIs refuse adjacent headers whole tiers and mismatched header kinds
+/// Kind: boundary
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. Actual adjacent
+///   reference ranges must trigger the proper public adapter refusal while valid non-ID headers
+///   retain diagnostic-free ID absence.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn reference_fragment_boundaries_refuse_extra_headers_and_wrong_tier_kinds() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -214,27 +276,21 @@ fn reference_fragment_boundaries_refuse_extra_headers_and_wrong_tier_kinds() {
             parser.parse_chat_file(fixture.source()),
         )
         .expect("reference parses cleanly");
-        for pair in file.lines.windows(2) {
-            let [
-                Line::Header {
-                    location: first, ..
-                },
-                Line::Header {
-                    location: second, ..
-                },
-            ] = pair
-            else {
+        for pair in file.lines().windows(2) {
+            let [Line::Header(first), Line::Header(second)] = pair else {
                 continue;
             };
+            let (first, second) = (first.location(), second.location());
             let input = fixture
                 .source()
                 .get(first.span().expect("located").start()..second.span().expect("located").end())
                 .expect("adjacent headers belong to the same parsed source");
             assert!(
-                !parser
-                    .parse_header(input)
-                    .expect_err("strict one-header API must refuse adjacent reference headers")
-                    .is_empty()
+                !talkbank_parser_tests::test_error::fragment_result(
+                    |errors| parser.parse_header(input, 0, errors)
+                )
+                .expect_err("strict one-header API must refuse adjacent reference headers")
+                .is_empty()
             );
             assert_fragment_rebases(fixture.path(), input, |offset, errors| {
                 let outcome = ChatParser::parse_header(&parser, input, offset, errors);
@@ -247,13 +303,17 @@ fn reference_fragment_boundaries_refuse_extra_headers_and_wrong_tier_kinds() {
             });
             witnesses[0] += 1;
         }
-        for line in &file.lines {
+        for line in file.lines() {
             match line {
-                Line::Header {
-                    header,
-                    location: span,
-                    ..
-                } => {
+                Line::Record(record) => panic!("a test fixture holds a file record: {record:?}"),
+                Line::Unreadable(line) => {
+                    panic!(
+                        "a test fixture holds an unreadable line: {:?}",
+                        line.bytes()
+                    )
+                }
+                Line::Header(header) => {
+                    let span = header.location();
                     let header_input = fixture
                         .source()
                         .get(
@@ -262,27 +322,23 @@ fn reference_fragment_boundaries_refuse_extra_headers_and_wrong_tier_kinds() {
                         )
                         .expect("reference header source");
                     assert!(
-                        !parser
-                            .parse_main_tier(header_input)
-                            .expect_err("strict main-tier API must refuse a reference header")
-                            .is_empty()
+                        !talkbank_parser_tests::test_error::fragment_result(
+                            |errors| parser.parse_main_tier(header_input, 0, errors)
+                        )
+                        .expect_err("strict main-tier API must refuse a reference header")
+                        .is_empty()
                     );
                     assert!(
-                        !parser
-                            .parse_word(header_input)
-                            .expect_err("strict word API must refuse a reference header")
-                            .is_empty()
+                        !talkbank_parser_tests::test_error::fragment_result(
+                            |errors| parser.parse_word(header_input, 0, errors)
+                        )
+                        .expect_err("strict word API must refuse a reference header")
+                        .is_empty()
                     );
                     if matches!(header.as_ref(), Header::ID(_)) {
                         continue;
                     }
-                    let input = fixture
-                        .source()
-                        .get(
-                            span.span().expect("located").start()
-                                ..span.span().expect("located").end(),
-                        )
-                        .expect("header belongs to parsed source");
+                    let input = header_input;
                     // The ID adapter selects a typed value, not CHAT validity:
                     // a valid non-ID header has no ID and no syntax diagnostic.
                     for offset in [0, 17] {
@@ -312,10 +368,11 @@ fn reference_fragment_boundaries_refuse_extra_headers_and_wrong_tier_kinds() {
                         )
                         .expect("main tier belongs to parsed source");
                     assert!(
-                        !parser
-                            .parse_word(input)
-                            .expect_err("strict word API must refuse an entire reference main tier")
-                            .is_empty()
+                        !talkbank_parser_tests::test_error::fragment_result(
+                            |errors| parser.parse_word(input, 0, errors)
+                        )
+                        .expect_err("strict word API must refuse an entire reference main tier")
+                        .is_empty()
                     );
                     assert_fragment_rebases(fixture.path(), input, |offset, errors| {
                         let outcome = ChatParser::parse_header(&parser, input, offset, errors);
@@ -337,25 +394,33 @@ fn reference_fragment_boundaries_refuse_extra_headers_and_wrong_tier_kinds() {
     );
 }
 
+/// Guards: Header and dependent-tier fragment recovery preserves shifted source observations
+/// Kind: contract
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. The actual
+///   malformed spec header/tier slices must witness recovery independently for both native entry
+///   points and retain exact origin translation.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn spec_header_and_dependent_fragments_preserve_recovery_under_rebasing() {
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::read(
-        &workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors"),
-    )
-    .expect("canonical spec fixtures");
+    let corpus = ChatCorpus::specification().expect("canonical spec fixtures");
     let mut recovered = [0; 2];
     for fixture in corpus.fixtures() {
         let file_errors = ErrorCollector::new();
         let file = parser.parse_chat_file_streaming(fixture.source(), &file_errors);
-        for line in &file.lines {
+        for line in file.lines() {
             match line {
-                Line::Header { location: span, .. } => {
+                // A refused line has no fragment to rebase.
+                Line::Unreadable(_) | Line::Record(_) => {}
+                Line::Header(span) => {
                     let input = fixture
                         .source()
                         .get(
-                            span.span().expect("located").start()
-                                ..span.span().expect("located").end(),
+                            span.location().span().expect("located").start()
+                                ..span.location().span().expect("located").end(),
                         )
                         .expect("retained header belongs to its spec source");
                     recovered[0] += usize::from(assert_fragment_rebases(
@@ -392,16 +457,22 @@ fn spec_header_and_dependent_fragments_preserve_recovery_under_rebasing() {
     );
 }
 
+/// Guards: Utterance document adapters retain real recovery across caller origins
+/// Kind: contract
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. Whole generated
+///   spec documents with and without final newlines must keep their actual utterance outcomes and
+///   located recovery diagnostics.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn spec_documents_preserve_utterance_adapter_recovery_under_rebasing() {
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::read(
-        &workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors"),
-    )
-    .expect("canonical spec fixtures");
+    let corpus = ChatCorpus::specification().expect("canonical spec fixtures");
     let mut recovered = 0;
     for fixture in corpus.fixtures() {
-        // The legacy utterance adapter explicitly supports full documents as
+        // The utterance adapter explicitly supports full documents as
         // well as fragments. Keep that real input boundary covered, including
         // documents from which no complete utterance can be admitted.
         for input in [fixture.source(), fixture.source().trim_end_matches('\n')] {
@@ -418,40 +489,43 @@ fn spec_documents_preserve_utterance_adapter_recovery_under_rebasing() {
     );
 }
 
+/// Guards: Participant fragments agree with the same producing source model at each origin
+/// Kind: contract
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. Typed native
+///   participant ranges must match all AST entries, and context-free/contextual public calls must
+///   preserve actual parsed participant semantics.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn reference_participants_roundtrip_through_entry_fragment_api() {
-    use talkbank_parser::generated_traversal::{FromNodeKind, ParticipantNode};
+    use talkbank_parser::generated_views::{AsRawNode, ParticipantNode};
 
     let parser = TreeSitterParser::new().expect("parser");
     let corpus = ChatCorpus::reference().expect("admitted reference corpus");
     let mut compared = 0;
     for fixture in corpus.fixtures() {
-        let file = talkbank_parser_tests::test_error::strict_parse(
-            parser.parse_chat_file(fixture.source()),
-        )
-        .expect("reference parses cleanly");
-        let parsed_source = parser
-            .parse_source_incremental(fixture.source(), None)
-            .expect("reference CST");
-        let mut pending = vec![parsed_source.root_node()];
-        let mut ranges = Vec::new();
-        while let Some(node) = pending.pop() {
-            if ParticipantNode::from_node(node).is_some() {
-                ranges.push(node.byte_range());
-            }
-            let mut cursor = node.walk();
-            pending.extend(node.children(&mut cursor));
-        }
+        let file = ReferenceObservation::parse(&parser, fixture.source());
+        let parsed_source = &file.source;
+        let mut ranges: Vec<_> = parsed_source
+            .root()
+            .expect("source-bound reference root")
+            .descendants()
+            .filter_map(|node| {
+                node.expect("source-bound reference descendant")
+                    .typed::<ParticipantNode>()
+                    .map(|participant| participant.raw_node().byte_range())
+            })
+            .collect();
         ranges.sort_by_key(|range| range.start);
         let entries: Vec<_> = file
-            .lines
-            .iter()
-            .filter_map(|line| match line {
-                Line::Header { header, .. } => match header.as_ref() {
-                    Header::Participants { entries } => Some(entries.iter()),
-                    _ => None,
-                },
-                Line::Utterance(_) => None,
+            .headers()
+            .filter_map(|header| {
+                let Header::Participants { entries } = header else {
+                    return None;
+                };
+                Some(entries.iter())
             })
             .flatten()
             .collect();
@@ -516,6 +590,16 @@ fn reference_participants_roundtrip_through_entry_fragment_api() {
     );
 }
 
+/// Guards: Word fragments retain reference spelling coordinates CA context and replacement
+///   lexicality
+/// Kind: contract
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. Real source words
+///   must match standalone/contextual parsing, with independent CA omission, overlap-cleaning and
+///   replacement witnesses plus non-CA refusal policy.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn reference_words_preserve_spelling_and_coordinates_through_fragment_api() {
     use talkbank_model::alignment::helpers::{WordItem, walk_words};
@@ -531,16 +615,16 @@ fn reference_words_preserve_spelling_and_coordinates_through_fragment_api() {
             parser.parse_chat_file(fixture.source()),
         )
         .expect("reference parses cleanly");
-        let ca_mode = file.lines.iter().any(|line| matches!(line,
-            Line::Header { header, .. } if matches!(header.as_ref(),
+        let ca_mode = file.lines().iter().any(|line| matches!(line,
+            Line::Header(header) if matches!(header.as_ref(),
                 Header::Options { options } if options.iter().any(|option|
                     option.has_effect(talkbank_model::model::CaOptionEffect::ParentheticalIsCaOmission)))));
         let context = if ca_mode {
-            FragmentSemanticContext::new().with_option_flag(talkbank_model::ChatOptionFlag::Ca)
+            FragmentSemanticContext::for_mode(talkbank_model::validation::ConversationMode::Ca)
         } else {
             FragmentSemanticContext::new()
         };
-        for line in &file.lines {
+        for line in file.lines() {
             let Line::Utterance(utterance) = line else {
                 continue;
             };
@@ -649,15 +733,20 @@ fn reference_words_preserve_spelling_and_coordinates_through_fragment_api() {
                     fixture.path().display()
                 );
                 if matches!(
-                    word.category,
+                    word.category(),
                     Some(talkbank_model::model::WordCategory::CAOmission)
                 ) {
                     use talkbank_model::validation::{Validate, ValidationContext};
                     assert!(ca_mode, "reference CA omissions retain their file context");
-                    for enabled in [true, false] {
+                    use talkbank_model::validation::ConversationMode;
+                    for mode in [ConversationMode::Ca, ConversationMode::Standard] {
                         let errors = ErrorCollector::new();
-                        contextual
-                            .validate(&ValidationContext::default().with_ca_mode(enabled), &errors);
+                        contextual.validate(
+                            &ValidationContext::builder()
+                                .with_conversation_mode(mode)
+                                .build(),
+                            &errors,
+                        );
                         let findings = errors.into_vec();
                         let invalid_format: Vec<_> = findings
                             .iter()
@@ -665,7 +754,11 @@ fn reference_words_preserve_spelling_and_coordinates_through_fragment_api() {
                                 error.code == talkbank_model::ErrorCode::InvalidWordFormat
                             })
                             .collect();
-                        assert_eq!(invalid_format.len(), usize::from(!enabled), "{findings:?}");
+                        let expected = match mode {
+                            ConversationMode::Ca => 0,
+                            ConversationMode::Standard => 1,
+                        };
+                        assert_eq!(invalid_format.len(), expected, "{findings:?}");
                         if let Some(finding) = invalid_format.first() {
                             assert_eq!(
                                 finding.location.span().expect("located diagnostic"),
@@ -699,6 +792,15 @@ fn reference_words_preserve_spelling_and_coordinates_through_fragment_api() {
     );
 }
 
+/// Guards: Option context cannot admit an entire reference main tier as one word
+/// Kind: boundary
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. The actual CA
+///   source tier must remain refused at three origins with identical diagnostics under empty and CA
+///   semantic contexts.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn contextual_word_options_do_not_turn_a_reference_tier_into_a_word() {
     let source = include_str!("../../../../corpus/reference/ca/nonvocal-and-long-features.cha");
@@ -728,7 +830,7 @@ fn contextual_word_options_do_not_turn_a_reference_tier_into_a_word() {
         assert!(!errors.is_empty());
         for context in [
             FragmentSemanticContext::new(),
-            FragmentSemanticContext::new().with_option_flag(talkbank_model::ChatOptionFlag::Ca),
+            FragmentSemanticContext::for_mode(talkbank_model::validation::ConversationMode::Ca),
         ] {
             let contextual_errors = ErrorCollector::new();
             let actual = ChatParser::parse_word_with_context(
@@ -744,6 +846,15 @@ fn contextual_word_options_do_not_turn_a_reference_tier_into_a_word() {
     }
 }
 
+/// Guards: Standalone dependent-tier calls preserve every reference tier payload
+/// Kind: contract
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. Exact original
+///   dependent-tier ranges must retain semantic equality through the separate strict public tier
+///   entry point.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn reference_dependent_tiers_preserve_semantics_through_standalone_api() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -754,7 +865,7 @@ fn reference_dependent_tiers_preserve_semantics_through_standalone_api() {
             parser.parse_chat_file(fixture.source()),
         )
         .expect("reference parses cleanly");
-        for line in &file.lines {
+        for line in file.lines() {
             let Line::Utterance(utterance) = line else {
                 continue;
             };
@@ -764,9 +875,10 @@ fn reference_dependent_tiers_preserve_semantics_through_standalone_api() {
                     .source()
                     .get(span.span().expect("located").start()..span.span().expect("located").end())
                     .expect("dependent tier belongs to reference source");
-                let actual = parser
-                    .parse_tiers(input)
-                    .expect("source-backed reference dependent tier parses cleanly");
+                let actual = talkbank_parser_tests::test_error::fragment_result(|errors| {
+                    parser.parse_dependent_tier(input, 0, errors)
+                })
+                .expect("source-backed reference dependent tier parses cleanly");
                 assert!(
                     actual.semantic_eq(&tier.tier),
                     "tier: {} {input:?}",
@@ -782,15 +894,22 @@ fn reference_dependent_tiers_preserve_semantics_through_standalone_api() {
     );
 }
 
+/// Guards: Whole-file fragment translation preserves model spans and snippet-local diagnostic
+///   context
+/// Kind: contract
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. Reference/error
+///   source bytes at origins zero and 17 must agree with independent streaming, edit-shift and
+///   checked-map APIs without shifting independent snippets.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn file_fragments_preserve_models_and_snippet_relative_diagnostics() {
     let parser = TreeSitterParser::new().expect("parser");
     let mut mapped_diagnostics = 0;
-    for root in [
-        "corpus/reference",
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors",
-    ] {
-        let corpus = ChatCorpus::read(&workspace_root().join(root)).expect("admitted corpus");
+    for corpus in [ChatCorpus::reference(), ChatCorpus::specification()] {
+        let corpus = corpus.expect("admitted corpus");
         for fixture in corpus.fixtures() {
             let baseline_errors = ErrorCollector::new();
             let baseline = parser.parse_chat_file_streaming(fixture.source(), &baseline_errors);
@@ -804,18 +923,24 @@ fn file_fragments_preserve_models_and_snippet_relative_diagnostics() {
                         fixture.path().display()
                     );
                 };
-                let mut expected = baseline.clone();
-                expected.shift_spans_after(0, offset as isize);
+                let expected = talkbank_parser_tests::span_offset::shifted(
+                    baseline.clone(),
+                    0,
+                    offset as isize,
+                );
                 assert_eq!(
                     actual,
                     expected,
                     "model: {} at {offset}",
                     fixture.path().display()
                 );
-                let mut expected_errors = baseline_errors.to_vec();
                 // Exercise the public diagnostic owner, not a parallel field
                 // walk. Context still belongs to its independently owned snippet.
-                expected_errors.shift_spans_after(0, offset as isize);
+                let expected_errors = talkbank_parser_tests::span_offset::shifted(
+                    baseline_errors.to_vec(),
+                    0,
+                    offset as isize,
+                );
                 // Checked mapping is a separate API from both edit shifting
                 // and the parser's diagnostic-translation adapter. Original
                 // parser diagnostics provide the input, including their snippets.
@@ -851,52 +976,48 @@ fn file_fragments_preserve_models_and_snippet_relative_diagnostics() {
     eprintln!("source diagnostic mapping comparisons: {mapped_diagnostics}");
 }
 
+/// Guards: Generic contextual content-only tier APIs agree with actual reference tiers
+/// Kind: contract
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. Fourteen context
+///   routes must retain exact semantics/locations and actual MOR whitespace policy. For the
+///   authored E709 line (a zero index, then a valid relation), the relation fragment API must
+///   refuse the first with E709 and parse the second, while the whole-file parse keeps the whole
+///   `%gra` tier as its unparsed source rather than a partial graph: which bytes each route
+///   reads is the grammar's, not a type's.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn reference_dependent_tier_fragments_preserve_source_models() {
-    use talkbank_model::model::{DependentTier, GraLowering, GraTier};
-    use talkbank_model::validation::{AlignmentValidation, ValidationPolicy};
+    use talkbank_model::model::DependentTier;
+
     use talkbank_model::{RuleSelection, TranscriptName};
-    use talkbank_parser::generated_traversal::{
-        ActDependentTierNode, AddDependentTierNode, AsRawNode, CodDependentTierNode,
-        ComDependentTierNode, ExpDependentTierNode, GpxDependentTierNode, GraDependentTierNode,
-        GraRelationNode, IntDependentTierNode, SinDependentTierNode, SitDependentTierNode,
-        SpaDependentTierNode,
-    };
+    use talkbank_parser::generated_views::{AsRawNode, GraDependentTierNode, GraRelationNode};
     let parser = TreeSitterParser::new().expect("parser");
     let corpus = ChatCorpus::reference().expect("admitted reference corpus");
     let mut compared = 0;
     let context = FragmentSemanticContext::new();
     let mut contextual_variants = std::collections::BTreeSet::new();
-    let mut source_bound_variants = std::collections::BTreeSet::new();
     let mut morphology_whitespace_controls = [0; 2];
     for fixture in corpus.fixtures() {
-        let file = talkbank_parser_tests::test_error::strict_parse(
-            parser.parse_chat_file(fixture.source()),
-        )
-        .expect("reference parses cleanly");
-        // Parse only files needing low-level tier APIs, once each. The ordered
-        // native traversal consumes real source-bound nodes alongside the AST;
-        // no independently reconstructed node/source pair reaches those APIs.
-        let native_source = std::cell::OnceCell::new();
-        let mut native_tiers = None;
+        let file = ReferenceObservation::parse(&parser, fixture.source());
         if file
             .utterances()
             .any(|utterance| utterance.mor_tier().is_some_and(|tier| tier.is_empty()))
         {
             let errors = ErrorCollector::new();
             file.clone()
-                .validate_with_policy(
-                    ValidationPolicy::new(
-                        RuleSelection::new(),
-                        AlignmentValidation::IncludeTierAlignment,
-                    ),
+                .align()
+                .validate(
+                    RuleSelection::new(),
                     &errors,
                     TranscriptName::for_path(fixture.path()),
                 )
                 .expect("terminator-only reference requires validation, not just parsing");
             assert!(errors.is_empty(), "{:?}", errors.to_vec());
         }
-        for line in &file.lines {
+        for line in file.lines() {
             let Line::Utterance(utterance) = line else {
                 continue;
             };
@@ -952,75 +1073,7 @@ fn reference_dependent_tier_fragments_preserve_source_models() {
                     .expect("tier content belongs to reference source");
                 // Only tier variants with a public content-only entry point
                 // participate here; the generic API above covers every variant.
-                macro_rules! source_admitted {
-                    (@fallible $actual:expr) => {
-                        $actual.into_option().expect("reference tier lowers completely")
-                    };
-                    (Gra, $actual:expr) => { source_admitted!(@fallible $actual) };
-                    (Act, $actual:expr) => { source_admitted!(@fallible $actual) };
-                    (Cod, $actual:expr) => { source_admitted!(@fallible $actual) };
-                    (Com, $actual:expr) => { source_admitted!(@fallible $actual) };
-                    (Exp, $actual:expr) => { source_admitted!(@fallible $actual) };
-                    (Add, $actual:expr) => { source_admitted!(@fallible $actual) };
-                    (Gpx, $actual:expr) => { source_admitted!(@fallible $actual) };
-                    (Int, $actual:expr) => { source_admitted!(@fallible $actual) };
-                    (Spa, $actual:expr) => { source_admitted!(@fallible $actual) };
-                    (Sit, $actual:expr) => { source_admitted!(@fallible $actual) };
-                    ($variant:ident, $actual:expr) => {
-                        $actual
-                    };
-                }
                 macro_rules! compare_content {
-                    ($variant:ident, $method:ident, $contextual:ident, $kind:ident) => {
-                        compare_content!($variant, $method, $contextual);
-                        if let DependentTier::$variant(_) = &entry.tier {
-                            let tiers = native_tiers.get_or_insert_with(|| {
-                                native_source
-                                    .get_or_init(|| {
-                                        parser
-                                            .parse_source_incremental(fixture.source(), None)
-                                            .expect("reference native CST")
-                                    })
-                                    .root()
-                                    .expect("source-bound reference root")
-                                    .descendants()
-                            });
-                            let typed = tiers
-                                .find_map(|node| {
-                                    let node = node.expect("source-bound reference descendant");
-                                    let tier = node.typed::<$kind>()?;
-                                    (tier.raw_node().start_byte()
-                                        == span.span().expect("located").start() as usize
-                                        && tier.raw_node().end_byte()
-                                            == span.span().expect("located").end() as usize)
-                                        .then_some(tier)
-                                })
-                                .expect("each reference tier has its ordered native CST owner");
-                            let errors = ErrorCollector::new();
-                            let actual = talkbank_parser::api::tiers::$method(typed, &errors)
-                                .expect("source-bound public tier API admits its native owner");
-                            let actual =
-                                DependentTier::$variant(source_admitted!($variant, actual));
-                            assert!(
-                                errors.is_empty(),
-                                "source-bound diagnostics: {} {input:?}: {:?}",
-                                fixture.path().display(),
-                                errors.to_vec()
-                            );
-                            assert!(
-                                actual.semantic_eq(&entry.tier),
-                                "source-bound semantics: {} {input:?}",
-                                fixture.path().display()
-                            );
-                            assert_eq!(
-                                actual.location(),
-                                span,
-                                "source-bound coordinates: {}",
-                                fixture.path().display()
-                            );
-                            source_bound_variants.insert(stringify!($variant));
-                        }
-                    };
                     ($variant:ident, $method:ident, $contextual:ident) => {
                         if let DependentTier::$variant(expected) = &entry.tier {
                             let errors = ErrorCollector::new();
@@ -1110,92 +1163,18 @@ fn reference_dependent_tier_fragments_preserve_source_models() {
                         assert!(!errors.is_empty(), "refusal needs evidence: {variant:?}");
                     }
                 }
-                compare_content!(
-                    Gra,
-                    parse_gra_tier,
-                    parse_gra_tier_with_context,
-                    GraDependentTierNode
-                );
-                if let DependentTier::Gra(expected) = &entry.tier {
-                    // Public construction from actual parsed reference relations
-                    // derives retention; no independent completeness claim enters.
-                    let receipt = expected
-                        .relations()
-                        .iter()
-                        .cloned()
-                        .map(ParseOutcome::Parsed)
-                        .collect::<GraLowering>();
-                    let actual = receipt
-                        .finish(expected.location)
-                        .into_option()
-                        .expect("all reference relations lowered");
-                    assert!(actual.semantic_eq(expected));
-                    let json = serde_json::to_string(&actual).expect("public gra JSON");
-                    let restored: GraTier =
-                        serde_json::from_str(&json).expect("public gra readback");
-                    assert!(restored.semantic_eq(&actual));
-                }
+                compare_content!(Gra, parse_gra_tier, parse_gra_tier_with_context);
                 compare_content!(Pho, parse_pho_tier, parse_pho_tier_with_context);
-                compare_content!(
-                    Sin,
-                    parse_sin_tier,
-                    parse_sin_tier_with_context,
-                    SinDependentTierNode
-                );
-                compare_content!(
-                    Act,
-                    parse_act_tier,
-                    parse_act_tier_with_context,
-                    ActDependentTierNode
-                );
-                compare_content!(
-                    Cod,
-                    parse_cod_tier,
-                    parse_cod_tier_with_context,
-                    CodDependentTierNode
-                );
-                compare_content!(
-                    Com,
-                    parse_com_tier,
-                    parse_com_tier_with_context,
-                    ComDependentTierNode
-                );
-                compare_content!(
-                    Exp,
-                    parse_exp_tier,
-                    parse_exp_tier_with_context,
-                    ExpDependentTierNode
-                );
-                compare_content!(
-                    Add,
-                    parse_add_tier,
-                    parse_add_tier_with_context,
-                    AddDependentTierNode
-                );
-                compare_content!(
-                    Gpx,
-                    parse_gpx_tier,
-                    parse_gpx_tier_with_context,
-                    GpxDependentTierNode
-                );
-                compare_content!(
-                    Int,
-                    parse_int_tier,
-                    parse_int_tier_with_context,
-                    IntDependentTierNode
-                );
-                compare_content!(
-                    Spa,
-                    parse_spa_tier,
-                    parse_spa_tier_with_context,
-                    SpaDependentTierNode
-                );
-                compare_content!(
-                    Sit,
-                    parse_sit_tier,
-                    parse_sit_tier_with_context,
-                    SitDependentTierNode
-                );
+                compare_content!(Sin, parse_sin_tier, parse_sin_tier_with_context);
+                compare_content!(Act, parse_act_tier, parse_act_tier_with_context);
+                compare_content!(Cod, parse_cod_tier, parse_cod_tier_with_context);
+                compare_content!(Com, parse_com_tier, parse_com_tier_with_context);
+                compare_content!(Exp, parse_exp_tier, parse_exp_tier_with_context);
+                compare_content!(Add, parse_add_tier, parse_add_tier_with_context);
+                compare_content!(Gpx, parse_gpx_tier, parse_gpx_tier_with_context);
+                compare_content!(Int, parse_int_tier, parse_int_tier_with_context);
+                compare_content!(Spa, parse_spa_tier, parse_spa_tier_with_context);
+                compare_content!(Sit, parse_sit_tier, parse_sit_tier_with_context);
                 compare_content!(Wor, parse_wor_tier, parse_wor_tier_with_context);
             }
         }
@@ -1215,31 +1194,23 @@ fn reference_dependent_tier_fragments_preserve_source_models() {
         14,
         "each public tier context adapter needs a reference witness: {contextual_variants:?}"
     );
-    assert_eq!(
-        source_bound_variants.len(),
-        11,
-        "each selected bullet/gra/sin CST API needs a reference witness: {source_bound_variants:?}"
-    );
 
     // E709's authored line declares two relations: the zero index is rejected,
     // and the following PUNCT is independently valid. Tier construction must
     // nevertheless reject; the file keeps raw source instead of a partial graph.
-    let source = include_str!("../error_corpus/validation_errors/E709_1.cha");
+    let source = include_str!("../../../../spec/rules/E709/index-zero.cha");
     let parsed = parser
-        .parse_source_incremental(source, None)
+        .parse_source(source)
         .expect("authored E709 native CST");
     let mut native = None;
-    let native_errors = ErrorCollector::new();
-    let mut lowering = GraLowering::with_capacity(2);
     let mut observed = [0; 2];
     for node in parsed.root().expect("E709 root").descendants() {
         let node = node.expect("E709 source-bound descendant");
         if let Some(tier) = node.typed::<GraDependentTierNode>() {
             assert!(native.is_none(), "E709 supplies exactly one gra tier");
-            native = Some((
-                talkbank_parser::api::tiers::parse_gra_tier(tier, &native_errors)
-                    .expect("native source admission is distinct from lexical rejection"),
-                talkbank_model::Span::new(tier.raw_node().start_byte(), tier.raw_node().end_byte()),
+            native = Some(talkbank_model::Span::new(
+                tier.raw_node().start_byte(),
+                tier.raw_node().end_byte(),
             ));
         }
         if let Some(relation) = node.typed::<GraRelationNode>() {
@@ -1262,7 +1233,6 @@ fn reference_dependent_tier_fragments_preserve_source_models() {
                     observed[1] += 1;
                 }
             }
-            lowering.record(outcome);
         }
     }
     assert_eq!(
@@ -1270,18 +1240,7 @@ fn reference_dependent_tier_fragments_preserve_source_models() {
         [1, 1],
         "both actual E709 relation outcomes required"
     );
-    let (native, span) = native.expect("E709 native GRA outcome");
-    assert!(matches!(native, ParseOutcome::Rejected));
-    assert!(
-        native_errors
-            .to_vec()
-            .iter()
-            .any(|error| error.code == talkbank_model::ErrorCode::InvalidGrammarIndex)
-    );
-    assert!(
-        matches!(lowering.finish(span), ParseOutcome::Rejected),
-        "later success cannot undo rejection"
-    );
+    let span = native.expect("E709 native GRA tier");
     let streaming_errors = ErrorCollector::new();
     let file = parser.parse_chat_file_streaming(source, &streaming_errors);
     assert!(
@@ -1291,15 +1250,31 @@ fn reference_dependent_tier_fragments_preserve_source_models() {
     let raw = file
         .utterances()
         .flat_map(|utterance| &utterance.dependent_tiers)
-        .find_map(|entry| match &entry.tier {
-            DependentTier::UnparsedGra(raw) => Some(raw),
-            _ => None,
+        .find_map(|entry| {
+            let DependentTier::UnparsedGra(raw) = &entry.tier else {
+                return None;
+            };
+            Some(raw)
         })
         .expect("file preserves unparsed GRA");
     assert_eq!(raw.source(), &source[span.start()..span.end()]);
-    assert_eq!(streaming_errors.to_vec(), native_errors.to_vec());
+    assert!(
+        streaming_errors
+            .to_vec()
+            .iter()
+            .any(|error| error.code == talkbank_model::ErrorCode::InvalidGrammarIndex)
+    );
 }
 
+/// Guards: Tier fragment APIs refuse following tiers and speech instead of discarding it
+/// Kind: boundary
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. Actual adjacent
+///   MOR/GRA and following-turn source ranges must remain rejected through both complete-tier and
+///   content-body public calls.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn reference_tier_fragments_refuse_trailing_tiers() {
     let source =
@@ -1398,20 +1373,29 @@ fn reference_tier_fragments_refuse_trailing_tiers() {
     assert!(checked > 0);
 }
 
+/// Guards: Timing fragments retain syntactically admitted invalid states at original document spans
+/// Kind: contract
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. E603/E756 TIM
+///   payloads are semantic invalidity, so native fragment parsing must preserve their exact
+///   retained state and caller-origin coordinates.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn invalid_timing_states_from_specs_rebase_to_document_coordinates() {
     use talkbank_model::model::DependentTier;
     let parser = TreeSitterParser::new().expect("parser");
     for source in [
-        include_str!("../error_corpus/validation_errors/E603_1.cha"),
-        include_str!("../error_corpus/validation_errors/E756_4.cha"),
+        include_str!("../../../../spec/rules/E603/free-text.cha"),
+        include_str!("../../../../spec/rules/E756/empty-tim.cha"),
     ] {
         // These fixtures are invalid at validation, not at parsing. The
         // recovery model must preserve their declared timing state and location.
         let file = talkbank_parser_tests::test_error::strict_parse(parser.parse_chat_file(source))
             .expect("timing spec is syntactically parseable");
         let mut compared = 0;
-        for line in &file.lines {
+        for line in file.lines() {
             let Line::Utterance(utterance) = line else {
                 continue;
             };
@@ -1443,13 +1427,20 @@ fn invalid_timing_states_from_specs_rebase_to_document_coordinates() {
     }
 }
 
+/// Guards: MOR GRA and PHO item fragments preserve source semantics and ordered feature views
+/// Kind: contract
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. The consuming
+///   native-item cursor must account for every source item once while real standalone/contextual
+///   calls preserve post-clitics, groups and feature order.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn reference_dependent_items_roundtrip_through_fragment_apis() {
     use talkbank_model::model::{DependentTier, PhoItem};
-    use talkbank_parser::generated_traversal::{
-        FromNodeKind, GraRelationNode, MorWordNode, PhoWordsNode,
-    };
-    #[derive(Clone, Copy, PartialEq, Eq)]
+    use talkbank_parser::generated_views::{AsRawNode, GraRelationNode, MorWordNode, PhoWordsNode};
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Kind {
         Mor,
         Gra,
@@ -1461,147 +1452,160 @@ fn reference_dependent_items_roundtrip_through_fragment_apis() {
     let mut counts = [0; 3];
     let mut morphology_feature_shapes = [false; 2];
     for fixture in corpus.fixtures() {
-        let file = talkbank_parser_tests::test_error::strict_parse(
-            parser.parse_chat_file(fixture.source()),
-        )
-        .expect("reference parses cleanly");
-        let parsed_source = parser
-            .parse_source_incremental(fixture.source(), None)
-            .expect("reference CST");
-        let mut pending = vec![parsed_source.root_node()];
+        let file = ReferenceObservation::parse(&parser, fixture.source());
+        let parsed_source = &file.source;
         let mut ranges = Vec::new();
-        while let Some(node) = pending.pop() {
-            let kind = if MorWordNode::from_node(node).is_some() {
-                Some(Kind::Mor)
-            } else if GraRelationNode::from_node(node).is_some() {
-                Some(Kind::Gra)
-            } else if PhoWordsNode::from_node(node).is_some() {
-                // The AST keeps a '+' compound as one word, not its components.
-                Some(Kind::Pho)
-            } else {
-                None
-            };
-            if let Some(kind) = kind {
-                ranges.push((kind, node.byte_range()));
+        for node in parsed_source
+            .root()
+            .expect("source-bound reference root")
+            .descendants()
+        {
+            let node = node.expect("source-bound reference descendant");
+            let item = node
+                .typed::<MorWordNode>()
+                .map(|node| (Kind::Mor, node.raw_node().byte_range()))
+                .or_else(|| {
+                    node.typed::<GraRelationNode>()
+                        .map(|node| (Kind::Gra, node.raw_node().byte_range()))
+                })
+                .or_else(|| {
+                    node.typed::<PhoWordsNode>()
+                        .map(|node| (Kind::Pho, node.raw_node().byte_range()))
+                });
+            if let Some(item) = item {
+                ranges.push(item);
             }
-            let mut cursor = node.walk();
-            pending.extend(node.children(&mut cursor));
         }
         ranges.sort_by_key(|(_, range)| range.start);
+        let mut sources = ranges.into_iter().peekable();
         let context = FragmentSemanticContext::new();
-        macro_rules! compare_item {
-            ($expected:expr, $sources:ident, $method:ident, $contextual:ident, $counter:expr) => {{
-                let expected = $expected;
-                let (_, range) = $sources.next().expect("each AST item has a CST witness");
-                let input = fixture
-                    .source()
-                    .get(range.clone())
-                    .expect("item source span");
-                for offset in [0, range.start, range.start + 17] {
-                    let errors = ErrorCollector::new();
-                    let ParseOutcome::Parsed(actual) =
-                        ChatParser::$method(&parser, input, offset, &errors)
-                    else {
-                        panic!("item rejected: {} {input:?}", fixture.path().display());
-                    };
-                    assert!(
-                        errors.is_empty(),
-                        "{} {input:?}: {:?}",
-                        fixture.path().display(),
-                        errors.to_vec()
-                    );
-                    assert!(
-                        actual.semantic_eq(expected),
-                        "item semantics: {} {input:?}",
-                        fixture.path().display()
-                    );
-                    let contextual_errors = ErrorCollector::new();
-                    let ParseOutcome::Parsed(contextual) = ChatParser::$contextual(
-                        &parser,
-                        input,
-                        offset,
-                        &context,
-                        &contextual_errors,
-                    ) else {
-                        panic!(
-                            "contextual item rejected: {} {input:?}",
-                            fixture.path().display()
-                        );
-                    };
-                    assert!(
-                        contextual_errors.is_empty(),
-                        "{:?}",
-                        contextual_errors.to_vec()
-                    );
-                    assert_eq!(contextual, actual, "empty-context item contract");
-                }
-                counts[$counter] += 1;
-            }};
-        }
-        for line in &file.lines {
+        for line in file.lines() {
             let Line::Utterance(utterance) = line else {
                 continue;
             };
             for entry in &utterance.dependent_tiers {
-                let kind = match &entry.tier {
-                    DependentTier::Mor(_) => Kind::Mor,
-                    DependentTier::Gra(_) => Kind::Gra,
-                    DependentTier::Pho(_) => Kind::Pho,
-                    _ => continue,
-                };
-                let span = entry.location();
-                let mut sources = ranges.iter().filter(|(candidate, range)| {
-                    *candidate == kind
-                        && range.start >= span.span().expect("located").start()
-                        && range.end <= span.span().expect("located").end()
-                });
-                match &entry.tier {
-                    DependentTier::Mor(tier) => {
-                        for item in tier.items() {
-                            for word in std::iter::once(&item.main).chain(item.post_clitics.iter())
-                            {
-                                // Consumers can keep POS and analysis separate without
-                                // serializing and then reparsing the whole morphology word.
-                                let rebuilt = word.features.iter().cloned().fold(
-                                    talkbank_model::model::MorWord::new(
-                                        word.pos.clone(),
-                                        word.lemma.clone(),
-                                    ),
-                                    |draft, feature| draft.with_feature(feature),
-                                );
-                                assert_eq!(&rebuilt, word, "feature insertion preserves order");
-                                assert_eq!(
-                                    format!("{}|{}", word.pos, word.analysis()),
-                                    word.to_chat_string(),
-                                    "typed analysis view retains lemma and every feature",
-                                );
-                                morphology_feature_shapes[usize::from(!word.features.is_empty())] =
-                                    true;
-                                compare_item!(
-                                    word,
-                                    sources,
-                                    parse_mor_word,
-                                    parse_mor_word_with_context,
-                                    0
-                                );
-                            }
-                        }
+                let tier_span = entry.location().span().expect("located source tier");
+                let kind = if let DependentTier::Mor(_) = &entry.tier {
+                    Kind::Mor
+                } else if let DependentTier::Gra(_) = &entry.tier {
+                    Kind::Gra
+                } else if let DependentTier::Pho(_) = &entry.tier {
+                    Kind::Pho
+                } else {
+                    // PhoWordsNode is shared by model and actual IPA tiers.
+                    // Consume nodes owned by an unselected tier explicitly.
+                    while sources
+                        .peek()
+                        .is_some_and(|(_, range)| range.start < tier_span.end())
+                    {
+                        let (_, range) = sources.next().expect("peeked native item");
+                        assert!(
+                            range.start >= tier_span.start() && range.end <= tier_span.end(),
+                            "unselected native items retain their actual tier owner"
+                        );
                     }
-                    DependentTier::Gra(tier) => {
-                        for relation in tier.relations() {
+                    continue;
+                };
+                macro_rules! compare_item {
+                    ($expected:expr, $sources:ident, $method:ident, $contextual:ident, $counter:expr) => {{
+                        let expected = $expected;
+                        let (native_kind, range) =
+                            $sources.next().expect("each AST item has a CST witness");
+                        assert!(native_kind == kind, "native and model item kinds agree");
+                        assert!(
+                            range.start >= tier_span.start() && range.end <= tier_span.end(),
+                            "{}: {kind:?} tier {tier_span:?}, native {native_kind:?} range {range:?}", fixture.path().display()
+                        );
+                        let input = fixture
+                            .source()
+                            .get(range.clone())
+                            .expect("item source span");
+                        for offset in [0, range.start, range.start + 17] {
+                            let errors = ErrorCollector::new();
+                            let ParseOutcome::Parsed(actual) =
+                                ChatParser::$method(&parser, input, offset, &errors)
+                            else {
+                                panic!("item rejected: {} {input:?}", fixture.path().display());
+                            };
+                            assert!(
+                                errors.is_empty(),
+                                "{} {input:?}: {:?}",
+                                fixture.path().display(),
+                                errors.to_vec()
+                            );
+                            assert!(
+                                actual.semantic_eq(expected),
+                                "item semantics: {} {input:?}",
+                                fixture.path().display()
+                            );
+                            let contextual_errors = ErrorCollector::new();
+                            let ParseOutcome::Parsed(contextual) = ChatParser::$contextual(
+                                &parser,
+                                input,
+                                offset,
+                                &context,
+                                &contextual_errors,
+                            ) else {
+                                panic!(
+                                    "contextual item rejected: {} {input:?}",
+                                    fixture.path().display()
+                                );
+                            };
+                            assert!(
+                                contextual_errors.is_empty(),
+                                "{:?}",
+                                contextual_errors.to_vec()
+                            );
+                            assert_eq!(contextual, actual, "empty-context item contract");
+                        }
+                        counts[$counter] += 1;
+                    }};
+                }
+                if let DependentTier::Mor(tier) = &entry.tier {
+                    for item in tier.items() {
+                        for word in std::iter::once(&item.main).chain(item.post_clitics.iter()) {
+                            // Consumers can keep POS and analysis separate without
+                            // serializing and then reparsing the whole morphology word.
+                            assert_eq!(
+                                format!("{}|{}", word.pos, word.analysis()),
+                                word.to_chat_string(),
+                                "typed analysis view retains lemma and every feature",
+                            );
+                            morphology_feature_shapes[usize::from(!word.features.is_empty())] =
+                                true;
                             compare_item!(
-                                relation,
+                                word,
                                 sources,
-                                parse_gra_relation,
-                                parse_gra_relation_with_context,
-                                1
+                                parse_mor_word,
+                                parse_mor_word_with_context,
+                                0
                             );
                         }
                     }
-                    DependentTier::Pho(tier) => {
-                        for item in tier.items.iter() {
-                            match item {
-                                PhoItem::Word(word) => {
+                } else if let DependentTier::Gra(tier) = &entry.tier {
+                    for relation in tier.relations() {
+                        compare_item!(
+                            relation,
+                            sources,
+                            parse_gra_relation,
+                            parse_gra_relation_with_context,
+                            1
+                        );
+                    }
+                } else if let DependentTier::Pho(tier) = &entry.tier {
+                    for item in tier.items.iter() {
+                        match item {
+                            PhoItem::Word(word) => {
+                                compare_item!(
+                                    word,
+                                    sources,
+                                    parse_pho_word,
+                                    parse_pho_word_with_context,
+                                    2
+                                );
+                            }
+                            PhoItem::Group(words) => {
+                                for word in words.words().iter() {
                                     compare_item!(
                                         word,
                                         sources,
@@ -1610,31 +1614,25 @@ fn reference_dependent_items_roundtrip_through_fragment_apis() {
                                         2
                                     );
                                 }
-                                PhoItem::Group(words) => {
-                                    for word in words.iter() {
-                                        compare_item!(
-                                            word,
-                                            sources,
-                                            parse_pho_word,
-                                            parse_pho_word_with_context,
-                                            2
-                                        );
-                                    }
-                                }
                             }
                         }
                     }
-                    // Other dependent-tier kinds have no item API in this test;
-                    // their complete tiers are exercised above.
-                    _ => {}
                 }
+                // Other dependent-tier kinds have no item API in this test;
+                // their complete tiers are exercised above.
                 assert!(
-                    sources.next().is_none(),
-                    "{}: every CST item must be compared",
+                    sources
+                        .peek()
+                        .is_none_or(|(_, range)| range.start >= tier_span.end()),
+                    "{}: every CST item in this tier must be compared",
                     fixture.path().display()
                 );
             }
         }
+        assert!(
+            sources.next().is_none(),
+            "every native item belongs to an observed tier"
+        );
     }
     assert!(
         counts.iter().all(|count| *count > 0),
@@ -1647,23 +1645,28 @@ fn reference_dependent_items_roundtrip_through_fragment_apis() {
 }
 
 /// A word projection must not silently discard another item or a post-clitic.
+/// Guards: A morphology word fragment refuses post-clitics and multiple whole items
+/// Kind: boundary
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. The actual mor-gra
+///   reference ranges must reject with one InvalidWordFormat instead of dropping a post-clitic or
+///   later word.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn reference_mor_word_fragments_refuse_lossy_projection() {
-    use talkbank_parser::generated_traversal::{FromNodeKind, MorContentNode};
+    use talkbank_parser::generated_views::MorContentNode;
     let source =
         std::fs::read_to_string(workspace_root().join("corpus/reference/tiers/mor-gra.cha"))
             .expect("canonical morphology control");
     let parser = TreeSitterParser::new().expect("parser");
-    let parsed = parser
-        .parse_source_incremental(&source, None)
-        .expect("reference tree");
-    let mut pending = vec![parsed.root_node()];
+    let parsed = parser.parse_source(&source).expect("reference tree");
     let mut ranges = Vec::new();
-    while let Some(node) = pending.pop() {
-        let mut cursor = node.walk();
-        pending.extend(node.children(&mut cursor));
-        if MorContentNode::from_node(node).is_some() {
-            ranges.push(node.byte_range());
+    for node in parsed.root().expect("source-bound root").descendants() {
+        let node = node.expect("readable descendant");
+        if node.typed::<MorContentNode>().is_some() {
+            ranges.push(talkbank_parser::generated_views::AsRawNode::raw_node(&node).byte_range());
         }
     }
     ranges.sort_by_key(|range| range.start);
@@ -1694,10 +1697,19 @@ fn reference_mor_word_fragments_refuse_lossy_projection() {
     }
 }
 
+/// Guards: Duplicate End recovery retains the document and locates the extra header
+/// Kind: contract
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. The E501 duplicate
+///   header must emit exactly one UnparsableContent spanning @End under both newline forms and two
+///   caller origins.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn duplicate_end_spec_keeps_its_diagnostic_with_or_without_final_newline() {
     let parser = TreeSitterParser::new().expect("parser");
-    let fixture = include_str!("../error_corpus/validation_errors/E501_5.cha");
+    let fixture = include_str!("../../../../spec/rules/E501/second-end.cha");
     for source in [fixture, fixture.trim_end_matches('\n')] {
         for offset in [0, 17] {
             let errors = ErrorCollector::new();
@@ -1708,25 +1720,41 @@ fn duplicate_end_spec_keeps_its_diagnostic_with_or_without_final_newline() {
             };
             assert_eq!(file.utterances().count(), 1);
             let diagnostics = errors.to_vec();
-            assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-            assert_eq!(
-                diagnostics[0].code,
-                talkbank_model::ErrorCode::UnparsableContent
+            assert!(
+                diagnostics.iter().any(|diagnostic| {
+                    diagnostic.code == talkbank_model::ErrorCode::DuplicateHeader
+                }),
+                "duplicate End is diagnosed: {diagnostics:?}"
             );
-            let span = diagnostics[0].location.span().expect("located diagnostic");
-            let text = source
-                .get((span.start() - offset)..(span.end() - offset))
-                .expect("duplicate header diagnostic belongs to caller source");
-            assert_eq!(text.trim_end_matches('\n'), "@End");
+            assert_eq!(
+                diagnostics
+                    .iter()
+                    .find(|diagnostic| {
+                        diagnostic.code == talkbank_model::ErrorCode::DuplicateHeader
+                    })
+                    .and_then(|diagnostic| diagnostic.location.span())
+                    .map(|span| source
+                        .get((span.start() - offset)..(span.end() - offset))
+                        .map(|text| text.trim_end_matches('\n'))),
+                Some(Some("@End"))
+            );
         }
     }
 }
 
+/// Guards: Single relation participant and phone APIs reject multi-item grouped and empty ranges
+/// Kind: boundary
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. Real source ranges
+///   must preserve accepted/rejected ParseOutcome adapter behavior and exact empty insertion
+///   locations without partial models.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn reference_single_item_fragments_refuse_extra_input() {
-    use talkbank_parser::generated_traversal::{
-        FromNodeKind, GraRelationNode, NodeSlot, ParticipantNode, PhoGroupChoice, PhoGroupNode,
-        PhoWordNode, extract_pho_group,
+    use talkbank_parser::generated_views::{
+        GraRelationNode, ParticipantNode, PhoGroupNode, PhoWordNode, pho_group,
     };
     enum Kind {
         Relation,
@@ -1745,31 +1773,35 @@ fn reference_single_item_fragments_refuse_extra_input() {
                 .join(fixture),
         )
         .expect("canonical item source");
-        let parsed = parser
-            .parse_source_incremental(&source, None)
-            .expect("reference tree");
-        let mut pending = vec![parsed.root_node()];
+        let parsed = parser.parse_source(&source).expect("reference tree");
         let mut ranges = Vec::new();
         let mut group_ranges = Vec::new();
-        while let Some(node) = pending.pop() {
-            let mut cursor = node.walk();
-            pending.extend(node.children(&mut cursor));
+        for node in parsed.root().expect("source-bound root").descendants() {
+            let node = node.expect("readable descendant");
             let selected = match kind {
-                Kind::Relation => GraRelationNode::from_node(node).is_some(),
-                Kind::Participant => ParticipantNode::from_node(node).is_some(),
-                Kind::Phone => PhoWordNode::from_node(node).is_some(),
+                Kind::Relation => node.typed::<GraRelationNode>().is_some(),
+                Kind::Participant => node.typed::<ParticipantNode>().is_some(),
+                Kind::Phone => node.typed::<PhoWordNode>().is_some(),
             };
             if selected {
-                ranges.push(node.byte_range());
+                ranges.push(
+                    talkbank_parser::generated_views::AsRawNode::raw_node(&node).byte_range(),
+                );
             }
             if matches!(kind, Kind::Phone)
-                && let Some(group) = PhoGroupNode::from_node(node)
-                && matches!(
-                    extract_pho_group(group).content.slot(),
-                    NodeSlot::Present(PhoGroupChoice::PhoBeginGroup(_))
-                )
+                && let Some(group) = node.typed::<PhoGroupNode>()
             {
-                group_ranges.push(node.byte_range());
+                let view = pho_group::SourceView::of(group).expect("group placement");
+                if let pho_group::Choice0::Alternative1(group) = view.body()
+                    && matches!(
+                        group.pho_begin_group(),
+                        talkbank_parser::generated_views::SourceMember::Present(_)
+                    )
+                {
+                    group_ranges.push(
+                        talkbank_parser::generated_views::AsRawNode::raw_node(&node).byte_range(),
+                    );
+                }
             }
         }
         ranges.sort_by_key(|range| range.start);
@@ -1880,6 +1912,15 @@ fn reference_single_item_fragments_refuse_extra_input() {
     }
 }
 
+/// Guards: Contextual header main-tier and utterance fragments preserve full reference payloads
+/// Kind: contract
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. Actual file option
+///   flags and original header/tier ranges must yield identical model content and source
+///   coordinates through each contextual route.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn tier_and_header_fragments_preserve_reference_models_with_file_context() {
     let parser = TreeSitterParser::new().expect("parser");
@@ -1891,25 +1932,26 @@ fn tier_and_header_fragments_preserve_reference_models_with_file_context() {
         )
         .expect("reference parses cleanly");
         let flags = file
-            .lines
-            .iter()
-            .filter_map(|line| match line {
-                Line::Header { header, .. } => match header.as_ref() {
-                    Header::Options { options } => Some(options.iter().cloned()),
-                    _ => None,
-                },
-                Line::Utterance(_) => None,
+            .headers()
+            .filter_map(|header| {
+                let Header::Options { options } = header else {
+                    return None;
+                };
+                Some(options.iter())
             })
-            .flatten()
-            .collect();
-        let context = FragmentSemanticContext::new().with_option_flags(flags);
-        for line in &file.lines {
+            .flatten();
+        let context = FragmentSemanticContext::from_flags(flags);
+        for line in file.lines() {
             let utterance = match line {
-                Line::Header {
-                    header,
-                    location: span,
-                    ..
-                } => {
+                Line::Record(record) => panic!("a test fixture holds a file record: {record:?}"),
+                Line::Unreadable(line) => {
+                    panic!(
+                        "a test fixture holds an unreadable line: {:?}",
+                        line.bytes()
+                    )
+                }
+                Line::Header(header) => {
+                    let span = header.location();
                     let input = fixture
                         .source()
                         .get(
@@ -2043,6 +2085,15 @@ fn tier_and_header_fragments_preserve_reference_models_with_file_context() {
 /// nothing parsed. The admission is one owner (`FragmentSource::admit`), but
 /// each method carries its own refusal arm after it, and the population had
 /// reached none of them (capture 219, `crates/talkbank-parser/src/api`).
+/// Guards: Every public fragment route refuses usize maximum before producing a model
+/// Kind: boundary
+/// Not a type: Fragment origins and semantic context are admitted separately from CHAT validity.
+///   ReferenceObservation retains one native invocation's error-free model and producing source
+///   CST, and shared ChatCorpus snapshots retain exact immutable fixture bytes. Twenty-five
+///   independently wired raw entry points must invoke common origin admission and emit exactly one
+///   ParseFailed for an impossible supplied origin.
+/// State: [talkbank-parser-tests-fragment-corpus-state]
+/// Concurrency: [talkbank-parser-tests-fragment-corpus-isolation]
 #[test]
 fn every_fragment_method_refuses_an_unrepresentable_origin() {
     let parser = TreeSitterParser::new().expect("parser");

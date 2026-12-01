@@ -14,15 +14,14 @@
 //!
 //! # The defect this exists to make unrepresentable
 //!
-//! Tauri runs an `async fn` command ON its async runtime. `UnifiedCache::open`
+//! Tauri runs an `async fn` command ON its async runtime. `CachePool::open`
 //! owned a runtime and called `block_on`; nesting runtimes panics; the panic
 //! unwound out of the command, so the IPC promise never settled and the UI
 //! waited forever. Chatter Desktop could not validate a single file for four
 //! weeks, across two releases, with the entire suite green.
 //!
 //! It stayed green because of a ratio rather than an oversight. The desktop
-//! suite has 19 tests and, before this file, exactly ONE of them entered a
-//! runtime. Every other test called the same functions on a plain thread,
+//! suite originally had only one test that entered a runtime. Every other test called the same functions on a plain thread,
 //! which is the one context where the bug does not reproduce. The old header
 //! of `validation_bridge.rs` said as much in its own words: it existed to
 //! exercise the Tauri code paths "without the Tauri runtime".
@@ -98,7 +97,8 @@ enum Coverage {
 ///
 /// `validate` is covered by `validation_bridge.rs`'s
 /// `a_run_starts_when_the_caller_is_driving_an_async_runtime`; the other two
-/// tested ones are in this file.
+/// tested ones are in this file. Durable export replacement is checked in both
+/// formats by `export_replaces_reports_only_with_admitted_sources`.
 const COMMAND_COVERAGE: &[(&str, Coverage)] = &[
     ("validate", Coverage::RuntimeTested),
     ("check_clan_available", Coverage::RuntimeTested),
@@ -107,7 +107,7 @@ const COMMAND_COVERAGE: &[(&str, Coverage)] = &[
         "cancel_validation",
         Coverage::Excused(
             "takes tauri::State, which has no constructor outside a running app; \
-             delegates to runtime-entered validation_session tests covering \
+             delegates to typed scripted validation_session contracts covering \
              pending/running ownership and stale cancellation",
         ),
     ),
@@ -131,6 +131,16 @@ const COMMAND_COVERAGE: &[(&str, Coverage)] = &[
     ),
 ];
 
+/// Guards: Registered desktop commands have exactly accounted runtime coverage dispositions
+/// Kind: contract
+/// Not a type: The exhaustive Coverage variant records one runtime disposition per registered
+///   command; actual Tauri registration and current source text supply the independent external
+///   inventory. The registered generate_handler invocation is independent Rust source text which
+///   must agree bidirectionally with the authored coverage/excuse table.
+/// State: Reads the actual runtime-selected checkout lib.rs; a fake registration list would merely
+///   restate the table under review.
+/// Concurrency: Read-only source input and a local coverage table; no process globals or shared
+///   mutable resources are changed.
 #[test]
 fn every_registered_command_is_runtime_tested_or_excused() {
     let registered = registered_commands();
@@ -160,54 +170,44 @@ fn every_registered_command_is_runtime_tested_or_excused() {
     }
 }
 
+/// Guards: Native CLAN availability lookup returns inside the Tauri runtime
+/// Kind: contract
+/// Not a type: Command wrappers enter Tauri runtime, while ReportInputs and staged
+///   destination/writer transitions retain admitted source identity and publish only a completed
+///   staged write. Actual host application lookup may return either boolean; completion under the
+///   real runtime is the adapter behavior being exercised.
+/// State: Actual host application discovery and Tauri runtime are required to exercise runtime
+///   nesting; no CLAN app is launched.
+/// Concurrency: The lookup only observes host state and enters the shared runtime; it writes no
+///   paths or global environment values.
 #[test]
 fn check_clan_available_answers_inside_a_runtime() {
     // The assertion is that it RETURNS, not what it returns: whether CLAN is
     // installed is a property of the machine, and pinning it would make this a
     // test of the test runner's host. What is being tested is that calling it
     // the way Tauri calls it does not panic.
-    let answered = tauri::async_runtime::block_on(async {
-        let _: bool = chatter_desktop_lib::commands::check_clan_available().await;
-        true
-    });
-    assert!(
-        answered,
-        "check_clan_available did not return under a runtime"
-    );
+    tauri::async_runtime::block_on(chatter_desktop_lib::commands::check_clan_available());
 }
 
-#[test]
-fn export_results_writes_inside_a_runtime() {
-    // `std::env::temp_dir()` rather than a `tempfile` dev-dependency, which is
-    // the idiom `validation_bridge.rs` already uses. Named per test so two
-    // tests cannot race on one path.
-    let dir = std::env::temp_dir().join("chatter-desktop-export-results-runtime");
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let out = dir.join("results.json");
-    let _ = std::fs::remove_file(&out);
+// Test concurrency src-tauri-tauri-command-runtime-isolation: each journey owns its paths. The
+// write-failure child receives only its explicit directory and resource limit; parent resources
+// and other tests remain independent.
 
-    let outcome = tauri::async_runtime::block_on(async {
-        chatter_desktop_lib::commands::export_results(
-            chatter_desktop_lib::protocol::commands::ExportResultsRequest {
-                results: "[]".to_string(),
-                format: chatter_desktop_lib::protocol::commands::ExportFormat::Json,
-                path: out.to_string_lossy().into_owned(),
-            },
-        )
-        .await
-    });
-
-    outcome.expect("export_results should succeed writing to a temp path");
-    assert!(
-        out.exists(),
-        "export_results reported success and wrote no file"
-    );
-    let _ = std::fs::remove_file(&out);
-}
+// Test state src-tauri-tauri-command-runtime-state: owned TempDir source/report populations and
+// the real Tauri async command exercise durable report publication. The size-limit contract
+// requires an isolated child shell/runtime with actual RLIMIT_FSIZE.
 
 /// The text export writes each file's label as the app showed it, failures
 /// without diagnostics included: the label has one owner, the frontend's
 /// `fileStatusLabel`.
+/// Guards: Durable text export includes displayed read-error and pending labels
+/// Kind: journey
+/// Not a type: ReportInputs discovers actual source identities, destination admission refuses
+///   aliases, and a consuming staged writer alone can publish completed output. The real UTF-8
+///   output must include the frontend-supplied labels for two source identities even when no
+///   diagnostic exists.
+/// State: [src-tauri-tauri-command-runtime-state]
+/// Concurrency: [src-tauri-tauri-command-runtime-isolation]
 #[test]
 fn text_export_writes_each_files_label_as_shown() {
     let directory = tempfile::tempdir().expect("export test directory");
@@ -241,6 +241,14 @@ fn text_export_writes_each_files_label_as_shown() {
 }
 
 /// Report admission protects valid inputs in both export formats.
+/// Guards: Both desktop export formats refuse source paths hard links and symlinks
+/// Kind: journey
+/// Not a type: ReportInputs discovers actual source identities, destination admission refuses
+///   aliases, and a consuming staged writer alone can publish completed output. Actual native
+///   inode/path aliases must be detected before writes, and each original source byte must survive
+///   the refused export.
+/// State: [src-tauri-tauri-command-runtime-state]
+/// Concurrency: [src-tauri-tauri-command-runtime-isolation]
 #[test]
 fn export_refuses_source_aliases_in_both_formats() {
     for format in [ExportFormat::Json, ExportFormat::Text] {
@@ -306,6 +314,14 @@ fn text_request(
     }
 }
 
+/// Guards: Rendered diagnostic text survives export while malformed requests preserve prior bytes
+/// Kind: journey
+/// Not a type: ReportInputs discovers actual source identities, destination admission refuses
+///   aliases, and a consuming staged writer alone can publish completed output. External JSON
+///   missing source/error/label fields must be refused before the real destination can replace an
+///   existing report.
+/// State: [src-tauri-tauri-command-runtime-state]
+/// Concurrency: [src-tauri-tauri-command-runtime-isolation]
 #[test]
 fn text_export_preserves_rendering_and_refuses_malformed_input_before_writing() {
     let directory = tempfile::tempdir().expect("export test directory");
@@ -350,6 +366,14 @@ fn text_export_preserves_rendering_and_refuses_malformed_input_before_writing() 
 
 /// Existing separate reports remain replaceable. Malformed payloads or lost
 /// source identity leave the previous report intact in either format.
+/// Guards: Both native report formats replace distinct output and preserve it on rejected input
+/// Kind: journey
+/// Not a type: ReportInputs discovers actual source identities, destination admission refuses
+///   aliases, and a consuming staged writer alone can publish completed output. Actual
+///   truncation/replacement, malformed JSON, missing source identity and preservation of unknown
+///   JSON fields require the durable native adapter.
+/// State: [src-tauri-tauri-command-runtime-state]
+/// Concurrency: [src-tauri-tauri-command-runtime-isolation]
 #[test]
 fn export_replaces_reports_only_with_admitted_sources() {
     use chatter_desktop_lib::errors::ExportError;
@@ -409,6 +433,14 @@ fn export_replaces_reports_only_with_admitted_sources() {
 /// Exercise actual filesystem write failures in a child so the size limit never
 /// affects the test runner or another test. The child still enters Tauri's runtime.
 #[cfg(unix)]
+/// Guards: Real size-limit write failures preserve old reports and absent destinations
+/// Kind: journey
+/// Not a type: ReportInputs discovers actual source identities, destination admission refuses
+///   aliases, and a consuming staged writer alone can publish completed output. Unix RLIMIT_FSIZE
+///   must interrupt the real staging writes in both formats without modifying a source or leaking a
+///   staged file.
+/// State: [src-tauri-tauri-command-runtime-state]
+/// Concurrency: [src-tauri-tauri-command-runtime-isolation]
 #[test]
 fn export_write_failure_preserves_reports() {
     const CHILD_DIRECTORY: &str = "CHATTER_EXPORT_LIMIT_TEST_DIRECTORY";
@@ -496,6 +528,15 @@ fn export_write_failure_preserves_reports() {
 /// Publication follows an existing symlink, preserves permissions and replaces
 /// one directory entry without modifying sibling hard links to the old report.
 #[cfg(unix)]
+/// Guards: Report publication follows symlinks preserves mode and leaves sibling hard links
+///   unchanged
+/// Kind: journey
+/// Not a type: ReportInputs discovers actual source identities, destination admission refuses
+///   aliases, and a consuming staged writer alone can publish completed output. Native rename and
+///   inode semantics determine symlink retention, 0640 permissions and the old sibling report bytes
+///   after publication.
+/// State: [src-tauri-tauri-command-runtime-state]
+/// Concurrency: [src-tauri-tauri-command-runtime-isolation]
 #[test]
 fn export_publication_preserves_links_and_permissions() {
     use std::os::unix::fs::PermissionsExt;

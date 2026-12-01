@@ -47,7 +47,7 @@ pub const RIGHT_DOUBLE_QUOTE: char = '\u{201D}';
 /// Conversation Analysis transcription. NOT a quotation character in
 /// CHAT despite its Unicode name.
 ///
-/// [tag]: https://talkbank.org/0info/manuals/CHAT.html#TAG_Marker
+/// [tag]: https://talkbank.org/0info/manuals/CHAT.html#Tag_Satellite_Marker
 pub const TAG_MARKER: char = '\u{201E}';
 
 /// `‡`, Unicode `DOUBLE DAGGER` (U+2021).

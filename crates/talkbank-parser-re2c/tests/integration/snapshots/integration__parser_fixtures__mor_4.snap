@@ -5,42 +5,7 @@ expression: tier
 tier_type: Mor
 items:
   - main:
-      pos: cconj
-      lemma: en
-  - main:
-      pos: pron
-      lemma: ze
-      features:
-        - Prs
-        - S3
-  - main:
-      pos: verb
-      lemma: gelen
-      features:
-        - Fin
-        - Pres
-        - S
-  - main:
-      pos: det
-      lemma: het
-      features:
-        - Def
-  - main:
-      pos: noun
-      lemma: water
-      features:
-        - Neut
-        - Acc
-  - main:
-      pos: adp
-      lemma: over
-  - main:
-      pos: det
-      lemma: de
-      features:
-        - Def
-  - main:
-      pos: noun
-      lemma: bloem
+      pos: adv
+      lemma: here
 terminator:
   type: period

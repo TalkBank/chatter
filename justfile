@@ -82,6 +82,31 @@ test-all: test-workspace test-spec
 # and the validation fixture corpus, so a break here stops the regeneration
 # every other gate depends on. It went untested by CI and by this justfile
 # until 2026-08-04.
+# The example-file specification: every page under spec/rules, spec/notation
+# and spec/gallery, judged with both parsers through the runner `chatter
+# validate` uses. It also runs inside `just test`; this is the fast loop for
+# someone editing examples (pages are read at run time, so editing one
+# recompiles nothing).
+[doc("Check every example page's claims with both parsers.")]
+examples:
+    cargo test --quiet -p talkbank-parser-tests --test integration example_specification -- --nocapture
+
+# The CHECK parity inventory against the newest real CLAN CHECK: every
+# fixture still draws the CHECK result its adjudication rests on. Run on every
+# new CLAN and before further Chatter refinement. Needs CHATTER_CLAN_RUN.
+[doc("Re-ground the CHECK parity inventory against the newest CLAN CHECK.")]
+check-grounding:
+    cargo test --quiet -p talkbank-parser-tests --test integration clan_check_grounding -- --ignored
+
+# The same examples against the newest real CLAN CHECK: every example Chatter
+# accepts must be accepted by CHECK too, or carry a reason in
+# spec/check-divergences.toml. CHECK is not authoritative, but it is the
+# first approximation every change is held to. Needs CHATTER_CLAN_RUN, the
+# file-mode CLAN wrapper; it fails, never skips, without it.
+[doc("Hold every example Chatter accepts to the newest CLAN CHECK.")]
+examples-check:
+    cargo test --quiet -p talkbank-parser-tests --test integration every_example_chatter_accepts_is_accepted_by_check -- --ignored --nocapture
+
 [doc("Run the spec workspace's own tests.")]
 test-spec:
     cargo test --manifest-path spec/Cargo.toml --workspace --locked
@@ -124,6 +149,12 @@ check-feature-off:
 coverage:
     cargo llvm-cov --workspace --summary-only
 
+# Authored CHAT examples, public fragments and reference journeys measured
+# against the source classes in scripts/coverage-scope.toml.
+[doc("Measure authored CHAT coverage into a new report directory.")]
+coverage-authored OUT:
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/measure_authored_coverage.py {{ quote(OUT) }}
+
 # Turn an llvm-cov export into an attribution worklist: which functions nothing
 # runs, which branches never declined, and how much of the coverage rests on
 # tests that FABRICATE their input rather than parsing CHAT.
@@ -150,31 +181,6 @@ check-coverage-attribution:
 # of which lines are uncovered). Opens the report when it finishes.
 coverage-html:
     cargo llvm-cov --workspace --html --open
-
-# The only test that runs BOTH parser backends over the real corpus, comparing
-# parsed MODELS rather than verdicts. Named here rather than left as a command
-# in a doc comment, because a test whose invocation is folklore is a test that
-# does not get run: this one had been `#[ignore]`d with a retired default corpus
-# path, so the two ways to invoke it were "wrong" and "not at all".
-#
-# Not in `test-all`: it needs an external corpus and reads every selected
-# file with two parsers. Set TALKBANK_DATA to supply the location.
-# It FAILS rather than skips when there is no corpus, since you only ever run it
-# on purpose.
-corpus-parse-equivalence:
-    cargo test -p talkbank-parser-re2c --test integration --release \
-        -- --ignored --nocapture full_corpus_parse_equivalence
-
-# Every test that needs a real corpus on disk, which is every `#[ignore]`d test in
-# the re2c integration binary. They are ignored because no CI runner has a
-# corpus, and a test that cannot run should be absent rather than green: before
-# this was made explicit, thirteen of them ran in the default suite and either
-# printed "Skipping" or worked on an empty input set, both of which cargo
-# reports as a pass.
-#
-# Requires TALKBANK_DATA, set to a directory holding the `*-data` corpus repos.
-corpus-tests:
-    cargo test -p talkbank-parser-re2c --test integration --release -- --ignored
 
 # Documentation gate: build the workspace docs with every rustdoc warning
 # (missing docs, broken intra-doc links, private-item links, redundant link
@@ -205,7 +211,16 @@ clippy:
     # every child ship, reported by rustc at warn level, into a maintainer's
     # transcript. A warning we intend to keep gets a scoped `#[allow]` naming
     # the reason, which is a decision in the source rather than noise in a log.
-    cargo clippy --workspace --all-targets --locked -- -D warnings
+    #
+    # STAGED (0.35.0): the workspace tables carry the full strict baseline,
+    # but the `pedantic` and `nursery` groups are not yet errors here. Their
+    # remaining findings are style and documentation (doc_markdown,
+    # must_use_candidate, missing_const_for_fn, too_many_lines and the like)
+    # and are being cleared after the release; the two clone lints those
+    # groups own stay denied. Everything else is an error: rustc warnings,
+    # Clippy's default groups, and every lint the tables deny. Remove the
+    # four staging flags when the cleanup lands.
+    cargo clippy --workspace --all-targets --locked -- -D warnings -A clippy::pedantic -A clippy::nursery -D clippy::redundant_clone -D clippy::implicit_clone
 
 # Format BOTH workspaces.
 #
@@ -259,11 +274,10 @@ actionlint:
 
 # Generate in staging and report stale grammar artifacts without rewriting them.
 #
-# The ONLY check that catches a stale `parser.c`. The traversal staleness guard
-# hashes `grammar-contract.json`, so a regeneration that changes only
-# `parser.c` passes it correctly; a tree-sitter version bump does exactly that.
-# A guard proves what it hashes. Needs `TREE_SITTER_DIR` (see
-# scripts/generate_grammar.py).
+# The ONLY check that catches a stale `parser.c`: the Rust build compiles
+# whatever `parser.c` is on disk, and `tree-sitter test` does not notice
+# either. Needs `TREE_SITTER_STOCK_CLI`, the upstream Tree-sitter executable
+# at the release `tree-sitter-version` pins (see scripts/generate_grammar.py).
 grammar-generate-check:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/generate_grammar.py --check
 
@@ -312,7 +326,8 @@ grammar-test:
 
 # Clippy over the spec workspace, which `just clippy` does not reach.
 clippy-spec:
-    cargo clippy --manifest-path spec/Cargo.toml --all-targets --locked -- -D warnings
+    # Staged like `clippy` above; remove the four flags with it.
+    cargo clippy --manifest-path spec/Cargo.toml --all-targets --locked -- -D warnings -A clippy::pedantic -A clippy::nursery -D clippy::redundant_clone -D clippy::implicit_clone
 
 # The model and re2c parser must keep compiling for wasm32 (no C toolchain).
 wasm-check:
@@ -381,8 +396,10 @@ ci-gate-sync:
 # compiled the same code four or five times (tests, clippy, a feature-off
 # build in its own target dir, and a second cargo workspace for spec/, each
 # a separate cargo unit sharing no artifacts): 10 to 13 minutes, run nine
-# times in one day. Clippy and the feature-off build are release-time now
-# (`release-lint`). Selected CI workflows share recipes checked by ci-gate-sync;
+# times in one day. The feature-off build is release-time (`release-lint`).
+# Clippy came back into the gate on 2026-11-24, once the strict lint baseline
+# (2026-11-20) was clean: a standard counts only when a tool fails on it, and
+# Clippy shares the build cache the tests then reuse. Selected CI workflows share recipes checked by ci-gate-sync;
 # a local pass does not prove hosted provisioning or another platform. Verify
 # CI on the exact candidate. `git rev-parse --git-dir`, never a literal `.git`:
 # in a worktree `.git` is a file.
@@ -431,8 +448,12 @@ gate:
     just actionlint
     just ci-gate-sync
     just python-tools-check
+    just strict-lints-check
+    just clippy
+    just clippy-spec
     just app-sync-check
     just doc-dates
+    just test-rubric
     just shellcheck
     just breaking-changelog-test
     just evidence-gate-test
@@ -441,12 +462,20 @@ gate:
     just release-verifier-test
     just verify-vendored-lexer
     just grammar-generate-check
+    just traversal-verify
     just node-types-check
     just grammar-test
     just wasm-check
     just deps-check
     just book
     just test-all
+    # CHECK, the first approximation every change is held to: the parity
+    # inventory re-grounded against the newest real CLAN CHECK, and every
+    # example Chatter accepts accepted by CHECK too, or a recorded reason.
+    # Local-only (hosted CI has no CLAN); both need CHATTER_CLAN_RUN and
+    # fail, never skip, without it.
+    just check-grounding
+    just examples-check
     gate_finish
 
 # Candidate admission, installer compatibility and executable publication-order
@@ -495,6 +524,14 @@ symbols-gen:
 doc-dates:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python -m unittest discover -s scripts -p test_check_doc_dates.py
     uv run --locked --project "{{ justfile_directory() }}/scripts" python {{ justfile_directory() }}/scripts/check_doc_dates.py --prospective
+# Every new or changed test carries the TalkBank test rubric (Guards, Kind,
+# Not a type, State, Concurrency): tests are a last resort, after a type or
+# typestate has been shown unable to hold the property. Tests from before the
+# policy are listed in test-rubric-baseline.tsv, a ratchet that only shrinks.
+# scripts/test_rubric.py is an exact copy of the TalkBank workspace checker;
+# never edit it here.
+test-rubric:
+    python3 {{ justfile_directory() }}/scripts/test_rubric.py check {{ justfile_directory() }} --baseline {{ justfile_directory() }}/test-rubric-baseline.tsv
 # Regenerate every artifact derived from spec/ (tests, fixtures, registries).
 #
 # One command for what used to be four hand-typed `cargo run --manifest-path`
@@ -510,7 +547,10 @@ doc-dates:
 # (traversal, node types, inventory, observation snapshot, ...). After any
 # change under grammar/, spec/ or the registries: `just regen`, then
 # `just test`, once.
-regen: symbols-gen grammar-gen form-markers-gen model-sources-gen node-types-gen traversal-gen conformance-gen schema-gen spec-gen check-mapping-gen
+regen: symbols-gen grammar-gen form-markers-gen model-sources-gen node-types-gen model-doc-grammar-gen traversal-gen schema-gen spec-gen check-mapping-gen
+
+model-doc-grammar-gen:
+    python3 scripts/generate_if_changed.py crates/talkbank-derive/references/chat-grammar-nodes.txt python3 scripts/check_chat_manual_anchors.py grammar
 
 grammar-gen:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/generate_grammar.py
@@ -523,21 +563,40 @@ node-types-gen:
 model-sources-gen:
     cargo run --quiet --manifest-path {{ justfile_directory() }}/spec/Cargo.toml -p generators --bin model_sources_gen
 
-# The generator reads current traversal source without compiling its stale consumer.
-conformance-gen:
-    uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/generate_if_changed.py crates/talkbank-parser-tests/src/conformance/inventory.rs cargo run --quiet -p talkbank-parser-tests --no-default-features --example gen_conformance_inventory -- --stdout
-
 # Refresh the schema before later builds embed it. Select only the generator:
 # the currency test in the same binary sees the old compile-time schema.
-# Its Rust target compiles parser-tests, so bootstrap its source inventory first.
-schema-gen: conformance-gen
+schema-gen:
     cargo test --quiet -p talkbank-transform --test integration generate_schema::generate::generate_chat_file_schema -- --exact --ignored
 
-# Both traversal artifacts, from clean source at the reviewed tsgu-revision.
-# The owning script admits source, builds locked dependencies, uses Cargo's
-# executable report, and stages both outputs before replacing changed bytes.
+# The typed views module and its vendored runtime, from the producer at
+# tsgu-revision (`TSGU_DIR`, no default). The script builds the producer's
+# tool, vendors `vendor/tsgu-kernel` and `vendor/tsgu-runtime`, writes the
+# module from the committed upstream Tree-sitter files with
+# `views --stock-files`, and verifies all three against one producer commit.
+# `views --stock` is avoided at this pin: it removes the grammar's generated
+# files before running upstream Tree-sitter and leaves them removed on failure.
 traversal-gen:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/regenerate_traversal.py
+
+# The committed views module and vendored runtime are of the pinned producer
+# commit, and no vendored file was edited (`vendor-runtime --verify --module`).
+# Needs `TSGU_DIR`, like `traversal-gen`; writes nothing.
+[doc("Verify the views module and vendored runtime against the pinned producer.")]
+traversal-verify:
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/regenerate_traversal.py --verify
+
+[doc("Check that the Chatter pin matches the current TSGU main commit.")]
+check-tsgu-current:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${TSGU_DIR:?TSGU_DIR must name the TSGU checkout}"
+    pinned=$(cat "{{ justfile_directory() }}/tsgu-revision")
+    latest=$(git -C "$TSGU_DIR" ls-remote --exit-code origin refs/heads/main | cut -f1)
+    if [[ "$pinned" != "$latest" ]]; then
+        printf 'Chatter pins TSGU %s. TSGU main is %s. Update the pin and regenerate.\n' "$pinned" "$latest" >&2
+        exit 1
+    fi
+    printf 'Chatter pins the current TSGU main commit %s.\n' "$latest"
 
 # The CHECK mapping inventory, `docs/audits/check-parity-audit.md`.
 #
@@ -570,31 +629,12 @@ spec-check:
 
 # What state is the spec system in? Derived from the same code the gates use.
 #
-# Answers the questions that used to need a grep: how many specs there are and
-# what they declare, how many examples are verified, how many are DEFERRED, how
-# many are deferred, the CLAN CHECK parity counts, and which gate
-# checks which artifact.
+# Answers the questions that used to need a grep: how many rule pages there
+# are and the status of each one's code, how many example files they hold,
+# the CLAN CHECK parity counts, and which gate checks what.
 [doc("What state is the spec system in?")]
 spec-status:
     {{ spec_run }} spec_status
-
-# Spec coverage: which codes have specs, which specs demonstrate their own
-# code, and which specs nothing distinguishes.
-#
-# The undemonstrated list is the one to act on: an entry declaring E316 means
-# the mined input does not parse, so the rule is unreachable and the fix is in
-# the parser; a specific other code usually means the fixture is simply wrong.
-[doc("Which codes have specs, and which specs demonstrate their own code.")]
-spec-coverage:
-    {{ spec_run }} coverage -- --errors --spec-dir {{ justfile_directory() }}/spec
-
-# Do the error specs' examples actually produce the codes they declare?
-#
-# Runs the live parser and validator over every example, which is the question
-# no amount of reading the spec files can answer.
-[doc("Do the error specs' examples produce the codes they declare?")]
-spec-validate-examples:
-    {{ spec_run }} validate_error_specs -- --check-codes
 
 # Which grammar node types does `corpus/reference/` actually exercise?
 #
@@ -710,11 +750,12 @@ book-tools-check:
 # "last changed" dates; its tests run first, and `verify` then proves the
 # rendered front page carries the same dates git reports, so a build in which
 # the preprocessor silently did not run cannot pass. Needs full git history.
-# mdbook runs with the book directory as its cwd (never `mdbook build book`
-# from the repo root): 0.4.x hands a preprocessor no cwd of its own, so the
-# `../scripts/...` command in book.toml only resolves from inside book/.
+# mdbook runs with the book directory as its cwd; book.toml resolves its
+# preprocessor command relative to that directory. Test discovery explicitly
+# supplies the scripts directory as the helper import root.
 book: book-tools-check
-    uv run --locked --project "{{ justfile_directory() }}/scripts" python -m unittest {{ justfile_directory() }}/scripts/test_mdbook_git_dates.py
+    python3 {{ justfile_directory() }}/scripts/check_chat_manual_anchors.py check
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python -m unittest discover -s {{ justfile_directory() }}/scripts -p test_mdbook_git_dates.py
     cd {{ justfile_directory() }}/book && PATH="{{ book_tools_bin }}:$PATH" mdbook build
     uv run --locked --project "{{ justfile_directory() }}/scripts" python {{ justfile_directory() }}/scripts/mdbook_git_dates.py verify --book-root {{ justfile_directory() }}/book --page introduction.md {{ justfile_directory() }}/book/build/index.html
     PATH="{{ book_tools_bin }}:$PATH" lychee --offline --root-dir {{ justfile_directory() }}/book/build {{ justfile_directory() }}/book/build
@@ -726,6 +767,13 @@ book-serve: book-tools-check
 # Gate receipts authorize exact pushed trees, including annotated tags.
 gate-receipts-test:
     bash scripts/test-gate-receipts.sh
+
+# The manifest half of the strict lint baseline (scripts/rust_strict_lints.toml):
+# both workspace roots declare it at least as strictly, and every member
+# inherits it. A crate that forgets `[lints] workspace = true`, or a level
+# quietly weakened, fails here before Clippy is reached.
+strict-lints-check:
+    python3 -I scripts/check_rust_strict_lints.py
 
 # Explicit acceptance checks for the owned uv development-tools project.
 python-tools-check:

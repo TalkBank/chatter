@@ -18,30 +18,18 @@ use crate::model::WriteChat;
 use serde::Deserialize;
 use talkbank_derive::{SemanticEq, SpanShift};
 
+use super::body::WordBody;
 use super::category::WordCategory;
 use super::content::{WordContent, WordText};
 use super::form::FormType;
 use super::language::WordLanguageMarker;
 use super::pos_tag::WordPosTag;
+use super::spelling::{SpellingConflict, WordSpelling};
 use super::suffix::WordSuffix;
 use super::untranscribed::UntranscribedStatus;
 use super::word_contents::WordContents;
+use super::written_body::WrittenWordBody;
 use crate::model::Bullet;
-
-/// A cached string value that is transparent to equality comparisons.
-///
-/// Used for memoization fields in derived-`PartialEq` structs. Two `CachedStr`
-/// values always compare equal regardless of their contents, so the cache
-/// never affects structural equality.
-#[derive(Clone, Debug, Default)]
-pub(super) struct CachedStr(pub(super) std::sync::OnceLock<smol_str::SmolStr>);
-
-impl PartialEq for CachedStr {
-    /// Always returns `true` so memoization never influences semantic equality.
-    fn eq(&self, _other: &Self) -> bool {
-        true // Derived from other fields; skip in equality
-    }
-}
 
 /// A word in a CHAT transcript with optional markers and internal structure.
 ///
@@ -83,7 +71,7 @@ impl PartialEq for CachedStr {
 /// Words participate in tier alignment with %mor, %pho, and other dependent
 /// tiers. **Do not hand-roll the walk or the filter.** Use
 /// [`walk_words`](crate::alignment::helpers::walk_words) to visit them and
-/// [`counts_for_tier`](crate::alignment::helpers::counts_for_tier) to decide
+/// [`TierWord::admit`](crate::alignment::helpers::TierWord::admit) to decide
 /// which ones a given tier domain aligns against.
 ///
 /// Deciding which words align splits into two questions, and only one of them
@@ -110,18 +98,8 @@ pub struct Word {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub word_id: Option<smol_str::SmolStr>,
 
-    /// Structured content breakdown.
-    ///
-    /// Uses a SmallVec-backed newtype - most words are simple (1 item)
-    /// or compounds (2-3 items).
-    content: WordContents,
-
-    /// Word category prefix.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub category: Option<WordCategory>,
-
-    /// At most one form or language marker in the word's `@` slot.
-    pub suffix: Option<WordSuffix>,
+    /// Authored body, its prefix, and derived lexical evidence.
+    body: WordBody,
 
     /// Part-of-speech tag ($adj, $n, $v, etc.).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -131,15 +109,20 @@ pub struct Word {
     ///
     /// When a %wor word has an inline bullet (e.g., `word •start_end•`), this field
     /// preserves the parsed bullet as a first-class entity with its span and timing data.
+    ///
+    /// A consumer timing a main tier in memory sets this field before
+    /// `MainTier::generate_wor_tier`. Set on a word, it is that word's time.
+    /// Set on a main-tier `xxx`, `yyy` or `www`, it is the time of that
+    /// untranscribed stretch and is generated as the stretch's own `%wor`
+    /// item, never as a word's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inline_bullet: Option<Bullet>,
-
-    /// Cached cleaned text (derived from `content`). Computed on first access.
-    #[serde(skip, default)]
-    #[semantic_eq(skip)]
-    #[span_shift(skip)]
-    pub(super) cached_cleaned_text: CachedStr,
 }
+
+// Keep the common word layout bounded on 64-bit builds. The inline body
+// makes a change to leaf storage a cost paid by every word.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<Word>() <= 34 * std::mem::size_of::<usize>());
 
 impl Word {
     /// Builds a plain word from nonempty lexical text. Both surface spelling
@@ -154,31 +137,71 @@ impl Word {
     /// let word = talkbank_model::Word::new(talkbank_model::Location::Unlocated, "");
     /// ```
     pub fn new(location: impl Into<crate::Location>, text: WordText) -> Self {
-        Self::from_parts(location, text)
+        Self::from_spelling(location.into(), WordSpelling::plain(text), None)
     }
 
     /// Construct from explicit structured content. Surface spelling and cleaned
     /// text are derived from this single owner; no temporary lexical text is
     /// needed. This does not certify CHAT validity or require spoken material.
     pub fn from_content(location: impl Into<crate::Location>, content: WordContents) -> Self {
-        Self {
-            location: location.into(),
-            word_id: None,
-            content,
-            category: None,
-            suffix: None,
-            part_of_speech: None,
-            inline_bullet: None,
-            cached_cleaned_text: CachedStr::default(),
-        }
+        Self::from_marked_content(location, content, None, None)
     }
 
-    /// Plain lexical construction enters the same structured-content owner.
-    fn from_parts(location: impl Into<crate::Location>, cleaned: WordText) -> Self {
-        Self::from_content(
-            location,
-            WordContents::new(smallvec::smallvec![WordContent::Text(cleaned)]),
+    /// Construct a word from its complete typed parts.
+    ///
+    /// An authored `@u` folds the written body into opaque phonetic material.
+    /// General builders can supply any model leaf and spelling admission
+    /// checks those leaves against the marker. Parser producers can use
+    /// [`Self::from_written_body`] with their already admitted pieces.
+    pub fn from_marked_content(
+        location: impl Into<crate::Location>,
+        content: WordContents,
+        category: Option<WordCategory>,
+        suffix: Option<WordSuffix>,
+    ) -> Self {
+        Self::from_spelling(
+            location.into(),
+            WordSpelling::authored(content, suffix),
+            category,
         )
+    }
+
+    /// Construct from written pieces admitted by a producer. The pieces have
+    /// no opaque phonetic leaf until the authored suffix selects that form.
+    pub fn from_written_body(
+        location: impl Into<crate::Location>,
+        body: WrittenWordBody,
+        category: Option<WordCategory>,
+        suffix: Option<WordSuffix>,
+    ) -> Self {
+        Self::from_spelling(
+            location.into(),
+            WordSpelling::written(body, suffix),
+            category,
+        )
+    }
+
+    pub(super) fn from_decoded_parts(
+        location: crate::Location,
+        content: WordContents,
+        category: Option<WordCategory>,
+        suffix: Option<WordSuffix>,
+    ) -> Self {
+        Self::from_spelling(location, WordSpelling::decoded(content, suffix), category)
+    }
+
+    fn from_spelling(
+        location: crate::Location,
+        spelling: WordSpelling,
+        category: Option<WordCategory>,
+    ) -> Self {
+        Self {
+            location,
+            word_id: None,
+            body: WordBody::new(spelling, category),
+            part_of_speech: None,
+            inline_bullet: None,
+        }
     }
 
     /// Derives the current CHAT spelling from typed structure.
@@ -188,57 +211,80 @@ impl Word {
     }
 
     /// Returns the typed elements that make up this word.
-    pub fn content(&self) -> &WordContents {
-        &self.content
+    pub fn content(&self) -> &[WordContent] {
+        self.body.content()
+    }
+
+    /// This word's elements as an owned, admitted [`WordContents`], for
+    /// building another word with the same spelling.
+    #[must_use]
+    pub fn contents(&self) -> WordContents {
+        self.body.contents()
     }
 
     /// Returns cleaned lexical text suitable for downstream NLP.
     ///
-    /// Computed from `content` by concatenating `Text` and `Shortening` elements.
-    /// Cached on first access via `OnceLock`, subsequent calls return a pointer.
+    /// The first access joins lexical contributions and classifies marker
+    /// spelling. Text inside CA segment-repetition delimiters (`↫…↫`)
+    /// remains in the typed body and is skipped in the cleaned projection.
     pub fn cleaned_text(&self) -> &str {
-        self.cached_cleaned_text
-            .0
-            .get_or_init(|| smol_str::SmolStr::new(self.compute_cleaned_text()))
+        self.body.cleaned().text()
     }
 
-    /// What this word's letters ARE: spelling, or a rendering of sound.
-    ///
-    /// Delegates to [`WordCategory::material`]. A word with NO category prefix
-    /// is plain orthography, and that is an answer rather than a default: the
-    /// absence of `&+`, `&-`, `&~` or `0` is exactly what makes it an ordinary
-    /// word.
+    /// Share the exact storage selected by cleaned-text projection.
+    pub(crate) fn shared_cleaned_text(&self) -> smol_str::SmolStr {
+        self.body.cleaned().shared_storage()
+    }
+
+    /// The authored category prefix, if present.
     #[must_use]
-    pub fn material(&self) -> crate::model::WordMaterial {
-        match &self.category {
-            Some(category) => category.material(),
-            None => crate::model::WordMaterial::Orthography,
-        }
+    pub const fn category(&self) -> Option<&WordCategory> {
+        self.body.category()
     }
 
-    /// Returns untranscribed marker classification, if any.
-    ///
-    /// Computed from content: returns `Some(...)` when cleaned text is "xxx", "yyy", or "www".
-    /// Reads the `OnceLock`-cached cleaned text rather than recomputing it.
-    ///
-    /// This used to delegate to `compute_untranscribed`, which calls
-    /// `compute_cleaned_text()` and so allocated a fresh `String` on every call:
-    /// measured 20.96 ns against 2.22 ns for the cached form. Ten call sites pay
-    /// it, several unconditionally per word, including `Serialize` (so every
-    /// `chatter to-json` over the corpus) and the `%mor` / `%wor` alignment
-    /// rules.
-    ///
-    /// Classification is not spoken-content or validity evidence. Cleaned text
-    /// includes shortening segments, so a shortening-only word can have one of
-    /// these spellings while still lacking spoken content. Validators inspect
-    /// typed content leaves independently.
+    /// The single authored form or language marker, if present.
+    #[must_use]
+    pub const fn suffix(&self) -> Option<&WordSuffix> {
+        self.body.suffix()
+    }
+
+    /// What this word's letters represent, independent of tier policy.
+    #[must_use]
+    pub const fn material(&self) -> crate::model::WordMaterial {
+        self.authored_role().material()
+    }
+
+    /// The role admitted with this body's written leaves and prefix.
+    #[must_use]
+    pub const fn authored_role(&self) -> &super::AuthoredWordRole {
+        self.body.role()
+    }
+
+    /// Marker evidence in the cleaned spelling, including on recovered or
+    /// prefixed material. Tier admission decides what the body can contribute.
     pub fn untranscribed(&self) -> Option<UntranscribedStatus> {
-        UntranscribedStatus::from_marker_text(self.cleaned_text())
+        self.marker_spelling().recognized()
+    }
+
+    /// Inspect the spelling evidence used by marker validation.
+    pub(crate) fn marker_spelling(&self) -> super::MarkerSpelling {
+        self.body.cleaned().marker_spelling()
+    }
+
+    /// Borrow the observed nonempty projection.
+    pub(crate) fn nonempty_cleaned_text(&self) -> Option<crate::model::NonEmptyStr<'_>> {
+        self.body.cleaned().admitted_text()
+    }
+
+    /// Borrow projected text after the untranscribed-marker policy.
+    pub(crate) fn lexical_cleaned_text(&self) -> Option<crate::model::NonEmptyStr<'_>> {
+        self.body.cleaned().lexical_text()
     }
 
     /// Sets an optional stable identifier used by alignment/metadata pipelines.
     ///
     /// This ID is treated as auxiliary metadata and does not participate in text rendering.
+    #[must_use]
     pub fn with_word_id(mut self, id: impl Into<smol_str::SmolStr>) -> Self {
         self.word_id = Some(id.into());
         self
@@ -248,8 +294,9 @@ impl Word {
     ///
     /// Invalidates cached lexical text. Surface spelling is always derived
     /// from the current structure and needs no separate update.
-    pub fn with_content(mut self, content: impl Into<WordContents>) -> Self {
-        self.replace_content(content.into());
+    #[must_use]
+    pub fn with_content(mut self, content: WordContents) -> Self {
+        self.replace_content(content);
         self
     }
 
@@ -258,53 +305,47 @@ impl Word {
     /// Build the replacement before calling this method; the word never
     /// exposes an intermediate empty content sequence during a rewrite.
     pub fn replace_content(&mut self, content: WordContents) {
-        self.content = content;
-        self.cached_cleaned_text = CachedStr::default();
+        self.body.replace(content);
     }
 
-    /// Replaces one typed content element and invalidates derived lexical text.
-    ///
-    /// Content mutation must pass through `Word`: mutating the collection
-    /// alone cannot know that this word's `cleaned_text` cache is now stale.
-    pub fn replace_content_at(&mut self, index: usize, item: WordContent) {
-        self.content.replace_at(index, item);
-        self.cached_cleaned_text = CachedStr::default();
+    /// Remove an existing word-level language marker during a tier rewrite.
+    pub(crate) fn clear_language_marker(&mut self) {
+        self.body.clear_language_marker();
     }
 
-    /// Sets the optional category prefix (for example fillers/fragments).
-    ///
-    /// Category prefixes are rendered before lexical content in CHAT surface order.
-    pub fn with_category(mut self, category: WordCategory) -> Self {
-        self.category = Some(category);
-        self
+    pub(super) fn normalize_structured_ca_omission(&mut self) {
+        self.body.normalize_ca_omission();
     }
 
-    /// Replace the complete `@` suffix with one explicit form or language marker.
-    pub fn with_suffix(mut self, suffix: WordSuffix) -> Self {
-        self.suffix = Some(suffix);
-        self
+    /// The phonetic leaf when spelling admission read this word as a phonetic
+    /// form (`tʃɛ:@u`), the decision its authored role is derived from.
+    pub(crate) const fn phonetic_leaf(&self) -> Option<&WordContent> {
+        self.body.phonetic_leaf()
+    }
+
+    pub(super) const fn spelling_conflict(&self) -> Option<SpellingConflict> {
+        self.body.conflict()
     }
 
     /// Borrow a form marker from the single suffix slot.
     pub fn form_type(&self) -> Option<&FormType> {
-        self.suffix.as_ref().and_then(WordSuffix::form_type)
+        self.suffix().and_then(WordSuffix::form_type)
     }
 
     /// Borrow a language marker from the single suffix slot.
     pub fn language_marker(&self) -> Option<&WordLanguageMarker> {
-        self.suffix.as_ref().and_then(WordSuffix::language_marker)
+        self.suffix().and_then(WordSuffix::language_marker)
     }
 
     /// Mutate only an existing language payload, preserving suffix exclusivity.
     pub fn language_marker_mut(&mut self) -> Option<&mut WordLanguageMarker> {
-        self.suffix
-            .as_mut()
-            .and_then(WordSuffix::language_marker_mut)
+        self.body.language_marker_mut()
     }
 
     /// Sets an optional part-of-speech tag (`$...`).
     ///
     /// The admitted payload preserves transcript spelling without imposing a vocabulary.
+    #[must_use]
     pub fn with_part_of_speech(mut self, pos: WordPosTag) -> Self {
         self.part_of_speech = Some(pos);
         self
@@ -313,57 +354,27 @@ impl Word {
     /// Sets an inline timing bullet parsed from `%wor`.
     ///
     /// Inline bullets are timing metadata only; lexical text continues to come from `content`.
-    pub fn with_inline_bullet(mut self, bullet: Bullet) -> Self {
+    #[must_use]
+    pub const fn with_inline_bullet(mut self, bullet: Bullet) -> Self {
         self.inline_bullet = Some(bullet);
         self
     }
 
-    /// Compute cleaned text by concatenating Text and Shortening content elements.
-    ///
-    /// This is the authoritative way to derive the cleaned (NLP-ready) text from
-    /// the word's structured `content`. It includes only lexical segments:
-    /// - `WordContent::Text`, base graphemes
-    /// - `WordContent::Shortening`, elided material restored (e.g., `som(e)` → `some`)
-    ///
-    /// All prosodic/analytical markers (lengthening, stress, CA elements, overlap
-    /// points, compound markers, underline markers) are excluded.
-    ///
-    /// # CA segment repetition (`↫`)
-    ///
-    /// The `↫` (U+21AB) CA delimiter is a *paired bracket* around a stuttered,
-    /// repeated segment that is NOT lexical material. Per the CHAT manual's
-    /// Disfluency Transcription chapter, "the ↫ brackets the repetition":
-    /// `↫b-b-b↫boy` is the word "boy" and `↫sch↫schaap` is "schaap". The pair may
-    /// also bracket a repeated *final* segment (`like↫ike-ike↫` -> "like"). Text
-    /// (and shortenings) appearing *between* a `↫ ... ↫` pair are therefore
-    /// excluded from the cleaned text. This is specific to `SegmentRepetition`;
-    /// every other CA delimiter (`∆` faster, `∇` slower, ...) wraps genuinely
-    /// spoken material whose enclosed text IS kept (`∆fast∆` -> "fast").
-    pub fn compute_cleaned_text(&self) -> String {
-        let mut result = String::new();
-        for part in self.lexical_parts() {
-            if let super::LexicalContribution::Spoken(text) = part.contribution() {
-                result.push_str(text);
-            }
-        }
-        result
-    }
-
     /// Inspect lexical contributions without losing the original typed leaves.
     ///
-    /// Unlike [`Self::cleaned_text`], this preserves compound/clitic boundaries
+    /// This view preserves compound and clitic boundaries
     /// and distinguishes repeated sounds from spoken lexical text. It does not
     /// parse raw spelling or infer morphology such as an apostrophe suffix.
     pub fn lexical_parts(&self) -> super::WordLexicalParts<'_> {
-        super::WordLexicalParts::new(self.content.as_slice())
+        super::WordLexicalParts::new(self.content())
     }
 
     /// Replaces content with one plain-text segment.
     ///
     /// Used by ASR-postprocess pipelines when substituting a word with a
     /// replacement text. Like [`Self::new`], accepts the typed lexical payload
-    /// rather than constructing it unchecked from a raw string. Sets content
-    /// to a single `Text` element and changes the derived spelling accordingly.
+    /// rather than constructing it unchecked from a raw string. Phonetic
+    /// forms retain their interpretation and derive their `@u` marker.
     /// JSON recovery payloads still require validation.
     ///
     /// ```compile_fail,E0308
@@ -372,8 +383,7 @@ impl Word {
     /// }
     /// ```
     pub fn replace_simple_text(&mut self, text: WordText) {
-        self.content = WordContents::new(smallvec::smallvec![WordContent::Text(text)]);
-        self.cached_cleaned_text = CachedStr::default();
+        self.replace_content(WordContents::single(WordContent::Text(text)));
     }
 
     /// Serializes this word to an owned CHAT string.
@@ -389,23 +399,125 @@ impl Word {
 mod tests {
     use super::*;
 
+    /// Guards: Word JSON rejects a simultaneous form and language suffix.
+    /// Kind: wire
+    /// Not a type: `WordSuffix` has disjoint form/language states, admitted lexical fields and
+    ///   private content mutation that withdraws its cleaned-text cache. Outside JSON can express a
+    ///   contradiction that the closed suffix enum forbids after admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn word_suffix_wire_refuses_conflicting_form_and_language() {
-        let word = Word::new(crate::Location::Unlocated, WordText::new("word").unwrap());
-        let mut wire = serde_json::to_value(word).unwrap();
+    fn word_suffix_wire_refuses_conflicting_form_and_language()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let word = Word::new(crate::Location::Unlocated, WordText::new("word")?);
+        let mut wire = serde_json::to_value(word)?;
         wire["form_type"] = serde_json::json!("b");
         wire["lang"] = serde_json::json!({ "type": "explicit", "code": "eng" });
         assert!(serde_json::from_value::<Word>(wire).is_err());
+        Ok(())
     }
 
+    /// Guards: A wire word with mismatched phonetic leaves and marker retains both fields and
+    ///   reports E212 after deserialization.
+    /// Kind: wire
+    /// Not a type: Admitted spelling variants bind the phonetic leaf and marker. External JSON
+    ///   can still disagree in either direction, so validation must see the submitted leaves.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn word_suffix_recovery_invalidity_survives_json() {
+    fn word_wire_retains_phonetic_spelling_conflicts() -> Result<(), serde_json::Error> {
+        use crate::validation::Validate;
+
+        let cases = [
+            (
+                r#"{"content":[{"type":"phonetic","content":"tʃɛ:"}]}"#,
+                "A phonetic word leaf requires an @u suffix",
+            ),
+            (
+                r#"{"content":[{"type":"text","content":"tʃɛ:"}],"form_type":"u"}"#,
+                "An @u word must contain one opaque phonetic leaf",
+            ),
+        ];
+        for (input, message) in cases {
+            let wire: serde_json::Value = serde_json::from_str(input)?;
+            let word: Word = serde_json::from_str(input)?;
+            let written = serde_json::to_value(&word)?;
+            assert_eq!(written["content"], wire["content"]);
+            assert_eq!(written["form_type"], wire["form_type"]);
+
+            let errors = crate::ErrorCollector::new();
+            word.validate(&crate::validation::ValidationContext::default(), &errors);
+            let format_errors: Vec<_> = errors
+                .into_vec()
+                .into_iter()
+                .filter(|error| error.code == crate::ErrorCode::InvalidWordFormat)
+                .map(|error| error.message)
+                .collect();
+            assert_eq!(format_errors, [message]);
+        }
+        Ok(())
+    }
+
+    /// Guards: A present but empty phonetic JSON leaf retains its wire shape and reports E251.
+    /// Kind: wire
+    /// Not a type: The successful phonetic spelling carries nonempty text. Actual incoming JSON
+    ///   can still supply an empty phonetic leaf with @u. It must enter recovery without losing
+    ///   the distinction between a present empty leaf and a missing leaf.
+    /// State: none, local wire bytes, model and diagnostics.
+    /// Concurrency: none, all inputs and outputs are owned by this case.
+    #[test]
+    fn empty_phonetic_wire_leaf_retains_shape_and_recovers_role() -> Result<(), serde_json::Error> {
+        use crate::model::{AuthoredWordRole, WordRecoveryKind};
+        use crate::validation::Validate;
+
+        let wire: serde_json::Value = serde_json::from_str(
+            r#"{"content":[{"type":"phonetic","content":""}],"form_type":"u"}"#,
+        )?;
+        let word: Word = serde_json::from_value(wire.clone())?;
+        assert!(
+            matches!(word.authored_role(), AuthoredWordRole::Recovery(role)
+            if role.kind() == WordRecoveryKind::EmptyPhonetic)
+        );
+        let written = serde_json::to_value(&word)?;
+        assert_eq!(written["content"], wire["content"]);
+        assert_eq!(written["form_type"], wire["form_type"]);
+
+        let errors = crate::ErrorCollector::new();
+        word.validate(&crate::validation::ValidationContext::default(), &errors);
+        let diagnostics = errors.into_vec();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|error| error.code == crate::ErrorCode::EmptyWordContentText)
+        );
+        assert!(
+            !diagnostics
+                .iter()
+                .any(|error| error.code == crate::ErrorCode::InvalidWordFormat)
+        );
+        Ok(())
+    }
+
+    /// Guards: Undeclared form payloads retain their spelling and one invalid-form finding through
+    ///   JSON.
+    /// Kind: wire
+    /// Not a type: `WordSuffix` has disjoint form/language states, admitted lexical fields and
+    ///   private content mutation that withdraws its cleaned-text cache. Recovery import preserves
+    ///   actual malformed bytes for contextual validation.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn word_suffix_recovery_invalidity_survives_json() -> Result<(), Box<dyn std::error::Error>> {
         use crate::validation::Validate;
         for payload in ["zz", "c@d", "c@s:spa", "@c"] {
-            let word = Word::new(crate::Location::Unlocated, WordText::new("word").unwrap())
-                .with_suffix(WordSuffix::Form(FormType::Undeclared(payload.to_owned())));
-            let wire = serde_json::to_value(word).unwrap();
-            let readback: Word = serde_json::from_value(wire).unwrap();
+            let word = Word::from_marked_content(
+                crate::Location::Unlocated,
+                WordContents::single(WordContent::Text(WordText::new("word")?)),
+                None,
+                Some(WordSuffix::Form(FormType::Undeclared(payload.to_owned()))),
+            );
+            let wire = serde_json::to_value(word)?;
+            let readback: Word = serde_json::from_value(wire)?;
             let errors = crate::ErrorCollector::new();
             readback.validate(&crate::validation::ValidationContext::default(), &errors);
             let diagnostics = errors.into_vec();
@@ -416,15 +528,26 @@ mod tests {
             assert_eq!(form_errors.len(), 1, "{payload}: {diagnostics:?}");
             assert!(form_errors[0].message.contains(payload));
         }
+        Ok(())
     }
 
+    /// Guards: Word JSON rejects POS text containing whitespace, suffix syntax, digits or
+    ///   non-ASCII.
+    /// Kind: wire
+    /// Not a type: `WordSuffix` has disjoint form/language states, admitted lexical fields and
+    ///   private content mutation that withdraws its cleaned-text cache. The outside string must be
+    ///   judged by its lexical admission edge.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn word_json_refuses_pos_payloads_that_change_chat_structure() {
+    fn word_json_refuses_pos_payloads_that_change_chat_structure()
+    -> Result<(), Box<dyn std::error::Error>> {
         let word = Word::new(
             crate::Location::Unlocated,
-            WordText::new("hello").expect("word"),
+            WordText::new("hello").map_err(|error| format!("word: {error:?}"))?,
         );
-        let original = serde_json::to_value(word).expect("word JSON");
+        let original =
+            serde_json::to_value(word).map_err(|error| format!("word JSON: {error:?}"))?;
         for payload in ["", "n v", "n\tv", "n\n@End", "n$adj", "n@f", "n1", "名"] {
             let mut wire = original.clone();
             wire["part_of_speech"] = serde_json::json!(payload);
@@ -433,65 +556,49 @@ mod tests {
                 "accepted POS payload {payload:?}"
             );
         }
+        Ok(())
     }
 
+    /// Guards: The shared replacement edge withdraws the warm spelling and marker evidence.
+    ///   Replacing a phonetic word still writes the retained phonetic suffix.
+    /// Kind: contract
+    /// Not a type: Borrowing prevents use of the old view after mutation. The private replacement
+    ///   edge still has to supply the renewed lexical value from the new spelling. The phonetic
+    ///   observation also crosses the CHAT writer.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn structured_content_constructor_derives_text_without_a_seed() {
-        let word = Word::from_content(
+    fn content_replacement_paths_invalidate_cleaned_text() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut edited = Word::new(
             crate::Location::Unlocated,
-            WordContents::new(smallvec::smallvec![
-                WordContent::Text(WordText::new("som").expect("text")),
-                WordContent::Shortening(
-                    crate::model::WordShortening::new("e").expect("shortening")
-                ),
-            ]),
+            crate::WordText::from(crate::word_text!("old")),
         );
-        assert_eq!(word.cleaned_text(), "some");
-        assert_eq!(word.to_chat(), "som(e)");
-        let empty = Word::from_content(
-            crate::Location::Unlocated,
-            WordContents::new(smallvec::smallvec![]),
-        );
-        assert_eq!(empty.cleaned_text(), "");
-        assert_eq!(empty.to_chat(), "");
-    }
+        assert_eq!(edited.cleaned_text(), "old");
+        edited.replace_content(WordContents::single(WordContent::Text(WordText::from(
+            crate::word_text!("whole"),
+        ))));
+        assert_eq!(edited.cleaned_text(), "whole");
 
-    /// Every public content-replacement path must invalidate the derived text
-    /// cache. Keeping the paths in one test makes additions visible beside the
-    /// complete mutation API rather than duplicating lexical behavior tests.
-    #[test]
-    fn content_replacement_paths_invalidate_cleaned_text() {
-        let mut indexed = Word::new(
-            crate::Location::Unlocated,
-            crate::WordText::from(crate::non_empty_literal!("old")),
+        edited.replace_simple_text(WordText::from(crate::word_text!("XXX")));
+        assert_eq!(edited.cleaned_text(), "XXX");
+        assert_eq!(
+            edited.untranscribed(),
+            Some(UntranscribedStatus::Unintelligible)
         );
-        assert_eq!(indexed.cleaned_text(), "old");
-        indexed.replace_content_at(
-            0,
-            WordContent::Text(WordText::new("indexed").expect("a non-empty literal")),
-        );
-        assert_eq!(indexed.cleaned_text(), "indexed");
-        indexed.replace_content(WordContents::new(smallvec::smallvec![WordContent::Text(
-            WordText::from(crate::non_empty_literal!("whole"))
-        ),]));
-        assert_eq!(indexed.cleaned_text(), "whole");
+        edited.replace_simple_text(WordText::from(crate::word_text!("ordinary")));
+        assert_eq!(edited.untranscribed(), None);
 
-        let mut simple = Word::new(
+        let mut phonetic = Word::from_marked_content(
             crate::Location::Unlocated,
-            crate::WordText::from(crate::non_empty_literal!("old")),
+            WordContents::single(WordContent::Text(WordText::from(crate::word_text!("tʃɛ:")))),
+            None,
+            Some(WordSuffix::Form(FormType::U)),
         );
-        assert_eq!(simple.cleaned_text(), "old");
-        simple.replace_simple_text(WordText::from(crate::non_empty_literal!("simple")));
-        assert_eq!(simple.cleaned_text(), "simple");
-
-        let warmed = Word::new(
-            crate::Location::Unlocated,
-            crate::WordText::from(crate::non_empty_literal!("old")),
-        );
-        assert_eq!(warmed.cleaned_text(), "old");
-        let replaced = warmed.with_content(vec![WordContent::Text(
-            WordText::new("builder").expect("a non-empty literal"),
-        )]);
-        assert_eq!(replaced.cleaned_text(), "builder");
+        assert_eq!(phonetic.cleaned_text(), "tʃɛ:");
+        phonetic.replace_simple_text(WordText::from(crate::word_text!("ŋ:")));
+        assert_eq!(phonetic.cleaned_text(), "ŋ:");
+        assert_eq!(phonetic.to_chat(), "ŋ:@u");
+        Ok(())
     }
 }

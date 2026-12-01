@@ -154,7 +154,7 @@ the tree.
 **Idea for CHAT:** A wrapper that no consumer matches could be inlined.
 
 **Caveat:** Inlining changes the CST shape, which changes the generated typed
-traversal, node-kind constants, conformance inventory, typed lowering in
+views, node-kind constants, typed lowering in
 `talkbank-parser`, queries and spec-derived trees. Evaluate each candidate
 against all of those consumers; this is a migration, not a local edit.
 

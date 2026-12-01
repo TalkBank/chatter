@@ -1,0 +1,12 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Child
+@ID:	eng|sample|CHI|||||Child|||
+*CHI:	the dog .
+%tim:	after lunch
+%foo:	unregistered label
+%gra:	1|2|DET 2|0|ROOT 3|2|PUNCTT
+%gra:	1|2|DET 2|0|ROOT 3|2|PUNCT
+%xmor:	co|unused .
+@End

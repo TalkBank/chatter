@@ -93,7 +93,7 @@ expression: snapshot
         "content": {
           "segments": [
             {
-              "text": "Constructs: x_dependent_tier (Phon %xmodsyl, %xphosyl, %xphoaln)",
+              "text": "Exercises canonical Phon syllabification and alignment tiers",
               "type": "text"
             }
           ]
@@ -122,8 +122,7 @@ expression: snapshot
           "data": {
             "items": [
               "ˈap"
-            ],
-            "tier_type": "Mod"
+            ]
           },
           "type": "Mod"
         },
@@ -131,14 +130,12 @@ expression: snapshot
           "data": {
             "items": [
               "ˈɑp"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         },
         {
           "data": {
-            "tier_type": "Modsyl",
             "words": [
               "ˈa:Np:C"
             ]
@@ -147,7 +144,6 @@ expression: snapshot
         },
         {
           "data": {
-            "tier_type": "Phosyl",
             "words": [
               "ˈɑ:Np:C"
             ]
@@ -203,8 +199,7 @@ expression: snapshot
           "data": {
             "items": [
               "ˈɑpəl"
-            ],
-            "tier_type": "Mod"
+            ]
           },
           "type": "Mod"
         },
@@ -212,14 +207,12 @@ expression: snapshot
           "data": {
             "items": [
               "ˈɑpow"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         },
         {
           "data": {
-            "tier_type": "Modsyl",
             "words": [
               "ˈɑ:Np:Oə:Nl:C"
             ]
@@ -228,7 +221,6 @@ expression: snapshot
         },
         {
           "data": {
-            "tier_type": "Phosyl",
             "words": [
               "ˈɑ:Np:Oo:Nw:C"
             ]
@@ -292,8 +284,7 @@ expression: snapshot
           "data": {
             "items": [
               "bɑˈlɔn"
-            ],
-            "tier_type": "Mod"
+            ]
           },
           "type": "Mod"
         },
@@ -301,14 +292,12 @@ expression: snapshot
           "data": {
             "items": [
               "ˈplɔm"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         },
         {
           "data": {
-            "tier_type": "Modsyl",
             "words": [
               "b:Oɑ:Nˈl:Oɔ:Nn:C"
             ]
@@ -317,7 +306,6 @@ expression: snapshot
         },
         {
           "data": {
-            "tier_type": "Phosyl",
             "words": [
               "ˈp:Ol:Oɔ:Nm:C"
             ]
@@ -386,8 +374,7 @@ expression: snapshot
             "items": [
               "ˈmœts",
               "ˈja"
-            ],
-            "tier_type": "Mod"
+            ]
           },
           "type": "Mod"
         },
@@ -396,14 +383,12 @@ expression: snapshot
             "items": [
               "ˈmʉst",
               "ˈjɛ"
-            ],
-            "tier_type": "Pho"
+            ]
           },
           "type": "Pho"
         },
         {
           "data": {
-            "tier_type": "Modsyl",
             "words": [
               "ˈm:Oœ:Nt:Cs:R",
               "ˈj:Oa:N"
@@ -413,7 +398,6 @@ expression: snapshot
         },
         {
           "data": {
-            "tier_type": "Phosyl",
             "words": [
               "ˈm:Oʉ:Ns:Ct:C",
               "ˈj:Oɛ:N"

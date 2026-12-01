@@ -1,8 +1,0 @@
-================================================================================
-language_suffix - Word with an opaque language suffix, @s:code or @s:code1+code2. The immediate suffix token has no code-list CST children. Candidate decoding belongs to its source-bound Rust adapter; registry validity is a later policy.
-================================================================================
-*CHI:	hao3@s:eng+zho .
-
---------------------------------------------------------------------------------
-
-(source_file (main_tier (star) speaker: (speaker) (colon) (tab) (tier_body content: (contents (content_item (base_content_item (word_with_optional_annotations word: (standalone_word (word_body (word_segment)) (word_lang_suffix))))) (whitespaces)) ending: (utterance_end (period) (newline)))))

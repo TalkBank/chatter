@@ -25,12 +25,12 @@
 
 // ANCHOR: book_imports
 use talkbank_model::model::TranscriptName;
-use talkbank_model::validation::{AlignmentValidation, ValidationPolicy};
-use talkbank_model::{ChatParser, ErrorCollector, RuleSelection};
-use talkbank_model::{DependentTier, ErrorSink, ParseError, ParseValidateOptions, WriteChat};
+use talkbank_model::{ChatParser, ErrorCollector, ParseRefusal, RuleSelection, SemanticEq};
+use talkbank_model::{ErrorSink, ParseError, ParseValidateOptions, WriteChat};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_re2c::Re2cParser;
-use talkbank_transform::json::to_json_pretty_validated;
+use talkbank_transform::JsonLayout;
+use talkbank_transform::json::to_json;
 use talkbank_transform::{
     PipelineError, ValidatedParseError, parse_and_validate, parse_and_validate_with_parser,
     parse_source_with_parser, parse_validated_with_parser,
@@ -54,30 +54,39 @@ const SAMPLE_WITH_MOR: &str = "\
 
 /// Book example: "Parsing and Validating a CHAT File" (simplest entry).
 // ANCHOR: book_parse
+/// Guards: The basic published recipe admits exactly its supplied CHI utterance.
+/// Kind: contract
+/// Not a type: The book includes these exact compiled recipe anchors. Parsed/validated/source-bound
+///   owners retain admission and computed evidence, so recipes borrow those results instead of
+///   repeating validation. The interface-only ErrorSink recipe is a const compile-time contract
+///   without a runtime test. The literal minimal transcript must produce one CHI turn through the
+///   ordinary validation entry point.
+/// State: none
+/// Concurrency: none
 #[test]
 fn book_parsing_and_validating_simplest() -> Result<(), PipelineError> {
-    let source = SAMPLE_MINIMAL.to_owned();
     let options = ParseValidateOptions::default().with_validation();
-    let chat_file = parse_and_validate(&source, options)?;
-
-    // These are observable recipe results, not a new validity proof.
-    let mut saw_speaker = false;
-    for utt in chat_file.utterances() {
-        let speaker = format!("{}", utt.main.speaker);
-        println!("Speaker: {speaker}");
-        assert!(!speaker.is_empty(), "speaker code should render non-empty");
-        saw_speaker = true;
-    }
-    assert!(
-        saw_speaker,
-        "minimal sample should contain at least one utterance"
-    );
+    let chat_file = parse_and_validate(SAMPLE_MINIMAL, options)?;
+    let mut utterances = chat_file.utterances();
+    let utterance = utterances.next().expect("minimal sample has speech");
+    assert_eq!(utterance.main.speaker.as_str(), "CHI");
+    assert!(utterances.next().is_none());
     Ok(())
 }
 // ANCHOR_END: book_parse
 
 /// Book example: "Parsing and Validating a CHAT File" (batch with reused parser).
 // ANCHOR: book_reuse_parser
+/// Guards: The reused-parser recipe admits both supplied transcript forms through each supported
+///   backend.
+/// Kind: contract
+/// Not a type: The book includes these exact compiled recipe anchors. Parsed/validated/source-bound
+///   owners retain admission and computed evidence, so recipes borrow those results instead of
+///   repeating validation. The interface-only ErrorSink recipe is a const compile-time contract
+///   without a runtime test. The literal minimal and MOR-bearing transcripts must retain actual
+///   utterances when one parser instance processes the batch.
+/// State: none
+/// Concurrency: none
 #[test]
 fn book_parsing_and_validating_with_parser() -> Result<(), Box<dyn std::error::Error>> {
     fn batch(parser: &impl ChatParser) -> Result<(), PipelineError> {
@@ -97,6 +106,15 @@ fn book_parsing_and_validating_with_parser() -> Result<(), Box<dyn std::error::E
 /// Book example: "Working with the Model", top-level participants,
 /// dependent-tier iteration, MorTier::items() accessor.
 // ANCHOR: book_model
+/// Guards: The model recipe exposes actual participant and morphology values.
+/// Kind: contract
+/// Not a type: The book includes these exact compiled recipe anchors. Parsed/validated/source-bound
+///   owners retain admission and computed evidence, so recipes borrow those results instead of
+///   repeating validation. The interface-only ErrorSink recipe is a const compile-time contract
+///   without a runtime test. The MOR-bearing sample must produce participant metadata and exactly
+///   co/hello and n/world lexical pairs.
+/// State: none
+/// Concurrency: none
 #[test]
 fn book_working_with_the_model() -> Result<(), PipelineError> {
     let chat_file = parse_and_validate(
@@ -104,25 +122,21 @@ fn book_working_with_the_model() -> Result<(), PipelineError> {
         ParseValidateOptions::default().with_validation(),
     )?;
 
-    let _participants = chat_file.all_participants();
-    assert!(
-        !chat_file.all_participants().is_empty(),
-        "sample should yield at least one participant"
+    assert!(!chat_file.all_participants().is_empty());
+    let morphology: Vec<_> = chat_file
+        .utterances()
+        .flat_map(|utterance| {
+            utterance.mor_tier().into_iter().flat_map(|mor| {
+                mor.items()
+                    .iter()
+                    .map(|item| (item.main.pos.to_string(), item.main.lemma.to_string()))
+            })
+        })
+        .collect();
+    assert_eq!(
+        morphology,
+        [("co".into(), "hello".into()), ("n".into(), "world".into())]
     );
-
-    let mut saw_mor_item = false;
-    for utt in chat_file.utterances() {
-        for entry in &utt.dependent_tiers {
-            if let DependentTier::Mor(mor_tier) = &entry.tier {
-                for item in mor_tier.items() {
-                    let _pos = format!("{}", item.main.pos);
-                    let _lemma = format!("{}", item.main.lemma);
-                    saw_mor_item = true;
-                }
-            }
-        }
-    }
-    assert!(saw_mor_item, "SAMPLE_WITH_MOR should expose mor items");
     Ok(())
 }
 // ANCHOR_END: book_model
@@ -130,11 +144,21 @@ fn book_working_with_the_model() -> Result<(), PipelineError> {
 /// Book example: "Serializing to CHAT", `WriteChat::to_chat_string()`
 /// convenience + the streaming `write_chat(&mut output)` form.
 // ANCHOR: book_chat
+/// Guards: The writer recipes emit consistent CHAT bytes from their retained model.
+/// Kind: wire
+/// Not a type: The book includes these exact compiled recipe anchors. Parsed/validated/source-bound
+///   owners retain admission and computed evidence, so recipes borrow those results instead of
+///   repeating validation. The interface-only ErrorSink recipe is a const compile-time contract
+///   without a runtime test. The owned-string and borrowed-output writer entry points must emit
+///   identical bytes containing the supplied CHI hello turn.
+/// State: none
+/// Concurrency: none
 #[test]
 fn book_serializing_to_chat() -> Result<(), Box<dyn std::error::Error>> {
-    let chat_file = parse_and_validate(
+    // Only a valid transcript is written: parse and validate first.
+    let chat_file = talkbank_transform::parse_valid(
         SAMPLE_MINIMAL,
-        ParseValidateOptions::default().with_validation(),
+        talkbank_model::model::TranscriptName::Anonymous,
     )?;
 
     let chat_text = chat_file.to_chat_string();
@@ -142,49 +166,58 @@ fn book_serializing_to_chat() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut output = String::new();
     chat_file.write_chat(&mut output)?;
-    assert!(output.starts_with("@UTF8"));
+    assert_eq!(output, chat_text);
+    assert!(output.contains("*CHI:\thello .\n"));
     Ok(())
 }
 // ANCHOR_END: book_chat
 
-/// Book example: "Serializing to JSON" via the schema-validated helper.
+/// Book example: "Serializing to JSON" from a validity proof.
 // ANCHOR: book_json
+/// Guards: The book's JSON recipe writes the valid transcript it was given, and only a valid one
+/// Kind: wire
+/// Not a type: The book includes these exact compiled recipe anchors. `to_json` takes the
+///   ValidChatFile that source admission returns, so the recipe cannot serialize an unvalidated
+///   model; that `ValidChatFile::from_json` reads the sample back, validated, to a semantically
+///   equal model is a fact of serde's bytes.
+/// State: none
+/// Concurrency: none
 #[test]
 fn book_serializing_to_json() -> Result<(), Box<dyn std::error::Error>> {
-    let chat_file = parse_and_validate(
-        SAMPLE_MINIMAL,
-        ParseValidateOptions::default().with_validation(),
-    )?;
-    let json = to_json_pretty_validated(&chat_file)?;
-    assert!(json.contains("\"speaker\""));
+    let parser = TreeSitterParser::new()?;
+    let valid = parse_source_with_parser(&parser, SAMPLE_MINIMAL)
+        .admit(TranscriptName::Anonymous, &talkbank_model::NullErrorSink)?
+        .into_valid_file();
+    let json = to_json(&valid, JsonLayout::Pretty)?;
+    let imported =
+        talkbank_model::validation::ValidChatFile::from_json(&json, TranscriptName::Anonymous)?;
+    assert!(imported.document().semantic_eq(valid.document()));
     Ok(())
 }
 // ANCHOR_END: book_json
 
-/// Book example: "Custom Error Handling", implementing the
-/// `ErrorSink` trait against the published `ParseError` shape.
-///
-/// SURVIVES: wire format, in the documentation sense. The assertion is that it
-/// COMPILES: a reader copying this out of the book gets code that builds
-/// against the current public API. A change to `ErrorSink`'s shape breaks this
-/// file, which is the point, and no runtime assertion would add to it.
 // ANCHOR: book_sink
-#[test]
-fn book_custom_error_handling() {
+// This interface-only recipe is a compile-time contract. It needs no runtime test.
+const _: () = {
     struct MyErrorHandler;
-
     impl ErrorSink for MyErrorHandler {
-        fn report(&self, _error: ParseError) {
-            // This interface-only recipe deliberately discards the diagnostic.
-        }
+        fn report(&self, _error: ParseError) {}
     }
-
     let _: &dyn ErrorSink = &MyErrorHandler;
-}
+};
 // ANCHOR_END: book_sink
 
 /// Both backends produce the same retained admission capability.
 // ANCHOR: book_peer_admission
+/// Guards: The checked recipe retains exactly its admitted speech and empty finding batch.
+/// Kind: contract
+/// Not a type: The book includes these exact compiled recipe anchors. Parsed/validated/source-bound
+///   owners retain admission and computed evidence, so recipes borrow those results instead of
+///   repeating validation. The interface-only ErrorSink recipe is a const compile-time contract
+///   without a runtime test. Both supported backends must admit the literal minimal transcript
+///   under full alignment policy with exactly one utterance and no emitted finding.
+/// State: none
+/// Concurrency: none
 #[test]
 fn book_checked_admission_with_either_backend() -> Result<(), Box<dyn std::error::Error>> {
     fn check(parser: &impl ChatParser) -> Result<(), ValidatedParseError> {
@@ -192,19 +225,14 @@ fn book_checked_admission_with_either_backend() -> Result<(), Box<dyn std::error
         let admitted = parse_validated_with_parser(
             parser,
             SAMPLE_MINIMAL,
-            ValidationPolicy::new(
-                RuleSelection::new(),
-                AlignmentValidation::IncludeTierAlignment,
-            ),
+            RuleSelection::new(),
             TranscriptName::Anonymous,
             &errors,
         )?;
         assert_eq!(admitted.document().utterances().count(), 1);
         // Keep this capability while validity is required. Editing requires
         // consuming it with into_unchecked() and validating again.
-        for diagnostic in errors.into_vec() {
-            eprintln!("{:?}", diagnostic);
-        }
+        assert!(errors.into_vec().is_empty());
         Ok(())
     }
     check(&TreeSitterParser::new()?)?;
@@ -215,6 +243,15 @@ fn book_checked_admission_with_either_backend() -> Result<(), Box<dyn std::error
 
 /// Source admission preserves bytes; malformed source stays explicit refusal.
 // ANCHOR: book_source_admission
+/// Guards: The source recipe preserves admitted bytes and retains the full rejected finding batch.
+/// Kind: contract
+/// Not a type: The book includes these exact compiled recipe anchors. Parsed/validated/source-bound
+///   owners retain admission and computed evidence, so recipes borrow those results instead of
+///   repeating validation. The interface-only ErrorSink recipe is a const compile-time contract
+///   without a runtime test. Both supported backends must retain the literal source on success and
+///   reject its missing-star derivative with the same emitted/owned parse diagnostics.
+/// State: none
+/// Concurrency: none
 #[test]
 fn book_source_admission_and_refusal() -> Result<(), Box<dyn std::error::Error>> {
     fn check(parser: &impl ChatParser) -> Result<(), ValidatedParseError> {
@@ -228,7 +265,7 @@ fn book_source_admission_and_refusal() -> Result<(), Box<dyn std::error::Error>>
         let outcome = parse_source_with_parser(parser, &malformed)
             .admit(TranscriptName::Anonymous, &rejected_diagnostics);
         match outcome {
-            Err(ValidatedParseError::Parse(product)) => {
+            Err(ValidatedParseError::Refused(ParseRefusal::ParseErrors(product))) => {
                 assert!(product.has_error_diagnostics());
                 assert_eq!(product.diagnostics(), rejected_diagnostics.into_vec());
             }
@@ -245,6 +282,15 @@ fn book_source_admission_and_refusal() -> Result<(), Box<dyn std::error::Error>>
 
 /// Book example: "Extracting `%mor` words in runs".
 // ANCHOR: book_mor_runs
+/// Guards: The extraction recipe retains positional run boundaries and replacement policy.
+/// Kind: policy
+/// Not a type: The book includes these exact compiled recipe anchors. Parsed/validated/source-bound
+///   owners retain admission and computed evidence, so recipes borrow those results instead of
+///   repeating validation. The interface-only ErrorSink recipe is a const compile-time contract
+///   without a runtime test. The supplied emphasis replacement pause and plain-word source must
+///   produce its four exact MOR runs and the same flattened MOR word sequence.
+/// State: none
+/// Concurrency: none
 #[test]
 fn book_extracting_mor_words_in_runs() -> Result<(), PipelineError> {
     use talkbank_model::alignment::helpers::PositionalDomain;

@@ -2,19 +2,9 @@
 
 use super::{Editor, SOURCE, URI};
 use serde_json::{Value, json};
-use tower_lsp::lsp_types::TextEdit;
 
 const PHO: &str = include_str!("../../../../corpus/reference/tiers/pho-groupings.cha");
 const SIN: &str = include_str!("../../../../corpus/reference/annotation/groups-sign.cha");
-
-fn published(editor: &Editor, version: i32) -> Value {
-    let notification = editor.message_matching(|message| {
-        message["method"] == "textDocument/publishDiagnostics"
-            && message["params"]["uri"] == URI
-            && message["params"]["version"] == version
-    });
-    notification["params"]["diagnostics"].clone()
-}
 
 fn change(editor: &mut Editor, version: i32, source: &str) {
     editor.send(
@@ -34,6 +24,11 @@ fn pull(editor: &mut Editor, id: u64, version: i32) -> Value {
     response["result"]["items"].clone()
 }
 
+/// Guards: PHO/MOD/SIN recovery remains source-bound and clears after repair across push, pull and feature requests.
+/// Kind: journey
+/// Not a type: private reader owners retain completed partial models, while malformed source bytes, recovery wording, editor ordering and transport geometry still require actual server execution.
+/// State: real servers use embedded phonology/sign references and explicit damaged group variants under LF and CRLF.
+/// Concurrency: [lsp-stdio-editor]
 #[test]
 fn phonology_recovery_edits_preserve_source_and_clear_on_repair() {
     let mut editor = Editor::start();
@@ -48,7 +43,7 @@ fn phonology_recovery_edits_preserve_source_and_clear_on_repair() {
             let control = control.replace('\n', ending);
             let broken = control.replacen(group, damaged, 1);
             editor.open(&control);
-            let baseline = published(&editor, 1);
+            let baseline = editor.diagnostics(1);
             assert!(
                 baseline
                     .as_array()
@@ -73,20 +68,18 @@ fn phonology_recovery_edits_preserve_source_and_clear_on_repair() {
             editor.send(json!({"jsonrpc":"2.0","id":11,"method":"textDocument/formatting",
                 "params":{"textDocument":{"uri":URI},"options":{"tabSize":4,"insertSpaces":false}}}));
             let formatting = editor.response(11);
-            assert!(formatting["error"].is_null(), "{formatting}");
-            let edits: Option<Vec<TextEdit>> =
-                serde_json::from_value(formatting["result"].clone()).unwrap();
-            if let Some(edits) = edits {
-                assert_eq!(edits.len(), 1);
-                let output = &edits[0].new_text;
-                for tier in broken.lines().filter(|line| line.starts_with('%')) {
-                    assert!(
-                        output.lines().any(|line| line == tier),
-                        "lost recovered tier: {formatting}"
-                    );
-                }
-            }
-            assert_eq!(published(&editor, 2), rejected);
+            // Formatting replaces the buffer, so it takes only an error-free
+            // model: a damaged buffer is refused at admission, and no
+            // replacement text is built from the recovered model.
+            assert_eq!(formatting["error"]["code"], -32602, "{formatting}");
+            assert!(
+                formatting["error"]["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("parse errors and must be fixed first")),
+                "{formatting}"
+            );
+            assert!(formatting.get("result").is_none(), "{formatting}");
+            assert_eq!(editor.diagnostics(2), rejected);
 
             change(&mut editor, 3, &control);
             assert_eq!(
@@ -94,25 +87,31 @@ fn phonology_recovery_edits_preserve_source_and_clear_on_repair() {
                 baseline,
                 "repair must clear recovery"
             );
-            assert_eq!(published(&editor, 3), baseline);
+            assert_eq!(editor.diagnostics(3), baseline);
             editor.close();
             editor.open(&control);
-            assert_eq!(published(&editor, 1), baseline, "fresh-open control");
+            assert_eq!(editor.diagnostics(1), baseline, "fresh-open control");
             editor.close();
         }
     }
-    editor.send(json!({"jsonrpc":"2.0","id":2,"method":"shutdown"}));
-    assert!(editor.response(2)["error"].is_null());
-    editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-    editor.expect_exit(0);
+    editor.shutdown(2).exit();
 }
 
+/// Guards: Formatting rejects source loss after recovery and resumes after repair.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual
+///   oops suffix must retain E316 and an invalid-params source-loss refusal with no edit, then
+///   return canonical no-edit output after full repair.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn formatting_refuses_unrepresented_source_after_edit() {
     let mut editor = Editor::start();
     editor.initialize();
     editor.open(SOURCE);
-    assert_eq!(published(&editor, 1), json!([]));
+    assert_eq!(editor.diagnostics(1), json!([]));
     // Same authored-source suffix mutation as the existing diagnostic control.
     let broken = format!("{SOURCE}oops");
     change(&mut editor, 2, &broken);
@@ -138,14 +137,15 @@ fn formatting_refuses_unrepresented_source_after_edit() {
         "refusal must not offer an edit"
     );
     assert!(
-        published(&editor, 2)
+        editor
+            .diagnostics(2)
             .as_array()
             .unwrap()
             .iter()
             .any(|d| d["code"] == "E316")
     );
     change(&mut editor, 3, SOURCE);
-    assert_eq!(published(&editor, 3), json!([]));
+    assert_eq!(editor.diagnostics(3), json!([]));
     editor.send(
         json!({"jsonrpc":"2.0","id":21,"method":"textDocument/formatting",
         "params":{"textDocument":{"uri":URI},"options":{"tabSize":4,"insertSpaces":false}}}),
@@ -157,12 +157,18 @@ fn formatting_refuses_unrepresented_source_after_edit() {
         "canonical source needs no edit"
     );
     editor.close();
-    editor.send(json!({"jsonrpc":"2.0","id":2,"method":"shutdown"}));
-    assert!(editor.response(2)["error"].is_null());
-    editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-    editor.expect_exit(0);
+    editor.shutdown(2).exit();
 }
 
+/// Guards: On-type formatting uses the current exact tier-prefix cursor after unsaved changes.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual LF
+///   and CRLF main dependent and emoji prefixes must insert a tab only at their end and withhold
+///   all listed completed malformed header and off-position cases.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn on_type_formatting_uses_exact_current_cursor_and_prefix() {
     let mut editor = Editor::start();
@@ -227,12 +233,18 @@ fn on_type_formatting_uses_exact_current_cursor_and_prefix() {
         }
         editor.close();
     }
-    editor.send(json!({"jsonrpc":"2.0","id":2,"method":"shutdown"}));
-    assert!(editor.response(2)["error"].is_null());
-    editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-    editor.expect_exit(0);
+    editor.shutdown(2).exit();
 }
 
+/// Guards: Surrogate-splitting or missing-line edits cannot publish a partially applied model.
+/// Kind: boundary
+/// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
+///   the server. The raw framed client deliberately supplies external messages; publication
+///   matching names the exact URI and producer version before any result comparison. The actual
+///   three invalid range batches must lose synchronization and clear publications until full
+///   replacement restores a clean canonical document.
+/// State: [lsp-server-child]
+/// Concurrency: [lsp-trace-isolation]
 #[test]
 fn invalid_change_coordinates_require_a_full_replacement() {
     let source = SOURCE.replace("@End", "@Comment:\t😀\n@End");
@@ -259,7 +271,7 @@ fn invalid_change_coordinates_require_a_full_replacement() {
         ),
     ] {
         editor.open(&source);
-        assert_eq!(editor.diagnostics(), json!([]));
+        assert_eq!(editor.diagnostics(1), json!([]));
         editor.send(json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
             "textDocument":{"uri":URI,"version":2},"contentChanges":[
                 {"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"text":"prefix"},
@@ -274,11 +286,7 @@ fn invalid_change_coordinates_require_a_full_replacement() {
             lost["error"]["code"], -32801,
             "invalid edit must lose synchronization: {lost}"
         );
-        let cleared = editor.message_matching(|message| {
-            message["method"] == "textDocument/publishDiagnostics"
-                && message["params"]["version"] == 2
-        });
-        assert_eq!(cleared["params"]["diagnostics"], json!([]));
+        assert_eq!(editor.diagnostics(2), json!([]));
         // A newer full replacement recovers, with no prefix or replacement
         // text from the refused batch leaking into the server's document.
         change(&mut editor, 3, &source);
@@ -295,8 +303,5 @@ fn invalid_change_coordinates_require_a_full_replacement() {
         );
         editor.close();
     }
-    editor.send(json!({"jsonrpc":"2.0","id":2,"method":"shutdown"}));
-    assert!(editor.response(2)["error"].is_null());
-    editor.send(json!({"jsonrpc":"2.0","method":"exit"}));
-    editor.expect_exit(0);
+    editor.shutdown(2).exit();
 }

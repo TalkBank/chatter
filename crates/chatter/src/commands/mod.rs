@@ -10,15 +10,15 @@
 //! - `fix` - Apply catalog fixes at exact byte spans
 //! - `cache` - Cache management (stats, clear)
 //! - `debug` - Debug-family commands
-//! - `list_checks` - `validate --list-checks` output
+//! - `list_checks` - `checks list` output
 //! - `new_file` - Create new minimal valid CHAT files
 //!
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 pub mod adjudicate;
 pub mod alignment;

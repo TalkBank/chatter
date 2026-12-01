@@ -47,8 +47,7 @@ pub struct GeneratedFile {
 
 /// Every artifact derived from the registry.
 ///
-/// The binary writes this list and the drift gate checks this list, so the two
-/// cannot describe different sets of files.
+/// The shared rendering step uses this list for both publication and currency.
 pub const OUTPUTS: &[GeneratedFile] = &[
     GeneratedFile {
         path: "crates/talkbank-model/src/generated/form_markers.rs",
@@ -128,7 +127,7 @@ fn type_doc(registry: &FormMarkerRegistry) -> Vec<String> {
         String::new(),
         format!("- [Special Form Markers]({MANUAL}#SpecialForm_Marker)"),
         String::new(),
-        "Per-marker anchors are on each variant below.".to_owned(),
+        "Variants link to their manual entries where available.".to_owned(),
     ]);
     lines
 }
@@ -138,11 +137,11 @@ fn render_variants(registry: &FormMarkerRegistry) -> String {
         .markers()
         .iter()
         .map(|row| {
-            let doc = crate::rust_source::doc_comment(&[
-                marker_summary(row),
-                String::new(),
-                format!("Reference: <{MANUAL}#{}>", row.manual_anchor),
-            ]);
+            let mut doc = vec![marker_summary(row)];
+            if let Some(anchor) = &row.manual_anchor {
+                doc.extend([String::new(), format!("Reference: <{MANUAL}#{anchor}>")]);
+            }
+            let doc = crate::rust_source::doc_comment(&doc);
             // A label-taking marker carries its label; a label-free one cannot,
             // so `@x:foo` has nowhere to put the `foo` and is rejected rather
             // than silently dropped.
@@ -168,14 +167,14 @@ fn render_from_payload(registry: &FormMarkerRegistry) -> String {
             LabelPolicy::Forbidden => {
                 let _ = writeln!(
                     forbidden_arms,
-                    "                {code} => Some(FormType::{}),",
+                    "                {code} => Some(Self::{}),",
                     row.variant
                 );
             }
             LabelPolicy::Required { .. } => {
                 let _ = writeln!(
                     required_arms,
-                    "                {code} => FormLabel::new(label).ok().map(FormType::{}),",
+                    "                {code} => FormLabel::new(label).ok().map(Self::{}),",
                     row.variant
                 );
             }
@@ -204,6 +203,11 @@ fn render_from_payload(registry: &FormMarkerRegistry) -> String {
     /// one misses, and corpus markers are already lowercase in essentially
     /// every case: this runs about a million times per corpus pass, once per
     /// form-marked word, and previously allocated a `String` every time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UndeclaredFormMarker`] when no registry row declares the
+    /// payload's code, or a label-taking code's label is not a valid label.
     pub fn from_payload(payload: FormMarkerPayload<'_>) -> Result<Self, UndeclaredFormMarker> {{
         let declared = match payload.label() {{
             None => {{
@@ -236,12 +240,12 @@ fn render_to_chat_marker(registry: &FormMarkerRegistry) -> String {
         .iter()
         .map(|row| match row.label {
             LabelPolicy::Forbidden => format!(
-                "            FormType::{} => Cow::Borrowed({}),",
+                "            Self::{} => Cow::Borrowed({}),",
                 row.variant,
                 quoted_ascii(row.marker.as_str())
             ),
             LabelPolicy::Required { .. } => format!(
-                "            FormType::{}(label) => Cow::Owned(format!(\"{}:{{label}}\")),",
+                "            Self::{}(label) => Cow::Owned(format!(\"{}:{{label}}\")),",
                 row.variant, row.marker
             ),
         })
@@ -254,12 +258,13 @@ fn render_to_chat_marker(registry: &FormMarkerRegistry) -> String {
     /// The exact inverse of [`FormType::from_payload`], because both are
     /// generated from the same registry rows: a marker cannot be readable and
     /// unwritable, or written under a code nothing parses.
+    #[must_use]
     pub fn to_chat_marker(&self) -> Cow<'static, str> {{
         match self {{
 {arms}
             // Verbatim, so a word carrying an undeclared marker serializes
             // back to exactly what was read.
-            FormType::Undeclared(text) => Cow::Owned(text.clone()),
+            Self::Undeclared(text) => Cow::Owned(text.clone()),
         }}
     }}"#
     )
@@ -440,11 +445,14 @@ pub fn render_book(registry: &FormMarkerRegistry) -> Result<String, RenderError>
         .markers()
         .iter()
         .map(|row| {
+            let gloss = cell(row.gloss.as_str());
+            let meaning = match &row.manual_anchor {
+                Some(anchor) => format!("[{gloss}]({MANUAL}#{anchor})"),
+                None => gloss,
+            };
             format!(
-                "| `{}` | [{}]({MANUAL}#{}) | {} |",
+                "| `{}` | {meaning} | {} |",
                 row.marker_display(),
-                cell(row.gloss.as_str()),
-                row.manual_anchor,
                 cell(&notes(row).join(", "))
             )
         })

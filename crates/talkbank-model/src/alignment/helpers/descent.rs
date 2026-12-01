@@ -160,7 +160,7 @@ fn measuring_verdict(kind: AtomicKind, domain: Option<TierDomain>) -> EntryDecis
 /// `%mor` does not morphologically analyse retraced material. Every other
 /// domain includes it, because the speaker did produce it.
 #[inline]
-fn retrace_verdict(domain: Option<TierDomain>) -> EntryDecision {
+const fn retrace_verdict(domain: Option<TierDomain>) -> EntryDecision {
     match domain {
         Some(TierDomain::Mor) => EntryDecision::Excluded,
         Some(TierDomain::Pho | TierDomain::Sin | TierDomain::Wor) | None => EntryDecision::Enter,
@@ -184,7 +184,7 @@ impl AtomicUnit<'_> {
     /// than on [`AtomicKind`] because both call sites already hold the unit;
     /// routing through a `kind()` accessor was a hop that existed only to
     /// reach this method.
-    pub(super) fn description(self) -> &'static str {
+    pub(super) const fn description(self) -> &'static str {
         match self {
             Self::Pho(_) => "phonological group",
             Self::Sin(_) => "sign group",
@@ -227,7 +227,7 @@ pub(super) struct Entered<'a> {
 impl<'a> Entered<'a> {
     /// The content to descend into.
     #[inline]
-    pub(super) fn content(self) -> &'a BracketedContent {
+    pub(super) const fn content(self) -> &'a BracketedContent {
         self.content
     }
 
@@ -281,10 +281,7 @@ impl<'a, A> Descent<'a, A> {
 /// traversal: nothing to enter and no position of its own. Callers reach this
 /// only from an arm that has already matched the container variants.
 #[inline]
-pub(super) fn descend<'a>(
-    structure: ContentStructure<'a>,
-    domain: Option<TierDomain>,
-) -> Descent<'a> {
+pub(super) fn descend(structure: ContentStructure<'_>, domain: Option<TierDomain>) -> Descent<'_> {
     match domain {
         None => descend_for::<Unscoped>(structure).map_atomic(|never| match never {}),
         Some(TierDomain::Mor) => descend_for::<Mor>(structure).map_atomic(|never| match never {}),
@@ -354,10 +351,10 @@ pub(super) fn descend_for<'a, D: TraversalDomain>(
 /// here rather than at four identical call sites; a unique borrow cannot be
 /// re-derived from the item, which is why the caller obtains it first.
 #[inline]
-pub(super) fn descend_mut<'a>(
-    container: Option<ContainerMut<'a>>,
+pub(super) fn descend_mut(
+    container: Option<ContainerMut<'_>>,
     domain: Option<TierDomain>,
-) -> Option<&'a mut BracketedContent> {
+) -> Option<&mut BracketedContent> {
     match container? {
         ContainerMut::Group(group) => {
             let (kind, annotations, content) = group.into_parts();

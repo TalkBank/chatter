@@ -14,15 +14,11 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Phonology>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Phonology_Tier>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Phonology_Tier>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Model_Phonology>
 
-mod cst;
-mod groups;
+pub(super) mod cst;
 
-#[cfg(test)]
-mod tests;
-
-pub use cst::{parse_mod_tier, parse_pho_tier};
+pub(in crate::parser) use cst::{parse_healthy_mod_envelope, parse_healthy_pho_envelope};

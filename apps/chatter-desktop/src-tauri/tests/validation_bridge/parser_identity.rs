@@ -4,6 +4,15 @@ use super::*;
 use chatter_desktop_lib::events::FrontendFileStatus;
 use talkbank_transform::ParserKind;
 
+/// Guards: Switching desktop parsers preserves independent durable cache miss and hit histories
+/// Kind: journey
+/// Not a type: ValidationConfig derives one parser-specific cache identity and ValidationRun admits
+///   the pool for that identity before streaming. The four actual Re2c/TreeSitter runs must
+///   independently miss then hit the native cache map for unchanged reference bytes.
+/// State: One owned temporary SQLite cache and committed reference source are needed to observe
+///   actual persistence across parser selections.
+/// Concurrency: The test owns its ValidationState and completes each stream before changing parser
+///   configuration.
 #[test]
 fn parser_toggle_reuses_only_its_own_cached_verdict() {
     let cache_dir = tempfile::tempdir().unwrap();
@@ -25,9 +34,11 @@ fn parser_toggle_reuses_only_its_own_cached_verdict() {
             validate_target_streaming_with_config(file.clone(), &bound(config, cache)).unwrap();
         let statuses: Vec<_> = events
             .iter()
-            .filter_map(|event| match event {
-                FrontendEvent::FileComplete { status, .. } => Some(status),
-                _ => None,
+            .filter_map(|event| {
+                let FrontendEvent::FileComplete { status, .. } = event else {
+                    return None;
+                };
+                Some(status)
             })
             .collect();
         assert_eq!(statuses.len(), 1);

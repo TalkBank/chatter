@@ -72,7 +72,16 @@ use crate::{ErrorCode, ErrorSink};
 
 /// Report `retrace` if the material it retraces contains no word at any depth.
 pub(super) fn report_if_no_words_retraced(retrace: &Retrace, errors: &impl ErrorSink) {
-    if contains_word(&retrace.content) {
+    // Content holding an unreadable stretch may hold words the parser could
+    // not read, so "no words" is unknowable there, not a finding (the
+    // stretch's E316 already marks it).
+    if contains_word(&retrace.content)
+        || retrace
+            .content
+            .content
+            .iter()
+            .any(|item| item.structure().holds_unreadable())
+    {
         return;
     }
 

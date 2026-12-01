@@ -1,15 +1,3 @@
-// Test code: the panic-family clippy lints are relaxed by policy
-// (assertions and fixture unwraps are the testing idiom); the
-// workspace [lints] table holds production code to deny.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented
-)]
-
 // Integration tests for the SemanticEq derive macro.
 //
 // The macro generates `impl crate::model::SemanticEq`, so we must bring
@@ -66,7 +54,7 @@ enum Resolution {
     Unknown,
 }
 
-/// Nested struct: outer contains an inner SemanticEq type.
+/// Nested struct: outer contains an inner `SemanticEq` type.
 #[derive(Debug, Clone, DeriveSemanticEq)]
 struct Inner {
     value: String,
@@ -94,6 +82,13 @@ enum Color {
 
 /// The two generated implementations must agree with an independent semantic
 /// partition, not merely agree with each other on a potentially wrong result.
+/// Guards: Generated equality and diff agree with an independent enum partition.
+/// Kind: contract
+/// Not a type: Equality and diff share one admitted Semantic field plan and preserve closed
+///   aggregate shapes. Eight runtime values across unit tuple and named shapes require correct
+///   semantic classification and left-context paths.
+/// State: none
+/// Concurrency: none
 #[test]
 fn generated_equality_and_diff_agree_across_all_enum_shapes() {
     let values = [
@@ -142,6 +137,13 @@ fn generated_equality_and_diff_agree_across_all_enum_shapes() {
     );
 }
 
+/// Guards: Struct and tuple diffs retain field paths while excluding skipped metadata.
+/// Kind: contract
+/// Not a type: Equality and diff share one admitted Semantic field plan and preserve closed
+///   aggregate shapes. Compiled named tuple unit and all-skipped fixtures require exact traversal
+///   paths context and empty semantic outcomes.
+/// State: none
+/// Concurrency: none
 #[test]
 fn generated_struct_diffs_preserve_field_paths_and_skipped_metadata() {
     let left = Word {
@@ -176,6 +178,7 @@ fn generated_struct_diffs_preserve_field_paths_and_skipped_metadata() {
         .collect();
     assert_eq!(paths, ["[0]", "[1]"]);
     assert!(Empty.semantic_diff(&Empty).is_empty());
+    assert!(Empty.semantic_eq(&Empty));
     let left = AllSkipped {
         span: Span::new(1, 2),
         cache_key: 1,
@@ -185,12 +188,20 @@ fn generated_struct_diffs_preserve_field_paths_and_skipped_metadata() {
         cache_key: 2,
     };
     assert!(left.semantic_diff(&right).is_empty());
+    assert!(left.semantic_eq(&right));
 }
 
 // ---------------------------------------------------------------------------
 // Task 2: Core SemanticEq tests (8 tests)
 // ---------------------------------------------------------------------------
 
+/// Guards: Equal semantic struct fields ignore different source spans.
+/// Kind: policy
+/// Not a type: Equality and diff share one admitted Semantic field plan and preserve closed
+///   aggregate shapes. Two Word fixtures differ only in skipped span and must remain semantically
+///   equal.
+/// State: none
+/// Concurrency: none
 #[test]
 fn simple_struct_equal() {
     let a = Word {
@@ -206,6 +217,13 @@ fn simple_struct_equal() {
     assert!(a.semantic_eq(&b));
 }
 
+/// Guards: Changing struct text produces semantic inequality.
+/// Kind: policy
+/// Not a type: Equality and diff share one admitted Semantic field plan and preserve closed
+///   aggregate shapes. The hello-to-world payload change must be observed while category and source
+///   span agree.
+/// State: none
+/// Concurrency: none
 #[test]
 fn simple_struct_not_equal_text() {
     let a = Word {
@@ -221,22 +239,13 @@ fn simple_struct_not_equal_text() {
     assert!(!a.semantic_eq(&b));
 }
 
-#[test]
-fn skip_field_ignored() {
-    // Same semantic fields, different skipped spans.
-    let a = Word {
-        text: "x".into(),
-        category: 42,
-        span: Span::new(0, 1),
-    };
-    let b = Word {
-        text: "x".into(),
-        category: 42,
-        span: Span::new(999, 1000),
-    };
-    assert!(a.semantic_eq(&b));
-}
-
+/// Guards: Changing an included category produces semantic inequality.
+/// Kind: policy
+/// Not a type: Equality and diff share one admitted Semantic field plan and preserve closed
+///   aggregate shapes. The same x text with categories one and two requires participation of the
+///   numeric field.
+/// State: none
+/// Concurrency: none
 #[test]
 fn non_skip_field_checked() {
     // Same text but different category (non-skipped) should differ.
@@ -253,42 +262,17 @@ fn non_skip_field_checked() {
     assert!(!a.semantic_eq(&b));
 }
 
-#[test]
-fn empty_struct_always_equal() {
-    assert!(Empty.semantic_eq(&Empty));
-}
-
-#[test]
-fn all_skipped_struct_always_equal() {
-    let a = AllSkipped {
-        span: Span::new(0, 10),
-        cache_key: 111,
-    };
-    let b = AllSkipped {
-        span: Span::new(50, 60),
-        cache_key: 999,
-    };
-    assert!(a.semantic_eq(&b));
-}
-
-#[test]
-fn enum_same_variant_equal() {
-    let a = Resolution::Single("eng".into());
-    let b = Resolution::Single("eng".into());
-    assert!(a.semantic_eq(&b));
-}
-
-#[test]
-fn enum_different_variant_not_equal() {
-    let a = Resolution::Single("eng".into());
-    let b = Resolution::Unknown;
-    assert!(!a.semantic_eq(&b));
-}
-
 // ---------------------------------------------------------------------------
 // Task 7: Nested/complex SemanticEq tests (5 bonus)
 // ---------------------------------------------------------------------------
 
+/// Guards: Nested equal payloads preserve equality despite outer skipped spans.
+/// Kind: contract
+/// Not a type: Equality and diff share one admitted Semantic field plan and preserve closed
+///   aggregate shapes. The recursive generated trait dispatch must accept equal Inner and label
+///   fields across different metadata spans.
+/// State: none
+/// Concurrency: none
 #[test]
 fn nested_struct_equal() {
     let a = Outer {
@@ -308,6 +292,13 @@ fn nested_struct_equal() {
     assert!(a.semantic_eq(&b));
 }
 
+/// Guards: Nested lexical changes propagate to outer semantic inequality.
+/// Kind: contract
+/// Not a type: Equality and diff share one admitted Semantic field plan and preserve closed
+///   aggregate shapes. The abc-to-xyz Inner value must be observed even when the outer label and
+///   metadata match.
+/// State: none
+/// Concurrency: none
 #[test]
 fn nested_struct_inner_differs() {
     let a = Outer {
@@ -327,6 +318,13 @@ fn nested_struct_inner_differs() {
     assert!(!a.semantic_eq(&b));
 }
 
+/// Guards: Equal tuple payloads produce semantic equality.
+/// Kind: contract
+/// Not a type: Equality and diff share one admitted Semantic field plan and preserve closed
+///   aggregate shapes. The generated tuple member access must compare both hello and five in
+///   declaration order.
+/// State: none
+/// Concurrency: none
 #[test]
 fn tuple_struct_equal() {
     let a = Pair("hello".into(), 5);
@@ -334,6 +332,13 @@ fn tuple_struct_equal() {
     assert!(a.semantic_eq(&b));
 }
 
+/// Guards: A changed tuple numeric field produces semantic inequality.
+/// Kind: contract
+/// Not a type: Equality and diff share one admitted Semantic field plan and preserve closed
+///   aggregate shapes. The generated tuple access must observe five versus six even when lexical
+///   text matches.
+/// State: none
+/// Concurrency: none
 #[test]
 fn tuple_struct_not_equal() {
     let a = Pair("hello".into(), 5);
@@ -341,6 +346,13 @@ fn tuple_struct_not_equal() {
     assert!(!a.semantic_eq(&b));
 }
 
+/// Guards: Unit enum equality distinguishes identical and different discriminants.
+/// Kind: contract
+/// Not a type: Equality and diff share one admitted Semantic field plan and preserve closed
+///   aggregate shapes. Compiled Red Green and Blue variants require equal same-kind and unequal
+///   cross-kind outcomes.
+/// State: none
+/// Concurrency: none
 #[test]
 fn enum_unit_variants_equal() {
     assert!(Color::Red.semantic_eq(&Color::Red));

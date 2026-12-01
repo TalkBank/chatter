@@ -20,7 +20,6 @@ use talkbank_model::alignment::helpers::{WordItem, walk_words};
 use talkbank_parser::TreeSitterParser;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    // A missing or unreadable checkout is reported as an error, not a panic.
     let root = talkbank_repo::root()?.as_path().to_owned();
     let mut files: Vec<PathBuf> = walkdir::WalkDir::new(&root)
         .into_iter()

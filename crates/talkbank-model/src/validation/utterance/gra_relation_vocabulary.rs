@@ -32,9 +32,8 @@
 //! what licenses treating the universal set as closed rather than as a
 //! recommendation.
 
-use crate::model::dependent_tier::DependentTier;
-use crate::model::{GrammaticalRelation, Utterance};
-use crate::{ErrorCode, ErrorSink, ParseError, Severity};
+use crate::model::{GraTier, GrammaticalRelation};
+use crate::{ErrorCode, ErrorSink, ParseError};
 
 /// Separates a Universal Dependencies head from its language-specific subtype.
 ///
@@ -96,6 +95,39 @@ const UNIVERSAL_RELATIONS: [&str; 37] = [
     "DEP",
 ];
 
+// The array type fixes cardinality. Constant evaluation also proves uniqueness,
+// so every executable uses a complete set without repeating this check at runtime.
+const _: () = {
+    let mut left = 0;
+    while left < UNIVERSAL_RELATIONS.len() {
+        let name = UNIVERSAL_RELATIONS[left].as_bytes();
+        assert!(!name.is_empty(), "empty universal relation");
+        let mut byte = 0;
+        while byte < name.len() {
+            assert!(
+                name[byte].is_ascii_uppercase(),
+                "universal relation must be uppercase ASCII"
+            );
+            byte += 1;
+        }
+        let mut right = left + 1;
+        while right < UNIVERSAL_RELATIONS.len() {
+            let a = UNIVERSAL_RELATIONS[left].as_bytes();
+            let b = UNIVERSAL_RELATIONS[right].as_bytes();
+            let mut byte = 0;
+            while byte < a.len() && byte < b.len() && a[byte] == b[byte] {
+                byte += 1;
+            }
+            assert!(
+                byte != a.len() || byte != b.len(),
+                "duplicate universal relation"
+            );
+            right += 1;
+        }
+        left += 1;
+    }
+};
+
 /// Split a relation label into its head and optional subtype.
 ///
 /// The split is at the FIRST separator only. A subtype may itself contain the
@@ -136,7 +168,7 @@ fn head_is_universal(head: &str) -> bool {
 /// legality does not depend on the tier's tree shape or on its cardinality
 /// agreeing with `%mor`, so this check is not suppressed when those fail;
 /// suppressing it would hide the label defect behind an unrelated one.
-pub(crate) fn check_gra_relation_vocabulary(utterance: &Utterance, errors: &impl ErrorSink) {
+pub(super) fn check_gra_relation_vocabulary(tier: &GraTier, errors: &impl ErrorSink) {
     // No taint check, and the paragraph above is why. One used to stand here,
     // reasoning that "a parse-tainted `%gra` tier may hold recovery output
     // rather than authored labels". It does not: a `%gra` relation the model
@@ -146,19 +178,15 @@ pub(crate) fn check_gra_relation_vocabulary(utterance: &Utterance, errors: &impl
     //
     // It cost real diagnostics in two shapes, both reproduced in review on
     // 2026-09-08. One rejected relation silenced every label error on the
-    // relations beside it. And on the canonical backend the `%gra` bit is also
-    // set by `taint_all_alignment_dependents`, so a malformed `%xfoo` line
-    // silenced the label errors of a `%gra` tier that parsed perfectly, which
-    // is exactly the "hide the label defect behind an unrelated one" this
-    // function's own doc forbids.
+    // relations beside it. And on the Tree-sitter backend the `%gra` bit was
+    // then also set for damage in any text or custom tier, so a malformed
+    // `%xfoo` line silenced the label errors of a `%gra` tier that parsed
+    // perfectly, which is exactly the "hide the label defect behind an
+    // unrelated one" this function's own doc forbids. (Since 0.35.0 tier
+    // damage taints only that tier's own domain, on both backends.)
 
-    for entry in &utterance.dependent_tiers {
-        let DependentTier::Gra(tier) = &entry.tier else {
-            continue;
-        };
-        for relation in tier.relations() {
-            report_if_not_universal(relation, tier.location, errors);
-        }
+    for relation in tier.relations() {
+        report_if_not_universal(relation, tier.location, errors);
     }
 }
 
@@ -168,7 +196,7 @@ fn report_if_not_universal(
     location: crate::Location,
     errors: &impl ErrorSink,
 ) {
-    let label = relation.relation.as_str();
+    let label = relation.relation().as_str();
     let (head, subtype) = split_label(label);
     if head_is_universal(head) {
         return;
@@ -185,12 +213,11 @@ fn report_if_not_universal(
     // own triple. A tier can hold dozens of relations and a corpus editor
     // fixing these by hand needs to know WHICH one, not just that one of them
     // is wrong.
-    let triple = format!("{}|{}|{}", relation.index, relation.head, label);
+    let triple = relation.to_string();
 
     errors.report(
         ParseError::at_location(
             ErrorCode::GraRelationHeadNotUniversal,
-            Severity::Error,
             location,
             format!(
                 "%gra relation {triple}: {what} is not a Universal Dependencies \
@@ -209,37 +236,53 @@ fn report_if_not_universal(
 mod tests {
     use super::*;
 
-    /// UD fixes the universal set at 37; a miscount silently changes the rule.
-    #[test]
-    fn universal_set_holds_exactly_thirty_seven_distinct_relations() {
-        let mut sorted = UNIVERSAL_RELATIONS;
-        sorted.sort_unstable();
-        let distinct = sorted.len() - sorted.windows(2).filter(|pair| pair[0] == pair[1]).count();
-        assert_eq!(
-            distinct, 37,
-            "the universal set must hold 37 distinct heads"
-        );
-    }
-
     /// `HEAD-SUBTYPE` splits into its two documented parts.
+    /// Guards: A hyphen separates the universal head from its subtype.
+    /// Kind: policy
+    /// Not a type: The fixed vocabulary proves its own cardinality and uniqueness at compilation
+    ///   while dynamic labels remain raw input. NMOD-POSS must split into its authored head and
+    ///   unrestricted subtype.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn split_label_separates_head_from_subtype() {
         assert_eq!(split_label("NMOD-POSS"), ("NMOD", Some("POSS")));
     }
 
     /// A label with no separator is all head, and carries no subtype.
+    /// Guards: A bare ROOT label retains no subtype.
+    /// Kind: policy
+    /// Not a type: The fixed vocabulary proves its own cardinality and uniqueness at compilation
+    ///   while dynamic labels remain raw input. A dynamic string without the separator must
+    ///   preserve its complete head.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn split_label_leaves_a_bare_head_without_a_subtype() {
         assert_eq!(split_label("ROOT"), ("ROOT", None));
     }
 
     /// A multi-part subtype stays whole: the split is at the first separator.
+    /// Guards: Additional hyphens remain inside the open subtype.
+    /// Kind: policy
+    /// Not a type: The fixed vocabulary proves its own cardinality and uniqueness at compilation
+    ///   while dynamic labels remain raw input. ACL-RELCL-EXTRA must preserve RELCL-EXTRA as one
+    ///   unrestricted suffix.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn split_label_splits_only_at_the_first_separator() {
         assert_eq!(split_label("ACL-RELCL-EXTRA"), ("ACL", Some("RELCL-EXTRA")));
     }
 
     /// Membership is case-insensitive, so a lower-case corpus is accepted.
+    /// Guards: Universal relation membership accepts both letter cases.
+    /// Kind: policy
+    /// Not a type: The fixed vocabulary proves its own cardinality and uniqueness at compilation
+    ///   while dynamic labels remain raw input. Lowercase nsubj and uppercase NSUBJ must select the
+    ///   same vocabulary entry.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn head_membership_ignores_case() {
         assert!(head_is_universal("nsubj"));
@@ -247,6 +290,13 @@ mod tests {
     }
 
     /// The three heads the corpora actually get wrong are all rejected.
+    /// Guards: The observed IOB PAD and PUNCTT misspellings are refused.
+    /// Kind: policy
+    /// Not a type: The fixed vocabulary proves its own cardinality and uniqueness at compilation
+    ///   while dynamic labels remain raw input. Dynamic malformed heads must fail membership even
+    ///   though their strings are representable.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn the_attested_defective_heads_are_not_universal() {
         assert!(!head_is_universal("IOB"));
@@ -255,6 +305,13 @@ mod tests {
     }
 
     /// Retired TalkBank labels are rejected: they occur nowhere in the corpora.
+    /// Guards: Retired relation heads remain outside the universal vocabulary.
+    /// Kind: policy
+    /// Not a type: The fixed vocabulary proves its own cardinality and uniqueness at compilation
+    ///   while dynamic labels remain raw input. Six obsolete label spellings must fail the same
+    ///   current membership admission.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn retired_talkbank_labels_are_not_universal() {
         for retired in ["SUBJ", "JCT", "COORD", "INCROOT", "POBJ", "MOD"] {

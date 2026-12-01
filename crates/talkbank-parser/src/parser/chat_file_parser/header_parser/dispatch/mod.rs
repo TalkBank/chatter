@@ -15,7 +15,7 @@
 //! sub-modules and in `tree_parsing/header/`.
 //!
 //! CHAT reference anchors:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
 
 mod gem;
 mod simple;
@@ -24,46 +24,25 @@ mod structured;
 
 pub(super) use simple::content_header;
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Severity};
-use crate::generated_traversal::{
-    AsRawNode, HeaderChoice, HeaderChoiceSourceView, SourceField, SourceSlice, SourceSlotView,
-    ThumbnailHeaderNode,
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::generated_views::{
+    AsRawNode, HeaderChoice, SourceBound, SourceSlice, ThumbnailHeaderNode,
 };
 use crate::model::Header;
 use crate::node_types::THUMBNAIL_HEADER;
 use crate::parser::node_span::span_of;
-use crate::parser::tree_parsing::parser_helpers::surface_displaced;
 use talkbank_model::ParseOutcome;
 
-/// Parse a header CST node into a typed `Header`.
-///
-/// Classifies `header_node` with source-bound extraction and routes a
-/// present concrete header to `dispatch_header_choice`.
+/// Refine the line's selected source directly to a concrete header kind.
+/// Header is a grammar supertype, so it has no native body of its own to walk.
 pub fn parse_header_node(
     header_node: SourceSlice<'_, '_>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<Header> {
-    let input = header_node.source();
-    let children = header_node.extract_header();
-    let outcome = match children.field_content().slot().view() {
-        SourceSlotView::Present(choice) => dispatch_header_choice(choice, errors),
-        // `dispatch_line` only routes a Present concrete `header` subtype node
-        // here, so these slots are unreachable in practice. The pre-migration
-        // code (supertypes mode of `resolve_header_node`) always produced a
-        // concrete (node, kind) pair and so had no error/missing path at this
-        // point either; preserve that by rejecting with NO new diagnostic (the
-        // whole-tree recovery backstop plus validation still cover any genuine
-        // recovery node).
-        SourceSlotView::Error(_) | SourceSlotView::Missing(_) | SourceSlotView::Unexpected(_) => {
-            ParseOutcome::rejected()
-        }
+    let Some(choice) = header_node.typed::<HeaderChoice>() else {
+        return ParseOutcome::rejected();
     };
-    // A self-classifying supertype extraction like `extract_header` never
-    // populates `unexpected` in practice (there is no separate grammar
-    // position it could fail to consume), but surface it anyway so every
-    // migrated carrier uses the SAME mechanism (see `surface_displaced`).
-    surface_displaced(&children.children().unexpected, "header", input, errors);
-    outcome
+    dispatch_header_choice(choice, errors)
 }
 
 /// Route a classified header to its per-kind LEVEL-1 logic.
@@ -76,89 +55,58 @@ pub fn parse_header_node(
 /// grammar change that adds a `header` subtype must add an arm here, which fails
 /// to compile until handled, so no header can be silently dropped.
 ///
-/// Each generated source-view variant retains its producer association.
-/// Migrated families receive the admitted `SourceBound` directly; transitional
-/// adapters split its node and source only at their existing leaf boundary.
+/// Each generated choice variant carries the source range already admitted
+/// by the line placement.
 fn dispatch_header_choice<'tree>(
-    choice: SourceField<'_, 'tree, '_, HeaderChoice<'tree>>,
+    choice: HeaderChoice<'tree, crate::generated_views::Bound<'_>>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<Header> {
-    // The adapters below keep other header families on their existing lowering
-    // API while bound participant, media, ID and scalar lowering retain source identity.
-    macro_rules! lower {
-        (bound $parse:path, $field:expr) => {
-            match crate::parser::typed_cst::read_source_field($field, errors) {
-                Some(bound) => $parse(bound, errors),
-                None => ParseOutcome::rejected(),
-            }
-        };
-        ($parse:path, $field:expr) => {
-            match crate::parser::typed_cst::read_source_field($field, errors) {
-                Some(bound) => $parse(bound.node(), bound.source(), errors),
-                None => ParseOutcome::rejected(),
-            }
-        };
-    }
-    match choice.view() {
+    match choice {
         // Marker-only headers (no node content used).
-        HeaderChoiceSourceView::NewEpisodeHeader(_) => ParseOutcome::parsed(Header::NewEpisode),
-        HeaderChoiceSourceView::BlankHeader(_) => ParseOutcome::parsed(Header::Blank),
+        HeaderChoice::NewEpisodeHeader(_) => ParseOutcome::parsed(Header::NewEpisode),
+        HeaderChoice::BlankHeader(_) => ParseOutcome::parsed(Header::Blank),
 
         // Structured headers (dedicated sub-parsers in tree_parsing/header/).
-        HeaderChoiceSourceView::LanguagesHeader(n) => lower!(bound structured::languages, n),
-        HeaderChoiceSourceView::ParticipantsHeader(n) => {
-            match crate::parser::typed_cst::read_source_field(n, errors) {
-                Some(bound) => structured::participants(bound, errors),
-                None => ParseOutcome::rejected(),
-            }
-        }
-        HeaderChoiceSourceView::IdHeader(n) => lower!(bound structured::id, n),
-        HeaderChoiceSourceView::MediaHeader(n) => {
-            match crate::parser::typed_cst::read_source_field(n, errors) {
-                Some(bound) => structured::media(bound, errors),
-                None => ParseOutcome::rejected(),
-            }
-        }
-        HeaderChoiceSourceView::TypesHeader(n) => lower!(bound structured::types, n),
+        HeaderChoice::LanguagesHeader(n) => structured::languages(n, errors),
+        HeaderChoice::ParticipantsHeader(n) => structured::participants(n, errors),
+        HeaderChoice::IdHeader(n) => structured::id(n, errors),
+        HeaderChoice::MediaHeader(n) => structured::media(n, errors),
+        HeaderChoice::TypesHeader(n) => structured::types(n, errors),
 
         // Special (mixed-shape) headers.
-        HeaderChoiceSourceView::CommentHeader(n) => lower!(bound special::comment, n),
-        HeaderChoiceSourceView::NumberHeader(n) => lower!(bound special::number, n),
-        HeaderChoiceSourceView::RecordingQualityHeader(n) => {
-            lower!(bound special::recording_quality, n)
-        }
-        HeaderChoiceSourceView::TranscriptionHeader(n) => lower!(bound special::transcription, n),
-        HeaderChoiceSourceView::BirthOfHeader(n) => lower!(bound special::birth_of, n),
-        HeaderChoiceSourceView::BirthplaceOfHeader(n) => lower!(bound special::birthplace_of, n),
-        HeaderChoiceSourceView::L1OfHeader(n) => lower!(bound special::l1_of, n),
-        HeaderChoiceSourceView::OptionsHeader(n) => lower!(bound special::options, n),
+        HeaderChoice::CommentHeader(n) => special::comment(n, errors),
+        HeaderChoice::NumberHeader(n) => special::number(n, errors),
+        HeaderChoice::RecordingQualityHeader(n) => special::recording_quality(n, errors),
+        HeaderChoice::TranscriptionHeader(n) => special::transcription(n, errors),
+        HeaderChoice::BirthOfHeader(n) => special::birth_of(n, errors),
+        HeaderChoice::BirthplaceOfHeader(n) => special::birthplace_of(n, errors),
+        HeaderChoice::L1OfHeader(n) => special::l1_of(n, errors),
+        HeaderChoice::OptionsHeader(n) => special::options(n, errors),
 
         // GEM headers.
-        HeaderChoiceSourceView::BgHeader(n) => lower!(bound gem::bg, n),
-        HeaderChoiceSourceView::EgHeader(n) => lower!(bound gem::eg, n),
-        HeaderChoiceSourceView::GHeader(n) => lower!(bound gem::g, n),
+        HeaderChoice::BgHeader(n) => gem::bg(n, errors),
+        HeaderChoice::EgHeader(n) => gem::eg(n, errors),
+        HeaderChoice::GHeader(n) => gem::g(n, errors),
 
         // Simple scalar headers.
-        HeaderChoiceSourceView::DateHeader(n) => lower!(bound simple::date, n),
-        HeaderChoiceSourceView::SituationHeader(n) => lower!(bound simple::situation, n),
-        HeaderChoiceSourceView::TapeLocationHeader(n) => lower!(bound simple::tape_location, n),
-        HeaderChoiceSourceView::TimeDurationHeader(n) => lower!(bound simple::time_duration, n),
-        HeaderChoiceSourceView::TimeStartHeader(n) => lower!(bound simple::time_start, n),
-        HeaderChoiceSourceView::LocationHeader(n) => lower!(bound simple::location, n),
-        HeaderChoiceSourceView::RoomLayoutHeader(n) => lower!(bound simple::room_layout, n),
-        HeaderChoiceSourceView::TranscriberHeader(n) => lower!(bound simple::transcriber, n),
-        HeaderChoiceSourceView::WarningHeader(n) => lower!(bound simple::warning, n),
-        HeaderChoiceSourceView::ActivitiesHeader(n) => lower!(bound simple::activities, n),
-        HeaderChoiceSourceView::BckHeader(n) => lower!(bound simple::bck, n),
-        HeaderChoiceSourceView::PageHeader(n) => lower!(bound simple::page, n),
-        HeaderChoiceSourceView::VideosHeader(n) => lower!(bound simple::videos, n),
-        HeaderChoiceSourceView::THeader(n) => lower!(bound simple::t, n),
-        HeaderChoiceSourceView::UnsupportedHeader(n) => {
-            simple::unsupported(n.raw_node(), n.source(), errors)
-        }
+        HeaderChoice::DateHeader(n) => simple::date(n, errors),
+        HeaderChoice::SituationHeader(n) => simple::situation(n, errors),
+        HeaderChoice::TapeLocationHeader(n) => simple::tape_location(n, errors),
+        HeaderChoice::TimeDurationHeader(n) => simple::time_duration(n, errors),
+        HeaderChoice::TimeStartHeader(n) => simple::time_start(n, errors),
+        HeaderChoice::LocationHeader(n) => simple::location(n, errors),
+        HeaderChoice::RoomLayoutHeader(n) => simple::room_layout(n, errors),
+        HeaderChoice::TranscriberHeader(n) => simple::transcriber(n, errors),
+        HeaderChoice::WarningHeader(n) => simple::warning(n, errors),
+        HeaderChoice::ActivitiesHeader(n) => simple::activities(n, errors),
+        HeaderChoice::BckHeader(n) => simple::bck(n, errors),
+        HeaderChoice::PageHeader(n) => simple::page(n, errors),
+        HeaderChoice::VideosHeader(n) => simple::videos(n, errors),
+        HeaderChoice::THeader(n) => simple::t(n, errors),
+        HeaderChoice::UnsupportedHeader(n) => simple::unsupported(n.raw_node(), n.source(), errors),
 
         // Grammar recognition does not imply supported model semantics.
-        HeaderChoiceSourceView::ThumbnailHeader(n) => thumbnail(n, errors),
+        HeaderChoice::ThumbnailHeader(n) => thumbnail(n, errors),
     }
 }
 
@@ -167,14 +115,13 @@ fn dispatch_header_choice<'tree>(
 /// The grammar recognizes this declaration, but no supported model variant
 /// exists. Keep its diagnostic bound to the admitted node's own source.
 fn thumbnail<'tree>(
-    typed: SourceField<'_, 'tree, '_, ThumbnailHeaderNode<'tree>>,
+    typed: SourceBound<'tree, '_, ThumbnailHeaderNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<Header> {
     let node = typed.raw_node();
     let input = typed.source();
     errors.report(ParseError::new(
         ErrorCode::UnknownHeader,
-        Severity::Error,
         DiagnosticLocation::new(span_of(node)),
         ErrorContext::new(input, span_of(node), THUMBNAIL_HEADER),
         "Unsupported @Thumbnail header",

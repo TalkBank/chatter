@@ -6,7 +6,7 @@
 //! model validation, and `%gra` alignment code.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier>
 /// Part-of-speech categories, stems, and features.
 pub mod analysis;
@@ -22,8 +22,13 @@ pub mod word;
 #[cfg(test)]
 mod tests;
 
-pub use analysis::{MorFeature, MorFeatureShapeError, MorStem, PosCategory, clan_to_ud_upos};
-pub use chunk::{MorChunk, MorChunkKind};
+pub use analysis::{
+    FlatFeature, FlatFeatureRefusal, KeyedFeature, KeyedFeatureRefusal, LexedMorRefusal,
+    MorFeature, MorFeatureRef, MorFeatureRefusal, MorFeatures, MorFeaturesRefusal, MorStem,
+    MorStemRefusal, PosCategory, PosCategoryLiteral, PosCategoryRefusal, PosHead, PosSubcategory,
+    admit_lexed, clan_to_ud_upos, unlexed_mor_item, unterminated_mor_body,
+};
+pub use chunk::{MorChunk, MorChunkKind, MorChunkPosition};
 pub use item::Mor;
 pub use tier::{
     AttachmentRelation, BlockChunk, CoordinatedMutationError, HostRedirects, ItemTarget, MorTier,

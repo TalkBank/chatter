@@ -4,15 +4,45 @@ use std::collections::BTreeMap;
 use talkbank_model::SemanticEq;
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::{
-    chat_corpus::ChatCorpus, repo_paths::workspace_root, test_error::strict_parse,
+    chat_corpus::{ChatCorpus, ChatFixture},
+    repo_paths::workspace_root,
+    test_error::strict_valid,
 };
 use talkbank_transform::adjudication::{
     AdjudicationError, OperatorDecision, PendingAdjudications, PendingEntry, PendingKindData,
-    ScriptedPrompter, run_adjudication,
+    ScriptedPrompter,
 };
 use talkbank_transform::speaker_id::{
     DecisionEngine, InsertedRoleSpec, OverrideFile, SpeakerAction,
 };
+
+/// One immutable admitted clock observation keeps pure decision matrices deterministic.
+fn run_adjudication(
+    pending: &mut PendingAdjudications,
+    overrides: &mut OverrideFile,
+    prompter: impl talkbank_transform::adjudication::Prompter,
+    operator: String,
+) -> Result<talkbank_transform::adjudication::AdjudicationOutcome, AdjudicationError> {
+    static INSTANT: std::sync::OnceLock<talkbank_transform::recorded_time::RecordedTime> =
+        std::sync::OnceLock::new();
+    let instant = *INSTANT.get_or_init(|| {
+        "2026-01-15T17:30:00Z"
+            .parse()
+            .expect("authored recorded instant")
+    });
+    talkbank_transform::adjudication::run_adjudication_at(
+        pending, overrides, prompter, operator, instant,
+    )
+}
+
+fn reference<'corpus>(corpus: &'corpus ChatCorpus, relative: &str) -> &'corpus ChatFixture {
+    let path = workspace_root().join("corpus/reference").join(relative);
+    corpus
+        .fixtures()
+        .iter()
+        .find(|fixture| fixture.path() == path)
+        .expect("committed reference")
+}
 
 fn choose_mother_role() -> OperatorDecision {
     OperatorDecision::ChooseRole {
@@ -28,16 +58,48 @@ fn choose_mother_role() -> OperatorDecision {
     }
 }
 
+// Test concurrency talkbank-parser-tests-adjudication-corpus-isolation: canonical corpus and
+// marker-specific mapping owners initialize once and remain immutable. Every queue replay owns its
+// pending and override values. Native contract files are independently owned and written only
+// after prior observations complete.
+
+/// Guards: Current decision bytes preserve each source backed operator choice
+/// Kind: policy
+/// Not a type: The canonical fixture retains exact source bytes and completed diagnostic-free
+///   native parse admission. Current-version from_toml constructs an owned ScriptedPrompter whose
+///   consuming completion rejects unused decisions. Four actual choice kinds must resolve the
+///   expected role and preserve every source payload through mapping replay. Nine malformed missing
+///   and unsupported version controls remain raw byte-admission policy.
+/// State: An immutable canonical fixture supplies its cached actual native model. Script bytes
+///   choices and replay are in memory. One shared admitted recorded instant replaces live-clock
+///   observations. No temporary script file or native command is required.
+/// Concurrency: [talkbank-parser-tests-adjudication-corpus-isolation]
 #[test]
 fn reference_scripted_choice_shapes_require_admission_before_replay() {
     use talkbank_transform::adjudication::{AdjudicationKind, SuggestedSpeakerIdMapping};
     use talkbank_transform::speaker_id::apply_mapping_chat;
+    for version in ["0", "1", "3", "4294967295", "-1", "'2'"] {
+        let script = format!("schema_version = {version}\ndecisions = []\n");
+        assert!(
+            matches!(
+                ScriptedPrompter::from_toml(&script),
+                Err(AdjudicationError::Toml(_))
+            ),
+            "{version}"
+        );
+    }
+    for script in ["", "decisions = []", "schema_version = ["] {
+        assert!(matches!(
+            ScriptedPrompter::from_toml(script),
+            Err(AdjudicationError::Toml(_))
+        ));
+    }
     let parser = TreeSitterParser::new().expect("parser");
-    let text = std::fs::read_to_string(
-        workspace_root().join("corpus/reference/core/basic-conversation.cha"),
-    )
-    .expect("reference");
-    let source = strict_parse(parser.parse_chat_file(&text)).expect("reference syntax");
+    let corpus = ChatCorpus::reference().expect("canonical corpus");
+    let fixture = reference(&corpus, "core/basic-conversation.cha");
+    let source = &fixture
+        .valid_tree_sitter(&parser)
+        .expect("reference syntax");
     let suggested = SuggestedSpeakerIdMapping {
         mapping: BTreeMap::from([("MOT".to_owned(), SpeakerAction::Rename)]),
         adult_roles: BTreeMap::from([(
@@ -109,15 +171,14 @@ fn reference_scripted_choice_shapes_require_admission_before_replay() {
                 engine: DecisionEngine::Deterministic,
                 judgment: None,
             }],
-            ..PendingAdjudications::default()
         };
         assert_eq!(pending.entries[0].kind(), case.kind);
         let kind = serde_json::to_string(&case.kind).expect("wire discriminator");
-        let script = tempfile::NamedTempFile::new().expect("decision file");
-        std::fs::write(script.path(), format!(
-            "schema_version = 2\n[[decisions]]\nsession_id = 'reference-control'\nkind = {kind}\nchoice = {}\n", case.choice
-        )).expect("authored decision TOML");
-        let prompter = ScriptedPrompter::read_toml(script.path()).expect("script admission");
+        let script = format!(
+            "schema_version = 2\n[[decisions]]\nsession_id = 'reference-control'\nkind = {kind}\nchoice = {}\n",
+            case.choice
+        );
+        let prompter = ScriptedPrompter::from_toml(&script).expect("script admission");
         let mut overrides = OverrideFile::default();
         let outcome = run_adjudication(&mut pending, &mut overrides, prompter, "operator".into())
             .expect("compatible explicit choice");
@@ -130,8 +191,8 @@ fn reference_scripted_choice_shapes_require_admission_before_replay() {
         assert_eq!(accepted.adult_roles["MOT"].tag, case.expected_role);
         let mapping = accepted.to_mapping_spec().expect("typed replay admission");
         let output =
-            apply_mapping_chat(&source, &mapping).expect("admitted participant declaration");
-        let replay = strict_parse(parser.parse_chat_file(&output)).expect("replayed CHAT");
+            apply_mapping_chat(source, &mapping).expect("admitted participant declaration");
+        let replay = strict_valid(parser.parse_chat_file(&output)).expect("replayed CHAT");
         assert_eq!(replay.utterances().count(), source.utterances().count());
         for (actual, original) in replay.utterances().zip(source.utterances()) {
             let expected_code = if original.main.speaker.as_str() == "MOT" {
@@ -148,6 +209,18 @@ fn reference_scripted_choice_shapes_require_admission_before_replay() {
 /// The scan is a review suggestion, never authority to relabel a speaker.
 /// These authored operator controls use unchanged reference CHAT; they do not
 /// assert that a child's longer turn is evidence of an actual identity swap.
+/// Guards: Advisory scan suggestions require explicit operator acceptance before replay
+/// Kind: policy
+/// Not a type: Canonical fixtures retain actual source models. SanityScanThreshold admits finite
+///   positive policy input. Suggestions remain pending and require an explicit consuming operator
+///   decision before mapping replay. Pending schema metadata is fixed in the model. Three source
+///   populations pin absence or exact lexical means. Native missing malformed unsupported and
+///   invalid-UTF8 queue inputs and invalid-UTF8 scripts must retain their distinct refusal and
+///   preservation effects.
+/// State: The canonical corpus retains three actual native models. Owned native files qualify queue
+///   initialization reads writes staging refusal and invalid-UTF8 script decoding. Scan choices and
+///   replay use the shared in-memory decision source and one fixed admitted recorded instant.
+/// Concurrency: [talkbank-parser-tests-adjudication-corpus-isolation]
 #[test]
 fn reference_sanity_scan_requires_operator_acceptance_before_mapping_replay() {
     use talkbank_model::SpeakerCode;
@@ -162,6 +235,7 @@ fn reference_sanity_scan_requires_operator_acceptance_before_mapping_replay() {
             inserted_mean: f64,
         },
     }
+    let corpus = ChatCorpus::reference().expect("canonical corpus");
     let parser = TreeSitterParser::new().expect("parser");
     let role = InsertedRoleSpec {
         code: "MOT".to_owned(),
@@ -197,13 +271,13 @@ fn reference_sanity_scan_requires_operator_acceptance_before_mapping_replay() {
             },
         ),
     ] {
-        let source =
-            std::fs::read_to_string(workspace_root().join("corpus/reference").join(fixture))
-                .expect("canonical reference");
-        let file = strict_parse(parser.parse_chat_file(&source)).expect("reference syntax");
+        let source_fixture = reference(&corpus, fixture);
+        let file = &source_fixture
+            .valid_tree_sitter(&parser)
+            .expect("reference syntax");
         let original_wire = serde_json::to_value(&original).expect("original decision");
         let result = scan_session(
-            &file,
+            file,
             &original,
             &SpeakerCode::new("CHI"),
             SanityScanThreshold::DEFAULT,
@@ -249,7 +323,6 @@ fn reference_sanity_scan_requires_operator_acceptance_before_mapping_replay() {
                         engine: DecisionEngine::Deterministic,
                         judgment: None,
                     }],
-                    ..PendingAdjudications::default()
                 };
                 // Persisting a pending suggestion still grants no mapping.
                 let absent = tempfile::NamedTempFile::new().expect("reserved first-run path");
@@ -259,10 +332,6 @@ fn reference_sanity_scan_requires_operator_acceptance_before_mapping_replay() {
                     .expect("remove only this test's empty reservation");
                 let first_run = PendingAdjudications::read_or_default(&absent_path)
                     .expect("only a missing path admits the initial empty queue");
-                assert_eq!(
-                    first_run.schema_version,
-                    PendingAdjudications::CURRENT_SCHEMA_VERSION
-                );
                 assert!(first_run.entries.is_empty());
                 assert!(
                     matches!(PendingAdjudications::read(&absent_path),
@@ -272,11 +341,14 @@ fn reference_sanity_scan_requires_operator_acceptance_before_mapping_replay() {
                 );
                 let pending_file = tempfile::NamedTempFile::new().expect("pending file");
                 let expected = serde_json::to_value(&pending).expect("pending fields");
-                let mut unsupported = pending.clone();
-                unsupported.schema_version = 0;
-                unsupported
-                    .write(pending_file.path())
-                    .expect("external unsupported-version control");
+                let mut unsupported =
+                    toml::Value::try_from(&pending).expect("current wire control");
+                unsupported["schema_version"] = toml::Value::Integer(0);
+                std::fs::write(
+                    pending_file.path(),
+                    toml::to_string(&unsupported).expect("external raw version control"),
+                )
+                .expect("write untrusted bytes without constructing an invalid model");
                 for result in [
                     PendingAdjudications::read(pending_file.path()),
                     PendingAdjudications::read_or_default(pending_file.path()),
@@ -385,8 +457,8 @@ fn reference_sanity_scan_requires_operator_acceptance_before_mapping_replay() {
                 assert!(pending.entries.is_empty());
                 let accepted = overrides.get(fixture).expect("accepted decision");
                 let mapping = accepted.to_mapping_spec().expect("admitted replay mapping");
-                let replay = strict_parse(parser.parse_chat_file(
-                    &apply_mapping_chat(&file, &mapping).expect("admitted participant declaration"),
+                let replay = strict_valid(parser.parse_chat_file(
+                    &apply_mapping_chat(file, &mapping).expect("admitted participant declaration"),
                 ))
                 .expect("replayed CHAT syntax");
                 let retained: Vec<_> = file
@@ -400,7 +472,7 @@ fn reference_sanity_scan_requires_operator_acceptance_before_mapping_replay() {
                 }
                 assert!(
                     scan_session(
-                        &file,
+                        file,
                         &original,
                         &SpeakerCode::new("CHI"),
                         SanityScanThreshold::new(2.0).expect("finite positive scan threshold")
@@ -415,7 +487,7 @@ fn reference_sanity_scan_requires_operator_acceptance_before_mapping_replay() {
         incomplete.adult_roles.clear();
         assert!(
             scan_session(
-                &file,
+                file,
                 &incomplete,
                 &SpeakerCode::new("CHI"),
                 SanityScanThreshold::DEFAULT
@@ -430,7 +502,7 @@ fn reference_sanity_scan_requires_operator_acceptance_before_mapping_replay() {
                 .for_each(|value| *value = action);
             assert!(
                 scan_session(
-                    &file,
+                    file,
                     &unsupported,
                     &SpeakerCode::new("CHI"),
                     SanityScanThreshold::DEFAULT
@@ -442,7 +514,7 @@ fn reference_sanity_scan_requires_operator_acceptance_before_mapping_replay() {
         no_pair.mapping.remove("CHI");
         assert!(
             scan_session(
-                &file,
+                file,
                 &no_pair,
                 &SpeakerCode::new("CHI"),
                 SanityScanThreshold::DEFAULT
@@ -458,8 +530,8 @@ fn reference_sanity_scan_requires_operator_acceptance_before_mapping_replay() {
             let mapping =
                 talkbank_transform::speaker_id::parse_mapping_spec(&format!("{removed}=drop"))
                     .expect("explicit speaker-removal control");
-            let remaining = strict_parse(parser.parse_chat_file(
-                &apply_mapping_chat(&file, &mapping).expect("admitted participant declaration"),
+            let remaining = strict_valid(parser.parse_chat_file(
+                &apply_mapping_chat(file, &mapping).expect("admitted participant declaration"),
             ))
             .expect("speaker removal preserves CHAT syntax");
             let retained: Vec<_> = file
@@ -488,30 +560,99 @@ fn reference_sanity_scan_requires_operator_acceptance_before_mapping_replay() {
     }
 }
 
-#[test]
-fn reference_adjudication_refusals_preserve_uncommitted_queue_and_resume() {
-    enum Refusal {
-        Prompt,
-        Kind,
-        Mapping,
-        Trailing,
+struct PreserveMother;
+struct RemoveMother;
+
+struct MotherMapping<State> {
+    mapping: talkbank_transform::speaker_id::MappingSpec,
+    state: std::marker::PhantomData<State>,
+}
+
+impl MotherMapping<PreserveMother> {
+    fn admitted() -> &'static Self {
+        static INPUT: std::sync::OnceLock<MotherMapping<PreserveMother>> =
+            std::sync::OnceLock::new();
+        INPUT.get_or_init(|| {
+            use talkbank_transform::speaker_id::{SpeakerIdError, parse_mapping_spec};
+            let command = "MOT=MOT:Mother";
+            let mapping = parse_mapping_spec(command).expect("authored identity mapping");
+            let spaced = parse_mapping_spec(" MOT = MOT : Mother ").expect("spaced mapping");
+            assert_eq!(spaced, mapping);
+            for malformed in [
+                String::new(),
+                format!("{command},"),
+                format!("{command},,{command}"),
+                "MOTMOT:Mother".into(),
+                "MOT=MOT".into(),
+                format!("{command},{command}"),
+                format!("{command}, MOT=drop"),
+            ] {
+                assert!(
+                    matches!(
+                        parse_mapping_spec(&malformed),
+                        Err(SpeakerIdError::InvalidMappingSpec(_))
+                    ),
+                    "{malformed:?}"
+                );
+            }
+            Self {
+                mapping,
+                state: std::marker::PhantomData,
+            }
+        })
     }
-    let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::reference().expect("canonical corpus");
-    let mut entries = Vec::new();
-    let mut documents = Vec::new();
-    for fixture in corpus.fixtures() {
-        let file =
-            strict_parse(parser.parse_chat_file(fixture.source())).expect("reference syntax");
+}
+
+impl MotherMapping<RemoveMother> {
+    fn admitted() -> &'static Self {
+        static INPUT: std::sync::OnceLock<MotherMapping<RemoveMother>> = std::sync::OnceLock::new();
+        INPUT.get_or_init(|| Self {
+            mapping: talkbank_transform::speaker_id::parse_mapping_spec(" MOT = drop ")
+                .expect("authored drop command"),
+            state: std::marker::PhantomData,
+        })
+    }
+}
+
+/// Actual source/model identity and completed replay computations remain associated.
+/// Queue refusal cases borrow this evidence after comparing their actual records.
+struct ReferenceReplay<'fixture> {
+    _fixture: &'fixture ChatFixture,
+    request: PendingEntry,
+    identity: &'static MotherMapping<PreserveMother>,
+}
+
+impl<'fixture> ReferenceReplay<'fixture> {
+    fn admit(fixture: &'fixture ChatFixture, parser: &TreeSitterParser) -> Option<Self> {
+        let file = &fixture.valid_tree_sitter(parser).expect("reference syntax");
         if !file
             .utterances()
             .any(|utterance| utterance.main.speaker.as_str() == "MOT")
         {
-            continue;
+            return None;
         }
-        // The corpus supplies actual speaker identities. The operator choice
-        // below is an authored workflow input, not a new inference or ruling.
-        entries.push(PendingEntry {
+        use talkbank_transform::speaker_id::apply_mapping_chat;
+        let identity = MotherMapping::<PreserveMother>::admitted();
+        assert_eq!(
+            apply_mapping_chat(file, &identity.mapping).expect("identity replay"),
+            fixture.source()
+        );
+        let removal = MotherMapping::<RemoveMother>::admitted();
+        let dropped_source = apply_mapping_chat(file, &removal.mapping).expect("speaker removal");
+        let dropped =
+            strict_valid(parser.parse_chat_file(&dropped_source)).expect("drop preserves syntax");
+        let mut remaining = file
+            .utterances()
+            .filter(|turn| turn.main.speaker.as_str() != "MOT");
+        for actual in dropped.utterances() {
+            let expected = remaining.next().expect("no fabricated output turn");
+            assert!(
+                actual.semantic_eq(expected),
+                "drop preserves other speakers' turns"
+            );
+        }
+        assert!(remaining.next().is_none(), "every retained turn survives");
+        let request = PendingEntry {
             session_id: fixture
                 .path()
                 .strip_prefix(workspace_root())
@@ -531,23 +672,82 @@ fn reference_adjudication_refusals_preserve_uncommitted_queue_and_resume() {
             threshold_used: None,
             engine: DecisionEngine::Deterministic,
             judgment: None,
-        });
-        documents.push((fixture.source(), file));
-        if entries.len() == 3 {
-            break;
+        };
+        Some(Self {
+            _fixture: fixture,
+            request,
+            identity,
+        })
+    }
+}
+
+/// Guards: Refused decisions preserve ordered pending work and allow prefix safe resume
+/// Kind: policy
+/// Not a type: ReferenceReplay privately binds each source-selected request to its actual fixture
+///   and completed identity/removal observations. Preserving and removing mapping states have
+///   distinct phantom types. Three admitted witnesses form an array and AcceptedPrefix selects only
+///   empty first or all. Six authored refusal and retry populations must preserve the exact pending
+///   suffix and accepted prefix. Per-outcome records must admit and equal the carried preserving
+///   mapping.
+/// State: Three immutable native reference fixtures each qualify identity payload and one actual
+///   drop-output parse. Typed immutable mapping inputs share wire controls once. Queue refusal and
+///   retry use ScriptedPrompter and the same fixed admitted recorded instant. There are no
+///   filesystem mutations subprocesses or live-clock observations.
+/// Concurrency: [talkbank-parser-tests-adjudication-corpus-isolation]
+#[test]
+fn reference_adjudication_refusals_preserve_uncommitted_queue_and_resume() {
+    enum Refusal {
+        Prompt,
+        Kind,
+        Mapping,
+        Trailing,
+    }
+    #[derive(Clone, Copy)]
+    enum AcceptedPrefix {
+        Empty,
+        First,
+        All,
+    }
+
+    impl AcceptedPrefix {
+        fn count(self) -> usize {
+            match self {
+                Self::Empty => 0,
+                Self::First => 1,
+                Self::All => 3,
+            }
+        }
+        fn remaining(self, entries: &[PendingEntry; 3]) -> &[PendingEntry] {
+            match self {
+                Self::Empty => entries,
+                Self::First => &entries[1..],
+                Self::All => &[],
+            }
         }
     }
-    assert_eq!(entries.len(), 3, "three distinct source-backed requests");
+
+    let parser = TreeSitterParser::new().expect("parser");
+    let corpus = ChatCorpus::reference().expect("canonical corpus");
+    let witnesses: Vec<_> = corpus
+        .fixtures()
+        .iter()
+        .filter_map(|fixture| ReferenceReplay::admit(fixture, &parser))
+        .take(3)
+        .collect();
+    let Ok(witnesses): Result<[_; 3], _> = witnesses.try_into() else {
+        panic!("three distinct source-backed requests");
+    };
+    let entries = witnesses.each_ref().map(|witness| witness.request.clone());
     let first = || (entries[0].session_id.clone(), choose_mother_role());
-    for (decisions, committed, refusal) in [
-        (vec![], 0, Refusal::Prompt),
-        (vec![first()], 1, Refusal::Prompt),
+    for (decisions, prefix, refusal) in [
+        (vec![], AcceptedPrefix::Empty, Refusal::Prompt),
+        (vec![first()], AcceptedPrefix::First, Refusal::Prompt),
         (
             vec![
                 first(),
                 (entries[2].session_id.clone(), choose_mother_role()),
             ],
-            1,
+            AcceptedPrefix::First,
             Refusal::Prompt,
         ),
         (
@@ -558,7 +758,7 @@ fn reference_adjudication_refusals_preserve_uncommitted_queue_and_resume() {
                     OperatorDecision::AcceptSuggested { note: None },
                 ),
             ],
-            1,
+            AcceptedPrefix::First,
             Refusal::Kind,
         ),
         (
@@ -572,7 +772,7 @@ fn reference_adjudication_refusals_preserve_uncommitted_queue_and_resume() {
                     },
                 ),
             ],
-            1,
+            AcceptedPrefix::First,
             Refusal::Mapping,
         ),
         (
@@ -581,13 +781,13 @@ fn reference_adjudication_refusals_preserve_uncommitted_queue_and_resume() {
                 .map(|entry| (entry.session_id.clone(), choose_mother_role()))
                 .chain(std::iter::once(first()))
                 .collect(),
-            3,
+            AcceptedPrefix::All,
             Refusal::Trailing,
         ),
     ] {
+        let committed = prefix.count();
         let mut pending = PendingAdjudications {
-            entries: entries.clone(),
-            ..PendingAdjudications::default()
+            entries: entries.to_vec(),
         };
         let mut overrides = OverrideFile::default();
         let prompter = ScriptedPrompter::from_decisions(decisions);
@@ -617,7 +817,7 @@ fn reference_adjudication_refusals_preserve_uncommitted_queue_and_resume() {
         );
         assert_eq!(
             serde_json::to_value(&pending.entries).expect("pending wire"),
-            serde_json::to_value(&entries[committed..]).expect("remaining wire"),
+            serde_json::to_value(prefix.remaining(&entries)).expect("remaining wire"),
             "failed and later entries must survive intact and in order"
         );
         assert_eq!(overrides.entries.len(), committed);
@@ -641,69 +841,15 @@ fn reference_adjudication_refusals_preserve_uncommitted_queue_and_resume() {
                 resumed[&entries[0].session_id]
             );
         }
-        for (entry, (source, file)) in entries.iter().zip(&documents) {
-            let resolved = overrides.get(&entry.session_id).expect("resolved session");
+        for witness in &witnesses {
+            let resolved = overrides
+                .get(&witness.request.session_id)
+                .expect("resolved session");
             assert_eq!(resolved.adult_roles["MOT"].tag, "Mother");
             assert_eq!(resolved.mapping["MOT"], SpeakerAction::Rename);
-            let mapping = resolved.to_mapping_spec().expect("admit recorded mapping");
-            // Exercise the operator wire route independently of override-file
-            // conversion, then send both admitted mappings to the same consumer.
-            let role = &resolved.adult_roles["MOT"];
-            let command = format!("MOT={}:{}", role.code, role.tag);
-            for input in [
-                command.clone(),
-                format!(" MOT = {} : {} ", role.code, role.tag),
-            ] {
-                let parsed = talkbank_transform::speaker_id::parse_mapping_spec(&input)
-                    .expect("authored identity mapping command");
-                assert_eq!(parsed, mapping, "wire and record admission must agree");
-                assert_eq!(
-                    talkbank_transform::speaker_id::apply_mapping_chat(file, &parsed)
-                        .expect("admitted participant declaration"),
-                    *source,
-                    "operator mapping must preserve the original CHAT bytes"
-                );
-            }
-            for malformed in [
-                String::new(),
-                format!("{command},"),
-                format!("{command},,{command}"),
-                format!("MOT{}:{}", role.code, role.tag),
-                format!("MOT={}", role.code),
-                format!("{command},{command}"),
-                format!("{command}, MOT=drop"),
-            ] {
-                assert!(
-                    matches!(
-                        talkbank_transform::speaker_id::parse_mapping_spec(&malformed),
-                        Err(talkbank_transform::speaker_id::SpeakerIdError::InvalidMappingSpec(_))
-                    ),
-                    "mapping syntax must be refused: {malformed:?}"
-                );
-            }
-            let drop_mapping = talkbank_transform::speaker_id::parse_mapping_spec(" MOT = drop ")
-                .expect("authored drop command");
-            let dropped_source =
-                talkbank_transform::speaker_id::apply_mapping_chat(file, &drop_mapping)
-                    .expect("admitted participant declaration");
-            let dropped = strict_parse(parser.parse_chat_file(&dropped_source))
-                .expect("speaker removal retains parseable CHAT");
-            let remaining: Vec<_> = file
-                .utterances()
-                .filter(|utterance| utterance.main.speaker.as_str() != "MOT")
-                .collect();
-            assert_eq!(dropped.utterances().count(), remaining.len());
-            for (actual, expected) in dropped.utterances().zip(remaining) {
-                assert!(
-                    actual.semantic_eq(expected),
-                    "drop preserves other speakers' turns"
-                );
-            }
             assert_eq!(
-                talkbank_transform::speaker_id::apply_mapping_chat(file, &mapping)
-                    .expect("admitted participant declaration"),
-                *source,
-                "replaying the confirmed identity mapping preserves the source"
+                resolved.to_mapping_spec().expect("admit recorded mapping"),
+                witness.identity.mapping
             );
         }
     }

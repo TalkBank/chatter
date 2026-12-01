@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+*CHI:	cat (.) dog (..) bird (1.5) .
+%mod:	kæt (..) dɔg (.) bɝd (1.5)
+%pho:	kæt (.) dɔg (..) bɝd (2.3)
+@End

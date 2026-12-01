@@ -1,7 +1,7 @@
 //! All-or-rejected construction of a shared grammatical tier.
 
 use super::{GraTier, GrammaticalRelation};
-use crate::ParseOutcome;
+use crate::{ParseOutcome, model::NonEmptyVec};
 
 /// Collects every observed relation outcome before constructing a tier.
 ///
@@ -13,14 +13,15 @@ use crate::ParseOutcome;
 #[derive(Debug)]
 #[must_use]
 pub struct GraLowering {
-    outcome: ParseOutcome<Vec<GrammaticalRelation>>,
+    outcome: ParseOutcome<NonEmptyVec<GrammaticalRelation>>,
 }
 
 impl GraLowering {
-    /// Starts collection with an allocation hint, not a declaration count.
-    pub fn with_capacity(capacity: usize) -> Self {
+    /// Start with the required first relation's observed outcome.
+    /// Capacity only controls the allocation when that relation was admitted.
+    pub fn start(first: ParseOutcome<GrammaticalRelation>, capacity: usize) -> Self {
         Self {
-            outcome: ParseOutcome::Parsed(Vec::with_capacity(capacity)),
+            outcome: first.map(|relation| NonEmptyVec::with_capacity(relation, capacity)),
         }
     }
 
@@ -39,16 +40,5 @@ impl GraLowering {
     pub fn finish(self, location: impl Into<crate::Location>) -> ParseOutcome<GraTier> {
         self.outcome
             .map(|relations| GraTier::new_gra(location, relations))
-    }
-}
-
-impl FromIterator<ParseOutcome<GrammaticalRelation>> for GraLowering {
-    fn from_iter<T: IntoIterator<Item = ParseOutcome<GrammaticalRelation>>>(iter: T) -> Self {
-        let iter = iter.into_iter();
-        let mut lowering = Self::with_capacity(iter.size_hint().0);
-        for outcome in iter {
-            lowering.record(outcome);
-        }
-        lowering
     }
 }

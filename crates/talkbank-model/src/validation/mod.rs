@@ -1,23 +1,32 @@
 //! Validation module for CHAT data model
 //!
-//! Validation is performed via **methods on model types**:
+//! A verdict comes from a proof; a report only lists diagnostics:
 //!
 //! ```
-//! use talkbank_model::{ChatFile, ErrorCollector};
+//! use talkbank_model::{ChatFile, ErrorCollector, RuleSelection};
 //! use talkbank_model::model::TranscriptName;
-//! # fn inspect(chat_file: &ChatFile) {
+//! use talkbank_model::validation::ReportCoverage;
+//! # fn inspect(mut chat_file: ChatFile) {
 //!
+//! // A report: every diagnostic of the complete check, no verdict.
 //! let errors = ErrorCollector::new();
-//! chat_file.validate(&errors, TranscriptName::Anonymous);
-//! let error_vec = errors.into_vec();
+//! chat_file.report(ReportCoverage::complete(), &errors, TranscriptName::Anonymous);
+//! // A verdict: construction admission, alignment, then validation.
+//! let verdict = chat_file.validate_construction(
+//!     RuleSelection::new(),
+//!     &errors,
+//!     TranscriptName::Anonymous,
+//! );
+//! # drop(verdict);
 //! # }
 //! ```
 //!
 //! ## Public API
 //!
-//! - **`ChatFile::validate()`** - Validate entire file with streaming errors
-//! - **`ChatFile::validate_with_alignment()`** - Validate with tier alignment
-//! - **`Validate` trait** - Implemented by all model types for uniform validation
+//! - **`ChatFile::report()`** - The one report on a raw model
+//! - **`ErrorFreeChatFile::align()`**, then `validate` - The proof route for a parse
+//! - **`ChatFile::validate_construction()`** - The proof route for a constructed model
+//! - **`Validate` trait** - Implemented by model types below the file for uniform validation
 //! - **`ValidationContext`** - File-level context passed down validation hierarchy
 //!
 //! ## Source Locations
@@ -42,9 +51,9 @@
 //! - Alignment-related validation must honor parse-taint and skip mismatches for tainted domains
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 // Module declarations
 #[cfg(feature = "async")]
@@ -56,10 +65,12 @@ mod context;
 #[doc(hidden)]
 pub mod cross_utterance;
 pub(crate) mod header;
+mod inspection;
 mod lexical;
 #[doc(hidden)]
 pub mod main_tier;
 pub(crate) mod retrace;
+mod shared;
 mod speaker;
 mod state;
 pub(crate) mod temporal;
@@ -70,11 +81,27 @@ pub(crate) mod word;
 
 // Re-export public API
 pub use config::RuleSelection;
-pub use context::{SharedValidationData, ValidationContext, language_allows_numbers};
+pub use context::{
+    ConversationMode, MainTierParse, SharedValidationData, ValidationContext,
+    ValidationContextBuilder, language_allows_numbers,
+};
 pub use header::participant::is_allowed_participant_role;
-pub use lexical::report_control_characters;
-pub use state::{AlignmentValidation, ValidChatFile, ValidationFailure, ValidationPolicy};
-pub use state::{MediaTimingObligation, PendingTimingChatFile, TimingRegenerationAdmission};
+pub use inspection::ModelReview;
+pub(crate) use lexical::report_written_control_characters;
+pub use lexical::{ControlAdmittedText, ForbiddenControls, report_control_characters};
+pub use shared::{
+    AcceptedValidation, RejectedValidation, SharedValidChatFile, SharedValidationFailure,
+    SharedValidationRecord,
+};
+pub use state::{
+    AlignedChatFile, AlignedUtterance, AlignmentValidation, ClassifiedFailure, FailureOutcome,
+    FailureVerdict, InvalidModel, JsonImportRefusal, PlannedChatRepair, RejectedChatFile,
+    ReportCoverage, ValidChatFile, ValidationFailure,
+};
+pub use state::{
+    MediaTimingObligation, PendingTimingChatFile, TimingRegenerationAdmission,
+    TimingRegenerationEdit, TimingRegenerationFailure,
+};
 pub use temporal::{SPEAKER_OVERLAP_TOLERANCE_MS, has_transcribed_content};
 pub use r#trait::Validate;
 
@@ -82,15 +109,15 @@ pub use r#trait::Validate;
 #[cfg(feature = "async")]
 pub use crate::AsyncChannelErrorSink;
 #[cfg(feature = "async")]
-pub use async_runtime::{AsyncValidationError, validate_async, validate_with_rules_async};
+pub use async_runtime::{
+    AsyncValidationError, ValidationInput, validate_async, validate_with_rules_async,
+};
 pub use word::language::LanguageResolution;
 pub use word::{GoverningMark, GoverningMarkKind, LanguageResolutionOutcome};
 
-// Public bullet validation function
-pub use bullet::check_bullet_monotonicity;
 pub(crate) use bullet::{check_bullet, check_word_interval};
 pub use speaker::check_speaker_id;
-pub(crate) use unparsed_tier::check_dependent_tier_content;
+pub(crate) use unparsed_tier::{check_commented_standard_tier, check_dependent_tier_content};
 
 // Re-export tests if they exist
 #[cfg(test)]
@@ -109,6 +136,13 @@ mod tests {
     /// standing shows up here as two, and that is not hypothetical: deleting
     /// the first one missed `ReplacedWordAnnotations`, which doubled E207 on
     /// a replaced word until an integration test counted it.
+    /// Guards: Unknown annotations receive one finding naming the authored marker.
+    /// Kind: boundary
+    /// Not a type: Validation traverses raw model content while validated production phases retain
+    ///   completed findings. Traversal ownership must prevent two emitters from reporting the same
+    ///   unknown annotation.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn an_unknown_annotation_on_a_word_is_reported_exactly_once() {
         use crate::ErrorCode;
@@ -118,7 +152,7 @@ mod tests {
             crate::Location::Unlocated,
             Word::new(
                 crate::Location::Unlocated,
-                crate::WordText::from(crate::non_empty_literal!("hello")),
+                crate::WordText::from(crate::word_text!("hello")),
             ),
             ContentAnnotation::Unknown(crate::model::ScopedUnknown {
                 marker: ":::".into(),
@@ -136,8 +170,9 @@ mod tests {
         );
 
         let errors = ErrorCollector::new();
-        let context = ValidationContext::new()
-            .with_participant_ids(std::iter::once(crate::model::SpeakerCode::new("CHI")).collect());
+        let context = ValidationContext::builder()
+            .with_participant_ids(std::iter::once(crate::model::SpeakerCode::new("CHI")).collect())
+            .build();
         main.validate(&context, &errors);
 
         let reported: Vec<_> = errors
@@ -159,13 +194,20 @@ mod tests {
     }
 
     /// Verifies word validation no errors.
+    /// Guards: A plain constructed lexical word produces no validation findings.
+    /// Kind: policy
+    /// Not a type: Validation traverses raw model content while validated production phases retain
+    ///   completed findings. The current default language and word-structure policies must accept
+    ///   the hello input.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_word_validation_no_errors() {
         // Build valid word programmatically
         // Note: Don't wrap in Annotated unless there are actual annotations,
         let word = Word::new(
             crate::Location::Unlocated,
-            crate::WordText::from(crate::non_empty_literal!("hello")),
+            crate::WordText::from(crate::word_text!("hello")),
         );
 
         let errors = ErrorCollector::new();

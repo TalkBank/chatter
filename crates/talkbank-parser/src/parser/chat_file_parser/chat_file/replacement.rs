@@ -2,16 +2,16 @@
 //!
 //! This never certifies the original bytes. The generated traversal selects
 //! concrete tiers, removes them before lowering, and retains every other fault.
-use super::tier_plan::{PlanEntry, TierRemoval, TierRouting, WordTimingDecision};
-use super::word_timing_plan::{WordTimingCandidate, WordTimingLine};
+use super::plan_decision::{PlanDecision, PlanEntry};
+use super::tier_plan::{LoweredPlan, SelectedWordTimingPlan, TierRemoval};
+use super::word_timing_plan::{CandidateVerdict, WordTimingCandidate, WordTimingTiers};
 use crate::TreeSitterParser;
-use crate::generated_traversal::{AsRawNode, ParsedSource, SourceBound, WorDependentTierNode};
+use crate::generated_views::{AsRawNode, ParsedSource, SourceBound, WorDependentTierNode};
 use crate::parser::CstNodeId;
 use talkbank_model::model::dependent_tier::{WorTier, WorTimingEvidence};
 use talkbank_model::model::{Header, ParseHealthTier, TranscriptName};
 use talkbank_model::validation::{
-    AlignmentValidation, PendingTimingChatFile, TimingRegenerationAdmission, ValidChatFile,
-    ValidationFailure, ValidationPolicy,
+    PendingTimingChatFile, TimingRegenerationAdmission, ValidChatFile, ValidationFailure,
 };
 use talkbank_model::{
     ChatFile, CompletedDiagnostics, ErrorCollector, InternalFailure, ParseError, RuleSelection,
@@ -90,8 +90,11 @@ pub enum RemovalCause {
     /// The tier's own lowering recovered or reported an error, so it never
     /// entered the candidate document. These are its own lowering diagnostics.
     OwnLowering {
-        /// Diagnostics from lowering this tier alone.
+        /// Diagnostics from lowering this tier alone, the error among them.
         diagnostics: Vec<ParseError>,
+        /// The finding of the error that refused the tier: a removal for
+        /// the tier's own lowering cannot be made without one.
+        reported: talkbank_model::RecoveryFinding,
     },
     /// Complete validation of the candidate rejected it with at least one
     /// error located inside this tier's source span. These are every
@@ -116,7 +119,7 @@ impl RemovalCause {
     pub fn diagnostics(&self) -> &[ParseError] {
         match self {
             Self::Selected => &[],
-            Self::OwnLowering { diagnostics } | Self::LocatedValidation { diagnostics } => {
+            Self::OwnLowering { diagnostics, .. } | Self::LocatedValidation { diagnostics } => {
                 diagnostics
             }
             Self::UnattributedValidation { diagnostics } => diagnostics,
@@ -203,9 +206,9 @@ impl RemovedTier {
 /// Editing consumes the model's validity through `ValidChatFile::into_unchecked`.
 /// No method marks the original source valid or restores its discarded tiers.
 ///
-/// ```compile_fail,E0594
+/// ```compile_fail,E0596
 /// # fn edit(admitted: &mut talkbank_parser::AdmittedReplacement<'_>) {
-/// admitted.document().lines = Vec::new().into();
+/// *admitted.document().lines_mut() = Vec::new().into();
 /// # }
 /// ```
 #[derive(Debug)]
@@ -418,6 +421,9 @@ pub enum ReplacementFailure {
     /// Normal retained-model validation or alignment admission failed.
     #[error(transparent)]
     Validation(#[from] ValidationFailure),
+    /// A completed repair retained parse recovery and cannot supply a writer.
+    #[error(transparent)]
+    Edit(#[from] talkbank_model::RefusedChatEdit),
 }
 
 impl ReplacementFailure {
@@ -425,6 +431,7 @@ impl ReplacementFailure {
     pub fn diagnostics(&self) -> &[ParseError] {
         match self {
             Self::Internal(failure) => failure.diagnostics(),
+            Self::Edit(_) => &[],
             Self::Validation(failure) => failure.diagnostics(),
             Self::SourceUnavailable { diagnostics } | Self::RetainedParse { diagnostics } => {
                 diagnostics
@@ -437,7 +444,7 @@ impl ReplacementFailure {
         match self {
             Self::Internal(_) => true,
             Self::Validation(failure) => failure.has_internal_failure(),
-            Self::SourceUnavailable { .. } | Self::RetainedParse { .. } => false,
+            Self::SourceUnavailable { .. } | Self::RetainedParse { .. } | Self::Edit(_) => false,
         }
     }
 }
@@ -445,83 +452,99 @@ impl ReplacementFailure {
 /// Retain every word tier that survives complete validation; refuse only
 /// the tiers the evidence names.
 ///
-/// Tiers whose own lowering failed are removed first. The rest move into
-/// the document, which is validated; on rejection
+/// Tiers whose own lowering failed were removed, and the rest moved into
+/// the document, inside the parse. The document is validated; on rejection
 /// [`WordTimingCandidate::reduce`] removes the word tiers the errors lie
 /// in, or refuses, and the reduced document is validated again. Retained
 /// faults are never exempt. Removing a tier with recorded timing switches
 /// validation to the regeneration phase, which may leave a pending timing
 /// obligation.
 fn admit_word_candidates<'source>(
-    candidates: Vec<WordTimingLine>,
-    lowered: LoweredAdmission<'source>,
+    lowered: LoweredAdmission<'source, SelectedWordTimingPlan<WordTimingTiers>>,
     name: TranscriptName<'_>,
 ) -> Result<WordTimingAdmission<'source>, ReplacementFailure> {
     let LoweredAdmission {
-        mut file,
+        file,
         source,
         diagnostics,
+        plan,
     } = lowered;
-    let mut candidate = WordTimingCandidate::assemble(&mut file, candidates)?;
-    loop {
-        let attempt = if candidate.discarded_recorded_timing() {
-            file.validate_for_timing_regeneration(&ErrorCollector::new(), name)
-        } else {
-            file.validate_with_policy(complete_policy(), &ErrorCollector::new(), name)
-                .map(TimingRegenerationAdmission::Ready)
-        };
-        match attempt {
-            Ok(admitted) => return Ok(finish(candidate, admitted, source, diagnostics)),
-            Err(failure) => file = candidate.reduce(failure)?,
+    match plan {
+        SelectedWordTimingPlan::Preserved => LoweredAdmission {
+            file,
+            source,
+            diagnostics,
+            plan: TierRemoval::Nothing,
+        }
+        .admit_complete(name)
+        .map(WordTimingAdmission::Complete),
+        SelectedWordTimingPlan::Deferred(tiers) => {
+            let mut candidate = WordTimingCandidate::assemble(
+                LoweredAdmission {
+                    file,
+                    source,
+                    diagnostics,
+                    plan: tiers,
+                },
+                name,
+            );
+            loop {
+                match candidate.validate() {
+                    CandidateVerdict::Admitted(candidate) => return Ok(finish(candidate)),
+                    CandidateVerdict::Rejected(rejected) => candidate = rejected.reduce()?,
+                }
+            }
         }
     }
 }
 
-/// The retained document, its producing source and its parser diagnostics,
-/// after every parser-stage refusal has been checked and before validation.
-struct LoweredAdmission<'source> {
+/// Model, source, parser findings and decided plan admitted together.
+pub(super) struct LoweredAdmission<'source, Plan> {
     file: ChatFile,
     source: ParsedSource<'source>,
     diagnostics: Vec<ParseError>,
+    plan: Plan,
 }
 
-impl<'source> LoweredAdmission<'source> {
-    /// Complete validation of the retained document, bound to its removal.
+impl<'source> LoweredAdmission<'source, WordTimingTiers> {
+    /// The first candidate consumes the complete lowerer-owned record.
+    pub(super) fn into_word_parts(
+        self,
+    ) -> (
+        ChatFile,
+        ParsedSource<'source>,
+        Vec<ParseError>,
+        WordTimingTiers,
+    ) {
+        (self.file, self.source, self.diagnostics, self.plan)
+    }
+}
+
+impl<'source> LoweredAdmission<'source, TierRemoval> {
     fn admit_complete(
         self,
-        removal: TierRemoval,
         name: TranscriptName<'_>,
     ) -> Result<AdmittedReplacement<'source>, ReplacementFailure> {
-        let file =
-            self.file
-                .validate_with_policy(complete_policy(), &ErrorCollector::new(), name)?;
+        let file = self.file.validate_construction(
+            RuleSelection::new(),
+            &talkbank_model::NullErrorSink,
+            name,
+        )?;
         Ok(AdmittedReplacement {
             file,
             source: self.source,
-            removal,
+            removal: self.plan,
             parse_diagnostics: self.diagnostics,
         })
     }
 }
 
-/// Complete admission: default rules and tier alignment checks.
-fn complete_policy() -> ValidationPolicy {
-    ValidationPolicy::new(
-        RuleSelection::new(),
-        AlignmentValidation::IncludeTierAlignment,
-    )
-}
-
 /// Bind an admitted word-timing candidate to its source and receipts. Any
 /// removal makes it a replacement; it never certifies the original bytes.
 fn finish<'source>(
-    candidate: WordTimingCandidate,
-    admitted: TimingRegenerationAdmission,
-    source: ParsedSource<'source>,
-    mut parse_diagnostics: Vec<ParseError>,
+    candidate: WordTimingCandidate<'source, '_, TimingRegenerationAdmission>,
 ) -> WordTimingAdmission<'source> {
-    let (removed, retained_diagnostics) = candidate.into_parts();
-    parse_diagnostics.extend(retained_diagnostics);
+    let (admitted, source, removed, parse_diagnostics) = candidate.into_parts();
     match admitted {
         TimingRegenerationAdmission::Ready(file) => {
             WordTimingAdmission::Complete(AdmittedReplacement {
@@ -555,11 +578,11 @@ impl TreeSitterParser {
         selection: ReplacementTiers,
         name: TranscriptName<'_>,
     ) -> Result<AdmittedReplacement<'source>, ReplacementFailure> {
-        let (lowered, removal) = self.lower_for_admission(
+        let lowered = self.lower_for_admission(
             input,
-            PlanEntry::Decided(TierRemoval::from_selection(Some(selection))),
+            PlanEntry::decided(TierRemoval::from_selection(Some(selection))),
         )?;
-        lowered.admit_complete(removal, name)
+        lowered.admit_complete(name)
     }
 
     /// Decide which tiers are actually removed from this document using its
@@ -575,13 +598,13 @@ impl TreeSitterParser {
         name: TranscriptName<'_>,
         select: impl FnOnce(&[&Header]) -> Option<ReplacementTiers>,
     ) -> Result<AdmittedReplacement<'source>, ReplacementFailure> {
-        let (lowered, removal) = self.lower_for_admission(
+        let lowered = self.lower_for_admission(
             input,
             PlanEntry::AfterHeaders(Box::new(move |headers| {
                 TierRemoval::from_selection(select(headers))
             })),
         )?;
-        lowered.admit_complete(removal, name)
+        lowered.admit_complete(name)
     }
 
     /// Select preservation or adaptive word-tier retention from the same parse.
@@ -598,48 +621,44 @@ impl TreeSitterParser {
         name: TranscriptName<'_>,
         select: impl FnOnce(&[&Header]) -> WordTimingPlan,
     ) -> Result<WordTimingAdmission<'source>, ReplacementFailure> {
-        let (lowered, decision) = self.lower_for_admission(
-            input,
-            PlanEntry::AfterHeaders(Box::new(move |headers| {
-                WordTimingDecision::from(select(headers))
-            })),
-        )?;
-        match decision {
-            WordTimingDecision::Preserve => lowered
-                .admit_complete(TierRemoval::Nothing, name)
-                .map(WordTimingAdmission::Complete),
-            WordTimingDecision::PreferRetained(candidates) => {
-                admit_word_candidates(candidates, lowered, name)
-            }
-        }
+        let lowered = self.lower_for_admission(input, PlanEntry::AfterHeaders(Box::new(select)))?;
+        admit_word_candidates(lowered, name)
     }
 
     /// Parse once and lower under `entry`, then apply every parser-stage
     /// refusal. The decided plan comes back beside the retained document.
-    fn lower_for_admission<'source, P: TierRouting>(
+    fn lower_for_admission<'source, P: PlanDecision>(
         &self,
         input: &'source str,
         entry: PlanEntry<'_, P>,
-    ) -> Result<(LoweredAdmission<'source>, P), ReplacementFailure> {
+    ) -> Result<LoweredAdmission<'source, <P::Lowered as LoweredPlan>::Admitted>, ReplacementFailure>
+    {
         let errors = ErrorCollector::new();
-        talkbank_model::validation::report_control_characters(input, &errors);
-        let (file, lowered) = self.parse_chat_file_bound_with_removal(input, None, &errors, entry);
+        let (file, lowered) = self.parse_chat_file_bound_with_removal(input, &errors, entry);
         let has_errors = errors.has_errors();
         let diagnostics = CompletedDiagnostics::admit(errors.into_vec())?.into_diagnostics();
-        let Some((source, mut plan)) = lowered else {
+        let Some((source, plan)) = lowered else {
             return Err(ReplacementFailure::SourceUnavailable { diagnostics });
         };
-        plan.admit_deferred_diagnostics()?;
+        let plan = plan.admit_deferred()?;
         if has_errors {
             return Err(ReplacementFailure::RetainedParse { diagnostics });
         }
-        Ok((
-            LoweredAdmission {
-                file,
-                source,
-                diagnostics,
-            },
+        // No error was reported, so the parse recorded no recovery; a record
+        // here would be the parser's defect.
+        let file = match file.into_editable() {
+            Ok(file) => file,
+            Err(recovered) => {
+                return Err(ReplacementFailure::Internal(
+                    recovered.into_unreported_failure(diagnostics),
+                ));
+            }
+        };
+        Ok(LoweredAdmission {
+            file,
+            source,
+            diagnostics,
             plan,
-        ))
+        })
     }
 }

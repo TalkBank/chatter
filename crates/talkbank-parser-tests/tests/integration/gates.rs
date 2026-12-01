@@ -143,10 +143,6 @@ const UNPROVEN_RECORD: &[(&str, &str)] = &[
     ),
     (
         "content-enum catch-alls (design rule 3)",
-        "VACUITY: nothing asserts the sweep read any FILE",
-    ),
-    (
-        "content-enum catch-alls (design rule 3)",
         "a BOUND wildcard (`_other =>`) is a catch-all the scan cannot see",
     ),
     (
@@ -154,14 +150,6 @@ const UNPROVEN_RECORD: &[(&str, &str)] = &[
         "the DECLARED side of the coverage rule",
     ),
     ("error codes have spec files", "an EMPTY declared set"),
-    (
-        "error codes have spec files",
-        "per-file read failure and the directory-walk failure",
-    ),
-    (
-        "error codes have spec files",
-        "the non-UTF-8 FILENAME arm, which `continue`s rather than reporting",
-    ),
     (
         "error codes have spec files",
         "everything about spec CONTENT",
@@ -226,11 +214,29 @@ const UNPROVEN_RECORD: &[(&str, &str)] = &[
     ),
 ];
 
+// Test concurrency talkbank-parser-tests-gates-isolation: each gate receives consuming fresh
+// evidence. Overlays are private and never write to disk. Test work does not mutate process
+// environment.
+
+// Test state talkbank-parser-tests-gates-state: repository gates require actual immutable checkout
+// bytes. Planted changes use the existing typed Tree effect double with per-probe overlays and
+// shared immutable read cache. Only the configured tier is read from the environment.
+
 /// SURVIVES: policy. WHICH invariants this repository enforces is a set of
 /// choices with real alternatives, so no type can hold the list. What the type
 /// does hold is that a registered gate cannot report findings without a
 /// verdict: `Gate::check` returns `Outcome` and there is no accessor yielding
 /// the findings alone.
+/// Guards: Registered gates judge the current checkout under its selected tier
+/// Kind: contract
+/// Not a type: ProbeSuite requires a refusal and supplies its control. Tree admission lends a fresh
+///   read witness per gate or planted overlay. ProbeReport now retains its completed Result and
+///   consuming into_result cannot expose Unavailable or recompute findings. CleanVerdict admits
+///   actual read evidence at its sole constructor. Actual repository bytes and configured gate tier
+///   must produce clean verdicts or explicitly classified unavailable inputs with no silent
+///   unchecked success.
+/// State: [talkbank-parser-tests-gates-state]
+/// Concurrency: [talkbank-parser-tests-gates-isolation]
 #[test]
 fn every_registered_gate_passes() -> Result<(), String> {
     let run_tier = Tier::from_env()?;
@@ -299,24 +305,24 @@ fn every_registered_gate_passes() -> Result<(), String> {
 /// The run itself lives in `gate::probe::run_all`, which the renderer
 /// `audit_gate_probes` also calls, so the narration a human reads and the
 /// verdict CI enforces are one value rather than two implementations of it.
+/// Guards: Planted violations select each registered gate named rule
+/// Kind: contract
+/// Not a type: ProbeSuite requires a refusal and supplies its control. Tree admission lends a fresh
+///   read witness per gate or planted overlay. ProbeReport now retains its completed Result and
+///   consuming into_result cannot expose Unavailable or recompute findings. CleanVerdict admits
+///   actual read evidence at its sole constructor. The actual gate logic must react to overlay byte
+///   edits, retained controls and missing-input cases with the specific expected operator report.
+/// State: [talkbank-parser-tests-gates-state]
+/// Concurrency: [talkbank-parser-tests-gates-isolation]
 #[test]
 fn every_gate_fails_on_a_planted_violation() -> Result<(), String> {
     let report = run_all();
     for observation in report.observations() {
         println!("{observation}");
     }
-    match report.outcome() {
-        Outcome::Clean(verdict) => {
-            println!("{verdict}");
-            Ok(())
-        }
-        Outcome::Failed(problems) => Err(problems),
-        // Unreachable from `run_all`, and written out rather than swept into a
-        // catch-all so that it breaks compilation if that ever changes.
-        Outcome::Unavailable(precondition) => Err(format!(
-            "the probe run itself reported an absent precondition: {precondition}"
-        )),
-    }
+    let verdict = report.into_result()?;
+    println!("{verdict}");
+    Ok(())
 }
 
 /// SURVIVES: policy. Which absences a run tolerates is a choice with real
@@ -331,6 +337,15 @@ fn every_gate_fails_on_a_planted_violation() -> Result<(), String> {
 /// configuration produced. `just test` now runs at `inner-loop`, and this test
 /// is what says the two tiers decide differently, over a REAL precondition
 /// from a real gate rather than over the enum's ordering.
+/// Guards: Missing corpus input selects the required tier policy
+/// Kind: policy
+/// Not a type: ProbeSuite requires a refusal and supplies its control. Tree admission lends a fresh
+///   read witness per gate or planted overlay. ProbeReport now retains its completed Result and
+///   consuming into_result cannot expose Unavailable or recompute findings. CleanVerdict admits
+///   actual read evidence at its sole constructor. Removing corpus/reference in the overlay must
+///   produce the real ConstructCoverage precondition that skips InnerLoop and fails PrePush.
+/// State: [talkbank-parser-tests-gates-state]
+/// Concurrency: [talkbank-parser-tests-gates-isolation]
 #[test]
 fn an_absent_input_is_a_skip_in_the_inner_loop_and_a_failure_at_the_gate() -> Result<(), String> {
     let planted = Tree::live()
@@ -367,6 +382,16 @@ fn an_absent_input_is_a_skip_in_the_inner_loop_and_a_failure_at_the_gate() -> Re
 /// SURVIVES: policy. WHICH rules a gate cannot probe is a judgement about each
 /// gate's inputs, not a fact any type can derive, so the record is written and
 /// pinned as a set.
+/// Guards: Declared unproven rules match the exact reviewed policy record
+/// Kind: policy
+/// Not a type: ProbeSuite requires a refusal and supplies its control. Tree admission lends a fresh
+///   read witness per gate or planted overlay. ProbeReport now retains its completed Result and
+///   consuming into_result cannot expose Unavailable or recompute findings. CleanVerdict admits
+///   actual read evidence at its sole constructor. The separately authored gate/rule set must
+///   reject new, removed or colliding declarations and preserve each current rationale in the
+///   report.
+/// State: [talkbank-parser-tests-gates-state]
+/// Concurrency: [talkbank-parser-tests-gates-isolation]
 #[test]
 fn the_unproven_rule_record_matches_the_gates() -> Result<(), String> {
     // Printed by the renderer the audit binary uses, so the two cannot show a
@@ -435,6 +460,16 @@ fn the_unproven_rule_record_matches_the_gates() -> Result<(), String> {
 /// fails, and an entry naming a type that no longer implements `Gate` fails
 /// (the latter would usually be a compile error, but not if the type still
 /// exists under a different trait).
+/// Guards: Compiled gate registration matches actual source implementors
+/// Kind: contract
+/// Not a type: ProbeSuite requires a refusal and supplies its control. Tree admission lends a fresh
+///   read witness per gate or planted overlay. ProbeReport now retains its completed Result and
+///   consuming into_result cannot expose Unavailable or recompute findings. CleanVerdict admits
+///   actual read evidence at its sole constructor. Actual repository Rust source must identify the
+///   same implementors and registrations after literal blanking, rejecting a vacuous scan and
+///   either unmatched direction.
+/// State: [talkbank-parser-tests-gates-state]
+/// Concurrency: [talkbank-parser-tests-gates-isolation]
 #[test]
 fn the_registry_lists_every_gate() -> Result<(), String> {
     const SRC: &str = "crates/talkbank-parser-tests/src";
@@ -448,7 +483,7 @@ fn the_registry_lists_every_gate() -> Result<(), String> {
         if !path.extension_is("rs") {
             continue;
         }
-        let text = tree.read_to_string(&path).map_err(|err| err.to_string())?;
+        let text = tree.read_text(&path).map_err(|err| err.to_string())?;
         // BLANKED before scanning, for the reason `gate_discipline` learned the
         // same day: `impl Gate for` written inside a string or a comment is not
         // a declaration. It is written inside strings in that module's own test

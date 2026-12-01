@@ -33,6 +33,7 @@ impl Sex {
     /// Maps canonical CHAT token text to a typed sex value.
     ///
     /// Unknown tokens yield `Unsupported` so the validator can flag them.
+    #[must_use]
     pub fn from_text(value: &str) -> Self {
         match value {
             "male" => Self::Male,
@@ -42,7 +43,8 @@ impl Sex {
     }
 
     /// Returns the canonical CHAT token for this sex value.
-    pub fn as_str(&self) -> &str {
+    #[must_use]
+    pub const fn as_str(&self) -> &str {
         match self {
             Self::Male => "male",
             Self::Female => "female",
@@ -154,8 +156,6 @@ crate::closed_vocabulary! {
         Audio => "audio",
         /// `video`
         Video => "video",
-        /// `missing`, media file itself is absent.
-        Missing => "missing",
     }
 }
 

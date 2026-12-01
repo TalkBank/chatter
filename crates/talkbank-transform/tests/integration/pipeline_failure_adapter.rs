@@ -1,38 +1,28 @@
 //! Failure-adapter boundary contracts, not canonical CHAT coverage.
 
 use std::path::Path;
-use talkbank_model::model::{Line, SemanticEq, TranscriptName};
-use talkbank_model::validation::{AlignmentValidation, ValidationPolicy};
-use talkbank_model::{
-    ChatFile, CompletedDiagnostics, ErrorCode, ErrorCollector, NullErrorSink, ParseError,
-    RuleSelection, Severity, Span, WriteChat,
-};
+use talkbank_model::model::{SemanticEq, TranscriptName};
+use talkbank_model::{ErrorCode, ErrorCollector, NullErrorSink, ParseRefusal, RuleSelection};
 use talkbank_parser::{ParseProduct, TreeSitterParser};
 use talkbank_transform::{PipelineError, ValidatedParseError, parse_validated_with_parser};
 
 const REFERENCE: &str = include_str!("../../../../corpus/reference/core/basic-conversation.cha");
 const PARSE_ERROR: &str =
     include_str!("../../../../tests/error_corpus/parse_errors/E316_invalid_main_tier_syntax.cha");
-const INVALID: &str = include_str!(
-    "../../../../tests/error_corpus/validation_errors/E552_unlinked_with_wor_timing.cha"
-);
+const INVALID: &str = include_str!("../../../../spec/rules/E552/bullet-on-wor-tier.cha");
 
-fn policy() -> ValidationPolicy {
-    ValidationPolicy::new(RuleSelection::new(), AlignmentValidation::Structure)
+fn policy() -> RuleSelection {
+    RuleSelection::new()
 }
 
-fn reference_model() -> ChatFile {
-    parse_validated_with_parser(
-        &TreeSitterParser::new().expect("grammar"),
-        REFERENCE,
-        policy(),
-        TranscriptName::Anonymous,
-        &NullErrorSink,
-    )
-    .expect("reference source is admitted")
-    .into_unchecked()
-}
-
+/// Guards: Parse rejection conversion retains its entire emitted and owned diagnostic batch.
+/// Kind: contract
+/// Not a type: ParseProduct and ValidatedParseError retain producer-owned findings and refusal
+///   phase. Source-bound admission carries exact bytes/model while NullErrorSink controls
+///   presentation alone, without granting validity. The supplied malformed source must produce
+///   ParseErrors whose sink batch and PipelineError Parse payload remain exactly equal.
+/// State: none
+/// Concurrency: none
 #[test]
 fn parse_rejection_preserves_every_diagnostic() {
     let sink = ErrorCollector::new();
@@ -44,13 +34,13 @@ fn parse_rejection_preserves_every_diagnostic() {
         &sink,
     )
     .expect_err("authored parse rejection");
-    let ValidatedParseError::Parse(product) = error else {
+    let ValidatedParseError::Refused(refusal @ ParseRefusal::ParseErrors(_)) = error else {
         panic!("fixture must witness parse rejection, not another failure phase");
     };
-    let expected = product.diagnostics().to_vec();
+    let expected = refusal.diagnostics().to_vec();
     assert!(!expected.is_empty());
     assert_eq!(sink.into_vec(), expected);
-    let converted = PipelineError::from(ValidatedParseError::Parse(product));
+    let converted = PipelineError::from(ValidatedParseError::Refused(refusal));
     assert_eq!(converted.diagnostics(), Some(expected.as_slice()));
     let PipelineError::Parse(errors) = converted else {
         panic!("parse rejection must keep its phase");
@@ -58,177 +48,50 @@ fn parse_rejection_preserves_every_diagnostic() {
     assert_eq!(errors.errors, expected);
 }
 
-#[test]
-fn model_invalidity_is_not_incomplete_provenance() {
-    let sink = ErrorCollector::new();
-    let error = parse_validated_with_parser(
-        &TreeSitterParser::new().expect("grammar"),
-        INVALID,
-        policy(),
-        TranscriptName::Anonymous,
-        &sink,
-    )
-    .expect_err("authored model rejection");
-    let ValidatedParseError::Validation(failure) = error else {
-        panic!("fixture must witness model rejection");
-    };
-    assert!(!failure.has_incomplete_parse());
-    assert!(!failure.has_internal_failure());
-    let expected = failure.diagnostics().to_vec();
-    assert!(!expected.is_empty());
-    assert_eq!(sink.into_vec(), expected);
-    let converted = PipelineError::from(ValidatedParseError::Validation(failure));
-    assert_eq!(converted.diagnostics(), Some(expected.as_slice()));
-    let PipelineError::Validation(errors) = converted else {
-        panic!("ordinary invalidity must keep its phase");
-    };
-    assert_eq!(errors, expected);
-}
+// Test concurrency test-owns-parser-input-isolation: each test owns its parser, input models and sinks, with
+// no shared mutable external resources.
 
+/// Guards: a parse that needed recovery is refused editing access, and the refusal retains the
+///   same read-only model and names the main tier that did not parse, so no recovered model can
+///   reach construction admission as an owned file
+/// Kind: boundary
+/// Not a type: the original malformed CHAT bytes determine which line remains
+///   unreadable. The refusal must name that line and keep the model it refused.
+/// State: Embedded malformed CHAT is lowered by a local parser.
+/// Concurrency: [test-owns-parser-input-isolation]
 #[test]
-fn incomplete_provenance_retains_document_policy_name_and_diagnostics() {
-    let original = reference_model();
-    let wire = serde_json::to_value(&original).expect("model wire");
-    let decoded: ChatFile = serde_json::from_value(wire).expect("model readback");
-    assert!(decoded.semantic_eq(&original));
-    let name = TranscriptName::for_path(Path::new("basic-conversation.cha"));
-    let sink = ErrorCollector::new();
-    let failure = decoded
-        .validate_with_policy(policy(), &sink, name)
-        .expect_err("wire content cannot reconstruct parser provenance");
-    assert!(failure.has_incomplete_parse());
-    assert!(!failure.has_internal_failure());
-    let expected = failure.diagnostics().to_vec();
-    let before = failure.document().to_chat_string();
-    assert_eq!(sink.into_vec(), expected);
-    let converted = PipelineError::from(ValidatedParseError::Validation(failure));
-    assert_eq!(converted.diagnostics(), Some(expected.as_slice()));
-    let PipelineError::IncompleteValidation(retained) = converted else {
-        panic!("unknown provenance must not become ordinary invalidity");
-    };
-    assert!(retained.has_incomplete_parse());
-    assert_eq!(retained.policy(), policy());
-    assert_eq!(retained.name(), name);
-    assert_eq!(retained.diagnostics(), expected);
-    assert_eq!(retained.document().to_chat_string(), before);
-    assert!(retained.document().semantic_eq(&original));
-}
-
-fn injected_diagnostics() -> Vec<ParseError> {
-    vec![
-        ParseError::at_span(
-            ErrorCode::ParseFailed,
-            Severity::Warning,
-            Span::new(0, 1),
-            "input finding",
-        ),
-        ParseError::at_span(
-            ErrorCode::InternalError,
-            Severity::Warning,
-            Span::new(1, 2),
-            "injected producer failure",
-        ),
-    ]
-}
-
-#[test]
-fn producer_failure_stays_internal_even_with_only_warnings() {
-    let expected = injected_diagnostics();
-    for product in [
-        ParseProduct::Built {
-            file: reference_model(),
-            diagnostics: expected.clone(),
-        },
-        ParseProduct::Unbuildable {
-            diagnostics: expected.clone(),
-        },
-    ] {
-        let failure = CompletedDiagnostics::admit(expected.clone()).expect_err("intrinsic E001");
-        let converted = PipelineError::from(ValidatedParseError::InternalFailure {
-            product: Box::new(product),
-            failure,
-        });
-        assert_eq!(converted.diagnostics(), Some(expected.as_slice()));
-        let PipelineError::InternalFailure(failure) = converted else {
-            panic!("warning severity cannot turn a tool failure into invalidity");
-        };
-        assert_eq!(failure.diagnostics(), expected);
-    }
-}
-
-#[test]
-fn public_parse_failure_cannot_hide_an_internal_diagnostic() {
-    let expected = injected_diagnostics();
-    // Both enums are publicly constructible. The conversion must inspect the
-    // product's evidence rather than trusting its caller-selected outer tag.
-    for product in [
-        ParseProduct::Built {
-            file: reference_model(),
-            diagnostics: expected.clone(),
-        },
-        ParseProduct::Unbuildable {
-            diagnostics: expected.clone(),
-        },
-    ] {
-        let converted = PipelineError::from(ValidatedParseError::Parse(Box::new(product)));
-        assert_eq!(converted.diagnostics(), Some(expected.as_slice()));
-        let PipelineError::InternalFailure(failure) = converted else {
-            panic!("a caller-selected Parse tag must not hide intrinsic tool failure");
-        };
-        assert_eq!(failure.diagnostics(), expected);
-    }
-}
-
-#[test]
-fn validation_failure_stays_internal_even_with_unknown_provenance() {
-    for unknown_provenance in [false, true] {
-        let mut model = reference_model();
-        if unknown_provenance {
-            model = serde_json::from_value(serde_json::to_value(model).expect("wire"))
-                .expect("wire readback");
-        }
-        // Inject through the existing diagnostic-bearing model boundary, not
-        // by constructing ValidationFailure or pretending this is invalid CHAT.
-        let injected = injected_diagnostics();
-        let utterance = (&mut model.lines)
-            .into_iter()
-            .find_map(|line| match line {
-                Line::Utterance(utterance) => Some(utterance),
-                _ => None,
-            })
-            .expect("reference utterance");
-        utterance.alignment_diagnostics = injected.clone();
-        let sink = ErrorCollector::new();
-        let failure = model
-            .validate_with_policy(policy(), &sink, TranscriptName::Anonymous)
-            .expect_err("injected tool fault must block model admission");
-        assert!(failure.has_internal_failure());
-        assert!(
-            !failure.has_incomplete_parse(),
-            "internal failure has priority"
-        );
-        let expected = failure.diagnostics().to_vec();
-        assert!(
-            injected
-                .iter()
-                .all(|diagnostic| expected.contains(diagnostic))
-        );
-        assert_eq!(sink.into_vec(), expected);
-        let converted = PipelineError::from(ValidatedParseError::Validation(failure));
-        assert_eq!(converted.diagnostics(), Some(expected.as_slice()));
-        let PipelineError::InternalFailure(retained) = converted else {
-            panic!("validation tool failure must not become invalid or incomplete");
-        };
-        assert_eq!(retained.diagnostics(), expected);
-    }
+fn recovered_parse_refuses_editing_and_retains_its_model() {
+    use talkbank_parser_tests::test_error::ParseProductTestExt;
+    // A raw parse that needed recovery: it has no editable form, so
+    // construction admission is never reached with it.
+    let original = TreeSitterParser::new()
+        .expect("grammar")
+        .parse_chat_file(PARSE_ERROR)
+        .expect_built();
+    let refused = original
+        .clone()
+        .into_editable()
+        .expect_err("a recovered parse has no editable model");
+    assert_eq!(refused.recovered().label(), "*CHI");
+    assert!(refused.file().semantic_eq(&original));
 }
 
 /// A backend choice cannot select a different source/model admission policy.
+/// Guards: Both supported parser adapters retain source admission and phase-specific refusals.
+/// Kind: contract
+/// Not a type: ParseProduct and ValidatedParseError retain producer-owned findings and refusal
+///   phase. Source-bound admission carries exact bytes/model while NullErrorSink controls
+///   presentation alone, without granting validity. The supplied reference missing-star and
+///   model-invalid bytes must preserve source/model agreement and emitted/owned finding equality
+///   through both public adapters. E502 uses the real EOF over LF, CRLF and
+///   CR even if the retained model ends at the final content line.
+/// State: none
+/// Concurrency: none
 #[test]
 fn both_backends_share_retained_admission_and_refusal() {
-    use talkbank_model::ChatParser;
+    use talkbank_model::{ChatParser, ParseValidateOptions, ParsedChatFile};
     use talkbank_parser_re2c::Re2cParser;
-    use talkbank_transform::parse_source_with_parser;
+    use talkbank_transform::{parse_and_validate_with_parser, parse_source_with_parser};
 
     fn check(parser: &impl ChatParser) {
         let errors = ErrorCollector::new();
@@ -251,7 +114,7 @@ fn both_backends_share_retained_admission_and_refusal() {
         let refusal = parse_source_with_parser(parser, PARSE_ERROR)
             .admit(TranscriptName::Anonymous, &parse_errors)
             .expect_err("authored malformed input");
-        let ValidatedParseError::Parse(product) = refusal else {
+        let ValidatedParseError::Refused(ParseRefusal::ParseErrors(product)) = refusal else {
             panic!("malformed source must retain parse failure");
         };
         assert!(product.has_error_diagnostics());
@@ -266,8 +129,44 @@ fn both_backends_share_retained_admission_and_refusal() {
             &model_errors,
         )
         .expect_err("authored model invalidity");
-        assert!(matches!(refusal, ValidatedParseError::Validation(_)));
-        assert!(model_errors.has_errors());
+        let ValidatedParseError::Validation(failure) = refusal else {
+            panic!("authored model failure must reach validation");
+        };
+        let expected = model_errors.into_vec();
+        assert!(
+            expected
+                .iter()
+                .any(|error| error.code == ErrorCode::MediaUnlinkedWithTiming)
+        );
+        assert_eq!(failure.diagnostics(), expected);
+        let PipelineError::Validation(actual) = PipelineError::from(failure) else {
+            panic!("a complete invalid model must keep its validation phase");
+        };
+        assert_eq!(actual, expected);
+
+        const MISSING_END: &str = include_str!("../../../../spec/rules/E502/no-end-header.cha");
+        for ending in ["\n", "\r\n", "\r"] {
+            let source = MISSING_END.replace('\n', ending);
+            let ParsedChatFile::Parsed(parsed) =
+                parse_and_validate_with_parser(parser, &source, ParseValidateOptions::default())
+                    .expect("a missing @End is a model rule")
+            else {
+                panic!("parse-only keeps source admission without issuing a validity verdict");
+            };
+            let refusal = parsed
+                .align()
+                .validate(policy(), &NullErrorSink, TranscriptName::Anonymous)
+                .expect_err("a readable file without @End must fail model validation");
+            let eof = refusal
+                .diagnostics()
+                .iter()
+                .find(|finding| finding.code == ErrorCode::MissingEndHeader)
+                .and_then(|finding| finding.location.span());
+            assert_eq!(
+                eof,
+                Some(talkbank_model::Span::new(source.len(), source.len()))
+            );
+        }
     }
     check(&TreeSitterParser::new().expect("grammar"));
     check(&Re2cParser::new());
@@ -275,6 +174,15 @@ fn both_backends_share_retained_admission_and_refusal() {
 
 /// Optional validation changes admission policy, never backend ownership or
 /// diagnostic delivery. Recovery is observable without treating it as validity.
+/// Guards: Streaming sinks cannot disable required admission or change source identity.
+/// Kind: contract
+/// Not a type: ParseProduct and ValidatedParseError retain producer-owned findings and refusal
+///   phase. Source-bound admission carries exact bytes/model while NullErrorSink controls
+///   presentation alone, without granting validity. The supplied reference recovery invalidity and
+///   named media mismatch must retain ordinary/streaming policy distinctions exact findings and
+///   E531 identity under both existing backend adapters.
+/// State: none
+/// Concurrency: none
 #[test]
 fn both_backends_preserve_optional_policy_and_streams() {
     use talkbank_model::{ChatParser, ParseValidateOptions};
@@ -283,9 +191,8 @@ fn both_backends_preserve_optional_policy_and_streams() {
         parse_and_validate_named, parse_and_validate_streaming_named,
         parse_and_validate_streaming_with_parser, parse_and_validate_with_parser,
     };
-    const MEDIA_MISMATCH: &str = include_str!(
-        "../../../../tests/error_corpus/validation_errors/E531_media_filename_mismatch.cha"
-    );
+    const MEDIA_MISMATCH: &str =
+        include_str!("../../../../spec/rules/E531/different-media-name.cha");
     fn check(parser: &impl ChatParser) {
         let parsed =
             parse_and_validate_with_parser(parser, REFERENCE, ParseValidateOptions::default())
@@ -298,7 +205,7 @@ fn both_backends_preserve_optional_policy_and_streams() {
             &errors,
         )
         .expect("reference streaming");
-        assert!(parsed.semantic_eq(&streamed));
+        assert!(parsed.lines().semantic_eq(streamed.document().lines()));
         assert!(errors.into_vec().is_empty());
 
         let expected = ParseProduct::parse(parser, PARSE_ERROR);

@@ -18,6 +18,19 @@ fn audit(input: &Path, report: &Path) -> std::process::Output {
         .unwrap()
 }
 
+// Test concurrency chatter-linker-audit-tests-isolation: isolated paths and child environments
+// with awaited outputs.
+
+// Test state chatter-linker-audit-tests-state: per-test temporary output/source alias and
+// immutable linker fixture; real CLI children establish report publication.
+
+/// Guards: input/report alias refuses preserving bytes and omitting success message
+/// Kind: contract
+/// Not a type: The audit lifecycle binds completed anomaly observations to no-clobber publication;
+///   an anomaly report is not a validity certificate. Actual source/destination identity remains a
+///   native effect boundary.
+/// State: [chatter-linker-audit-tests-state]
+/// Concurrency: [chatter-linker-audit-tests-isolation]
 #[test]
 fn linker_audit_refuses_existing_input_alias() {
     let dir = tempfile::tempdir().unwrap();
@@ -30,6 +43,13 @@ fn linker_audit_refuses_existing_input_alias() {
     assert!(!String::from_utf8_lossy(&output.stderr).contains("Anomalies written:"));
 }
 
+/// Guards: missing source never publishes an empty anomaly report
+/// Kind: contract
+/// Not a type: The audit lifecycle binds completed anomaly observations to no-clobber publication;
+///   an anomaly report is not a validity certificate. Filesystem discovery failure must stop report
+///   publication.
+/// State: [chatter-linker-audit-tests-state]
+/// Concurrency: [chatter-linker-audit-tests-isolation]
 #[test]
 fn linker_audit_failed_discovery_leaves_destination_absent() {
     let dir = tempfile::tempdir().unwrap();
@@ -39,6 +59,14 @@ fn linker_audit_failed_discovery_leaves_destination_absent() {
     assert!(!report.exists());
 }
 
+/// Guards: two canonical linker anomalies retain typed wire fields and successful publication
+///   message
+/// Kind: journey
+/// Not a type: The audit lifecycle binds completed anomaly observations to no-clobber publication;
+///   an anomaly report is not a validity certificate. Exact JSONL ordering and payloads require
+///   actual source analysis/serialization evidence.
+/// State: [chatter-linker-audit-tests-state]
+/// Concurrency: [chatter-linker-audit-tests-isolation]
 #[test]
 fn linker_audit_new_report_retains_anomaly_wire_fields() {
     let dir = tempfile::tempdir().unwrap();

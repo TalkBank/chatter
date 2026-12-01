@@ -17,117 +17,67 @@
 use crate::common::{parse_and_collect_errors, parse_validate_and_collect_diagnostics};
 use talkbank_model::model::TranscriptName;
 
+// Test state malformed-chat-observations: native parser instances and collectors observe declared
+// immutable malformed CHAT encodings. Where model validation is required, the source-associated
+// completed SourceObservation<ModelReview> retains its computations and findings.
+
+// Test concurrency malformed-chat-isolation: tests own their parsers trees models and diagnostic
+// batches. A matrix reuses its own parser across independent source cases.
+
 /// Tests no error node keyword in messages.
+/// Guards: Malformed source diagnostics retain readable wording and bounded coordinates.
+/// Kind: boundary
+/// Not a type: Source-bound native recovery retains actual CST ranges and explicit model recovery
+///   variants. ParseHealth withdraws the affected alignment domains before validation can consume
+///   uncertain content. Five literal lone-marker and unclosed-bracket documents must emit nonempty
+///   findings without ERROR-node terminology and stay within original source bytes.
+/// State: [malformed-chat-observations]
+/// Concurrency: [malformed-chat-isolation]
 #[test]
 fn test_no_error_node_keyword_in_messages() {
     // Test that error messages don't contain "node 'ERROR'"
     // This validates the unexpected_node_error() function works correctly
 
     // Use various inputs (may or may not produce errors, but if they do, messages must be clean)
-    let test_inputs = vec![
+    let test_inputs = [
         "@UTF8\n@Begin\n*CHI:\thello @ world .\n@End\n", // Lone @
         "@UTF8\n@Begin\n*CHI:\thello & world .\n@End\n", // Lone &
         "@UTF8\n@Begin\n*CHI:\thello [: world .\n@End\n", // Unclosed bracket
+        "@UTF8\n@Begin\n*CHI:\thello @ .\n@End\n",
+        "@UTF8\n@Begin\n*CHI:\thello & .\n@End\n",
     ];
 
     for input in test_inputs {
         let errors = parse_and_collect_errors(input);
+        assert!(
+            !errors.is_empty(),
+            "malformed wording control must report findings"
+        );
 
         // Check all errors (whether parse or validation)
         for error in &errors {
             // CRITICAL: No error message should expose "ERROR" node type
-            assert!(
-                !error.message.contains("node 'ERROR'"),
-                "Error message contains 'node 'ERROR'': {}",
-                error.message
-            );
-
-            // Also check for old-style messages
-            assert!(
-                !error.message.contains("Unexpected node 'ERROR'"),
-                "Error message contains 'Unexpected node 'ERROR'': {}",
-                error.message
-            );
-
-            // Verify error span is within input bounds
+            assert!(!error.message.contains("ERROR"));
+            assert!(!error.message.contains("node '"));
+            assert!(!error.message.is_empty());
             let span = &error.location.span().expect("located diagnostic");
             assert!(
-                span.start() <= input.len(),
-                "Error span start {} exceeds input length {}. Input: {}",
-                span.start(),
-                input.len(),
-                input.escape_debug()
-            );
-            assert!(
-                span.end() <= input.len(),
-                "Error span end {} exceeds input length {}. Input: {}",
-                span.end(),
-                input.len(),
-                input.escape_debug()
-            );
-        }
-    }
-}
-
-/// Tests error messages dont expose internals.
-#[test]
-fn test_error_messages_dont_expose_internals() {
-    // Test that error messages don't expose tree-sitter/CST internals
-
-    let test_inputs = vec![
-        "@UTF8\n@Begin\n*CHI:\thello @ .\n@End\n", // Lone @
-        "@UTF8\n@Begin\n*CHI:\thello & .\n@End\n", // Lone &
-    ];
-
-    for input in test_inputs {
-        let errors = parse_and_collect_errors(input);
-
-        for error in &errors {
-            let msg = &error.message;
-
-            // Should not expose tree-sitter ERROR keyword
-            assert!(
-                !msg.contains("ERROR"),
-                "Error message exposes 'ERROR' keyword: {} (input: {})",
-                msg,
-                input.escape_debug()
-            );
-
-            // Messages should not be empty
-            assert!(
-                !msg.is_empty(),
-                "Error message is empty (input: {})",
-                input.escape_debug()
-            );
-
-            // Should not expose "node" terminology (CST internal)
-            assert!(
-                !msg.contains("node '"),
-                "Error message exposes CST 'node' terminology: {}",
-                msg
-            );
-
-            // Verify error span is within input bounds
-            let span = &error.location.span().expect("located diagnostic");
-            assert!(
-                span.start() <= input.len(),
-                "Error span start {} exceeds input length {}. Input: {}",
-                span.start(),
-                input.len(),
-                input.escape_debug()
-            );
-            assert!(
-                span.end() <= input.len(),
-                "Error span end {} exceeds input length {}. Input: {}",
-                span.end(),
-                input.len(),
-                input.escape_debug()
+                input.get(span.to_range()).is_some(),
+                "diagnostic range must select original UTF8 source"
             );
         }
     }
 }
 
 /// Tests error spans point to problem locations.
+/// Guards: Recovery diagnostics retain ranges from the exact native producer.
+/// Kind: boundary
+/// Not a type: Source-bound native recovery retains actual CST ranges and explicit model recovery
+///   variants. ParseHealth withdraws the affected alignment domains before validation can consume
+///   uncertain content. Two raw marker and bracket documents must yield an E316 range containing
+///   byte twenty-five and matching an actual ERROR from the same single parse.
+/// State: [malformed-chat-observations]
+/// Concurrency: [malformed-chat-isolation]
 #[test]
 fn test_error_spans_point_to_problem_locations() {
     // Precision comes from actual CST recovery nodes, not a second text scan
@@ -137,8 +87,11 @@ fn test_error_spans_point_to_problem_locations() {
         "@UTF8\n@Begin\n*CHI:\thello [: world .\n@End\n",
     ] {
         let parser = talkbank_parser::TreeSitterParser::new().unwrap();
-        let parsed = parser.parse_source_incremental(input, None).unwrap();
-        let mut pending = vec![parsed.root_node()];
+        let findings = talkbank_model::ErrorCollector::new();
+        let (_file, parsed) = parser.parse_chat_file_with_source(input, &findings);
+        let parsed = parsed.expect("actual lowering retains its native source");
+        let errors = findings.into_vec();
+        let mut pending = vec![parsed.root_node().node()];
         let mut recovery = Vec::new();
         while let Some(node) = pending.pop() {
             if node.is_error() {
@@ -147,7 +100,6 @@ fn test_error_spans_point_to_problem_locations() {
             let mut cursor = node.walk();
             pending.extend(node.children(&mut cursor));
         }
-        let errors = parse_and_collect_errors(input);
         assert!(!errors.is_empty(), "malformed input must not pass silently");
         assert!(
             errors.iter().any(|error| {
@@ -180,6 +132,14 @@ fn test_error_spans_point_to_problem_locations() {
 /// missing-child fallback still runs. Reporter ownership has separate direct
 /// boundary controls. Context highlights must also be readable in their own
 /// source, independently of the document location.
+/// Guards: Recovery diagnostics and snippets remain on their offending source line.
+/// Kind: boundary
+/// Not a type: Source-bound native recovery retains actual CST ranges and explicit model recovery
+///   variants. ParseHealth withdraws the affected alignment domains before validation can consume
+///   uncertain content. The raw split filler prefix in the INV utterance must produce located
+///   findings bounded by that line and at least one valid displayed context.
+/// State: [malformed-chat-observations]
+/// Concurrency: [malformed-chat-isolation]
 #[test]
 fn test_recovery_diagnostics_are_located_on_the_offending_line() {
     let header = "@UTF8
@@ -238,6 +198,14 @@ fn test_recovery_diagnostics_are_located_on_the_offending_line() {
 /// the unparsed region). Both are consequences of recovery emptying the
 /// content list, so both are gated on the main tier's parse-taint; the
 /// E316 alone marks the file invalid.
+/// Guards: Main-tier recovery suppresses unsupported semantic cascades.
+/// Kind: boundary
+/// Not a type: Source-bound native recovery retains actual CST ranges and explicit model recovery
+///   variants. ParseHealth withdraws the affected alignment domains before validation can consume
+///   uncertain content. The raw split-filler utterance must retain E316 while avoiding
+///   empty-utterance E306 and model-side missing-terminator E305.
+/// State: [malformed-chat-observations]
+/// Concurrency: [malformed-chat-isolation]
 #[test]
 fn test_recovered_main_tier_does_not_cascade_e306_or_model_e305() {
     let header = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tINV Investigator\n@ID:\teng|test|INV|||||Investigator|||\n";
@@ -272,33 +240,41 @@ fn test_recovered_main_tier_does_not_cascade_e306_or_model_e305() {
 /// file was told it contains a blank line it does not have. The real
 /// finding on such lines is the empty speaker code (E301), which must
 /// keep firing; a genuinely blank line must also keep its E747.
+/// Guards: Blank-line diagnostics distinguish malformed tiers from actual blank source.
+/// Kind: boundary
+/// Not a type: Source-bound native recovery retains actual CST ranges and explicit model recovery
+///   variants. ParseHealth withdraws the affected alignment domains before validation can consume
+///   uncertain content. The literal speaker-less asterisk-colon line must retain recovery without
+///   E747 while the paired actual empty line must report its blank-line finding.
+/// State: [malformed-chat-observations]
+/// Concurrency: [malformed-chat-isolation]
 #[test]
 fn test_e747_fires_only_on_genuinely_blank_lines() {
     let header = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tINV Investigator\n@ID:\teng|test|INV|||||Investigator|||\n";
 
     // A speaker-less tier: NOT a blank line.
     let input = format!("{header}*INV:\thello .\n*:\n@End\n");
-    let codes: Vec<String> = parse_and_collect_errors(&input)
+    let codes: Vec<talkbank_model::ErrorCode> = parse_and_collect_errors(&input)
         .into_iter()
-        .map(|error| format!("{:?}", error.code))
+        .map(|error| error.code)
         .collect();
     assert!(
-        codes.iter().any(|code| code == "UnparsableContent"),
+        codes.contains(&talkbank_model::ErrorCode::UnparsableContent),
         "the malformed tier must stay flagged: {codes:?}"
     );
     assert!(
-        !codes.iter().any(|code| code.contains("BlankLine")),
+        !codes.contains(&talkbank_model::ErrorCode::BlankLineNotAllowed),
         "no line here is blank: {codes:?}"
     );
 
     // A genuinely blank line keeps its E747.
     let blank_input = format!("{header}*INV:\thello .\n\n*INV:\tagain .\n@End\n");
-    let blank_codes: Vec<String> = parse_and_collect_errors(&blank_input)
+    let blank_codes: Vec<talkbank_model::ErrorCode> = parse_and_collect_errors(&blank_input)
         .into_iter()
-        .map(|error| format!("{:?}", error.code))
+        .map(|error| error.code)
         .collect();
     assert!(
-        blank_codes.iter().any(|code| code.contains("BlankLine")),
+        blank_codes.contains(&talkbank_model::ErrorCode::BlankLineNotAllowed),
         "the genuine blank line must keep E747: {blank_codes:?}"
     );
 }

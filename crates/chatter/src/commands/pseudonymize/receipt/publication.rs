@@ -24,12 +24,15 @@ pub(super) struct PendingOutput {
     destination: PathBuf,
 }
 
-/// Successful publication owns a handle to exactly the file it installed.
-/// It deliberately does not delete that file on drop.
-pub(super) struct PublishedOutput {
+/// No-clobber installation owns its exact file while synchronization is pending.
+pub(super) struct InstalledOutput {
     file: std::fs::File,
     destination: PathBuf,
 }
+
+/// Synchronized publication retains its installed file through receipt completion.
+/// Dropping this state closes the handle without deleting the installed file.
+pub(super) struct PublishedOutput(InstalledOutput);
 
 impl PendingOutput {
     /// Resolved private destination, for binding receipt identity before writes.
@@ -81,42 +84,40 @@ impl PendingOutput {
     /// Publish exactly the staged bytes. A destination created since staging
     /// causes refusal; it is never replaced. Receipt orchestration must record
     /// preparation durably before calling this transition.
-    pub(super) fn publish(self) -> Result<PublishedOutput, PublicationError> {
+    pub(super) fn publish(self) -> Result<InstalledOutput, PublicationError> {
         let file = self
             .staged
             .persist_noclobber(&self.destination)
             .map_err(|_| PublicationError::Publish)?;
-        Ok(PublishedOutput {
+        Ok(InstalledOutput {
             file,
             destination: self.destination,
         })
     }
 }
 
-impl PublishedOutput {
-    /// Synchronize the installed file before receipt completion is recorded.
-    /// This is not a claim of cross-file transaction or directory durability.
-    pub(super) fn sync(&self) -> Result<(), PublicationError> {
-        self.file.sync_all().map_err(|_| PublicationError::Publish)
+impl InstalledOutput {
+    /// Consume installation evidence once synchronization completes. Failure
+    /// leaves an installed file and an honestly prepared receipt.
+    pub(super) fn sync(self) -> Result<PublishedOutput, PublicationError> {
+        self.file
+            .sync_all()
+            .map_err(|_| PublicationError::Publish)?;
+        Ok(PublishedOutput(self))
     }
+}
 
+impl PublishedOutput {
     /// Sensitive destination for the explicit private receipt, never logging.
     pub(super) fn destination(&self) -> &Path {
-        &self.destination
+        &self.0.destination
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use talkbank_model::{RuleSelection, model::TranscriptName};
-    use talkbank_parser::TreeSitterParser;
-    use talkbank_transform::pseudonymize::NameMap;
-
-    const SOURCE: &str =
-        include_str!("../../../../../../corpus/reference/word-features/pseudonymizer-source.cha");
-    const EXPECTED: &str =
-        include_str!("../../../../../../corpus/reference/word-features/pseudonymizer-expected.cha");
+    use crate::commands::pseudonymize::fixture::{EXPECTED, golden};
 
     // No new scratch directory: the test owns this one auto-cleaned path in the
     // existing system temporary directory, retaining its cleanup guard.
@@ -126,95 +127,110 @@ mod tests {
         path
     }
 
-    fn with_output(test: impl FnOnce(&PseudonymizedDocument<'_>)) {
-        let parser = TreeSitterParser::new().unwrap();
-        let map = NameMap::from_toml("version = 1\n[[transcripts]]\nkey = 'sample'\n[[transcripts.names]]\noriginal = 'Rose'\nreplacement = 'PersonA'\n", &parser).unwrap();
-        let input = map
-            .for_transcript("sample")
-            .unwrap()
-            .admit_document(
-                SOURCE,
-                TranscriptName::Anonymous,
-                RuleSelection::new(),
-                &parser,
-            )
-            .unwrap();
-        let output = input.prepare_output(&parser).unwrap();
-        test(&output);
-    }
+    // Test concurrency receipt-publication-isolation: onceLock serializes construction of the
+    // shared immutable proof. Every actual destination and staging file is test-owned and unique.
+    // The late collision is deliberately created on the test thread, without process-global
+    // patches.
 
+    // Test state receipt-publication-state: one process-wide immutable admitted golden proof is
+    // shared. Each adapter contract owns its temporary path cleanup guards. Real files qualify
+    // byte persistence deletion collision and permissions, and the Unix contract additionally owns
+    // a dangling symlink and target path. These are focused native adapter claims with no decision
+    // matrix requiring simulated filesystem failures.
+
+    /// Guards: Staging cleanup and synchronized publication preserve exact private golden bytes
+    /// Kind: contract
+    /// Not a type: The immutable fixture graph retains its NameMap, admitted source/CST/model and
+    ///   completed stable PseudonymizedDocument in distinct OnceLock owners with genuine static
+    ///   borrows. No raw model or independently paired source constructs the output. PendingOutput
+    ///   consumes into InstalledOutput and consuming synchronization alone constructs
+    ///   PublishedOutput.  Real filesystem deletion on abandoned staging no-clobber installation
+    ///   owner-only Unix permissions and persistence after handle drop require native observation
+    ///   after the phase graph is enforced.
+    /// State: [receipt-publication-state]
+    /// Concurrency: [receipt-publication-isolation]
     #[test]
     fn admitted_golden_is_private_until_published_and_survives_handle_drop() {
-        with_output(|output| {
-            let path = vacant_destination();
-            let pending = PendingOutput::stage(output, &path).unwrap();
-            assert!(!path.exists());
-            let published = pending.publish().unwrap();
-            published.sync().unwrap();
+        let output = golden();
+        let path = vacant_destination();
+        let abandoned = PendingOutput::stage(output, &path).unwrap();
+        let staging_path = abandoned.staged.path().to_owned();
+        assert!(staging_path.exists());
+        drop(abandoned);
+        assert!(!staging_path.exists());
+        assert!(!path.exists());
+        let pending = PendingOutput::stage(output, &path).unwrap();
+        assert!(!path.exists());
+        let published = pending.publish().unwrap().sync().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(published.destination()).unwrap(),
+            EXPECTED
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
             assert_eq!(
-                std::fs::read_to_string(published.destination()).unwrap(),
-                EXPECTED
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
             );
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                assert_eq!(
-                    std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-                    0o600
-                );
-            }
-            drop(published);
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), EXPECTED);
-        });
+        }
+        drop(published);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), EXPECTED);
     }
 
+    /// Guards: Destination races preserve the actual winning file bytes
+    /// Kind: contract
+    /// Not a type: The immutable fixture graph retains its NameMap, admitted source/CST/model and
+    ///   completed stable PseudonymizedDocument in distinct OnceLock owners with genuine static
+    ///   borrows. No raw model or independently paired source constructs the output. PendingOutput
+    ///   consumes into InstalledOutput and consuming synchronization alone constructs
+    ///   PublishedOutput.  The filesystem can change after admission. Creating the destination
+    ///   between staging and persist must refuse without replacing its bytes, and fresh staging
+    ///   must observe that existing destination.
+    /// State: [receipt-publication-state]
+    /// Concurrency: [receipt-publication-isolation]
     #[test]
     fn refuses_existing_destination_and_a_destination_created_after_staging() {
-        with_output(|output| {
-            let path = vacant_destination();
-            let pending = PendingOutput::stage(output, &path).unwrap();
-            std::fs::write(&path, "existing protected bytes").unwrap();
-            assert!(matches!(pending.publish(), Err(PublicationError::Publish)));
-            assert!(matches!(
-                PendingOutput::stage(output, &path),
-                Err(PublicationError::Destination)
-            ));
-            assert_eq!(
-                std::fs::read_to_string(&path).unwrap(),
-                "existing protected bytes"
-            );
-        });
-    }
-
-    #[test]
-    fn abandoned_preparation_publishes_nothing() {
-        with_output(|output| {
-            let path = vacant_destination();
-            let pending = PendingOutput::stage(output, &path).unwrap();
-            let staging_path = pending.staged.path().to_owned();
-            assert!(staging_path.exists());
-            drop(pending);
-            assert!(!staging_path.exists());
-            assert!(!path.exists());
-        });
+        let output = golden();
+        let path = vacant_destination();
+        let pending = PendingOutput::stage(output, &path).unwrap();
+        std::fs::write(&path, "existing protected bytes").unwrap();
+        assert!(matches!(pending.publish(), Err(PublicationError::Publish)));
+        assert!(matches!(
+            PendingOutput::stage(output, &path),
+            Err(PublicationError::Destination)
+        ));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "existing protected bytes"
+        );
     }
 
     #[cfg(unix)]
+    /// Guards: Dangling output symlinks retain their exact target without publication
+    /// Kind: contract
+    /// Not a type: The immutable fixture graph retains its NameMap, admitted source/CST/model and
+    ///   completed stable PseudonymizedDocument in distinct OnceLock owners with genuine static
+    ///   borrows. No raw model or independently paired source constructs the output. PendingOutput
+    ///   consumes into InstalledOutput and consuming synchronization alone constructs
+    ///   PublishedOutput.  Actual Unix symlink metadata must refuse staging retain the link target
+    ///   and leave that target absent. In-memory state cannot certify these native path semantics.
+    /// State: [receipt-publication-state]
+    /// Concurrency: [receipt-publication-isolation]
     #[test]
     fn dangling_symlink_is_never_followed_or_replaced() {
-        with_output(|output| {
-            let destination = vacant_destination();
-            let target = vacant_destination();
-            std::os::unix::fs::symlink(&target, &destination).unwrap();
-            assert!(matches!(
-                PendingOutput::stage(output, &destination),
-                Err(PublicationError::Destination)
-            ));
-            assert_eq!(
-                std::fs::read_link(&destination).unwrap(),
-                target.as_ref() as &Path
-            );
-            assert!(!target.exists());
-        });
+        let output = golden();
+        let destination = vacant_destination();
+        let target = vacant_destination();
+        std::os::unix::fs::symlink(&target, &destination).unwrap();
+        assert!(matches!(
+            PendingOutput::stage(output, &destination),
+            Err(PublicationError::Destination)
+        ));
+        assert_eq!(
+            std::fs::read_link(&destination).unwrap(),
+            target.as_ref() as &Path
+        );
+        assert!(!target.exists());
     }
 }

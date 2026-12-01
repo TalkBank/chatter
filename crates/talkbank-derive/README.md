@@ -81,13 +81,13 @@ Variant descriptions are emitted as string literals, so a caller's
 also use qualified runtime paths and formatting; local macros and registry
 names such as `String` or `Option` cannot redefine their output or API types.
 Recursive field operations use qualified trait calls: an inherent method named
-`semantic_eq`, `semantic_diff_into` or `shift_spans_after` cannot override the
+`semantic_eq`, `semantic_diff_into` or `try_map_spans` cannot override the
 corresponding trait operation inside a generated implementation.
 
 The derives accept zero-variant enums as uninhabited types, emitting
 an exhaustive match on the dereferenced receiver. They do not fabricate a
-variant name, comparison result, validation tag or span movement for an impossible value.
-One-variant enums retain ordinary field comparison, diff and shifting behavior.
+variant name, comparison result, validation tag or span map for an impossible value.
+One-variant enums retain ordinary field comparison, diff and span mapping.
 
 `SpanShift` infers bounds on type parameters referenced by participating field
 types, not parameters used only in skipped fields. Explicit bounds and where
@@ -139,7 +139,8 @@ assert_eq!(Code::parse_exact("E001"), Some(Code::Active));
 assert_eq!(Code::parse_exact("E1"), None);
 assert_eq!(Code::planned(), &[Code::Planned]);
 assert_eq!(Code::opt_in(), &[Code::OptIn]);
-assert_eq!(Code::Active.documentation_url(), "https://talkbank.org/errors/E001");
+// <repository>/blob/v<version>/docs/errors/E001.md, the page at this release's tag
+assert!(Code::Active.documentation_url().ends_with("/docs/errors/E001.md"));
 assert_eq!(Code::all().len(), Code::iter().count());
 ```
 

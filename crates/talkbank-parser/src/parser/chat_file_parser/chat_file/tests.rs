@@ -2,7 +2,7 @@
 //!
 
 use crate::error::ErrorCollector;
-use crate::model::{LanguageCode, UtteranceContent, WordCategory, WordContent};
+use crate::model::{UtteranceContent, WordCategory, WordContent};
 use crate::parser::TreeSitterParser;
 use crate::validation::{Validate, ValidationContext};
 
@@ -12,15 +12,12 @@ use crate::validation::{Validate, ValidationContext};
 /// [`crate::ParseProduct::Built`] carrying an error-severity diagnostic
 /// is treated as a failure, matching the pre-`ParseProduct` strict
 /// contract, rather than silently accepting a recovered model.
-fn parse_chat_file_or_err(input: &str) -> Result<crate::model::ChatFile, String> {
+fn parse_chat_file_or_err(input: &str) -> Result<crate::model::LenientChatFile, String> {
     let parser =
         TreeSitterParser::new().map_err(|err| format!("Failed to create parser: {err}"))?;
     match parser.parse_chat_file(input) {
         crate::ParseProduct::Built { file, diagnostics } => {
-            if diagnostics
-                .iter()
-                .any(|d| matches!(d.severity, crate::error::Severity::Error))
-            {
+            if diagnostics.iter().any(|d| d.is_error()) {
                 Err(format!("Failed to parse chat file: {diagnostics:?}"))
             } else {
                 Ok(file)
@@ -34,6 +31,13 @@ fn parse_chat_file_or_err(input: &str) -> Result<crate::model::ChatFile, String>
 
 /// `@Languages: cat, spa` produces `an admitted [cat, spa] declaration`
 /// in declaration order.
+/// Guards: A bilingual header preserves admitted declaration order.
+/// Kind: contract
+/// Not a type: Document lowering retains source-bound recovery and joined header observations
+///   before exposing model values. Actual cat-comma-spa document bytes must produce exactly cat
+///   then spa language codes.
+/// State: [tree-sitter-owned-memory]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn cat_spa_header_parses_to_two_declared_languages() -> Result<(), String> {
     let input = "@UTF8\n\
@@ -57,6 +61,13 @@ fn cat_spa_header_parses_to_two_declared_languages() -> Result<(), String> {
 }
 
 /// Tests shortening at word start.
+/// Guards: Initial shortening lowers into one word with distinct shortening and text leaves.
+/// Kind: contract
+/// Not a type: Document lowering retains source-bound recovery and joined header observations
+///   before exposing model values. The parenthesized-th-at source must retain raw syntax clean that
+///   and the exact two content leaves.
+/// State: [tree-sitter-owned-memory]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn test_shortening_at_word_start() -> Result<(), String> {
     let input = "@UTF8\n@Begin\n*CHI:\t(th)at .\n@End";
@@ -69,40 +80,44 @@ fn test_shortening_at_word_start() -> Result<(), String> {
     let main_tier = &utterance.main;
 
     // Should be parsed as ONE word "(th)at", not two words "(th)" and "at"
-    assert_eq!(
-        main_tier.content.content.len(),
-        1,
-        "GRAMMAR BUG: Should have exactly 1 word, not 2. Currently tree-sitter splits '(th)at' into '(th)' and 'at'"
-    );
+    assert_eq!(main_tier.content.content.len(), 1);
 
-    let word = match &main_tier.content.content[0] {
-        UtteranceContent::Word(w) => w,
-        other => return Err(format!("Expected Word, got {:?}", other)),
+    let UtteranceContent::Word(word) = &main_tier.content.content[0] else {
+        return Err(format!(
+            "Expected Word, got {:?}",
+            main_tier.content.content[0]
+        ));
     };
 
     // Verify the word structure
     assert_eq!(word.raw_text(), "(th)at", "Raw text should be '(th)at'");
     assert_eq!(word.cleaned_text(), "that", "Cleaned text should be 'that'");
 
-    // Verify content structure: should be [Shortening("th"), Text("at")]
-    assert_eq!(word.content().len(), 2, "Word should have 2 content items");
-
-    if let WordContent::Shortening(text) = &word.content()[0] {
-        assert_eq!(text.as_ref(), "th", "First item should be shortening 'th'");
-    } else {
-        return Err(format!("Expected Shortening, got {:?}", word.content()[0]));
-    }
-
-    if let WordContent::Text(text) = &word.content()[1] {
-        assert_eq!(text.as_ref(), "at", "Second item should be text 'at'");
-    } else {
-        return Err(format!("Expected Text, got {:?}", word.content()[1]));
-    }
+    // Verify content structure: the shortening holding "th", then "at".
+    let [
+        WordContent::Shortening(shortening),
+        WordContent::Text(spoken),
+    ] = word.content()
+    else {
+        return Err(format!("Expected (th) then at, got {:?}", word.content()));
+    };
+    let [talkbank_model::ShorteningItem::Text(omitted)] = shortening.body() else {
+        return Err(format!("Expected the body th, got {:?}", shortening.body()));
+    };
+    assert_eq!(omitted.as_ref(), "th", "the shortening holds 'th'");
+    assert_eq!(spoken.as_ref(), "at", "the text after it is 'at'");
 
     Ok(())
 }
 
 /// Tests ca mode parenthetical becomes ca omission.
+/// Guards: Explicit CA options turn parenthetical text into CA omission content.
+/// Kind: contract
+/// Not a type: Document lowering retains source-bound recovery and joined header observations
+///   before exposing model values. The CA document containing parenthesized-word must retain
+///   CAOmission plain inner text and roundtrip syntax.
+/// State: [tree-sitter-owned-memory]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn test_ca_mode_parenthetical_becomes_ca_omission() -> Result<(), String> {
     let input = "@UTF8\n@Begin\n@Options:\tCA\n*CHI:\t(word) .\n@End";
@@ -114,13 +129,15 @@ fn test_ca_mode_parenthetical_becomes_ca_omission() -> Result<(), String> {
         .ok_or_else(|| "Expected an utterance".to_string())?;
     let main_tier = &utterance.main;
 
-    let word = match &main_tier.content.content[0] {
-        UtteranceContent::Word(w) => w,
-        other => return Err(format!("Expected Word, got {:?}", other)),
+    let UtteranceContent::Word(word) = &main_tier.content.content[0] else {
+        return Err(format!(
+            "Expected Word, got {:?}",
+            main_tier.content.content[0]
+        ));
     };
 
     assert!(
-        matches!(word.category, Some(WordCategory::CAOmission)),
+        matches!(word.category(), Some(&WordCategory::CAOmission)),
         "Expected CAOmission category for parenthetical in CA mode"
     );
     assert_eq!(
@@ -154,6 +171,13 @@ fn test_ca_mode_parenthetical_becomes_ca_omission() -> Result<(), String> {
 // CST-based word parser when CA support is prioritized.
 
 /// Tests shortening in middle.
+/// Guards: Internal shortening remains inside one lexical word.
+/// Kind: contract
+/// Not a type: Document lowering retains source-bound recovery and joined header observations
+///   before exposing model values. The an-parenthesized-d source must preserve raw syntax and clean
+///   to and without splitting words.
+/// State: [tree-sitter-owned-memory]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn test_shortening_in_middle() -> Result<(), String> {
     let input = "@UTF8\n@Begin\n*CHI:\tan(d) .\n@End";
@@ -171,9 +195,11 @@ fn test_shortening_in_middle() -> Result<(), String> {
         "GRAMMAR BUG: Should have exactly 1 word 'an(d)', not multiple words"
     );
 
-    let word = match &main_tier.content.content[0] {
-        UtteranceContent::Word(w) => w,
-        other => return Err(format!("Expected Word, got {:?}", other)),
+    let UtteranceContent::Word(word) = &main_tier.content.content[0] else {
+        return Err(format!(
+            "Expected Word, got {:?}",
+            main_tier.content.content[0]
+        ));
     };
 
     assert_eq!(word.raw_text(), "an(d)", "Raw text should be 'an(d)'");
@@ -183,6 +209,13 @@ fn test_shortening_in_middle() -> Result<(), String> {
 }
 
 /// Tests prosodic marker followed by text.
+/// Guards: Lengthening between lexical segments preserves one word and written syntax.
+/// Kind: contract
+/// Not a type: Document lowering retains source-bound recovery and joined header observations
+///   before exposing model values. The m-colon-hm source must retain its one-word structure and
+///   exact serialized prosodic marker.
+/// State: [tree-sitter-owned-memory]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn test_prosodic_marker_followed_by_text() -> Result<(), String> {
     let input = "@UTF8\n@Begin\n*CHI:\tm:hm .\n@End";
@@ -200,9 +233,11 @@ fn test_prosodic_marker_followed_by_text() -> Result<(), String> {
         "GRAMMAR BUG: Should have exactly 1 word 'm:hm', not multiple words"
     );
 
-    let word = match &main_tier.content.content[0] {
-        UtteranceContent::Word(w) => w,
-        other => return Err(format!("Expected Word, got {:?}", other)),
+    let UtteranceContent::Word(word) = &main_tier.content.content[0] else {
+        return Err(format!(
+            "Expected Word, got {:?}",
+            main_tier.content.content[0]
+        ));
     };
 
     assert_eq!(word.raw_text(), "m:hm", "Raw text should be 'm:hm'");
@@ -214,55 +249,6 @@ fn test_prosodic_marker_followed_by_text() -> Result<(), String> {
     Ok(())
 }
 
-/// Tests main tier span is set.
-#[test]
-fn test_main_tier_span_is_set() -> Result<(), String> {
-    let content = "@UTF8\n@Begin\n*CHI:\thello world\n@End\n";
-    let chat_file = parse_chat_file_or_err(content)?;
-
-    // Get the first main tier
-    let utterance = chat_file
-        .utterances()
-        .next()
-        .ok_or_else(|| "Expected an utterance".to_string())?;
-    let main_tier = &utterance.main;
-
-    // Check that span is not DUMMY (0..0)
-    assert_ne!(
-        main_tier.location.span().expect("located").start(),
-        0,
-        "Span start should not be 0"
-    );
-    assert_ne!(
-        main_tier.location.span().expect("located").end(),
-        0,
-        "Span end should not be 0"
-    );
-    assert!(
-        main_tier.location.span().expect("located").end()
-            > main_tier.location.span().expect("located").start(),
-        "Span should be non-empty"
-    );
-
-    // The span should cover "*CHI:\thello world\n"
-    let span_text = &content[main_tier.location.span().expect("located").start()
-        ..main_tier.location.span().expect("located").end()];
-    assert_eq!(
-        span_text.get(0..5),
-        Some("*CHI:"),
-        "Span should start with *CHI:"
-    );
-
-    println!(
-        "MainTier span: {}..{}",
-        main_tier.location.span().expect("located").start(),
-        main_tier.location.span().expect("located").end()
-    );
-    println!("MainTier text: {:?}", span_text);
-
-    Ok(())
-}
-
 /// A document whose main tier parses cleanly but whose `%mor` tier is
 /// malformed (an empty POS field) still builds a [`crate::ParseProduct::Built`]
 /// model, carrying the diagnostic rather than losing the model. This is
@@ -270,6 +256,13 @@ fn test_main_tier_span_is_set() -> Result<(), String> {
 /// diagnostics but is still buildable must return `Built`, never
 /// `Unbuildable`, so a healthy region of a document can survive an
 /// unhealthy one in the same file.
+/// Guards: Malformed MOR preserves a built document carrying real findings.
+/// Kind: contract
+/// Not a type: Document lowering retains source-bound recovery and joined header observations
+///   before exposing model values. An empty POS in the dependent tier must retain healthy main
+///   content through the Built outcome.
+/// State: [tree-sitter-owned-memory]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn built_with_diagnostics_is_not_unbuildable() -> Result<(), String> {
     let input = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n\
@@ -293,6 +286,13 @@ fn built_with_diagnostics_is_not_unbuildable() -> Result<(), String> {
 }
 
 /// Tests validation error has proper span.
+/// Guards: Missing-terminator validation names exactly the actual source-bound main tier.
+/// Kind: contract
+/// Not a type: Document lowering retains source-bound recovery and joined header observations
+///   before exposing model values. The hello-world document must yield one typed MissingTerminator
+///   finding covering the same projected tier bytes.
+/// State: [tree-sitter-owned-memory]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn test_validation_error_has_proper_span() -> Result<(), String> {
     let content = "@UTF8\n@Begin\n*CHI:\thello world\n@End\n";
@@ -306,66 +306,54 @@ fn test_validation_error_has_proper_span() -> Result<(), String> {
     let main_tier = &utterance.main;
 
     // Validate it
-    let languages = vec![LanguageCode::new("eng").expect("test literal is non-empty")];
-    let ctx = ValidationContext::new()
-        .with_default_language(languages[0].clone())
-        .with_declared_languages(languages);
+    let ctx = ValidationContext::default();
     let error_sink = ErrorCollector::new();
     main_tier.validate(&ctx, &error_sink);
     let errors = error_sink.into_vec();
 
-    // Should have validation errors (missing terminator)
-    assert!(!errors.is_empty(), "Should have validation errors");
-
-    // Check that error spans are not DUMMY
-    for error in &errors {
-        println!(
-            "Error: {} at span {}..{}",
-            error.message,
-            error.location.span().expect("located diagnostic").start(),
-            error.location.span().expect("located diagnostic").end()
-        );
-        if error.code.as_str() == "E304" {
-            // Missing terminator error should have the main tier's span
-            assert_ne!(
-                error.location.span().expect("located diagnostic").start(),
-                0,
-                "E304 error should have non-zero start"
-            );
-            assert_ne!(
-                error.location.span().expect("located diagnostic").end(),
-                0,
-                "E304 error should have non-zero end"
-            );
-            assert!(
-                error.location.span().expect("located diagnostic").end()
-                    > error.location.span().expect("located diagnostic").start(),
-                "E304 error span should be non-empty"
-            );
-        }
-    }
+    let main_span = main_tier.location.span().expect("located main tier");
+    assert_eq!(
+        content[main_span.start()..main_span.end()].trim_end_matches(['\r', '\n']),
+        "*CHI:\thello world"
+    );
+    let missing = errors
+        .iter()
+        .filter(|error| error.code == crate::error::ErrorCode::MissingTerminator)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        missing.len(),
+        1,
+        "one missing-terminator diagnostic: {errors:?}"
+    );
+    assert_eq!(missing[0].location.span(), Some(main_span));
 
     Ok(())
 }
 
+/// Guards: Malformed file-level MOR and GRA remain explicit source-preserving recovery.
+/// Kind: contract
+/// Not a type: Document lowering retains source-bound recovery and joined header observations
+///   before exposing model values. Canonical E601 bytes and continued-body variants must survive
+///   decided and after-header plans with tainted alignment evidence.
+/// State: [tree-sitter-owned-memory]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn file_level_tier_recovery_survives_both_lowering_phases() {
-    use super::tier_plan::{PlanEntry, RetainAll};
+    use super::plan_decision::PlanEntry;
+    use super::tier_plan::RetainAll;
     use crate::model::{DependentTier, WriteChat};
-    let source = include_str!(
-        "../../../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E601_1.cha"
-    );
+    let source = include_str!("../../../../../../spec/rules/E601/malformed-mor.cha");
     let parser = TreeSitterParser::new().unwrap();
     for prefix in ["%mor:", "%gra:"] {
         for body in ["|||", "|||\n\t|||"] {
             let source = source.replace("%mor:\t|||", &format!("{prefix}\t{body}"));
             for plan in [
-                PlanEntry::Decided(RetainAll),
+                PlanEntry::decided(RetainAll),
                 PlanEntry::AfterHeaders(Box::new(|_| RetainAll)),
             ] {
                 let errors = ErrorCollector::new();
                 let (file, producer) =
-                    parser.parse_chat_file_bound_with_removal(&source, None, &errors, plan);
+                    parser.parse_chat_file_bound_with_removal(&source, &errors, plan);
                 assert!(producer.is_some());
                 assert!(errors.has_errors());
                 let utterance = file
@@ -376,9 +364,13 @@ fn file_level_tier_recovery_survives_both_lowering_phases() {
                     utterance.dependent_tiers[0].tier,
                     DependentTier::UnparsedMor(_) | DependentTier::UnparsedGra(_)
                 ));
+                // The recovered tier keeps its text: its own writer
+                // renders the source body.
                 assert!(
-                    file.to_chat_string()
-                        .contains(&format!("{prefix}\t{body}\n"))
+                    utterance.dependent_tiers[0]
+                        .tier
+                        .to_chat_string()
+                        .contains(&format!("{prefix}\t{body}"))
                 );
                 assert!(!utterance.parse_health().can_align_main_to_mor());
             }
@@ -386,13 +378,65 @@ fn file_level_tier_recovery_survives_both_lowering_phases() {
     }
 }
 
+/// Guards: Removing a concrete word timing tier preserves adjacent malformed morphology.
+/// Kind: transcript
+/// Not a type: The producer routes concrete tiers and admits native recovery by source
+/// adjacency. E601_5 makes Tree-sitter put the MOR fault outside the utterance
+/// node, immediately after the WOR tier, in both lowering routes.
+/// State: [tree-sitter-owned-memory]
+/// Concurrency: [immutable-input-owned-models]
+#[test]
+fn word_timing_removal_retains_adjacent_morphology_recovery() {
+    use super::plan_decision::PlanEntry;
+    use super::replacement::ReplacementTiers;
+    use super::tier_plan::TierRemoval;
+    use crate::model::{DependentTier, WriteChat};
+
+    let source = include_str!("../../../../../../spec/rules/E601/malformed-mor-after-wor.cha");
+    let parser = TreeSitterParser::new().unwrap();
+    let remove_wor = || TierRemoval::from_selection(Some(ReplacementTiers::WordTiming));
+    for plan in [
+        PlanEntry::decided(remove_wor()),
+        PlanEntry::AfterHeaders(Box::new(|_| remove_wor())),
+    ] {
+        let errors = ErrorCollector::new();
+        let (file, producer) = parser.parse_chat_file_bound_with_removal(source, &errors, plan);
+        let (_, receipt) = producer.expect("completed source traversal");
+        let [removed] = receipt.removed() else {
+            panic!("expected one removed word timing tier");
+        };
+        let span = removed.span();
+        assert_eq!(
+            source[span.start()..span.end()].trim_end(),
+            "%wor:\thello ."
+        );
+        let utterance = file.utterances().next().expect("retained utterance");
+        assert!(
+            matches!(
+                utterance.dependent_tiers.as_slice(),
+                [entry] if matches!(&entry.tier, DependentTier::UnparsedMor(_))
+                    && entry.tier.to_chat_string().trim_end() == "%mor:\t|||"
+            ),
+            "{utterance:?}"
+        );
+        assert!(errors.has_errors());
+        assert!(!utterance.parse_health().can_align_main_to_mor());
+    }
+}
+
+/// Guards: Orphan morphology recovery never attaches across an intervening header.
+/// Kind: contract
+/// Not a type: Document lowering retains source-bound recovery and joined header observations
+///   before exposing model values. Three source transformations must retain diagnostics and exclude
+///   unattached MOR under both consuming plan phases.
+/// State: [tree-sitter-owned-memory]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn file_level_mor_recovery_does_not_attach_across_a_header_or_without_an_utterance() {
-    use super::tier_plan::{PlanEntry, RetainAll};
+    use super::plan_decision::PlanEntry;
+    use super::tier_plan::RetainAll;
     use crate::model::DependentTier;
-    let source = include_str!(
-        "../../../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E601_1.cha"
-    );
+    let source = include_str!("../../../../../../spec/rules/E601/malformed-mor.cha");
     let parser = TreeSitterParser::new().unwrap();
     for input in [
         source.replace("%mor:", "@Comment:\tintervening\n%mor:"),
@@ -400,11 +444,11 @@ fn file_level_mor_recovery_does_not_attach_across_a_header_or_without_an_utteran
         source.replace("%mor:\t|||", "%mor:\t|||\n%mor:\t|||"),
     ] {
         for plan in [
-            PlanEntry::Decided(RetainAll),
+            PlanEntry::decided(RetainAll),
             PlanEntry::AfterHeaders(Box::new(|_| RetainAll)),
         ] {
             let errors = ErrorCollector::new();
-            let (file, _) = parser.parse_chat_file_bound_with_removal(&input, None, &errors, plan);
+            let (file, _) = parser.parse_chat_file_bound_with_removal(&input, &errors, plan);
             assert!(errors.has_errors());
             assert!(file.utterances().all(|utterance| {
                 utterance

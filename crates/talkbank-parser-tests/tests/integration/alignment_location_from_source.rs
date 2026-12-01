@@ -34,9 +34,10 @@
 //! `talkbank-model` calls them; the diagnostics they produce reach a user
 //! through `validate`, and that is the path measured here.
 
-use talkbank_model::ErrorCollector;
-use talkbank_model::model::{Line, TranscriptName};
+use talkbank_model::model::TranscriptName;
+use talkbank_model::{CompletedDiagnostics, ErrorCode, ErrorCollector};
 use talkbank_parser::TreeSitterParser;
+use talkbank_parser_tests::from_source::SingleSpeaker;
 use talkbank_parser_tests::test_error::TestError;
 
 /// One transcript body and the count-mismatch code it must report.
@@ -46,7 +47,7 @@ struct Case {
     /// The main tier and its dependent tier, after the header block.
     body: &'static str,
     /// The code, or `None` for a case that must report no mismatch at all.
-    code: Option<&'static str>,
+    code: Option<ErrorCode>,
 }
 
 /// Every tier whose item count is checked against the main tier, over and
@@ -55,32 +56,32 @@ const CASES: &[Case] = &[
     Case {
         what: "%pho with fewer items than the main tier",
         body: "*CHI:\tone two .\n%pho:\twan\n",
-        code: Some("E714"),
+        code: Some(ErrorCode::PhoCountMismatchTooFew),
     },
     Case {
         what: "%pho with more items than the main tier",
         body: "*CHI:\tone .\n%pho:\twan tu\n",
-        code: Some("E715"),
+        code: Some(ErrorCode::PhoCountMismatchTooMany),
     },
     Case {
         what: "%sin with fewer items than the main tier",
         body: "*CHI:\tI want cookie .\n%sin:\tPOINT REACH\n",
-        code: Some("E718"),
+        code: Some(ErrorCode::SinCountMismatchTooFew),
     },
     Case {
         what: "%sin with more items than the main tier",
         body: "*CHI:\twant cookie .\n%sin:\tPOINT REACH GRAB\n",
-        code: Some("E719"),
+        code: Some(ErrorCode::SinCountMismatchTooMany),
     },
     Case {
         what: "%mor with fewer items than the main tier",
         body: "*CHI:\tone two .\n%mor:\tn|one .\n",
-        code: Some("E705"),
+        code: Some(ErrorCode::MorCountMismatchTooFew),
     },
     Case {
         what: "%mor with more items than the main tier",
         body: "*CHI:\tone .\n%mor:\tn|one n|two .\n",
-        code: Some("E706"),
+        code: Some(ErrorCode::MorCountMismatchTooMany),
     },
     Case {
         what: "an aligned %mor tier",
@@ -96,40 +97,55 @@ const CASES: &[Case] = &[
 /// deliberately anchors a count mismatch at the main tier rather than at the
 /// dependent one, so an editor highlights the utterance a person has to
 /// repair; that is a policy with a real alternative, and it is what this pins.
+/// Guards: Count mismatch diagnostics point at the producing main tier
+/// Kind: policy
+/// Not a type: SingleSpeaker supplies one document scaffold. CompletedDiagnostics admits the parse
+///   and ModelReview retains the actual alignment computations. The diagnostic owner consumes
+///   completed findings after the main span is observed, and typed ErrorCode expectations
+///   distinguish mismatch cases from the aligned control. Seven actual MOR, PHO and SIN source
+///   controls must select their specified over/under count code exactly once and anchor it at the
+///   native main-tier span, while the aligned control reports none.
+/// State: Exact in-memory source bodies are parsed and reviewed natively. No external state is
+///   required.
+/// Concurrency: Each source, model review and completed diagnostic batch is invocation-owned.
 #[test]
 fn a_count_mismatch_points_at_the_main_tier() -> Result<(), TestError> {
     let parser = TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
     let mut wrong = Vec::new();
 
     for case in CASES {
-        let source = format!(
-            "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n\
-             @ID:\teng|corpus|CHI|||||Target_Child|||\n{}@End\n",
-            case.body
-        );
+        let source = SingleSpeaker::english(case.body).source();
         let errors = ErrorCollector::new();
-        let mut file = parser.parse_chat_file_streaming(&source, &errors);
-        file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-
+        let file = parser.parse_chat_file_streaming(&source, &errors);
+        let mut reported = CompletedDiagnostics::admit(errors.into_vec())
+            .map_err(|failure| TestError::Failure(failure.to_string()))?;
+        let review = file
+            .review_with_policy(
+                talkbank_model::RuleSelection::new(),
+                TranscriptName::Anonymous,
+            )
+            .map_err(|failure| TestError::Failure(failure.to_string()))?;
         // The main tier's span, read off the PARSE rather than written down.
         // This is the whole difference from the predecessor: there is no
         // number here to disagree with the text.
-        let main_span = file.lines.iter().find_map(|line| match line {
-            Line::Utterance(utterance) => Some(utterance.main.location),
-            _ => None,
-        });
+        let main_span = review
+            .document()
+            .utterances()
+            .next()
+            .map(|turn| turn.main.location);
         let Some(main_span) = main_span else {
             wrong.push(format!("{}: the fixture built no utterance", case.what));
             continue;
         };
 
-        let reported = errors.to_vec();
+        reported.append(review.into_diagnostics());
+        let reported = reported.diagnostics();
         match case.code {
             None => {
-                let mismatches: Vec<&str> = reported
+                let mismatches: Vec<ErrorCode> = reported
                     .iter()
-                    .map(|e| e.code.as_str())
-                    .filter(|code| CASES.iter().any(|c| c.code == Some(*code)))
+                    .map(|error| error.code)
+                    .filter(|code| CASES.iter().any(|case| case.code == Some(*code)))
                     .collect();
                 if !mismatches.is_empty() {
                     wrong.push(format!(
@@ -139,10 +155,7 @@ fn a_count_mismatch_points_at_the_main_tier() -> Result<(), TestError> {
                 }
             }
             Some(code) => {
-                let found: Vec<_> = reported
-                    .iter()
-                    .filter(|e| e.code.as_str() == code)
-                    .collect();
+                let found: Vec<_> = reported.iter().filter(|error| error.code == code).collect();
                 match found.as_slice() {
                     [] => {
                         let got: Vec<&str> = reported.iter().map(|e| e.code.as_str()).collect();

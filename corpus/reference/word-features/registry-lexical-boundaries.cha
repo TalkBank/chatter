@@ -3,7 +3,9 @@
 @Languages:	eng
 @Participants:	CHI Target_Child
 @ID:	eng|corpus|CHI|||||Target_Child|||
-@Comment:	Authored from spec/constructs/utterance/registry_word_segments.md and registry_event_segments.md.
-*CHI:	\café ca\fé .
+@Comment:	Authored lexical boundary controls: a word of two text segments and
+	event descriptions holding stress marks, the low quotation mark, the
+	raised comma and an equals sign.
+*CHI:	café ca^fé .
 *CHI:	&=ˈcough &=ˌcough &=„cough &=‡cough &=ca=fé .
 @End

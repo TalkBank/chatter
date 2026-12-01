@@ -9,7 +9,7 @@ This is the binding used by `talkbank-parser` in this repository.
 
 ```toml
 [dependencies]
-tree-sitter = "0.27.1"
+tree-sitter = "0.27.2"
 tree-sitter-talkbank = { path = "../chatter/grammar" }
 ```
 

@@ -4,23 +4,23 @@
 //! similar to how serde's `Serialize` trait works for JSON/etc.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //!
 //! # Design Principles
 //!
 //! 1. **Streaming**: Use `ChatWriter` with destination-specific errors
 //! 2. **Self-contained**: Each type serializes itself completely (including prefixes)
-//! 3. **Composable**: Types can call write_chat on their children
+//! 3. **Composable**: Types can call `write_chat` on their children
 //! 4. **Error handling**: Propagate the destination error; owned strings use `Infallible`
 //!
 //! # Examples
 //!
 //! ```
-//! use talkbank_model::model::{MorWord, PosCategory, WriteChat};
+//! use talkbank_model::model::{MorStem, MorWord, PosCategory, WriteChat};
 //!
-//! let word = MorWord::new(PosCategory::new("pro"), "I");
+//! let word = MorWord::new(PosCategory::from(talkbank_model::pos_category!("pro")), MorStem::new("I")?);
 //!
 //! // Zero-allocation: write to any std::fmt::Write
 //! let mut output = String::new();
@@ -30,6 +30,7 @@
 //! // Convenience: allocate a String
 //! let output = word.to_chat_string();
 //! assert_eq!(output, "pro|I");
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 /// Trait for types that can be serialized to CHAT format
@@ -54,13 +55,14 @@ pub trait WriteChat {
     /// # Examples
     ///
     /// ```
-    /// use talkbank_model::model::{MorWord, PosCategory, WriteChat};
+    /// use talkbank_model::model::{MorStem, MorWord, PosCategory, WriteChat};
     ///
-    /// let word = MorWord::new(PosCategory::new("n"), "dog");
+    /// let word = MorWord::new(PosCategory::from(talkbank_model::pos_category!("n")), MorStem::new("dog")?);
     ///
     /// let mut output = String::new();
     /// word.write_chat(&mut output).expect("accepting destination");
     /// assert_eq!(output, "n|dog");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error>;
 
@@ -74,10 +76,11 @@ pub trait WriteChat {
     /// # Examples
     ///
     /// ```
-    /// use talkbank_model::model::{MorWord, PosCategory, WriteChat};
+    /// use talkbank_model::model::{MorStem, MorWord, PosCategory, WriteChat};
     ///
-    /// let word = MorWord::new(PosCategory::new("v"), "run");
+    /// let word = MorWord::new(PosCategory::from(talkbank_model::pos_category!("v")), MorStem::new("run")?);
     /// assert_eq!(word.to_chat_string(), "v|run");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     fn to_chat_string(&self) -> String {
         crate::model::ChatString::render(|w| self.write_chat(w))
@@ -124,10 +127,18 @@ macro_rules! unsigned_chat {
     ($($ty:ty),+ $(,)?) => {$(
         impl WriteChat for $ty {
             fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
-                w.write_decimal(*self as u64)
+                w.write_decimal(u64::from(*self))
             }
         }
     )+};
 }
 
-unsigned_chat!(u8, u16, u32, u64, usize);
+unsigned_chat!(u8, u16, u32, u64);
+
+impl WriteChat for usize {
+    fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
+        // No `From<usize> for u64` exists, but every target Rust supports has
+        // a pointer width of at most 64 bits, so the widening loses nothing.
+        w.write_decimal(*self as u64)
+    }
+}

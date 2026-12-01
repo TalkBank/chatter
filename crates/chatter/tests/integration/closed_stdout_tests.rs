@@ -21,6 +21,22 @@ fn run_with_closed_stdout(args: &[&str]) -> Output {
         .expect("chatter ends")
 }
 
+// Test state chatter-closed-stdout-tests-state: each invocation owns a CliHarness and private
+// filesystem population for actual input and cache effects. Child-only environment and cwd prevent
+// process-global mutation. Native stdout stderr exit and file bytes are the measured effects. The
+// shared descriptor helper creates and closes the pipe reader inside the child to prevent
+// descriptor leaks into concurrent children. Sidecar cases own separate staged-file destinations.
+
+/// Guards: Every text-writing surface returns status one when its actual stdout is closed
+/// Kind: contract
+/// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
+///   and source admission establish typed command and transcript capabilities. Native outcomes must
+///   still be observed at the actual filesystem process descriptor or OS boundary. The shared
+///   writer doubles cover failure propagation internally. Eleven actual command paths must map a
+///   real closed descriptor to the process status and suppress panic or secondary write-error
+///   messages.
+/// State: [chatter-closed-stdout-tests-state]
+/// Concurrency: [cli-harness-children]
 #[test]
 fn a_closed_stdout_ends_every_text_writer_with_status_one() {
     for args in [
@@ -50,6 +66,15 @@ fn a_closed_stdout_ends_every_text_writer_with_status_one() {
 
 /// A broken summary stream must drop the audit's staged writer, preserving an
 /// existing destination and removing the newly allocated temporary file.
+/// Guards: A closed summary stream drops staging and preserves an existing audit report
+/// Kind: journey
+/// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
+///   and source admission establish typed command and transcript capabilities. Native outcomes must
+///   still be observed at the actual filesystem process descriptor or OS boundary. Actual child
+///   descriptor failure must leave exact destination bytes and remove the temporary audit stage.
+///   Pure publication doubles cannot certify native cleanup wiring.
+/// State: [chatter-closed-stdout-tests-state]
+/// Concurrency: [cli-harness-children]
 #[test]
 fn closed_stdout_discards_the_unpublished_audit_stage() {
     let scratch = tempfile::tempdir().unwrap();
@@ -75,6 +100,15 @@ fn closed_stdout_discards_the_unpublished_audit_stage() {
 
 /// Publishing the transcript on stdout must complete before a sidecar can be
 /// written. An existing summary remains byte-for-byte intact on a closed pipe.
+/// Guards: Failed transcript stdout prevents later summary publication
+/// Kind: journey
+/// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
+///   and source admission establish typed command and transcript capabilities. Native outcomes must
+///   still be observed at the actual filesystem process descriptor or OS boundary. The actual
+///   rediarization command reads external turn JSON then encounters a closed stdout. The existing
+///   native summary file must retain its exact prior bytes.
+/// State: [chatter-closed-stdout-tests-state]
+/// Concurrency: [cli-harness-children]
 #[test]
 fn closed_stdout_prevents_later_rediarization_sidecar_writes() {
     let scratch = tempfile::tempdir().unwrap();

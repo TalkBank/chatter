@@ -1,0 +1,15 @@
+# Each example's transcript name: the name its rule is about, which a
+# tracked file cannot carry (see transcript-names.toml in the harness).
+
+[names]
+"decomposed-transcript-name.cha" = "Ho\u0308chste"
+"decomposed-media-name.cha" = "Schl\u00fcssel"
+"both-decomposed-in-different-orders.cha" = "a\u0323\u0301"
+"both-precomposed-control.cha" = "Schl\u00fcssel"
+"both-decomposed-identically.cha" = "Schlu\u0308ssel"
+"case-and-normalization-differ.cha" = "caf\u00e9"
+"a-different-name-is-a-mismatch.cha" = "other"
+"precomposed-names-with-unrelated-recovery.cha" = "Schl\u00fcssel"
+"decomposed-media-with-unrelated-recovery.cha" = "Schl\u00fcssel"
+"precomposed-name-in-a-malformed-media-header.cha" = "Schl\u00fcssel"
+"decomposed-name-in-a-malformed-media-header.cha" = "Schl\u00fcssel"

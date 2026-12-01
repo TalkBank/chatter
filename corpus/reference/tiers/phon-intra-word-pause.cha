@@ -3,14 +3,10 @@
 @Languages:	eng
 @Participants:	CHI Target_Child
 @ID:	eng|corpus|CHI|||||Target_Child|||
-@Comment:	Phon %x tiers: intra-word pause (^, U+005E) on syllabification tiers
-@Comment:	Constructs: x_dependent_tier (Phon %xmodsyl, %xphosyl intra-word pause)
-@Comment:	Word 1 (word-final ^) and word 2 (mid-word AND word-final ^ together)
-@Comment:	reproduce the two real phon-data corpus occurrences of this construct;
-@Comment:	%mod carries the same pause as %pho here (the spec allows ^ on either)
-*CHI:	dodo tea .
-%mod:	dodo u̯e̞ə^ˈtʰ^
-%pho:	dodo^ u̯e̞ə^ˈtʰ^
-%xmodsyl:	d:Oo:Nd:Oo:N u̯:Ne̞:Nə:N^ˈtʰ:C^
-%xphosyl:	d:Oo:Nd:Oo:N^ u̯:Ne̞:Nə:N^ˈtʰ:C^
+@Comment:	Synthetic syllabification with one final pause and one medial and final pair.
+*CHI:	paper key .
+%mod:	papa a̯o̞u^ˈkʰ^
+%pho:	papa^ a̯o̞u^ˈkʰ^
+%modsyl:	p:Oa:Np:Oa:N a̯:No̞:Nu:N^ˈkʰ:C^
+%phosyl:	p:Oa:Np:Oa:N^ a̯:No̞:Nu:N^ˈkʰ:C^
 @End

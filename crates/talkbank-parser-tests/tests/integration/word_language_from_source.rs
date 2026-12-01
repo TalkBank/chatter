@@ -54,7 +54,7 @@
 //! the one to reach for when a row does.
 
 use talkbank_model::alignment::helpers::{WordItem, walk_words};
-use talkbank_model::model::{ChatFile, LanguageCode, Line};
+use talkbank_model::model::{LanguageCode, LenientChatFile, Line};
 use talkbank_model::validation::{GoverningMark, LanguageResolution};
 use talkbank_parser_tests::from_source::{Rules, SingleSpeaker, parsed_document};
 use talkbank_parser_tests::test_error::TestError;
@@ -162,7 +162,7 @@ const ROWS: &[Row] = &[
         words: &[("word@s", Expect::Unresolved)],
     },
     Row {
-        why: "an explicit code absent from `@Languages` resolves silently (maintainer ruling 2026-07-15)",
+        why: "an explicit code absent from `@Languages` resolves silently: an explicit `@s:code` names its language outright",
         languages: Some("zho, eng"),
         line: "*CHI:\tciao@s:ita .",
         codes: &["E255"],
@@ -199,7 +199,7 @@ const ROWS: &[Row] = &[
 ];
 
 /// The row's document, parsed after its code set was verified.
-fn parsed(row: &Row) -> Result<ChatFile, TestError> {
+fn parsed(row: &Row) -> Result<LenientChatFile, TestError> {
     match row.languages {
         Some(languages) => SingleSpeaker {
             languages,
@@ -220,17 +220,25 @@ fn parsed(row: &Row) -> Result<ChatFile, TestError> {
     }
 }
 
+/// Guards: Source language switches resolve each authored word correctly
+/// Kind: policy
+/// Not a type: GoverningMark and LanguageResolution carry the admitted declaration and word-marker
+///   alternatives. Source helpers parse and complete rule findings before yielding the model.
+///   Actual precode, declared-language, explicit, ambiguous and absent-language text must select
+///   the listed resolution for each word.
+/// State: none
+/// Concurrency: none
 #[test]
 fn every_main_tier_word_resolves_as_the_row_says() -> Result<(), TestError> {
     for row in ROWS {
         let file = parsed(row)?;
         let declared = file.language_declaration();
         let utterance = file
-            .lines
+            .lines()
             .iter()
             .find_map(|line| match line {
                 Line::Utterance(utterance) => Some(utterance.as_ref()),
-                _ => None,
+                Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => None,
             })
             .ok_or_else(|| TestError::Failure(format!("{}: no utterance", row.why)))?;
         // The tier language as the switch-target proof derives it: the
@@ -254,7 +262,7 @@ fn every_main_tier_word_resolves_as_the_row_says() -> Result<(), TestError> {
             };
             let outcome =
                 GoverningMark::of(word, None).resolve_with_declaration(tier_language, declared);
-            seen.push((word.raw_text().to_string(), outcome.resolution));
+            seen.push((word.raw_text(), outcome.resolution));
         });
         let want: Vec<(String, LanguageResolution)> = row
             .words

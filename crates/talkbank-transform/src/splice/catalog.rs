@@ -1,13 +1,9 @@
 //! The fix catalog: one answer to "what fix does error code X get".
 //!
-//! Before this module, "what fix does error code X get" had two unshared
-//! answers: the LSP's `code_action_fixes.rs` (~21 codes, a human accepts
-//! each action individually in an editor) and `chatter lint`'s own
-//! three-code copy (deleted 2026-07-31, a live unguarded byte writer). This
-//! module supplies the answer exposed by [`crate::splice::FixFinding::catalog`].
-//! The producing diagnosis owns the source and finding; callers cannot resolve
-//! an arbitrary diagnostic against an unrelated parse. [`BatchSafety`] records
-//! the additional judgment needed before a proposal can be batch-selected.
+//! The CLI and editor share the source-bound proposals exposed by
+//! [`crate::splice::FixFinding::catalog`]. The producing diagnosis owns the
+//! source and finding. [`BatchSafety`] records the judgment needed before
+//! a proposal can be selected for an unattended batch.
 //!
 //! # Why a tier, not just a fix
 //!
@@ -54,7 +50,7 @@
 //! - **E242** (LSP: inserts `" +..."`, "trailing off marker"):
 //!   `ErrorCode::UnbalancedQuotation` (E242) is actually "Unbalanced
 //!   quotation in word content" (verified against
-//!   `spec/errors/E242.md` and a live run). Appending a trailing-off
+//!   `spec/rules/E242` and a live run). Appending a trailing-off
 //!   marker does not balance a quotation mark. No confident single-answer
 //!   fix exists (a missing open and a missing close both produce the same
 //!   diagnostic), so E242 gets no catalog entry.
@@ -74,7 +70,7 @@
 //!   `ErrorCode::EmptyColon` describes a missing colon TOKEN, not a line
 //!   worth deleting wholesale; deleting the entire utterance to fix a
 //!   missing punctuation mark is disproportionate. Also currently
-//!   unreachable (`spec/errors/E322.md`: `Status: not_implemented`).
+//!   unreachable (registry status `not_implemented`, `spec/rules/E322/`).
 //!   No catalog entry.
 //! - **E506** (LSP: `replace_diagnostic_range` with a participant
 //!   template): every real E506 diagnostic observed here was unlocated
@@ -86,10 +82,11 @@
 //!   this module's scope. No catalog entry until it is fixed upstream.
 //! - **E312 / E313 / E323** (LSP: append `]` / `)` / `:`): the fixes
 //!   themselves are sound in intent, but all three codes are currently
-//!   unreachable via the tree-sitter parser (`spec/errors/E312.md`,
-//!   `E313.md`, `E323.md`: `Status: not_implemented`; the
+//!   unreachable via the tree-sitter parser (`spec/codes/error-codes.toml`
+//!   calls E312 and E313 `deprecated` and E323 `not_implemented`; the
 //!   grammar produces a different code, usually E304/E316/E375, for every
-//!   input tried). A catalog entry with no way to construct a real
+//!   input tried, as the examples in `spec/rules/E316/` and
+//!   `spec/rules/E375/` show). A catalog entry with no way to construct a real
 //!   `ParseError` to test it against is speculative, not verified, so
 //!   these get no entry either. Add them once the grammar can reach them.
 //!
@@ -144,6 +141,7 @@
 
 use talkbank_model::model::content::word::MarkerSpelling;
 use talkbank_model::{DiagnosticLocation, ErrorCode, ParseError, Span};
+use talkbank_parser::BoundKind;
 
 use super::engine::{EditProvenance, EditTarget, Replacement, SpliceEdit};
 mod headers;
@@ -163,45 +161,68 @@ struct Diagnosis {
     span: Span,
 }
 
+type LocatedRule =
+    fn(Diagnosis, &talkbank_parser::generated_views::ParsedSource<'_>) -> CatalogResult;
+
+/// A catalog entry determines whether its edit needs a located finding.
+enum CatalogRule {
+    Located(LocatedRule),
+    Header(headers::HeaderRepair),
+}
+
+impl CatalogRule {
+    fn for_code(code: ErrorCode) -> Option<Self> {
+        const LOCATED: [(ErrorCode, LocatedRule); 9] = [
+            (ErrorCode::IllegalUntranscribed, e241_illegal_untranscribed),
+            (
+                ErrorCode::ConsecutiveStressMarkers,
+                e244_consecutive_stress_markers,
+            ),
+            (ErrorCode::ConsecutiveCommas, e258_consecutive_commas),
+            (
+                ErrorCode::CommaAfterNonSpokenContent,
+                e259_comma_after_non_spoken_content,
+            ),
+            (ErrorCode::MissingTerminator, e305_missing_terminator),
+            (ErrorCode::EmptyUtterance, e306_empty_utterance),
+            (ErrorCode::DuplicateHeader, e501_duplicate_header),
+            (ErrorCode::GraWithoutMor, e604_gra_without_mor),
+            (ErrorCode::MediaFilenameNonCanonicalUnicode, w109_media_name),
+        ];
+        if code == ErrorCode::MissingEndHeader {
+            return Some(Self::Header(headers::HeaderRepair::End));
+        }
+        if code == ErrorCode::MissingUTF8Header {
+            return Some(Self::Header(headers::HeaderRepair::Utf8));
+        }
+        LOCATED
+            .iter()
+            .find_map(|&(supported, apply)| (supported == code).then_some(Self::Located(apply)))
+    }
+}
+
 /// Private resolver: only an owner-issued finding supplies this associated pair.
 pub(super) fn catalog_fix(
     error: &ParseError,
-    parsed: &talkbank_parser::generated_traversal::ParsedSource<'_>,
+    parsed: &talkbank_parser::generated_views::ParsedSource<'_>,
 ) -> CatalogResolution {
-    let source = parsed.source();
-    // Every fix except the whole-file header insertions reads the source at
-    // the diagnosis; an unlocated diagnostic gives it nowhere to look.
-    let located = || match error.location {
-        DiagnosticLocation::Known { span, .. } => Ok(Diagnosis {
-            code: error.code,
-            span,
-        }),
-        DiagnosticLocation::Unlocated => Err(CatalogIneligibility::Unlocated.into()),
+    let Some(rule) = CatalogRule::for_code(error.code) else {
+        return CatalogResolution::Unsupported;
     };
-    let result = match error.code {
-        ErrorCode::IllegalUntranscribed => {
-            located().and_then(|d| e241_illegal_untranscribed(d, parsed))
+    let result = match rule {
+        CatalogRule::Header(header) => Ok(header.propose(parsed.source())),
+        CatalogRule::Located(apply) => {
+            let DiagnosticLocation::Known { span, .. } = error.location else {
+                return CatalogResolution::Ineligible(CatalogIneligibility::Unlocated);
+            };
+            apply(
+                Diagnosis {
+                    code: error.code,
+                    span,
+                },
+                parsed,
+            )
         }
-        ErrorCode::ConsecutiveStressMarkers => {
-            located().and_then(|d| e244_consecutive_stress_markers(d, parsed))
-        }
-        ErrorCode::ConsecutiveCommas => located().and_then(|d| e258_consecutive_commas(d, parsed)),
-        ErrorCode::CommaAfterNonSpokenContent => {
-            located().and_then(|d| e259_comma_after_non_spoken_content(d, parsed))
-        }
-        ErrorCode::MissingTerminator => located().and_then(|d| e305_missing_terminator(d, parsed)),
-        ErrorCode::EmptyUtterance => located().and_then(|d| e306_empty_utterance(d, parsed)),
-        ErrorCode::DuplicateHeader => located().and_then(|d| e501_duplicate_header(d, parsed)),
-        ErrorCode::MissingEndHeader => Ok(headers::HeaderRepair::End.propose(source)),
-        ErrorCode::MissingUTF8Header => Ok(headers::HeaderRepair::Utf8.propose(source)),
-        ErrorCode::GraWithoutMor => located().and_then(|d| e604_gra_without_mor(d, parsed)),
-        ErrorCode::SpaceInsideAngleGroup => {
-            located().and_then(|d| e750_space_inside_angle_group(d, parsed))
-        }
-        ErrorCode::MediaFilenameNonCanonicalUnicode => {
-            located().and_then(|d| w109_media_name(d, parsed))
-        }
-        _ => return CatalogResolution::Unsupported,
     };
     match result {
         Ok(fix) => CatalogResolution::Offered(fix),
@@ -212,51 +233,52 @@ pub(super) fn catalog_fix(
 
 /// Locate a typed enclosing node without reconstructing CHAT from source text.
 fn enclosing_node<'tree, 'source, T>(
-    parsed: &'tree talkbank_parser::generated_traversal::ParsedSource<'source>,
+    parsed: &'tree talkbank_parser::generated_views::ParsedSource<'source>,
     span: Span,
-) -> Result<talkbank_parser::generated_traversal::SourceBound<'tree, 'source, T>, CatalogRefusal>
+) -> Result<talkbank_parser::generated_views::SourceBound<'tree, 'source, T>, CatalogRefusal>
 where
-    T: talkbank_parser::generated_traversal::SourceBoundKind<'tree>
-        + talkbank_parser::generated_traversal::FromNodeKind<'tree>,
+    T: BoundKind<'tree>,
 {
-    let mut node = parsed
-        .root_node()
-        .descendant_for_byte_range(span.start(), span.end())
-        .ok_or(CatalogIneligibility::MissingCarrier)?;
-    loop {
-        if let Some(typed) = parsed.bind(node)?.typed::<T>() {
-            return Ok(typed);
-        }
-        node = node.parent().ok_or(CatalogIneligibility::MissingCarrier)?;
-    }
+    crate::cst_source::enclosing(parsed, span, |child| child.typed::<T>())?
+        .ok_or_else(|| CatalogIneligibility::MissingCarrier.into())
 }
 
 /// Normalize only the generated CST's filename token in a clean media header.
 /// URL tokens and already-canonical names never produce edits.
 fn w109_media_name(
     diagnosis: Diagnosis,
-    parsed: &talkbank_parser::generated_traversal::ParsedSource<'_>,
+    parsed: &talkbank_parser::generated_views::ParsedSource<'_>,
 ) -> CatalogResult {
-    use talkbank_parser::generated_traversal::{AsRawNode, MediaHeaderNode, SourceSlotView};
+    use talkbank_parser::generated_views::{AsRawNode, MediaHeaderNode, Verdict};
     use unicode_normalization::UnicodeNormalization;
     let header = enclosing_node::<MediaHeaderNode>(parsed, diagnosis.span)?;
     if header.raw_node().has_error() {
         return Err(CatalogIneligibility::RecoveredCarrier.into());
     }
-    let fields = header.extract();
-    // An empty @Media header has no filename token to normalize.
-    let Some(contents) = fields.field_child_2().slot().optional() else {
-        return Err(CatalogIneligibility::MissingCarrier.into());
-    };
-    let SourceSlotView::Present(contents) = contents.view() else {
-        return Err(CatalogIneligibility::MissingCarrier.into());
-    };
-    let contents = contents.read()?;
-    let fields = contents.extract();
-    let SourceSlotView::Present(filename) = fields.field_child_0().slot().view() else {
-        return Err(CatalogIneligibility::MissingCarrier.into());
-    };
-    let filename = filename.read()?;
+    let view =
+        talkbank_parser::generated_views::media_header::SourceView::of(header).map_err(|_| {
+            CatalogFault::from(talkbank_parser::CstFailure::DeterministicRuleMismatch {
+                rule: "media_header",
+            })
+        })?;
+    if view.walk().verdict() != Verdict::Clean {
+        return Err(CatalogIneligibility::RecoveredCarrier.into());
+    }
+    let contents = crate::cst_source::typed::<talkbank_parser::generated_views::MediaContentsNode>(
+        view.body().part2(),
+    )
+    .ok_or(CatalogIneligibility::MissingCarrier)?;
+    let fields = talkbank_parser::generated_views::media_contents::SourceView::of(contents)
+        .map_err(|_| {
+            CatalogFault::from(talkbank_parser::CstFailure::DeterministicRuleMismatch {
+                rule: "media_contents",
+            })
+        })?;
+    if fields.walk().verdict() != Verdict::Clean {
+        return Err(CatalogIneligibility::RecoveredCarrier.into());
+    }
+    let filename = crate::cst_source::present(fields.body().media_filename())
+        .ok_or(CatalogIneligibility::MissingCarrier)?;
     let text = filename.text();
     if talkbank_model::model::MediaFilename::parse(text)
         .map_err(|_| CatalogIneligibility::MediaToken)?
@@ -282,9 +304,9 @@ fn w109_media_name(
 /// Do not duplicate that vocabulary or erase omission/shortening notation.
 fn e241_illegal_untranscribed(
     diagnosis: Diagnosis,
-    parsed: &talkbank_parser::generated_traversal::ParsedSource<'_>,
+    parsed: &talkbank_parser::generated_views::ParsedSource<'_>,
 ) -> CatalogResult {
-    use talkbank_parser::generated_traversal::{AsRawNode, StandaloneWordNode};
+    use talkbank_parser::generated_views::{AsRawNode, StandaloneWordNode};
     let span = diagnosis.span;
     let word = enclosing_node::<StandaloneWordNode>(parsed, span)?;
     if word.raw_node().byte_range() != span.to_range() {
@@ -311,9 +333,9 @@ fn e241_illegal_untranscribed(
 /// whole-span replace this was ported from is unsafe).
 fn e244_consecutive_stress_markers(
     diagnosis: Diagnosis,
-    parsed: &talkbank_parser::generated_traversal::ParsedSource<'_>,
+    parsed: &talkbank_parser::generated_views::ParsedSource<'_>,
 ) -> CatalogResult {
-    use talkbank_parser::generated_traversal::{
+    use talkbank_parser::generated_views::{
         AsRawNode, SourceBound, StandaloneWordNode, StressMarkerNode,
     };
     // Only a checked primary token can become the previous primary witness.
@@ -358,9 +380,9 @@ fn e244_consecutive_stress_markers(
 /// pair; deleting it collapses `",,"` to `","`.
 fn e258_consecutive_commas(
     diagnosis: Diagnosis,
-    parsed: &talkbank_parser::generated_traversal::ParsedSource<'_>,
+    parsed: &talkbank_parser::generated_views::ParsedSource<'_>,
 ) -> CatalogResult {
-    use talkbank_parser::generated_traversal::{AsRawNode, TierBodyNode};
+    use talkbank_parser::generated_views::{AsRawNode, TierBodyNode};
     let comma = diagnostic_comma(parsed, diagnosis.span)?;
     let body = enclosing_node::<TierBodyNode>(parsed, diagnosis.span)?;
     if body.raw_node().has_error() {
@@ -379,17 +401,17 @@ fn e258_consecutive_commas(
 
 /// Admit only a complete grammar comma at the diagnostic's exact source range.
 fn diagnostic_comma<'tree, 'source>(
-    parsed: &'tree talkbank_parser::generated_traversal::ParsedSource<'source>,
+    parsed: &'tree talkbank_parser::generated_views::ParsedSource<'source>,
     span: Span,
 ) -> Result<
-    talkbank_parser::generated_traversal::SourceBound<
+    talkbank_parser::generated_views::SourceBound<
         'tree,
         'source,
-        talkbank_parser::generated_traversal::CommaNode<'tree>,
+        talkbank_parser::generated_views::CommaNode<'tree>,
     >,
     CatalogRefusal,
 > {
-    use talkbank_parser::generated_traversal::{AsRawNode, CommaNode};
+    use talkbank_parser::generated_views::{AsRawNode, CommaNode};
     let comma = enclosing_node::<CommaNode>(parsed, span)?;
     if comma.raw_node().byte_range() == span.to_range() {
         Ok(comma)
@@ -404,9 +426,9 @@ fn diagnostic_comma<'tree, 'source>(
 /// deleting it is a real content change rather than de-duplication.
 fn e259_comma_after_non_spoken_content(
     diagnosis: Diagnosis,
-    parsed: &talkbank_parser::generated_traversal::ParsedSource<'_>,
+    parsed: &talkbank_parser::generated_views::ParsedSource<'_>,
 ) -> CatalogResult {
-    use talkbank_parser::generated_traversal::{AsRawNode, TierBodyNode, WhitespacesNode};
+    use talkbank_parser::generated_views::{AsRawNode, TierBodyNode, WhitespacesNode};
     let span = diagnosis.span;
     let comma = diagnostic_comma(parsed, span)?;
     let body = enclosing_node::<TierBodyNode>(parsed, span)?;
@@ -444,9 +466,9 @@ fn e259_comma_after_non_spoken_content(
 /// structure from diagnostic text. Recovered tiers decline a proposal.
 fn e305_missing_terminator(
     diagnosis: Diagnosis,
-    parsed: &talkbank_parser::generated_traversal::ParsedSource<'_>,
+    parsed: &talkbank_parser::generated_views::ParsedSource<'_>,
 ) -> CatalogResult {
-    use talkbank_parser::generated_traversal::{
+    use talkbank_parser::generated_views::{
         AsRawNode, MainTierNode, MorDependentTierNode, NewlineNode, UtteranceEndNode,
     };
     let anchor = match enclosing_node::<MainTierNode>(parsed, diagnosis.span) {
@@ -478,13 +500,12 @@ fn e305_missing_terminator(
 
 /// Admit a unique typed descendant ending at its clean carrier's boundary.
 fn terminal_descendant<'tree, 'source, T>(
-    tier: talkbank_parser::generated_traversal::SourceSlice<'tree, 'source>,
-) -> Result<talkbank_parser::generated_traversal::SourceBound<'tree, 'source, T>, CatalogRefusal>
+    tier: talkbank_parser::generated_views::SourceSlice<'tree, 'source>,
+) -> Result<talkbank_parser::generated_views::SourceBound<'tree, 'source, T>, CatalogRefusal>
 where
-    T: talkbank_parser::generated_traversal::SourceBoundKind<'tree>
-        + talkbank_parser::generated_traversal::FromNodeKind<'tree>,
+    T: BoundKind<'tree>,
 {
-    use talkbank_parser::generated_traversal::AsRawNode;
+    use talkbank_parser::generated_views::AsRawNode;
     if tier.raw_node().has_error() {
         return Err(CatalogIneligibility::RecoveredCarrier.into());
     }
@@ -506,9 +527,9 @@ where
 /// must never be orphaned, reassigned or discarded by this semantic proposal.
 fn e306_empty_utterance(
     diagnosis: Diagnosis,
-    parsed: &talkbank_parser::generated_traversal::ParsedSource<'_>,
+    parsed: &talkbank_parser::generated_views::ParsedSource<'_>,
 ) -> CatalogResult {
-    use talkbank_parser::generated_traversal::{AsRawNode, MainTierNode, UtteranceNode};
+    use talkbank_parser::generated_views::{AsRawNode, MainTierNode, UtteranceNode};
     let main = enclosing_node::<MainTierNode>(parsed, diagnosis.span)?;
     let owner = enclosing_node::<UtteranceNode>(parsed, diagnosis.span)?;
     if owner.raw_node().has_error() {
@@ -529,31 +550,33 @@ fn e306_empty_utterance(
 /// Evidence that the selected complete header repeats earlier identical text,
 /// and no declaration of the same grammar variant conflicts with it.
 struct IdenticalHeaderDuplicate<'tree, 'source>(
-    talkbank_parser::generated_traversal::SourceBound<
-        'tree,
-        'source,
-        talkbank_parser::generated_traversal::HeaderChoice<'tree>,
-    >,
+    talkbank_parser::generated_views::SourceSlice<'tree, 'source>,
 );
 
 impl<'tree, 'source> IdenticalHeaderDuplicate<'tree, 'source> {
     fn admit(
-        parsed: &'tree talkbank_parser::generated_traversal::ParsedSource<'source>,
+        parsed: &'tree talkbank_parser::generated_views::ParsedSource<'source>,
         span: Span,
     ) -> Result<Self, CatalogRefusal> {
-        use talkbank_parser::generated_traversal::{AsRawNode, HeaderChoice};
-        let root = parsed.root_node();
-        if root.has_error() {
+        use talkbank_parser::generated_views::{AsRawNode, HeaderChoice};
+        let root = parsed.root()?;
+        if root.raw_node().has_error() {
             return Err(CatalogIneligibility::RecoveredCarrier.into());
         }
-        let target = enclosing_node::<HeaderChoice>(parsed, span)?;
-        let kind = std::mem::discriminant(&target.view());
+        // The header's slice, with the concrete header kind it is.
+        let (target, kind) = crate::cst_source::enclosing(parsed, span, |child| {
+            child
+                .typed::<HeaderChoice>()
+                .map(|choice| (child, std::mem::discriminant(&choice)))
+        })?
+        .ok_or(CatalogIneligibility::MissingCarrier)?;
         let mut earlier = false;
-        for node in parsed.bind(root)?.descendants() {
-            let Some(header) = node?.typed::<HeaderChoice>() else {
+        for node in root.descendants() {
+            let header = node?;
+            let Some(choice) = header.typed::<HeaderChoice>() else {
                 continue;
             };
-            if std::mem::discriminant(&header.view()) != kind {
+            if std::mem::discriminant(&choice) != kind {
                 continue;
             }
             // Exact source equality is deliberately conservative: a whitespace
@@ -569,7 +592,7 @@ impl<'tree, 'source> IdenticalHeaderDuplicate<'tree, 'source> {
     }
 
     fn into_fix(self, code: ErrorCode) -> CatalogFix {
-        use talkbank_parser::generated_traversal::AsRawNode;
+        use talkbank_parser::generated_views::AsRawNode;
         let range = self.0.raw_node().byte_range();
         CatalogFix::mechanical(vec![SpliceEdit::new(
             EditTarget::Replace(Span::new(range.start, range.end)),
@@ -584,7 +607,7 @@ impl<'tree, 'source> IdenticalHeaderDuplicate<'tree, 'source> {
 /// still reports OutsideAnyUtterance; this proof does not bypass that boundary.
 fn e501_duplicate_header(
     diagnosis: Diagnosis,
-    parsed: &talkbank_parser::generated_traversal::ParsedSource<'_>,
+    parsed: &talkbank_parser::generated_views::ParsedSource<'_>,
 ) -> CatalogResult {
     Ok(IdenticalHeaderDuplicate::admit(parsed, diagnosis.span)?.into_fix(diagnosis.code))
 }
@@ -596,9 +619,9 @@ fn e501_duplicate_header(
 /// refuse selection rather than guessing. Semantic: removes tier content.
 fn e604_gra_without_mor(
     diagnosis: Diagnosis,
-    parsed: &talkbank_parser::generated_traversal::ParsedSource<'_>,
+    parsed: &talkbank_parser::generated_views::ParsedSource<'_>,
 ) -> CatalogResult {
-    use talkbank_parser::generated_traversal::{AsRawNode, GraDependentTierNode, UtteranceNode};
+    use talkbank_parser::generated_views::{AsRawNode, GraDependentTierNode, UtteranceNode};
     let utterance = enclosing_node::<UtteranceNode>(parsed, diagnosis.span)?;
     let mut selected = None;
     for child in utterance.descendants() {
@@ -620,100 +643,4 @@ fn e604_gra_without_mor(
         EditProvenance::Diagnostic(diagnosis.code),
     );
     Ok(CatalogFix::semantic(vec![edit]))
-}
-
-/// E750 `SpaceInsideAngleGroup`: remove the whitespace run immediately after
-/// `<` or immediately before `>`. This is mechanical because delimiters must
-/// hug the same group content; deleting only that separator changes neither
-/// tokens nor group structure.
-fn e750_space_inside_angle_group(
-    diagnosis: Diagnosis,
-    parsed: &talkbank_parser::generated_traversal::ParsedSource<'_>,
-) -> CatalogResult {
-    use talkbank_parser::generated_traversal::{
-        AsRawNode, GroupWithAnnotationsNode, SourceSlotView, WhitespacesNode,
-    };
-    let span = diagnosis.span;
-    let whitespace = enclosing_node::<WhitespacesNode>(parsed, span)?;
-    if whitespace.raw_node().byte_range() != span.to_range()
-        || whitespace.text().is_empty()
-        || !whitespace.text().bytes().all(|byte| byte == b' ')
-    {
-        return Err(CatalogIneligibility::GroupEdge.into());
-    }
-    let group = enclosing_node::<GroupWithAnnotationsNode>(parsed, span)?;
-    if group.raw_node().has_error() {
-        return Err(CatalogIneligibility::RecoveredCarrier.into());
-    }
-    let fields = group.extract();
-    let content = fields.field_content_2();
-    let SourceSlotView::Present(content) = content.slot().view() else {
-        return Err(CatalogIneligibility::MissingCarrier.into());
-    };
-    let content = content.read()?;
-    if whitespace.raw_node().start_byte() != content.raw_node().start_byte()
-        && whitespace.raw_node().end_byte() != content.raw_node().end_byte()
-    {
-        return Err(CatalogIneligibility::GroupEdge.into());
-    }
-    let edit = SpliceEdit::new_recovery_repair(
-        EditTarget::Replace(span),
-        Replacement::new(""),
-        diagnosis.code,
-    );
-    Ok(CatalogFix::mechanical(vec![edit]))
-}
-
-#[cfg(test)]
-mod tests {
-    use talkbank_model::{
-        model::TranscriptName,
-        validation::{AlignmentValidation, ValidationPolicy},
-    };
-    use talkbank_parser::TreeSitterParser;
-
-    use super::{BatchSafety, FixKind};
-    use crate::splice::FixDiagnosis;
-    use crate::splice::apply_edits;
-
-    #[test]
-    fn e750_mechanically_removes_only_the_space_inside_group_delimiters() {
-        let source = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\t< dog > [/] dog .\n@End\n";
-        let parser = TreeSitterParser::new().expect("tree-sitter parser initializes");
-        let diagnosis = FixDiagnosis::observe(
-            &parser,
-            source,
-            ValidationPolicy::new(
-                talkbank_model::RuleSelection::new(),
-                AlignmentValidation::Structure,
-            ),
-            TranscriptName::Anonymous,
-        );
-        let fixes = diagnosis
-            .findings()
-            .filter(|error| error.code.as_str() == "E750")
-            .map(|error| {
-                error
-                    .catalog()
-                    .into_offer()
-                    .expect("E750 has a catalog fix")
-            })
-            .collect::<Vec<_>>();
-
-        assert_eq!(fixes.len(), 2);
-        assert!(
-            fixes
-                .iter()
-                .all(|fix| fix.safety() == BatchSafety::Mechanical)
-        );
-        let edits = fixes
-            .into_iter()
-            .flat_map(|fix| match fix.into_kind() {
-                FixKind::Mechanical(edits) | FixKind::Semantic(edits) => edits,
-                FixKind::Alternatives(_) => panic!("E750 has only one correct repair"),
-            })
-            .collect::<Vec<_>>();
-        let fixed = apply_edits(source, &edits).expect("non-overlapping E750 edits apply");
-        assert!(fixed.contains("*CHI:\t<dog> [/] dog ."), "got {fixed:?}");
-    }
 }

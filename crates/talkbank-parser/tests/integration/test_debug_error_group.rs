@@ -14,41 +14,45 @@
 //!
 //! These tests document expected behavior and regressions.
 
-use talkbank_model::model::{Line, UtteranceContent};
+use talkbank_model::model::{BracketedItem, UtteranceContent};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::test_error::ParseProductTestExt;
 
 /// Verifies `<...> [*]` error groups parse as annotated groups with inner words.
+/// Guards: Error-annotated source groups retain their actual inner word sequence.
+/// Kind: boundary
+/// Not a type: Error-free parser admission retains an immutable actual model. Slice patterns then
+///   admit the observed word and group shapes before field access. The literal hello-one-two-three
+///   annotated-group document must parse cleanly as one utterance with one word and a three-word
+///   group retaining all original inner spellings.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn error_marker_group_words_are_parsed() {
     let content = "@UTF8\n@Begin\n@Languages:\thrv\n@Participants:\tPAR Participant\n@ID:\thrv|test|PAR|||||Participant|||\n*PAR:\thello <one two three> [*] .\n%mor:\tn|hello n|one n|two n|three .\n@End\n";
 
     let parser = TreeSitterParser::new().expect("grammar loads");
-    let chat_file = parser.parse_chat_file(content).expect_built();
-
-    for line in &chat_file.lines {
-        if let Line::Utterance(u) = line {
-            // Parser should produce 2 content items: Word("hello") + AnnotatedGroup(<one two three> [*])
-            assert_eq!(
-                u.main.content.content.len(),
-                2,
-                "Expected 2 content items (word + annotated group)"
-            );
-
-            // The annotated group should be an AnnotatedGroup with Error annotation and 3 inner words
-            match &u.main.content.content[1] {
-                UtteranceContent::AnnotatedGroup(a) => {
-                    assert_eq!(
-                        a.inner.content.content.len(),
-                        3,
-                        "Group should have 3 inner words"
-                    );
-                }
-                other => panic!(
-                    "Expected AnnotatedGroup, got {:?}",
-                    std::mem::discriminant(other)
-                ),
-            }
-        }
-    }
+    let chat_file = parser.parse_chat_file(content).expect_error_free();
+    let mut utterances = chat_file.utterances();
+    let utterance = utterances.next().expect("one source utterance");
+    assert!(utterances.next().is_none(), "one authored utterance only");
+    let [
+        UtteranceContent::Word(_),
+        UtteranceContent::AnnotatedGroup(group),
+    ] = utterance.main.content.content.as_slice()
+    else {
+        panic!("the source lowers to one word and one annotated group");
+    };
+    let [
+        BracketedItem::Word(one),
+        BracketedItem::Word(two),
+        BracketedItem::Word(three),
+    ] = group.inner.content.content.as_slice()
+    else {
+        panic!("the annotated source group has exactly three words");
+    };
+    assert_eq!(
+        [one.raw_text(), two.raw_text(), three.raw_text()],
+        ["one", "two", "three"]
+    );
 }

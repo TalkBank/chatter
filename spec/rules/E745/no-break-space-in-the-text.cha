@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@Media:	no-break-space-in-the-text, audio
+*CHI:	example . 0_100
+%pho:	a
+%phoint:	a  0_100
+@End

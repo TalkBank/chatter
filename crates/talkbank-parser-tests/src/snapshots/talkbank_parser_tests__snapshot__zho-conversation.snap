@@ -305,7 +305,7 @@ expression: snapshot
                 ]
               },
               "is_group": true,
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {

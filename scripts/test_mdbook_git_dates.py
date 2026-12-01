@@ -1,19 +1,9 @@
 #!/usr/bin/env python3
 """Tests for `mdbook_git_dates.py`, at the seam mdBook actually uses.
 
-Every test drives the script as a SUBPROCESS with `[context, book]` JSON on
-stdin, against a real temporary git repository with commits at known dates,
-because that is exactly how mdBook invokes it. Both wire layouts are covered
-(mdBook 0.4 `sections`, mdBook 0.5 `items`), captured from real builds of a
-scratch book under each version.
-
-What these tests legitimately pin, since no type in a Python script can hold
-it: the wire format between two processes, the git history the dates are read
-from, the rendered footer wording that `verify` searches for, and (in
-`BookTomlWiring` below) the actual `book.toml` command string against the two
-cwd behaviors real mdBook releases use. They are stdlib `unittest` so the book
-build in CI can run them with no test framework installed; pytest collects them
-too.
+Native contracts exercise current mdBook JSON, Git history, rendered HTML and
+book.toml command resolution. Pure rendering and renderer policy use admitted
+values, without Git setup or process-global patching.
 
 Run: `uv run --locked --project scripts python -m unittest scripts/test_mdbook_git_dates.py`
 """
@@ -21,7 +11,6 @@ Run: `uv run --locked --project scripts python -m unittest scripts/test_mdbook_g
 from __future__ import annotations
 
 import json
-import os
 import shlex
 import subprocess
 import sys
@@ -32,6 +21,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import assert_never
 
+from git_test_support import git, git_environment
+import mdbook_git_dates as dates
+
 SCRIPT = Path(__file__).resolve().with_name("mdbook_git_dates.py")
 REPO_ROOT = SCRIPT.resolve().parents[1]
 BOOK_ROOT = REPO_ROOT / "book"
@@ -40,24 +32,6 @@ REPO_URL = "https://example.invalid/repo"
 
 FIRST_DATE = "2026-01-10"
 SECOND_DATE = "2026-02-20"
-
-
-def git(args: list[str], cwd: Path, date: str | None = None) -> str:
-    """Run git with a fixed identity, and a fixed commit date when given."""
-    env = dict(
-        os.environ,
-        GIT_AUTHOR_NAME="Test",
-        GIT_AUTHOR_EMAIL="test@example.invalid",
-        GIT_COMMITTER_NAME="Test",
-        GIT_COMMITTER_EMAIL="test@example.invalid",
-        GIT_CONFIG_GLOBAL="/dev/null",
-    )
-    if date is not None:
-        env["GIT_AUTHOR_DATE"] = f"{date}T12:00:00+00:00"
-        env["GIT_COMMITTER_DATE"] = f"{date}T12:00:00+00:00"
-    return subprocess.run(
-        ["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True
-    ).stdout.strip()
 
 
 def make_repo(root: Path) -> Path:
@@ -96,12 +70,11 @@ def chapter(name: str, source_path: str | None, content: str) -> dict[str, objec
 
 
 def wire(
-    shape: str,
     book_root: Path,
     items: list[dict[str, object]],
     repo_url: str | None = REPO_URL,
 ) -> str:
-    """The `[context, book]` payload as mdBook 0.4 (`sections`) or 0.5 (`items`) sends it."""
+    """The current mdBook 0.5 `[context, book]` payload."""
     html: dict[str, object] = (
         {} if repo_url is None else {"git-repository-url": repo_url}
     )
@@ -109,12 +82,9 @@ def wire(
         "root": str(book_root),
         "config": {"book": {"title": "T", "src": "src"}, "output": {"html": html}},
         "renderer": "html",
-        "mdbook_version": "0.0.0",
+        "mdbook_version": "0.5.4",
     }
-    if shape == "0.4":
-        book: dict[str, object] = {"sections": items, "__non_exhaustive": None}
-    else:
-        book = {"items": items}
+    book: dict[str, object] = {"items": items}
     return json.dumps([ctx, book])
 
 
@@ -123,6 +93,7 @@ def run(book_root: Path, payload: str) -> subprocess.CompletedProcess[str]:
         [sys.executable, str(SCRIPT)],
         cwd=book_root,
         input=payload,
+        env=git_environment(),
         capture_output=True,
         text=True,
         check=False,
@@ -132,7 +103,7 @@ def run(book_root: Path, payload: str) -> subprocess.CompletedProcess[str]:
 def chapters_of(output: str) -> list[dict[str, object]]:
     """Chapter objects from the script's output, in document order, any layout."""
     book = json.loads(output)
-    items = book.get("items", book.get("sections"))
+    items = book["items"]
     return [item["Chapter"] for item in items if isinstance(item, dict)]
 
 
@@ -148,7 +119,7 @@ class Preprocess(unittest.TestCase):
         )
         self.book_hash = git(["log", "-1", "--format=%h", "--", "."], self.src)
 
-    def payload(self, shape: str, repo_url: str | None = REPO_URL) -> str:
+    def payload(self, repo_url: str | None = REPO_URL) -> str:
         items = [
             chapter(
                 "Intro", "introduction.md", (self.src / "introduction.md").read_text()
@@ -156,62 +127,78 @@ class Preprocess(unittest.TestCase):
             chapter("Ch", "ch.md", (self.src / "ch.md").read_text()),
             chapter("Draft", None, ""),
         ]
-        return wire(shape, self.book_root, items, repo_url)
+        return wire(self.book_root, items, repo_url)
 
-    def test_substitutes_both_dates_and_footers_every_page_in_both_wire_shapes(
+    # Test concurrency mdbook-git-dates-isolation: each native fixture owns its directory and
+    #   child environment; no process-global environment mutation.
+    # Test state mdbook-git-dates-state: per-test temporary Git trees have fixed identities/dates
+    #   and controlled Git environment; wiring positive reads the actual book configuration, and
+    #   negative owns an isolated temporary cwd.
+    def test_substitutes_current_protocol_dates_and_refuses_obsolete_layout(
         self,
     ) -> None:
-        for shape in ("0.4", "0.5"):
-            with self.subTest(shape=shape):
-                result = run(self.book_root, self.payload(shape))
-                self.assertEqual(result.returncode, 0, result.stderr)
-                intro, ch, draft = chapters_of(result.stdout)
-                page = f"{FIRST_DATE} (commit [{self.intro_hash}]({REPO_URL}/commit/{self.intro_hash}))"
-                book = f"{SECOND_DATE} (commit [{self.book_hash}]({REPO_URL}/commit/{self.book_hash}))"
-                self.assertIn(
-                    f"**Book:** {book}\n**Page:** {page}\n", str(intro["content"])
-                )
-                self.assertNotIn("{{git-dates:", str(intro["content"]))
-                footer = f"<small>This page last changed: {page}. The whole book last changed: {book}.</small>"
-                self.assertTrue(
-                    str(intro["content"]).endswith(f"\n\n---\n\n{footer}\n")
-                )
-                # The chapter committed in the later commit dates the same as the book.
-                self.assertTrue(
-                    str(ch["content"]).endswith(
-                        f"\n\n---\n\n<small>This page last changed: {book}. The whole book last changed: {book}.</small>\n"
-                    )
-                )
-                # A draft chapter has no source file and is left exactly as it came.
-                self.assertEqual(draft["content"], "")
-
-    def test_without_a_repository_url_the_hash_is_plain_text(self) -> None:
-        result = run(self.book_root, self.payload("0.5", repo_url=None))
+        """
+        Guards: current mdBook items retain independent page/book Git dates and drafts, while
+          sections is refused
+        Kind: journey
+        Not a type: AdmittedBook establishes current tagged chapter shape once; SourceChapter
+          carries content and its exact source into stamping. Native JSON bytes, Git path history
+          and rendered footer text remain external.
+        State: [mdbook-git-dates-state]
+        Concurrency: [mdbook-git-dates-isolation]
+        """
+        result = run(self.book_root, self.payload())
         self.assertEqual(result.returncode, 0, result.stderr)
-        intro = chapters_of(result.stdout)[0]
-        self.assertIn(
-            f"**Page:** {FIRST_DATE} (commit {self.intro_hash})\n",
-            str(intro["content"]),
+        intro, ch, draft = chapters_of(result.stdout)
+        page = f"{FIRST_DATE} (commit [{self.intro_hash}]({REPO_URL}/commit/{self.intro_hash}))"
+        book = f"{SECOND_DATE} (commit [{self.book_hash}]({REPO_URL}/commit/{self.book_hash}))"
+        self.assertIn(f"**Book:** {book}\n**Page:** {page}\n", str(intro["content"]))
+        self.assertNotIn("{{git-dates:", str(intro["content"]))
+        footer = f"<small>This page last changed: {page}. The whole book last changed: {book}.</small>"
+        self.assertTrue(str(intro["content"]).endswith(f"\n\n---\n\n{footer}\n"))
+        # The chapter committed in the later commit dates the same as the book.
+        self.assertTrue(
+            str(ch["content"]).endswith(
+                f"\n\n---\n\n<small>This page last changed: {book}. The whole book last changed: {book}.</small>\n"
+            )
         )
-        self.assertNotIn("](", str(intro["content"]))
+        # A draft chapter has no source file and is left exactly as it came.
+        self.assertEqual(draft["content"], "")
+
+        ctx, book = json.loads(self.payload())
+        obsolete = json.dumps([ctx, {"sections": book["items"]}])
+        refusal = run(self.book_root, obsolete)
+        self.assertNotEqual(refusal.returncode, 0)
+        self.assertIn("current mdBook", refusal.stderr)
 
     def test_a_never_committed_page_says_so_instead_of_inventing_a_date(self) -> None:
+        """
+        Guards: uncommitted source emits explicit absence while committed book history survives
+        Kind: contract
+        Not a type: AdmittedBook establishes current tagged chapter shape once; SourceChapter
+          carries content and its exact source into stamping. Git must distinguish a real untracked
+          path from its committed tree.
+        State: [mdbook-git-dates-state]
+        Concurrency: [mdbook-git-dates-isolation]
+        """
         (self.src / "new.md").write_text("# New\n", encoding="utf-8")
         items = [chapter("New", "new.md", "# New\n")]
-        result = run(self.book_root, wire("0.5", self.book_root, items))
+        result = run(self.book_root, wire(self.book_root, items))
         self.assertEqual(result.returncode, 0, result.stderr)
         content = str(chapters_of(result.stdout)[0]["content"])
         self.assertIn("This page last changed: not yet committed.", content)
         self.assertIn(f"The whole book last changed: {SECOND_DATE} (commit", content)
 
-    def test_an_unknown_placeholder_fails_the_build_and_names_it(self) -> None:
-        items = [chapter("Bad", "ch.md", "# Ch\n\n{{git-dates:bogus}}\n")]
-        result = run(self.book_root, wire("0.5", self.book_root, items))
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("{{git-dates:bogus}}", result.stderr)
-        self.assertIn("ch.md", result.stderr)
-
     def test_a_shallow_clone_is_refused_and_the_fix_is_named(self) -> None:
+        """
+        Guards: shallow Git history refuses publication and names fetch-depth zero
+        Kind: contract
+        Not a type: AdmittedBook establishes current tagged chapter shape once; SourceChapter
+          carries content and its exact source into stamping. A real depth-one clone determines Git
+          history availability.
+        State: [mdbook-git-dates-state]
+        Concurrency: [mdbook-git-dates-isolation]
+        """
         shallow = self.root / "shallow"
         git(
             ["clone", "-q", "--depth", "1", f"file://{self.root}", str(shallow)],
@@ -219,20 +206,50 @@ class Preprocess(unittest.TestCase):
         )
         shallow_book = shallow / "book"
         items = [chapter("Intro", "introduction.md", "# Intro\n")]
-        result = run(shallow_book, wire("0.5", shallow_book, items))
+        result = run(shallow_book, wire(shallow_book, items))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("fetch-depth: 0", result.stderr)
 
+
+class RenderingPolicy(unittest.TestCase):
+    def test_without_a_repository_url_the_hash_is_plain_text(self) -> None:
+        """
+        Guards: absent repository URL renders the real short hash without a link
+        Kind: policy
+        Not a type: Commit/NeverCommitted and admitted source chapters carry history and source
+          identity; renderer policy has no Git dependency. Plain versus linked Markdown is an output
+          policy on admitted metadata.
+        State: none
+        Concurrency: none
+        """
+        rendered = dates.render(dates.Commit(FIRST_DATE, "abc1234"), None)
+        self.assertEqual(rendered, f"{FIRST_DATE} (commit abc1234)")
+
+    def test_an_unknown_placeholder_fails_the_build_and_names_it(self) -> None:
+        """
+        Guards: unknown placeholder refusal identifies its key and source
+        Kind: boundary
+        Not a type: Commit/NeverCommitted and admitted source chapters carry history and source
+          identity; renderer policy has no Git dependency. Raw Markdown can request an unknown
+          textual key even with admitted source metadata.
+        State: none
+        Concurrency: none
+        """
+        with self.assertRaisesRegex(SystemExit, r"ch.md: unknown placeholder.*bogus"):
+            dates.stamp("# Ch\n{{git-dates:bogus}}", "page", "book", "ch.md")
+
     def test_supports_answers_yes_for_any_renderer(self) -> None:
+        """
+        Guards: the preprocessor accepts renderer probes without metadata effects
+        Kind: policy
+        Not a type: Commit/NeverCommitted and admitted source chapters carry history and source
+          identity; renderer policy has no Git dependency. Renderer-name policy remains an open
+          textual protocol choice.
+        State: none
+        Concurrency: none
+        """
         for renderer in ("html", "markdown", "anything"):
-            result = subprocess.run(
-                [sys.executable, str(SCRIPT), "supports", renderer],
-                cwd=self.book_root,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(dates.main(["supports", renderer]), 0)
 
 
 class Verify(unittest.TestCase):
@@ -260,6 +277,7 @@ class Verify(unittest.TestCase):
                 "introduction.md",
                 str(rendered),
             ],
+            env=git_environment(),
             capture_output=True,
             text=True,
             check=False,
@@ -275,16 +293,53 @@ class Verify(unittest.TestCase):
         )
 
     def test_accepts_html_carrying_both_git_derived_dates(self) -> None:
+        """
+        Guards: rendered HTML proves independently derived page/book metadata
+        Kind: journey
+        Not a type: AdmittedBook establishes current tagged chapter shape once; SourceChapter
+          carries content and its exact source into stamping. Actual HTML anchor text and Git
+          commits must agree across process/file boundaries.
+        State: [mdbook-git-dates-state]
+        Concurrency: [mdbook-git-dates-isolation]
+        """
         result = self.verify(self.rendered(FIRST_DATE, SECOND_DATE))
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_rejects_html_whose_book_date_is_the_page_date(self) -> None:
         # The original defect: the front page showing its own date as the book's.
+        """
+        Guards: wrong book date and swapped hashes both fail metadata verification
+        Kind: contract
+        Not a type: AdmittedBook establishes current tagged chapter shape once; SourceChapter
+          carries content and its exact source into stamping. Exact label/date/hash association in
+          HTML is runtime content, including both hashes elsewhere.
+        State: [mdbook-git-dates-state]
+        Concurrency: [mdbook-git-dates-isolation]
+        """
         result = self.verify(self.rendered(FIRST_DATE, FIRST_DATE))
         self.assertEqual(result.returncode, 1)
         self.assertIn("book: expected", result.stderr)
+        correct = self.rendered(FIRST_DATE, SECOND_DATE)
+        swapped = (
+            correct.replace(self.intro_hash, "SWAP")
+            .replace(self.book_hash, self.intro_hash)
+            .replace("SWAP", self.book_hash)
+        )
+        result = self.verify(swapped)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("page: expected", result.stderr)
+        self.assertIn("book: expected", result.stderr)
 
     def test_rejects_html_where_the_preprocessor_did_not_run(self) -> None:
+        """
+        Guards: an unstamped rendered page cannot certify the book build
+        Kind: contract
+        Not a type: AdmittedBook establishes current tagged chapter shape once; SourceChapter
+          carries content and its exact source into stamping. Actual HTML may omit both required
+          footer claims.
+        State: [mdbook-git-dates-state]
+        Concurrency: [mdbook-git-dates-isolation]
+        """
         result = self.verify("<p>**Last modified:** 2026-01-10</p>\n")
         self.assertEqual(result.returncode, 1)
         self.assertIn("page: expected", result.stderr)
@@ -322,6 +377,7 @@ class BookInvocation:
             self.words,
             cwd=self.directory,
             input=payload,
+            env=git_environment(),
             capture_output=True,
             text=True,
             check=False,
@@ -335,7 +391,6 @@ class BookTomlWiring(unittest.TestCase):
     """Exercise book.toml's relative command at the actual subprocess boundary.
 
     Current mdBook 0.5 runs it from the book directory, as does `just book`.
-    The historical 0.4 failure inherited the caller's directory instead.
     Pair successful book-context execution with an isolated wrong-context
     refusal. A real repository parent can contain an unrelated scripts project;
     it is not a controlled negative fixture. uv may refuse at either project or
@@ -350,11 +405,20 @@ class BookTomlWiring(unittest.TestCase):
     def payload(self) -> str:
         intro = (BOOK_ROOT / "src" / "introduction.md").read_text(encoding="utf-8")
         items = [chapter("Intro", "introduction.md", intro)]
-        return wire("0.4", BOOK_ROOT, items)
+        return wire(BOOK_ROOT, items)
 
     def test_configured_command_produces_output_from_the_book_directory(
         self,
     ) -> None:
+        """
+        Guards: checked-in book.toml command produces stamped JSON in actual book cwd
+        Kind: journey
+        Not a type: AdmittedBook establishes current tagged chapter shape once; SourceChapter
+          carries content and its exact source into stamping. Command spelling and relative
+          project/script resolution are external configuration.
+        State: [mdbook-git-dates-state]
+        Concurrency: [mdbook-git-dates-isolation]
+        """
         result = self.invocation(BOOK_ROOT).execute(self.payload())
         match result:
             case BookCommandOutput(stdout):
@@ -369,6 +433,15 @@ class BookTomlWiring(unittest.TestCase):
     def test_configured_command_refuses_an_isolated_wrong_directory(
         self,
     ) -> None:
+        """
+        Guards: configured relative command refuses an isolated foreign cwd with explanation
+        Kind: contract
+        Not a type: AdmittedBook establishes current tagged chapter shape once; SourceChapter
+          carries content and its exact source into stamping. Actual command discovery depends on
+          the filesystem and subprocess cwd.
+        State: [mdbook-git-dates-state]
+        Concurrency: [mdbook-git-dates-isolation]
+        """
         with tempfile.TemporaryDirectory() as temporary:
             isolated_root = Path(temporary) / "checkout"
             isolated_root.mkdir()

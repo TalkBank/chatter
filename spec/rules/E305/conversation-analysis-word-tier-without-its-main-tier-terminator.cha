@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@Options:	CA
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	conversation-analysis-word-tier-without-its-main-tier-terminator, audio
+*CHI:	hello world . 0_200
+%wor:	hello 0_100 world 100_200
+@End

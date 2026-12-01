@@ -53,6 +53,14 @@ pub fn on_type_formatting(document: &str, position: Position, ch: &str) -> Optio
 mod tests {
     use super::*;
 
+    /// Guards: Completing a main-tier colon offers the expected tab insertion.
+    /// Kind: boundary
+    /// Not a type: On-type formatting admits an exact current cursor and recognized unfinished tier
+    ///   prefix before constructing a tab insertion. Raw character events and protocol positions
+    ///   remain wire input. The actual CHI prefix at column five with a colon event must insert
+    ///   exactly one tab.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_insert_tab_after_main_tier() {
         let doc = "*CHI:";
@@ -61,10 +69,17 @@ mod tests {
             character: 5,
         };
         let edits = on_type_formatting(doc, pos, ":");
-        assert!(edits.is_some());
-        assert_eq!(edits.unwrap()[0].new_text, "\t");
+        assert_eq!(edits.expect("main prefix edit")[0].new_text, "\t");
     }
 
+    /// Guards: Completing a dependent-tier colon offers a formatting edit.
+    /// Kind: boundary
+    /// Not a type: On-type formatting admits an exact current cursor and recognized unfinished tier
+    ///   prefix before constructing a tab insertion. Raw character events and protocol positions
+    ///   remain wire input. The actual MOR prefix at column five with a colon event must produce an
+    ///   insertion.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_insert_tab_after_dep_tier() {
         let doc = "%mor:";
@@ -76,6 +91,14 @@ mod tests {
         assert!(edits.is_some());
     }
 
+    /// Guards: Header colons do not trigger tier tab formatting.
+    /// Kind: boundary
+    /// Not a type: On-type formatting admits an exact current cursor and recognized unfinished tier
+    ///   prefix before constructing a tab insertion. Raw character events and protocol positions
+    ///   remain wire input. The actual Languages prefix and its final colon event must yield no
+    ///   insertion.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_no_insert_on_header() {
         let doc = "@Languages:";
@@ -87,6 +110,13 @@ mod tests {
         assert!(edits.is_none());
     }
 
+    /// Guards: An unrelated typed character does not reuse a colon-formatting path.
+    /// Kind: boundary
+    /// Not a type: On-type formatting admits an exact current cursor and recognized unfinished tier
+    ///   prefix before constructing a tab insertion. Raw character events and protocol positions
+    ///   remain wire input. The actual CHI prefix with an a event must produce no edit.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_no_insert_on_non_colon() {
         let doc = "*CHI:";

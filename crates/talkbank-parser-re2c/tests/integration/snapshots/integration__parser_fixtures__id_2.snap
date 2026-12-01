@@ -1,10 +1,10 @@
 ---
 source: crates/talkbank-parser-re2c/tests/integration/parser_fixtures.rs
-expression: parsed
+expression: tier
 ---
 language:
   - eng
-corpus: Lyon
-speaker: MAF
-role: Male
-custom_field: Male_Adult_Far
+  - fra
+corpus: sample
+speaker: INV
+role: Investigator

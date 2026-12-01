@@ -1,15 +1,3 @@
-// Test code: the panic-family clippy lints are relaxed by policy
-// (assertions and fixture unwraps are the testing idiom); the
-// workspace [lints] table holds production code to deny.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented
-)]
-
 //! Regression test for the validation-rules-version cache key.
 //!
 //! # The bug this pins
@@ -43,25 +31,49 @@ const CHAT_CONTENT: &str = "@UTF8\n@Begin\n@End\n";
 
 /// Write `content` to `dir/name` and return the path. The caller keeps `dir`
 /// alive so the file stays on disk for the duration of the test.
-fn write_temp_cha(dir: &std::path::Path, name: &str, content: &str) -> std::path::PathBuf {
+fn write_temp_cha(
+    dir: &std::path::Path,
+    name: &str,
+    content: &str,
+) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     let path = dir.join(name);
-    let mut file = std::fs::File::create(&path).expect("create temp cha file");
+    let mut file =
+        std::fs::File::create(&path).map_err(|error| format!("create temp cha file: {error:?}"))?;
     file.write_all(content.as_bytes())
-        .expect("write temp cha content");
-    path
+        .map_err(|error| format!("write temp cha content: {error:?}"))?;
+    Ok(path)
 }
 
+// Test concurrency talkbank-cache-rules-version-invalidation-isolation: cache generations are
+// opened sequentially under unique temporary roots; the fixture bytes remain unchanged and no user
+// cache is consulted.
+
+// Test state talkbank-cache-rules-version-invalidation-state: each contract owns one persistent
+// SQLite root and a separate stable source-file root because real close/reopen key isolation is
+// observed.
+
+/// Guards: A persistent verdict cannot cross a validation-rule generation change.
+/// Kind: boundary
+/// Not a type: `CacheIdentity` carries the admitted version and parser namespace into each pool. File
+///   content remains fixed while actual persistent handles are reopened under a distinct
+///   observation identity. The actual row must be readable under its original rules identity and
+///   miss under the later rules identity with identical stored path/content.
+/// State: [talkbank-cache-rules-version-invalidation-state]
+/// Concurrency: [talkbank-cache-rules-version-invalidation-isolation]
 #[test]
-fn validation_result_is_not_served_across_a_rules_version_change() {
+fn validation_result_is_not_served_across_a_rules_version_change()
+-> Result<(), Box<dyn std::error::Error>> {
     // A persistent, shared cache directory: both cache handles below open the
     // SAME on-disk SQLite database, exactly as two `chatter validate` runs
     // would on the same machine across a rule-set change.
-    let cache_dir = tempfile::tempdir().expect("create temp cache dir");
+    let cache_dir =
+        tempfile::tempdir().map_err(|error| format!("create temp cache dir: {error:?}"))?;
 
     // A separate directory for the CHAT fixture, kept stable across both runs
     // so the content hash is identical (isolating the rules-version dimension).
-    let file_dir = tempfile::tempdir().expect("create temp file dir");
-    let file_path = write_temp_cha(file_dir.path(), "sample.cha", CHAT_CONTENT);
+    let file_dir =
+        tempfile::tempdir().map_err(|error| format!("create temp file dir: {error:?}"))?;
+    let file_path = write_temp_cha(file_dir.path(), "sample.cha", CHAT_CONTENT)?;
 
     // Two distinct rules versions, standing in for "before rule E370" and
     // "after rule E370". Real callers obtain this from the active rule set;
@@ -74,18 +86,18 @@ fn validation_result_is_not_served_across_a_rules_version_change() {
         let cache = CachePool::with_directory(
             cache_dir.path().to_path_buf(),
             talkbank_cache::CacheIdentity::new(
-                rules_before.clone(),
+                rules_before,
                 talkbank_model::ParserKind::TreeSitter,
             ),
         )
-        .expect("open cache under old rules version");
+        .map_err(|error| format!("open cache under old rules version: {error:?}"))?;
         crate::shim::set_validation(
             &cache,
             &file_path,
             talkbank_model::validation::AlignmentValidation::Structure,
             talkbank_cache::CacheOutcome::Valid,
         )
-        .expect("cache a valid result under old rules");
+        .map_err(|error| format!("cache a valid result under old rules: {error:?}"))?;
 
         // Sanity check: the same rules version reads its own entry back.
         assert_eq!(
@@ -93,7 +105,7 @@ fn validation_result_is_not_served_across_a_rules_version_change() {
                 &cache,
                 &file_path,
                 talkbank_model::validation::AlignmentValidation::Structure
-            ),
+            )?,
             Some(talkbank_cache::CacheOutcome::Valid),
             "a result must be readable under the rules version that wrote it"
         );
@@ -105,20 +117,21 @@ fn validation_result_is_not_served_across_a_rules_version_change() {
             cache_dir.path().to_path_buf(),
             talkbank_cache::CacheIdentity::new(rules_after, talkbank_model::ParserKind::TreeSitter),
         )
-        .expect("open cache under new rules version");
+        .map_err(|error| format!("open cache under new rules version: {error:?}"))?;
 
         assert_eq!(
             crate::shim::get_validation(
                 &cache,
                 &file_path,
                 talkbank_model::validation::AlignmentValidation::Structure
-            ),
+            )?,
             None,
             "a result cached under a different validation-rules version must be a \
              cache MISS, forcing fresh re-validation; serving the stale 'Valid' here \
              is the E370 silent-staleness bug"
         );
     }
+    Ok(())
 }
 
 /// Regression test for the PARSE-behaviour dimension of the cache key.
@@ -145,12 +158,23 @@ fn validation_result_is_not_served_across_a_rules_version_change() {
 /// the CLI/desktop-level half (composing `talkbank_parser::GRAMMAR_FINGERPRINT`
 /// into the call) cannot be exercised from this crate, since `talkbank-cache`
 /// does not and must not depend on the parser crate.
+/// Guards: A persistent verdict cannot cross a parser-behavior fingerprint change.
+/// Kind: boundary
+/// Not a type: `CacheIdentity` carries the admitted version and parser namespace into each pool. File
+///   content remains fixed while actual persistent handles are reopened under a distinct
+///   observation identity. The actual row under grammar-fp-a must remain readable there and miss
+///   under grammar-fp-b with equal rule selection and source bytes.
+/// State: [talkbank-cache-rules-version-invalidation-state]
+/// Concurrency: [talkbank-cache-rules-version-invalidation-isolation]
 #[test]
-fn validation_result_is_not_served_across_a_parser_fingerprint_change() {
-    let cache_dir = tempfile::tempdir().expect("create temp cache dir");
+fn validation_result_is_not_served_across_a_parser_fingerprint_change()
+-> Result<(), Box<dyn std::error::Error>> {
+    let cache_dir =
+        tempfile::tempdir().map_err(|error| format!("create temp cache dir: {error:?}"))?;
 
-    let file_dir = tempfile::tempdir().expect("create temp file dir");
-    let file_path = write_temp_cha(file_dir.path(), "sample.cha", CHAT_CONTENT);
+    let file_dir =
+        tempfile::tempdir().map_err(|error| format!("create temp file dir: {error:?}"))?;
+    let file_path = write_temp_cha(file_dir.path(), "sample.cha", CHAT_CONTENT)?;
 
     // Same rule selection throughout: only the parser fingerprint differs
     // between the two runs, isolating the dimension under test.
@@ -165,25 +189,25 @@ fn validation_result_is_not_served_across_a_parser_fingerprint_change() {
         let cache = CachePool::with_directory(
             cache_dir.path().to_path_buf(),
             talkbank_cache::CacheIdentity::new(
-                rules_before_grammar_change.clone(),
+                rules_before_grammar_change,
                 talkbank_model::ParserKind::TreeSitter,
             ),
         )
-        .expect("open cache under old parser fingerprint");
+        .map_err(|error| format!("open cache under old parser fingerprint: {error:?}"))?;
         crate::shim::set_validation(
             &cache,
             &file_path,
             talkbank_model::validation::AlignmentValidation::Structure,
             talkbank_cache::CacheOutcome::Valid,
         )
-        .expect("cache a valid result under old parser fingerprint");
+        .map_err(|error| format!("cache a valid result under old parser fingerprint: {error:?}"))?;
 
         assert_eq!(
             crate::shim::get_validation(
                 &cache,
                 &file_path,
                 talkbank_model::validation::AlignmentValidation::Structure
-            ),
+            )?,
             Some(talkbank_cache::CacheOutcome::Valid),
             "a result must be readable under the parser fingerprint that wrote it"
         );
@@ -198,14 +222,14 @@ fn validation_result_is_not_served_across_a_parser_fingerprint_change() {
                 talkbank_model::ParserKind::TreeSitter,
             ),
         )
-        .expect("open cache under new parser fingerprint");
+        .map_err(|error| format!("open cache under new parser fingerprint: {error:?}"))?;
 
         assert_eq!(
             crate::shim::get_validation(
                 &cache,
                 &file_path,
                 talkbank_model::validation::AlignmentValidation::Structure
-            ),
+            )?,
             None,
             "a result cached under a different parser fingerprint must be a cache \
              MISS, forcing fresh re-validation under the new grammar; serving the \
@@ -213,4 +237,5 @@ fn validation_result_is_not_served_across_a_parser_fingerprint_change() {
              validation-rules-version case, one dimension over"
         );
     }
+    Ok(())
 }

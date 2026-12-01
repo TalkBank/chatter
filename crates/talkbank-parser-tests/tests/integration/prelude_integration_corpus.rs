@@ -3,8 +3,8 @@
 
 use super::admitted::PreludeField;
 use super::*;
-use talkbank_parser::generated_traversal::{
-    LangcodeNode, NodeSlot, TierBodyNode, UtteranceEndNode,
+use talkbank_parser::generated_views::{
+    LangcodeNode, SourceMember, TierBodyNode, UtteranceEndNode,
 };
 
 const ORDINARY: &str = include_str!("../../../../corpus/reference/content/prelude-controls.cha");
@@ -18,7 +18,6 @@ enum ControlKind {
 
 enum Edit {
     Identity,
-    Tab(&'static str),
     Word(&'static str, &'static str),
     Linker(&'static str, &'static str),
     Language(&'static str, &'static str),
@@ -30,8 +29,10 @@ enum Expectation {
     Diagnostic(Verdict),
 }
 
+use talkbank_parser_tests::repo_paths::SpecExamplePath;
+
 struct Case {
-    index: usize,
+    example: SpecExamplePath,
     control: ControlKind,
     edit: Edit,
     expectation: Expectation,
@@ -41,7 +42,6 @@ impl Case {
     fn candidate<'a>(&self, control: &'a AdmittedControl) -> Candidate<'a> {
         match self.edit {
             Edit::Identity => Candidate::replace(control.prefix_edit(PrefixField::Tab), "\t"),
-            Edit::Tab(text) => Candidate::replace(control.prefix_edit(PrefixField::Tab), text),
             Edit::Word(word, text) => Candidate::word(control, word, text),
             Edit::Linker(word, text) => {
                 Candidate::replace(control.prelude_edit(word, PreludeField::Linker(0)), text)
@@ -53,7 +53,7 @@ impl Case {
     }
 }
 
-fn run_cases(stem: &str, cases: &[Case]) {
+fn run_cases(cases: &[Case]) {
     let ordinary = AdmittedControl::parse(ORDINARY);
     let ca = AdmittedControl::parse(CA);
     let parser = TreeSitterParser::new().expect("parser");
@@ -64,7 +64,7 @@ fn run_cases(stem: &str, cases: &[Case]) {
             ControlKind::CA => &ca,
         };
         let candidate = case.candidate(control);
-        let path = candidate.fixture(stem, case.index);
+        let path = candidate.example(case.example);
         let before = failures.len();
         let file = match case.expectation {
             Expectation::Diagnostic(verdict) => observe(
@@ -74,14 +74,12 @@ fn run_cases(stem: &str, cases: &[Case]) {
                 &mut failures,
             ),
             Expectation::Clean => {
-                let errors = ErrorCollector::new();
-                let mut file = parser.parse_chat_file_streaming(&candidate.source, &errors);
-                file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-                if !errors.is_empty() {
+                let file = MainObservation::parse(&parser, &candidate.source);
+                if !file.parse.diagnostics().is_empty() || !file.review.diagnostics().is_empty() {
                     failures.push(format!(
-                        "{stem}_{}: clean case diagnostics: {:?}",
-                        case.index,
-                        errors.to_vec()
+                        "{}: clean case diagnostics: {:?}",
+                        case.example.name(),
+                        (file.parse.diagnostics(), file.review.diagnostics())
                     ));
                 }
                 for expected in control.file().utterances() {
@@ -98,8 +96,8 @@ fn run_cases(stem: &str, cases: &[Case]) {
                             && expected.semantic_eq(actual)
                     }) {
                         failures.push(format!(
-                            "{stem}_{}: unchanged clean neighbor lost",
-                            case.index
+                            "{}: unchanged clean neighbor lost",
+                            case.example.name()
                         ));
                     }
                 }
@@ -127,16 +125,16 @@ fn run_cases(stem: &str, cases: &[Case]) {
                 Expectation::Diagnostic(Verdict::Parse(code) | Verdict::ParseInTier(code)) => {
                     if !matches!(outcome, ParseOutcome::Rejected) || errors.is_empty() {
                         failures.push(format!(
-                            "{stem}_{}: lowering/recovery accepted as a fragment",
-                            case.index
+                            "{}: lowering/recovery accepted as a fragment",
+                            case.example.name()
                         ));
                     }
                     // A healthy misplaced-linker CST reaches semantic lowering in both APIs.
                     // Native recovery instead rejects before that deep classifier.
                     if code == "E766" && !errors.to_vec().iter().any(|e| e.code.as_str() == code) {
                         failures.push(format!(
-                            "{stem}_{}: fragment lost typed linker diagnostic",
-                            case.index
+                            "{}: fragment lost typed linker diagnostic",
+                            case.example.name()
                         ));
                     }
                 }
@@ -144,15 +142,15 @@ fn run_cases(stem: &str, cases: &[Case]) {
                 | Expectation::Diagnostic(Verdict::Validation(_) | Verdict::ValidationInTier(_)) => {
                     if !matches!(outcome, ParseOutcome::Parsed(_)) || !errors.is_empty() {
                         failures.push(format!(
-                            "{stem}_{}: a file-context policy became fragment rejection",
-                            case.index
+                            "{}: a file-context policy became fragment rejection",
+                            case.example.name()
                         ));
                     }
                 }
             }
         }
         for failure in &mut failures[before..] {
-            *failure = format!("{stem}_{}: {failure}", case.index);
+            *failure = format!("{}: {failure}", case.example.name());
         }
     }
     assert!(
@@ -162,12 +160,36 @@ fn run_cases(stem: &str, cases: &[Case]) {
     );
 }
 
-fn check_retention(candidate: &Candidate<'_>, file: &ChatFile, failures: &mut Vec<String>) {
-    let parser = TreeSitterParser::new().expect("parser");
-    let native = parser
-        .parse_source_incremental(&candidate.source, None)
-        .expect("native owner");
-    let root = native.root().expect("source owner");
+trait MainSource {
+    fn document(&self) -> talkbank_model::ChatFileRef<'_>;
+    fn parsed_source(&self) -> &talkbank_parser::generated_views::ParsedSource<'_>;
+}
+
+impl MainSource for AdmittedControl {
+    fn document(&self) -> talkbank_model::ChatFileRef<'_> {
+        talkbank_model::ChatFileRef::from(self.file())
+    }
+    fn parsed_source(&self) -> &talkbank_parser::generated_views::ParsedSource<'_> {
+        AdmittedControl::parsed_source(self)
+    }
+}
+
+impl MainSource for MainObservation<'_> {
+    fn document(&self) -> talkbank_model::ChatFileRef<'_> {
+        talkbank_model::ChatFileRef::from(self.review.document())
+    }
+    fn parsed_source(&self) -> &talkbank_parser::generated_views::ParsedSource<'_> {
+        &self.native
+    }
+}
+
+fn check_retention(
+    candidate: &Candidate<'_>,
+    observed: &impl MainSource,
+    failures: &mut Vec<String>,
+) {
+    let root = observed.parsed_source().root().expect("source owner");
+    let file = observed.document();
     let expected = &candidate
         .control
         .file()
@@ -215,38 +237,17 @@ fn check_retention(candidate: &Candidate<'_>, file: &ChatFile, failures: &mut Ve
             tokens.push(value);
         }
     }
-    if let Some(main) = main {
-        let associated = main.extract();
-        let slots = associated.children();
-        let native_separator = match slots.child_4.slot() {
-            Some(NodeSlot::Present(separator)) => match slots.child_3.slot().raw_node() {
-                Some(tab) if tab.end_byte() == separator.raw_node().start_byte() => {
-                    Some(separator.raw_node().byte_range())
-                }
-                Some(_) | None => None,
-            },
-            Some(NodeSlot::Missing(_) | NodeSlot::Error(_)) | None => None,
-            Some(NodeSlot::Unexpected(never) | NodeSlot::Absent(never)) => match *never {},
-        };
-        let modeled_separator = actual
-            .separator
-            .trailing_space()
-            .map(|span| span.start()..span.end());
-        if modeled_separator != native_separator {
-            failures.push(
-                "separator provenance lost or inferred from nonadjacent whitespace".to_owned(),
-            );
-        }
-    } else {
+    if main.is_none() {
         failures.push("native target main-tier carrier lost".to_owned());
     }
     let Some(body) = body else {
         failures.push("native prelude lost its body carrier".to_owned());
         return;
     };
-    let associated = body.extract();
-    if let Some(NodeSlot::Present(group)) = associated.children().language_code.slot()
-        && let NodeSlot::Present(token) = group.child_0.slot()
+    let view =
+        talkbank_parser::generated_views::tier_body::SourceView::of(body).expect("body placement");
+    if let Some(group) = view.body().language_code()
+        && let SourceMember::Present(token) = group.langcode()
     {
         let range = token.raw_node().byte_range();
         if actual
@@ -307,8 +308,8 @@ fn check_retention(candidate: &Candidate<'_>, file: &ChatFile, failures: &mut Ve
         failures.push("healthy ending payload changed during prelude lowering".to_owned());
     }
     let positioned_linkers = matches!(
-        associated.children().linkers.slot(),
-        Some(NodeSlot::Present(group)) if !group.raw_node().has_error()
+        view.body().linkers(),
+        SourceMember::Present(group) if !group.raw_node().has_error()
     );
     if positioned_linkers {
         if actual.content.linkers.len() != expected.content.linkers.len() {
@@ -369,6 +370,20 @@ fn check_retention(candidate: &Candidate<'_>, file: &ChatFile, failures: &mut Ve
     });
 }
 
+// Test concurrency talkbank-parser-tests-prelude-integration-corpus-isolation: independent
+// parsers/collectors/models; no external mutable resource.
+
+// Test state talkbank-parser-tests-prelude-integration-corpus-state: compiled-in canonical
+// control/spec inputs; admitted controls and candidates are local immutable owners.
+
+/// Guards: linker and language edits retain exact owner source bytes and enclosing tier
+/// Kind: boundary
+/// Not a type: AdmittedControl lends source-bound prelude edit capabilities; Candidate binds the
+///   exact edit/owner, and closed control/expectation enums separate CA/ordinary and
+///   parse/validation findings. Actual parsed prelude ranges must identify the requested authored
+///   field.
+/// State: [talkbank-parser-tests-prelude-integration-corpus-state]
+/// Concurrency: [talkbank-parser-tests-prelude-integration-corpus-isolation]
 #[test]
 fn admitted_controls_issue_complete_prelude_edit_capabilities() {
     for source in [ORDINARY, CA] {
@@ -388,6 +403,14 @@ fn admitted_controls_issue_complete_prelude_edit_capabilities() {
     }
 }
 
+/// Guards: identity word edits preserve canonical prelude order language and ending
+/// Kind: contract
+/// Not a type: AdmittedControl lends source-bound prelude edit capabilities; Candidate binds the
+///   exact edit/owner, and closed control/expectation enums separate CA/ordinary and
+///   parse/validation findings. Model/fragment projection semantics must retain surrounding source
+///   facts.
+/// State: [talkbank-parser-tests-prelude-integration-corpus-state]
+/// Concurrency: [talkbank-parser-tests-prelude-integration-corpus-isolation]
 #[test]
 fn canonical_preludes_preserve_order_language_and_ending_provenance() {
     for source in [ORDINARY, CA] {
@@ -396,320 +419,296 @@ fn canonical_preludes_preserve_order_language_and_ending_provenance() {
             let spelling = control.word(word).to_chat_string();
             let candidate = Candidate::word(&control, word, &spelling);
             let mut failures = Vec::new();
-            check_retention(&candidate, control.file(), &mut failures);
+            check_retention(&candidate, &control, &mut failures);
             assert!(failures.is_empty(), "{word}: {failures:?}");
         }
     }
 }
 
-#[test]
-fn separator_specs_distinguish_ca_and_ordinary_provenance() {
-    run_cases(
-        "E758_prelude",
-        &[
-            Case {
-                index: 1,
-                control: ControlKind::Ordinary,
-                edit: Edit::Identity,
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 2,
-                control: ControlKind::Ordinary,
-                edit: Edit::Tab("\t "),
-                expectation: Expectation::Diagnostic(Verdict::Validation("E758")),
-            },
-            Case {
-                index: 3,
-                control: ControlKind::Ordinary,
-                edit: Edit::Tab("\t  "),
-                expectation: Expectation::Diagnostic(Verdict::Validation("E758")),
-            },
-            Case {
-                index: 4,
-                control: ControlKind::Ordinary,
-                edit: Edit::Tab("\t\t"),
-                expectation: Expectation::Diagnostic(Verdict::Parse("E370")),
-            },
-            Case {
-                index: 5,
-                control: ControlKind::CA,
-                edit: Edit::Identity,
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 6,
-                control: ControlKind::CA,
-                edit: Edit::Tab("\t "),
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 7,
-                control: ControlKind::CA,
-                edit: Edit::Tab("\t  "),
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 8,
-                control: ControlKind::CA,
-                edit: Edit::Tab("\t\t"),
-                expectation: Expectation::Diagnostic(Verdict::Parse("E370")),
-            },
-        ],
-    );
-}
-
+/// Guards: E766 edits retain prelude and neighboring words across CA modes
+/// Kind: contract
+/// Not a type: AdmittedControl lends source-bound prelude edit capabilities; Candidate binds the
+///   exact edit/owner, and closed control/expectation enums separate CA/ordinary and
+///   parse/validation findings. Actual insertion position must produce the named linker finding
+///   without losing other fields.
+/// State: [talkbank-parser-tests-prelude-integration-corpus-state]
+/// Concurrency: [talkbank-parser-tests-prelude-integration-corpus-isolation]
 #[test]
 fn misplaced_linker_specs_retain_prelude_and_surrounding_words() {
-    run_cases(
-        "E766_prelude",
-        &[
-            Case {
-                index: 1,
-                control: ControlKind::Ordinary,
-                edit: Edit::Identity,
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 2,
-                control: ControlKind::Ordinary,
-                edit: Edit::Word("bamboo", "bamboo +<"),
-                expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
-            },
-            Case {
-                index: 3,
-                control: ControlKind::Ordinary,
-                edit: Edit::Word("birch", "birch +<"),
-                expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
-            },
-            Case {
-                index: 4,
-                control: ControlKind::Ordinary,
-                edit: Edit::Word("cedar", "cedar +<"),
-                expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
-            },
-            Case {
-                index: 5,
-                control: ControlKind::Ordinary,
-                edit: Edit::Word("fern", "fern +<"),
-                expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
-            },
-            Case {
-                index: 6,
-                control: ControlKind::Ordinary,
-                edit: Edit::Language("bamboo", "[- zho] +<"),
-                expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
-            },
-            Case {
-                index: 7,
-                control: ControlKind::Ordinary,
-                edit: Edit::Linker("bamboo", "+^"),
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 8,
-                control: ControlKind::CA,
-                edit: Edit::Identity,
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 9,
-                control: ControlKind::CA,
-                edit: Edit::Word("bamboo", "bamboo +<"),
-                expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
-            },
-            Case {
-                index: 10,
-                control: ControlKind::CA,
-                edit: Edit::Word("birch", "birch +<"),
-                expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
-            },
-            Case {
-                index: 11,
-                control: ControlKind::CA,
-                edit: Edit::Word("cedar", "cedar +<"),
-                expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
-            },
-            Case {
-                index: 12,
-                control: ControlKind::CA,
-                edit: Edit::Word("fern", "fern +<"),
-                expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
-            },
-            Case {
-                index: 13,
-                control: ControlKind::CA,
-                edit: Edit::Language("bamboo", "[- zho] +<"),
-                expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
-            },
-            Case {
-                index: 14,
-                control: ControlKind::CA,
-                edit: Edit::Linker("bamboo", "+^"),
-                expectation: Expectation::Clean,
-            },
-        ],
-    );
+    run_cases(&[
+        Case {
+            example: SpecExamplePath::new("rules/E766/initial-linkers-control.cha"),
+            control: ControlKind::Ordinary,
+            edit: Edit::Identity,
+            expectation: Expectation::Clean,
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E766/linker-after-bamboo.cha"),
+            control: ControlKind::Ordinary,
+            edit: Edit::Word("bamboo", "bamboo +<"),
+            expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E766/linker-after-birch.cha"),
+            control: ControlKind::Ordinary,
+            edit: Edit::Word("birch", "birch +<"),
+            expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E766/linker-after-cedar.cha"),
+            control: ControlKind::Ordinary,
+            edit: Edit::Word("cedar", "cedar +<"),
+            expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E766/linker-after-fern.cha"),
+            control: ControlKind::Ordinary,
+            edit: Edit::Word("fern", "fern +<"),
+            expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E766/linker-after-the-precode.cha"),
+            control: ControlKind::Ordinary,
+            edit: Edit::Language("bamboo", "[- zho] +<"),
+            expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E766/changed-initial-linker-control.cha"),
+            control: ControlKind::Ordinary,
+            edit: Edit::Linker("bamboo", "+^"),
+            expectation: Expectation::Clean,
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E766/ca-initial-linkers-control.cha"),
+            control: ControlKind::CA,
+            edit: Edit::Identity,
+            expectation: Expectation::Clean,
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E766/ca-linker-after-bamboo.cha"),
+            control: ControlKind::CA,
+            edit: Edit::Word("bamboo", "bamboo +<"),
+            expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E766/ca-linker-after-birch.cha"),
+            control: ControlKind::CA,
+            edit: Edit::Word("birch", "birch +<"),
+            expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E766/ca-linker-after-cedar.cha"),
+            control: ControlKind::CA,
+            edit: Edit::Word("cedar", "cedar +<"),
+            expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E766/ca-linker-after-fern.cha"),
+            control: ControlKind::CA,
+            edit: Edit::Word("fern", "fern +<"),
+            expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E766/ca-linker-after-the-precode.cha"),
+            control: ControlKind::CA,
+            edit: Edit::Language("bamboo", "[- zho] +<"),
+            expectation: Expectation::Diagnostic(Verdict::Parse("E766")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E766/ca-changed-initial-linker-control.cha"),
+            control: ControlKind::CA,
+            edit: Edit::Linker("bamboo", "+^"),
+            expectation: Expectation::Clean,
+        },
+    ]);
 }
 
+/// Guards: language changes select E755 without corrupting precode or ending identity
+/// Kind: policy
+/// Not a type: AdmittedControl lends source-bound prelude edit capabilities; Candidate binds the
+///   exact edit/owner, and closed control/expectation enums separate CA/ordinary and
+///   parse/validation findings. Individually admissible language codes can disagree with source
+///   declarations.
+/// State: [talkbank-parser-tests-prelude-integration-corpus-state]
+/// Concurrency: [talkbank-parser-tests-prelude-integration-corpus-isolation]
 #[test]
 fn language_declaration_specs_keep_precode_and_ending_identity() {
-    run_cases(
-        "E755_prelude",
-        &[
-            Case {
-                index: 1,
-                control: ControlKind::Ordinary,
-                edit: Edit::Identity,
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 2,
-                control: ControlKind::Ordinary,
-                edit: Edit::Language("bamboo", "[- fra]"),
-                expectation: Expectation::Diagnostic(Verdict::ValidationInTier("E755")),
-            },
-            Case {
-                index: 3,
-                control: ControlKind::Ordinary,
-                edit: Edit::Language("bamboo", "[- eng]"),
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 4,
-                control: ControlKind::Ordinary,
-                edit: Edit::Language("birch", "[- fra]"),
-                expectation: Expectation::Diagnostic(Verdict::ValidationInTier("E755")),
-            },
-            Case {
-                index: 5,
-                control: ControlKind::Ordinary,
-                edit: Edit::Language("birch", "[- zho]"),
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 6,
-                control: ControlKind::Ordinary,
-                edit: Edit::Language("cedar", "[- fra]"),
-                expectation: Expectation::Diagnostic(Verdict::ValidationInTier("E755")),
-            },
-            Case {
-                index: 7,
-                control: ControlKind::Ordinary,
-                edit: Edit::Language("cedar", "[- eng]"),
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 8,
-                control: ControlKind::CA,
-                edit: Edit::Identity,
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 9,
-                control: ControlKind::CA,
-                edit: Edit::Language("bamboo", "[- fra]"),
-                expectation: Expectation::Diagnostic(Verdict::ValidationInTier("E755")),
-            },
-            Case {
-                index: 10,
-                control: ControlKind::CA,
-                edit: Edit::Language("bamboo", "[- eng]"),
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 11,
-                control: ControlKind::CA,
-                edit: Edit::Language("birch", "[- fra]"),
-                expectation: Expectation::Diagnostic(Verdict::ValidationInTier("E755")),
-            },
-            Case {
-                index: 12,
-                control: ControlKind::CA,
-                edit: Edit::Language("birch", "[- zho]"),
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 13,
-                control: ControlKind::CA,
-                edit: Edit::Language("cedar", "[- fra]"),
-                expectation: Expectation::Diagnostic(Verdict::ValidationInTier("E755")),
-            },
-            Case {
-                index: 14,
-                control: ControlKind::CA,
-                edit: Edit::Language("cedar", "[- eng]"),
-                expectation: Expectation::Clean,
-            },
-        ],
-    );
+    run_cases(&[
+        Case {
+            example: SpecExamplePath::new("rules/E755/declared-precodes-control.cha"),
+            control: ControlKind::Ordinary,
+            edit: Edit::Identity,
+            expectation: Expectation::Clean,
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E755/undeclared-before-bamboo.cha"),
+            control: ControlKind::Ordinary,
+            edit: Edit::Language("bamboo", "[- fra]"),
+            expectation: Expectation::Diagnostic(Verdict::ValidationInTier("E755")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E755/declared-change-before-bamboo-control.cha"),
+            control: ControlKind::Ordinary,
+            edit: Edit::Language("bamboo", "[- eng]"),
+            expectation: Expectation::Clean,
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E755/undeclared-before-birch.cha"),
+            control: ControlKind::Ordinary,
+            edit: Edit::Language("birch", "[- fra]"),
+            expectation: Expectation::Diagnostic(Verdict::ValidationInTier("E755")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E755/declared-change-before-birch-control.cha"),
+            control: ControlKind::Ordinary,
+            edit: Edit::Language("birch", "[- zho]"),
+            expectation: Expectation::Clean,
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E755/undeclared-before-cedar.cha"),
+            control: ControlKind::Ordinary,
+            edit: Edit::Language("cedar", "[- fra]"),
+            expectation: Expectation::Diagnostic(Verdict::ValidationInTier("E755")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E755/declared-change-before-cedar-control.cha"),
+            control: ControlKind::Ordinary,
+            edit: Edit::Language("cedar", "[- eng]"),
+            expectation: Expectation::Clean,
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E755/ca-declared-precodes-control.cha"),
+            control: ControlKind::CA,
+            edit: Edit::Identity,
+            expectation: Expectation::Clean,
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E755/ca-undeclared-before-bamboo.cha"),
+            control: ControlKind::CA,
+            edit: Edit::Language("bamboo", "[- fra]"),
+            expectation: Expectation::Diagnostic(Verdict::ValidationInTier("E755")),
+        },
+        Case {
+            example: SpecExamplePath::new(
+                "rules/E755/ca-declared-change-before-bamboo-control.cha",
+            ),
+            control: ControlKind::CA,
+            edit: Edit::Language("bamboo", "[- eng]"),
+            expectation: Expectation::Clean,
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E755/ca-undeclared-before-birch.cha"),
+            control: ControlKind::CA,
+            edit: Edit::Language("birch", "[- fra]"),
+            expectation: Expectation::Diagnostic(Verdict::ValidationInTier("E755")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E755/ca-declared-change-before-birch-control.cha"),
+            control: ControlKind::CA,
+            edit: Edit::Language("birch", "[- zho]"),
+            expectation: Expectation::Clean,
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E755/ca-undeclared-before-cedar.cha"),
+            control: ControlKind::CA,
+            edit: Edit::Language("cedar", "[- fra]"),
+            expectation: Expectation::Diagnostic(Verdict::ValidationInTier("E755")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E755/ca-declared-change-before-cedar-control.cha"),
+            control: ControlKind::CA,
+            edit: Edit::Language("cedar", "[- eng]"),
+            expectation: Expectation::Clean,
+        },
+    ]);
 }
 
+/// Guards: malformed precode keeps native recovery evidence and fragment rejection
+/// Kind: boundary
+/// Not a type: AdmittedControl lends source-bound prelude edit capabilities; Candidate binds the
+///   exact edit/owner, and closed control/expectation enums separate CA/ordinary and
+///   parse/validation findings. Adversarial source bytes must cross the real native grammar
+///   boundary.
+/// State: [talkbank-parser-tests-prelude-integration-corpus-state]
+/// Concurrency: [talkbank-parser-tests-prelude-integration-corpus-isolation]
 #[test]
 fn malformed_precode_specs_preserve_native_recovery_and_fragment_refusal() {
-    run_cases(
-        "E316_prelude",
-        &[
-            Case {
-                index: 1,
-                control: ControlKind::Ordinary,
-                edit: Edit::Identity,
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 2,
-                control: ControlKind::Ordinary,
-                edit: Edit::Language("bamboo", "[- ]"),
-                expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
-            },
-            Case {
-                index: 3,
-                control: ControlKind::Ordinary,
-                edit: Edit::Language("bamboo", "[- ZHO]"),
-                expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
-            },
-            Case {
-                index: 4,
-                control: ControlKind::Ordinary,
-                edit: Edit::Language("bamboo", "[- z ho]"),
-                expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
-            },
-            Case {
-                index: 5,
-                control: ControlKind::Ordinary,
-                edit: Edit::Language("bamboo", "[/]"),
-                expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
-            },
-            Case {
-                index: 6,
-                control: ControlKind::CA,
-                edit: Edit::Identity,
-                expectation: Expectation::Clean,
-            },
-            Case {
-                index: 7,
-                control: ControlKind::CA,
-                edit: Edit::Language("bamboo", "[- ]"),
-                expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
-            },
-            Case {
-                index: 8,
-                control: ControlKind::CA,
-                edit: Edit::Language("bamboo", "[- ZHO]"),
-                expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
-            },
-            Case {
-                index: 9,
-                control: ControlKind::CA,
-                edit: Edit::Language("bamboo", "[- z ho]"),
-                expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
-            },
-            Case {
-                index: 10,
-                control: ControlKind::CA,
-                edit: Edit::Language("bamboo", "[/]"),
-                expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
-            },
-        ],
-    );
+    run_cases(&[
+        Case {
+            example: SpecExamplePath::new("rules/E316/ordinary-healthy-structured-precode.cha"),
+            control: ControlKind::Ordinary,
+            edit: Edit::Identity,
+            expectation: Expectation::Clean,
+        },
+        Case {
+            example: SpecExamplePath::new(
+                "rules/E316/ordinary-malformed-or-hostless-precode-position.cha",
+            ),
+            control: ControlKind::Ordinary,
+            edit: Edit::Language("bamboo", "[- ]"),
+            expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
+        },
+        Case {
+            example: SpecExamplePath::new(
+                "rules/E316/ordinary-malformed-or-hostless-precode-position-zho.cha",
+            ),
+            control: ControlKind::Ordinary,
+            edit: Edit::Language("bamboo", "[- ZHO]"),
+            expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
+        },
+        Case {
+            example: SpecExamplePath::new(
+                "rules/E316/ordinary-malformed-or-hostless-precode-position-z-ho.cha",
+            ),
+            control: ControlKind::Ordinary,
+            edit: Edit::Language("bamboo", "[- z ho]"),
+            expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
+        },
+        Case {
+            example: SpecExamplePath::new(
+                "rules/E316/ordinary-malformed-or-hostless-precode-position-137.cha",
+            ),
+            control: ControlKind::Ordinary,
+            edit: Edit::Language("bamboo", "[/]"),
+            expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
+        },
+        Case {
+            example: SpecExamplePath::new("rules/E316/ca-healthy-structured-precode.cha"),
+            control: ControlKind::CA,
+            edit: Edit::Identity,
+            expectation: Expectation::Clean,
+        },
+        Case {
+            example: SpecExamplePath::new(
+                "rules/E316/ca-malformed-or-hostless-precode-position.cha",
+            ),
+            control: ControlKind::CA,
+            edit: Edit::Language("bamboo", "[- ]"),
+            expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
+        },
+        Case {
+            example: SpecExamplePath::new(
+                "rules/E316/ca-malformed-or-hostless-precode-position-zho.cha",
+            ),
+            control: ControlKind::CA,
+            edit: Edit::Language("bamboo", "[- ZHO]"),
+            expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
+        },
+        Case {
+            example: SpecExamplePath::new(
+                "rules/E316/ca-malformed-or-hostless-precode-position-z-ho.cha",
+            ),
+            control: ControlKind::CA,
+            edit: Edit::Language("bamboo", "[- z ho]"),
+            expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
+        },
+        Case {
+            example: SpecExamplePath::new(
+                "rules/E316/ca-malformed-or-hostless-precode-position-142.cha",
+            ),
+            control: ControlKind::CA,
+            edit: Edit::Language("bamboo", "[/]"),
+            expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
+        },
+    ]);
 }

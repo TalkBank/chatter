@@ -1,0 +1,11 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	
+	eng|sample|CHI|||||Target_Child|||
+@Date:	
+	01-JUL-2020
+@Comment:	A header value may begin on a continuation line: the @ID and @Date values above.
+*CHI:	hello .
+@End

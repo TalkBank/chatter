@@ -82,8 +82,8 @@ just clippy
 ```
 
 This selects the root workspace's all-target lint pass. The separate spec
-workspace uses `just clippy-spec`; `just release-lint` owns the consolidated
-release boundary. Follow [Developer Verification Checks](../../book/src/contributing/dev-checks.md),
+workspace uses `just clippy-spec`. Both run in `just gate` and per-push CI;
+`just release-lint` adds the feature-off build at the release boundary. Follow [Developer Verification Checks](../../book/src/contributing/dev-checks.md),
 not a per-edit lint ritual. To select a crate when scoped linting is needed:
 
 ```bash

@@ -1,24 +1,24 @@
 //! Syntax highlighting for CHAT format transcripts.
 //!
-//! `talkbank-highlight` turns CHAT text into a flat sequence of typed, byte-offset
-//! tokens suitable for colorizing editors and terminal output. It sits on top of
-//! `tree-sitter-highlight` and the `tree-sitter-talkbank` grammar, so every
-//! highlight decision is driven by the same concrete syntax tree used for parsing.
+//! This module turns CHAT text into a flat sequence of typed, byte-offset
+//! tokens suitable for colorizing editors and terminal output. It uses
+//! `tree-sitter-highlight` and the `tree-sitter-talkbank` grammar to parse the
+//! supplied source and apply CHAT capture rules.
 //!
 //! # Architecture
 //!
 //! ```text
 //! ┌──────────────┐     ┌─────────────────────────┐     ┌──────────────┐
-//! │ CHAT source  │────▶│ tree-sitter-highlight   │────▶│ Vec<Highlight│
-//! │  (UTF-8)     │     │ + highlights.scm queries │     │    Token>    │
+//! │ CHAT source  │────▶│ tree-sitter-highlight   │────▶│ Source-bound │
+//! │  (UTF-8)     │     │ + highlights.scm queries │     │ capture walk │
 //! └──────────────┘     └─────────────────────────┘     └──────────────┘
 //! ```
 //!
 //! [`HighlightConfig`] encapsulates the tree-sitter language, the
 //! `highlights.scm` query file (bundled at compile time via `include_str!`),
-//! and a reusable [`Highlighter`] instance.  Calling [`HighlightConfig::highlight`]
-//! walks the capture stream and produces a `Vec<`[`HighlightToken`]`>` -- one entry
-//! per contiguous source range that falls under a named capture.
+//! and a reusable [`Highlighter`] instance. The capture walk borrows each
+//! highlighted source segment. [`HighlightConfig::highlight`] collects the
+//! segments as byte-offset tokens for standalone callers.
 //!
 //! # Token types
 //!
@@ -44,9 +44,8 @@
 //!
 //! # LSP integration
 //!
-//! The primary consumer is the `talkbank-lsp` crate, which wraps this library in
-//! a [`SemanticTokensProvider`](https://docs.rs/tower-lsp) that converts
-//! [`HighlightToken`] spans into delta-encoded LSP semantic tokens. The LSP
+//! The [`SemanticTokensProvider`](crate::semantic_tokens::SemanticTokensProvider) converts
+//! borrowed source segments directly into delta-encoded LSP semantic tokens. The LSP
 //! legend maps each [`TokenType`] to a standard (or custom) LSP
 //! `SemanticTokenType`, so VS Code and other editors receive syntax colors that
 //! are consistent with the CHAT manual's lexical categories.
@@ -76,7 +75,7 @@
 //!
 //! # Module map
 //!
-//! This crate is a single module (`lib.rs`) exporting three public items:
+//! This module exports three public items:
 //!
 //! - [`TokenType`] -- enum of highlight classifications
 //! - [`HighlightToken`] -- a typed span `(start, end, token_type)`
@@ -89,9 +88,9 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
 
@@ -134,8 +133,8 @@ pub enum TokenType {
 
 /// Highlight token with start/end offsets and a typed classification.
 ///
-/// LSP and GUI consumers use this struct to render CHAT tokens without reparsing the grammar, keeping
-/// highlights and editor tooling aligned with the manual’s lexical categories.
+/// Standalone consumers can retain these offsets and render the source with
+/// the same lexical categories used by the editor's native capture walk.
 #[derive(Debug, Clone)]
 pub struct HighlightToken {
     /// Start byte offset
@@ -144,6 +143,31 @@ pub struct HighlightToken {
     pub end: usize,
     /// Token type
     pub token_type: TokenType,
+}
+
+/// One native capture checked and borrowed from the exact input to the walk.
+pub(crate) struct HighlightedText<'source> {
+    start: usize,
+    text: &'source str,
+    token_type: TokenType,
+}
+
+impl<'source> HighlightedText<'source> {
+    pub(crate) fn start(&self) -> usize {
+        self.start
+    }
+
+    pub(crate) fn end(&self) -> usize {
+        self.start + self.text.len()
+    }
+
+    pub(crate) fn text(&self) -> &'source str {
+        self.text
+    }
+
+    pub(crate) fn token_type(&self) -> TokenType {
+        self.token_type
+    }
 }
 
 /// Highlight configuration that loads tree-sitter queries and exposes semantic tokens.
@@ -223,24 +247,43 @@ impl HighlightConfig {
     /// # Returns
     /// Vector of highlight tokens with positions and types
     pub fn highlight(&mut self, text: &str) -> Result<Vec<HighlightToken>, String> {
+        let mut tokens = Vec::new();
+        self.walk(text, |capture| {
+            tokens.push(HighlightToken {
+                start: capture.start(),
+                end: capture.end(),
+                token_type: capture.token_type(),
+            });
+            Ok(())
+        })?;
+        Ok(tokens)
+    }
+
+    /// Deliver each admitted source segment while consuming the native events.
+    pub(crate) fn walk<'source>(
+        &mut self,
+        source: &'source str,
+        mut visit: impl FnMut(HighlightedText<'source>) -> Result<(), String>,
+    ) -> Result<(), String> {
         let highlights = self
             .highlighter
-            .highlight(&self.config, text.as_bytes(), None, None, |_| None)
+            .highlight(&self.config, source.as_bytes(), None, None, |_| None)
             .map_err(|e| format!("Highlight failed: {:?}", e))?;
 
-        let mut tokens = Vec::new();
         let mut highlight_stack: Vec<TokenType> = Vec::new();
 
         for event in highlights {
             match event.map_err(|e| format!("Event error: {:?}", e))? {
                 HighlightEvent::Source { start, end } => {
-                    // If we're inside a highlight, emit a token for this source range
                     if let Some(&token_type) = highlight_stack.last() {
-                        tokens.push(HighlightToken {
+                        let text = source.get(start..end).ok_or_else(|| {
+                            format!("Native highlight has invalid source range {start}..{end}")
+                        })?;
+                        visit(HighlightedText {
                             start,
-                            end,
+                            text,
                             token_type,
-                        });
+                        })?;
                     }
                 }
 
@@ -255,7 +298,7 @@ impl HighlightConfig {
             }
         }
 
-        Ok(tokens)
+        Ok(())
     }
 
     /// Map a tree-sitter capture index to the `TokenType` that tracks CHAT syntax categories.
@@ -290,18 +333,17 @@ impl HighlightConfig {
 mod tests {
     use super::*;
 
-    /// Tests highlight config creation.
-    #[test]
-    fn test_highlight_config_creation() {
-        let result = HighlightConfig::new();
-        assert!(
-            result.is_ok(),
-            "Failed to create HighlightConfig: {:?}",
-            result.err()
-        );
-    }
-
     /// Tests basic highlighting.
+    /// Guards: The linked CHAT query set emits multiple actual highlight categories.
+    /// Kind: boundary
+    /// Not a type: HighlightConfig admits the actual native query set and retains its reusable
+    ///   highlighter. Capture events produce typed lexical categories over exact source byte spans.
+    ///   The supplied UTF8 Begin CHI hello End source must produce nonempty captures with more than
+    ///   one token kind.
+    /// State: The contract owns one real Tree-sitter highlighter and query configuration because
+    ///   native capture behavior is observed.
+    /// Concurrency: The highlighter and input buffer are local mutable owners with no shared
+    ///   configuration or storage.
     #[test]
     fn test_basic_highlighting() -> Result<(), String> {
         let mut config = HighlightConfig::new()

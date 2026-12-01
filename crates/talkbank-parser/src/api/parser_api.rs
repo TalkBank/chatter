@@ -5,9 +5,9 @@
 //! methods and handle offset correction for embedded CHAT fragments.
 //!
 //! CHAT reference anchors:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //!
 //! # Architecture
 //!
@@ -20,48 +20,21 @@
 
 use talkbank_model::dependent_tier::DependentTier;
 use talkbank_model::model::{
-    ActTier, AddTier, ChatFile, CodTier, ComTier, ExpTier, GpxTier, GraTier, GrammaticalRelation,
-    Header, IDHeader, IntTier, MainTier, MorTier, MorWord, ParticipantEntry, PhoTier, PhoWord,
-    SinTier, SitTier, SpaTier, Utterance, WorTier, Word,
+    ActTier, AddTier, CodTier, ComTier, ExpTier, GpxTier, GraTier, GrammaticalRelation, Header,
+    IDHeader, IntTier, MainTier, MorTier, MorWord, ParticipantEntry, PhoTier, PhoWord, SinTier,
+    SitTier, SpaTier, Utterance, WorTier, Word,
 };
-use talkbank_model::{
-    DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, ParseErrors, Severity,
-};
-use talkbank_model::{FragmentSemanticContext, ParseOutcome};
+use talkbank_model::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use talkbank_model::{FragmentFindings, FragmentSemanticContext, ParseOutcome, ParserBackend};
 
 use super::parser_impl::{
-    TierProjectionError, wrapper_parse_generic_tier, wrapper_parse_tier,
-    wrapper_parse_tier_with_suffix,
+    GraRelationFragment, MorWordFragment, PhoWordFragment, wrapper_parse_generic_tier,
+    wrapper_parse_tier,
 };
+use super::single_item::SingleItem;
 use crate::parser::TreeSitterParser;
 
-/// Report parse errors through an ErrorSink.
-fn report_parse_errors(errors: ParseErrors, sink: &impl ErrorSink) {
-    sink.report_vec(errors.into_error_vec());
-}
-
 const PARTICIPANTS_HEADER_PREFIX: &str = "@Participants:\t";
-
-/// Cardinality admission shared by all single-item fragment projections.
-struct SingleItem<T>(T);
-
-enum ItemCardinalityError {
-    Empty,
-    Multiple,
-}
-
-impl<T> SingleItem<T> {
-    fn admit(items: impl IntoIterator<Item = T>) -> Result<Self, ItemCardinalityError> {
-        let mut items = items.into_iter();
-        let Some(item) = items.next() else {
-            return Err(ItemCardinalityError::Empty);
-        };
-        match items.next() {
-            None => Ok(Self(item)),
-            Some(_) => Err(ItemCardinalityError::Multiple),
-        }
-    }
-}
 
 fn reject_item_shape<T>(
     input: &str,
@@ -70,33 +43,11 @@ fn reject_item_shape<T>(
 ) -> ParseOutcome<T> {
     errors.report(ParseError::new(
         ErrorCode::InvalidWordFormat,
-        Severity::Error,
         DiagnosticLocation::from_offsets(0, input.len()),
         ErrorContext::new(input, talkbank_model::Span::new(0, input.len()), input),
         message,
     ));
     ParseOutcome::rejected()
-}
-
-/// An admitted projection that loses neither tier items nor post-clitics.
-struct SingleMorWord(MorWord);
-
-enum MorWordShapeError {
-    ItemCount,
-    PostClitics,
-}
-
-impl TryFrom<MorTier> for SingleMorWord {
-    type Error = MorWordShapeError;
-
-    fn try_from(tier: MorTier) -> Result<Self, Self::Error> {
-        let SingleItem(item) =
-            SingleItem::admit(tier.into_items()).map_err(|_| MorWordShapeError::ItemCount)?;
-        if !item.post_clitics.is_empty() {
-            return Err(MorWordShapeError::PostClitics);
-        }
-        Ok(Self(item.main))
-    }
 }
 
 /// Reject a main tier whose CA omission shorthand needs file context the
@@ -121,26 +72,49 @@ fn report_context_dependent_main_tier_error(
     errors.report(
         ParseError::new(
             ErrorCode::InvalidWordFormat,
-            Severity::Error,
             DiagnosticLocation::from(location),
             context,
             "Main-tier fragment requires file context to interpret CA omission shorthand",
         )
         .with_suggestion(
-            "Parse a full CHAT file with @Options: CA (or CA-Unicode), or rewrite the fragment using context-independent CHAT notation",
+            "Pass the document's own @Options through parse_main_tier_with_context, or write the omitted word as 0word, which needs no file context",
         ),
     );
 }
 
-/// Fragment-aware parsing methods.
+/// What opens a whole-file parse of this backend
+/// (`talkbank_model::ParseFindings::parse`). No public constructor, so only
+/// this crate opens one:
 ///
-/// These take an `offset` parameter for span adjustment and an `ErrorSink`
-/// for streaming error reporting. Use these when parsing embedded CHAT
-/// fragments where spans need to map back to positions in a larger document.
+/// ```compile_fail,E0423
+/// let _key = talkbank_parser::api::TreeSitterFunnelKey(());
+/// ```
+#[derive(Debug)]
+pub struct TreeSitterFunnelKey(());
+
+impl TreeSitterFunnelKey {
+    /// The key, for this crate's whole-file parse.
+    pub(crate) const fn new() -> Self {
+        Self(())
+    }
+}
+
+/// The Tree-sitter fragment lowerings behind [`talkbank_model::ChatParser`].
+///
+/// Each takes an `offset` for span adjustment and reports every diagnostic
+/// into the admission's [`FragmentFindings`], on success as on failure; the
+/// shared `ChatParser` entry points, the only public route to them, refuse a
+/// value lowered past a reported error.
 ///
 /// For simple full-file parsing, use `parse_chat_file()` or
 /// `parse_chat_file_streaming()` directly, no offset needed.
-impl TreeSitterParser {
+impl ParserBackend for TreeSitterParser {
+    type FunnelKey = TreeSitterFunnelKey;
+
+    fn backend_name(&self) -> &'static str {
+        "TreeSitterParser"
+    }
+
     // =========================================================================
     // Word-Level Fragment Parsing
     // =========================================================================
@@ -150,42 +124,44 @@ impl TreeSitterParser {
     /// Only admitted words are normalized; refusal and source coordinates are
     /// retained by the ordinary fragment boundary. CA interpretation uses the
     /// same typed operation as whole-document parsing, without reading raw text.
-    pub fn parse_word_fragment_with_context(
+    fn lower_word_with_context<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
         context: &FragmentSemanticContext,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<Word> {
-        self.parse_word_fragment(input, offset, errors)
-            .map(|mut word| {
-                if context.ca_mode() {
-                    talkbank_model::model::content::word::ca::normalize_ca_omission_word(&mut word);
-                }
-                word
-            })
+        self.lower_word(input, offset, errors).map(|mut word| {
+            if context
+                .conversation_mode()
+                .has_effect(talkbank_model::model::CaOptionEffect::ParentheticalIsCaOmission)
+            {
+                talkbank_model::model::content::word::ca::normalize_ca_omission_word(&mut word);
+            }
+            word
+        })
     }
 
     /// Parse an individual word with offset adjustment and streaming errors.
-    pub fn parse_word_fragment(
+    fn lower_word<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<Word> {
         let ParseOutcome::Parsed(fragment_source) =
             talkbank_model::FragmentSource::admit(input, offset, errors)
         else {
             return ParseOutcome::rejected();
         };
-        let adjusting_sink = fragment_source.error_sink(errors);
-        match self.parse_word(input) {
-            Ok(word) => fragment_source.rebase_reporting(word, errors),
-            Err(errs) => {
-                report_parse_errors(errs, &adjusting_sink);
-                ParseOutcome::rejected()
-            }
-        }
+        // A word fragment has no file dispatcher to inspect its controls:
+        // report them here, as the whole-file source admission would.
+        talkbank_model::validation::report_control_characters(
+            input,
+            &fragment_source.error_sink(errors),
+        );
+        self.lower_word_input(input, &fragment_source.error_sink(errors))
+            .and_then(|word| fragment_source.rebase_reporting(word, errors))
     }
 
     // =========================================================================
@@ -193,13 +169,13 @@ impl TreeSitterParser {
     // =========================================================================
 
     /// Parse a main tier line with offset adjustment and streaming errors.
-    pub fn parse_main_tier_fragment(
+    fn lower_main_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<MainTier> {
-        self.parse_main_tier_fragment_with_context(
+        self.lower_main_tier_with_context(
             input,
             offset,
             &FragmentSemanticContext::default(),
@@ -208,12 +184,12 @@ impl TreeSitterParser {
     }
 
     /// Parse a main tier line with explicit semantic context.
-    pub fn parse_main_tier_fragment_with_context(
+    fn lower_main_tier_with_context<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
         context: &FragmentSemanticContext,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<MainTier> {
         let ParseOutcome::Parsed(fragment_source) =
             talkbank_model::FragmentSource::admit(input, offset, errors)
@@ -221,31 +197,24 @@ impl TreeSitterParser {
             return ParseOutcome::rejected();
         };
         let adjusting_sink = fragment_source.error_sink(errors);
-        match self.parse_main_tier(input) {
-            Ok(mut main) => {
-                if context.ca_mode() {
-                    crate::parser::chat_file_parser::chat_file::normalize::normalize_ca_omissions_main_tier(&mut main);
-                } else if let Some(location) = main.find_context_dependent_ca_omission() {
+        self.lower_main_tier_input(input, &adjusting_sink)
+            .and_then(|main| match context.interpret_main_tier(main) {
+                Ok(main) => fragment_source.rebase_reporting(main, errors),
+                Err(location) => {
                     report_context_dependent_main_tier_error(&adjusting_sink, input, location);
-                    return ParseOutcome::rejected();
+                    ParseOutcome::rejected()
                 }
-                fragment_source.rebase_reporting(main, errors)
-            }
-            Err(errs) => {
-                report_parse_errors(errs, &adjusting_sink);
-                ParseOutcome::rejected()
-            }
-        }
+            })
     }
 
     /// Parse a single utterance with offset adjustment and streaming errors.
-    pub fn parse_utterance_fragment(
+    fn lower_utterance<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<Utterance> {
-        self.parse_utterance_fragment_with_context(
+        self.lower_utterance_with_context(
             input,
             offset,
             &FragmentSemanticContext::default(),
@@ -254,12 +223,12 @@ impl TreeSitterParser {
     }
 
     /// Parse a single utterance with explicit semantic context.
-    pub fn parse_utterance_fragment_with_context(
+    fn lower_utterance_with_context<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
         context: &FragmentSemanticContext,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<Utterance> {
         let ParseOutcome::Parsed(fragment_source) =
             talkbank_model::FragmentSource::admit(input, offset, errors)
@@ -267,31 +236,23 @@ impl TreeSitterParser {
             return ParseOutcome::rejected();
         };
         let adjusting_sink = fragment_source.error_sink(errors);
-        match self.parse_single_utterance(input) {
-            Ok(single) => {
-                let (mut utterance, document_context) = single.into_parts();
-                if context.ca_mode() || document_context.ca_mode() {
-                    crate::parser::chat_file_parser::chat_file::normalize::normalize_ca_omissions_main_tier(&mut utterance.main);
-                } else if let Some(location) = utterance.main.find_context_dependent_ca_omission() {
+        self.lower_utterance_input(input, errors, &adjusting_sink)
+            .and_then(|single| match single.interpret_omissions(context) {
+                Ok(utterance) => fragment_source.rebase_reporting(utterance, errors),
+                Err(location) => {
                     report_context_dependent_main_tier_error(&adjusting_sink, input, location);
-                    return ParseOutcome::rejected();
+                    ParseOutcome::rejected()
                 }
-                fragment_source.rebase_reporting(utterance, errors)
-            }
-            Err(errs) => {
-                report_parse_errors(errs, &adjusting_sink);
-                ParseOutcome::rejected()
-            }
-        }
+            })
     }
 
     /// Parse a complete CHAT file with offset adjustment and streaming errors.
-    pub fn parse_chat_file_fragment(
+    fn lower_chat_file(
         &self,
         input: &str,
         offset: usize,
         errors: &impl ErrorSink,
-    ) -> ParseOutcome<ChatFile> {
+    ) -> ParseOutcome<talkbank_model::LenientChatFile> {
         let ParseOutcome::Parsed(fragment_source) =
             talkbank_model::FragmentSource::admit(input, offset, errors)
         else {
@@ -307,40 +268,32 @@ impl TreeSitterParser {
     // =========================================================================
 
     /// Parse any header line with offset adjustment and streaming errors.
-    pub fn parse_header_fragment(
+    fn lower_header<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<Header> {
         let ParseOutcome::Parsed(fragment_source) =
             talkbank_model::FragmentSource::admit(input, offset, errors)
         else {
             return ParseOutcome::rejected();
         };
-        let adjusting_sink = fragment_source.error_sink(errors);
-        match self.parse_header(input) {
-            Ok(header) => fragment_source.rebase_reporting(header, errors),
-            Err(parse_errors) => {
-                for error in parse_errors.errors {
-                    adjusting_sink.report(error);
-                }
-                ParseOutcome::rejected()
-            }
-        }
+        self.lower_header_input(input, &fragment_source.error_sink(errors))
+            .and_then(|header| fragment_source.rebase_reporting(header, errors))
     }
 
     /// Parse an @ID header with offset adjustment and streaming errors.
-    pub fn parse_id_header_fragment(
+    fn lower_id_header<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<IDHeader> {
-        match self.parse_header_fragment(input, offset, errors) {
-            ParseOutcome::Parsed(Header::ID(id)) => ParseOutcome::parsed(id),
-            _ => ParseOutcome::rejected(),
-        }
+        let ParseOutcome::Parsed(Header::ID(id)) = self.lower_header(input, offset, errors) else {
+            return ParseOutcome::rejected();
+        };
+        ParseOutcome::parsed(id)
     }
 
     /// Parse a participant entry with offset adjustment and streaming errors.
@@ -349,11 +302,11 @@ impl TreeSitterParser {
     /// `@Participants:` line inside the post-preamble document, is lowered
     /// there and rebased once. (It used to hand its synthetic source to the
     /// public header API as if it were a document, which wrapped it again.)
-    pub fn parse_participant_entry_fragment(
+    fn lower_participant_entry<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ParticipantEntry> {
         use crate::parser::chat_file_parser::header_dispatch::{
             HeaderCoverage, POST_BEGIN_HEADER_INDEX, POST_BEGIN_PREFIX, POST_BEGIN_SUFFIX,
@@ -363,7 +316,12 @@ impl TreeSitterParser {
         else {
             return ParseOutcome::rejected();
         };
-        let ParseOutcome::Parsed(wrapper) = super::parser_impl::admit_wrapper(
+        // The wrapper's header lowering does not see the caller's controls.
+        talkbank_model::validation::report_control_characters(
+            input,
+            &fragment_source.error_sink(errors),
+        );
+        let ParseOutcome::Parsed(wrapper) = super::fragment::reported(
             super::fragment::WrappedFragment::new(
                 &[POST_BEGIN_PREFIX, PARTICIPANTS_HEADER_PREFIX],
                 fragment_source,
@@ -373,22 +331,21 @@ impl TreeSitterParser {
         ) else {
             return ParseOutcome::rejected();
         };
-        let header = match self.lower_wrapped_header(
+        let ParseOutcome::Parsed(header) = self.lower_wrapped_header(
             &wrapper,
             POST_BEGIN_HEADER_INDEX,
             HeaderCoverage::LabelSupplied,
-        ) {
-            Ok(header) => header,
-            Err(found) => {
-                errors.report_vec(found.into_error_vec());
-                return ParseOutcome::rejected();
-            }
+            errors,
+        ) else {
+            return ParseOutcome::rejected();
         };
-        let entry = header.try_map(|header| match header {
-            Header::Participants { entries } => SingleItem::admit(entries)
-                .map(|SingleItem(entry)| entry)
-                .map_err(|_| "Expected exactly one participant entry"),
-            _ => Err("Expected a participant entry"),
+        let entry = header.try_map(|header| {
+            let Header::Participants { entries } = header else {
+                return Err("Expected a participant entry");
+            };
+            SingleItem::admit(entries)
+                .map(SingleItem::into_inner)
+                .map_err(|_| "Expected exactly one participant entry")
         });
         match entry {
             Ok(entry) => match wrapper.rebase(entry) {
@@ -407,48 +364,23 @@ impl TreeSitterParser {
     // =========================================================================
 
     /// Parse a %mor tier line with offset adjustment and streaming errors.
-    pub fn parse_mor_tier_fragment(
+    fn lower_mor_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<MorTier> {
-        wrapper_parse_tier(self, "%mor:\t", input, offset, errors, |tier| match tier {
-            DependentTier::Mor(tier) => Some(tier),
-            _ => None,
-        })
+        wrapper_parse_tier::<MorTier>(self, input, offset, errors)
     }
 
     /// Parse a single MOR word with offset adjustment and streaming errors.
-    pub fn parse_mor_word_fragment(
+    fn lower_mor_word<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<MorWord> {
-        // The companion terminator is wrapper-owned text on the tier line; the
-        // one wrapper excludes it from the tier's extent and from every
-        // diagnostic. Select the word before translating the returned payload.
-        let ParseOutcome::Parsed(fragment_source) =
-            talkbank_model::FragmentSource::admit(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        wrapper_parse_tier_with_suffix(self, "%mor:\t", fragment_source, " .", errors, |tier| {
-            match tier {
-                DependentTier::Mor(tier) => SingleMorWord::try_from(tier)
-                    .map(|SingleMorWord(word)| word)
-                    .map_err(|reason| {
-                        TierProjectionError::InvalidShape(match reason {
-                            MorWordShapeError::ItemCount => "Expected exactly one MOR word",
-                            MorWordShapeError::PostClitics => {
-                                "A MOR word fragment cannot include post-clitics"
-                            }
-                        })
-                    }),
-                _ => Err(TierProjectionError::WrongKind),
-            }
-        })
+        wrapper_parse_tier::<MorWordFragment>(self, input, offset, errors)
     }
 
     // =========================================================================
@@ -456,45 +388,23 @@ impl TreeSitterParser {
     // =========================================================================
 
     /// Parse a %gra tier line with offset adjustment and streaming errors.
-    pub fn parse_gra_tier_fragment(
+    fn lower_gra_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<GraTier> {
-        wrapper_parse_tier(self, "%gra:\t", input, offset, errors, |tier| match tier {
-            DependentTier::Gra(tier) => Some(tier),
-            _ => None,
-        })
+        wrapper_parse_tier::<GraTier>(self, input, offset, errors)
     }
 
     /// Parse a single grammatical relation with offset adjustment and streaming errors.
-    pub fn parse_gra_relation_fragment(
+    fn lower_gra_relation<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<GrammaticalRelation> {
-        let ParseOutcome::Parsed(fragment_source) =
-            talkbank_model::FragmentSource::admit(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        let document_sink = fragment_source.error_sink(errors);
-        let Some(tier) = self
-            .parse_gra_tier_fragment(input, offset, errors)
-            .into_option()
-        else {
-            return ParseOutcome::rejected();
-        };
-        match SingleItem::admit(tier.into_relations()) {
-            Ok(SingleItem(relation)) => ParseOutcome::parsed(relation),
-            Err(_) => reject_item_shape(
-                input,
-                &document_sink,
-                "Expected exactly one grammatical relation",
-            ),
-        }
+        wrapper_parse_tier::<GraRelationFragment>(self, input, offset, errors)
     }
 
     // =========================================================================
@@ -502,54 +412,23 @@ impl TreeSitterParser {
     // =========================================================================
 
     /// Parse a %pho tier line with offset adjustment and streaming errors.
-    pub fn parse_pho_tier_fragment(
+    fn lower_pho_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<PhoTier> {
-        wrapper_parse_tier(self, "%pho:\t", input, offset, errors, |tier| match tier {
-            DependentTier::Pho(tier) => Some(tier),
-            _ => None,
-        })
+        wrapper_parse_tier::<PhoTier>(self, input, offset, errors)
     }
 
     /// Parse a single phonological word with offset adjustment and streaming errors.
-    pub fn parse_pho_word_fragment(
+    fn lower_pho_word<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<PhoWord> {
-        use talkbank_model::model::PhoItem;
-
-        let ParseOutcome::Parsed(fragment_source) =
-            talkbank_model::FragmentSource::admit(input, offset, errors)
-        else {
-            return ParseOutcome::rejected();
-        };
-        let document_sink = fragment_source.error_sink(errors);
-        let Some(tier) = self
-            .parse_pho_tier_fragment(input, offset, errors)
-            .into_option()
-        else {
-            return ParseOutcome::rejected();
-        };
-        let Ok(SingleItem(item)) = SingleItem::admit(tier.items.into_vec()) else {
-            return reject_item_shape(
-                input,
-                &document_sink,
-                "Expected exactly one phonological word",
-            );
-        };
-        match item {
-            PhoItem::Word(word) => ParseOutcome::parsed(word),
-            PhoItem::Group(_) => reject_item_shape(
-                input,
-                &document_sink,
-                "A phonological word fragment cannot include a group",
-            ),
-        }
+        wrapper_parse_tier::<PhoWordFragment>(self, input, offset, errors)
     }
 
     // =========================================================================
@@ -557,154 +436,121 @@ impl TreeSitterParser {
     // =========================================================================
 
     /// Parse a %sin tier with offset adjustment and streaming errors.
-    pub fn parse_sin_tier_fragment(
+    fn lower_sin_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<SinTier> {
-        wrapper_parse_tier(self, "%sin:\t", input, offset, errors, |tier| match tier {
-            DependentTier::Sin(tier) => Some(tier),
-            _ => None,
-        })
+        wrapper_parse_tier::<SinTier>(self, input, offset, errors)
     }
 
     /// Parse a %act tier with offset adjustment and streaming errors.
-    pub fn parse_act_tier_fragment(
+    fn lower_act_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ActTier> {
-        wrapper_parse_tier(self, "%act:\t", input, offset, errors, |tier| match tier {
-            DependentTier::Act(t) => Some(t),
-            _ => None,
-        })
+        wrapper_parse_tier::<ActTier>(self, input, offset, errors)
     }
 
     /// Parse a %cod tier with offset adjustment and streaming errors.
-    pub fn parse_cod_tier_fragment(
+    fn lower_cod_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<CodTier> {
-        wrapper_parse_tier(self, "%cod:\t", input, offset, errors, |tier| match tier {
-            DependentTier::Cod(t) => Some(t),
-            _ => None,
-        })
+        wrapper_parse_tier::<CodTier>(self, input, offset, errors)
     }
 
     /// Parse a %com tier with offset adjustment and streaming errors.
-    pub fn parse_com_tier_fragment(
+    fn lower_com_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ComTier> {
-        wrapper_parse_tier(self, "%com:\t", input, offset, errors, |tier| match tier {
-            DependentTier::Com(t) => Some(t),
-            _ => None,
-        })
+        wrapper_parse_tier::<ComTier>(self, input, offset, errors)
     }
 
     /// Parse a %exp tier with offset adjustment and streaming errors.
-    pub fn parse_exp_tier_fragment(
+    fn lower_exp_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<ExpTier> {
-        wrapper_parse_tier(self, "%exp:\t", input, offset, errors, |tier| match tier {
-            DependentTier::Exp(t) => Some(t),
-            _ => None,
-        })
+        wrapper_parse_tier::<ExpTier>(self, input, offset, errors)
     }
 
     /// Parse a %add tier with offset adjustment and streaming errors.
-    pub fn parse_add_tier_fragment(
+    fn lower_add_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<AddTier> {
-        wrapper_parse_tier(self, "%add:\t", input, offset, errors, |tier| match tier {
-            DependentTier::Add(t) => Some(t),
-            _ => None,
-        })
+        wrapper_parse_tier::<AddTier>(self, input, offset, errors)
     }
 
     /// Parse a %gpx tier with offset adjustment and streaming errors.
-    pub fn parse_gpx_tier_fragment(
+    fn lower_gpx_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<GpxTier> {
-        wrapper_parse_tier(self, "%gpx:\t", input, offset, errors, |tier| match tier {
-            DependentTier::Gpx(t) => Some(t),
-            _ => None,
-        })
+        wrapper_parse_tier::<GpxTier>(self, input, offset, errors)
     }
 
     /// Parse a %int tier with offset adjustment and streaming errors.
-    pub fn parse_int_tier_fragment(
+    fn lower_int_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<IntTier> {
-        wrapper_parse_tier(self, "%int:\t", input, offset, errors, |tier| match tier {
-            DependentTier::Int(t) => Some(t),
-            _ => None,
-        })
+        wrapper_parse_tier::<IntTier>(self, input, offset, errors)
     }
 
     /// Parse a %spa tier with offset adjustment and streaming errors.
-    pub fn parse_spa_tier_fragment(
+    fn lower_spa_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<SpaTier> {
-        wrapper_parse_tier(self, "%spa:\t", input, offset, errors, |tier| match tier {
-            DependentTier::Spa(t) => Some(t),
-            _ => None,
-        })
+        wrapper_parse_tier::<SpaTier>(self, input, offset, errors)
     }
 
     /// Parse a %sit tier with offset adjustment and streaming errors.
-    pub fn parse_sit_tier_fragment(
+    fn lower_sit_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<SitTier> {
-        wrapper_parse_tier(self, "%sit:\t", input, offset, errors, |tier| match tier {
-            DependentTier::Sit(t) => Some(t),
-            _ => None,
-        })
+        wrapper_parse_tier::<SitTier>(self, input, offset, errors)
     }
 
     /// Parse a %wor tier with offset adjustment and streaming errors.
-    pub fn parse_wor_tier_fragment(
+    fn lower_wor_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<WorTier> {
-        wrapper_parse_tier(self, "%wor:\t", input, offset, errors, |tier| match tier {
-            DependentTier::Wor(t) => Some(t),
-            _ => None,
-        })
+        wrapper_parse_tier::<WorTier>(self, input, offset, errors)
     }
 
     /// Parse any dependent tier line (including prefix) with offset adjustment and streaming errors.
-    pub fn parse_dependent_tier_fragment(
+    fn lower_dependent_tier<S: ErrorSink>(
         &self,
         input: &str,
         offset: usize,
-        errors: &impl ErrorSink,
+        errors: &FragmentFindings<'_, S>,
     ) -> ParseOutcome<DependentTier> {
         wrapper_parse_generic_tier(self, input, offset, errors)
     }

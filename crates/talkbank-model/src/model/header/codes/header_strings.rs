@@ -6,8 +6,12 @@
 //! Using distinct newtypes keeps header assembly strongly typed and prevents
 //! accidental field swaps (for example, passing a `@PID` value where a
 //! `@Situation` description is expected).
-//! These wrappers intentionally perform no semantic normalization so parser
-//! roundtrips can preserve corpus-authored header text exactly.
+//! These wrappers perform no semantic normalization, so parser roundtrips
+//! preserve the header text as written. The one exception is transport: a
+//! line break inside a free-text value is stored as LF whatever the file's
+//! line endings (`canonical_line_breaks`), so the same transcript builds the
+//! same model under LF, CRLF and CR. A gem label further joins its lines
+//! with spaces (`GemLabel::from_label_content`).
 //!
 //! Two families live here. A header payload whose whole meaning is its text
 //! (`@PID`, `@Situation`, a gem label, ...) is a `non_empty_string_newtype!`:
@@ -71,11 +75,12 @@ impl GemLabel {
     ///
     /// A gem label may continue onto further lines; each continuation (line
     /// breaks, the tab that opens the next line, and incidental spaces after
-    /// it, `[\r\n]+\t[ ]*` in both grammars) separates label words and
+    /// it, `(\r\n|[\r\n])\t[ ]*` in both grammars) separates label words and
     /// becomes one space. A continuation before any label text adds nothing.
     /// Every other character is kept exactly as written. The label is never
     /// empty: the content holds a character that is not whitespace, and the
     /// join keeps every such character, so no check is repeated here.
+    #[must_use]
     pub fn from_label_content(text: crate::model::HeaderText<'_>) -> Self {
         let text = text.as_str();
         if !text.contains(['\r', '\n']) {
@@ -281,9 +286,9 @@ pub enum MediaFilenameProblem {
     #[error("@Media filename cannot be empty")]
     Empty,
 
-    /// The filename began or ended with whitespace. `@Media` delimits the
-    /// filename by the comma, so surrounding whitespace is not part of it and
-    /// re-reading the header would report E767 rather than return this value.
+    /// The filename began or ended with whitespace. Both parsers trim the
+    /// whitespace around a field, so re-reading the header would return the
+    /// trimmed name rather than this value.
     #[error("@Media filename cannot begin or end with whitespace")]
     SurroundingWhitespace,
 
@@ -309,6 +314,7 @@ pub enum MediaFilenameProblem {
 impl MediaFilename {
     /// Whether the media token already has its standard Unicode spelling.
     /// Remote URLs are opaque and are never candidates for normalization.
+    #[must_use]
     pub fn needs_unicode_normalization(&self) -> bool {
         !self.is_remote_url() && !unicode_normalization::is_nfc(self.as_str())
     }
@@ -398,7 +404,7 @@ impl MediaFilename {
         location: crate::Location,
         errors: &impl crate::ErrorSink,
     ) {
-        use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError, Severity};
+        use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
 
         let Some(problem) = Self::problem_with(self.as_str()) else {
             return;
@@ -406,7 +412,6 @@ impl MediaFilename {
         let text = self.as_str();
         errors.report(ParseError::new(
             ErrorCode::MediaFilenameNotRepresentable,
-            Severity::Error,
             // Point at the start of the filename, when it has one.
             DiagnosticLocation::from(location.start_point()),
             ErrorContext::new(text, crate::Span::new(0, text.len()), "media_filename"),
@@ -420,6 +425,7 @@ impl MediaFilename {
     ///
     /// For a bare local basename this is the whole value. Callers that need
     /// the FILE being named, rather than the header text, want this.
+    #[must_use]
     pub fn unquoted(&self) -> &str {
         quoted_interior(self.as_str()).1
     }
@@ -432,6 +438,7 @@ impl MediaFilename {
     /// `@Media: "https://..."` with no error. The predicate lives on the
     /// newtype so callers (validation, and any future media resolution /
     /// forced alignment) do not re-derive it by string-hacking.
+    #[must_use]
     pub fn is_remote_url(&self) -> bool {
         let unquoted = self.unquoted();
         unquoted.starts_with("http://") || unquoted.starts_with("https://")

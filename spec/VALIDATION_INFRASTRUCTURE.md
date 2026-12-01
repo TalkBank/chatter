@@ -5,7 +5,7 @@ Short summary for `spec/VALIDATION_INFRASTRUCTURE.md`. This document is intentio
 
 ## Key Commands
 ```bash
-cargo run --bin validate_error_specs --manifest-path spec/runtime-tools/Cargo.toml
+just examples   # every rule, notation and gallery example against its claim, both parsers
 ```
 
 ## Status and Limitations
@@ -17,4 +17,4 @@ cargo run --bin validate_error_specs --manifest-path spec/runtime-tools/Cargo.to
 - spec/AGENTS.md
 
 ---
-**Last modified:** 2026-09-24 00:21 EDT
+**Last modified:** [Git history](https://github.com/TalkBank/chatter/commits/main/spec/VALIDATION_INFRASTRUCTURE.md)

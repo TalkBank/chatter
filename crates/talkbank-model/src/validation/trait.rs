@@ -1,19 +1,19 @@
 //! Validate trait for model types
 //!
 //! This trait enables each data model type to validate itself, streaming errors
-//! via ErrorSink for real-time error reporting.
+//! via `ErrorSink` for real-time error reporting.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use crate::ErrorSink;
 use crate::validation::context::ValidationContext;
 
 /// Validation trait - all types implement this to validate themselves
 ///
-/// Errors are streamed via ErrorSink, enabling real-time error reporting.
+/// Errors are streamed via `ErrorSink`, enabling real-time error reporting.
 /// This trait enforces consistent validation across all model types.
 ///
 /// # Example
@@ -32,7 +32,7 @@ use crate::validation::context::ValidationContext;
 /// assert!(errors.into_vec().is_empty());
 /// ```
 pub trait Validate {
-    /// Validate this value, streaming errors via ErrorSink
+    /// Validate this value, streaming errors via `ErrorSink`
     ///
     /// # Arguments
     /// * `context` - Validation context (languages, participants, etc.)

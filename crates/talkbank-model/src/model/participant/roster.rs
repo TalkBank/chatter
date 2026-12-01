@@ -26,37 +26,113 @@ pub(super) struct AdmittedParticipantDeclaration<'a, Context> {
 }
 
 impl<'a, Context> AdmittedParticipantDeclaration<'a, Context> {
+    pub(super) const fn entries(&self) -> &'a crate::model::ParticipantEntries {
+        self.entries
+    }
+
     /// Consume admission while preserving its header's associated context.
     pub(super) fn into_parts(self) -> (&'a crate::model::ParticipantEntries, Context) {
         (self.entries, self.context)
     }
 }
 
-/// Admit cardinality and recovery once without discarding caller-owned context.
-pub(super) fn admit_participant_declaration<'a, Context>(
-    headers: impl IntoIterator<Item = (&'a Header, Context)>,
-) -> Result<AdmittedParticipantDeclaration<'a, Context>, ParticipantDeclarationError> {
-    let mut declarations = headers
-        .into_iter()
-        .filter_map(|(header, context)| match header {
-            Header::Participants { entries } => {
-                Some(Ok(AdmittedParticipantDeclaration { entries, context }))
-            }
-            Header::UnparsedParticipants(_) => Some(Err(ParticipantDeclarationError::Rejected)),
-            _ => None,
-        });
-    match (declarations.next(), declarations.next()) {
-        (None, _) => Err(ParticipantDeclarationError::Absent),
-        (Some(_), Some(_)) => Err(ParticipantDeclarationError::Repeated),
-        (Some(declaration), None) => declaration,
+/// Ordered observation of the actual declaration occurrences. A repeated
+/// declaration has no winner, including when the first one was unreadable.
+pub(super) enum ParticipantDeclarations<'a, Context> {
+    Absent,
+    One(Result<AdmittedParticipantDeclaration<'a, Context>, ParticipantDeclarationError>),
+    Repeated,
+}
+
+impl<'a, Context> ParticipantDeclarations<'a, Context> {
+    pub(super) fn record(
+        &mut self,
+        entries: &'a crate::model::ParticipantEntries,
+        context: Context,
+    ) {
+        self.observe(Ok(AdmittedParticipantDeclaration { entries, context }));
+    }
+
+    pub(super) fn reject(&mut self) {
+        self.observe(Err(ParticipantDeclarationError::Rejected));
+    }
+
+    fn observe(
+        &mut self,
+        next: Result<AdmittedParticipantDeclaration<'a, Context>, ParticipantDeclarationError>,
+    ) {
+        *self = match self {
+            Self::Absent => Self::One(next),
+            Self::One(_) | Self::Repeated => Self::Repeated,
+        };
+    }
+
+    pub(super) fn admit(
+        self,
+    ) -> Result<AdmittedParticipantDeclaration<'a, Context>, ParticipantDeclarationError> {
+        match self {
+            Self::Absent => Err(ParticipantDeclarationError::Absent),
+            Self::One(declaration) => declaration,
+            Self::Repeated => Err(ParticipantDeclarationError::Repeated),
+        }
     }
 }
 
 pub(crate) fn participant_declaration<'a>(
     headers: impl IntoIterator<Item = &'a Header>,
 ) -> Result<&'a crate::model::ParticipantEntries, ParticipantDeclarationError> {
-    admit_participant_declaration(headers.into_iter().map(|header| (header, ())))
-        .map(|declaration| declaration.into_parts().0)
+    let mut declarations = ParticipantDeclarations::Absent;
+    for header in headers {
+        match header {
+            Header::Participants { entries } => declarations.record(entries, ()),
+            Header::UnparsedParticipants(_) => declarations.reject(),
+            Header::Utf8
+            | Header::Begin
+            | Header::End
+            | Header::Languages { .. }
+            | Header::UnparsedLanguages(_)
+            | Header::UnparsedID(_)
+            | Header::ID(_)
+            | Header::EmptyContent(_)
+            | Header::Date { .. }
+            | Header::Comment { .. }
+            | Header::Pid { .. }
+            | Header::Media(_)
+            | Header::Situation { .. }
+            | Header::Types(_)
+            | Header::BeginGem { .. }
+            | Header::EndGem { .. }
+            | Header::LazyGem { .. }
+            | Header::Font { .. }
+            | Header::Window { .. }
+            | Header::ColorWords { .. }
+            | Header::Number { .. }
+            | Header::RecordingQuality { .. }
+            | Header::Transcription { .. }
+            | Header::NewEpisode
+            | Header::TapeLocation { .. }
+            | Header::TimeDuration { .. }
+            | Header::TimeStart { .. }
+            | Header::Location { .. }
+            | Header::RoomLayout { .. }
+            | Header::Birth { .. }
+            | Header::Birthplace { .. }
+            | Header::L1Of { .. }
+            | Header::Blank
+            | Header::Transcriber { .. }
+            | Header::Warning { .. }
+            | Header::Unknown { .. }
+            | Header::Activities { .. }
+            | Header::Bck { .. }
+            | Header::Options { .. }
+            | Header::Page { .. }
+            | Header::Videos { .. }
+            | Header::T { .. } => {}
+        }
+    }
+    declarations
+        .admit()
+        .map(|declaration| declaration.entries())
 }
 
 /// What the observed declaration establishes about a speaker.
@@ -90,11 +166,13 @@ pub struct ParticipantRoster(RosterEvidence);
 
 impl ParticipantRoster {
     /// A caller has supplied no file-level declaration scope.
-    pub fn unscoped() -> Self {
+    #[must_use]
+    pub const fn unscoped() -> Self {
         Self(RosterEvidence::Unscoped)
     }
 
     /// Explicitly supplied declaration codes, including an explicitly empty list.
+    #[must_use]
     pub fn from_codes(codes: HashSet<SpeakerCode>) -> Self {
         Self(if codes.is_empty() {
             RosterEvidence::Empty
@@ -105,7 +183,13 @@ impl ParticipantRoster {
 
     /// Read current headers once; repeated declarations never select a winner.
     pub fn from_headers<'a>(headers: impl IntoIterator<Item = &'a Header>) -> Self {
-        match participant_declaration(headers) {
+        Self::from_declaration(participant_declaration(headers))
+    }
+
+    pub(crate) fn from_declaration(
+        declaration: Result<&crate::model::ParticipantEntries, ParticipantDeclarationError>,
+    ) -> Self {
+        match declaration {
             Err(ParticipantDeclarationError::Absent) => Self(RosterEvidence::Absent),
             Err(ParticipantDeclarationError::Rejected) => Self(RosterEvidence::Rejected),
             Err(ParticipantDeclarationError::Repeated) => Self(RosterEvidence::Repeated),
@@ -119,6 +203,7 @@ impl ParticipantRoster {
     }
 
     /// Query declaration membership without consulting role or ID completeness.
+    #[must_use]
     pub fn membership(&self, code: &SpeakerCode) -> SpeakerMembership {
         match &self.0 {
             RosterEvidence::Unscoped | RosterEvidence::Repeated | RosterEvidence::Rejected => {
@@ -137,7 +222,8 @@ impl ParticipantRoster {
 
     /// A nonempty, unambiguous set for diagnostics that list expected speakers.
     /// Missing, empty, repeated and unscoped declarations cannot supply this set.
-    pub fn declared_codes(&self) -> Option<&HashSet<SpeakerCode>> {
+    #[must_use]
+    pub const fn declared_codes(&self) -> Option<&HashSet<SpeakerCode>> {
         match &self.0 {
             RosterEvidence::Declared(codes) => Some(codes),
             RosterEvidence::Unscoped
@@ -154,6 +240,14 @@ mod tests {
     use super::*;
     use crate::model::ParticipantEntries;
 
+    /// Guards: Unscoped and repeated declarations remain indeterminate while observed absence is
+    ///   undeclared.
+    /// Kind: policy
+    /// Not a type: Closed roster evidence distinguishes unavailable observations from observed
+    ///   declaration membership. Zero one-empty and two-empty header observations select distinct
+    ///   membership evidence states.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn unscoped_absent_empty_and_repeated_are_distinct_evidence() {
         let code = SpeakerCode::new("CHI");
@@ -178,10 +272,17 @@ mod tests {
         );
     }
 
+    /// Guards: Explicit declaration codes establish CHI membership independently of ID data.
+    /// Kind: policy
+    /// Not a type: Closed roster evidence distinguishes unavailable observations from observed
+    ///   declaration membership. The caller-supplied code population must prove CHI declared and
+    ///   MOT undeclared.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn supplied_declaration_codes_establish_membership_without_metadata() {
         let code = SpeakerCode::new("CHI");
-        let roster = ParticipantRoster::from_codes([code.clone()].into_iter().collect());
+        let roster = ParticipantRoster::from_codes(std::iter::once(code.clone()).collect());
         assert_eq!(roster.membership(&code), SpeakerMembership::Declared);
         assert_eq!(
             roster.membership(&SpeakerCode::new("MOT")),

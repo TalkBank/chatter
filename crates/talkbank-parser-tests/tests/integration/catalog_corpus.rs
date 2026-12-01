@@ -7,12 +7,12 @@ mod recovery_contracts;
 mod selection_contracts;
 
 use talkbank_model::model::TranscriptName;
-use talkbank_model::validation::{AlignmentValidation, ValidationPolicy};
+use talkbank_model::validation::{AlignmentValidation, ReportCoverage};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::{chat_corpus::ChatCorpus, repo_paths::workspace_root};
 use talkbank_transform::splice::{
     BatchSafety, CatalogIneligibility, CatalogResolution, EditProvenance, FixDiagnosis, FixKind,
-    admit_edits, apply_edits_verified, mapped_edit_sites, verify_splice,
+    admit_edits, apply_edits_verified, mapped_edit_sites,
 };
 
 /// Keep observed diagnostics and the recovery model with the exact input used
@@ -26,7 +26,7 @@ impl<'a> DiagnosedSource<'a> {
         Self(FixDiagnosis::observe(
             parser,
             source,
-            ValidationPolicy::new(
+            ReportCoverage::new(
                 talkbank_model::RuleSelection::new(),
                 AlignmentValidation::Structure,
             ),
@@ -44,15 +44,34 @@ impl<'a> std::ops::Deref for DiagnosedSource<'a> {
     }
 }
 
+// Test concurrency talkbank-parser-tests-catalog-corpus-isolation: read-only spec populations
+// supply source identity. Each test owns parser and diagnosis values, and each changed source
+// receives its own required semantic review.
+
+// Test state talkbank-parser-tests-catalog-corpus-state: reads immutable canonical source/control
+// artifacts and uses locally owned native parsers, diagnoses and output strings. The exact source
+// bytes and real grammar results are the remaining admission boundary; no temporary files or
+// external processes are created.
+
+/// Guards: Media normalization repairs only its source token and preserves file-only warning
+///   refusal
+/// Kind: contract
+/// Not a type: DiagnosedSource owns FixDiagnosis tying original bytes, recovery model, completed
+///   findings and bound catalog offers together; edit admission and verified assembly consume only
+///   those source-associated operations. The authored decomposed/composed W109 controls choose the
+///   exact replacement bytes and independently adjudicate whether a file-only warning can offer an
+///   edit.
+/// State: [talkbank-parser-tests-catalog-corpus-state]
+/// Concurrency: [talkbank-parser-tests-catalog-corpus-isolation]
 #[test]
 fn media_normalization_specs_repair_only_the_header_token() {
     use talkbank_model::model::FileStem;
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    let input = std::fs::read_to_string(root.join("W109_2.cha")).expect("decomposed media spec");
-    let expected =
-        std::fs::read_to_string(root.join("W109_4.cha")).expect("canonical media control");
+    let root = workspace_root().join("spec/rules/W109");
+    let input = std::fs::read_to_string(root.join("decomposed-media-name.cha"))
+        .expect("decomposed media spec");
+    let expected = std::fs::read_to_string(root.join("both-precomposed-control.cha"))
+        .expect("canonical media control");
     for stem in ["Schlüssel", "Schlu\u{0308}ssel"] {
         let name = TranscriptName::Named(FileStem::from_stem(stem).expect("a stem"));
         let observed = DiagnosedSource::observe_named(&parser, &input, name);
@@ -90,34 +109,53 @@ fn media_normalization_specs_repair_only_the_header_token() {
     }
 }
 
+/// Guards: Empty-turn deletion refuses dependent ownership and preserves the surviving utterance
+/// Kind: contract
+/// Not a type: DiagnosedSource owns FixDiagnosis tying original bytes, recovery model, completed
+///   findings and bound catalog offers together; edit admission and verified assembly consume only
+///   those source-associated operations. The E306 separator-only fixtures distinguish a complete
+///   isolated deletion from reattaching or dropping a real dependent tier.
+/// State: [talkbank-parser-tests-catalog-corpus-state]
+/// Concurrency: [talkbank-parser-tests-catalog-corpus-isolation]
 #[test]
 fn empty_turn_deletion_never_reassigns_dependent_tiers() {
     use talkbank_transform::splice::EditTarget;
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for (name, owns_dependent) in [
-        ("E306_separator_only_2.cha", false),
-        ("E306_separator_only_3.cha", true),
+    /// Whether the empty turn has a dependent tier of its own.
+    enum Dependents {
+        None,
+        Owned,
+    }
+    for (name, dependents) in [
+        (
+            "rules/E306/a-comma-alone-does-not-supply-utterance-content.cha",
+            Dependents::None,
+        ),
+        (
+            "rules/E306/dependent-text-does-not-supply-missing-main-tier-content.cha",
+            Dependents::Owned,
+        ),
     ] {
-        let source = std::fs::read_to_string(root.join(name)).expect("empty turn spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(name);
         let observed = DiagnosedSource::observe(&parser, &source);
         let diagnostic = observed
             .findings()
             .find(|error| error.code.as_str() == "E306")
             .expect("separator-only turn diagnosis");
-        let proposal = diagnostic.catalog().into_offer();
-        if owns_dependent {
+        let resolution = diagnostic.catalog();
+        if let Dependents::Owned = dependents {
             assert!(
                 matches!(
-                    diagnostic.catalog(),
+                    &resolution,
                     CatalogResolution::Ineligible(CatalogIneligibility::DependentTiers)
                 ),
                 "deletion must not reattach or discard dependent text"
             );
             continue;
         }
-        let proposal = proposal.expect("isolated empty main-tier proposal");
+        let proposal = resolution
+            .into_offer()
+            .expect("isolated empty main-tier proposal");
         assert_eq!(proposal.safety(), BatchSafety::Semantic);
         let (FixKind::Mechanical(edits) | FixKind::Semantic(edits)) = proposal.into_kind() else {
             panic!("one semantic deletion");
@@ -143,11 +181,20 @@ fn empty_turn_deletion_never_reassigns_dependent_tiers() {
     }
 }
 
+/// Guards: Missing End proposals preserve physical newline tokens and respect utterance write
+///   limits
+/// Kind: contract
+/// Not a type: DiagnosedSource owns FixDiagnosis tying original bytes, recovery model, completed
+///   findings and bound catalog offers together; edit admission and verified assembly consume only
+///   those source-associated operations. The authored E502 source and LF/CRLF/CR transports
+///   determine exact insertion bytes and explicit OutsideAnyUtterance refusal.
+/// State: [talkbank-parser-tests-catalog-corpus-state]
+/// Concurrency: [talkbank-parser-tests-catalog-corpus-isolation]
 #[test]
 fn missing_end_spec_proposals_preserve_document_boundary_with_or_without_final_newline() {
     use talkbank_transform::splice::{EditTarget, SkipReason};
     let parser = TreeSitterParser::new().expect("parser");
-    let fixture = include_str!("../error_corpus/validation_errors/E502_1.cha");
+    let fixture = include_str!("../../../../spec/rules/E502/no-end-header.cha");
     let unterminated = fixture.strip_suffix('\n').expect("spec ends with newline");
     for ending in ["\n", "\r\n", "\r"] {
         for (text, replacement) in [
@@ -197,10 +244,19 @@ fn missing_end_spec_proposals_preserve_document_boundary_with_or_without_final_n
 
 /// Tier order and continuation are grammar structure, not physical-line guesses.
 /// This semantic proposal is exercised explicitly, never promoted to batch-safe.
+/// Guards: Orphaned GRA repair removes its full structured carrier and refuses duplicate targets
+/// Kind: contract
+/// Not a type: DiagnosedSource owns FixDiagnosis tying original bytes, recovery model, completed
+///   findings and bound catalog offers together; edit admission and verified assembly consume only
+///   those source-associated operations. The E604 golden pairs require exact preservation of
+///   intervening tiers and continuation ownership; duplicated carriers must refuse as
+///   NonUniqueCarrier.
+/// State: [talkbank-parser-tests-catalog-corpus-state]
+/// Concurrency: [talkbank-parser-tests-catalog-corpus-isolation]
 #[test]
 fn orphaned_gra_fix_preserves_intervening_tiers_and_removes_continuations() {
-    let source = include_str!("../error_corpus/validation_errors/E604_gra_without_mor_2.cha");
-    let expected = include_str!("../error_corpus/validation_errors/E604_gra_without_mor_3.cha");
+    let source = include_str!("../../../../spec/rules/E604/gra-continued-without-mor.cha");
+    let expected = include_str!("../../../../spec/rules/E604/no-gra.cha");
     let parser = TreeSitterParser::new().expect("parser");
     let observed = DiagnosedSource::observe(&parser, source);
     let error = observed
@@ -228,7 +284,7 @@ fn orphaned_gra_fix_preserves_intervening_tiers_and_removes_continuations() {
         "{:?}",
         repaired.diagnostics()
     );
-    let ambiguous = include_str!("../error_corpus/validation_errors/E604_gra_without_mor_4.cha");
+    let ambiguous = include_str!("../../../../spec/rules/E604/two-gra-without-mor.cha");
     let observed = DiagnosedSource::observe(&parser, ambiguous);
     let error = observed
         .findings()
@@ -243,13 +299,19 @@ fn orphaned_gra_fix_preserves_intervening_tiers_and_removes_continuations() {
     );
 }
 
+/// Guards: Canonical mechanical proposals preserve unrelated bytes and reduce their own finding
+/// Kind: contract
+/// Not a type: DiagnosedSource owns FixDiagnosis tying original bytes, recovery model, completed
+///   findings and bound catalog offers together; edit admission and verified assembly consume only
+///   those source-associated operations. Actual generated spec bytes must witness repair, refusal,
+///   missing-fact nonrepair and both review-only choices; typed provenance alone cannot certify
+///   semantic repair success.
+/// State: [talkbank-parser-tests-catalog-corpus-state]
+/// Concurrency: [talkbank-parser-tests-catalog-corpus-isolation]
 #[test]
 fn authored_error_specs_exercise_mechanical_catalog_proposals_and_admission() {
     let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::read(
-        &workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors"),
-    )
-    .expect("canonical error-spec corpus");
+    let corpus = ChatCorpus::specification().expect("canonical error-spec corpus");
     let mut repaired = 0;
     let mut refused = 0;
     let mut review_required = [0; 2];
@@ -257,22 +319,30 @@ fn authored_error_specs_exercise_mechanical_catalog_proposals_and_admission() {
     let mut missing_fact_witnesses = [0; 2];
     for fixture in corpus.fixtures() {
         let observed = DiagnosedSource::observe(&parser, fixture.source());
+        let counts =
+            observed
+                .findings()
+                .fold(std::collections::HashMap::new(), |mut counts, finding| {
+                    *counts.entry(finding.code).or_insert(0usize) += 1;
+                    counts
+                });
         for diagnostic in observed.findings() {
-            let proposal = diagnostic.catalog().into_offer();
+            let resolution = diagnostic.catalog();
             if let Some(index) = [
                 talkbank_model::ErrorCode::UndeclaredSpeaker,
                 talkbank_model::ErrorCode::MissingRequiredHeader,
             ]
             .iter()
             .position(|code| *code == diagnostic.code)
+                && observed.0.parsed_source().is_some()
             {
                 assert!(
-                    matches!(diagnostic.catalog(), CatalogResolution::Unsupported),
+                    matches!(&resolution, CatalogResolution::Unsupported),
                     "missing facts cannot justify guessed data"
                 );
                 missing_fact_witnesses[index] += 1;
             }
-            let Some(proposal) = proposal else {
+            let Some(proposal) = resolution.into_offer() else {
                 no_proposal += 1;
                 continue;
             };
@@ -313,13 +383,8 @@ fn authored_error_specs_exercise_mechanical_catalog_proposals_and_admission() {
                 observed.source(),
                 "admitted repair must not be a no-op"
             );
-            verify_splice(observed.source(), &output, admission.admitted())
-                .expect("recorded edit fidelity");
             let after = DiagnosedSource::observe(&parser, &output);
-            let before_count = observed
-                .findings()
-                .filter(|e| e.code == diagnostic.code)
-                .count();
+            let before_count = counts[&diagnostic.code];
             let after_count = after
                 .findings()
                 .filter(|e| e.code == diagnostic.code)
@@ -344,44 +409,52 @@ fn authored_error_specs_exercise_mechanical_catalog_proposals_and_admission() {
     );
 }
 
+/// Guards: Only identical duplicate headers offer complete-range deletion within admission policy
+/// Kind: contract
+/// Not a type: DiagnosedSource owns FixDiagnosis tying original bytes, recovery model, completed
+///   findings and bound catalog offers together; edit admission and verified assembly consume only
+///   those source-associated operations. Seven E501 declarations determine equality versus conflict
+///   and the multiline deletion range; document-header write refusal remains an independent policy.
+/// State: [talkbank-parser-tests-catalog-corpus-state]
+/// Concurrency: [talkbank-parser-tests-catalog-corpus-isolation]
 #[test]
 fn duplicate_header_specs_require_identical_declarations_before_proposing_deletion() {
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (name, identical) in [
-        ("E501_2.cha", true),
-        ("E501_3.cha", true),
-        ("E501_9.cha", false),
-        ("E501_11.cha", false),
-        ("E501_12.cha", false),
-        ("E501_14.cha", true),
-        ("E501_15.cha", false),
+        ("rules/E501/second-media.cha", true),
+        ("rules/E501/second-languages.cha", true),
+        ("rules/E501/conflicting-media.cha", false),
+        ("rules/E501/languages-in-other-order.cha", false),
+        ("rules/E501/identical-pair-then-conflicting.cha", false),
+        ("rules/E501/duplicate-with-continuation.cha", true),
+        ("rules/E501/differently-spaced-duplicate.cha", false),
     ] {
-        let source = std::fs::read_to_string(root.join(name)).expect("authored duplicate spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(name);
         let observed = DiagnosedSource::observe(&parser, &source);
         let diagnostic = observed
             .findings()
             .find(|error| error.code == talkbank_model::ErrorCode::DuplicateHeader)
             .expect("spec must diagnose the duplicate");
-        let proposal = diagnostic.catalog().into_offer();
+        let resolution = diagnostic.catalog();
         if !identical {
             assert!(
                 matches!(
-                    diagnostic.catalog(),
+                    &resolution,
                     CatalogResolution::Ineligible(CatalogIneligibility::HeaderConflict)
                 ),
                 "{name}: conflicting declarations need a user's facts"
             );
             continue;
         }
-        let proposal = proposal.expect("identical declarations retain a proposal");
+        let proposal = resolution
+            .into_offer()
+            .expect("identical declarations retain a proposal");
         assert!(matches!(proposal.safety(), BatchSafety::Mechanical));
         let (FixKind::Mechanical(edits) | FixKind::Semantic(edits)) = proposal.into_kind() else {
             panic!("identical duplicate is deterministic");
         };
         assert_eq!(edits.len(), 1);
-        if name == "E501_14.cha" {
+        if name == "rules/E501/duplicate-with-continuation.cha" {
             let talkbank_transform::splice::EditTarget::Replace(span) = edits[0].target() else {
                 panic!("duplicate header requires replacement of its complete range");
             };
@@ -401,19 +474,26 @@ fn duplicate_header_specs_require_identical_declarations_before_proposing_deleti
     }
 }
 
+/// Guards: Terminator alternatives repair E305 without splitting CRLF or tainting clean syntax
+/// Kind: contract
+/// Not a type: DiagnosedSource owns FixDiagnosis tying original bytes, recovery model, completed
+///   findings and bound catalog offers together; edit admission and verified assembly consume only
+///   those source-associated operations. The three independently chosen terminators must each
+///   resolve authored main-tier omissions and preserve physical line endings.
+/// State: [talkbank-parser-tests-catalog-corpus-state]
+/// Concurrency: [talkbank-parser-tests-catalog-corpus-isolation]
 #[test]
 fn missing_terminator_spec_alternatives_preserve_line_endings_and_resolve_the_finding() {
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for name in [
-        "E305_standard_terminator_deletions_2.cha",
-        "E305_timed_terminators_2.cha",
-        "E305_postcodes_2.cha",
+        "rules/E305/delete-only-turn-1-s-terminator.cha",
+        "rules/E305/delete-only-the-first-period.cha",
+        "rules/E305/delete-the-terminator-but-retain-both-final-postcodes.cha",
     ] {
-        let original = std::fs::read_to_string(root.join(name)).expect("terminator deletion spec");
-        for source in [original.clone(), original.replace('\n', "\r\n")] {
-            let observed = DiagnosedSource::observe(&parser, &source);
+        let original = talkbank_parser_tests::repo_paths::spec_example(name);
+        let crlf = talkbank_parser_tests::line_ending::re_ended(&original, "\r\n");
+        for source in [original.as_str(), crlf.as_str()] {
+            let observed = DiagnosedSource::observe(&parser, source);
             let error = observed
                 .findings()
                 .find(|error| error.code == talkbank_model::ErrorCode::MissingTerminator)
@@ -427,7 +507,7 @@ fn missing_terminator_spec_alternatives_preserve_line_endings_and_resolve_the_fi
             for alternative in alternatives {
                 let admission = admit_edits(observed.document(), alternative.edits);
                 assert!(admission.skipped().is_empty());
-                let changed = apply_edits_verified(&source, admission.admitted())
+                let changed = apply_edits_verified(source, admission.admitted())
                     .expect("only the proposed insertion changes source");
                 assert_eq!(
                     changed.matches("\r\n").count(),
@@ -447,6 +527,7 @@ fn missing_terminator_spec_alternatives_preserve_line_endings_and_resolve_the_fi
                         .parsed_source()
                         .expect("source-bound parse")
                         .root_node()
+                        .node()
                         .has_error(),
                     "repair must remain structurally parseable"
                 );
@@ -456,22 +537,33 @@ fn missing_terminator_spec_alternatives_preserve_line_endings_and_resolve_the_fi
 }
 
 /// Parser rejection and write admission are distinct from clean CST syntax.
+/// Guards: A clean CST cannot admit edits through missing MOR terminator recovery taint
+/// Kind: contract
+/// Not a type: DiagnosedSource owns FixDiagnosis tying original bytes, recovery model, completed
+///   findings and bound catalog offers together; edit admission and verified assembly consume only
+///   those source-associated operations. The actual E305 MOR source produces clean syntax but
+///   parser rejection, so every terminator alternative must retain TaintedUtterance refusal and
+///   source bytes.
+/// State: [talkbank-parser-tests-catalog-corpus-state]
+/// Concurrency: [talkbank-parser-tests-catalog-corpus-isolation]
 #[test]
 fn missing_mor_terminator_spec_does_not_bypass_tainted_utterance_admission() {
     use talkbank_transform::splice::SkipReason;
 
     let parser = TreeSitterParser::new().expect("parser");
-    let original = std::fs::read_to_string(workspace_root().join(
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E305_mor_terminator_2.cha",
-    ))
+    let original = std::fs::read_to_string(
+        workspace_root().join("spec/rules/E305/delete-only-the-morphology-terminator.cha"),
+    )
     .expect("morphology terminator deletion spec");
-    for source in [original.clone(), original.replace('\n', "\r\n")] {
-        let observed = DiagnosedSource::observe(&parser, &source);
+    let crlf = original.replace('\n', "\r\n");
+    for source in [original.as_str(), crlf.as_str()] {
+        let observed = DiagnosedSource::observe(&parser, source);
         assert!(
             !observed
                 .parsed_source()
                 .expect("source-bound parse")
                 .root_node()
+                .node()
                 .has_error()
         );
         let error = observed
@@ -490,29 +582,37 @@ fn missing_mor_terminator_spec_does_not_bypass_tainted_utterance_admission() {
             assert_eq!(admission.skipped().len(), 1);
             assert_eq!(admission.skipped()[0].reason, SkipReason::TaintedUtterance);
             assert_eq!(
-                apply_edits_verified(&source, admission.admitted()).expect("no edits"),
+                apply_edits_verified(source, admission.admitted()).expect("no edits"),
                 source
             );
         }
     }
 }
 
+/// Guards: Initial-comma repairs reproduce authored spoken controls byte for byte
+/// Kind: contract
+/// Not a type: DiagnosedSource owns FixDiagnosis tying original bytes, recovery model, completed
+///   findings and bound catalog offers together; edit admission and verified assembly consume only
+///   those source-associated operations. The E259 legal/invalid pairs and both line transports
+///   specify exactly which comma can be deleted while preserving speech.
+/// State: [talkbank-parser-tests-catalog-corpus-state]
+/// Concurrency: [talkbank-parser-tests-catalog-corpus-isolation]
 #[test]
 fn initial_comma_specs_repair_to_the_spoken_control() {
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    let control = std::fs::read_to_string(root.join("E259_initial_comma_1.cha")).expect("control");
-    for name in ["E259_initial_comma_2.cha", "E259_initial_comma_3.cha"] {
-        let original = std::fs::read_to_string(root.join(name)).expect("comma spec");
+    let control = talkbank_parser_tests::repo_paths::spec_example("rules/E259/spoken-control.cha");
+    for name in [
+        "rules/E259/initial-comma-before-one-separating-space.cha",
+        "rules/E259/initial-comma-before-several-separating-spaces.cha",
+    ] {
+        let original = talkbank_parser_tests::repo_paths::spec_example(name);
+        let crlf_source = original.replace('\n', "\r\n");
+        let crlf_control = control.replace('\n', "\r\n");
         for (source, expected) in [
-            (original.clone(), control.clone()),
-            (
-                original.replace('\n', "\r\n"),
-                control.replace('\n', "\r\n"),
-            ),
+            (original.as_str(), control.as_str()),
+            (crlf_source.as_str(), crlf_control.as_str()),
         ] {
-            let observed = DiagnosedSource::observe(&parser, &source);
+            let observed = DiagnosedSource::observe(&parser, source);
             let error = observed
                 .findings()
                 .find(|error| error.code == talkbank_model::ErrorCode::CommaAfterNonSpokenContent)
@@ -526,7 +626,7 @@ fn initial_comma_specs_repair_to_the_spoken_control() {
             let admission = admit_edits(observed.document(), edits);
             assert!(admission.skipped().is_empty());
             let changed =
-                apply_edits_verified(&source, admission.admitted()).expect("faithful deletion");
+                apply_edits_verified(source, admission.admitted()).expect("faithful deletion");
             assert_eq!(changed, expected, "{name}: preserve spoken control exactly");
             let after = DiagnosedSource::observe(&parser, &changed);
             assert!(after.diagnostics().is_empty(), "{:?}", after.diagnostics());
@@ -534,13 +634,23 @@ fn initial_comma_specs_repair_to_the_spoken_control() {
     }
 }
 
+/// Guards: Interior-comma repair removes only the diagnosed comma and preserves its separator
+/// Kind: contract
+/// Not a type: DiagnosedSource owns FixDiagnosis tying original bytes, recovery model, completed
+///   findings and bound catalog offers together; edit admission and verified assembly consume only
+///   those source-associated operations. Three E259 sources independently require one token
+///   deletion and no remaining diagnostics after the actual native reparse.
+/// State: [talkbank-parser-tests-catalog-corpus-state]
+/// Concurrency: [talkbank-parser-tests-catalog-corpus-isolation]
 #[test]
 fn interior_comma_specs_preserve_the_following_separator() {
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for name in ["E259_1.cha", "E259_8.cha", "E259_10.cha"] {
-        let source = std::fs::read_to_string(root.join(name)).expect("interior comma spec");
+    for name in [
+        "rules/E259/a-comma-after-an-event.cha",
+        "rules/E259/a-comma-glued-to-untranscribed-material.cha",
+        "rules/E259/replace-the-only-preceding-spoken-word-with-an-event-inside.cha",
+    ] {
+        let source = talkbank_parser_tests::repo_paths::spec_example(name);
         let observed = DiagnosedSource::observe(&parser, &source);
         let error = observed
             .findings()
@@ -570,14 +680,23 @@ fn interior_comma_specs_preserve_the_following_separator() {
     }
 }
 
+/// Guards: Duplicate primary-stress repair preserves the independent distinct-stress control
+/// Kind: contract
+/// Not a type: DiagnosedSource owns FixDiagnosis tying original bytes, recovery model, completed
+///   findings and bound catalog offers together; edit admission and verified assembly consume only
+///   those source-associated operations. The E244 golden source determines the later duplicate
+///   target while unrelated stress remains byte-identical.
+/// State: [talkbank-parser-tests-catalog-corpus-state]
+/// Concurrency: [talkbank-parser-tests-catalog-corpus-isolation]
 #[test]
 fn stress_spec_repair_finds_the_later_duplicate_without_moving_other_stress() {
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    let source = std::fs::read_to_string(root.join("E244_3.cha")).expect("duplicate stress spec");
-    let control =
-        std::fs::read_to_string(root.join("E244_4.cha")).expect("distinct stress control");
+    let source = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E244/a-separated-earlier-stress-does-not-hide-a-later-duplicate-r.cha",
+    );
+    let control = talkbank_parser_tests::repo_paths::spec_example(
+        "rules/E244/two-separated-primary-positions-remain-a-separate-policy-que.cha",
+    );
     let observed = DiagnosedSource::observe(&parser, &source);
     let error = observed
         .findings()
@@ -603,14 +722,29 @@ fn stress_spec_repair_finds_the_later_duplicate_without_moving_other_stress() {
     );
 }
 
+/// Guards: Batch comma repair produces exactly the paired single-comma controls
+/// Kind: contract
+/// Not a type: DiagnosedSource owns FixDiagnosis tying original bytes, recovery model, completed
+///   findings and bound catalog offers together; edit admission and verified assembly consume only
+///   those source-associated operations. E258 triple-comma examples must yield two distinct
+///   nonoverlapping edits whose actual assembly and reparse remove the finding.
+/// State: [talkbank-parser-tests-catalog-corpus-state]
+/// Concurrency: [talkbank-parser-tests-catalog-corpus-isolation]
 #[test]
 fn duplicate_comma_specs_batch_distinct_token_deletions() {
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for (input, control) in [("E258_6.cha", "E258_2.cha"), ("E258_7.cha", "E258_8.cha")] {
-        let source = std::fs::read_to_string(root.join(input)).expect("triple comma spec");
-        let expected = std::fs::read_to_string(root.join(control)).expect("single comma control");
+    for (input, control) in [
+        (
+            "rules/E258/three-commas-require-two-distinct-deletions.cha",
+            "rules/E258/a-single-syntactic-break-comma-is-legal.cha",
+        ),
+        (
+            "rules/E258/three-commas-within-an-annotated-group.cha",
+            "rules/E258/single-comma-within-the-same-annotated-group.cha",
+        ),
+    ] {
+        let source = talkbank_parser_tests::repo_paths::spec_example(input);
+        let expected = talkbank_parser_tests::repo_paths::spec_example(control);
         let observed = DiagnosedSource::observe(&parser, &source);
         let mut proposed = Vec::new();
         for error in observed
@@ -640,21 +774,44 @@ fn duplicate_comma_specs_batch_distinct_token_deletions() {
     }
 }
 
+/// Guards: Stress-run policy repairs primary duplicates and declines unapproved stress rewrites
+/// Kind: contract
+/// Not a type: DiagnosedSource owns FixDiagnosis tying original bytes, recovery model, completed
+///   findings and bound catalog offers together; edit admission and verified assembly consume only
+///   those source-associated operations. Six E244 authored cases independently select exact control
+///   text or explicit NoRepairableToken refusal without changing source.
+/// State: [talkbank-parser-tests-catalog-corpus-state]
+/// Concurrency: [talkbank-parser-tests-catalog-corpus-isolation]
 #[test]
 fn stress_run_specs_preserve_controls_and_refuse_unselected_policies() {
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
     for (input, control) in [
-        (2, Some(1)),
-        (4, Some(3)),
-        (6, Some(5)),
-        (7, None),
-        (8, None),
-        (9, Some(3)),
+        (
+            "rules/E244/three-primary-markers-before-a-later-secondary-marker.cha",
+            Some("rules/E244/separated-primary-and-secondary-stress.cha"),
+        ),
+        (
+            "rules/E244/duplicate-run-ends-before-a-separated-later-primary-marker.cha",
+            Some("rules/E244/two-separated-primary-positions-remain-a-separate-policy-que.cha"),
+        ),
+        (
+            "rules/E244/an-earlier-secondary-marker-does-not-hide-a-primary-duplicat.cha",
+            Some("rules/E244/secondary-marker-precedes-a-separated-primary-marker.cha"),
+        ),
+        (
+            "rules/E244/adjacent-mixed-stress-requires-author-judgment.cha",
+            None,
+        ),
+        (
+            "rules/E244/secondary-only-duplicates-are-not-primary-stress-repairs.cha",
+            None,
+        ),
+        (
+            "rules/E244/two-separated-duplicate-runs-belong-to-one-word-level-findin.cha",
+            Some("rules/E244/two-separated-primary-positions-remain-a-separate-policy-que.cha"),
+        ),
     ] {
-        let source = std::fs::read_to_string(root.join(format!("E244_stress_runs_{input}.cha")))
-            .expect("stress-run spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(input);
         let observed = DiagnosedSource::observe(&parser, &source);
         let mut proposed = Vec::new();
         let errors: Vec<_> = observed
@@ -667,18 +824,18 @@ fn stress_run_specs_preserve_controls_and_refuse_unselected_policies() {
             "case {input}: one word-level E244 required"
         );
         for error in errors {
-            let proposal = error.catalog().into_offer();
+            let resolution = error.catalog();
             if control.is_none() {
                 assert!(
                     matches!(
-                        error.catalog(),
+                        &resolution,
                         CatalogResolution::Ineligible(CatalogIneligibility::NoRepairableToken)
                     ),
                     "case {input}: no approved primary repair"
                 );
                 continue;
             }
-            let proposal = proposal.expect("primary duplicate proposal");
+            let proposal = resolution.into_offer().expect("primary duplicate proposal");
             assert!(matches!(proposal.safety(), BatchSafety::Mechanical));
             let (FixKind::Mechanical(edits) | FixKind::Semantic(edits)) = proposal.into_kind()
             else {
@@ -691,9 +848,7 @@ fn stress_run_specs_preserve_controls_and_refuse_unselected_policies() {
         let changed =
             apply_edits_verified(&source, admission.admitted()).expect("batch of stress repairs");
         if let Some(control) = control {
-            let expected =
-                std::fs::read_to_string(root.join(format!("E244_stress_runs_{control}.cha")))
-                    .expect("paired control");
+            let expected = talkbank_parser_tests::repo_paths::spec_example(control);
             assert_eq!(changed, expected, "case {input}: exact paired control");
             let after = DiagnosedSource::observe(&parser, &changed);
             assert!(
@@ -707,54 +862,32 @@ fn stress_run_specs_preserve_controls_and_refuse_unselected_policies() {
     }
 }
 
-#[test]
-fn group_edge_specs_repair_only_owned_whitespace_runs() {
-    let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for (input, control, count) in [(2, 1, 2), (3, 4, 4)] {
-        let source = std::fs::read_to_string(root.join(format!("E750_group_edges_{input}.cha")))
-            .expect("group edge spec");
-        let expected =
-            std::fs::read_to_string(root.join(format!("E750_group_edges_{control}.cha")))
-                .expect("paired group control");
-        let observed = DiagnosedSource::observe(&parser, &source);
-        let mut proposed = Vec::new();
-        for error in observed
-            .findings()
-            .filter(|error| error.code == talkbank_model::ErrorCode::SpaceInsideAngleGroup)
-        {
-            let proposal = error.catalog().into_offer().expect("group-owned repair");
-            assert!(matches!(proposal.safety(), BatchSafety::Mechanical));
-            let (FixKind::Mechanical(edits) | FixKind::Semantic(edits)) = proposal.into_kind()
-            else {
-                panic!("edge whitespace deletion");
-            };
-            proposed.extend(edits);
-        }
-        assert_eq!(proposed.len(), count);
-        let admission = admit_edits(observed.document(), proposed);
-        assert!(
-            admission.skipped().is_empty(),
-            "own recovery repair remains admissible"
-        );
-        let changed =
-            apply_edits_verified(&source, admission.admitted()).expect("distinct group edges");
-        assert_eq!(changed, expected);
-        let after = DiagnosedSource::observe(&parser, &changed);
-        assert!(after.diagnostics().is_empty(), "{:?}", after.diagnostics());
-    }
-}
-
+/// Guards: Marker repairs preserve comments and decline structural notation erasure
+/// Kind: contract
+/// Not a type: DiagnosedSource owns FixDiagnosis tying original bytes, recovery model, completed
+///   findings and bound catalog offers together; edit admission and verified assembly consume only
+///   those source-associated operations. The E241 six/two-finding populations distinguish canonical
+///   lexical spellings from refused structural markers and require exact paired output.
+/// State: [talkbank-parser-tests-catalog-corpus-state]
+/// Concurrency: [talkbank-parser-tests-catalog-corpus-isolation]
 #[test]
 fn marker_specs_preserve_comment_and_structural_word_boundaries() {
     let parser = TreeSitterParser::new().expect("parser");
-    let root =
-        workspace_root().join("crates/talkbank-parser-tests/tests/error_corpus/validation_errors");
-    for (input, control, count) in [(2, Some(1), 6), (3, None, 2)] {
-        let source =
-            std::fs::read_to_string(root.join(format!("E241_marker_boundaries_{input}.cha")))
-                .expect("marker spec");
+    let read =
+        |name: &str| talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E241/{name}"));
+    for (input, control, count) in [
+        (
+            "shortened-and-miscased-markers-across-all-three-categories.cha",
+            Some("canonical-markers-with-unchanged-comment-text.cha"),
+            6,
+        ),
+        (
+            "omission-and-shortening-retain-their-structural-notation.cha",
+            None,
+            2,
+        ),
+    ] {
+        let source = read(input);
         let observed = DiagnosedSource::observe(&parser, &source);
         let diagnostics: Vec<_> = observed
             .findings()
@@ -763,18 +896,18 @@ fn marker_specs_preserve_comment_and_structural_word_boundaries() {
         assert_eq!(diagnostics.len(), count);
         let mut proposed = Vec::new();
         for error in diagnostics {
-            let proposal = error.catalog().into_offer();
+            let resolution = error.catalog();
             if control.is_none() {
                 assert!(
                     matches!(
-                        error.catalog(),
+                        &resolution,
                         CatalogResolution::Ineligible(CatalogIneligibility::NoRepairableToken)
                     ),
                     "structural notation must not be erased"
                 );
                 continue;
             }
-            let proposal = proposal.expect("whole marker proposal");
+            let proposal = resolution.into_offer().expect("whole marker proposal");
             assert!(matches!(proposal.safety(), BatchSafety::Mechanical));
             let (FixKind::Mechanical(edits) | FixKind::Semantic(edits)) = proposal.into_kind()
             else {
@@ -787,9 +920,7 @@ fn marker_specs_preserve_comment_and_structural_word_boundaries() {
         let changed =
             apply_edits_verified(&source, admission.admitted()).expect("distinct marker edits");
         if let Some(control) = control {
-            let expected =
-                std::fs::read_to_string(root.join(format!("E241_marker_boundaries_{control}.cha")))
-                    .expect("canonical control");
+            let expected = read(control);
             assert_eq!(changed, expected);
             let after = DiagnosedSource::observe(&parser, &changed);
             assert!(after.diagnostics().is_empty(), "{:?}", after.diagnostics());

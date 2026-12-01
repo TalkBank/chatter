@@ -38,7 +38,8 @@ pub struct MediaTiming {
 
 impl MediaTiming {
     /// Creates a media time interval using millisecond offsets.
-    pub fn new(start_ms: u64, end_ms: u64) -> Self {
+    #[must_use]
+    pub const fn new(start_ms: u64, end_ms: u64) -> Self {
         Self { start_ms, end_ms }
     }
 }

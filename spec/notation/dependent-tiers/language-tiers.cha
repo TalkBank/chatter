@@ -1,0 +1,16 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*CHI:	I goed there .
+%alt:	I went there
+*CHI:	hello there .
+%flo:	hello there .
+%ort:	hello there
+%mod:	həloʊ ðɛɹ
+*CHI:	bonjour .
+%eng:	hello
+%gls:	HELLO
+@End

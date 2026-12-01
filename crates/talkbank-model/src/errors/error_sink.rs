@@ -29,6 +29,12 @@ pub trait ErrorSink: Send + Sync {
     /// forward, or discard).
     fn report(&self, error: ParseError);
 
+    /// Observe a diagnostic retained by another owner. Collecting adapters copy
+    /// it by default. Borrow-only or discarding adapters can avoid that copy.
+    fn report_ref(&self, error: &ParseError) {
+        self.report(error.clone());
+    }
+
     /// Report all errors from a `Vec`, consuming it.
     ///
     /// Default implementation calls [`report`](Self::report) in a loop.
@@ -87,6 +93,8 @@ pub struct NullErrorSink;
 impl ErrorSink for NullErrorSink {
     /// Drop all reported errors.
     fn report(&self, _error: ParseError) {}
+
+    fn report_ref(&self, _error: &ParseError) {}
 }
 
 /// Blanket implementation for references to [`ErrorSink`].
@@ -94,5 +102,9 @@ impl<T: ErrorSink + ?Sized> ErrorSink for &T {
     /// Forward to the underlying sink.
     fn report(&self, error: ParseError) {
         (*self).report(error);
+    }
+
+    fn report_ref(&self, error: &ParseError) {
+        (*self).report_ref(error);
     }
 }

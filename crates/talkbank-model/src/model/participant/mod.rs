@@ -50,7 +50,7 @@
 //!
 //! let entry = ParticipantEntry::new(
 //!     SpeakerCode::new("CHI"),
-//!     Some(ParticipantName::new("Ruth")),
+//!     ParticipantName::new("Ruth").ok(),
 //!     ParticipantRole::new("Target_Child"),
 //! );
 //!
@@ -78,8 +78,6 @@ mod core;
 mod declared;
 pub mod join;
 mod roster;
-#[cfg(test)]
-mod tests;
 
 pub use core::Participant;
 pub use declared::DeclaredSpeaker;

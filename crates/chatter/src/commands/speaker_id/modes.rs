@@ -9,6 +9,7 @@ use std::fs;
 use std::path::Path;
 use tracing::{info, warn};
 
+use talkbank_model::model::TranscriptName;
 use talkbank_model::{ParseValidateOptions, ParticipantRole, SpeakerCode};
 use talkbank_transform::speaker_id::{CURRENT_PROMPT_VERSION, JudgmentProvider, PromptVersion};
 use talkbank_transform::speaker_id::{
@@ -18,7 +19,7 @@ use talkbank_transform::speaker_id::{
     SpeakerAssignment, SpeakerIdError, apply_mapping, apply_mapping_chat, identify_mapping,
     judgment_to_pending, parse_mapping_spec, sample_session, session_context,
 };
-use talkbank_transform::{PipelineError, parse_and_validate};
+use talkbank_transform::{PipelineError, parse_and_validate, parse_valid};
 
 use talkbank_llm::{
     ApiKey, CachePath, HttpJudgmentProvider, HttpProviderConfig, ResponseCache, RetryCount,
@@ -34,7 +35,9 @@ use super::writes::{append_pending_entry, write_match_report, write_pending_entr
 /// needs to record about the decision.
 pub(crate) struct ReferenceModeOutcome {
     pub(crate) relabeled: String,
-    pub(crate) report: talkbank_transform::speaker_id::DonorMatchReport,
+    pub(crate) report: talkbank_transform::speaker_id::ConfidenceMatch<
+        talkbank_transform::speaker_id::AcceptedConfidence,
+    >,
     pub(crate) mapping: MappingSpec,
     pub(crate) inserted_code: SpeakerCode,
     pub(crate) inserted_role_tag: ParticipantRole,
@@ -44,8 +47,8 @@ pub(crate) struct ReferenceModeOutcome {
 /// return the relabeled CHAT text.
 pub(super) fn run_explicit_mode(
     content: &str,
+    name: TranscriptName<'_>,
     spec: &str,
-    options: ParseValidateOptions,
 ) -> crate::exit_codes::CommandResult<String> {
     let mapping = match parse_mapping_spec(spec) {
         Ok(m) => m,
@@ -55,7 +58,7 @@ pub(super) fn run_explicit_mode(
             return Err(crate::exit_codes::ReportedFailure::Precondition.into());
         }
     };
-    apply_mapping(content, &mapping, options).map_err(report_speaker_id_error)
+    apply_mapping(content, name, &mapping).map_err(report_speaker_id_error)
 }
 
 /// Reference mode: identify the donor speaker matching the reference
@@ -91,8 +94,8 @@ pub(crate) struct ReferenceModeArgs<'a> {
     /// Donor input path, needed for the pending entry's session ID
     /// derivation.
     pub input_path: &'a Path,
-    /// Parser options threaded through to `parse_and_validate`.
-    pub options: ParseValidateOptions,
+    /// The donor's name, under which it and its relabeling are validated.
+    pub name: TranscriptName<'a>,
 }
 
 pub(crate) fn run_reference_mode(
@@ -107,7 +110,7 @@ pub(crate) fn run_reference_mode(
         write_match_report_path,
         write_pending_path,
         input_path,
-        options,
+        name,
     } = args;
     let reference_content = match fs::read_to_string(reference_path) {
         Ok(s) => s,
@@ -129,7 +132,8 @@ pub(crate) fn run_reference_mode(
         }
     };
 
-    let donor_chat = match parse_and_validate(donor_content, options.clone()) {
+    // The donor is relabeled and written, so it must be a valid transcript.
+    let donor_chat = match parse_valid(donor_content, name) {
         Ok(c) => c,
         Err(e) => {
             if let Some(path) = write_match_report_path {
@@ -143,26 +147,40 @@ pub(crate) fn run_reference_mode(
             }
             warn!("donor parse failed: {}", e);
             eprintln!("Error parsing donor: {}", e);
-            return Err(crate::exit_codes::ReportedFailure::Input.into());
-        }
-    };
-    let reference_chat = match parse_and_validate(&reference_content, options.clone()) {
-        Ok(c) => c,
-        Err(e) => {
-            if let Some(path) = write_match_report_path {
-                write_match_report(
-                    path,
-                    &RecordedSpeakerIdentificationAttempt::input_rejected(
-                        RecordedSpeakerIdentificationInput::Reference,
-                        &e,
-                    ),
-                )?;
+            if let Some(diagnostics) = e.diagnostics() {
+                eprintln!(
+                    "{}",
+                    talkbank_model::ParseErrors::from(diagnostics.to_vec())
+                );
             }
-            warn!("reference parse failed: {}", e);
-            eprintln!("Error parsing reference: {}", e);
             return Err(crate::exit_codes::ReportedFailure::Input.into());
         }
     };
+    // The reference is only read, for identification.
+    let reference_chat =
+        match parse_and_validate(&reference_content, ParseValidateOptions::default()) {
+            Ok(c) => c,
+            Err(e) => {
+                if let Some(path) = write_match_report_path {
+                    write_match_report(
+                        path,
+                        &RecordedSpeakerIdentificationAttempt::input_rejected(
+                            RecordedSpeakerIdentificationInput::Reference,
+                            &e,
+                        ),
+                    )?;
+                }
+                warn!("reference parse failed: {}", e);
+                eprintln!("Error parsing reference: {}", e);
+                if let Some(diagnostics) = e.diagnostics() {
+                    eprintln!(
+                        "{}",
+                        talkbank_model::ParseErrors::from(diagnostics.to_vec())
+                    );
+                }
+                return Err(crate::exit_codes::ReportedFailure::Input.into());
+            }
+        };
 
     // Parse `--inserted-role` upfront so it's available on both the
     // happy path AND the low-confidence path that writes the pending
@@ -176,21 +194,26 @@ pub(crate) fn run_reference_mode(
     };
 
     let anchor_code = SpeakerCode::new(anchor);
-    let report = match identify_mapping(&reference_chat, &anchor_code, &donor_chat, threshold) {
+    let report = match identify_mapping(
+        &reference_chat,
+        &anchor_code,
+        donor_chat.document(),
+        threshold,
+    ) {
         Ok(report) => {
             if let Some(path) = write_match_report_path {
                 write_match_report(
                     path,
-                    &RecordedSpeakerIdentificationAttempt::accepted(&report, threshold),
+                    &RecordedSpeakerIdentificationAttempt::accepted(&report),
                 )?;
             }
             report
         }
-        Err(SpeakerIdError::LowConfidence { report, threshold }) => {
+        Err(SpeakerIdError::LowConfidence(report)) => {
             if let Some(path) = write_match_report_path {
                 write_match_report(
                     path,
-                    &RecordedSpeakerIdentificationAttempt::low_confidence(&report, threshold),
+                    &RecordedSpeakerIdentificationAttempt::low_confidence(&report),
                 )?;
             }
             if let Some(pending_path) = write_pending_path {
@@ -198,16 +221,14 @@ pub(crate) fn run_reference_mode(
                     pending_path,
                     input_path,
                     &report,
-                    threshold,
-                    &donor_chat,
+                    donor_chat.document(),
                     &inserted_code,
                     &inserted_role,
                 )?;
             }
-            return Err(report_speaker_id_error(SpeakerIdError::LowConfidence {
+            return Err(report_speaker_id_error(SpeakerIdError::LowConfidence(
                 report,
-                threshold,
-            }));
+            )));
         }
         Err(SpeakerIdError::ReferenceMissingAnchor { anchor }) => {
             if let Some(path) = write_match_report_path {
@@ -236,7 +257,7 @@ pub(crate) fn run_reference_mode(
 
     let mut mapping = MappingSpec::new();
     mapping.insert(report.winner().clone(), SpeakerAssignment::Drop);
-    for spk in donor_chat.unique_utterance_speakers() {
+    for spk in donor_chat.document().unique_utterance_speakers() {
         if &spk != report.winner() {
             mapping.insert(
                 spk,
@@ -272,7 +293,7 @@ pub(crate) fn run_override_file_mode(
     input_content: &str,
     override_path: &Path,
     session_id: &str,
-    options: ParseValidateOptions,
+    name: TranscriptName<'_>,
 ) -> crate::exit_codes::CommandResult<String> {
     let file = match OverrideFile::read(override_path) {
         Ok(f) => f,
@@ -288,7 +309,7 @@ pub(crate) fn run_override_file_mode(
             }));
         }
     };
-    apply_override_entry(input_content, entry, options)
+    apply_override_entry(input_content, entry, name)
 }
 
 /// Apply an already-loaded override entry to donor content. Pipeline
@@ -297,13 +318,13 @@ pub(crate) fn run_override_file_mode(
 pub(crate) fn apply_override_entry(
     input_content: &str,
     entry: &MergeOverride,
-    options: ParseValidateOptions,
+    name: TranscriptName<'_>,
 ) -> crate::exit_codes::CommandResult<String> {
     let mapping = match entry.to_mapping_spec() {
         Ok(m) => m,
         Err(e) => return Err(report_speaker_id_error(e)),
     };
-    apply_mapping(input_content, &mapping, options).map_err(report_speaker_id_error)
+    apply_mapping(input_content, name, &mapping).map_err(report_speaker_id_error)
 }
 
 // ---------------------------------------------------------------------------
@@ -524,6 +545,12 @@ pub(crate) fn run_holistic_mode(args: HolisticModeArgs<'_>) -> crate::exit_codes
         Err(e) => {
             warn!("donor parse failed: {}", e);
             eprintln!("Error parsing donor: {}", e);
+            if let Some(diagnostics) = e.diagnostics() {
+                eprintln!(
+                    "{}",
+                    talkbank_model::ParseErrors::from(diagnostics.to_vec())
+                );
+            }
             return Err(crate::exit_codes::ReportedFailure::Input.into());
         }
     };
@@ -560,7 +587,11 @@ pub(crate) fn run_holistic_mode(args: HolisticModeArgs<'_>) -> crate::exit_codes
     // 7b. Optional response cache (flag, else CHATTER_LLM_CACHE env var).
     //     A configured-but-corrupt cache file is a hard error: fail closed
     //     rather than silently bypassing the cache the operator asked for.
-    let provider = match resolve_cache_path(llm_cache_path, ENV_LLM_CACHE) {
+    let provider = match resolve_cache_path(llm_cache_path, || {
+        std::env::var_os(ENV_LLM_CACHE)
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+    }) {
         Some(cache_path) => match ResponseCache::open(CachePath(cache_path.clone())) {
             Ok(cache) => HttpJudgmentProvider::with_cache(config, cache),
             Err(e) => {
@@ -592,25 +623,16 @@ pub(crate) fn run_holistic_mode(args: HolisticModeArgs<'_>) -> crate::exit_codes
         prompt_version: PromptVersion(CURRENT_PROMPT_VERSION.to_string()),
     };
 
-    // 10. Convert the judgment into a pending entry. Consume errors (multiple
-    //     adults, missing adult role, self-contradictory merge) fail closed
-    //     rather than writing a misleading suggestion.
-    let entry = match judgment_to_pending(
+    // 10. Convert the judgment into a pending entry. A self-contradictory
+    //     judgment (an adult without a role, a role for a non-adult, or a
+    //     merge with no adult) was already refused as a malformed response
+    //     in step 8, so this conversion cannot fail.
+    let entry = judgment_to_pending(
         &session_id,
         &judgment,
         &meta,
         talkbank_transform::recorded_time::RecordedTime::now(),
-    ) {
-        Ok(e) => e,
-        Err(e) => {
-            warn!("judgment could not be consumed into a pending entry: {}", e);
-            eprintln!(
-                "Error: could not build a pending entry from the judgment: {}",
-                e
-            );
-            return Err(crate::exit_codes::ReportedFailure::Input.into());
-        }
-    };
+    );
 
     // 11. Append the review-gated suggestion to the pending file and report.
     append_pending_entry(pending_path, entry)?;
@@ -642,38 +664,50 @@ fn resolve_required(flag: Option<&str>, env_var: &str) -> Option<String> {
 /// else the named environment variable. `None` when neither names a file
 /// (uncached, today's behavior unchanged). Empty-string env values are
 /// rejected as unset, mirroring [`resolve_required`].
-fn resolve_cache_path(flag: Option<&Path>, env_var: &str) -> Option<std::path::PathBuf> {
-    flag.map(Path::to_path_buf).or_else(|| {
-        std::env::var_os(env_var)
-            .filter(|v| !v.is_empty())
-            .map(std::path::PathBuf::from)
-    })
+fn resolve_cache_path(
+    flag: Option<&Path>,
+    environment: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    flag.map(Path::to_path_buf).or_else(environment)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // These exercise `resolve_cache_path` directly against an environment
-    // variable name that is never set by this test suite, rather than
-    // mutating process-global env state (which is unsound to do from
-    // parallel unit tests); the flag-else-env fallback IS exercised
-    // end-to-end via subprocess env in
-    // `crates/chatter/tests/holistic_judgment_cli.rs`, which is the
-    // top-level seam for this feature.
-    const UNSET_ENV_VAR: &str = "CHATTER_LLM_CACHE_TEST_UNSET_SENTINEL";
-
+    ///
+    /// Guards: explicit cache path wins without consulting environment
+    /// Kind: policy
+    /// Not a type: Optional cache selection consumes a lazy FnOnce environment observation, so an
+    ///   explicit flag never observes ambient fallback state. Precedence and lazy effect
+    ///   suppression are command policy, exercised by a failing fallback double.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn llm_cache_flag_wins_over_absent_env() {
         let flag = Path::new("/tmp/from-flag.json");
         assert_eq!(
-            resolve_cache_path(Some(flag), UNSET_ENV_VAR),
+            resolve_cache_path(Some(flag), || panic!(
+                "explicit flag must not observe environment"
+            )),
             Some(flag.to_path_buf())
         );
     }
 
+    ///
+    /// Guards: absent flag uses the supplied environment path or genuine absence
+    /// Kind: policy
+    /// Not a type: Optional cache selection consumes a lazy FnOnce environment observation, so an
+    ///   explicit flag never observes ambient fallback state. Fallback selection semantics remain a
+    ///   policy over an admitted optional path.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn llm_cache_absent_flag_and_env_resolves_to_none() {
-        assert_eq!(resolve_cache_path(None, UNSET_ENV_VAR), None);
+        assert_eq!(resolve_cache_path(None, || None), None);
+        assert_eq!(
+            resolve_cache_path(None, || Some("from-env.json".into())),
+            Some("from-env.json".into())
+        );
     }
 }

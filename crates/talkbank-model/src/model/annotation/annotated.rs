@@ -25,7 +25,7 @@
 //!
 //! # References
 //!
-//! - [Scoped Symbols](https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols)
+//! - [Scoped Symbols](https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes)
 //! - [Error Coding](https://talkbank.org/0info/manuals/CHAT.html#Error_Coding)
 
 use super::{ContentAnnotation, WriteChat};
@@ -78,7 +78,7 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// yields elements without allowing the length to change.
 ///
 /// References:
-/// - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
+/// - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
 /// - <https://talkbank.org/0info/manuals/CHAT.html#Error_Coding>
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema, SemanticEq, SpanShift)]
 #[serde(transparent)]
@@ -199,7 +199,6 @@ impl AnnotatedContentAnnotations {
                 errors.report(
                     crate::ParseError::new(
                         crate::ErrorCode::UnknownAnnotation,
-                        crate::Severity::Error,
                         crate::DiagnosticLocation::from(location),
                         crate::ErrorContext::new(
                             marker.as_str(),
@@ -246,7 +245,7 @@ impl AnnotatedContentAnnotations {
 ///
 /// # References
 ///
-/// - [Scoped Symbols](https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols)
+/// - [Scoped Symbols](https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes)
 /// - [Error Coding](https://talkbank.org/0info/manuals/CHAT.html#Error_Coding)
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SpanShift)]
 pub struct Annotated<T> {
@@ -377,6 +376,7 @@ impl<T> Annotated<T> {
     }
 
     /// Appends one scoped annotation to the existing list.
+    #[must_use]
     pub fn with_scoped_annotation(mut self, annotation: ContentAnnotation) -> Self {
         self.scoped_annotations.0.push(annotation);
         self

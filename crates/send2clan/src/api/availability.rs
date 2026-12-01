@@ -29,6 +29,9 @@ use crate::ffi;
 ///
 /// // Sending can still fail; inspect the actual operation's result.
 /// ```
+// Reason: send2clan C library FFI; this crate's safe API wraps each call.
+#[allow(unsafe_code)]
+#[must_use]
 pub fn is_platform_supported() -> bool {
     // Safety:
     // - This function takes no parameters and always succeeds
@@ -79,6 +82,9 @@ pub fn is_platform_supported() -> bool {
 ///     *CLAN_AVAILABLE.get_or_init(|| is_clan_available())
 /// }
 /// ```
+// Reason: send2clan C library FFI; this crate's safe API wraps each call.
+#[allow(unsafe_code)]
+#[must_use]
 pub fn is_clan_available() -> bool {
     // Safety:
     // - This function takes no parameters and always succeeds

@@ -1,17 +1,6 @@
-// Test code is exempt from this crate's `deny`-level panic lints,
-// see `docs/panic-audit/talkbank-model.md`.
+// Unit tests are held to this crate's `deny`-level panic lints too: they
+// return `Result` (see `docs/panic-audit/talkbank-model.md`).
 #![cfg_attr(docsrs, feature(doc_cfg, doc_auto_cfg))]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::todo,
-        clippy::unimplemented
-    )
-)]
 //! Core TalkBank CHAT model plus validation/alignment APIs.
 //!
 //! `model` contains the strongly-typed AST/data structures, while `validation` and `alignment`
@@ -36,9 +25,9 @@
 //! - [`text_types`] owns typed raw/cleaned text wrappers used at public boundaries
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //!
 //! # Examples
 //!

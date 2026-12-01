@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Child
+@ID:	eng|corpus|CHI|3;00.||||Child|||
+@Media:	media-comma-padding , audio , unlinked
+@Comment:	Authored witness of whitespace before the @Media commas: extra whitespace, trimmed.
+@Comment:	Constructs: media_contents
+*CHI:	hello .
+@End

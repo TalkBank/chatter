@@ -19,6 +19,13 @@ fn assert_distinct_scalar_relation<T: SemanticEq + Debug>(values: &[T]) {
     }
 }
 
+/// Guards: case and distinct Unicode scalar values remain semantically distinct
+/// Kind: contract
+/// Not a type: Rust char already guarantees a Unicode scalar; SemanticEq derives the comparison
+///   contract across model fields. The semantic equality implementation must match scalar identity
+///   rather than folding case or width.
+/// State: none
+/// Concurrency: none
 #[test]
 fn char_equality_preserves_case_and_unicode_scalar_identity() {
     // NUL and noncharacters are legal Rust scalars, not claims of valid CHAT.
@@ -36,18 +43,14 @@ fn char_equality_preserves_case_and_unicode_scalar_identity() {
     ]);
 }
 
-macro_rules! signed_scalar_contract {
-    ($name:ident, $scalar:ty) => {
-        #[test]
-        fn $name() {
-            // No subtraction, absolute value or narrowing: MIN must retain its
-            // sign and full range, just as -1, zero, one and MAX retain theirs.
-            assert_distinct_scalar_relation(&[<$scalar>::MIN, -1, 0, 1, <$scalar>::MAX]);
-        }
-    };
+/// Guards: Signed scalar equality preserves sign and full-width extrema.
+/// Kind: contract
+/// Not a type: Rust supplies the widths and one implementation generates all
+///   four SemanticEq instances. The remaining independent API check is that
+///   the shared operation preserves identity at MIN, MAX and across zero.
+/// State: none
+/// Concurrency: none
+#[test]
+fn signed_equality_preserves_sign_and_extrema() {
+    assert_distinct_scalar_relation(&[i64::MIN, -1, 0, 1, i64::MAX]);
 }
-
-signed_scalar_contract!(i8_equality_preserves_sign_and_extrema, i8);
-signed_scalar_contract!(i16_equality_preserves_sign_and_extrema, i16);
-signed_scalar_contract!(i32_equality_preserves_sign_and_extrema, i32);
-signed_scalar_contract!(i64_equality_preserves_sign_and_extrema, i64);

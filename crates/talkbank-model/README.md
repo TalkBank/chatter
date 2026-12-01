@@ -41,9 +41,11 @@ representation to maintaining duplicate semantic ASTs. See
 ## Usage
 
 `ChatFile` is the mutable AST, used by parsers, editors, recovery and transforms.
-`validate_into` consumes it and returns `Result<ValidChatFile, ValidationFailure>`.
+`validate_construction` consumes it (refusing a line that did not parse,
+then aligning) and returns `Result<ValidChatFile, ValidationFailure>`; a parse
+goes through `ErrorFreeChatFile::admit`, then `align`, then validation.
 The accepted result owns a read-only model and records the rule selection,
-alignment coverage, transcript name and warnings. Errors or incomplete parse
+transcript name and warnings; alignment is always checked. Errors or incomplete parse
 provenance return the rejected model and diagnostics for repair.
 
 Use the [library recipes](https://github.com/TalkBank/chatter/blob/main/book/src/chatter/integrating/library-usage.md)
@@ -52,7 +54,6 @@ Those examples are included from compiled test source rather than maintained
 independently here. The [model architecture](https://github.com/TalkBank/chatter/blob/main/book/src/architecture/chat-model/chat-model.md)
 describes checked construction and the mutable/accepted boundary.
 
-`validate_with_policy` selects structural or tier-alignment coverage explicitly.
 `talkbank_transform::parse_validated_with_parser` also requires source parsing
 without error diagnostics. Optional-validation/recovery APIs return mutable
 `ChatFile` and make no validity claim. Both mutable and accepted values can be

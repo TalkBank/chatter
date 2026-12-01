@@ -36,7 +36,7 @@ impl Location {
     /// For a diagnostic that would rather point at an enclosing node than
     /// say nothing: a marker falls back to its word, a word to its tier.
     #[must_use]
-    pub const fn or(self, fallback: Location) -> Location {
+    pub const fn or(self, fallback: Self) -> Self {
         match self {
             Self::Located(_) => self,
             Self::Unlocated => fallback,
@@ -46,7 +46,7 @@ impl Location {
     /// The same located value in another coordinate space; unlocated stays
     /// unlocated.
     #[must_use]
-    pub fn map(self, project: impl FnOnce(Span) -> Span) -> Location {
+    pub fn map(self, project: impl FnOnce(Span) -> Span) -> Self {
         match self {
             Self::Located(span) => Self::Located(project(span)),
             Self::Unlocated => Self::Unlocated,
@@ -58,7 +58,7 @@ impl Location {
     /// For diagnostics that point at the start of a construct rather than
     /// cover it (a header line, an utterance).
     #[must_use]
-    pub fn start_point(self) -> Location {
+    pub fn start_point(self) -> Self {
         self.map(|span| Span::at(span.start()))
     }
 

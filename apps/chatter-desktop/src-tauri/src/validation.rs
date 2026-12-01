@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use crate::errors::TargetError;
 use crossbeam_channel::{Receiver, unbounded};
-use talkbank_transform::UnifiedCache;
+use talkbank_transform::CachePool;
 use talkbank_transform::validation_runner::{
     AbortReason, ParserKind, ValidationConfig, ValidationEvent, ValidationRun,
     is_chat_transcript_path, validate_directory_streaming, validate_files_streaming,
@@ -96,23 +96,23 @@ pub fn validate_target_streaming_with_config(
 /// Construct the shared on-disk validation cache, the exact same construction
 /// the CLI uses (`crates/chatter/src/commands/validate/cache.rs`), minus the
 /// `--force`-clear step the desktop has no flag for. Zero CLI dependency:
-/// `UnifiedCache::new(identity)` resolves the OS cache dir on its own.
+/// `CachePool::new(identity)` resolves the OS cache dir on its own.
 ///
 /// Open the default cache for the request's complete validation identity.
 /// A cache that will not open is an error the caller shows the user (the run
 /// goes on without it), never a line on a GUI app's invisible stderr.
 pub fn initialize_cache(
     identity: talkbank_transform::CacheIdentity,
-) -> Result<Arc<UnifiedCache>, talkbank_transform::CacheError> {
-    UnifiedCache::new(identity).map(Arc::new)
+) -> Result<Arc<CachePool>, talkbank_transform::CacheError> {
+    CachePool::new(identity).map(Arc::new)
 }
 
 /// Open an isolated cache directory for the same complete request identity.
 pub fn initialize_cache_at(
     cache_dir: PathBuf,
     identity: talkbank_transform::CacheIdentity,
-) -> Result<Arc<UnifiedCache>, talkbank_transform::CacheError> {
-    UnifiedCache::with_directory(cache_dir, identity).map(Arc::new)
+) -> Result<Arc<CachePool>, talkbank_transform::CacheError> {
+    CachePool::with_directory(cache_dir, identity).map(Arc::new)
 }
 
 /// Why the bridge stopped forwarding events: a value, matched exhaustively
@@ -189,9 +189,24 @@ mod tests {
     use super::*;
     use crossbeam_channel::unbounded as unbounded_channel;
 
+    // Test concurrency src-tauri-validation-isolation: each test owns both channel ends,
+    // explicitly drops the producer, and drains the receiver to completion without sleeps.
+
+    // Test state src-tauri-validation-state: owned crossbeam channels and the real bridge thread
+    // are required to observe disconnect and terminal forwarding; no filesystem, cache or parser
+    // is involved.
+
     /// A validation run that dies without finishing still terminates the
     /// event stream, with an abort the UI can act on, so the frontend is
     /// never left waiting on a dead run.
+    /// Guards: Disconnected producer channel emits visible abort after its last event
+    /// Kind: contract
+    /// Not a type: StreamEnd classifies producer terminal completion, sender disappearance and
+    ///   consumer loss exhaustively; the bridge forwards each admitted terminal event once. Actual
+    ///   channel disconnection and bridge-thread completion must yield Discovering then an Aborted
+    ///   event rather than leave the receiver waiting.
+    /// State: [src-tauri-validation-state]
+    /// Concurrency: [src-tauri-validation-isolation]
     #[test]
     fn a_run_that_dies_before_finishing_still_terminates_the_stream() {
         let (validation_tx, validation_rx) = unbounded_channel();
@@ -215,6 +230,14 @@ mod tests {
     }
 
     /// A run's own ending ends the stream with no abort after it.
+    /// Guards: Producer NothingFound terminates the frontend stream without an extra abort
+    /// Kind: contract
+    /// Not a type: StreamEnd classifies producer terminal completion, sender disappearance and
+    ///   consumer loss exhaustively; the bridge forwards each admitted terminal event once. The
+    ///   exact two-event stream and channel closure are dynamic bridge effects that the exhaustive
+    ///   ending classifier alone cannot establish.
+    /// State: [src-tauri-validation-state]
+    /// Concurrency: [src-tauri-validation-isolation]
     #[test]
     fn a_run_that_ends_normally_reports_no_abort() {
         let (validation_tx, validation_rx) = unbounded_channel();

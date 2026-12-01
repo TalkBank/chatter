@@ -3,22 +3,21 @@
 //! These traits formalize the shared patterns across all tier alignment passes:
 //!
 //! - [`IndexPair`], positional index pair (source position ↔ target position)
-//! - [`TierAlignmentResult`], result accumulator with pairs and diagnostics
+//! - [`TierAlignmentResult`], immutable rows and diagnostics
 //! - [`AlignableTier`], what a dependent tier must provide for generic positional alignment
-//! - [`TierCountable`], domain-gated counting and extraction on utterance content
 //!
-//! The [`positional_align`] function implements the shared 1:1 alignment algorithm
-//! used by `%pho`, `%sin`, and `%wor` tier alignment. `%mor` and `%gra` have extra
-//! domain-specific logic and use the traits without the generic function.
+//! Native positional admission retains counts and streams correspondence for
+//! `%pho`, `%mod` and `%sin`. MOR adds its terminator policy. `%wor` has a
+//! separate timing sidecar.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use super::format::format_positional_mismatch;
-use super::helpers::{PositionalDomain, TierPosition, collect_tier_items, count_tier_positions};
-use super::types::AlignmentPair;
-use crate::model::{MainTier, UtteranceContent};
-use crate::{ErrorCode, ParseError, Severity};
+use super::helpers::{PositionalDomain, TierPosition};
+use super::positional::{Correspondence, SourceCount, TargetCount};
+use crate::model::MainTier;
+use crate::{ErrorCode, ParseError};
 
 // ---------------------------------------------------------------------------
 // IndexPair
@@ -26,7 +25,7 @@ use crate::{ErrorCode, ParseError, Severity};
 
 /// A positional index pair mapping one source position to one target position.
 ///
-/// Both [`AlignmentPair`] (main↔dependent) and
+/// Both [`AlignmentPair`](super::AlignmentPair) (main↔dependent) and
 /// [`GraAlignmentPair`](super::GraAlignmentPair) (%mor↔%gra) implement this
 /// trait, enabling generic code that operates on any alignment pair type.
 pub trait IndexPair: Clone {
@@ -35,92 +34,49 @@ pub trait IndexPair: Clone {
 
     /// Target-side index, or `None` for placeholder rows (extra source items).
     fn target(&self) -> Option<usize>;
-
-    /// Construct a pair from optional indices.
-    fn from_indices(source: Option<usize>, target: Option<usize>) -> Self;
-
-    /// Returns `true` when both indices are present (concrete 1:1 match).
-    fn is_complete(&self) -> bool {
-        self.source().is_some() && self.target().is_some()
-    }
-
-    /// Returns `true` when at least one index is `None` (mismatch placeholder).
-    fn is_placeholder(&self) -> bool {
-        !self.is_complete()
-    }
 }
 
 // ---------------------------------------------------------------------------
 // TierAlignmentResult
 // ---------------------------------------------------------------------------
 
-/// Accumulator for tier alignment results: pairs plus diagnostics.
+/// A tier alignment result as its readers see it: rows plus diagnostics.
 ///
-/// The four structural alignment result types
-/// ([`MorAlignment`](super::MorAlignment),
-/// [`PhoAlignment`](super::PhoAlignment),
-/// [`SinAlignment`](super::SinAlignment),
-/// [`GraAlignment`](super::GraAlignment)) implement this trait with
-/// identical structure. `%wor` is intentionally not a member of this
-/// family, see [`WorTimingSidecar`](super::WorTimingSidecar) and
-/// KIB-016.
-pub trait TierAlignmentResult: Default {
+/// Every structural alignment result implements this:
+/// [`MorAlignment`](super::MorAlignment),
+/// [`PhonologyAlignment`](super::PhonologyAlignment) (`%pho` and `%mod`),
+/// [`SinAlignment`](super::SinAlignment) and
+/// [`GraAlignment`](super::GraAlignment). `%wor` is intentionally not a
+/// member of this family: it is a timing sidecar, see
+/// [`WorTimingSidecar`](super::WorTimingSidecar).
+///
+/// Producers and wire admission own construction. Consumers retain immutable
+/// rows and completed findings.
+pub trait TierAlignmentResult {
     /// The index pair type used by this alignment.
     type Pair: IndexPair;
 
-    /// Immutable access to the accumulated alignment pairs.
-    fn pairs(&self) -> &[Self::Pair];
+    /// Immutable access to the alignment pairs.
+    fn pairs(&self) -> impl ExactSizeIterator<Item = Self::Pair> + '_;
 
-    /// Immutable access to the accumulated diagnostic errors.
+    /// Immutable access to the diagnostic errors.
     fn errors(&self) -> &[ParseError];
-
-    /// Append one pair to the result.
-    fn push_pair(&mut self, pair: Self::Pair);
-
-    /// Append one diagnostic to the result.
-    fn push_error(&mut self, error: ParseError);
 
     /// Returns `true` when no diagnostics were emitted.
     ///
-    /// This inspects diagnostics only. Public accumulation does not establish
-    /// that the rows came from an alignment producer or are complete.
+    /// This inspects diagnostics only. It does not establish that the rows
+    /// came from an alignment producer or are complete.
     fn is_error_free(&self) -> bool {
         self.errors().is_empty()
     }
 }
 
-// ---------------------------------------------------------------------------
-// AlignableTier
-// ---------------------------------------------------------------------------
-
 /// What a dependent tier must provide for generic 1:1 positional alignment
 /// against a main tier.
 ///
-/// Implementors provide the domain, target item count, diagnostic metadata,
-/// and error codes. The [`positional_align`] function handles the shared
-/// alignment algorithm.
-///
-/// # Example
-///
-/// ```
-/// use talkbank_model::MainTier;
-/// use talkbank_model::alignment::traits::{AlignableTier, positional_align};
-/// # fn inspect<T: AlignableTier>(main: &MainTier, tier: &T) {
-///
-/// let (pairs, errors) = positional_align(main, tier);
-/// # }
-/// ```
+/// Implementors provide the domain, target item count and diagnostic metadata.
+/// The native admission kernel carries the resulting correspondence.
 pub trait AlignableTier {
-    /// Typed source (main-tier side) index carried by alignment pairs.
-    ///
-    /// Every tier-alignment domain binds the source to the same
-    /// main-tier position space, so this is almost always
-    /// [`MainWordIndex`](super::indices::MainWordIndex). It is kept as
-    /// an associated type (rather than fixed) so that a future
-    /// extension can introduce alternate source newtypes without
-    /// rewriting the trait.
-    type Source: Copy + From<usize> + Into<usize>;
-
     /// Typed target (dependent-tier side) index carried by alignment
     /// pairs, e.g. [`MorItemIndex`](super::indices::MorItemIndex),
     /// [`PhoItemIndex`](super::indices::PhoItemIndex),
@@ -157,112 +113,69 @@ pub trait AlignableTier {
     fn suggestion_too_many(&self) -> &str;
 }
 
-// ---------------------------------------------------------------------------
-// positional_align
-// ---------------------------------------------------------------------------
+/// Cardinality admission retains streamed correspondence and the count finding.
+pub(super) enum PositionAdmission<I> {
+    Equal(EqualPositionRows<I>),
+    Unequal {
+        rows: Correspondence<I>,
+        error: Box<ParseError>,
+    },
+}
 
-/// Output of [`positional_align`]: the aligned `(source, target)` pairs
-/// plus any `ParseError` diagnostics surfaced during matching. Callers
-/// wrap this into their domain-specific result (`PhoAlignment`,
-/// `SinAlignment`).
-pub type PositionalAlignment<T> = (
-    Vec<AlignmentPair<<T as AlignableTier>::Source, <T as AlignableTier>::Target>>,
-    Vec<ParseError>,
-);
+/// Positions from equal native populations. Wire rows, blocked states and
+/// mismatched populations cannot reach the extra phonology checks.
+pub(super) struct EqualPositionRows<I>(SourceCount<I>);
 
-/// Generic 1:1 positional alignment of a main tier against any [`AlignableTier`].
+impl<I: Copy + From<usize> + Into<usize> + PartialEq> EqualPositionRows<I> {
+    pub(super) fn into_rows(self) -> Correspondence<I> {
+        Correspondence::computed(self.0, TargetCount::new(self.0.get()))
+    }
+}
+
+/// Pair `alignable_count` main-tier positions with the tier's items by
+/// position, and build the count diagnostic when the two counts differ.
 ///
-/// Implements the shared algorithm used by `%pho`, `%mod`, and `%sin` alignment:
-///
-/// 1. Count alignable items on the main tier (using `T::DOMAIN`).
-/// 2. Count target items via [`AlignableTier::target_count`].
-/// 3. Emit complete `(Some(i), Some(i))` pairs for the common prefix.
-/// 4. On mismatch: extract items for diagnostics, build error, add placeholders.
-///
-/// Returns `(pairs, errors)` which callers wrap in their domain-specific result type.
-pub fn positional_align<T: AlignableTier>(main: &MainTier, tier: &T) -> PositionalAlignment<T> {
-    let alignable_count = count_tier_positions(&main.content.content, T::DOMAIN);
+/// The count is the caller's, so a caller that reads the main tier's
+/// positions for another purpose (the phonology tiers read where the pauses
+/// stand) counts them on that same walk instead of walking twice. The
+/// diagnostic renders both sides, which takes a second walk of the main
+/// tier, on the error path only.
+pub(super) fn positional_rows<T: AlignableTier, P: AsRef<[TierPosition]>>(
+    main: &MainTier,
+    tier: &T,
+    source_count: SourceCount<T::Target>,
+    source_preview: impl FnOnce() -> P,
+) -> PositionAdmission<T::Target>
+where
+    T::Target: PartialEq,
+{
+    let alignable_count = source_count.get();
     let target_count = tier.target_count();
 
-    let mut pairs: Vec<AlignmentPair<T::Source, T::Target>> =
-        Vec::with_capacity(alignable_count.max(target_count));
-    let mut errors = Vec::new();
-
-    // 1:1 pairs for the common range
-    let min_len = alignable_count.min(target_count);
-    for i in 0..min_len {
-        pairs.push(AlignmentPair::new(
-            Some(T::Source::from(i)),
-            Some(T::Target::from(i)),
-        ));
-    }
-
-    // Mismatch handling
-    if alignable_count != target_count {
-        let main_items = collect_tier_items(&main.content.content, T::DOMAIN);
-        let target_items = tier.extract_target_items();
-
-        let detailed_message =
-            format_positional_mismatch("Main tier", tier.tier_name(), &main_items, &target_items);
-
-        let (code, suggestion) = if alignable_count > target_count {
-            (tier.error_code_too_few(), tier.suggestion_too_few())
-        } else {
-            (tier.error_code_too_many(), tier.suggestion_too_many())
-        };
-
-        let error = ParseError::at_location(code, Severity::Error, main.location, detailed_message)
-            .with_label_at(main.location, "Main tier")
-            .with_label_at(tier.location(), tier.tier_name())
-            .with_suggestion(suggestion);
-
-        errors.push(error);
-
-        // Placeholder rows for the excess
-        if alignable_count > target_count {
-            for i in target_count..alignable_count {
-                pairs.push(AlignmentPair::new(Some(T::Source::from(i)), None));
-            }
-        } else {
-            for i in alignable_count..target_count {
-                pairs.push(AlignmentPair::new(None, Some(T::Target::from(i))));
-            }
+    let (code, suggestion) = match alignable_count.cmp(&target_count) {
+        std::cmp::Ordering::Equal => {
+            return PositionAdmission::Equal(EqualPositionRows(source_count));
         }
-    }
+        std::cmp::Ordering::Greater => (tier.error_code_too_few(), tier.suggestion_too_few()),
+        std::cmp::Ordering::Less => (tier.error_code_too_many(), tier.suggestion_too_many()),
+    };
 
-    (pairs, errors)
-}
+    let main_items = source_preview();
+    let target_items = tier.extract_target_items();
+    let detailed_message = format_positional_mismatch(
+        "Main tier",
+        tier.tier_name(),
+        main_items.as_ref(),
+        &target_items,
+    );
 
-// ---------------------------------------------------------------------------
-// TierCountable
-// ---------------------------------------------------------------------------
+    let error = ParseError::at_location(code, main.location, detailed_message)
+        .with_label_at(main.location, "Main tier")
+        .with_label_at(tier.location(), tier.tier_name())
+        .with_suggestion(suggestion);
 
-/// Domain-gated counting and extraction on utterance content sequences.
-///
-/// Provides method syntax for the operations in [`helpers::count`](super::helpers):
-///
-/// ```
-/// use talkbank_model::UtteranceContent;
-/// use talkbank_model::alignment::{PositionalDomain, traits::TierCountable};
-/// # fn inspect(content: &[UtteranceContent]) {
-/// let count = content.count_alignable(PositionalDomain::Mor);
-/// let items = content.extract_alignable(PositionalDomain::Pho);
-/// # }
-/// ```
-pub trait TierCountable {
-    /// Count alignable items for the given domain.
-    fn count_alignable(&self, domain: PositionalDomain) -> usize;
-
-    /// Extract alignable items with display text for diagnostics.
-    fn extract_alignable(&self, domain: PositionalDomain) -> Vec<TierPosition>;
-}
-
-impl TierCountable for [UtteranceContent] {
-    fn count_alignable(&self, domain: PositionalDomain) -> usize {
-        count_tier_positions(self, domain)
-    }
-
-    fn extract_alignable(&self, domain: PositionalDomain) -> Vec<TierPosition> {
-        collect_tier_items(self, domain)
+    PositionAdmission::Unequal {
+        rows: Correspondence::computed(source_count, TargetCount::new(target_count)),
+        error: Box::new(error),
     }
 }

@@ -59,8 +59,9 @@ fn main() {
             value: "right".into()
         })
     );
-    let mut skipped = Skipped::Only(Frozen);
-    skipped.shift_spans_after(0, 1);
+    let Ok(skipped) = Skipped::Only(Frozen).try_map_spans(&mut |span| Ok::<_, ()>(span)) else {
+        panic!("an infallible map refused");
+    };
     assert!(skipped.semantic_eq(&Skipped::Only(Frozen)));
     assert!(skipped.semantic_diff(&Skipped::Only(Frozen)).is_empty());
 }

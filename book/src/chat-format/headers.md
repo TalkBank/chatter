@@ -99,6 +99,17 @@ E518/E545 report malformed components without rewriting the source value.
 @Date:	15-JAN-2024
 ```
 
+### @Time Start and @Time Duration
+
+`@Time Start` accepts `HH:MM:SS` or `MM:SS`. `@Time Duration` accepts
+`HH:MM:SS`, `HH:MM-HH:MM`, or `HH:MM:SS-HH:MM:SS`. A duration range
+such as `17:30-18:00` uses hours and minutes, while a start time
+such as `17:30` uses minutes and seconds.
+
+All clock forms use ASCII digits. Hours run from 0 to 23, and minutes and
+seconds from 0 to 59. A duration and a start time outside their respective
+forms or bounds report `E540` and `E541`.
+
 ### @Location
 
 Where the recording took place.
@@ -176,8 +187,9 @@ Identifies who created or coded the transcript.
 
 ## Header Ordering
 
-Use this preamble order. Several of these relationships are enforced, not
-merely stylistic:
+The visible preamble begins with `@Begin`, `@Languages`, and
+`@Participants`. The initial and participant-specific headers follow the
+sequence below.
 
 1. `@UTF8` (required, first line)
 2. `@Begin` (required)
@@ -185,13 +197,31 @@ merely stylistic:
 4. `@Participants` (required)
 5. Optional `@Options`, immediately after `@Participants`
 6. The `@ID` block, immediately after `@Participants` or `@Options`
-7. Constant participant headers such as `@Birth of CODE`, when present
-8. Other metadata (`@Date`, `@Location`, `@Comment`, etc.)
+7. Any qualified `@Birth of`, `@Birthplace of` and `@L1 of` headers, directly after `@ID`
+8. Optional `@Media`, anywhere in the preamble after the `@ID` block
+9. Constant headers such as `@Location` and `@Types`, and other metadata
 
-E543 checks participant-header precedence; E551 checks the immediate position
-of `@Options`, E548 the ID block, and E547 the constant participant headers.
-Do not insert `@Comment` between those blocks. `@End` closes the transcript
-after its utterances and any permitted intervening headers.
+E543 covers visible prefix order and an opening header (`@Options`, `@ID`,
+a qualified header or `@Media`) written after the first utterance. E551
+covers the position of `@Options`. E548 covers the ID block, and E547 covers
+qualified-header adjacency. The position of `@Media` among the preamble's
+other headers is not checked: many transcripts write a `@Comment` or
+`@Date` before it. Constant headers such as `@Tape Location` and
+`@Time Start`, and changeable headers such as `@Date` and `@Comment`, can
+occur in the preamble and between utterances; a `@Time Start` between
+utterances restarts the clock. The E543 spec exercises a comment before
+`@Languages`. The reference transcript
+`corpus/reference/core/headers-comments.cha` shows the qualified block,
+`@Media` and comments in one common arrangement.
+
+```mermaid
+flowchart TD
+    prefix[Begin, Languages, Participants] --> id[Optional Options, then ID block]
+    id --> qualified[Optional qualified speaker headers]
+    qualified --> metadata[Media, constant and changeable headers in any order]
+    metadata --> body[First utterance closes the preamble]
+    body --> later[Utterances, constant and changeable headers]
+```
 
 ## Validation
 
@@ -203,6 +233,9 @@ including the following requirements:
 - `@Participants` is required and must declare all speakers used in utterances
 - `@Languages` is required
 - `@ID` participant codes must match `@Participants` declarations
+- `@Birth of`, `@Birthplace of` and `@L1 of` must name declared speakers.
+  A well-formed header reaches semantic validation, which reports E524 at
+  the header that refers to an undeclared speaker.
 - Age format validation in `@ID` lines
 
 ### Headers written empty
@@ -218,6 +251,14 @@ The gem headers have a legal bare form with no colon (`@Bg`, `@Eg`, `@G`);
 only `@G:` and its siblings written with a colon and nothing after it are
 refused. A colon with no tab after it is a malformed header (E303), not an
 empty one.
+
+### Paired gem ranges
+
+Keep at most two `@Bg` ranges open at once. A second distinct label may
+nest inside the first range or cross it. Each `@Eg` closes its own
+label and frees a place for another opening. Chatter reports E555 at
+each excess opening and highlights two ranges to review. A repeated
+active label still reports E529.
 
 ### Header bodies that cannot be read in full
 

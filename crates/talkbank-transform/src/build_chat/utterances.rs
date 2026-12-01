@@ -73,6 +73,7 @@ pub(super) fn build_utterance_lines(context: &BuildChatContext<'_>) -> Result<Ve
             )?;
             if let Some(comment) = &utterance.comment {
                 built
+                    .edit_tiers()
                     .dependent_tiers
                     .push(talkbank_model::model::DependentTier::Com(comment.clone()).into());
             }
@@ -96,7 +97,7 @@ fn apply_utterance_language_override(
         let code = LanguageCode::new(utterance_lang)
             .map_err(|e| format!("invalid utterance language code {utterance_lang:?}: {e}"))?;
         // A built utterance has no source for its precode.
-        utterance.main.content.language_code = Some(LanguagePrecode::new(
+        utterance.edit_tiers().main.content.language_code = Some(LanguagePrecode::new(
             talkbank_model::Location::Unlocated,
             code,
         ));

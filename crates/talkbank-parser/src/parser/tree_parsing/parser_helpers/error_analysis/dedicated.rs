@@ -1,7 +1,7 @@
 //! Quotation diagnostics justified by delimiter nodes in a recovery subtree.
 //! Only a producer-issued unbalanced-delimiter finding can emit the diagnostic.
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError, Severity};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
 use crate::node_types::{
     LEFT_DOUBLE_QUOTE as LEFT_DOUBLE_QUOTE_NODE, RIGHT_DOUBLE_QUOTE as RIGHT_DOUBLE_QUOTE_NODE,
 };
@@ -62,7 +62,6 @@ impl UnbalancedQuotationDelimiter {
         let span = self.span;
         ParseError::new(
             ErrorCode::UnbalancedQuotation,
-            Severity::Error,
             DiagnosticLocation::new(span),
             ErrorContext::new(source, span, found),
             message,

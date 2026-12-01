@@ -7,9 +7,9 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 mod code_action;
 pub mod code_lens;
@@ -30,14 +30,14 @@ pub(crate) mod speaker_occurrence;
 mod workspace_symbol;
 
 pub(crate) use code_action::{QuickFixScope, prepare_code_actions};
-pub use completion::completion;
+pub(crate) use completion::completion;
 pub(crate) use document_link::document_links;
 pub(crate) use document_symbol::document_symbol;
 pub(crate) use folding_range::folding_range;
-pub use highlights::document_highlights;
-pub use hover::hover;
-pub use inlay_hints::generate_alignment_hints;
-pub use linked_editing::linked_editing_ranges;
+pub(crate) use highlights::document_highlights;
+pub(crate) use hover::hover;
+pub(crate) use inlay_hints::generate_alignment_hints;
+pub(crate) use linked_editing::linked_editing_ranges;
 pub use on_type_formatting::on_type_formatting;
 pub use selection_range::selection_range;
 pub(crate) use workspace_symbol::workspace_symbols_for_document;

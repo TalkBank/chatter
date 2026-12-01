@@ -14,31 +14,29 @@ runs. Only then does cargo-dist upload its CLI assets and publish the draft.
 The global CLI artifact from the same workflow run owns the current installer
 pair. Before announcement, those files are **built inputs**, not GitHub Release
 assets: the generated announcer owns their single upload. The desktop job
-downloads that Actions artifact, admits its exact release identity, derives
-legacy installer wrappers, uploads only those wrappers, then downloads and
-compares their bytes with the producer-derived expectations.
+downloads that Actions artifact, admits its exact release identity and stages the
+canonical installer bytes without wrappers or settings translations.
 
-`VerifiedInstallerAliases` is constructible only from the complete verified
-pair and retains its release tag. The pre-announcement verifier requires this
-owner, uploaded alias sizes, all desktop installers and valid updater references.
-It refuses originals already uploaded prematurely, preventing a later duplicate
-upload. It neither invents uploaded-asset metadata nor permits a flag to skip
-installer evidence. The normal announcer subsequently uploads the original
-CLI/LSP artifacts and publishes; it does not overwrite the alias assets.
+`PresentInstallerInputs` is constructible only from a complete nonempty input
+pair and retains its release tag. It proves presence, not content: the plan
+carries no installer checksums, so the bytes are not compared with anything.
+The pre-announcement verifier requires this owner, all desktop installers and valid updater references. It refuses current
+installers already uploaded prematurely, preventing duplicate upload. The normal
+announcer subsequently uploads the CLI/LSP artifacts and publishes.
 
 Tag pushes dispatch the same `release.yml` workflow used for manual releases.
 For a manual release, select the tag as the workflow ref and give that same tag
 as the input. Desktop publication verifies that the tag resolves to the exact
 checkout. Direct manual dispatch of `release-desktop.yml` remains build-only.
 
-Missing desktop jobs, failed builds, missing installer aliases, missing updater
+Missing desktop jobs, failed builds, missing installer inputs, missing updater
 bundles/signatures, or a mismatched updater version prevent publication.
 Prereleases also require desktop completion. Published releases are refused as
 build targets. Uploads do not overwrite existing assets: a partial draft is
 retained for explicit recovery, not automatically replaced. The previous
 complete public latest release is not deliberately modified during a build.
 
-The website should use stable asset aliases through `releases/latest/download`
+The website should use canonical installer names through `releases/latest/download`
 once the currently published release is complete. No page version edit is
 needed for subsequent complete releases. An incomplete already-published release
 is a separate recovery action; changing workflows does not repair it retroactively.
@@ -51,12 +49,11 @@ rerunning an immutable tag repeats the old workflow. A recovery is separately
 reviewed publication work, not proof that the failed workflow passed.
 
 Bind retained Actions artifacts to the exact tag commit and inspect producer
-checksums and successful signing/notarization jobs. Derive installer aliases with
-the producer plan, never by copying another release's installers. Inventory
+checksums and successful signing/notarization jobs. Admit canonical installer inputs
+with the producer plan; never copy another release's installers. Inventory
 existing assets and upload only missing files. If an existing filename has
 different bytes, stop for explicit recovery; do not use blanket `--clobber`.
-Download actual alias bytes for compatibility verification and obtain fresh draft
-metadata and its updater manifest. The strict full-population check is:
+Obtain fresh draft metadata and its updater manifest. The strict full-population check is:
 
 ```sh
 node scripts/release/verify-desktop-candidate.mjs complete \

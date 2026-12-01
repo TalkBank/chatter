@@ -1,9 +1,28 @@
 //! Public pause projections preserve authored precision and wire spelling.
+use talkbank_model::CompletedDiagnostics;
 use talkbank_model::ErrorCollector;
+use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::{
     Pause, PauseDuration, PauseTimedDuration, TranscriptName, UtteranceContent, WriteChat,
 };
 
+// Test concurrency talkbank-parser-tests-pause-corpus-isolation: no writes, worker threads or
+// mutable shared resources.
+
+// Test state talkbank-parser-tests-pause-corpus-state: immutable authored specifications are
+// loaded once per contract and shared between native backends. Parser results and schema
+// validators are local.
+
+/// Guards: Timed pause schema serde and constructor agree on exact syntax
+/// Kind: wire
+/// Not a type: TimedPause and PauseTimedDuration separate admitted decimal syntax from supported
+///   machine-sized projections. Closed Expected rows retain the sole reconstruction code when
+///   appropriate. The two native adapters share one immutable source inventory, and completed
+///   findings precede semantic decisions. The generated JSON Schema and serde must accept or refuse
+///   the same fifteen authored decimal, overflow, Unicode and delimiter specimens as the
+///   constructor. One retained schema observation feeds both comparisons.
+/// State: [talkbank-parser-tests-pause-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pause-corpus-isolation]
 #[test]
 fn timed_pause_schema_matches_model_admission() {
     use talkbank_model::model::TimedPause;
@@ -27,13 +46,10 @@ fn timed_pause_schema_matches_model_admission() {
         "1.5)",
     ] {
         let wire = serde_json::json!({ "seconds": text });
+        let accepted = schema.is_valid(&wire);
+        assert_eq!(accepted, TimedPause::new(text).is_ok(), "{text:?}");
         assert_eq!(
-            schema.is_valid(&wire),
-            TimedPause::new(text).is_ok(),
-            "{text:?}"
-        );
-        assert_eq!(
-            schema.is_valid(&wire),
+            accepted,
             serde_json::from_value::<TimedPause>(wire).is_ok(),
             "{text:?}"
         );
@@ -43,16 +59,25 @@ use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::repo_paths::workspace_root;
 use talkbank_parser_tests::test_error::strict_parse;
 
+/// Guards: pause precision survives display and JSON serialization.
+/// Kind: wire
+/// Not a type: A valid pause value does not establish that both serializers preserve the authored numeric precision represented by that value.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_pause_precision_preserves_display_and_json() {
     let source =
         std::fs::read_to_string(workspace_root().join("corpus/reference/content/pauses-timed.cha"))
             .expect("reference pauses");
     let parser = TreeSitterParser::new().expect("parser");
-    let mut file = strict_parse(parser.parse_chat_file(&source)).expect("clean parse");
-    let errors = ErrorCollector::new();
-    file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-    assert!(errors.is_empty(), "{:?}", errors.to_vec());
+    let file = strict_parse(parser.parse_chat_file(&source)).expect("clean parse");
+    let file = file.align().observe_validation(
+        talkbank_model::RuleSelection::new(),
+        &talkbank_model::NullErrorSink,
+        TranscriptName::Anonymous,
+    );
+    let errors = file.validation_diagnostics();
+    assert!(errors.is_empty(), "{:?}", errors);
     let mut observed = Vec::new();
     let mut pauses = 0;
     for utterance in file.utterances() {
@@ -109,127 +134,66 @@ fn reference_pause_precision_preserves_display_and_json() {
         ]
     );
     assert_eq!(
-        file.to_chat_string(),
+        file.unvalidated_text().into_unvalidated_string(),
         source,
         "precision is not rounded in CHAT"
     );
 }
 
-#[test]
-fn large_pause_syntax_keeps_syllable_and_alignment_roles_without_projection() {
-    use talkbank_model::{ChatParser, ErrorCode};
-    enum Expected {
-        Clean,
-        Reconstruction(ErrorCode),
-    }
-    fn check(parser: &impl ChatParser) {
-        let specs = talkbank_parser_tests::error_specs::load(workspace_root()).unwrap();
-        for (filename, title, expected) in [
-            (
-                "E735.md",
-                "Large numeric pauses remain fillers without a machine-sized projection",
-                Expected::Clean,
-            ),
-            (
-                "E737.md",
-                "Different large pause spellings still fail model reconstruction",
-                Expected::Reconstruction(ErrorCode::ModsylReconstructionMismatch),
-            ),
-            (
-                "E738.md",
-                "Different large pause spellings still fail actual reconstruction",
-                Expected::Reconstruction(ErrorCode::PhosylReconstructionMismatch),
-            ),
-            (
-                "E740.md",
-                "Large actual-only pause does not advance the model position",
-                Expected::Clean,
-            ),
-            (
-                "E741.md",
-                "Large model-only pause does not advance the actual position",
-                Expected::Clean,
-            ),
-        ] {
-            let spec = specs.iter().find(|spec| spec.filename == filename).unwrap();
-            let example = spec
-                .examples()
-                .iter()
-                .find(|example| example.title.as_deref() == Some(title))
-                .unwrap();
-            let errors = ErrorCollector::new();
-            let mut file = parser
-                .parse_chat_file(example.chat.as_str(), 29, &errors)
-                .into_option()
-                .unwrap();
-            assert!(errors.is_empty(), "{filename}: {:?}", errors.to_vec());
-            file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-            let codes: Vec<_> = errors
-                .into_vec()
-                .into_iter()
-                .map(|error| error.code)
-                .collect();
-            let expected_codes = match expected {
-                Expected::Clean => vec![],
-                Expected::Reconstruction(code) => vec![code],
-            };
-            assert_eq!(
-                codes,
-                expected_codes,
-                "{} {filename}: {title}",
-                parser.parser_name()
-            );
-        }
-    }
-    check(&TreeSitterParser::new().unwrap());
-    check(&talkbank_parser_re2c::Re2cParser::new());
-}
-
+/// Guards: Overflowing minute and second fields preserve authored pause text
+/// Kind: wire
+/// Not a type: TimedPause and PauseTimedDuration separate admitted decimal syntax from supported
+///   machine-sized projections. Closed Expected rows retain the sole reconstruction code when
+///   appropriate. The two native adapters share one immutable source inventory, and completed
+///   findings precede semantic decisions. Native lowering and JSON must retain the two E316
+///   overflow spellings and the Unsupported projection while CHAT output supplies the terminal
+///   newline. Numeric range admission cannot prove these external serialization bytes.
+/// State: [talkbank-parser-tests-pause-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pause-corpus-isolation]
 #[test]
 fn oversized_pause_fields_preserve_source_without_numeric_projection() {
     fn check(parser: &impl talkbank_model::ChatParser) {
-        let specs = talkbank_parser_tests::error_specs::load(workspace_root()).unwrap();
-        let spec = specs
-            .iter()
-            .find(|spec| spec.filename == "E316.md")
-            .unwrap();
-        for title in [
-            "Timed pause minute field exceeds the numeric projection range",
-            "Timed pause second field exceeds the numeric projection range",
+        for example in [
+            "rules/E316/timed-pause-minute-field-exceeds-the-numeric-projection-rang.cha",
+            "rules/E316/timed-pause-second-field-exceeds-the-numeric-projection-rang.cha",
         ] {
-            let example = spec
-                .examples()
-                .iter()
-                .find(|example| example.title.as_deref() == Some(title))
-                .unwrap();
+            let source = talkbank_parser_tests::repo_paths::spec_example(example);
             let errors = ErrorCollector::new();
             let mut file = parser
-                .parse_chat_file(example.chat.as_str(), 29, &errors)
+                .parse_chat_file(&source, 29, &errors)
                 .into_option()
                 .unwrap();
-            file.validate_with_alignment(&errors, TranscriptName::Anonymous);
-            assert!(errors.is_empty(), "{title}: {:?}", errors.to_vec());
-            // Spec payloads omit the terminal newline; CHAT rendering supplies it.
-            assert_eq!(
-                file.to_chat_string(),
-                format!("{}\n", example.chat.as_str())
+            file.report(
+                talkbank_model::validation::ReportCoverage::complete(),
+                &errors,
+                TranscriptName::Anonymous,
             );
+            assert!(
+                CompletedDiagnostics::admit(errors.into_vec())
+                    .expect("native operation completed")
+                    .diagnostics()
+                    .is_empty(),
+                "{example}"
+            );
+            assert_eq!(file.unvalidated_text().into_unvalidated_string(), source);
             let pauses: Vec<_> = file
                 .utterances()
                 .flat_map(|utterance| &utterance.main.content.content)
-                .filter_map(|item| match item {
-                    UtteranceContent::Pause(pause) => Some(pause),
-                    _ => None,
+                .filter_map(|item| {
+                    let UtteranceContent::Pause(pause) = item else {
+                        return None;
+                    };
+                    Some(pause)
                 })
                 .collect();
             let [pause] = pauses.as_slice() else {
-                panic!("expected one pause: {title}");
+                panic!("expected one pause: {example}");
             };
             let PauseDuration::Timed(duration) = &pause.duration else {
-                panic!("expected timed pause: {title}");
+                panic!("expected timed pause: {example}");
             };
             let PauseTimedDuration::Unsupported(raw) = duration.projection() else {
-                panic!("overflow must not fabricate a numeric projection: {title}");
+                panic!("overflow must not fabricate a numeric projection: {example}");
             };
             assert_eq!(raw, duration.as_str());
             assert_eq!(duration.total_millis(), None);

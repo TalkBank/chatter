@@ -1,6 +1,6 @@
 //! The two grammar carriers that own bullet-capable free text.
 
-use crate::generated_traversal::{SourceBound, TextWithBulletsAndPicsNode, TextWithBulletsNode};
+use crate::generated_views::{SourceBound, TextWithBulletsAndPicsNode, TextWithBulletsNode};
 
 /// Retains whether the grammar permits pictures, without a separate flag.
 #[derive(Debug, Clone, Copy)]

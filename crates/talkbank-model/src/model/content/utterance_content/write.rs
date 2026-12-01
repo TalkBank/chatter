@@ -1,7 +1,7 @@
 //! Serialization for `UtteranceContent` variants.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Bullets>
 //!
 //! Each variant maintains its own `write_chat` so nested structures can reuse
@@ -22,43 +22,44 @@ impl UtteranceContent {
     /// parsed surface distinctions are preserved through roundtrip writes.
     pub fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         match self {
-            UtteranceContent::Word(word) => word.write_chat(w),
-            UtteranceContent::AnnotatedWord(ann) => ann.write_chat(w),
-            UtteranceContent::ReplacedWord(rw) => rw.write_chat(w),
-            UtteranceContent::Event(event) => event.write_chat(w),
-            UtteranceContent::AnnotatedEvent(ann) => ann.write_chat(w),
-            UtteranceContent::Pause(pause) => pause.write_chat(w),
-            UtteranceContent::Group(group) => group.write_chat(w),
-            UtteranceContent::AnnotatedGroup(ann) => ann.write_chat(w),
-            UtteranceContent::AnnotatedQuotation(ann) => ann.write_chat(w),
-            UtteranceContent::PhoGroup(pho) => pho.write_chat(w),
-            UtteranceContent::SinGroup(sin) => sin.write_chat(w),
-            UtteranceContent::Quotation(quot) => quot.write_chat(w),
-            UtteranceContent::Action(action) => action.write_chat(w),
-            UtteranceContent::AnnotatedAction(ann) => ann.write_chat(w),
-            UtteranceContent::Freecode(freecode) => freecode.write_chat(w),
-            UtteranceContent::OrphanAnnotation(raw) => raw.write_chat(w),
-            UtteranceContent::Separator(sep) => sep.write_chat(w),
-            UtteranceContent::OverlapPoint(marker) => marker.write_chat(w),
-            UtteranceContent::InternalBullet(bullet) => bullet.write_chat(w),
-            UtteranceContent::LongFeatureBegin(marker) => marker.write_chat(w),
-            UtteranceContent::LongFeatureEnd(marker) => marker.write_chat(w),
-            UtteranceContent::UnderlineBegin(_) => {
+            Self::Word(word) => word.write_chat(w),
+            Self::AnnotatedWord(ann) => ann.write_chat(w),
+            Self::ReplacedWord(rw) => rw.write_chat(w),
+            Self::Event(event) => event.write_chat(w),
+            Self::AnnotatedEvent(ann) => ann.write_chat(w),
+            Self::Pause(pause) => pause.write_chat(w),
+            Self::Group(group) => group.write_chat(w),
+            Self::AnnotatedGroup(ann) => ann.write_chat(w),
+            Self::AnnotatedQuotation(ann) => ann.write_chat(w),
+            Self::PhoGroup(pho) => pho.write_chat(w),
+            Self::SinGroup(sin) => sin.write_chat(w),
+            Self::Quotation(quot) => quot.write_chat(w),
+            Self::Action(action) => action.write_chat(w),
+            Self::AnnotatedAction(ann) => ann.write_chat(w),
+            Self::Freecode(freecode) => freecode.write_chat(w),
+            Self::OrphanAnnotation(raw) => raw.write_chat(w),
+            Self::Unreadable(stretch) => stretch.write_chat(w),
+            Self::Separator(sep) => sep.write_chat(w),
+            Self::OverlapPoint(marker) => marker.write_chat(w),
+            Self::InternalBullet(bullet) => bullet.write_chat(w),
+            Self::LongFeatureBegin(marker) => marker.write_chat(w),
+            Self::LongFeatureEnd(marker) => marker.write_chat(w),
+            Self::UnderlineBegin(_) => {
                 w.write_char('\u{0002}')?;
                 w.write_char('\u{0001}')
             }
-            UtteranceContent::UnderlineEnd(_) => {
+            Self::UnderlineEnd(_) => {
                 w.write_char('\u{0002}')?;
                 w.write_char('\u{0002}')
             }
-            UtteranceContent::NonvocalBegin(marker) => marker.write_chat(w),
-            UtteranceContent::NonvocalEnd(marker) => marker.write_chat(w),
-            UtteranceContent::NonvocalSimple(marker) => marker.write_chat(w),
-            UtteranceContent::Retrace(retrace) => retrace.write_chat(w),
+            Self::NonvocalBegin(marker) => marker.write_chat(w),
+            Self::NonvocalEnd(marker) => marker.write_chat(w),
+            Self::NonvocalSimple(marker) => marker.write_chat(w),
+            Self::Retrace(retrace) => retrace.write_chat(w),
             // See the note in `BracketedItem`'s writer: the wrapper's own
             // writer already places the annotations after the marker.
-            UtteranceContent::AnnotatedRetrace(annotated) => annotated.write_chat(w),
-            UtteranceContent::OtherSpokenEvent(event) => event.write_chat(w),
+            Self::AnnotatedRetrace(annotated) => annotated.write_chat(w),
+            Self::OtherSpokenEvent(event) => event.write_chat(w),
         }
     }
 }

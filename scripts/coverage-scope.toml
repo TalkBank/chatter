@@ -1,0 +1,277 @@
+# The declared coverage scope: which source belongs to the CHAT language
+# path and which to the programmatic interfaces.
+#
+# Language path: parsing on both backends (their fragment entry points
+# included), the shared model, alignment, validation, and CHAT and JSON
+# writing, as `chatter validate` and `chatter convert` run them. Every region
+# here must be reached by a committed example file under `spec/` (the example
+# harness, and the fragment deck that cuts the same files), and a region no
+# CHAT input reaches is made unrepresentable by a type or deleted.
+#
+# Programmatic interfaces: transforms, model editing and construction
+# helpers, the command line, the LSP, the desktop app and the support crates.
+# A Rust contract test is the right instrument there, and examples are not
+# expected to reach them.
+#
+# Every source file under `crates/` and `apps/` must fall under exactly one
+# entry, matched by the longest path prefix (relative to the repository
+# root). A file under no entry fails the summary, so nothing silently leaves
+# the measure. Generated sources and test code are not listed: the coverage
+# command's --ignore-filename-regex drops them before this file is read, and
+# the summary rejects an entry that names one.
+#
+# Effects: code `chatter validate` runs whose behaviour no CHAT content
+# decides (the run's cache). Reported in a row of its own, covered by
+# contract tests; neither counted as uncovered CHAT path nor hidden among
+# the interfaces.
+#
+# Recovery: code that writes back what a parser recovered from an invalid
+# file (recovery fidelity, a non-goal). No valid file reaches it and
+# validation never runs it; reported in a row of its own, so it is neither
+# counted as uncovered CHAT path nor hidden among the interfaces.
+#
+# Read by the region summary (`summarize_regions.py --scope`). The class of
+# an entry is `language`, `effect`, `recovery` or `interface`; `reason` says
+# why when the class is not what its crate would suggest.
+
+# Tree-sitter backend: CST traversal, lowering, fragment APIs.
+[[entry]]
+path = "crates/talkbank-parser/src/"
+class = "language"
+
+# re2c backend: lexer driver, parser, conversion, fragment APIs.
+[[entry]]
+path = "crates/talkbank-parser-re2c/src/"
+class = "language"
+
+# The shared model, alignment, validation and CHAT/JSON writing.
+[[entry]]
+path = "crates/talkbank-model/src/"
+class = "language"
+
+[[entry]]
+path = "crates/talkbank-model/src/model/semantic_diff/"
+class = "interface"
+reason = "renders the difference between two models for test and tool output; no CHAT input decides it"
+
+[[entry]]
+path = "crates/talkbank-model/src/alignment/helpers/overlap.rs"
+class = "interface"
+reason = "`extract_overlap_info` and the `OverlapMarkerInfo` it returns: word positions of overlap markers for callers that estimate overlap timing; validation judges overlaps through `model/overlaps/` and `validation/cross_utterance/` and never calls it"
+
+[[entry]]
+path = "crates/talkbank-model/src/text_types.rs"
+class = "interface"
+reason = "`ChatRawText` and `ChatCleanedText`, text projections of a word or separator for downstream text pipelines; no parse, validation or writing step constructs one"
+
+[[entry]]
+path = "crates/talkbank-parser/src/api/incremental.rs"
+class = "interface"
+reason = "source revisions for incremental reparsing (`parse_chat_file_revision`, `ParsedRevision`), called only by the language server; `chatter validate` and `chatter to-json` parse whole files"
+
+[[entry]]
+path = "crates/talkbank-parser/src/parser/chat_file_parser/chat_file/replacement.rs"
+class = "interface"
+reason = "admission of a document after its producer removes dependent tiers (`admit_replacing_tiers`, `admit_planned_tiers`, `admit_word_timing_plan`), an API for callers that regenerate %mor/%gra or %wor; `chatter validate` and `chatter to-json` parse with every tier retained and never call it"
+
+[[entry]]
+path = "crates/talkbank-parser/src/parser/chat_file_parser/chat_file/tier_plan/"
+class = "interface"
+reason = "the removal routes (`TierRemoval`, `SelectedWordTimingPlan`) the same admission APIs lower through; plain parsing routes every tier through `RetainAll` in `tier_plan.rs`"
+
+[[entry]]
+path = "crates/talkbank-parser/src/parser/chat_file_parser/chat_file/word_timing_plan"
+class = "interface"
+reason = "the adaptive word-timing plan (`word_timing_plan.rs` and `word_timing_plan/candidate.rs`): `%wor` tiers deferred, lowered apart and removed one by one, reached only under `WordTimingPlan::PreferRetained` through `admit_word_timing_plan`, an admission API for forced-alignment input; `chatter validate` and `chatter to-json` parse with every tier retained and never defer one"
+
+[[entry]]
+path = "crates/talkbank-model/src/model/dependent_tier/coding_parts.rs"
+class = "interface"
+reason = "the coding view of a `%cod` tier (`CodTier::items`, `CodingItem`, `CodingCode`), derived from the body on each call: a reader for library users; parsing, validation and writing hold and read only the bullet-aware body and never call it"
+
+[[entry]]
+path = "crates/talkbank-model/src/model/content/word/parts/decomposition.rs"
+class = "interface"
+reason = "a word read part by part (`Word::parts`, `WordParts`, `Linkage`) and built from admitted parts (`Word::joined`, `LexicalPart`): callers are the pseudonymizer and library users; validation reads the same part slots through `parts.rs` (E232, E233) and never calls this"
+
+[[entry]]
+path = "crates/talkbank-model/src/model/header/unparsed/write.rs"
+class = "recovery"
+reason = "CHAT writing of the unparsed `@Languages`, `@Participants` and `@ID` states, which a parser makes only from a header line of an invalid file it could not read; reached only when a recovered model is written back"
+
+[[entry]]
+path = "crates/talkbank-model/src/model/dependent_tier/unparsed/write.rs"
+class = "recovery"
+reason = "CHAT writing of retained dependent-tier lines (`UnparsedTier`, `UnparsedStructuredTier`), which a parser makes only from a tier of an invalid file it could not read; reached only when a recovered model is written back"
+
+[[entry]]
+path = "crates/talkbank-model/src/model/dependent_tier/unparsed/schema.rs"
+class = "interface"
+reason = "the JSON Schema of retained dependent-tier lines (`retained_line_schema`, its pattern and definition names), generated by a test and embedded; no CHAT input reaches it"
+
+[[entry]]
+path = "crates/talkbank-model/src/model/dependent_tier/mor/tier/coordinated.rs"
+class = "interface"
+reason = "coordinated %mor/%gra splicing, a model-editing API for callers that rewrite morphology; no parse or validation calls it"
+
+[[entry]]
+path = "crates/talkbank-model/src/model/dependent_tier/mor/tier/coordinated/"
+class = "interface"
+reason = "the splice's block, host-chunk and error types, part of the same editing API"
+
+[[entry]]
+path = "crates/talkbank-model/src/alignment/helpers/walk/tool_walks.rs"
+class = "interface"
+reason = "walkers whose only callers are the transforms (redaction, language retagging, `[@s]` repair, retrace joining), `chatter clean` and tests: `walk_content_mut`, `walk_code_switch_spans`, `try_walk_words`, `visit_counted_words`; parsing, validation and writing call none of them (`walk_words_mut`, which parsing runs, stays on the language path)"
+
+[[entry]]
+path = "crates/talkbank-model/src/alignment/wor/correspondence.rs"
+class = "interface"
+reason = "lexical corroboration of %wor timing for transforms that move timed words (utterance splitting, pseudonymization); validation does not run it"
+
+[[entry]]
+path = "crates/talkbank-model/src/alignment/wor/timing_sequence.rs"
+class = "interface"
+reason = "complete positive %wor timing and its hull, for utterance splitting; validation does not run it"
+
+[[entry]]
+path = "crates/talkbank-model/src/alignment/wor/complete_slots.rs"
+class = "interface"
+reason = "the completed slot list `timing_sequence.rs` returns"
+
+[[entry]]
+path = "crates/talkbank-model/src/parser_api/error_free/edit.rs"
+class = "interface"
+reason = "consuming edits of an admitted document (`ChatFileEdit`, re-admission after the edit), for the transforms and tools that change a model; parsing, validation and writing never edit one"
+
+[[entry]]
+path = "crates/talkbank-model/src/parser_api/error_free/read.rs"
+class = "interface"
+reason = "sealed read capabilities and borrowed valid-document access for transforms and downstream callers; `chatter validate` and `chatter to-json` use the admitted parse and writing routes rather than these transform-facing capabilities"
+
+[[entry]]
+path = "crates/talkbank-model/src/parser_api/error_free/shared.rs"
+class = "interface"
+reason = "shared (`Arc`) parse and validation records, for the language server's cache; `chatter validate` and `chatter to-json` own each record and never share it"
+
+[[entry]]
+path = "crates/talkbank-model/src/resolved_path.rs"
+class = "interface"
+reason = "file-system path resolution for callers, not CHAT"
+
+# The validation run `chatter validate` performs, and CHAT to JSON as
+# `chatter to-json` runs it; the rest of the crate is interface.
+[[entry]]
+path = "crates/talkbank-transform/src/"
+class = "interface"
+reason = "transforms and file-handling tools; their behaviour is a Rust contract"
+
+[[entry]]
+path = "crates/talkbank-transform/src/validation_runner/"
+class = "language"
+reason = "the parse, validate and roundtrip run every example goes through"
+
+[[entry]]
+path = "crates/talkbank-transform/src/validation_runner/worker/cache.rs"
+class = "effect"
+reason = "the run's cache: serving a verdict, reading and writing it; what it does is decided by the cache's contents and failures, never by CHAT (a served file is not parsed); contract tests in validation_runner/tests.rs"
+
+[[entry]]
+path = "crates/talkbank-transform/src/pipeline/"
+class = "interface"
+reason = "library entry points for callers and the transform commands (parse_and_validate and its streaming forms, source-bound admission, sanitization, normalization, PipelineError); `chatter validate` runs validation_runner and calls none of them"
+
+[[entry]]
+path = "crates/talkbank-transform/src/pipeline/admission.rs"
+class = "language"
+reason = "the parse, align and validate admission `chatter to-json` runs for a CHAT file"
+
+[[entry]]
+path = "crates/talkbank-transform/src/pipeline/convert.rs"
+class = "language"
+reason = "CHAT to model JSON (`chatter to-json`) and its refusal verdicts"
+
+[[entry]]
+path = "crates/talkbank-transform/src/json.rs"
+class = "language"
+reason = "CHAT to JSON writing"
+
+[[entry]]
+path = "crates/talkbank-transform/src/json/"
+class = "interface"
+reason = "schema checking of JSON text a caller already holds; `chatter to-json` serializes only a validated model and does not run it"
+
+[[entry]]
+path = "crates/talkbank-transform/src/parse.rs"
+class = "interface"
+reason = "a strict-parse helper and header predicates (`is_ca`, `is_dummy`, `is_no_align`) for the transforms and downstream callers; neither `chatter validate` nor `chatter to-json` calls them"
+
+# Interfaces and support crates.
+[[entry]]
+path = "crates/chatter/src/"
+class = "interface"
+
+[[entry]]
+path = "crates/talkbank-lsp/src/"
+class = "interface"
+
+[[entry]]
+path = "apps/chatter-desktop/"
+class = "interface"
+
+[[entry]]
+path = "crates/send2clan/src/"
+class = "interface"
+
+[[entry]]
+path = "crates/talkbank-cache/src/"
+class = "interface"
+
+[[entry]]
+path = "crates/talkbank-build/src/"
+class = "interface"
+
+[[entry]]
+path = "crates/talkbank-repo/src/"
+class = "interface"
+
+[[entry]]
+path = "crates/talkbank-llm/src/"
+class = "interface"
+
+[[entry]]
+path = "crates/talkbank-derive/src/"
+class = "interface"
+reason = "procedural macros run at compile time; the code they expand is counted where it lands"
+
+[[entry]]
+path = "crates/talkbank-parser-tests/src/"
+class = "interface"
+reason = "the example harness and test support, not Chatter's behaviour"
+
+[[entry]]
+path = "crates/talkbank-parser-re2c/support/"
+class = "interface"
+reason = "survey support the re2c integration tests compile in; not the parser"
+
+# Trait impls inside language-path files that neither `chatter validate`
+# nor `chatter to-json` runs. The summary classes the regions of every
+# hand-written `impl <trait> for` block (column 0, through its closing
+# `}`) by the entry below instead of by its file. Regions a derive expands
+# stay with their file.
+
+[[trait_impl]]
+trait = "SemanticDiff"
+class = "interface"
+reason = "describing where two models differ, for test output and library users; no command and no parse or validation step calls `semantic_diff` (the identity judgments compare with `semantic_eq`)"
+
+[[trait_impl]]
+trait = "JsonSchema"
+class = "interface"
+reason = "JSON Schema generation: run only by the schema generator test, whose output is embedded in the binary (`talkbank_transform::SCHEMA_JSON`, printed by `chatter schema`); no command generates a schema at run time"
+
+# Not listed: `SemanticEq`. Neither command runs it (validation's roundtrip
+# compares written text), but the fragment deck's identity judgment does:
+# both parsers' models of every fragment of every valid example must be
+# `semantic_eq`, so the impls decide part of the parser-identity verdict
+# and stay language path.

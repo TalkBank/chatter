@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng, spa
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	language-marked-phonetic-slot, audio
+*CHI:	one yyy@s:spa two .
+%wor:	one 0_100 yyy@s:spa 100_200 two 250_300 .
+@End

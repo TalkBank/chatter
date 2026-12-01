@@ -10,52 +10,12 @@
     clippy::unimplemented
 )]
 
-//! PERMANENT regression tests, not migration scaffolding.
+//! Source contracts for actual and model phonology tiers.
 //!
-//! The visitor-driven parser migration these were written during is COMPLETE
-//! (shipped 0.3.x). What they pin is the parser's CURRENT observable contract
-//! at the real boundary, and every expected value here was captured by RUNNING
-//! the parser rather than guessed. Historical "migration" wording below refers
-//! to that finished work; these files are not leftovers and must not be deleted
-//! as such.
-//!
-//! Characterization tests for the `%pho` and `%mod` dependent tiers migrated
-//! onto the generated `extract_pho_dependent_tier` / `extract_mod_dependent_tier`
-//! / `extract_pho_groups` / `extract_pho_group` typed visitor (Task 4d).
-//!
-//! These tests pin the OBSERVABLE behaviour of the `%pho` and `%mod` tiers at the
-//! real parser boundary (`parse_chat_file_streaming` -> `ChatFile` + collected
-//! diagnostics). The migration replaces two hand-walks:
-//!
-//! - `tier_parsers/pho/cst.rs` (`parse_pho_tier_inner`, shared by `%pho` and
-//!   `%mod`): the `child.kind() == PHO_GROUPS` locate loop plus the
-//!   `while pho_groups.child(idx)` + `match child.kind()` group iteration, with
-//!   exhaustive typed `NodeSlot` matching over the dep-tier body slot (`child_2`)
-//!   and each `pho_groups` group slot.
-//! - `tier_parsers/pho/groups.rs` (`extract_pho_group_items`): the
-//!   `node.child(0).kind()` / `node.child(1)` interior walk, with the typed
-//!   `PhoGroupChoice` enum (`PhoWords` flat-words alt vs `PhoBeginGroup` bracketed
-//!   `seq` alt) emitted by the 4d generator classifier.
-//!
-//! The migration is BEHAVIOUR-PRESERVING: the parsed phonology model and the
-//! recovery diagnostics must not change. Every value here was captured by RUNNING
-//! the pre-migration parser (base HEAD `e969028`), not guessed. The tests PASS on
-//! the current code and MUST STAY GREEN, byte-identical, after the migration.
-//!
-//! # Reachability note (why the empty-body case looks the way it does)
-//!
-//! `parse_pho_tier_inner` is only invoked from the dispatch when the tier node
-//! has NO tree-sitter error. A structurally broken `%pho`/`%mod` line (empty
-//! body) makes the tier node `has_error()`: the required `pho_word` is inserted
-//! by tree-sitter recovery as a MISSING node, surfaced by the whole-tree recovery
-//! backstop as two `MissingRequiredElement` (E342) diagnostics, and NO pho tier
-//! is attached. The "no `pho_groups` child found -> return EMPTY tier silently"
-//! partial inside `parse_pho_tier_inner` is therefore UNREACHABLE from the
-//! boundary. The reachable valid path (flat words AND bracketed groups) is pinned
-//! by the two valid tests; the empty-body reality is pinned by
-//! `empty_body_pho_tier_is_handled_upstream_without_a_pho_tier` so the migration
-//! cannot accidentally start attaching an empty tier or changing these
-//! diagnostics.
+//! Native parsing must preserve ordered flat words, bracketed groups and
+//! plus-compound spellings for both `%pho` and `%mod`. A raw empty `%pho` body
+//! produces one missing-word E342 and attaches no phonology tier. Group and
+//! word constructors carry their lexical admission after source lowering.
 
 use talkbank_model::ErrorCollector;
 use talkbank_model::model::{DependentTier, Line, PhoItem};
@@ -73,7 +33,7 @@ const VALID_PHO_GROUPS: &str = "@UTF8\n@Begin\n*CHI:\tA B C D E F .\n%pho:\t\u{2
 const VALID_MOD_GROUPS: &str = "@UTF8\n@Begin\n*CHI:\tA B C D E F .\n%mod:\t\u{2039}a b\u{203A} c \u{2039}d e\u{203A} f+g h\n@End\n";
 
 /// A `%pho:` line with an EMPTY body (tab then newline, no groups). This makes the
-/// tier node `has_error()`, so it is handled by the upstream error path (E600) and
+/// tier node `has_error()`, so missing-word recovery reports E342 and
 /// NO pho tier is attached; `parse_pho_tier_inner` is never called.
 const EMPTY_BODY_PHO: &str = "@UTF8\n@Begin\n*CHI:\thi .\n%pho:\t\n@End\n";
 
@@ -91,9 +51,13 @@ enum PhoItemRepr {
 fn item_repr(item: &PhoItem) -> PhoItemRepr {
     match item {
         PhoItem::Word(word) => PhoItemRepr::Word(word.as_str().to_string()),
-        PhoItem::Group(words) => {
-            PhoItemRepr::Group(words.iter().map(|w| w.as_str().to_string()).collect())
-        }
+        PhoItem::Group(words) => PhoItemRepr::Group(
+            words
+                .words()
+                .iter()
+                .map(|w| w.as_str().to_string())
+                .collect(),
+        ),
     }
 }
 
@@ -117,15 +81,12 @@ fn parse_pho(input: &str) -> PhoParse {
 
     let mut items = Vec::new();
     let mut saw_pho_tier = false;
-    for line in chat.lines.as_slice() {
+    for line in chat.lines().as_slice() {
         if let Line::Utterance(u) = line {
             for dt in &u.dependent_tiers {
-                match &dt.tier {
-                    DependentTier::Pho(t) | DependentTier::Mod(t) => {
-                        saw_pho_tier = true;
-                        items.extend(t.items.iter().map(item_repr));
-                    }
-                    _ => {}
+                if let DependentTier::Pho(t) | DependentTier::Mod(t) = &dt.tier {
+                    saw_pho_tier = true;
+                    items.extend(t.items.iter().map(item_repr));
                 }
             }
         }
@@ -157,6 +118,13 @@ fn parse_pho(input: &str) -> PhoParse {
 /// `NodeSlot::Present(pho_group)` -> `extract_pho_group` ->
 /// `PhoGroupChoice::{PhoWords, PhoBeginGroup}` path that valid CHAT always takes,
 /// including the `f+g` `+`-compound decoded as a single flat word.
+/// Guards: Phonological actual tiers preserve ordered groups and compounds.
+/// Kind: boundary
+/// Not a type: Nonempty phonological groups and words are admitted model values after source-bound
+///   native lowering. The concrete pho source interleaves two bracketed groups with flat and
+///   plus-compound tokens whose model order remains observable.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn valid_pho_groups_parses_byte_identical_with_zero_diagnostics() {
     let parsed = parse_pho(VALID_PHO_GROUPS);
@@ -186,6 +154,13 @@ fn valid_pho_groups_parses_byte_identical_with_zero_diagnostics() {
 /// VALID `%mod`: the SAME body on a `%mod` tier must decode to the identical item
 /// model with ZERO diagnostics, proving `extract_mod_dependent_tier` routes
 /// through the shared `parse_pho_tier_inner` exactly like `%pho`.
+/// Guards: Phonological model tiers preserve ordered groups and compounds.
+/// Kind: boundary
+/// Not a type: Nonempty phonological groups and words are admitted model values after source-bound
+///   native lowering. The concrete mod source must route through the shared phonological lowering
+///   with the exact expected group and word sequence.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn valid_mod_groups_parses_byte_identical_with_zero_diagnostics() {
     let parsed = parse_pho(VALID_MOD_GROUPS);
@@ -221,6 +196,13 @@ fn valid_mod_groups_parses_byte_identical_with_zero_diagnostics() {
 /// and its internal "return empty tier silently" partial is unreachable from the
 /// boundary. Pins that reality so the migration cannot accidentally start
 /// attaching a pho tier or changing these diagnostics.
+/// Guards: Empty phonological source reports the native missing word once.
+/// Kind: boundary
+/// Not a type: Nonempty phonological groups and words are admitted model values after source-bound
+///   native lowering. A raw empty pho line must attach no tier and emit exactly E342 at byte thirty
+///   with its actual recovery message.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn empty_body_pho_tier_is_handled_upstream_without_a_pho_tier() {
     let parsed = parse_pho(EMPTY_BODY_PHO);

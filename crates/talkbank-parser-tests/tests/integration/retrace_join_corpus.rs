@@ -1,8 +1,7 @@
 //! Explicit repair-policy contracts over authored E370 turn-split specimens.
 
-use talkbank_model::model::{
-    BracketedContent, Line, SemanticEq, TranscriptName, UtteranceContent, WriteChat,
-};
+use talkbank_model::ReadChatFile as _;
+use talkbank_model::model::{BracketedContent, Line, SemanticEq, TranscriptName, UtteranceContent};
 use talkbank_model::{ErrorCode, ErrorCollector};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::chat_corpus::ChatCorpus;
@@ -10,29 +9,91 @@ use talkbank_parser_tests::repo_paths::workspace_root;
 use talkbank_parser_tests::test_error::strict_parse;
 use talkbank_transform::join_retrace::{RetraceJoinScope, join_dangling_retraces};
 
+/// Guards: authored split retraces preserve the three repair scopes, outputs and idempotence.
+/// Kind: policy
+/// Not a type: The edit phase prevents premature admission, while the thirteen supplied retrace specimens still require the selected scope's constructor decisions and exact post-repair counts.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn spec_split_retraces_preserve_the_repair_policy_ladder() {
     let parser = TreeSitterParser::new().expect("parser");
-    let load = |example| {
-        let source = std::fs::read_to_string(workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E370_split_retrace_{example}.cha",
-        ))).expect("canonical split-retrace specimen");
+    /// Whether a specimen is valid as authored or holds a dangling retrace.
+    #[derive(Clone, Copy)]
+    enum Specimen {
+        Valid,
+        Dangling,
+    }
+    use Specimen::{Dangling, Valid};
+    let load = |example: &str| {
+        let source =
+            talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E370/{example}"));
         strict_parse(parser.parse_chat_file(&source)).expect("spec parses without recovery")
     };
-    for (example, joins, control) in [
-        (1, [0, 0, 0], None),
-        (2, [1, 1, 1], Some(1)),
-        (3, [0, 0, 1], None),
-        (4, [0, 0, 1], None),
-        (5, [0, 0, 1], None),
-        (6, [0, 0, 0], None),
-        (7, [0, 1, 1], Some(6)),
-        (8, [0, 0, 0], None),
-        (9, [0, 0, 0], None),
-        (10, [2, 2, 2], Some(9)),
-        (11, [0, 0, 0], None),
-        (12, [0, 0, 1], Some(11)),
-        (13, [0, 0, 0], None),
+    const REPETITION: &str = "unsplit-repetition-control.cha";
+    const CORRECTION: &str = "unsplit-correction-control.cha";
+    const CHAIN: &str = "unsplit-repetition-chain-control.cha";
+    const WITH_PAUSE: &str = "unsplit-repetition-containing-a-pause.cha";
+    // Joins under each scope, narrowest first, and the unsplit control a
+    // join must reproduce.
+    for (example, specimen, joins, control) in [
+        (REPETITION, Valid, [0, 0, 0], None),
+        (
+            "split-repetition-with-an-exact-successor-prefix.cha",
+            Dangling,
+            [1, 1, 1],
+            Some(REPETITION),
+        ),
+        (
+            "split-repetition-with-a-different-successor-word.cha",
+            Dangling,
+            [0, 0, 1],
+            None,
+        ),
+        (
+            "split-repetition-with-an-incomplete-successor-prefix.cha",
+            Dangling,
+            [0, 0, 1],
+            None,
+        ),
+        (
+            "replacement-target-does-not-prove-a-plain-word-repetition.cha",
+            Dangling,
+            [0, 0, 1],
+            None,
+        ),
+        (CORRECTION, Valid, [0, 0, 0], None),
+        (
+            "split-correction-need-not-repeat-the-abandoned-words.cha",
+            Dangling,
+            [0, 1, 1],
+            Some(CORRECTION),
+        ),
+        (
+            "an-intervening-header-prevents-automatic-joining.cha",
+            Dangling,
+            [0, 0, 0],
+            None,
+        ),
+        (CHAIN, Valid, [0, 0, 0], None),
+        (
+            "both-boundaries-in-a-repetition-chain-are-split.cha",
+            Dangling,
+            [2, 2, 2],
+            Some(CHAIN),
+        ),
+        (WITH_PAUSE, Valid, [0, 0, 0], None),
+        (
+            "split-repetition-with-non-lexical-material-needs-broad-repai.cha",
+            Dangling,
+            [0, 0, 1],
+            Some(WITH_PAUSE),
+        ),
+        (
+            "adjacent-ordinary-turns-are-not-dangling-retraces.cha",
+            Valid,
+            [0, 0, 0],
+            None,
+        ),
     ] {
         let original = load(example);
         for (scope, expected_joins) in [
@@ -43,7 +104,7 @@ fn spec_split_retraces_preserve_the_repair_policy_ladder() {
         .into_iter()
         .zip(joins)
         {
-            let mut repaired = original.clone();
+            let mut repaired = original.edit_copy();
             let stats = join_dangling_retraces(&mut repaired, scope);
             assert_eq!(
                 stats.joined_utterances, expected_joins,
@@ -70,14 +131,18 @@ fn spec_split_retraces_preserve_the_repair_policy_ladder() {
                 );
             }
             let errors = ErrorCollector::new();
-            repaired.validate_with_alignment(&errors, TranscriptName::Anonymous);
+            repaired.report(
+                talkbank_model::validation::ReportCoverage::complete(),
+                &errors,
+                TranscriptName::Anonymous,
+            );
             let remains_dangling = errors
                 .into_vec()
                 .iter()
                 .any(|error| error.code == ErrorCode::StructuralOrderError);
             assert_eq!(
                 remains_dangling,
-                expected_joins == 0 && ![1, 6, 9, 11, 13].contains(&example)
+                expected_joins == 0 && matches!(specimen, Dangling)
             );
             assert!(
                 join_dangling_retraces(&mut repaired, scope).is_empty(),
@@ -87,31 +152,40 @@ fn spec_split_retraces_preserve_the_repair_policy_ladder() {
     }
 }
 
+/// Guards: retrace joins preserve protected successor attributes, timing unions and explicit tier loss.
+/// Kind: policy
+/// Not a type: Typed edits can transplant protected language, linker, speaker, timing and tier values, whose concrete admission and loss-reporting policies remain observable.
+/// State: [diagnostic-corpus-sources]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_successor_attributes_and_tiers_follow_split_retrace_policy() {
     let parser = TreeSitterParser::new().expect("parser");
-    let source = std::fs::read_to_string(workspace_root().join(
-        "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E370_split_retrace_2.cha",
-    )).expect("canonical split retrace");
+    let source = std::fs::read_to_string(
+        workspace_root()
+            .join("spec/rules/E370/split-repetition-with-an-exact-successor-prefix.cha"),
+    )
+    .expect("canonical split retrace");
     let split = strict_parse(parser.parse_chat_file(&source)).expect("spec syntax");
     // A mutable editing draft is not a validated CHAT document. The public
     // bracketed-content constructor admits deletion of every item; neither
     // conservative scope may treat the resulting empty prefix as a match.
-    let mut empty_draft = split.clone();
-    let previous = (&mut empty_draft.lines)
+    let mut empty_draft = split.edit_copy();
+    let previous = (empty_draft.lines_mut())
         .into_iter()
         .find_map(|line| match line {
             Line::Utterance(utterance) => Some(utterance),
-            _ => None,
+            Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => None,
         })
         .expect("split previous");
     let Some(UtteranceContent::Retrace(retrace)) =
-        (&mut previous.main.content.content).into_iter().last()
+        (&mut previous.edit_tiers().main.content.content)
+            .into_iter()
+            .last()
     else {
         panic!("spec ends in a retrace");
     };
     retrace.content = BracketedContent::new(Vec::new());
-    let empty_before = serde_json::to_value(&empty_draft).expect("editing draft JSON");
+    let empty_before = serde_json::to_value(empty_draft.document()).expect("editing draft JSON");
     for scope in [
         RetraceJoinScope::RepetitionOnly,
         RetraceJoinScope::RepetitionAndCorrections,
@@ -121,7 +195,7 @@ fn reference_successor_attributes_and_tiers_follow_split_retrace_policy() {
         assert_eq!(stats.dependent_tiers_dropped, 0);
         assert_eq!(stats.needs_remorphotag, 0);
         assert_eq!(
-            serde_json::to_value(&empty_draft).expect("unchanged draft JSON"),
+            serde_json::to_value(empty_draft.document()).expect("unchanged draft JSON"),
             empty_before
         );
     }
@@ -190,23 +264,27 @@ fn reference_successor_attributes_and_tiers_follow_split_retrace_policy() {
         ProtectedAttribute::Linkers,
         ProtectedAttribute::Speaker,
     ] {
-        let mut candidate = split.clone();
-        let successor = (&mut candidate.lines)
+        let mut candidate = split.edit_copy();
+        let successor = (candidate.lines_mut())
             .into_iter()
             .filter_map(|line| match line {
                 Line::Utterance(utterance) => Some(utterance),
-                _ => None,
+                Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => None,
             })
             .nth(1)
             .expect("split successor");
         match attribute {
             ProtectedAttribute::Language => {
-                successor.main.content.language_code = Some(language.clone())
+                successor.edit_tiers().main.content.language_code = Some(language.clone())
             }
-            ProtectedAttribute::Linkers => successor.main.content.linkers = linkers.clone(),
-            ProtectedAttribute::Speaker => successor.main.speaker = other_speaker.clone(),
+            ProtectedAttribute::Linkers => {
+                successor.edit_tiers().main.content.linkers = linkers.clone()
+            }
+            ProtectedAttribute::Speaker => {
+                successor.edit_tiers().main.speaker = other_speaker.clone()
+            }
         }
-        let before = candidate.to_chat_string();
+        let before = candidate.unvalidated_text().into_unvalidated_string();
         for scope in [
             RetraceJoinScope::RepetitionOnly,
             RetraceJoinScope::RepetitionAndCorrections,
@@ -217,7 +295,7 @@ fn reference_successor_attributes_and_tiers_follow_split_retrace_policy() {
             assert_eq!(stats.dependent_tiers_dropped, 0);
             assert_eq!(stats.needs_remorphotag, 0);
             assert_eq!(
-                candidate.to_chat_string(),
+                candidate.unvalidated_text().into_unvalidated_string(),
                 before,
                 "refusal preserves successor attributes"
             );
@@ -232,16 +310,16 @@ fn reference_successor_attributes_and_tiers_follow_split_retrace_policy() {
         (None, Some(&second_bullet)),
         (Some(&first_bullet), Some(&second_bullet)),
     ] {
-        let mut candidate = split.clone();
-        for (utterance, bullet) in (&mut candidate.lines)
+        let mut candidate = split.edit_copy();
+        for (utterance, bullet) in (candidate.lines_mut())
             .into_iter()
             .filter_map(|line| match line {
                 Line::Utterance(utterance) => Some(utterance),
-                _ => None,
+                Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => None,
             })
             .zip([previous, successor])
         {
-            utterance.main.content.bullet = bullet.cloned().map(Into::into);
+            utterance.edit_tiers().main.content.bullet = bullet.cloned().map(Into::into);
         }
         let stats = join_dangling_retraces(&mut candidate, RetraceJoinScope::RepetitionOnly);
         assert_eq!(stats.joined_utterances, 1);
@@ -273,17 +351,17 @@ fn reference_successor_attributes_and_tiers_follow_split_retrace_policy() {
     // contract discards both owners' tiers and requests remorphotagging; it
     // must not claim the transplanted tiers align with the split specimen.
     for owners in [vec![0], vec![1], vec![0, 1]] {
-        let mut candidate = split.clone();
-        for (index, utterance) in (&mut candidate.lines)
+        let mut candidate = split.edit_copy();
+        for (index, utterance) in (candidate.lines_mut())
             .into_iter()
             .filter_map(|line| match line {
                 Line::Utterance(utterance) => Some(utterance),
-                _ => None,
+                Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => None,
             })
             .enumerate()
         {
             if owners.contains(&index) {
-                utterance.dependent_tiers = tiers.clone();
+                utterance.edit_tiers().dependent_tiers = tiers.clone();
             }
         }
         let stats = join_dangling_retraces(&mut candidate, RetraceJoinScope::RepetitionOnly);
@@ -295,7 +373,7 @@ fn reference_successor_attributes_and_tiers_follow_split_retrace_policy() {
                 .utterances()
                 .all(|utterance| utterance.dependent_tiers.is_empty())
         );
-        let mut control = split.clone();
+        let mut control = split.edit_copy();
         join_dangling_retraces(&mut control, RetraceJoinScope::RepetitionOnly);
         assert!(
             candidate.semantic_eq(&control),
@@ -307,12 +385,20 @@ fn reference_successor_attributes_and_tiers_follow_split_retrace_policy() {
     }
 }
 
+/// Guards: rejected bullet inputs refuse retrace joining without losing source content.
+/// Kind: policy
+/// Not a type: The raw bullet state deliberately retains rejected numeric evidence, so join admission must refuse those actual states without altering the source payload.
+/// State: [embedded-authored-chat]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn rejected_bullets_refuse_retrace_join_without_source_loss() {
     let parser = TreeSitterParser::new().expect("grammar");
-    let split = include_str!("../error_corpus/validation_errors/E370_split_retrace_2.cha");
+    let split = include_str!(
+        "../../../../spec/rules/E370/split-repetition-with-an-exact-successor-prefix.cha"
+    );
     let original = strict_parse(parser.parse_chat_file(split)).expect("authored joinable retrace");
-    let rejected = include_str!("../error_corpus/validation_errors/E360_3.cha");
+    let rejected =
+        include_str!("../../../../spec/rules/E360/timestamps-too-large-to-be-timestamps.cha");
     let errors = ErrorCollector::new();
     let rejected = parser.parse_chat_file_streaming(rejected, &errors);
     let bullet = rejected
@@ -325,22 +411,32 @@ fn rejected_bullets_refuse_retrace_join_without_source_loss() {
         .clone()
         .expect("occupied slot");
     for position in [0, 1] {
-        let mut candidate = original.clone();
+        let mut candidate = original.edit_copy();
         let target = candidate
-            .lines
+            .lines_mut()
             .as_mut_slice()
             .iter_mut()
             .filter_map(|line| match line {
+                Line::Record(record) => panic!("a test fixture holds a file record: {record:?}"),
+                Line::Unreadable(line) => {
+                    panic!(
+                        "a test fixture holds an unreadable line: {:?}",
+                        line.bytes()
+                    )
+                }
                 Line::Utterance(utterance) => Some(utterance),
-                Line::Header { .. } => None,
+                Line::Header(_) => None,
             })
             .nth(position)
             .expect("join endpoint");
-        target.main.content.bullet = Some(bullet.clone());
-        let before = candidate.to_chat_string();
+        target.edit_tiers().main.content.bullet = Some(bullet.clone());
+        let before = candidate.unvalidated_text().into_unvalidated_string();
         let stats =
             join_dangling_retraces(&mut candidate, RetraceJoinScope::AllSameSpeakerSuccessor);
         assert_eq!(stats.joined_utterances, 0);
-        assert_eq!(candidate.to_chat_string(), before);
+        assert_eq!(
+            candidate.unvalidated_text().into_unvalidated_string(),
+            before
+        );
     }
 }

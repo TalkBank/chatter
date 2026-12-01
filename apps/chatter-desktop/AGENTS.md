@@ -22,12 +22,11 @@ headless checks and required native observations.
 
 The TUI source is at `crates/chatter/src/ui/validation_tui/`. Every rendering behavior listed below must be matched:
 
-All error rendering is handled by **miette on the Rust side**, through the
-**single shared orchestration** `talkbank_transform::render_diagnostics()`. The
-CLI (`chatter/src/output.rs`) and this desktop bridge
-(`src-tauri/src/events.rs`) both call it: it enhances each error once
-(`enhance_errors_with_source`) and renders the plain text (the "Copy" form) and,
-under `RenderMode::Ansi`, the colored form. The desktop converts that ANSI to
+Error rendering uses **miette on the Rust side**, with one shared source
+projection. The CLI consumes `talkbank_transform::render_text_diagnostics`.
+The desktop bridge consumes `render_text_and_ansi_diagnostics`, whose result
+always carries text, ANSI and the source projection used by both. The
+desktop converts that ANSI to
 HTML via the `ansi-to-html` crate and ships both forms in the `diagnostics` field
 of each `Errors` event; the frontend displays the HTML in a `<pre>` block.
 Shared rendering avoids a second coordinate-projection implementation; it does
@@ -46,7 +45,7 @@ bridge and native interaction evidence remain separate.
 
 | Feature | Status |
 |---------|--------|
-| **Miette-style error rendering** | **Implemented**: shared `render_diagnostics()` + `ansi-to-html` |
+| **Miette-style error rendering** | **Implemented**: shared Rust rendering and `ansi-to-html` |
 | **Multi-line context, tab expansion, bullets, underlines, labels, suggestions** | **Implemented**: all handled by miette |
 | **Colored output** | **Implemented**: ANSI colors converted to HTML `<span style="color:...">` |
 
@@ -89,7 +88,7 @@ streaming entrypoints the CLI uses, with a real cache instance.
 
 | Feature | CLI implementation | Desktop status |
 |---------|--------------------|-----------------|
-| **On-disk validation cache** | `Arc<UnifiedCache>` constructed with `ValidationConfig::cache_identity()`, bound to the config as a `ValidationRun` (refused for another identity), passed to the streaming entrypoints | **Implemented**: same construction and binding, same entrypoints, for both directory and single-file targets |
+| **On-disk validation cache** | `Arc<CachePool>` constructed with `ValidationConfig::cache_identity()`, bound to the config as a `ValidationRun` (refused for another identity), passed to the streaming entrypoints | **Implemented**: same construction and binding, same entrypoints, for both directory and single-file targets |
 | **`@Media`-filename check (E531)** | Runs via the shared worker loop's file-stem dispatch | **Implemented** for single-file targets (previously skipped entirely) |
 | **`--roundtrip` / `--parser re2c` / `--strict-linkers` / `--jobs`** | CLI flags map onto `ValidationConfig` fields | **Implemented**: a settings popover (`ValidationSettingsPanel`) sends the same fields through `ValidateRequest` |
 | **Stats accounting (valid/invalid/cache-hit counts)** | Shared `ValidationStats` accumulator | **Implemented** for both targets (previously hand-rolled for single files) |
@@ -167,7 +166,7 @@ apps/chatter-desktop/
 
 - **Single-target contract**: desktop validation accepts one `.cha` file or one folder at a time. Native drag/drop must use Tauri's webview drag-drop API, not browser file-name placeholders.
 - **Capability-first runtime seam**: keep `@tauri-apps/*` imports inside `src/runtime/tauriTransport.ts`; components and hooks should depend on narrow capability hooks rather than a whole desktop service object.
-- **No desktop-local domain logic; reuse the CLI's**: this covers the FULL validation pipeline, not just presentation. Error rendering goes through `talkbank_transform::render_diagnostics()` and Open-in-CLAN through `send2clan::open_location_in_clan()`, the exact functions the CLI uses. **Validation orchestration itself is the same shared functions too**: both single-file and directory targets route through `talkbank_transform::validation_runner::{validate_files_streaming, validate_directory_streaming}` with a real `Arc<UnifiedCache>` (constructed identically to the CLI's `initialize_validation_cache`, `crates/chatter/src/commands/validate/cache.rs`), never a bespoke single-file loop built on the bare `parse_and_validate_streaming` primitive. Before 2026-07-06, the single-file path took exactly that bespoke shortcut and silently diverged from the CLI/directory path on caching, the `@Media`-filename check (E531), `--roundtrip`/`--parser`/`--strict-linkers` reachability, and stats accounting; the desktop must not re-implement enhancement, miette rendering, CLAN-location resolution, cache lookups, config dispatch, or stats aggregation; doing so is how the GUI silently drifted from the CLI. `commands::resolve_open_in_clan()` is split out from the Apple-Event send so the Open-in-CLAN resolution (file read + `resolve_clan_location` + message) is testable without launching CLAN.
+- **No desktop-local domain logic; reuse the CLI's**: this covers the FULL validation pipeline, not just presentation. Error rendering goes through `talkbank_transform::render_text_and_ansi_diagnostics()` and Open-in-CLAN through `send2clan::open_location_in_clan()`, the exact functions the CLI uses. **Validation orchestration itself is the same shared functions too**: both single-file and directory targets route through `talkbank_transform::validation_runner::{validate_files_streaming, validate_directory_streaming}` with a real `Arc<CachePool>` (constructed identically to the CLI's `initialize_validation_cache`, `crates/chatter/src/commands/validate/cache.rs`), never a bespoke single-file loop built on the bare `parse_and_validate_streaming` primitive. Before 2026-07-06, the single-file path took exactly that bespoke shortcut and silently diverged from the CLI/directory path on caching, the `@Media`-filename check (E531), `--roundtrip`/`--parser`/`--strict-linkers` reachability, and stats accounting; the desktop must not re-implement enhancement, miette rendering, CLAN-location resolution, cache lookups, config dispatch, or stats aggregation; doing so is how the GUI silently drifted from the CLI. `commands::resolve_open_in_clan()` is split out from the Apple-Event send so the Open-in-CLAN resolution (file read + `resolve_clan_location` + message) is testable without launching CLAN.
 
 ## Development
 

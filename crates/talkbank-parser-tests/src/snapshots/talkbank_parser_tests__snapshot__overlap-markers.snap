@@ -169,7 +169,7 @@ expression: snapshot
               },
               "scoped_annotations": [
                 {
-                  "type": "overlap_end"
+                  "type": "overlap_follows"
                 }
               ],
               "type": "annotated_group"
@@ -242,7 +242,7 @@ expression: snapshot
               "raw_text": "Mom",
               "scoped_annotations": [
                 {
-                  "type": "overlap_begin"
+                  "type": "overlap_precedes"
                 }
               ],
               "type": "annotated_word"
@@ -323,7 +323,7 @@ expression: snapshot
               "scoped_annotations": [
                 {
                   "index": 1,
-                  "type": "overlap_end"
+                  "type": "overlap_follows"
                 }
               ],
               "type": "annotated_group"
@@ -391,7 +391,7 @@ expression: snapshot
               "scoped_annotations": [
                 {
                   "index": 2,
-                  "type": "overlap_end"
+                  "type": "overlap_follows"
                 }
               ],
               "type": "annotated_group"
@@ -443,7 +443,7 @@ expression: snapshot
               "scoped_annotations": [
                 {
                   "index": 1,
-                  "type": "overlap_begin"
+                  "type": "overlap_precedes"
                 }
               ],
               "type": "annotated_word"
@@ -502,7 +502,7 @@ expression: snapshot
               "scoped_annotations": [
                 {
                   "index": 2,
-                  "type": "overlap_begin"
+                  "type": "overlap_precedes"
                 }
               ],
               "type": "annotated_group"
@@ -564,10 +564,10 @@ expression: snapshot
               "raw_text": "foo",
               "scoped_annotations": [
                 {
-                  "type": "overlap_end"
+                  "type": "overlap_follows"
                 },
                 {
-                  "type": "overlap_begin"
+                  "type": "overlap_precedes"
                 }
               ],
               "type": "annotated_word"

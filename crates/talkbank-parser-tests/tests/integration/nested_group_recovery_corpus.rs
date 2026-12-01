@@ -1,12 +1,11 @@
 //! Missing inner annotations retain typed groups inside enclosing constructs.
 
 use talkbank_model::model::{
-    BracketedContent, BracketedItem, ChatFile, ContentAnnotation, Group, SemanticEq,
-    TranscriptName, UtteranceContent, WriteChat,
+    BracketedContent, BracketedItem, ContentAnnotation, Group, SemanticEq, TranscriptName,
+    UtteranceContent, WriteChat,
 };
 use talkbank_model::{
-    ChatParser, DiagnosticLocation, ErrorCode, ErrorCollector, Location, ParseError, ParseOutcome,
-    Span,
+    ChatParser, DiagnosticLocation, ErrorCode, ErrorCollector, Location, ParseOutcome, Span,
 };
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_re2c::Re2cParser;
@@ -25,14 +24,31 @@ enum Example {
 }
 
 impl Enclosure {
-    fn fixture(self, example: Example) -> &'static str {
+    /// The example's source. The quotation control is held out of the
+    /// specification until its CHECK disagreement is ruled on; it is its
+    /// mutant with the inner `[?]` restored, so it is rebuilt from that.
+    fn source(self, example: Example) -> String {
+        let read = talkbank_parser_tests::repo_paths::spec_example;
         match (self, example) {
-            (Self::Quotation, Example::Control) => "E342_nested_group_3.cha",
-            (Self::Quotation, Example::MissingAnnotation) => "E342_nested_group_4.cha",
-            (Self::Phonological, Example::Control) => "E342_nested_group_5.cha",
-            (Self::Phonological, Example::MissingAnnotation) => "E342_nested_group_6.cha",
-            (Self::Sign, Example::Control) => "E342_nested_group_7.cha",
-            (Self::Sign, Example::MissingAnnotation) => "E342_nested_group_8.cha",
+            (Self::Quotation, Example::Control) => {
+                read("rules/E342/delete-only-the-inner-annotation-inside-a-quotation.cha")
+                    .replace("“<hello> ” .", "“<hello> [?]” .")
+            }
+            (Self::Quotation, Example::MissingAnnotation) => {
+                read("rules/E342/delete-only-the-inner-annotation-inside-a-quotation.cha")
+            }
+            (Self::Phonological, Example::Control) => {
+                read("rules/E342/an-annotated-inner-scope-inside-a-phonological-group.cha")
+            }
+            (Self::Phonological, Example::MissingAnnotation) => {
+                read("rules/E342/delete-only-the-inner-annotation-inside-a-phonological-group.cha")
+            }
+            (Self::Sign, Example::Control) => {
+                read("rules/E342/an-annotated-inner-scope-inside-a-sign-group.cha")
+            }
+            (Self::Sign, Example::MissingAnnotation) => {
+                read("rules/E342/delete-only-the-inner-annotation-inside-a-sign-group.cha")
+            }
         }
     }
 
@@ -71,8 +87,8 @@ impl Enclosure {
 /// Retain the parser-produced model beside its exact source and diagnostics.
 struct Observation<'source> {
     source: &'source str,
-    file: ChatFile,
-    diagnostics: Vec<ParseError>,
+    review: talkbank_model::validation::ModelReview<talkbank_model::LenientChatFile>,
+    diagnostics: talkbank_model::CompletedDiagnostics,
 }
 
 impl<'source> Observation<'source> {
@@ -84,10 +100,18 @@ impl<'source> Observation<'source> {
                 errors.to_vec()
             );
         };
+        let diagnostics = talkbank_model::CompletedDiagnostics::admit(errors.into_vec())
+            .expect("native parse completes");
+        let review = file
+            .review_with_policy(
+                talkbank_model::RuleSelection::new(),
+                TranscriptName::Anonymous,
+            )
+            .expect("authored model review completes");
         Self {
             source,
-            file,
-            diagnostics: errors.into_vec(),
+            review,
+            diagnostics,
         }
     }
 
@@ -110,7 +134,12 @@ impl<'source> Observation<'source> {
     }
 
     fn outer(&self) -> &UtteranceContent {
-        let utterance = self.file.utterances().next().expect("one utterance");
+        let utterance = self
+            .review
+            .document()
+            .utterances()
+            .next()
+            .expect("one utterance");
         let [outer] = utterance.main.content.content.as_slice() else {
             panic!("the enclosing construct must survive whole");
         };
@@ -131,10 +160,28 @@ impl<'source> Observation<'source> {
             wrapper.location,
             Location::Located(self.span("<hello> [?]"))
         );
-        assert_eq!(self.file.to_chat_string(), self.source);
+        assert_eq!(
+            self.review
+                .document()
+                .unvalidated_text()
+                .into_unvalidated_string(),
+            self.source
+        );
     }
 }
 
+/// Guards: A missing nested marker retains the bare inner group and both exact parse/validation
+///   positions
+/// Kind: boundary
+/// Not a type: The private Observation constructor admits intrinsic parser completion before
+///   consuming its actual model into ModelReview. Completed native and validation findings remain
+///   with the same source and immutable reviewed model. Later observation methods cannot mutate the
+///   associated source or lose completed computations.  Three authored enclosure families must
+///   preserve exact bracket and word spans missing-marker point and native control equality. The
+///   primary parser missing-token recovery path retains its independent expected shape. Actual
+///   grammar recovery and renderer output remain beyond model review construction.
+/// State: [spec-registry-inputs]
+/// Concurrency: [spec-registry-inputs-isolation]
 #[test]
 fn missing_inner_annotation_retains_bare_group_and_exact_recovery_position() {
     let parser = TreeSitterParser::new().expect("grammar");
@@ -145,14 +192,12 @@ fn missing_inner_annotation_retains_bare_group_and_exact_recovery_position() {
         Enclosure::Sign,
     ] {
         for example in [Example::Control, Example::MissingAnnotation] {
-            let source =
-                std::fs::read_to_string(super::corpus_dir().join(enclosure.fixture(example)))
-                    .expect("generated authored spec fixture");
-            let mut observed = Observation::parse(&parser, &source);
+            let source = enclosure.source(example);
+            let observed = Observation::parse(&parser, &source);
             match example {
-                Example::Control => assert!(observed.diagnostics.is_empty()),
+                Example::Control => assert!(observed.diagnostics.diagnostics().is_empty()),
                 Example::MissingAnnotation => {
-                    let [diagnostic] = observed.diagnostics.as_slice() else {
+                    let [diagnostic] = observed.diagnostics.diagnostics() else {
                         panic!(
                             "expected only missing-annotation recovery: {:?}",
                             observed.diagnostics
@@ -167,15 +212,12 @@ fn missing_inner_annotation_retains_bare_group_and_exact_recovery_position() {
                     );
                 }
             }
-            let validation = ErrorCollector::new();
-            observed
-                .file
-                .validate_with_alignment(&validation, TranscriptName::Anonymous);
+            let validation = observed.review.diagnostics();
             match example {
                 Example::Control => assert!(validation.is_empty(), "{:?}", validation.to_vec()),
                 Example::MissingAnnotation => {
-                    let diagnostics = validation.into_vec();
-                    let [diagnostic] = diagnostics.as_slice() else {
+                    let diagnostics = validation;
+                    let [diagnostic] = diagnostics else {
                         panic!("expected retained missing-annotation invalidity: {diagnostics:?}");
                     };
                     assert_eq!(diagnostic.code, ErrorCode::MissingRequiredElement);
@@ -190,19 +232,25 @@ fn missing_inner_annotation_retains_bare_group_and_exact_recovery_position() {
             match example {
                 Example::Control => {
                     observed.check_control(enclosure);
-                    let mut native = Observation::parse(&native_parser, &source);
-                    assert!(native.diagnostics.is_empty(), "{:?}", native.diagnostics);
-                    let native_validation = ErrorCollector::new();
-                    native
-                        .file
-                        .validate_with_alignment(&native_validation, TranscriptName::Anonymous);
+                    let native = Observation::parse(&native_parser, &source);
+                    assert!(
+                        native.diagnostics.diagnostics().is_empty(),
+                        "{:?}",
+                        native.diagnostics
+                    );
+                    let native_validation = native.review.diagnostics();
                     assert!(
                         native_validation.is_empty(),
                         "{:?}",
                         native_validation.to_vec()
                     );
                     native.check_control(enclosure);
-                    assert!(observed.file.semantic_eq(&native.file));
+                    assert!(
+                        observed
+                            .review
+                            .document()
+                            .semantic_eq(native.review.document())
+                    );
                 }
                 Example::MissingAnnotation => {
                     let [BracketedItem::Group(group)] = inner else {

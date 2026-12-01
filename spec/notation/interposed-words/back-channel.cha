@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*CHI:	when I was at home &*MOT:mhm the dog licked me .
+%mor:	sconj|when pron|I-Prs-Nom-S1 aux|be-Fin-Ind-Past-S1 adp|at noun|home det|the-Def-Art noun|dog verb|lick-Fin-Ind-Past pron|I-Prs-Acc-S1 .
+@End

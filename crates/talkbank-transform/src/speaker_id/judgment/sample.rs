@@ -86,7 +86,7 @@ pub fn sample_session(
     let mut groups: Vec<(SpeakerCode, Vec<String>)> = Vec::new();
     let mut index_of: HashMap<SpeakerCode, usize> = HashMap::new();
 
-    for line in chat.lines.as_slice().iter() {
+    for line in chat.lines().as_slice().iter() {
         if let Line::Utterance(u) = line {
             let code = u.main.speaker.clone();
             let idx = match index_of.get(&code) {
@@ -210,6 +210,7 @@ mod tests {
     fn parse_doc(doc: &str) -> ChatFile {
         parse_and_validate(doc, ParseValidateOptions::default())
             .expect("fixture must parse without error")
+            .into_document()
     }
 
     /// Build and parse the canonical 25+25 fixture.
@@ -221,6 +222,20 @@ mod tests {
     // Tests
     // -----------------------------------------------------------------------
 
+    // Test concurrency judgment-sample-isolation: all source and model owners are local; sampling
+    // borrows immutable data and shares no mutable state.
+
+    // Test state judgment-sample-state: each contract owns its native parser-produced donor model
+    // because extraction of actual main and dependent tiers is observed.
+
+    /// Guards: Sampling selects the exact ordered first ten and final ten turns for a speaker.
+    /// Kind: boundary
+    /// Not a type: The sampler partitions the source slice into disjoint head and remaining-tail
+    ///   borrows before constructing output. The retained controls observe its selection and
+    ///   Unicode-prefix policy over actual speech. Twenty-five interleaved CHAT turns must produce
+    ///   counters 0 through 9 then 15 through 24 without middle turns or duplicate overlap.
+    /// State: [judgment-sample-state]
+    /// Concurrency: [judgment-sample-isolation]
     #[test]
     fn samples_head_and_tail_per_speaker() {
         let chat = donor_25_each();
@@ -234,8 +249,27 @@ mod tests {
             20,
             "expected 10 head + 10 tail = 20 utterances for CHI"
         );
+        let expected: Vec<_> = (0..10)
+            .chain(15..25)
+            .map(|i| format!("word{i} one two"))
+            .collect();
+        assert_eq!(
+            chi.utterances
+                .iter()
+                .map(|u| u.0.as_str())
+                .collect::<Vec<_>>(),
+            expected.iter().map(String::as_str).collect::<Vec<_>>()
+        );
     }
 
+    /// Guards: A short speaker history keeps every available turn.
+    /// Kind: boundary
+    /// Not a type: The sampler partitions the source slice into disjoint head and remaining-tail
+    ///   borrows before constructing output. The retained controls observe its selection and
+    ///   Unicode-prefix policy over actual speech. Five parsed turns must yield five samples under
+    ///   the default ten-head ten-tail budget.
+    /// State: [judgment-sample-state]
+    /// Concurrency: [judgment-sample-isolation]
     #[test]
     fn takes_all_when_fewer_than_budget() {
         // 5 utterances per speaker: fewer than head(10) + tail(10) = 20, so
@@ -253,6 +287,14 @@ mod tests {
         );
     }
 
+    /// Guards: Long sampled speech is capped exactly at 500 Unicode scalars.
+    /// Kind: boundary
+    /// Not a type: The sampler partitions the source slice into disjoint head and remaining-tail
+    ///   borrows before constructing output. The retained controls observe its selection and
+    ///   Unicode-prefix policy over actual speech. The overlong native PAR0 turn must reach the cap
+    ///   and the é-crab prefix must retain complete multibyte scalars.
+    /// State: [judgment-sample-state]
+    /// Concurrency: [judgment-sample-isolation]
     #[test]
     fn caps_each_utterance_length() {
         // The first PAR0 utterance in the fixture is padded to >500 chars.
@@ -267,23 +309,21 @@ mod tests {
         // window (index 0). Confirm it is capped.
         let first = &par0.utterances[0];
         assert!(
-            first.0.chars().count() <= 500,
-            "utterance must be capped to at most 500 chars, got {}",
+            first.0.chars().count() == 500,
+            "the long utterance must be capped to exactly 500 chars, got {}",
             first.0.chars().count()
         );
+        assert_eq!(cap_chars("é🦀a", 2), "é🦀");
     }
 
-    #[test]
-    fn is_deterministic() {
-        let chat = donor_25_each();
-        let a = sample_session(&chat, &SpeakerCode::new("CHI"), SampleBudget::default());
-        let b = sample_session(&chat, &SpeakerCode::new("CHI"), SampleBudget::default());
-        assert_eq!(
-            a, b,
-            "two calls with the same input must produce equal output"
-        );
-    }
-
+    /// Guards: The designated anchor precedes earlier-seen donor speakers.
+    /// Kind: boundary
+    /// Not a type: The sampler partitions the source slice into disjoint head and remaining-tail
+    ///   borrows before constructing output. The retained controls observe its selection and
+    ///   Unicode-prefix policy over actual speech. Actual PAR0-first source ordering must be
+    ///   reordered to CHI-first while retaining a usable sample.
+    /// State: [judgment-sample-state]
+    /// Concurrency: [judgment-sample-isolation]
     #[test]
     fn anchor_is_emitted_first() {
         // CHI is the anchor. In the interleaved fixture CHI appears at line 0
@@ -311,6 +351,14 @@ mod tests {
         );
     }
 
+    /// Guards: Speaker samples contain spoken main-tier text without morphology tags.
+    /// Kind: boundary
+    /// Not a type: The sampler partitions the source slice into disjoint head and remaining-tail
+    ///   borrows before constructing output. The retained controls observe its selection and
+    ///   Unicode-prefix policy over actual speech. The parsed dog turn with MOR must retain dog and
+    ///   exclude det n and v tag spellings from the supplied source.
+    /// State: [judgment-sample-state]
+    /// Concurrency: [judgment-sample-isolation]
     #[test]
     fn dependent_tier_content_excluded_from_samples() {
         // A CHI utterance with a %mor dependent tier. The sampled text must

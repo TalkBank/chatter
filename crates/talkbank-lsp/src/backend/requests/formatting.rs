@@ -4,8 +4,6 @@ use tower_lsp::lsp_types::*;
 use crate::backend::documents::{DocumentRevision, RevisionResponse};
 use crate::backend::state::Backend;
 
-use super::context::get_chat_file;
-
 pub(super) async fn handle_formatting(
     backend: &Backend,
     params: DocumentFormattingParams,
@@ -31,16 +29,25 @@ fn formatting_response(
     backend: &Backend,
     revision: &DocumentRevision,
 ) -> Result<Option<Vec<TextEdit>>> {
-    let uri = revision.uri();
-    let doc = revision.source();
-    let chat_file = match get_chat_file(backend, uri, doc) {
-        Ok(file) => file,
-        Err(error) => return Err(tower_lsp::jsonrpc::Error::invalid_params(error.to_string())),
+    // Formatting replaces the editor buffer with the canonical writer's
+    // output, so it takes only a valid transcript: a document with parse or
+    // validation errors is refused (its diagnostics are already published),
+    // and the loss check still guards the valid rewrite.
+    let input = crate::backend::chat_file_cache::ErrorFreeRevision::from_revision(
+        backend,
+        revision.clone(),
+    )
+    .map_err(|error| tower_lsp::jsonrpc::Error::invalid_params(error.to_string()))?;
+    let doc = input.source();
+    let valid = match input.file() {
+        talkbank_model::SharedParsedValidation::Accepted(valid) => valid,
+        talkbank_model::SharedParsedValidation::Rejected(_) => {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                "formatting writes only a valid transcript; fix the reported errors first",
+            ));
+        }
     };
-
-    // A recovered model is useful for read-only features, but serialization
-    // alone does not authorize replacing the editor buffer.
-    let rewrite = talkbank_transform::Rewrite::of(&chat_file, doc)
+    let rewrite = talkbank_transform::Rewrite::of(valid, doc)
         .map_err(|error| tower_lsp::jsonrpc::Error::invalid_params(error.to_string()))?;
     let formatted = rewrite.text();
     if formatted == doc {
@@ -53,7 +60,7 @@ fn formatting_response(
                 line: 0,
                 character: 0,
             },
-            end: crate::backend::utils::offset_to_position(doc, doc.len()),
+            end: input.line_index().offset_to_position(doc.len()),
         },
         new_text: formatted.to_owned(),
     }]))
@@ -78,6 +85,11 @@ mod tests {
         Unsynchronized,
     }
 
+    /// Guards: formatting proposals preserve the canonical reference output and refuse changed, reopened, closed or desynchronized editor sessions.
+    /// Kind: boundary
+    /// Not a type: the proposal owns its source revision, while editor session replacement remains a later external observation at response admission.
+    /// State: a local backend and whitespace-only derivative of the embedded reference exercise the real formatting adapter and retained proposal.
+    /// Concurrency: deterministic session replacements occur synchronously, with no filesystem or subprocess resources.
     #[test]
     fn formatting_proposals_require_the_producing_open_revision() {
         let (service, _socket) = tower_lsp::LspService::new(Backend::new);
@@ -92,10 +104,11 @@ mod tests {
         ] {
             backend.documents.insert(
                 uri.clone(),
-                DocumentSession::Synchronized(Arc::new(OpenDocument {
-                    source: Arc::clone(&source),
-                    version: 1,
-                })),
+                DocumentSession::Synchronized(Arc::new(OpenDocument::new(
+                    uri.clone(),
+                    Arc::clone(&source),
+                    1,
+                ))),
             );
             let current = prepare_formatting(backend, &uri).unwrap().unwrap();
             let edits = current.finish(backend).unwrap().unwrap();
@@ -106,20 +119,22 @@ mod tests {
                 Replacement::Changed => {
                     backend.documents.insert(
                         uri.clone(),
-                        DocumentSession::Synchronized(Arc::new(OpenDocument {
-                            source: Arc::from(SOURCE),
-                            version: 2,
-                        })),
+                        DocumentSession::Synchronized(Arc::new(OpenDocument::new(
+                            uri.clone(),
+                            Arc::from(SOURCE),
+                            2,
+                        ))),
                     );
                 }
                 Replacement::Reopened => {
                     backend.documents.remove(&uri);
                     backend.documents.insert(
                         uri.clone(),
-                        DocumentSession::Synchronized(Arc::new(OpenDocument {
-                            source: Arc::clone(&source),
-                            version: 1,
-                        })),
+                        DocumentSession::Synchronized(Arc::new(OpenDocument::new(
+                            uri.clone(),
+                            Arc::clone(&source),
+                            1,
+                        ))),
                     );
                 }
                 Replacement::Closed => {

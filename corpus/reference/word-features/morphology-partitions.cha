@@ -1,0 +1,15 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+@Comment:	Morphology preserves comma and tag positions for GRA, alongside restored and unknown words.
+*CHI:	see , here ‡ Mom .
+%mor:	v|see cm|cm adv|here punct|‡ n|Mom .
+%gra:	1|0|ROOT 2|1|PUNCT 3|1|ADVMOD 4|1|PUNCT 5|1|VOCATIVE 6|1|PUNCT
+*CHI:	I wan(t) thi:s .
+%mor:	pro|I v|want pro|this .
+%gra:	1|2|NSUBJ 2|0|ROOT 3|2|OBJ 4|2|PUNCT
+*CHI:	xxx .
+@End

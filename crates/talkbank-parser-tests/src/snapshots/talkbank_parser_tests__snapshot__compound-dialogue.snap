@@ -1,0 +1,453 @@
+---
+source: crates/talkbank-parser-tests/src/snapshot.rs
+expression: snapshot
+---
+{
+  "lines": [
+    {
+      "header": {
+        "type": "utf8"
+      },
+      "line_type": "header"
+    },
+    {
+      "header": {
+        "type": "begin"
+      },
+      "line_type": "header"
+    },
+    {
+      "header": {
+        "codes": [
+          "eng"
+        ],
+        "type": "languages"
+      },
+      "line_type": "header"
+    },
+    {
+      "header": {
+        "entries": [
+          {
+            "details": {
+              "name": null,
+              "role": "Target_Child",
+              "state": "complete"
+            },
+            "speaker_code": "CHI"
+          },
+          {
+            "details": {
+              "name": null,
+              "role": "Mother",
+              "state": "complete"
+            },
+            "speaker_code": "MOT"
+          }
+        ],
+        "type": "participants"
+      },
+      "line_type": "header"
+    },
+    {
+      "header": {
+        "corpus": "sample",
+        "language": [
+          "eng"
+        ],
+        "role": "Target_Child",
+        "speaker": "CHI",
+        "type": "id"
+      },
+      "line_type": "header"
+    },
+    {
+      "header": {
+        "corpus": "sample",
+        "language": [
+          "eng"
+        ],
+        "role": "Mother",
+        "speaker": "MOT",
+        "type": "id"
+      },
+      "line_type": "header"
+    },
+    {
+      "header": {
+        "content": {
+          "segments": [
+            {
+              "text": "Two speakers exchange compound words and retain their own morphological graphs.",
+              "type": "text"
+            }
+          ]
+        },
+        "type": "comment"
+      },
+      "line_type": "header"
+    },
+    {
+      "dependent_tiers": [
+        {
+          "data": {
+            "items": [
+              {
+                "main": {
+                  "lemma": "can",
+                  "pos": "aux"
+                }
+              },
+              {
+                "main": {
+                  "lemma": "you",
+                  "pos": "pro"
+                }
+              },
+              {
+                "main": {
+                  "lemma": "find",
+                  "pos": "v"
+                }
+              },
+              {
+                "main": {
+                  "lemma": "the",
+                  "pos": "det"
+                }
+              },
+              {
+                "main": {
+                  "lemma": "toolbox",
+                  "pos": "n"
+                }
+              }
+            ],
+            "terminator": {
+              "type": "question"
+            },
+            "tier_type": "Mor"
+          },
+          "type": "Mor"
+        },
+        {
+          "data": {
+            "relations": [
+              {
+                "head": 3,
+                "index": 1,
+                "relation": "AUX"
+              },
+              {
+                "head": 3,
+                "index": 2,
+                "relation": "NSUBJ"
+              },
+              {
+                "head": 0,
+                "index": 3,
+                "relation": "ROOT"
+              },
+              {
+                "head": 5,
+                "index": 4,
+                "relation": "DET"
+              },
+              {
+                "head": 3,
+                "index": 5,
+                "relation": "OBJ"
+              },
+              {
+                "head": 3,
+                "index": 6,
+                "relation": "PUNCT"
+              }
+            ],
+            "tier_type": "Gra"
+          },
+          "type": "Gra"
+        }
+      ],
+      "line_type": "utterance",
+      "main": {
+        "content": {
+          "content": [
+            {
+              "cleaned_text": "can",
+              "content": [
+                {
+                  "content": "can",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "can",
+              "type": "word"
+            },
+            {
+              "cleaned_text": "you",
+              "content": [
+                {
+                  "content": "you",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "you",
+              "type": "word"
+            },
+            {
+              "cleaned_text": "find",
+              "content": [
+                {
+                  "content": "find",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "find",
+              "type": "word"
+            },
+            {
+              "cleaned_text": "the",
+              "content": [
+                {
+                  "content": "the",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "the",
+              "type": "word"
+            },
+            {
+              "cleaned_text": "toolbox",
+              "content": [
+                {
+                  "content": "tool",
+                  "type": "text"
+                },
+                {
+                  "content": {},
+                  "type": "compound_marker"
+                },
+                {
+                  "content": "box",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "tool+box",
+              "type": "word"
+            }
+          ],
+          "terminator": {
+            "type": "question"
+          }
+        },
+        "speaker": "MOT"
+      }
+    },
+    {
+      "dependent_tiers": [
+        {
+          "data": {
+            "items": [
+              {
+                "main": {
+                  "lemma": "I",
+                  "pos": "pro"
+                }
+              },
+              {
+                "main": {
+                  "features": [
+                    "Past"
+                  ],
+                  "lemma": "find",
+                  "pos": "v"
+                }
+              },
+              {
+                "main": {
+                  "lemma": "the",
+                  "pos": "det"
+                }
+              },
+              {
+                "main": {
+                  "lemma": "paintbrush",
+                  "pos": "n"
+                }
+              }
+            ],
+            "terminator": {
+              "type": "period"
+            },
+            "tier_type": "Mor"
+          },
+          "type": "Mor"
+        },
+        {
+          "data": {
+            "relations": [
+              {
+                "head": 2,
+                "index": 1,
+                "relation": "NSUBJ"
+              },
+              {
+                "head": 0,
+                "index": 2,
+                "relation": "ROOT"
+              },
+              {
+                "head": 4,
+                "index": 3,
+                "relation": "DET"
+              },
+              {
+                "head": 2,
+                "index": 4,
+                "relation": "OBJ"
+              },
+              {
+                "head": 2,
+                "index": 5,
+                "relation": "PUNCT"
+              }
+            ],
+            "tier_type": "Gra"
+          },
+          "type": "Gra"
+        }
+      ],
+      "line_type": "utterance",
+      "main": {
+        "content": {
+          "content": [
+            {
+              "cleaned_text": "I",
+              "content": [
+                {
+                  "content": "I",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "I",
+              "type": "word"
+            },
+            {
+              "cleaned_text": "found",
+              "content": [
+                {
+                  "content": "found",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "found",
+              "type": "word"
+            },
+            {
+              "cleaned_text": "the",
+              "content": [
+                {
+                  "content": "the",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "the",
+              "type": "word"
+            },
+            {
+              "cleaned_text": "paintbrush",
+              "content": [
+                {
+                  "content": "paint",
+                  "type": "text"
+                },
+                {
+                  "content": {},
+                  "type": "compound_marker"
+                },
+                {
+                  "content": "brush",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "paint+brush",
+              "type": "word"
+            }
+          ],
+          "terminator": {
+            "type": "period"
+          }
+        },
+        "speaker": "CHI"
+      }
+    },
+    {
+      "dependent_tiers": [
+        {
+          "data": {
+            "items": [
+              {
+                "main": {
+                  "lemma": "thanks",
+                  "pos": "co"
+                }
+              }
+            ],
+            "terminator": {
+              "type": "exclamation"
+            },
+            "tier_type": "Mor"
+          },
+          "type": "Mor"
+        },
+        {
+          "data": {
+            "relations": [
+              {
+                "head": 0,
+                "index": 1,
+                "relation": "ROOT"
+              },
+              {
+                "head": 1,
+                "index": 2,
+                "relation": "PUNCT"
+              }
+            ],
+            "tier_type": "Gra"
+          },
+          "type": "Gra"
+        }
+      ],
+      "line_type": "utterance",
+      "main": {
+        "content": {
+          "content": [
+            {
+              "cleaned_text": "thanks",
+              "content": [
+                {
+                  "content": "thanks",
+                  "type": "text"
+                }
+              ],
+              "raw_text": "thanks",
+              "type": "word"
+            }
+          ],
+          "terminator": {
+            "type": "exclamation"
+          }
+        },
+        "speaker": "MOT"
+      }
+    },
+    {
+      "header": {
+        "type": "end"
+      },
+      "line_type": "header"
+    }
+  ]
+}

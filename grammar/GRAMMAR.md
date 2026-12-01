@@ -162,9 +162,9 @@ of `rest_of_line` and `continuation`, so a multi-line value such as
 	Building A
 ```
 
-parses as one `free_text` node. Spaces after a header or tier separator are a
-distinct `sep_trailing_space` node, so they can be diagnosed (E758) and dropped
-on serialization instead of becoming content.
+parses as one `free_text` node. Spaces and further tabs after a header or tier
+separator's tab are a distinct `sep_trailing_space` node: extra whitespace,
+never content and never an error, dropped on serialization.
 
 ## Precedence
 
@@ -180,11 +180,10 @@ rationale with historical observations, not a proof over every parser state.
 ### From CST to validated model
 
 1. **tree-sitter** parses CHAT source into a CST with this grammar.
-2. **Generated typed traversal** (`crates/talkbank-parser/src/generated_traversal.rs`
-   and the C metadata bridge in `bindings/rust/`) gives the parser typed access
-   to each node's children. It is regenerated from the grammar contract
-   (`src/grammar-contract.json`, written by the pinned Tree-sitter build) by
-   the pinned traversal recipe, never edited by hand.
+2. **Generated deterministic views** (`crates/talkbank-parser/src/generated_views.rs`)
+   carry each placed child's checked source slice. The pinned traversal recipe
+   regenerates the module from `src/grammar.json` and `src/node-types.json`,
+   written by the pinned upstream Tree-sitter release.
 3. **`talkbank-parser`** lowers the typed CST into a `ChatFile` and reports
    recovery nodes as diagnostics.
 4. **`talkbank-model`** validates the model (error codes, cross-tier alignment).
@@ -196,8 +195,7 @@ The independent re2c backend (`talkbank-parser-re2c`) does not use this grammar.
 ### Generated consumers
 
 `src/node-types.json` and the Rust node-kind constants in
-`crates/talkbank-parser/src/node_types.rs` are generated, as are the traversal,
-metadata bridge and conformance inventory. `just regen` (from the repository
+`crates/talkbank-parser/src/node_types.rs` are generated alongside the standalone views. `just regen` (from the repository
 root) regenerates all of them in dependency order; the ownership table in
 [grammar agent guidance](AGENTS.md#source-and-output-ownership) names the
 owner of each file.
@@ -213,15 +211,19 @@ Additional query families (folds, indents, text objects) remain post-v1 work.
 
 Every addition follows the [Grammar Workflow](../book/src/contributing/grammar-workflow.md):
 edit `grammar.js`, run `just regen`, review the generated changes, add typed
-lowering in `talkbank-parser`, and add authored examples under `spec/constructs/`
-or `spec/errors/`. The grammar-level steps for common cases are:
+lowering in `talkbank-parser`, and add authored examples under `spec/notation/`
+or `spec/rules/`. The grammar-level steps for common cases are:
 
 ### New header
 
 1. Add a prefix token with the other prefixes, for example
    `my_header_prefix: $ => token('@MyHeader')`.
 2. Add a header rule in the usual shape,
-   `seq($.my_header_prefix, $.header_sep, content, $.newline)`.
+   `seq($.my_header_prefix, $.header_sep, content, $.newline)`. A header
+   whose content is a value with its own grammar (not `free_text`) uses
+   `$.value_header_sep` instead, so its value may begin on a continuation
+   line; then add its kind to `LeadingContinuation::BeforeValue` in the re2c
+   header reader (`crates/talkbank-parser-re2c/src/parser/file/headers.rs`).
 3. Add it to the `header` supertype choice. Until then, `unsupported_header`
    recognizes the line.
 

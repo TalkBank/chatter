@@ -13,8 +13,7 @@ test that needs CHAT text turned into a model belongs. `tests/integration/`
 is a single integration binary of many modules (spec-derived corpora,
 fragment contracts, recovery, diagnostics, transform corpora, public error
 types); `tests/check_parity/` holds the closed CHECK assessment manifest;
-`tests/error_corpus/` and `tests/parser_suite/` are the generated spec
-fixtures and the parser suite. `src/` holds the gates, the conformance
+`tests/parser_suite/` is the parser suite. `src/` holds the gates, the conformance
 inventory, snapshot and fixture helpers, and the `from_source` builders that
 turn reference text into models for other tests.
 Reference: [testing](../../book/src/contributing/testing.md),
@@ -26,9 +25,12 @@ Reference: [testing](../../book/src/contributing/testing.md),
 - A test over a parsed model goes here, named for the contract it pins
   (`*_from_source.rs`, `*_corpus.rs`). A test over a value no parser produces
   stays with the type that admits it, in its own crate.
-- Inputs come from `spec/` examples (lowered to fixtures by `just regen`) and
-  `corpus/reference/`; never an ad hoc `.cha`. Every error code tests through
-  `spec/errors/`. A re2c-versus-tree-sitter divergence is a missing spec.
+- Inputs come from `spec/` examples (standalone files under `spec/rules/`,
+  `spec/notation/` and `spec/gallery/`, read through
+  `repo_paths::spec_example` or `example_claims::every_committed_example`)
+  and `corpus/reference/`; never an ad hoc `.cha`. Every error code tests
+  through its `spec/rules/<CODE>/` page. A re2c-versus-tree-sitter
+  divergence is a missing spec.
 - A test that would pass by stating its input twice (building the AST it then
   judges) is what the fabricated-AST ratchet exists to refuse; parse the
   input instead.
@@ -52,7 +54,7 @@ Three gates are ratchets with reviewed baselines held in a `const`:
 | `fabricated_ast` | `CEILING` per crate | `new_unchecked` and `from_checked_literal` in code, not comments or strings |
 | `fabricated_ast` | `PARSER_UNLOCATED_CEILING` | production `Location::Unlocated` in the parser crates (tree-sitter 0; re2c measured), text before the first `#[cfg(test)]` |
 | `content_catch_alls` | `UNPROTECTED` | content-enum `_ =>` arms in files not yet under the wildcard lint |
-| `error_code_demonstration` | `UNDEMONSTRATED` | codes whose own spec file does not demonstrate them |
+| `error_code_demonstration` | `UNDEMONSTRATED` | implemented codes no claim the example harness holds names |
 
 A ratchet fails in both directions: above the ceiling is a regression, below
 it is unbanked progress, and a row for a crate the walk never saw is a

@@ -39,6 +39,13 @@ Choose checks deliberately for the changed behavior and retain final candidate
 evidence. These tiers describe scope, not automatic per-commit gates. Follow the
 repository's contributor and publication workflow.
 
+For [packaged target qualification](ci-and-release.md#qualifying-packaged-targets),
+retain the installer digest and inspect the installed bundle's version and
+architecture before launching it. Exercise launch and a representative
+validation in the target desktop runtime. Record update checks and
+installation separately from app execution so each result is bound to the
+artifact and boundary it actually exercised.
+
 ## Release-facing behavioral contracts
 
 The desktop links the same validation engine as the CLI. Keep CHAT semantics in
@@ -82,6 +89,43 @@ notification and status bar. Regression tests exercise failure statuses without
 diagnostics, warning visibility, cancellation, empty populations and success.
 When adding a new wire status, update the exhaustive projection, not a second
 component-local classification.
+
+### Session admission and reusable stream observations
+
+`ValidationSessions<C>` binds pending and running leases to one cancellation
+capability. Production selects `Canceller`, while the finite `ScriptedRunner`
+uses an owned atomic cancellation observation. Both enter the same consuming
+admission transition. Pointer-identity compare-and-swap decides whether startup
+still owns the selected slot. Replaced startup cancels its produced runner.
+A stale event retains its producer's run identity, and dropping that producer's
+lease can release only its own selection.
+
+```mermaid
+flowchart TD
+    Request[Nonempty request identity] --> Pending[PendingValidation holds selected lease]
+    Native[Native runner and Canceller] --> Produced[StartedValidation owns stream and control]
+    Double[Scripted stream and recorded cancellation] --> Produced
+    Pending --> Admit{Consume lease and produced stream}
+    Produced --> Admit
+    Admit -->|Still selected| Running[RunningValidation holds lease and stream]
+    Admit -->|Replaced or cancelled| Cancel[Cancel produced runner]
+    Running --> Events[Envelope retains producer run identity]
+    Running --> Drop[Drop releases only the matching selected lease]
+```
+
+The native bridge collector admits a `CompletedRun` only after observing the
+complete discovery/start/finish sequence, unique file completions and agreement
+with the runner's final statistics. It retains the events and computes a typed
+summary once. Read-only corpus checks share this immutable observation. Native
+cache directories stay owned through stream completion, and discovery failures
+refuse the fixture population. Severity decisions use the `Severity` enum
+directly. JSON spelling is exercised by the wire contract.
+
+The session-selection matrix uses in-memory channels and the cancellation
+double. Runtime startup, SQLite persistence, changing file bytes, Unicode paths,
+actual serialization and durable report publication have their native adapter
+contracts. The runtime startup journey drains completion before releasing its
+cache directory.
 
 ### Update lifecycle
 
@@ -205,7 +249,7 @@ cargo test -p chatter-desktop --lib validation_session
 | Test | What it verifies |
 |------|-----------------|
 | `apps/chatter-desktop/tests/unit/validationRunner.test.cjs` | Run-scoped events and cancellation, pending listener/startup disposal, startup ordering and retry, and exactly-once listener cleanup |
-| `validation_session::tests` | Runtime-entered pending/running ownership, stale cancellation/completion, scoped event envelopes and required nonempty run identity; these are headless boundaries, not native UI observations |
+| `validation_session::tests` | Typed scripted pending/running ownership, recorded cancellation, stale lease cleanup, scoped event envelopes and JSON admission of required nonempty run identity |
 | `apps/chatter-desktop/tests/unit/validationState.test.cjs` | Validation reducer computes relative file names and merges diagnostics/status immutably |
 | `reference_corpus_no_hard_errors` | every file under `corpus/reference/` produces zero `Severity::Error` (warnings allowed) |
 | `event_lifecycle_has_correct_sequence` | Discovering → Started → FileComplete×N → Finished ordering |
@@ -237,12 +281,12 @@ fn my_scenario() {
 Error rendering is server-side. Each `FrontendDiagnostic` carries two
 renderings:
 
-- **`rendered_html`**: `render_error_with_miette_with_source_colored()` produces
-  ANSI-colored text, `ansi-to-html` converts it to HTML `<span style="...">`.
-  The frontend displays it in a `<pre>` block via `dangerouslySetInnerHTML`.
-  This guarantees identical output to the CLI.
-- **`rendered_text`**: `render_error_with_miette_with_source()` produces plain
-  text (no ANSI codes) for clean clipboard copy-paste.
+- **`rendered_html`** comes from the renderer's ANSI text after conversion
+  by `ansi-to-html`. The frontend displays this HTML in a `<pre>` block.
+- **`rendered_text`** carries the console-style render for clipboard copy.
+
+`render_text_and_ansi_diagnostics` provides both forms from the same projection.
+The console uses `render_text_diagnostics` and the same source admission.
 
 The `rendered_html_present_for_errors` integration test verifies that every
 error diagnostic includes non-empty HTML containing miette box-drawing
@@ -390,6 +434,27 @@ above; passing a DOM assertion after a delay is not a validation receipt.
 **Current macOS coverage:** use the Rust integration tests (Tier 2) and explicit
 native smoke evidence. Do not infer native coverage from browser or transport
 doubles. The service-based option below has not been adopted or verified here.
+
+### Planned UI review
+
+The desktop UI has a planned workflow, accessibility and presentation review.
+Start from the current native app and representative tasks such as selecting
+input, reading and filtering diagnostics, navigating source, revalidating,
+cancelling and exporting results. Use the visible problems to prepare a reviewable design and identify suitable
+implementation changes in the existing components and tooling.
+
+Review keyboard navigation and focus return, accessible names and status
+announcements, contrast and zoom, information hierarchy, window resizing and
+large result populations. Use real selected-file and diagnostic workflows to
+judge density and navigation. The TUI's functional parity requirements and the
+shared diagnostic renderer supply the behavior contract.
+
+Preserve the existing capability-first runtime seam and make legal run phases
+explicit in types. Carry selected input, run identity, settings and completed
+results through transitions. Stateful component controls should use admitted
+observations or typed capability doubles, with focused native contracts for IPC,
+file dialogs and the actual webview. Native workflow observations and rendered
+component checks each qualify their own boundary.
 
 ### Automation follow-up: evaluation, not implementation
 

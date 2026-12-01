@@ -6,9 +6,11 @@
 //! The `kind` accessor normalizes user-defined labels so `%xfoo` tiers do not
 //! collide with standard names.
 //!
-//! Reference: <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! Reference: <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use super::DependentTier;
+use crate::generated::dependent_tier_labels::StandardDependentTierKind;
+use crate::generated::phon_tier_labels::PhonTierKind;
 
 /// Borrowed identity of a dependent-tier slot, independent of parse success.
 ///
@@ -28,10 +30,10 @@ fn declares_nothing_text(content: Option<&str>) -> bool {
 
 impl DependentTier {
     /// Structured text payload and its enclosing diagnostic location.
-    pub(crate) fn bullet_content(&self) -> Option<(&super::BulletContent, crate::Location)> {
+    pub(crate) const fn bullet_content(&self) -> Option<(&super::BulletContent, crate::Location)> {
         match self {
             Self::Act(tier) => Some((&tier.content, tier.location)),
-            Self::Cod(tier) => Some((&tier.content, tier.location)),
+            Self::Cod(tier) => Some((tier.content(), tier.location)),
             Self::Add(tier) => Some((&tier.content, tier.location)),
             Self::Com(tier) => Some((&tier.content, tier.location)),
             Self::Exp(tier) => Some((&tier.content, tier.location)),
@@ -46,8 +48,10 @@ impl DependentTier {
             | Self::UnparsedSin(_)
             | Self::UnparsedWor(_)
             | Self::UnparsedPhoaln(_)
-            | Self::UnparsedText(_)
-            | Self::UnparsedXphoint(_)
+            | Self::UnparsedModsyl(_)
+            | Self::UnparsedPhosyl(_)
+            | Self::UnreadableText(_)
+            | Self::UnparsedPhoint(_)
             | Self::Mor(_)
             | Self::Gra(_)
             | Self::Pho(_)
@@ -63,7 +67,7 @@ impl DependentTier {
             | Self::Modsyl(_)
             | Self::Phosyl(_)
             | Self::Phoaln(_)
-            | Self::Xphoint(_)
+            | Self::Phoint(_)
             | Self::Gls(_)
             | Self::Ort(_)
             | Self::Par(_)
@@ -74,24 +78,44 @@ impl DependentTier {
         }
     }
 
-    /// One exhaustive owner for raw recovery and the alignment trust it withdraws.
-    pub(crate) fn unparsed_recovery(&self) -> Option<super::unparsed::UnparsedRecovery<'_>> {
+    /// Whether this tier is a line its parser could not read: a structured
+    /// tier retained as raw source, or an unreadable-text marker. A document
+    /// holding one is not error-free.
+    ///
+    /// A refused Phon companion is not one: its line parsed as CHAT, and the
+    /// Phon section grammar's refusal is a validation finding (the parser
+    /// reports nothing for it), so an error-free parse may hold one. It
+    /// keeps its whole line and is written back unchanged.
+    pub(crate) const fn is_parse_recovery(&self) -> bool {
         use super::unparsed::UnparsedRecovery;
-        use crate::model::ParseHealthTier;
+        match self.unparsed_recovery() {
+            Some(UnparsedRecovery::Aligned(..) | UnparsedRecovery::UnreadableText) => true,
+            Some(UnparsedRecovery::PhonCompanion(_)) | None => false,
+        }
+    }
+
+    /// One exhaustive owner for raw recovery and the alignment trust it withdraws.
+    pub(crate) const fn unparsed_recovery(&self) -> Option<super::unparsed::UnparsedRecovery<'_>> {
+        use super::unparsed::UnparsedRecovery;
         match self {
-            Self::UnparsedText(text) => Some(UnparsedRecovery::Text(text.raw())),
-            Self::UnparsedMor(raw) => Some(UnparsedRecovery::Aligned(ParseHealthTier::Mor, raw)),
-            Self::UnparsedGra(raw) => Some(UnparsedRecovery::Aligned(ParseHealthTier::Gra, raw)),
-            Self::UnparsedPho(raw) => Some(UnparsedRecovery::Aligned(ParseHealthTier::Pho, raw)),
-            Self::UnparsedMod(raw) => Some(UnparsedRecovery::Aligned(ParseHealthTier::Mod, raw)),
-            Self::UnparsedSin(raw) => Some(UnparsedRecovery::Aligned(ParseHealthTier::Sin, raw)),
-            Self::UnparsedWor(raw) => Some(UnparsedRecovery::Aligned(ParseHealthTier::Wor, raw)),
-            Self::UnparsedPhoaln(raw) => {
-                Some(UnparsedRecovery::Aligned(ParseHealthTier::Phoaln, raw))
-            }
-            Self::UnparsedXphoint(raw) => {
-                Some(UnparsedRecovery::Aligned(ParseHealthTier::Xphoint, raw))
-            }
+            // An unreadable text tier keeps no line: its one E316 was
+            // reported when it was judged, and a text tier has no alignment
+            // domain to withdraw, but it is still recovery.
+            Self::UnreadableText(_) => Some(UnparsedRecovery::UnreadableText),
+            // A structured tier's retained line names its alignment domain
+            // by its label type, so no arm can name another tier's.
+            Self::UnparsedMor(raw) => Some(raw.recovery()),
+            Self::UnparsedGra(raw) => Some(raw.recovery()),
+            Self::UnparsedPho(raw) => Some(raw.recovery()),
+            Self::UnparsedMod(raw) => Some(raw.recovery()),
+            Self::UnparsedSin(raw) => Some(raw.recovery()),
+            Self::UnparsedWor(raw) => Some(raw.recovery()),
+            // A refused companion's health domain is read from the relation
+            // its payload type carries, so no arm can name another tier's.
+            Self::UnparsedPhoaln(refused) => Some(refused.recovery()),
+            Self::UnparsedModsyl(refused) => Some(refused.recovery()),
+            Self::UnparsedPhosyl(refused) => Some(refused.recovery()),
+            Self::UnparsedPhoint(refused) => Some(refused.recovery()),
             Self::Mor(_)
             | Self::Gra(_)
             | Self::Pho(_)
@@ -116,7 +140,7 @@ impl DependentTier {
             | Self::Modsyl(_)
             | Self::Phosyl(_)
             | Self::Phoaln(_)
-            | Self::Xphoint(_)
+            | Self::Phoint(_)
             | Self::Gls(_)
             | Self::Ort(_)
             | Self::Par(_)
@@ -179,25 +203,28 @@ impl DependentTier {
             Self::Act(t) => t.is_empty(),
             Self::Cod(t) => t.is_empty(),
 
-            // The five that finished the widening on 2026-08-16. They have
-            // free-text grammar bodies exactly as every tier above does, so
-            // E756's rule always reached them; they were excluded for one day
-            // only because no payload here could yet SAY it was empty.
-            // `TimTier` grew an `Empty` variant (its two content variants both
-            // hold a `NonEmptyString`, so emptiness needed a state, not a
-            // field), while the three Phon tiers derive `is_empty` from the
-            // word or group count they already reported.
+            // These have free-text grammar bodies exactly as every tier above
+            // does, so E756's rule reaches them too. Each says "empty" with
+            // a state of its own: `TimTier` has an `Empty` variant (its two
+            // content variants both hold a `NonEmptyString`, so emptiness
+            // is a state, not a field), and the Phon tiers hold their body
+            // as `PhonTierBody`, whose `Empty` state is this answer.
             Self::Tim(t) => declares_nothing_text(t.declared_content()),
-            Self::Modsyl(t) | Self::Phosyl(t) => t.is_empty(),
+            Self::Modsyl(t) => t.is_empty(),
+            Self::Phosyl(t) => t.is_empty(),
             Self::Phoaln(t) => t.is_empty(),
-            Self::Xphoint(t) => t.is_empty(),
+            Self::Phoint(t) => t.is_empty(),
 
             // Structured tiers: the grammar body is not free text
             // (`mor_contents`, `gra_contents`, `pho_groups`, `sin_groups`,
             // `wor_tier_body`), so a tier with no payload fails earlier and
             // more specifically than "you declared nothing".
-            Self::Mor(_) | Self::Gra(_) | Self::Pho(_) | Self::Mod(_) | Self::Sin(_) => false,
-            Self::Wor(_)
+            Self::Mor(_)
+            | Self::Gra(_)
+            | Self::Pho(_)
+            | Self::Mod(_)
+            | Self::Sin(_)
+            | Self::Wor(_)
             | Self::UnparsedMor(_)
             | Self::UnparsedGra(_)
             | Self::UnparsedPho(_)
@@ -205,16 +232,17 @@ impl DependentTier {
             | Self::UnparsedSin(_)
             | Self::UnparsedWor(_)
             | Self::UnparsedPhoaln(_)
-            | Self::UnparsedText(_)
-            | Self::UnparsedXphoint(_) => false,
-
+            | Self::UnparsedModsyl(_)
+            | Self::UnparsedPhosyl(_)
+            | Self::UnreadableText(_)
+            | Self::UnparsedPhoint(_)
+            | Self::Unsupported(_) => false,
             // NOT a structured tier: `Unsupported` holds the same
             // `Option<RecoveryText>` payload as `UserDefined` above, and its
             // body IS free text. It answers `false` for a different reason,
             // which is why it gets its own arm: E605 already rejects the tier
             // for having a name chatter does not know, and reporting E756 as
             // well would be a second code about the same unusable line.
-            Self::Unsupported(_) => false,
         }
     }
 
@@ -229,43 +257,21 @@ impl DependentTier {
     #[must_use]
     pub fn map_location(self, project: impl FnOnce(crate::Span) -> crate::Span) -> Self {
         match self {
-            Self::UnparsedText(t) => Self::UnparsedText(t.map_location(project)),
+            Self::UnreadableText(t) => Self::UnreadableText(t.map_location(project)),
             Self::Mor(mut t) => {
                 t.location = t.location.map(project);
                 Self::Mor(t)
             }
-            Self::UnparsedMor(mut t) => {
-                t.location = t.location.map(project);
-                Self::UnparsedMor(t)
-            }
-            Self::UnparsedGra(mut t) => {
-                t.location = t.location.map(project);
-                Self::UnparsedGra(t)
-            }
-            Self::UnparsedPho(mut t) => {
-                t.location = t.location.map(project);
-                Self::UnparsedPho(t)
-            }
-            Self::UnparsedMod(mut t) => {
-                t.location = t.location.map(project);
-                Self::UnparsedMod(t)
-            }
-            Self::UnparsedSin(mut t) => {
-                t.location = t.location.map(project);
-                Self::UnparsedSin(t)
-            }
-            Self::UnparsedWor(mut t) => {
-                t.location = t.location.map(project);
-                Self::UnparsedWor(t)
-            }
-            Self::UnparsedPhoaln(mut t) => {
-                t.location = t.location.map(project);
-                Self::UnparsedPhoaln(t)
-            }
-            Self::UnparsedXphoint(mut t) => {
-                t.location = t.location.map(project);
-                Self::UnparsedXphoint(t)
-            }
+            Self::UnparsedMor(t) => Self::UnparsedMor(t.map_location(project)),
+            Self::UnparsedGra(t) => Self::UnparsedGra(t.map_location(project)),
+            Self::UnparsedPho(t) => Self::UnparsedPho(t.map_location(project)),
+            Self::UnparsedMod(t) => Self::UnparsedMod(t.map_location(project)),
+            Self::UnparsedSin(t) => Self::UnparsedSin(t.map_location(project)),
+            Self::UnparsedWor(t) => Self::UnparsedWor(t.map_location(project)),
+            Self::UnparsedPhoaln(t) => Self::UnparsedPhoaln(t.map_location(project)),
+            Self::UnparsedModsyl(t) => Self::UnparsedModsyl(t.map_location(project)),
+            Self::UnparsedPhosyl(t) => Self::UnparsedPhosyl(t.map_location(project)),
+            Self::UnparsedPhoint(t) => Self::UnparsedPhoint(t.map_location(project)),
             Self::Gra(mut t) => {
                 t.location = t.location.map(project);
                 Self::Gra(t)
@@ -358,9 +364,9 @@ impl DependentTier {
                 t.location = t.location.map(project);
                 Self::Phoaln(t)
             }
-            Self::Xphoint(mut t) => {
+            Self::Phoint(mut t) => {
                 t.location = t.location.map(project);
-                Self::Xphoint(t)
+                Self::Phoint(t)
             }
             Self::Gls(mut t) => {
                 t.location = t.location.map(project);
@@ -402,6 +408,7 @@ impl DependentTier {
     }
 
     /// Identity shared by parsed and recovery payloads of the same tier slot.
+    #[must_use]
     pub fn key(&self) -> DependentTierKey<'_> {
         DependentTierKey(self.kind())
     }
@@ -413,92 +420,98 @@ impl DependentTier {
     /// the leading `x`), preserving `%x*` namespace semantics. Callers should
     /// prefer this helper over ad-hoc pattern matching when building maps or
     /// duplicate-detection keys.
+    #[must_use]
     pub fn kind(&self) -> &str {
         match self {
-            DependentTier::UnparsedText(t) => t.label(),
-            DependentTier::Mor(_) | DependentTier::UnparsedMor(_) => "mor",
-            DependentTier::Gra(_) | DependentTier::UnparsedGra(_) => "gra",
-            DependentTier::Pho(_) | DependentTier::UnparsedPho(_) => "pho",
-            DependentTier::Mod(_) | DependentTier::UnparsedMod(_) => "mod",
-            DependentTier::Sin(_) | DependentTier::UnparsedSin(_) => "sin",
-            DependentTier::Act(_) => "act",
-            DependentTier::Cod(_) => "cod",
-            DependentTier::Add(_) => "add",
-            DependentTier::Com(_) => "com",
-            DependentTier::Exp(_) => "exp",
-            DependentTier::Gpx(_) => "gpx",
-            DependentTier::Int(_) => "int",
-            DependentTier::Sit(_) => "sit",
-            DependentTier::Spa(_) => "spa",
-            DependentTier::Alt(_) => "alt",
-            DependentTier::Coh(_) => "coh",
-            DependentTier::Def(_) => "def",
-            DependentTier::Eng(_) => "eng",
-            DependentTier::Err(_) => "err",
-            DependentTier::Fac(_) => "fac",
-            DependentTier::Flo(_) => "flo",
-            DependentTier::Modsyl(_) => "modsyl",
-            DependentTier::Phosyl(_) => "phosyl",
-            DependentTier::Phoaln(_) | DependentTier::UnparsedPhoaln(_) => "phoaln",
-            DependentTier::Xphoint(_) | DependentTier::UnparsedXphoint(_) => "xphoint",
-            DependentTier::Gls(_) => "gls",
-            DependentTier::Ort(_) => "ort",
-            DependentTier::Par(_) => "par",
-            DependentTier::Tim(_) => "tim",
-            DependentTier::Wor(_) | DependentTier::UnparsedWor(_) => "wor",
+            Self::UnreadableText(t) => t.label(),
+            Self::Mor(_) | Self::UnparsedMor(_) => StandardDependentTierKind::Mor.key(),
+            Self::Gra(_) | Self::UnparsedGra(_) => StandardDependentTierKind::Gra.key(),
+            Self::Pho(_) | Self::UnparsedPho(_) => StandardDependentTierKind::Pho.key(),
+            Self::Mod(_) | Self::UnparsedMod(_) => StandardDependentTierKind::Mod.key(),
+            Self::Sin(_) | Self::UnparsedSin(_) => StandardDependentTierKind::Sin.key(),
+            Self::Act(_) => StandardDependentTierKind::Act.key(),
+            Self::Cod(_) => StandardDependentTierKind::Cod.key(),
+            Self::Add(_) => StandardDependentTierKind::Add.key(),
+            Self::Com(_) => StandardDependentTierKind::Com.key(),
+            Self::Exp(_) => StandardDependentTierKind::Exp.key(),
+            Self::Gpx(_) => StandardDependentTierKind::Gpx.key(),
+            Self::Int(_) => StandardDependentTierKind::Int.key(),
+            Self::Sit(_) => StandardDependentTierKind::Sit.key(),
+            Self::Spa(_) => StandardDependentTierKind::Spa.key(),
+            Self::Alt(_) => StandardDependentTierKind::Alt.key(),
+            Self::Coh(_) => StandardDependentTierKind::Coh.key(),
+            Self::Def(_) => StandardDependentTierKind::Def.key(),
+            Self::Eng(_) => StandardDependentTierKind::Eng.key(),
+            Self::Err(_) => StandardDependentTierKind::Err.key(),
+            Self::Fac(_) => StandardDependentTierKind::Fac.key(),
+            Self::Flo(_) => StandardDependentTierKind::Flo.key(),
+            // Read from the value: each tier's type names its relation.
+            Self::Modsyl(t) => t.kind().key(),
+            Self::Phosyl(t) => t.kind().key(),
+            Self::UnparsedModsyl(t) => t.kind().key(),
+            Self::UnparsedPhosyl(t) => t.kind().key(),
+            Self::Phoaln(_) | Self::UnparsedPhoaln(_) => PhonTierKind::Phoaln.key(),
+            Self::Phoint(_) | Self::UnparsedPhoint(_) => PhonTierKind::Phoint.key(),
+            Self::Gls(_) => StandardDependentTierKind::Gls.key(),
+            Self::Ort(_) => StandardDependentTierKind::Ort.key(),
+            Self::Par(_) => StandardDependentTierKind::Par.key(),
+            Self::Tim(_) => StandardDependentTierKind::Tim.key(),
+            Self::Wor(_) | Self::UnparsedWor(_) => StandardDependentTierKind::Wor.key(),
             // User-defined tiers: label already includes 'x' prefix
             // e.g., %xmor stores label="xmor" to avoid collision with %mor
-            DependentTier::UserDefined(tier) => &tier.label,
+            Self::UserDefined(tier) => &tier.label,
             // Unsupported tiers: label is the raw tier name (e.g., "foo" for %foo)
-            DependentTier::Unsupported(tier) => &tier.label,
+            Self::Unsupported(tier) => &tier.label,
         }
     }
 
     /// Returns enclosing source metadata without affecting semantic equality
     /// or serialization. All variants expose it through this owner.
+    #[must_use]
     pub fn location(&self) -> crate::Location {
         match self {
-            DependentTier::UnparsedText(t) => t.raw().location(),
-            DependentTier::Mor(t) => t.location,
-            DependentTier::UnparsedMor(t)
-            | DependentTier::UnparsedGra(t)
-            | DependentTier::UnparsedPho(t)
-            | DependentTier::UnparsedMod(t)
-            | DependentTier::UnparsedSin(t)
-            | DependentTier::UnparsedWor(t)
-            | DependentTier::UnparsedPhoaln(t)
-            | DependentTier::UnparsedXphoint(t) => t.location(),
-            DependentTier::Gra(t) => t.location,
-            DependentTier::Pho(t) => t.location,
-            DependentTier::Mod(t) => t.location,
-            DependentTier::Sin(t) => t.location,
-            DependentTier::Act(t) => t.location,
-            DependentTier::Cod(t) => t.location,
-            DependentTier::Add(t) => t.location,
-            DependentTier::Com(t) => t.location,
-            DependentTier::Exp(t) => t.location,
-            DependentTier::Gpx(t) => t.location,
-            DependentTier::Int(t) => t.location,
-            DependentTier::Sit(t) => t.location,
-            DependentTier::Spa(t) => t.location,
-            DependentTier::Alt(t) => t.location,
-            DependentTier::Coh(t) => t.location,
-            DependentTier::Def(t) => t.location,
-            DependentTier::Eng(t) => t.location,
-            DependentTier::Err(t) => t.location,
-            DependentTier::Fac(t) => t.location,
-            DependentTier::Flo(t) => t.location,
-            DependentTier::Modsyl(t) => t.location,
-            DependentTier::Phosyl(t) => t.location,
-            DependentTier::Phoaln(t) => t.location,
-            DependentTier::Xphoint(t) => t.location,
-            DependentTier::Gls(t) => t.location,
-            DependentTier::Ort(t) => t.location,
-            DependentTier::Par(t) => t.location,
-            DependentTier::Tim(t) => t.location(),
-            DependentTier::Wor(t) => t.location,
-            DependentTier::UserDefined(t) => t.location,
-            DependentTier::Unsupported(t) => t.location,
+            Self::UnreadableText(t) => t.location(),
+            Self::Mor(t) => t.location,
+            Self::UnparsedMor(t) => t.location(),
+            Self::UnparsedGra(t) => t.location(),
+            Self::UnparsedPho(t) => t.location(),
+            Self::UnparsedMod(t) => t.location(),
+            Self::UnparsedSin(t) => t.location(),
+            Self::UnparsedWor(t) => t.location(),
+            Self::UnparsedModsyl(t) => t.location(),
+            Self::UnparsedPhosyl(t) => t.location(),
+            Self::UnparsedPhoaln(t) => t.location(),
+            Self::UnparsedPhoint(t) => t.location(),
+            Self::Gra(t) => t.location,
+            Self::Pho(t) | Self::Mod(t) => t.location,
+            Self::Sin(t) => t.location,
+            Self::Act(t) => t.location,
+            Self::Cod(t) => t.location,
+            Self::Add(t) => t.location,
+            Self::Com(t) => t.location,
+            Self::Exp(t) => t.location,
+            Self::Gpx(t) => t.location,
+            Self::Int(t) => t.location,
+            Self::Sit(t) => t.location,
+            Self::Spa(t) => t.location,
+            Self::Alt(t)
+            | Self::Coh(t)
+            | Self::Def(t)
+            | Self::Eng(t)
+            | Self::Err(t)
+            | Self::Fac(t)
+            | Self::Flo(t)
+            | Self::Gls(t)
+            | Self::Ort(t)
+            | Self::Par(t) => t.location,
+            Self::Modsyl(t) => t.location,
+            Self::Phosyl(t) => t.location,
+            Self::Phoaln(t) => t.location,
+            Self::Phoint(t) => t.location,
+            Self::Tim(t) => t.location(),
+            Self::Wor(t) => t.location,
+            Self::UserDefined(t) => t.location,
+            Self::Unsupported(t) => t.location,
         }
     }
 }

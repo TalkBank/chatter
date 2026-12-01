@@ -14,7 +14,7 @@ just gate
 This runs the checks used by per-push CI, including doctests, both Rust
 workspaces, generated-artifact currency, and the book. Wait for GitHub Actions
 on the exact pushed commit before announcing it as ready. Release-only checks
-run separately through `just release-lint`. That recipe first checks app versions
+(the feature-off build) run separately through `just release-lint`. That recipe first checks app versions
 and the changelog section/link, before formatting checks and compiler checks, so a
 missing release entry fails before compilation.
 
@@ -22,8 +22,9 @@ missing release entry fails before compilation.
 
 After changing grammar, spec, or a registry, run `just regen`, then `just test`.
 The regeneration recipe builds derived artifacts in dependency order; currency
-tests detect stale output. It needs `TREE_SITTER_DIR` and `TSGU_DIR` naming
-the two pinned generator checkouts (see [Setup](setup.md)). Never hand-edit generated artifacts.
+tests detect stale output. It needs `TREE_SITTER_STOCK_CLI`, naming the pinned
+upstream Tree-sitter executable, and `TSGU_DIR`, naming the pinned traversal
+generator checkout (see [Setup](setup.md)). Never hand-edit generated artifacts.
 
 See [Spec Workflow](spec-workflow.md) and `spec/AGENTS.md` for the current
 source-of-truth guidance.
@@ -126,6 +127,69 @@ does not replace verifying the packaged Windows artifact.
   `just crates-io-foundation-check` plus
   `.github/workflows/crates-io-foundation.yml`.
 
+### Qualifying packaged targets
+
+Freeze the candidate source before the build. Record its tree identity, the
+toolchain and packaging versions, and the intended target. If the candidate
+includes pending edits, build from an isolated, clean source snapshot that
+contains those edits and record how it was made. Build CLI and LSP archives with
+the pinned cargo-dist version and explicit `--artifacts=local --target <triple>`.
+For an LSP-only refresh, add `--tag talkbank-lsp-v<VERSION>` to select the
+standalone server. Record the package source tree and the harness revision
+independently when the test harness changes after the package build.
+Build desktop installers through Tauri; [desktop testing](desktop-testing.md)
+describes the separate runtime checks.
+
+```mermaid
+flowchart TD
+    source["Frozen source and toolchain"] --> archive["Build product archives and installers"]
+    archive --> verify["Check archive digest, contents and executable architecture"]
+    verify --> runtime{"Where did the extracted program run?"}
+    runtime -->|Native target OS and CPU| native["Record native runtime result"]
+    runtime -->|Translation or compatibility layer| translated["Record result for that layer"]
+    runtime -->|No suitable runtime| inspected["Record archive inspection"]
+    native --> receipt["Bind result to archive and program digests"]
+    translated --> receipt
+    inspected --> receipt
+    archive --> signed["Verify release signing and updater artifacts"]
+    receipt --> qualify{"Required package checks complete?"}
+    signed --> qualify
+    qualify -->|Passed| publish["Authorized release publication"]
+    qualify -->|Missing or failed| pending["Keep qualification open"]
+```
+
+1. Check the archive digest against the producer manifest and checksum file.
+   Check member paths and the expected product executable before extracting
+   into an empty directory. Record the executable's digest and binary format.
+   For Windows MSVC, verify that each ZIP contains its expected `.exe` with
+   a PE32+ AMD64 header. Retain the runner's observations of DLL loading
+   separately from the list of DLL imports in the file.
+2. Run the extracted `chatter` against Chatter's authored Phon spec and
+   reference examples with both parsers. Check each parser's verdict against
+   the fixture claim, compare the models for accepted input, and exercise
+   the current JSON conversion format.
+   Include [CLIARE](cliare-compliance.md) for CLI discovery, outcome and effect
+   evidence. Keep the executable's archive basename in its target directory.
+   CLIARE uses that basename to interpret help and plan follow-up probes.
+3. Run the real stdio harness with `TALKBANK_LSP_TEST_BINARY` set to the
+   extracted server's absolute path. Keep the runtime and inputs isolated.
+   The harness can be built on one machine and copied to the target runner.
+   Run the unpacked programs with a standard user account. Record the OS,
+   CPU and any translation or compatibility layer for every result. A macOS
+   Intel run under Rosetta, Linux x86-64 under emulation, or Windows PE under
+   Wine qualifies that runtime only.
+4. For desktop, record the installed application identity and exercise its
+   launch, validation and updater boundaries. Record each omitted step. A local
+   unsigned bundle build can establish contents and assembly. Release
+   qualification also needs the prescribed signatures, notarization and
+   installation evidence for the shipping bytes.
+
+Reuse a result only for the artifact and scope named by its receipt. Source
+tests, simulated release-tool tests, archive inspection, target execution and
+installation each establish different facts. Retained tests document the
+external bytes or effects they still need to exercise, along with their
+isolation and concurrency assumptions.
+
 ### Desktop release workflow: how the release jobs compose
 
 `dist-workspace.toml` sets `create-release = false`, `github-release =
@@ -136,11 +200,11 @@ title and body, builds the Tauri installers and updater bundles, uploads them
 and verifies the candidate. Only when that job succeeds does the announce step
 upload the CLI archives, checksums and installer scripts and publish the draft;
 the banner job then edits the published notes. Nothing polls, and a failed
-desktop build leaves an unpublished draft. Installer compatibility consumes the
-completed global Actions artifact, not originals that are uploaded only during
-announcement. Only derived legacy aliases are uploaded beforehand and verified
-by downloading their bytes; release-bound admission keeps pending inputs distinct
-from uploaded assets. The final gate and CI execute the actual preparation,
+desktop build leaves an unpublished draft. Canonical installer staging consumes
+the completed global Actions artifact. Installers are uploaded only once during
+announcement; no legacy filenames or environment-variable bridges are produced.
+Release-bound admission distinguishes pending inputs from uploaded assets.
+The final gate and CI execute the actual preparation,
 verification and announcement commands with a stateful transport regression.
 See [Coordinated release publication](https://github.com/TalkBank/chatter/blob/main/docs/strategy/coordinated-release.md)
 for the full phase and partial-draft recovery contract. Complete recovery requires
@@ -148,11 +212,12 @@ both CLI and LSP product inventories; a plan omitting either product cannot
 certify the draft as complete. Each product must reference executable archives
 covering all five CLI/LSP targets:
 macOS Apple Silicon and Intel, Linux ARM64 and x86-64 musl, and Windows x86-64.
-Each archive must declare its targets and the product's expected executable;
-pointing the LSP record at a CLI archive or removing a target from both the plan
-and uploaded assets cannot establish completeness. This remains declared target
-inventory admission, not archive-content, native platform, provenance or
-installation acceptance.
+Each product's archive claims consume its required targets exactly once. Each
+archive declares one executable with the expected product name and target
+path, including the Windows `.exe` suffix. A duplicated target, a product
+claiming another program's path, or an omitted target cannot establish
+completeness. The resulting inventory admits declared metadata. The package
+receipt above binds actual executable bytes to runtime evidence.
 
 The updater producer and candidate verifier share one complete platform inventory:
 macOS Apple Silicon and Intel, Windows x86-64 and Linux x86-64. Missing, duplicate

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use talkbank_model::model::{
     Header, IDHeader, LanguageCodes, Line, MediaFilename, MediaHeader, MediaType,
-    ParticipantEntries, ParticipantEntry, ParticipantName, ParticipantRole, SpeakerCode,
+    ParticipantEntries, ParticipantEntry, ParticipantRole, SpeakerCode,
 };
 
 use super::parser::BuildChatContext;
@@ -70,6 +70,7 @@ pub(super) fn build_header_lines(context: &BuildChatContext<'_>) -> Vec<Line> {
                 talkbank_model::Location::Unlocated,
                 Header::L1Of {
                     participant: SpeakerCode::new(participant.id.as_str()),
+                    spacing: talkbank_model::model::ParticipantSpacing::Separated,
                     language: language.clone(),
                 },
             ));
@@ -129,7 +130,7 @@ fn build_participant_entries(desc: &TranscriptDescription) -> Vec<ParticipantEnt
         .map(|participant| {
             ParticipantEntry::new(
                 SpeakerCode::new(participant.id.as_str()),
-                participant.name.as_ref().map(ParticipantName::new),
+                participant.name.clone(),
                 ParticipantRole::new(participant.role.as_str()),
             )
         })
@@ -201,7 +202,7 @@ pub(super) fn admit_media_header(
                 "unsupported @Media type {value:?}"
             )));
         }
-        Some(Ok(kind @ (MediaType::Audio | MediaType::Video | MediaType::Missing))) => kind,
+        Some(Ok(kind @ (MediaType::Audio | MediaType::Video))) => kind,
     };
 
     let filename = admit_media_name(media_name)?;

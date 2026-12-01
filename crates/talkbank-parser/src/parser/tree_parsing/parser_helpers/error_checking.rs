@@ -2,37 +2,37 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError, Severity};
-use crate::generated_traversal::{
-    AsRawNode, FromNodeKind, HeaderSepNode, NodeSlot, RecoveryNode, SourceBindingError,
-    SourceSlice, extract_header_sep,
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
+use crate::generated_views::{
+    HeaderSepNode, LanguageNode, SourceBindingError, TabNode, ValueHeaderSepNode,
 };
-use crate::node_types::{GRA_DEPENDENT_TIER, MOR_DEPENDENT_TIER, NEWLINE, PHO_DEPENDENT_TIER};
-use tree_sitter::Node;
+use crate::node_types::NEWLINE;
+use crate::parser::typed_cst::same_tree;
+use tree_sitter::{Node, TreeCursor};
 
-use super::error_analysis::analyze_readable_dependent_error;
 use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::helpers::ReadableRecovery;
 
 /// Admit a header separator's generated MISSING-tab slot before diagnosing it.
 /// Other missing tokens remain the generic recovery backstop's responsibility.
-fn missing_header_tab_error(node: Node, source: &str) -> Option<ParseError> {
-    let separator = HeaderSepNode::from_node(node.parent()?)?;
-    let children = extract_header_sep(separator);
-    let NodeSlot::Missing(tab) = children.child_1.slot() else {
-        return None;
-    };
-    if tab.node() != node {
+fn missing_header_tab_error(node: LanguageNode<'_>, source: &str) -> Option<ParseError> {
+    let parent = same_tree(node, node.node().parent()?)?;
+    // Both separator rules have one TAB position. Its actual MISSING
+    // native child and declared parent already establish that position.
+    if !node.node().is_missing()
+        || node.typed::<TabNode>().is_none()
+        || (parent.typed::<HeaderSepNode>().is_none()
+            && parent.typed::<ValueHeaderSepNode>().is_none())
+    {
         return None;
     }
-    let missing = tab.node();
+    let missing = node.node();
     Some(
         ParseError::new(
             ErrorCode::SyntaxError,
-            Severity::Error,
             DiagnosticLocation::new(span_of(missing)),
             ErrorContext::new(source, span_of(missing), "header separator"),
             "Header colon must be followed by a TAB; tree-sitter inserted the missing separator",
@@ -41,330 +41,386 @@ fn missing_header_tab_error(node: Node, source: &str) -> Option<ParseError> {
     )
 }
 
-/// Recursively walks a subtree and tracks tier context for better diagnostics.
-pub(crate) fn check_for_errors_recursive_with_context(
-    bound: SourceSlice<'_, '_>,
-    errors: &mut Vec<ParseError>,
-    tier_type: Option<&str>,
+/// Collect findings below one node. Local lowering and the whole-document
+/// backstop share this walk. A clean branch is discarded before opening its
+/// child cursor, including when the surrounding document needed recovery.
+pub(crate) fn collect_recovery_nodes(
+    node: LanguageNode<'_>,
+    source: &str,
+    mut emit: impl FnMut(ParseError),
 ) {
-    let node = bound.raw_node();
-    let source = bound.source();
-    // Check for ERROR nodes (tree-sitter couldn't parse this content)
-    if node.is_error() {
-        errors.push(analyze_readable_dependent_error(
-            ReadableRecovery::from_bound(bound),
-            tier_type,
-        ));
-        return;
+    if let Some(recovery) = RecoverySubtree::classify(node, source) {
+        recovery.report(&mut emit);
+    }
+}
+
+/// A node whose Tree-sitter summary establishes syntax recovery. Its shape
+/// records which local admission already succeeded.
+pub(crate) struct RecoverySubtree<'tree, 'source> {
+    shape: RecoveryShape<'tree>,
+    source: &'source str,
+}
+
+enum RecoveryShape<'tree> {
+    Error(ErrorSite<'tree>),
+    Missing(LanguageNode<'tree>),
+    Descendants(LanguageNode<'tree>),
+}
+
+/// An actual ERROR node. Ancestors marked by descendant recovery cannot enter
+/// document-wrapper admission or dedicated leaf classification.
+struct ErrorSite<'tree>(LanguageNode<'tree>);
+
+impl<'tree> RecoveryShape<'tree> {
+    fn classify(node: LanguageNode<'tree>) -> Option<Self> {
+        // The pinned engine assigns nonzero error cost to MISSING nodes and
+        // propagates recovery through ancestors. ERROR itself is explicit.
+        let native = node.node();
+        if !native.has_error() {
+            return None;
+        }
+        Some(if native.is_error() {
+            Self::Error(ErrorSite(node))
+        } else if native.is_missing() {
+            Self::Missing(node)
+        } else {
+            Self::Descendants(node)
+        })
+    }
+}
+
+impl<'tree, 'source> RecoverySubtree<'tree, 'source> {
+    pub(crate) fn classify(node: LanguageNode<'tree>, source: &'source str) -> Option<Self> {
+        Some(Self {
+            shape: RecoveryShape::classify(node)?,
+            source,
+        })
     }
 
-    // Check for MISSING nodes (tree-sitter inserted placeholder for required element)
-    if node.is_missing() {
-        let tier_context = match tier_type {
-            Some(t) => format!(" in {} tier", t),
-            None => String::new(),
+    fn node(&self) -> Node<'tree> {
+        match &self.shape {
+            RecoveryShape::Error(ErrorSite(node))
+            | RecoveryShape::Missing(node)
+            | RecoveryShape::Descendants(node) => node.node(),
+        }
+    }
+
+    /// Offer findings in source order. A retain policy excludes an exact
+    /// producer-owned subtree before traversing its children.
+    pub(crate) fn report_retaining(
+        self,
+        emit: &mut dyn FnMut(ParseError),
+        retain: &dyn Fn(Node<'tree>) -> bool,
+    ) {
+        if !retain(self.node()) {
+            return;
+        }
+        match self.shape {
+            RecoveryShape::Error(site) => {
+                if let Some(wrapper) = site.document_wrapper(self.source) {
+                    wrapper.report(emit, retain);
+                } else {
+                    emit(site.diagnostic(self.source));
+                }
+            }
+            RecoveryShape::Missing(node) => {
+                if let Some(diagnostic) = missing_diagnostic(node, self.source) {
+                    emit(diagnostic);
+                }
+            }
+            RecoveryShape::Descendants(node) => report_children(node, self.source, emit, retain),
+        }
+    }
+
+    pub(crate) fn report(self, emit: &mut dyn FnMut(ParseError)) {
+        self.report_retaining(emit, &|_| true);
+    }
+}
+
+fn report_children<'tree>(
+    node: LanguageNode<'tree>,
+    source: &str,
+    emit: &mut dyn FnMut(ParseError),
+    retain: &dyn Fn(Node<'tree>) -> bool,
+) {
+    let mut cursor = node.node().walk();
+    for child in node.node().children(&mut cursor) {
+        if let Some(recovery) =
+            same_tree(node, child).and_then(|child| RecoverySubtree::classify(child, source))
+        {
+            recovery.report_retaining(emit, retain);
+        }
+    }
+}
+
+impl ErrorSite<'_> {
+    fn diagnostic(&self, source: &str) -> ParseError {
+        use super::error_analysis::dedicated::{QuotationDelimiterScan, scan_quotation_delimiters};
+
+        if let QuotationDelimiterScan::Unbalanced(finding) =
+            scan_quotation_delimiters(self.0.node())
+        {
+            return finding.into_diagnostic(source);
+        }
+
+        let Some(readable) = ReadableRecovery::admit(self.0.node(), source) else {
+            return crate::parser::typed_cst::cst_failure_diagnostic(
+                self.0.node(),
+                source,
+                SourceBindingError::InvalidRange,
+            );
         };
-        errors.push(ParseError::new(
+        // The model's one E316 for a stretch no production read, the one
+        // both parsers report for an unreadable main-tier item.
+        match talkbank_model::UnreadableStretch::new(span_of(readable.node()), readable.text()) {
+            Some(stretch) => stretch.diagnostic(),
+            // An ERROR node always covers text, so an empty one is a
+            // producer fault, not a stretch.
+            None => crate::parser::typed_cst::cst_failure_diagnostic(
+                self.0.node(),
+                source,
+                SourceBindingError::InvalidRange,
+            ),
+        }
+    }
+}
+
+fn missing_diagnostic(admitted: LanguageNode<'_>, source: &str) -> Option<ParseError> {
+    let node = admitted.node();
+    // An omitted final line ending is legal. A missing line ending between
+    // headers or utterances is a grammar error and remains located.
+    if node.kind() == NEWLINE
+        && let MissingNewline::AtEndOfInput = MissingNewline::classify(node, source)
+    {
+        return None;
+    }
+    if let Some(error) = missing_header_tab_error(admitted, source) {
+        return Some(error);
+    }
+    Some(
+        ParseError::new(
             ErrorCode::MissingRequiredElement,
-            Severity::Error,
             DiagnosticLocation::new(span_of(node)),
             ErrorContext::new(source, span_of(node), ""),
             format!(
-                "Missing required '{}'{} at byte {} (tree-sitter error recovery)",
-                node.kind(),
-                tier_context,
-                node.start_byte()
+                "Missing required '{}': the document is incomplete here and was only \
+                 parsed via tree-sitter recovery (recovery is not validity)",
+                node.kind()
             ),
-        ));
-        return;
-    }
+        )
+        .with_suggestion("Supply the element required by the CHAT grammar at this position"),
+    )
+}
 
-    // Determine tier type from node kind
-    let new_tier_type = match node.kind() {
-        MOR_DEPENDENT_TIER => Some("mor"),
-        GRA_DEPENDENT_TIER => Some("gra"),
-        PHO_DEPENDENT_TIER => Some("pho"),
-        _ if tier_type.is_some() => tier_type, // Inherit parent tier type
-        _ => None,
-    };
+/// Where Tree-sitter inserted a MISSING line ending.
+enum MissingNewline {
+    /// After the last line, with only horizontal whitespace following: the
+    /// final line ending CHAT files may omit.
+    AtEndOfInput,
+    /// Before more content: two lines were joined.
+    BetweenLines,
+}
 
-    let mut cursor = node.walk();
-    for child in bound.children(&mut cursor) {
-        match child {
-            Ok(child) => check_for_errors_recursive_with_context(child, errors, new_tier_type),
-            Err(fault) => errors.push(crate::parser::typed_cst::cst_failure_diagnostic(
-                node, source, fault,
-            )),
+impl MissingNewline {
+    fn classify(node: Node<'_>, source: &str) -> Self {
+        match source.get(node.end_byte()..) {
+            Some(rest) if rest.trim_matches([' ', '\t']).is_empty() => Self::AtEndOfInput,
+            _ => Self::BetweenLines,
         }
     }
 }
 
-/// Walk the entire CST and COLLECT a diagnostic for every surviving
-/// tree-sitter recovery node (`ERROR` and `MISSING`).
-///
-/// The parser deliberately recovers from malformed input by inserting these
-/// nodes and continuing, so the LSP and downstream repair always get an AST.
-/// But recovery is not validity: a document that needed a synthetic recovery
-/// node did not conform to the grammar, so each such node is a
-/// `Severity::Error`. An `ERROR` becomes a dedicated code when its structure
-/// proves one, otherwise [`ErrorCode::UnparsableContent`] (E316); a `MISSING`
-/// header-separator TAB becomes E303; other content `MISSING` nodes become
-/// [`ErrorCode::MissingRequiredElement`] (E342).
-///
-/// This is the whole-tree BACKSTOP for the streaming lowering, which only
-/// inspects recovery nodes in the specific regions its per-region handlers
-/// descend into (top-level children, one level into `LINE`, dependent-tier
-/// children). Recovery nodes nested elsewhere (a stray token after a matched
-/// header, mid-utterance content) were silently dropped; this catch-all
-/// surfaces them. It COLLECTS rather than reports so the caller can suppress
-/// any node already covered by a (richer) region diagnostic before emitting.
-///
-/// Recursion stops at a recovery node: its subtree is accounted for by the node
-/// itself. The caller owns `out` (mirroring [`check_for_errors_recursive_with_context`]) so
-/// it can dedup against already-reported spans before emitting.
-pub(crate) fn collect_recovery_nodes(node: Node, source: &str, out: &mut Vec<ParseError>) {
-    collect_recovery_nodes_retaining(node, source, out, &|_| true);
-}
-
-/// The same backstop, excluding only subtrees removed by their typed producer.
-/// Ancestor/unclassified errors are still reported; no diagnostic is filtered.
-pub(crate) fn collect_recovery_nodes_retaining<'tree>(
-    node: Node<'tree>,
-    source: &str,
-    out: &mut Vec<ParseError>,
-    retain: &impl Fn(Node<'tree>) -> bool,
-) {
-    if !retain(node) {
-        return;
-    }
-    if node.is_error() {
-        // A structural-incompleteness ERROR wraps the recovered document: when a
-        // top-level element is missing (for example no @End), the whole
-        // `document` rule fails to complete and tree-sitter returns an ERROR node
-        // AROUND the recovered headers/lines. The validation layer reports that
-        // precisely (for example E502 missing @End), so reporting the
-        // wrapper too would be a misleading, redundant whole-file E316. Recurse
-        // into it to surface only LOCALIZED recovery nodes; do not report the
-        // wrapper itself. A leaf/content ERROR (a stray token, a malformed code)
-        // wraps no document structure and is reported normally below.
-        if let Some(wrapper) = DocumentRecoveryWrapper::admit(node, source) {
-            wrapper.collect_nested(source, out, retain);
-            return;
-        }
-
-        // E242: quotation balance is recoverable from typed delimiter nodes
-        // even when tree-sitter wraps the complete main tier in one ERROR.
-        // A matched pair inside an otherwise malformed region is explicitly
-        // not this diagnostic.
-        if let super::error_analysis::dedicated::QuotationDelimiterScan::Unbalanced(finding) =
-            super::error_analysis::dedicated::scan_quotation_delimiters(node)
-        {
-            out.push(finding.into_diagnostic(source));
-            return;
-        }
-
-        let start = node.start_byte();
-        let end = node.end_byte();
-        // The node's text drives every classification below; a node whose
-        // bytes are not UTF-8 is reported as that fact rather than classified
-        // over an empty text the analyzer invented.
-        let text = match source.get(node.byte_range()) {
-            Some(text) => text,
-            None => {
-                out.push(crate::parser::typed_cst::cst_failure_diagnostic(
-                    node,
-                    source,
-                    SourceBindingError::InvalidRange,
-                ));
-                return;
-            }
-        };
-        // The first line as `str::lines` would cut it (at the first `\n`, its
-        // `\r` going with the trim), without an empty text invented for a
-        // text that has no line at all.
-        let first_line = match text.split_once('\n') {
-            Some((first, _)) => first,
-            None => text,
-        }
-        .trim();
-
-        out.push(
-            ParseError::new(
-                ErrorCode::UnparsableContent,
-                Severity::Error,
-                DiagnosticLocation::from_offsets(start, end),
-                ErrorContext::new(source, talkbank_model::Span::new(start, end), text),
-                format!("Unparsable content: tree-sitter could not parse '{first_line}'"),
-            )
-            .with_suggestion(
-                "Check the CHAT format specification for valid syntax at this position",
-            ),
-        );
-        return;
-    }
-
-    if node.is_missing() {
-        // A MISSING `newline` is a LAYOUT omission, not a content invalidity:
-        // the grammar requires a newline after `@End` (and other lines), but a
-        // CHAT file legitimately omits the final trailing newline at EOF, and
-        // CLAN `check` accepts that. Flagging it would wrongly reject every
-        // newline-less file. Only content recovery nodes (ERROR, and MISSING
-        // content tokens like `retrace_complete`) are invalidity here.
-        if node.kind() == NEWLINE {
-            return;
-        }
-
-        if let Some(error) = missing_header_tab_error(node, source) {
-            out.push(error);
-            return;
-        }
-
-        let start = node.start_byte();
-        let end = node.end_byte();
-        out.push(
-            ParseError::new(
-                ErrorCode::MissingRequiredElement,
-                Severity::Error,
-                DiagnosticLocation::from_offsets(start, end),
-                ErrorContext::new(source, talkbank_model::Span::new(start, end), ""),
-                format!(
-                    "Missing required '{}': the document is incomplete here and was only \
-                     parsed via tree-sitter recovery (recovery is not validity)",
-                    node.kind()
-                ),
-            )
-            .with_suggestion("Supply the element required by the CHAT grammar at this position"),
-        );
-        return;
-    }
-
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        collect_recovery_nodes_retaining(child, source, out, retain);
-    }
-}
-
-/// Surface a carrier's `unexpected` sink WITH its displaced nodes.
-///
-/// Replaced `surface_unexpected` on 2026-09-09: that verb reported only what
-/// [`collect_recovery_nodes`] reports (ERROR and MISSING nodes) and nothing
-/// else, so a WELL-FORMED node that filled no grammar position (a displaced
-/// sibling that itself parsed cleanly) was dropped without a diagnostic,
-/// where the hand walks this traversal replaces named every child they did
-/// not expect. Here such a node is reported as unexpected at `context`, and a
-/// node carrying recovery goes to the classifier as before (dedicated
-/// recovery code or generic `UnparsableContent`/E316 for `ERROR`;
-/// `MissingRequiredElement`/E342 for `MISSING`), reported at the most
-/// specific structurally proven span.
-///
-/// This is the shared mechanism every migrated visitor-driven carrier (Task
-/// B1 onward) uses to surface its own `unexpected` sink. Because the
-/// whole-tree backstop still runs today and dedups by span overlap, a
-/// recovery-node emission here is auto-suppressed as a backstop duplicate, so
-/// that half can never introduce a NEW diagnostic while the backstop is
-/// present; it is the per-carrier mechanism that lets the backstop be deleted
-/// once every region surfaces its own recovery (migration Task D). In
-/// practice most carriers' `unexpected` sinks are empty for valid CHAT and
-/// for the recovery fixtures exercised by each cluster's characterization
-/// tests, so calling this is usually a no-op.
-/// Whether `node` is, or holds, a recovery node: an ERROR, a MISSING
-/// placeholder, or a node with either among its descendants.
-pub(crate) fn is_recovery(node: tree_sitter::Node<'_>) -> bool {
-    node.is_error() || node.is_missing() || node.has_error()
-}
-
-pub(crate) fn surface_displaced<'tree, T: crate::generated_traversal::AsRawNode<'tree>>(
-    unexpected: &[T],
+/// Report displaced nodes from admitted source ranges.
+pub(crate) fn surface_source_displaced(
+    unexpected: &[crate::generated_views::SourceSlice<'_, '_>],
     context: &str,
-    source: &str,
     errors: &impl crate::error::ErrorSink,
 ) {
     for node in unexpected {
-        let node = node.raw_node();
-        if is_recovery(node) {
-            let mut candidates = Vec::new();
-            collect_recovery_nodes(node, source, &mut candidates);
-            for candidate in candidates {
-                errors.report(candidate);
-            }
-        } else {
-            errors.report(crate::parser::tree_parsing::helpers::unexpected_node_error(
-                node, source, context,
-            ));
+        surface_displaced_node(node.language_node(), node.source(), context, errors);
+    }
+}
+
+/// Report children the deterministic walk could not place.
+pub(crate) fn surface_view_displaced<R>(
+    walk: &crate::generated_views::SourceWalk<'_, '_, R>,
+    context: &str,
+    errors: &impl crate::error::ErrorSink,
+) {
+    surface_listed_children(walk.children(), context, errors);
+}
+
+/// Report the children of one walk that it listed without placing.
+pub(crate) fn surface_listed_children(
+    children: &[(
+        crate::generated_views::SourceSlice<'_, '_>,
+        crate::generated_views::Placement,
+    )],
+    context: &str,
+    errors: &impl crate::error::ErrorSink,
+) {
+    for &(child, placement) in children {
+        if let crate::generated_views::Placement::Listed(_) = placement {
+            surface_displaced_node(child.language_node(), child.source(), context, errors);
         }
     }
 }
 
-/// An ERROR whose children are accounted for by the document grammar.
-/// Only this admitted wrapper may defer its own diagnostic to missing-header
-/// validation. A recognizable header beside unconsumed malformed text is not
-/// enough: suppressing that region would erase its only syntax diagnostic.
-struct DocumentRecoveryWrapper<'tree>(Node<'tree>);
+pub(crate) fn surface_displaced_node(
+    admitted: LanguageNode<'_>,
+    source: &str,
+    context: &str,
+    errors: &impl crate::error::ErrorSink,
+) {
+    let node = admitted.node();
+    let span = node.byte_range();
+    if source
+        .get(span)
+        .is_some_and(|text| text.trim_end_matches(['\r', '\n']) == "@End")
+    {
+        return;
+    }
+    match RecoverySubtree::classify(admitted, source) {
+        Some(recovery) => recovery.report(&mut |diagnostic| errors.report(diagnostic)),
+        None => errors.report(crate::parser::tree_parsing::helpers::unexpected_node_error(
+            node, source, context,
+        )),
+    }
+}
 
-impl<'tree> DocumentRecoveryWrapper<'tree> {
-    fn admit(node: Node<'tree>, source: &str) -> Option<Self> {
-        use crate::generated_traversal::{
-            BeginHeaderNode, EndHeaderNode, FromNodeKind, FullDocumentNode, HeaderChoice, LineNode,
-            MainTierNode, PreBeginHeaderChoice, Utf8HeaderNode, UtteranceNode,
-        };
-        if !node.is_error() {
-            return None;
+/// An ERROR whose children account for the document. Keep the cursor at its
+/// first nested recovery, if present, so reporting can skip the clean prefix.
+struct DocumentRecoveryWrapper<'tree, 'source> {
+    source: &'source str,
+    recovery: Option<RecoveryTail<'tree>>,
+}
+
+/// A source-order suffix starting at already classified recovery.
+struct RecoveryTail<'tree> {
+    first: RecoveryShape<'tree>,
+    /// The ERROR wrapper whose children the cursor walks.
+    wrapper: LanguageNode<'tree>,
+    remaining: TreeCursor<'tree>,
+}
+
+impl<'tree> RecoveryTail<'tree> {
+    fn observe(
+        destination: &mut Option<Self>,
+        wrapper: LanguageNode<'tree>,
+        child: LanguageNode<'tree>,
+        cursor: &TreeCursor<'tree>,
+    ) {
+        if destination.is_none()
+            && let Some(first) = RecoveryShape::classify(child)
+        {
+            *destination = Some(Self {
+                first,
+                wrapper,
+                remaining: cursor.clone(),
+            });
         }
-        // Missing-header validation can replace a wrapper diagnostic only at
-        // the document position. A stray header beside a complete document is
-        // an error in its own right, even if every child looks structural.
+    }
+
+    fn report(
+        mut self,
+        source: &str,
+        emit: &mut dyn FnMut(ParseError),
+        retain: &dyn Fn(Node<'tree>) -> bool,
+    ) {
+        RecoverySubtree {
+            shape: self.first,
+            source,
+        }
+        .report_retaining(emit, retain);
+        while self.remaining.goto_next_sibling() {
+            if let Some(recovery) = same_tree(self.wrapper, self.remaining.node())
+                .and_then(|sibling| RecoverySubtree::classify(sibling, source))
+            {
+                recovery.report_retaining(emit, retain);
+            }
+        }
+    }
+}
+
+impl<'tree> DocumentRecoveryWrapper<'tree, '_> {
+    fn report(self, emit: &mut dyn FnMut(ParseError), retain: &dyn Fn(Node<'tree>) -> bool) {
+        if let Some(recovery) = self.recovery {
+            recovery.report(self.source, emit, retain);
+        }
+    }
+}
+
+impl<'tree> ErrorSite<'tree> {
+    fn document_wrapper<'source>(
+        &self,
+        source: &'source str,
+    ) -> Option<DocumentRecoveryWrapper<'tree, 'source>> {
+        use crate::generated_views::SourceFileNode;
+
+        let wrapper = self.0;
+        let node = wrapper.node();
+        // A stray region beside a complete document keeps its own diagnostic.
         if let Some(parent) = node.parent()
-            && (parent.kind() != crate::node_types::SOURCE_FILE || parent.child_count() != 1)
+            && (same_tree(wrapper, parent)
+                .and_then(|parent| parent.typed::<SourceFileNode>())
+                .is_none()
+                || parent.child_count() != 1)
         {
             return None;
         }
-        let mut has_structure = false;
         let mut cursor = node.walk();
-        let mut children = node.children(&mut cursor);
-        while let Some(child) = children.next() {
-            // Nested recovery remains visible through collect_nested. Extras
-            // are grammar-owned trivia, not unconsumed header/body tokens.
-            if child.is_error() || child.is_missing() || child.is_extra() {
-                continue;
-            }
-            // Recovery can leave the last main tier unwrapped when @End is
-            // absent. Classify complete constructs through generated types;
-            // a prefix/contents token alone cannot certify a complete header.
-            let structural = FullDocumentNode::from_node(child).is_some()
-                || LineNode::from_node(child).is_some()
-                || MainTierNode::from_node(child).is_some()
-                || UtteranceNode::from_node(child).is_some()
-                || HeaderChoice::from_node(child).is_some()
-                || PreBeginHeaderChoice::from_node(child).is_some()
-                || Utf8HeaderNode::from_node(child).is_some()
-                || BeginHeaderNode::from_node(child).is_some()
-                || EndHeaderNode::from_node(child).is_some();
-            if !structural {
-                // Without the final newline, recovery may also flatten the
-                // final main tier. Admit only a complete terminal sequence,
-                // never arbitrary body tokens beside a recognizable header.
-                return (has_structure
-                    && node.end_byte() == source.len()
-                    && crate::parser::terminal_main_tier::TerminalMainTier::admit(
-                        child, children, source,
+        if !cursor.goto_first_child() {
+            return None;
+        }
+        let mut structure = None;
+        let mut recovery = None;
+        loop {
+            let child = same_tree(wrapper, cursor.node())?;
+            RecoveryTail::observe(&mut recovery, wrapper, child, &cursor);
+            // Local recovery still belongs to the backstop. Extra nodes are
+            // grammar-owned trivia.
+            let native = child.node();
+            if !(native.is_error() || native.is_missing() || native.is_extra()) {
+                if is_document_child(child) {
+                    structure = Some(child);
+                } else {
+                    structure?;
+                    // A missing final line ending can flatten the complete
+                    // terminal tier. Observe recovery while its shape consumes
+                    // the remaining siblings.
+                    let remaining = std::iter::from_fn(|| {
+                        if !cursor.goto_next_sibling() {
+                            return None;
+                        }
+                        let child = same_tree(wrapper, cursor.node())?;
+                        RecoveryTail::observe(&mut recovery, wrapper, child, &cursor);
+                        Some(child)
+                    });
+                    return crate::parser::terminal_main_tier::is_flattened_terminal(
+                        child, remaining, source,
                     )
-                    .is_some())
-                .then_some(Self(node));
+                    .then_some(DocumentRecoveryWrapper { source, recovery });
+                }
             }
-            has_structure = true;
+            if !cursor.goto_next_sibling() {
+                return structure.map(|_| DocumentRecoveryWrapper { source, recovery });
+            }
         }
-        has_structure.then_some(Self(node))
     }
+}
 
-    fn collect_nested(
-        self,
-        source: &str,
-        out: &mut Vec<ParseError>,
-        retain: &impl Fn(Node<'tree>) -> bool,
-    ) {
-        let mut cursor = self.0.walk();
-        for child in self.0.children(&mut cursor) {
-            collect_recovery_nodes_retaining(child, source, out, retain);
-        }
-    }
+fn is_document_child(child: LanguageNode<'_>) -> bool {
+    use crate::generated_views::{
+        BeginHeaderNode, EndHeaderNode, FullDocumentNode, HeaderChoice, LineNode, MainTierNode,
+        PreBeginHeaderChoice, Utf8HeaderNode, UtteranceNode,
+    };
+    child.typed::<FullDocumentNode>().is_some()
+        || child.typed::<LineNode>().is_some()
+        || child.typed::<MainTierNode>().is_some()
+        || child.typed::<UtteranceNode>().is_some()
+        || child.typed::<HeaderChoice>().is_some()
+        || child.typed::<PreBeginHeaderChoice>().is_some()
+        || child.typed::<Utf8HeaderNode>().is_some()
+        || child.typed::<BeginHeaderNode>().is_some()
+        || child.typed::<EndHeaderNode>().is_some()
 }

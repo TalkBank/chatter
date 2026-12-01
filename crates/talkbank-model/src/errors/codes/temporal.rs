@@ -6,7 +6,7 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Working_with_Media>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 use super::ErrorCode;
 
@@ -25,9 +25,9 @@ pub const E701: ErrorCode = ErrorCode::TierBeginTimeNotMonotonic;
 /// must exactly match previous end times) that this number was once
 /// pencilled in for still has no dedicated variant and no implementation.
 /// TODO(temporal): allocate a fresh code (E702 is taken) for
-/// GapInStrictTimeline when strict mode is implemented.
+/// `GapInStrictTimeline` when strict mode is implemented.
 /// Status: Low priority - strict timeline mode (+c1 flag) is rare in practice
-/// Blocked by: Implementing --strict-timeline flag in CLI and ValidationConfig
+/// Blocked by: Implementing --strict-timeline flag in CLI and `ValidationConfig`
 ///
 /// E703: genuinely free. Its prior occupant, `UnexpectedMorphologyNode`,
 /// was RETIRED 2026-07-31 (no emit site ever constructed it; see
@@ -37,10 +37,10 @@ pub const E701: ErrorCode = ErrorCode::TierBeginTimeNotMonotonic;
 /// The strict-timeline-mode overlap check (CLAN +c1 flag: no overlaps in
 /// the global timeline) this number was pencilled in for still has no
 /// implementation.
-/// TODO(temporal): add a dedicated OverlapInStrictTimeline variant at
+/// TODO(temporal): add a dedicated `OverlapInStrictTimeline` variant at
 /// E703 when strict mode is implemented.
 /// Status: Low priority - strict timeline mode (+c1 flag) is rare in practice
-/// Blocked by: Implementing --strict-timeline flag in CLI and ValidationConfig
+/// Blocked by: Implementing --strict-timeline flag in CLI and `ValidationConfig`
 ///
 /// E704: Speaker self-overlap (CLAN Error 133)
 ///
@@ -48,7 +48,7 @@ pub const E701: ErrorCode = ErrorCode::TierBeginTimeNotMonotonic;
 /// CLAN allows 500ms tolerance - overlaps less than 500ms are permitted.
 ///
 /// Rule: For consecutive utterances by the same speaker,
-/// current.start_ms >= (previous.end_ms - 500)
+/// `current.start_ms` >= (`previous.end_ms` - 500)
 pub const E704: ErrorCode = ErrorCode::SpeakerSelfOverlap;
 
 /// E729: Cross-speaker bullet overlap (CLAN Error 84)

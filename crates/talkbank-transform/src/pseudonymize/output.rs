@@ -170,10 +170,10 @@ impl PseudonymizationInput<'_, '_> {
                 .admit_document(
                     &text,
                     self.document().name(),
-                    self.document().policy().rules(),
+                    self.document().rules(),
                     parser,
                 )
-                .map_err(OutputRefusalReason::Admission)?;
+                .map_err(|rejected| OutputRefusalReason::Admission(rejected.reason()))?;
             // Reuse this output parse for the stability check; do not parse it
             // again or manufacture validity from an unchanged input proof.
             let follow_up = output.plan_words();

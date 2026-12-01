@@ -71,6 +71,7 @@ impl OtherSpokenEvent {
     }
 
     /// The other speaker's word, separate from the main speaker's word sequence.
+    #[must_use]
     pub fn word(&self) -> &Word {
         &self.word
     }
@@ -104,20 +105,28 @@ impl std::fmt::Display for OtherSpokenEvent {
 mod tests {
     use super::*;
 
+    /// Guards: Interposed-event JSON requires a structured word and rejects text-only or ambiguous
+    ///   payloads.
+    /// Kind: wire
+    /// Not a type: `OtherSpokenEvent` owns a structured Word and its speaker identity. The outside
+    ///   object can contradict the current shape before serde admits it.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn interposed_wire_requires_structured_word_and_refuses_legacy_text() {
+    fn interposed_wire_requires_structured_word_and_refuses_legacy_text()
+    -> Result<(), Box<dyn std::error::Error>> {
         let event = OtherSpokenEvent::new(
             crate::Location::Unlocated,
             "CHI",
             Word::new(
                 crate::Location::Unlocated,
-                crate::non_empty_literal!("hello").into(),
+                crate::word_text!("hello").into(),
             ),
         );
-        let wire = serde_json::to_value(&event).unwrap();
+        let wire = serde_json::to_value(&event)?;
         assert!(wire.get("word").is_some());
         assert!(wire.get("text").is_none());
-        let decoded: OtherSpokenEvent = serde_json::from_value(wire.clone()).unwrap();
+        let decoded: OtherSpokenEvent = serde_json::from_value(wire.clone())?;
         assert_eq!(decoded.to_chat_string(), "&*CHI:hello");
         for text in ["", "hello", "hello world"] {
             assert!(
@@ -130,5 +139,6 @@ mod tests {
         let mut ambiguous = wire;
         ambiguous["text"] = serde_json::json!("goodbye");
         assert!(serde_json::from_value::<OtherSpokenEvent>(ambiguous).is_err());
+        Ok(())
     }
 }

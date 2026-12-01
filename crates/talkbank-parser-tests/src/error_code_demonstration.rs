@@ -7,11 +7,26 @@
 //! there is one question worth gating: has anybody shown it firing on a real
 //! file?
 //!
-//! The spec system already lowers every example to a real `.cha` and runs it
-//! through both the parse and validation stages, recording what each stage
-//! emitted in the observation snapshot. That observation is the evidence. A
-//! code that appears in it has been demonstrated end to end. A code that never
-//! appears has not, whatever its spec file asserts in prose.
+//! Every example of the specification is a real `.cha` file under
+//! `spec/rules/`, `spec/notation/` or `spec/gallery/`, and its page's claim
+//! table says what Chatter must report for it. The example harness
+//! (`example_specification`) runs `chatter validate`'s runner over every file
+//! with both parsers and fails when Tree-sitter does not report a claimed
+//! code at its claimed place. So a claim the harness holds is the evidence:
+//! a code some held claim names has been demonstrated end to end. A code no
+//! held claim names has not, whatever its rule page asserts in prose.
+//!
+//! # Why the claims, and not an observation snapshot
+//!
+//! This gate read a generated snapshot of what fired on each example of the
+//! old `spec/errors/*.md` pages until those pages were retired on
+//! 2026-11-25. The claim tables are the one owner of "what fires on each
+//! example" now: a person writes each claim and the harness checks it, so a
+//! second, generated record would be a copy that can only drift. What the
+//! snapshot held beyond the claims was diagnostics the harness tolerates at a
+//! claimed place (error recovery's cascades); nobody decides those, and a
+//! code that fires only that way has not been shown to fire for its own
+//! reason.
 //!
 //! # The excusal, and the check that keeps it honest
 //!
@@ -24,7 +39,7 @@
 //!
 //! A status is therefore what drops a code out of the count, so a WRONG one is
 //! a rule that ships with nothing asking for its example, and that is the
-//! masking direction. The snapshot answers it: a code an example made FIRE is
+//! masking direction. The claims answer it: a code an example is held to FIRE is
 //! implemented, reachable and not deprecated, whatever the registry says. That
 //! is R1 below, a hard failure with no baseline, and it found E320 the day it
 //! was written.
@@ -39,37 +54,41 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use talkbank_spec_vocabulary::Status;
-use talkbank_spec_vocabulary::observations::ObservationSnapshot;
-use talkbank_spec_vocabulary::registry::{CodeRegistry, REGISTRY_PATH};
+use talkbank_spec_vocabulary::registry::{CodeRegistry, REGISTRY_PATH, RuntimeStatus};
 
-use crate::error_specs::SPEC_ERRORS;
+use crate::example_claims::known_failures::{KNOWN_FAILURES, KnownFailures};
+use crate::example_claims::{Area, every_example};
 use crate::gate::tree::RelPath;
 use crate::gate::{Gate, Outcome, ProbeSuite, ReadTree, Tier, UnprovenRule, listing, report};
+use talkbank_model::ErrorCode;
 
-/// Where the observation snapshot lives, as one tree-relative spelling.
-const SNAPSHOT: &str = "spec/observations/example-diagnostics.json";
+/// Where the rule pages live, one directory per code.
+const RULES: &str = Area::Rules.root();
 
-/// Implemented diagnostic identities absent from the canonical file snapshot.
+/// Implemented diagnostic identities no held claim demonstrates.
 ///
 /// Checked in both directions. Changes require producer/spec adjudication, not
 /// an automatic baseline update. Absence here proves neither dead code nor a
 /// missing validity rule: fragment, model and other-backend boundaries differ.
-/// E309/E319/E321 belong to experimental-backend paths. E324 left this list on
+/// E309/E319 belong to experimental-backend paths. E321 is demonstrated by
+/// the unparseable final turn in its spec. E324 left this list on
 /// 2026-10-19: a stray character before a dependent tier prefix reaches it
-/// from a whole file (`E324.md`, example 3).
+/// from a whole file.
 // September 28 correction: this is an explicit residual inventory of diagnostic
-// identities NOT demonstrated by the canonical whole-file snapshot, not a list
+// identities NOT demonstrated by a whole-file example, not a list
 // of missing CHAT validity rules. The E202/E207/E231/E301/E404/E505/E602/
-// E759/E760 specs retain independently checked rejection/subsumption claims.
+// E759 specs retain independently checked rejection/subsumption claims.
+// E760 left this list on 2026-11-26, retired into E702 (one fault, two codes).
 // E509 left this list on 2026-10-31, retired into E553 (empty header content).
 // Model, fragment and experimental-backend producers may still use these codes;
 // do not distort the primary parser to recreate their historical specificity.
 // E302's former EOF witness now reports E376/E342 without a fragment reparse.
 // E208 is retired and therefore leaves this implemented-code inventory.
+// E331 joined on 2026-11-25 and left on 2026-11-28: three files cut off in a
+// last line with no `@End` (spec/rules/E502/) claim it, where Tree-sitter's
+// recovery still names an unexpected node.
 const UNDEMONSTRATED: &[&str] = &[
-    "E202", "E207", "E231", "E301", "E302", "E309", "E319", "E321", "E404", "E505", "E602", "E759",
-    "E760",
+    "E202", "E207", "E231", "E301", "E302", "E309", "E319", "E404", "E505", "E602", "E759",
 ];
 
 /// Codes the registry calls `not_implemented` whose variant production code
@@ -128,16 +147,12 @@ const UNDEMONSTRATED: &[&str] = &[
 ///   in `talkbank-model` is its out-of-corpus test. Correcting the status is
 ///   the next action and wants a ruling on what `implemented` means for a code
 ///   whose only route is a four-gibibyte file.
-/// - `E999`: its two production sites are inside the public fragment API, so
-///   it is reachable from a LIBRARY caller and not from a file. E324 had the
-///   same shape until 2026-10-19, when a whole-file route to it was found; a
-///   fragment stage in the snapshot would reach E999.
 const UNIMPLEMENTED_BUT_NAMED: &[&str] = &[
-    "E003", "E304", "E310", "E322", "E364", "E365", "E729", "E731", "E999",
+    "E003", "E304", "E310", "E322", "E364", "E365", "E729", "E731",
 ];
 
 /// Every implemented error code is demonstrated, or excused by a status the
-/// snapshot does not disprove.
+/// claim does not disprove.
 pub struct ErrorCodeDemonstrationGate;
 
 impl Gate for ErrorCodeDemonstrationGate {
@@ -152,9 +167,12 @@ impl Gate for ErrorCodeDemonstrationGate {
         // unavailable when its inputs ARE present, which prints as a green skip
         // in the inner loop.
         for (input, presence) in [
-            (SPEC_ERRORS, Presence::of(tree.dir_exists(SPEC_ERRORS))),
+            (RULES, Presence::of(tree.dir_exists(RULES))),
             (REGISTRY_PATH, Presence::of(tree.file_exists(REGISTRY_PATH))),
-            (SNAPSHOT, Presence::of(tree.file_exists(SNAPSHOT))),
+            (
+                KNOWN_FAILURES,
+                Presence::of(tree.file_exists(KNOWN_FAILURES)),
+            ),
         ] {
             match presence {
                 Presence::Present => {}
@@ -174,26 +192,23 @@ impl Gate for ErrorCodeDemonstrationGate {
             Err(failure) => return Outcome::failed(failure),
         };
 
-        // R1: a status the snapshot disproves. No baseline: there is no honest
+        // R1: a status the claims disprove. No baseline: there is no honest
         // reason for this set to be non-empty, and what it can catch is bounded
-        // by the snapshot rather than by anyone's effort.
+        // by the claims rather than by anyone's effort.
         let falsified: Vec<String> = evidence
             .status
             .iter()
             .filter(|(code, status)| {
-                matches!(
-                    status,
-                    Status::NotImplemented | Status::Deprecated | Status::UnreachableFromChat
-                ) && evidence.fired.contains(*code)
+                status.excuses_demonstration() && evidence.fired.contains(*code)
             })
             .map(|(code, status)| {
-                format!("{code} is registered {status:?} and a spec example emits it")
+                format!("{code} is registered {status:?} and a spec example is held to emit it")
             })
             .collect();
         if !falsified.is_empty() {
             return Outcome::failed(listing(
-                "FAIL: a code's registry status says it does not fire, and the\n\
-                 observation snapshot records it firing. The status excuses the code\n\
+                "FAIL: a code's registry status says it does not fire, and a claim\n\
+                 the example harness holds names it. The status excuses the code\n\
                  from this gate, so a wrong one is a rule that ships with nothing\n\
                  asking for its example. Correct the status in\n\
                  spec/codes/error-codes.toml:",
@@ -203,17 +218,12 @@ impl Gate for ErrorCodeDemonstrationGate {
 
         // R2: the undemonstrated set, both directions.
         let now = evidence.undemonstrated();
-        let recorded: BTreeSet<&str> = UNDEMONSTRATED.iter().copied().collect();
-        let appeared: Vec<&str> = now
-            .iter()
-            .map(String::as_str)
-            .filter(|code| !recorded.contains(code))
-            .collect();
-        let closed: Vec<&str> = recorded
-            .iter()
-            .copied()
-            .filter(|code| !now.contains(*code))
-            .collect();
+        let recorded = match recorded_codes("UNDEMONSTRATED", UNDEMONSTRATED) {
+            Ok(recorded) => recorded,
+            Err(failure) => return Outcome::failed(failure),
+        };
+        let appeared: Vec<ErrorCode> = now.difference(&recorded).copied().collect();
+        let closed: Vec<ErrorCode> = recorded.difference(&now).copied().collect();
         if !appeared.is_empty() || !closed.is_empty() {
             return Outcome::failed(report([
                 listing(
@@ -236,21 +246,24 @@ impl Gate for ErrorCodeDemonstrationGate {
 
         // R4: the self-fulfilling excuse, both directions.
         //
-        // R1 catches a `not_implemented` code the SNAPSHOT disproves, which
+        // R1 catches a `not_implemented` code the CLAIMS disprove, which
         // needs an example, which a `not_implemented` code does not have. So
         // the only mechanical signal left is that production code NAMES the
         // variant, and this is the one rule that reads it.
-        let named_now: BTreeSet<&str> = evidence
+        let named_now: BTreeSet<ErrorCode> = evidence
             .status
             .iter()
             .filter(|(code, status)| {
-                **status == Status::NotImplemented && evidence.applied.contains(*code)
+                **status == RuntimeStatus::NotImplemented && evidence.applied.contains(*code)
             })
-            .map(|(code, _)| code.as_str())
+            .map(|(code, _)| *code)
             .collect();
-        let excused: BTreeSet<&str> = UNIMPLEMENTED_BUT_NAMED.iter().copied().collect();
-        let unexplained: Vec<&str> = named_now.difference(&excused).copied().collect();
-        let stale: Vec<&str> = excused.difference(&named_now).copied().collect();
+        let excused = match recorded_codes("UNIMPLEMENTED_BUT_NAMED", UNIMPLEMENTED_BUT_NAMED) {
+            Ok(excused) => excused,
+            Err(failure) => return Outcome::failed(failure),
+        };
+        let unexplained: Vec<ErrorCode> = named_now.difference(&excused).copied().collect();
+        let stale: Vec<ErrorCode> = excused.difference(&named_now).copied().collect();
         if !unexplained.is_empty() || !stale.is_empty() {
             return Outcome::failed(report([
                 listing(
@@ -273,16 +286,16 @@ impl Gate for ErrorCodeDemonstrationGate {
         }
 
         // R3: the split, which is the actionable half of a clean run.
-        let (unapplied, missing_example): (Vec<&String>, Vec<&String>) = now
+        let (unapplied, missing_example): (Vec<ErrorCode>, Vec<ErrorCode>) = now
             .iter()
             .partition(|code| !evidence.applied.contains(*code));
         tree.clean(format!(
-            "{} codes carry a spec, {} undemonstrated, at the baseline\n     \
+            "{} registered codes, {} undemonstrated, at the baseline\n     \
              {} that no PRODUCTION file names, so nothing applies the rule: {}\n     \
              {} that production code names, so what is missing is the example: {}\n     \
              {} more called `not_implemented` while production names them, each \
              with a stated blocker",
-            evidence.declared.len(),
+            ErrorCode::iter().count(),
             now.len(),
             unapplied.len(),
             join(&unapplied),
@@ -294,10 +307,10 @@ impl Gate for ErrorCodeDemonstrationGate {
 
     fn probes(&self) -> ProbeSuite {
         ProbeSuite::must_fail(
-            "a code whose status the snapshot disproves",
-            "and a spec example emits it",
+            "a code whose status the claims disprove",
+            "and a spec example is held to emit it",
             |edit| {
-                // E243 fires in the snapshot. Calling it not implemented is the
+                // E243's own page claims it. Calling it not implemented is the
                 // exact lie R1 exists to refuse, and the one it found on the
                 // day it was written.
                 let registry = edit.read(REGISTRY_PATH)?;
@@ -333,12 +346,26 @@ impl Gate for ErrorCodeDemonstrationGate {
             // for the wrong reason.
             "An unexercised rule is one nobody has shown",
             |edit| {
-                // Every observation gone: the snapshot still parses and records
-                // nothing, which is what a regenerated-but-broken snapshot
-                // looks like.
+                // E212 is claimed only by its own page, by one row. Dropping
+                // that claim leaves the page (so E212 is still declared) and
+                // nothing held to fire it.
+                edit.replace_once(
+                    "spec/rules/E212/README.md",
+                    "E209 line 7; E212 line 7",
+                    "E209 line 7",
+                )
+            },
+        )
+        .refusing(
+            "a page whose files and rows disagree is not counted from its table",
+            "has no row; every example file needs a claim",
+            |edit| {
+                // The admission the harness applies: an example file the
+                // table does not claim. This gate once parsed tables on a
+                // route of its own and counted such a page anyway.
                 edit.write(
-                    SNAPSHOT,
-                    "{\n  \"generated_by\": \"probe\",\n  \"examples\": []\n}\n",
+                    "spec/rules/E212/probe-unclaimed.cha",
+                    "@UTF8\n@Begin\n@End\n",
                 );
                 Ok(())
             },
@@ -355,37 +382,15 @@ impl Gate for ErrorCodeDemonstrationGate {
                 //
                 // The two rules above it both shadow the obvious plants.
                 // Flipping a code's status to `not_implemented` trips R1 when
-                // the snapshot records it firing, and emptying the snapshot so
-                // R1 stays quiet trips R2 over every implemented code at once.
-                // R4's own territory is exactly a code with no snapshot record
-                // and no example, which is the state that made the excuse
+                // a claim names it, and dropping the claims so R1 stays quiet
+                // trips R2. R4's own territory is exactly a code no claim
+                // names and no example shows, which is the state that made the
+                // excuse
                 // self-fulfilling.
                 edit.write(
                     "crates/talkbank-model/src/probe_emit_site.rs",
                     "//! Planted by a probe.\nfn plant() -> ErrorCode { ErrorCode::InvalidLineFormat }\n",
                 );
-                Ok(())
-            },
-        )
-        .refusing(
-            "the snapshot is not JSON at all",
-            "cannot read the observation snapshot",
-            |edit| {
-                edit.write(SNAPSHOT, "not json\n");
-                Ok(())
-            },
-        )
-        .refusing(
-            "the spec directory is there and offers nothing",
-            "specs",
-            |edit| {
-                // PRESENT and EMPTY, which the precondition cannot see: it asks
-                // `dir_exists`, and the directory does exist. Every set
-                // difference is then empty and every rule passes, and
-                // `UNDEMONSTRATED` is expected to reach empty, so nothing else
-                // here would notice. This is the vacuity both sibling gates
-                // declare unprobed and this one closes.
-                edit.hide_files_under(SPEC_ERRORS);
                 Ok(())
             },
         )
@@ -409,20 +414,20 @@ impl Gate for ErrorCodeDemonstrationGate {
             },
         )
         .declining(
-            "the observation snapshot is not in this checkout",
-            SNAPSHOT,
+            "the known-failures file is not in this checkout",
+            KNOWN_FAILURES,
             Tier::PrePush,
             |edit| {
-                edit.remove_file(SNAPSHOT);
+                edit.remove_file(KNOWN_FAILURES);
                 Ok(())
             },
         )
         .declining(
-            "the spec directory is not in this checkout at all",
-            SPEC_ERRORS,
+            "the rule pages are not in this checkout at all",
+            RULES,
             Tier::PrePush,
             |edit| {
-                edit.remove_dir(SPEC_ERRORS);
+                edit.remove_dir(RULES);
                 Ok(())
             },
         )
@@ -454,19 +459,21 @@ impl Presence {
 }
 
 /// Everything the three rules are decided from, read once.
+///
+/// Every code the compiled `ErrorCode` declares is in scope: the sibling
+/// gate (`error codes have spec files`) already requires a rule page for
+/// each, so this gate does not re-derive the declared set from pages.
 struct Evidence {
-    /// Codes with a spec file.
-    declared: BTreeSet<String>,
-    /// Codes some example actually emitted, at either stage.
-    fired: BTreeSet<String>,
+    /// Codes some claim the example harness holds names.
+    fired: BTreeSet<ErrorCode>,
     /// Each code's registry status.
-    status: BTreeMap<String, Status>,
+    status: BTreeMap<ErrorCode, RuntimeStatus>,
     /// Codes some non-generated, non-test production file NAMES by variant.
-    applied: BTreeSet<String>,
+    applied: BTreeSet<ErrorCode>,
 }
 
 impl Evidence {
-    /// Read the three inputs, refusing any that cannot be parsed.
+    /// Read the inputs, refusing any that cannot be parsed.
     ///
     /// # Errors
     ///
@@ -475,87 +482,107 @@ impl Evidence {
     /// were not read.
     fn read(tree: &ReadTree) -> Result<Self, String> {
         let registry_text = tree
-            .read_to_string(&RelPath::new(REGISTRY_PATH))
+            .read_text(&RelPath::new(REGISTRY_PATH))
             .map_err(|err| format!("FAIL: cannot read the code registry: {err}"))?;
         let registry = CodeRegistry::parse(&registry_text)
             .map_err(|err| format!("FAIL: the code registry does not parse: {err}"))?;
 
-        let snapshot_text = tree
-            .read_to_string(&RelPath::new(SNAPSHOT))
-            .map_err(|err| format!("FAIL: cannot read the observation snapshot: {err}"))?;
-        let snapshot: ObservationSnapshot = serde_json::from_str(&snapshot_text)
-            .map_err(|err| format!("FAIL: cannot read the observation snapshot: {err}"))?;
+        // Every claim the harness holds contributes its codes to `fired`.
+        let fired = fired_codes(tree, &registry)?;
 
-        // The CODE each spec declares in its own frontmatter, through the one
-        // loader that resolves it against this registry, never the filename.
-        //
-        // Two readings were wrong before this. `looks_like_a_code` on the stem
-        // answers yes to `E202_missing_form_type`, so the spec that DOCUMENTS
-        // E202 was counted as a code of its own. Narrowing to an exact stem
-        // then dropped four implemented codes out of the gate entirely, because
-        // E202, E241, E243 and E604 have no file of their own: their only spec
-        // is a suffixed one. All four fire today, so nothing was missed yet,
-        // and the day one stopped firing the gate would have stayed green.
-        // That is the masking direction, in the gate whose subject is masking.
-        //
-        // It also closes a third way to remove a code from the ratchet that the
-        // doc on `UNDEMONSTRATED` says does not exist: RENAMING `E208.md` to
-        // `E208_empty_replacement.md`, the convention four codes already use,
-        // took E208 out of `declared`, into `closed`, and made this gate print
-        // an instruction to delete its own ratchet entry.
-        let specs = crate::error_specs::load_from(tree)
-            .map_err(|why| format!("FAIL: the error specs do not load: {why}"))?;
-        let declared: BTreeSet<String> = specs
-            .iter()
-            .map(|spec| spec.declared_code().to_string())
-            .collect();
-        // A FLOOR. An empty spec set makes every difference below empty and
-        // every rule pass, and `UNDEMONSTRATED` is expected to reach empty, so
-        // nothing else here would notice. `load_from` refuses an empty
-        // DIRECTORY for this reason; this catches the case where it read files
-        // and none declared a code.
-        if declared.is_empty() {
-            return Err("FAIL: no error spec declared a code, so every comparison \
-                        below is against nothing and would report clean"
-                .to_owned());
-        }
-
-        let mut fired = BTreeSet::new();
-        for example in &snapshot.examples {
-            fired.extend(example.parse.iter().cloned());
-            fired.extend(example.validation.iter().cloned());
-        }
-
+        // Keyed by the compiled code: a registry entry the compiled enum does
+        // not have means the generated sources are stale, which this gate
+        // cannot judge around.
         let status = registry
-            .entries()
-            .iter()
-            .map(|entry| (entry.code().to_string(), entry.status()))
-            .collect();
+            .runtime_entries()
+            .map(|entry| {
+                ErrorCode::parse_exact(entry.code().as_str())
+                    .map(|code| (code, entry.status()))
+                    .ok_or_else(|| {
+                        format!(
+                            "FAIL: the registry holds {} and the compiled ErrorCode does not; \
+                             run `just spec-gen` and rebuild",
+                            entry.code()
+                        )
+                    })
+            })
+            .collect::<Result<_, String>>()?;
 
         let applied = applied_codes(tree, &registry)?;
 
         Ok(Self {
-            declared,
             fired,
             status,
             applied,
         })
     }
 
-    /// Codes with a spec file, demonstrated by nothing, excused by nothing.
-    fn undemonstrated(&self) -> BTreeSet<String> {
-        self.declared
-            .iter()
-            .filter(|code| !self.fired.contains(*code))
+    /// Registered codes demonstrated by nothing and excused by nothing.
+    fn undemonstrated(&self) -> BTreeSet<ErrorCode> {
+        ErrorCode::iter()
+            .copied()
+            .filter(|code| !self.fired.contains(code))
             .filter(|code| {
-                !matches!(
-                    self.status.get(*code),
-                    Some(Status::NotImplemented | Status::Deprecated | Status::UnreachableFromChat)
-                )
+                !self
+                    .status
+                    .get(code)
+                    .is_some_and(|status| status.excuses_demonstration())
             })
-            .cloned()
             .collect()
     }
+}
+
+/// A compiled ratchet's entries as codes, refusing one that is not a code:
+/// a typo there would otherwise never match anything and read as closed.
+fn recorded_codes(list: &str, entries: &[&str]) -> Result<BTreeSet<ErrorCode>, String> {
+    entries
+        .iter()
+        .map(|entry| {
+            ErrorCode::parse_exact(entry).ok_or_else(|| {
+                format!("FAIL: {list} records {entry}, which is not a registered code")
+            })
+        })
+        .collect()
+}
+
+/// The codes every held claim names: each claim row of every admitted
+/// example page contributes its decided codes.
+///
+/// The pages are admitted by [`every_example`] over the gate's own tree,
+/// the same admission the example harness's population goes through: a page
+/// whose rows and files disagree, or whose transcript names do not match its
+/// rows, fails here as it fails there, instead of being counted from its
+/// table alone.
+///
+/// A claim counts as firing evidence only because the example harness fails
+/// when Tree-sitter does not report the claimed code at the claimed place. An
+/// example listed as a Tree-sitter known failure is exactly the case where it
+/// does not, so its claims are not evidence. (A re2c-only entry does not
+/// matter here: Tree-sitter is still held to the claim.)
+///
+/// # Errors
+///
+/// When a page or the known-failures file cannot be read or admitted, or a
+/// page is misplaced or for an unregistered code.
+fn fired_codes(tree: &ReadTree, registry: &CodeRegistry) -> Result<BTreeSet<ErrorCode>, String> {
+    let known_text = tree
+        .read_text(&RelPath::new(KNOWN_FAILURES))
+        .map_err(|err| format!("FAIL: cannot read {KNOWN_FAILURES}: {err}"))?;
+    let known =
+        KnownFailures::parse(KNOWN_FAILURES, &known_text).map_err(|why| format!("FAIL: {why}"))?;
+    let examples = every_example(tree, std::path::Path::new("spec"), registry)
+        .map_err(|why| format!("FAIL: {why}"))?;
+    Ok(examples
+        .iter()
+        .filter(|example| !known.lists(example.name(), talkbank_model::ParserKind::TreeSitter))
+        .flat_map(|example| {
+            example
+                .example()
+                .claim()
+                .decided()
+                .map(|decided| decided.code)
+        })
+        .collect())
 }
 
 /// Codes whose `ErrorCode` VARIANT a production file names.
@@ -569,7 +596,7 @@ impl Evidence {
 /// # Errors
 ///
 /// When the walk or a read fails, for the reason [`Evidence::read`] gives.
-fn applied_codes(tree: &ReadTree, registry: &CodeRegistry) -> Result<BTreeSet<String>, String> {
+fn applied_codes(tree: &ReadTree, registry: &CodeRegistry) -> Result<BTreeSet<ErrorCode>, String> {
     let files = tree
         .files_under("crates")
         .map_err(|err| format!("FAIL: cannot enumerate the crates tree: {err}"))?;
@@ -599,7 +626,7 @@ fn applied_codes(tree: &ReadTree, registry: &CodeRegistry) -> Result<BTreeSet<St
             continue;
         }
         let text = tree
-            .read_to_string(&path)
+            .read_text(&path)
             .map_err(|err| format!("FAIL: a file could not be read: {err}"))?;
         // Cut at the first inline test module, so a code named only by a unit
         // test in a production file is not an emit site, and blank the rest so
@@ -609,12 +636,14 @@ fn applied_codes(tree: &ReadTree, registry: &CodeRegistry) -> Result<BTreeSet<St
         // does not exist, in the spelling this project bans on sight.
         let head = text
             .split_once("#[cfg(test)]")
-            .map_or(text.as_str(), |(before, _)| before);
+            .map_or(text.as_ref(), |(before, _)| before);
         let code_only = crate::test_hygiene::blank_literals(head);
-        for entry in registry.entries() {
+        for entry in registry.runtime_entries() {
             let needle = format!("ErrorCode::{}", entry.variant());
-            if code_only.contains(&needle) {
-                applied.insert(entry.code().to_string());
+            if code_only.contains(&needle)
+                && let Some(code) = ErrorCode::parse_exact(entry.code().as_str())
+            {
+                applied.insert(code);
             }
         }
     }
@@ -622,7 +651,7 @@ fn applied_codes(tree: &ReadTree, registry: &CodeRegistry) -> Result<BTreeSet<St
 }
 
 /// A space-separated list, or `none`, never a bare blank line.
-fn join(codes: &[&String]) -> String {
+fn join(codes: &[ErrorCode]) -> String {
     match codes.is_empty() {
         true => "none".to_owned(),
         false => codes

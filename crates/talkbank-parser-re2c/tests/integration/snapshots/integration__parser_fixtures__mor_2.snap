@@ -5,38 +5,9 @@ expression: tier
 tier_type: Mor
 items:
   - main:
-      pos: det
-      lemma: de
+      pos: n
+      lemma: block
       features:
-        - Def
-  - main:
-      pos: noun
-      lemma: gieter
-      features:
-        - Acc
-  - main:
-      pos: verb
-      lemma: houden
-      features:
-        - Fin
-        - Pres
-        - S
-  - main:
-      pos: pron
-      lemma: ze
-      features:
-        - Prs
-        - S3
-  - main:
-      pos: adp
-      lemma: onder
-  - main:
-      pos: det
-      lemma: de
-      features:
-        - Def
-  - main:
-      pos: noun
-      lemma: kraan
+        - PL
 terminator:
   type: period

@@ -5,27 +5,64 @@ use sqlx::{Connection, Sqlite, Transaction};
 use std::path::Path;
 use talkbank_transform::pseudonymize::*;
 
-/// Source evidence for a terminal non-publication receipt.
-pub(in crate::commands::pseudonymize) enum RejectedDocument<'a> {
+/// A private evidence owner binds its key to the completed source outcome.
+/// Callers can select/admit input or retain an actual output-plan refusal.
+pub(in crate::commands::pseudonymize) struct RejectedDocument<'a> {
+    key: &'a str,
+    outcome: Rejection<'a>,
+}
+
+enum Rejection<'a> {
     Unmapped(&'a str),
-    Admission {
-        source: &'a str,
-        reason: InputRefusal,
-    },
+    Admission(InputRejection<'a>),
     Plan(&'a OutputRefusal<'a>),
+}
+
+impl<'a> RejectedDocument<'a> {
+    pub(in crate::commands::pseudonymize) fn admit<'map>(
+        map: &'map NameMap,
+        key: &'a str,
+        source: &'a str,
+        name: talkbank_model::TranscriptName<'_>,
+        rules: talkbank_model::RuleSelection,
+        parser: &talkbank_parser::TreeSitterParser,
+    ) -> Result<PseudonymizationInput<'a, 'map>, Self> {
+        let names = map.for_transcript(key).ok_or(Self {
+            key,
+            outcome: Rejection::Unmapped(source),
+        })?;
+        names
+            .admit_document(source, name, rules, parser)
+            .map_err(|rejected| Self {
+                key,
+                outcome: Rejection::Admission(rejected),
+            })
+    }
+
+    pub(in crate::commands::pseudonymize) fn plan(
+        key: &'a str,
+        refusal: &'a OutputRefusal<'a>,
+    ) -> Self {
+        Self {
+            key,
+            outcome: Rejection::Plan(refusal),
+        }
+    }
 }
 
 pub(in crate::commands::pseudonymize) async fn record_rejection(
     receipt: &Path,
-    key: &str,
     rejected: RejectedDocument<'_>,
 ) -> Result<(), ReceiptError> {
-    let (source, status, reason) = match &rejected {
-        RejectedDocument::Unmapped(source) => (*source, "unmapped", "no_map_entry".to_owned()),
-        RejectedDocument::Admission { source, reason } => {
-            (*source, "input_refused", format!("{reason:?}"))
-        }
-        RejectedDocument::Plan(refusal) => (
+    let key = rejected.key;
+    let (source, status, reason) = match &rejected.outcome {
+        Rejection::Unmapped(source) => (*source, "unmapped", "no_map_entry".to_owned()),
+        Rejection::Admission(rejected) => (
+            rejected.input(),
+            "input_refused",
+            format!("{:?}", rejected.reason()),
+        ),
+        Rejection::Plan(refusal) => (
             refusal.plan().source(),
             "output_refused",
             format!("{:?}", refusal.reason()),
@@ -40,7 +77,7 @@ pub(in crate::commands::pseudonymize) async fn record_rejection(
     sqlx::query("INSERT INTO document (id, schema_version, map_key, source_blake3, status, reason) VALUES (1, 1, ?, ?, ?, ?)")
         .bind(key).bind(blake3::hash(source.as_bytes()).to_hex().as_str()).bind(status).bind(reason)
         .execute(&mut *transaction).await.map_err(|_| ReceiptError::Storage)?;
-    if let RejectedDocument::Plan(refusal) = rejected {
+    if let Rejection::Plan(refusal) = rejected.outcome {
         records::write_proposals(&mut transaction, refusal.plan()).await?;
     }
     transaction

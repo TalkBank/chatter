@@ -52,8 +52,6 @@
 //! defect, and `participants_missing_role` DOES reach the intended internal
 //! (`parse_participant_entry`'s "role cannot be empty" rejection).
 
-use std::path::PathBuf;
-
 use talkbank_model::ErrorCollector;
 use talkbank_model::model::Line;
 use talkbank_parser::TreeSitterParser;
@@ -61,21 +59,17 @@ use talkbank_parser::TreeSitterParser;
 /// One diagnostic: (code, span start, span end, message).
 type Diag = (String, usize, usize, String);
 
-/// Read a fixture verbatim from `corpus/reference/<relative>`.
-fn read_corpus_fixture(relative: &str) -> String {
-    let path: PathBuf = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("corpus/reference")
-        .join(relative);
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("failed to read corpus fixture {}: {}", path.display(), e))
-}
-
 /// Render one line as a stable structural string: the full `{:?}` of the
-/// `Header` payload for a header line, or `"Utterance"` for an utterance line.
+/// `Header` payload for a header line, `"Utterance"` for an utterance line,
+/// or the kept bytes of an unreadable line.
 fn line_repr(line: &Line) -> String {
     match line {
-        Line::Header { header, .. } => format!("{header:?}"),
+        Line::Record(record) => format!("Record({:?})", record.recovery()),
+        Line::Unreadable(line) => match line.bytes() {
+            talkbank_model::UnreadableBytes::Written(text) => format!("Unreadable({text:?})"),
+            talkbank_model::UnreadableBytes::Blank => "Unreadable(blank)".to_owned(),
+        },
+        Line::Header(header) => format!("{:?}", header.header()),
         Line::Utterance(_) => "Utterance".to_string(),
     }
 }
@@ -87,7 +81,40 @@ fn line_reprs(lines: &[Line]) -> Vec<String> {
 /// Parse `input` at the real streaming boundary and return the line
 /// representations plus every collected diagnostic as `(code, start, end,
 /// message)` tuples.
-fn parse_lines_and_diags(input: &str) -> (Vec<String>, Vec<Diag>) {
+struct HeaderObservation<'source> {
+    source: &'source str,
+    chat: talkbank_model::LenientChatFile,
+    diags: Vec<Diag>,
+}
+
+impl HeaderObservation<'_> {
+    fn into_parts(self) -> (Vec<String>, Vec<Diag>) {
+        (line_reprs(self.chat.lines().as_slice()), self.diags)
+    }
+
+    fn assert_rejected_language_source(
+        &self,
+        expected: &str,
+        failure: talkbank_model::model::LanguageHeaderFailure,
+    ) {
+        let raw = self
+            .chat
+            .headers()
+            .find_map(|header| {
+                let talkbank_model::model::Header::UnparsedLanguages(raw) = header else {
+                    return None;
+                };
+                Some(raw)
+            })
+            .expect("retained language rejection");
+        assert_eq!(raw.source(), expected);
+        assert_eq!(raw.failure(), failure);
+        let span = raw.location().span().expect("source location");
+        assert_eq!(&self.source[span.start()..span.end()], expected);
+    }
+}
+
+fn parse_lines_and_diags(input: &str) -> HeaderObservation<'_> {
     let parser = TreeSitterParser::new().expect("grammar loads");
     let errors = ErrorCollector::new();
     let chat = parser.parse_chat_file_streaming(input, &errors);
@@ -103,13 +130,25 @@ fn parse_lines_and_diags(input: &str) -> (Vec<String>, Vec<Diag>) {
             )
         })
         .collect();
-    (line_reprs(chat.lines.as_slice()), diags)
+    HeaderObservation {
+        source: input,
+        chat,
+        diags,
+    }
 }
 
+/// Guards: Speaker information headers retain all declared payloads and document order.
+/// Kind: boundary
+/// Not a type: Header source admission owns real native ranges before closed model variants
+///   preserve optional fields and explicit rejected content. The fixture observation retains its
+///   exact source model and findings together. The exact speaker-info reference must decode its
+///   seventeen headers and utterance rows including special speaker code birth and language fields.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn headers_speaker_info_fixture_parses_with_zero_diagnostics() {
-    let input = read_corpus_fixture("core/headers-speaker-info.cha");
-    let (reprs, diags) = parse_lines_and_diags(&input);
+    let input = include_str!("../../../../corpus/reference/core/headers-speaker-info.cha");
+    let (reprs, diags) = parse_lines_and_diags(input).into_parts();
 
     assert!(
         diags.is_empty(),
@@ -124,10 +163,10 @@ fn headers_speaker_info_fixture_parses_with_zero_diagnostics() {
         r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng"), LanguageCode("ara")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("CHI"), age: Some(Valid { years: 1, months: Some(8), days: Some(2), raw: "1;08.02" }), sex: Some(Female), group: Some(GroupName("normal")), ses: None, role: ParticipantRole("Child"), education: None, custom_field: None })"#,
         r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng"), LanguageCode("ara")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("MOT"), age: None, sex: Some(Female), group: None, ses: None, role: ParticipantRole("Mother"), education: None, custom_field: None })"#,
         r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng"), LanguageCode("ara")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("F_A_T"), age: None, sex: None, group: None, ses: None, role: ParticipantRole("Father"), education: None, custom_field: None })"#,
-        r#"Birth { participant: SpeakerCode("CHI"), date: Valid(CheckedChatDate { day: 28, month: Jun, year: 2001, raw: "28-JUN-2001" }) }"#,
-        r#"Birth { participant: SpeakerCode("MOT"), date: Valid(CheckedChatDate { day: 15, month: Mar, year: 1975, raw: "15-MAR-1975" }) }"#,
-        r#"Birthplace { participant: SpeakerCode("MOT"), place: BirthplaceDescription("Taipei, Taiwan") }"#,
-        r#"L1Of { participant: SpeakerCode("F_A_T"), language: LanguageCode("ara") }"#,
+        r#"Birth { participant: SpeakerCode("CHI"), spacing: Separated, date: Valid(CheckedChatDate { day: 28, month: Jun, year: 2001, raw: "28-JUN-2001" }) }"#,
+        r#"Birth { participant: SpeakerCode("MOT"), spacing: Separated, date: Valid(CheckedChatDate { day: 15, month: Mar, year: 1975, raw: "15-MAR-1975" }) }"#,
+        r#"Birthplace { participant: SpeakerCode("MOT"), spacing: Separated, place: BirthplaceDescription("Taipei, Taiwan") }"#,
+        r#"L1Of { participant: SpeakerCode("F_A_T"), spacing: Separated, language: LanguageCode("ara") }"#,
         r#"Comment { content: CommentContent(BulletContent { segments: BulletContentSegments([Text(BulletContentText { text: "Speaker info headers: @Birth of, @Birthplace of, @L1 of" })]) }) }"#,
         r#"Comment { content: CommentContent(BulletContent { segments: BulletContentSegments([Text(BulletContentText { text: "Constructs: birth_of_header, birthplace_of_header, l1_of_header," }), Continuation, Text(BulletContentText { text: "age_format, multiple @Languages codes, participant with special chars" })]) }) }"#,
         r#"Utterance"#,
@@ -214,9 +253,8 @@ const LANGUAGES_DIGIT_TOKEN: &str = "\
 /// `language_code` placeholder at the first (non-repeated) position. That is
 /// the pre-existing bug fixture: `parse_languages_header`'s un-migrated inner
 /// loop used to read the MISSING placeholder's (empty) `utf8_text` straight
-/// into `LanguageCode::new`, which panics on empty input (see the B2 ledger
-/// "PRE-EXISTING BUG DISCOVERED" entry and the languages-header-panic
-/// follow-up fix entry).
+/// into `LanguageCode::new`, which panicked on empty input; the inner loop
+/// now refuses the placeholder instead.
 const LANGUAGES_EMPTY_CONTENTS: &str = "\
 @UTF8
 @Begin
@@ -259,15 +297,24 @@ const TYPES_MISSING_ACTIVITY_AND_GROUP: &str = "\
 @End
 ";
 
+/// Guards: Truncated ID source retains structural recovery without inventing fields.
+/// Kind: boundary
+/// Not a type: Header source admission owns real native ranges before closed model variants
+///   preserve optional fields and explicit rejected content. The fixture observation retains its
+///   exact source model and findings together. The raw eng-corpus-CHI ID must emit E316 at its
+///   actual extent; the participant join's E522 is validation's, not the parser's.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn id_missing_tail_keeps_structural_recovery_without_a_fabricated_header() {
-    let (reprs, diags) = parse_lines_and_diags(ID_MISSING_TAIL);
+    let (reprs, diags) = parse_lines_and_diags(ID_MISSING_TAIL).into_parts();
 
     let expected: Vec<&str> = vec![
         r#"Utf8"#,
         r#"Begin"#,
         r#"Languages { codes: LanguageCodes([LanguageCode("eng")]) }"#,
         r#"Participants { entries: ParticipantEntries([ParticipantEntry { speaker_code: SpeakerCode("CHI"), details: Complete { name: None, role: ParticipantRole("Child") } }]) }"#,
+        r#"Unreadable("@ID:\teng|corpus|CHI")"#,
         r#"Utterance"#,
         r#"End"#,
     ];
@@ -275,28 +322,27 @@ fn id_missing_tail_keeps_structural_recovery_without_a_fabricated_header() {
 
     assert_eq!(
         diags,
-        vec![
-            (
-                "E316".to_string(),
-                54,
-                73,
-                "Unparsable content at file level: '@ID:\teng|corpus|CHI'".to_string(),
-            ),
-            (
-                "E522".to_string(),
-                29,
-                54,
-                "Speaker 'CHI' declared in @Participants but has no matching @ID header"
-                    .to_string(),
-            ),
-        ],
+        vec![(
+            "E316".to_string(),
+            54,
+            73,
+            "Unparsable content at file level: '@ID:\teng|corpus|CHI'".to_string(),
+        ),],
         "id_missing_tail diagnostics changed, got: {diags:?}"
     );
 }
 
+/// Guards: Missing participant roles remain explicit model recovery.
+/// Kind: boundary
+/// Not a type: Header source admission owns real native ranges before closed model variants
+///   preserve optional fields and explicit rejected content. The fixture observation retains its
+///   exact source model and findings together. The raw CHI-only declaration must retain MissingRole
+///   and one E513 at bytes forty-four through forty-seven.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn participants_missing_role_retains_explicit_entry_with_e513() {
-    let (reprs, diags) = parse_lines_and_diags(PARTICIPANTS_MISSING_ROLE);
+    let (reprs, diags) = parse_lines_and_diags(PARTICIPANTS_MISSING_ROLE).into_parts();
 
     let expected: Vec<&str> = vec![
         r#"Utf8"#,
@@ -324,9 +370,17 @@ fn participants_missing_role_retains_explicit_entry_with_e513() {
     );
 }
 
+/// Guards: Empty Media source retains explicit empty-content identity.
+/// Kind: boundary
+/// Not a type: Header source admission owns real native ranges before closed model variants
+///   preserve optional fields and explicit rejected content. The fixture observation retains its
+///   exact source model and findings together. The raw Media header with no body must retain
+///   Structured Media EmptyContent and zero parse findings.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn media_empty_contents_is_empty_content_without_a_fabricated_header() {
-    let (reprs, diags) = parse_lines_and_diags(MEDIA_EMPTY_CONTENTS);
+    let (reprs, diags) = parse_lines_and_diags(MEDIA_EMPTY_CONTENTS).into_parts();
 
     let expected: Vec<&str> = vec![
         r#"Utf8"#,
@@ -346,14 +400,22 @@ fn media_empty_contents_is_empty_content_without_a_fabricated_header() {
     );
 }
 
+/// Guards: Numeric language source retains rejected syntax and its original range.
+/// Kind: boundary
+/// Not a type: Header source admission owns real native ranges before closed model variants
+///   preserve optional fields and explicit rejected content. The fixture observation retains its
+///   exact source model and findings together. The actual Languages 123 bytes must yield
+///   UnparsedLanguages Syntax and the exact E316 document-level diagnostic from one parse.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn languages_digit_token_yields_e316_via_document_level_recovery() {
-    assert_rejected_language_source(
-        LANGUAGES_DIGIT_TOKEN,
+    let observed = parse_lines_and_diags(LANGUAGES_DIGIT_TOKEN);
+    observed.assert_rejected_language_source(
         "@Languages:\t123",
         talkbank_model::model::LanguageHeaderFailure::Syntax,
     );
-    let (mut reprs, diags) = parse_lines_and_diags(LANGUAGES_DIGIT_TOKEN);
+    let (mut reprs, diags) = observed.into_parts();
     reprs.retain(|line| !line.starts_with("UnparsedLanguages("));
 
     let expected: Vec<&str> = vec![
@@ -387,14 +449,22 @@ fn languages_digit_token_yields_e316_via_document_level_recovery() {
 /// panic. After the fix, `parse_languages_header`'s inner loop is migrated to
 /// the typed `NodeSlot`-exhaustive template, so the MISSING placeholder is
 /// type-distinct from Present and is reported as a diagnostic instead.
+/// Guards: Empty language source retains rejected list recovery and its insertion point.
+/// Kind: boundary
+/// Not a type: Header source admission owns real native ranges before closed model variants
+///   preserve optional fields and explicit rejected content. The fixture observation retains its
+///   exact source model and findings together. The empty Languages bytes must yield
+///   UnparsedLanguages List and one native missing-language E342 at byte twenty-five.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn languages_empty_contents_reports_missing_language_code_not_panic() {
-    assert_rejected_language_source(
-        LANGUAGES_EMPTY_CONTENTS,
+    let observed = parse_lines_and_diags(LANGUAGES_EMPTY_CONTENTS);
+    observed.assert_rejected_language_source(
         "@Languages:\t\n",
         talkbank_model::model::LanguageHeaderFailure::List,
     );
-    let (mut reprs, diags) = parse_lines_and_diags(LANGUAGES_EMPTY_CONTENTS);
+    let (mut reprs, diags) = observed.into_parts();
     reprs.retain(|line| !line.starts_with("UnparsedLanguages("));
 
     let expected: Vec<&str> = vec![
@@ -431,9 +501,17 @@ fn languages_empty_contents_reports_missing_language_code_not_panic() {
     );
 }
 
+/// Guards: Empty Situation source retains explicit text empty-content identity.
+/// Kind: boundary
+/// Not a type: Header source admission owns real native ranges before closed model variants
+///   preserve optional fields and explicit rejected content. The fixture observation retains its
+///   exact source model and findings together. The raw Situation header with no body must remain
+///   Text Situation EmptyContent without an invented description.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn situation_empty_contents_is_empty_content_not_an_empty_description() {
-    let (reprs, diags) = parse_lines_and_diags(SITUATION_EMPTY_CONTENTS);
+    let (reprs, diags) = parse_lines_and_diags(SITUATION_EMPTY_CONTENTS).into_parts();
 
     let expected: Vec<&str> = vec![
         r#"Utf8"#,
@@ -456,9 +534,17 @@ fn situation_empty_contents_is_empty_content_not_an_empty_description() {
     );
 }
 
+/// Guards: Incomplete Types source retains explicit unsupported header recovery.
+/// Kind: boundary
+/// Not a type: Header source admission owns real native ranges before closed model variants
+///   preserve optional fields and explicit rejected content. The fixture observation retains its
+///   exact source model and findings together. The literal long-only Types body must retain its
+///   original text and one E316 over bytes ninety-five through ninety-nine.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn types_missing_activity_and_group_yields_e316_via_document_level_recovery() {
-    let (reprs, diags) = parse_lines_and_diags(TYPES_MISSING_ACTIVITY_AND_GROUP);
+    let (reprs, diags) = parse_lines_and_diags(TYPES_MISSING_ACTIVITY_AND_GROUP).into_parts();
 
     let expected: Vec<&str> = vec![
         r#"Utf8"#,
@@ -484,29 +570,8 @@ fn types_missing_activity_and_group_yields_e316_via_document_level_recovery() {
             "E316".to_string(),
             95,
             99,
-            "Unparsable content: tree-sitter could not parse 'long'".to_string(),
+            "Unparsable content: 'long'".to_string(),
         ),],
         "types_missing_activity_and_group diagnostics changed, got: {diags:?}"
     );
-}
-
-fn assert_rejected_language_source(
-    source: &str,
-    expected: &str,
-    failure: talkbank_model::model::LanguageHeaderFailure,
-) {
-    let parser = TreeSitterParser::new().expect("parser");
-    let errors = ErrorCollector::new();
-    let file = parser.parse_chat_file_streaming(source, &errors);
-    let raw = file
-        .headers()
-        .find_map(|header| match header {
-            talkbank_model::model::Header::UnparsedLanguages(raw) => Some(raw),
-            _ => None,
-        })
-        .expect("retained language rejection");
-    assert_eq!(raw.source(), expected);
-    assert_eq!(raw.failure(), failure);
-    let span = raw.location().span().expect("source location");
-    assert_eq!(&source[span.start()..span.end()], expected);
 }

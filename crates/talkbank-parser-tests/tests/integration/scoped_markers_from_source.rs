@@ -142,6 +142,16 @@ const ROWS: &[Row] = &[
 ];
 
 /// Every row's verdict holds over the transcript the parser builds from it.
+/// Guards: Long-feature and nonvocal scopes preserve label-specific balance across utterances
+/// Kind: policy
+/// Not a type: Dialogue admits actual source through the shared completed parser and validation
+///   pipeline. Closed rule selection and typed completed diagnostics prevent fabricated successful
+///   model observations. Thirteen authored marker sequences select cross-turn matching
+///   retraced-group descent self-closing syntax and exact E358/E359/E367/E368 message labels. The
+///   policy depends on concrete external CHAT bytes.
+/// State: Authored dialogue bodies are immutable. The shared source builder and real parser produce
+///   local completed findings. No external mutable state is required.
+/// Concurrency: All generated source strings parsers and findings are invocation-local.
 #[test]
 fn every_scope_balance_rule_holds_over_a_parsed_transcript() -> Result<(), TestError> {
     let mut wrong = Vec::new();

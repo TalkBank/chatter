@@ -7,12 +7,31 @@ use super::{
 use talkbank_cache::{CacheError, CacheLookup, ContentHash};
 use talkbank_model::validation::AlignmentValidation;
 
+// Test concurrency talkbank-parser-tests-runner-lifecycle-corpus-isolation: synchronous messages
+// establish happens-before at the callback. Thirty-second timeouts only bound hangs. Per-run
+// channel, cache and temporary-file ownership isolates each route.
+
+// Test state talkbank-parser-tests-runner-lifecycle-corpus-state: real worker threads and channels
+// exercise disconnect, cancellation and unwind behavior. Typed cache doubles avoid SQLite.
+// Canonical file reads and one isolated invalid-encoding tempfile are retained for actual read and
+// scheduling behavior.
+
+/// Guards: Receiver disconnection stops before another file begins
+/// Kind: contract
+/// Not a type: Typed ValidationRun, Canceller and closed RunEnding distinguish admitted scheduling,
+///   requested stop and worker loss. Cache callbacks are controlled effect doubles. Their messages
+///   admit the observed worker phase before disconnect or cancellation is issued, and cached
+///   verdicts come from completed reference runs in the typed memory store. The actual channel and
+///   worker must release their final cache owner after synchronized resume, with precise lookup and
+///   write counts across fresh, read-failure and cached routes.
+/// State: [talkbank-parser-tests-runner-lifecycle-corpus-state]
+/// Concurrency: [talkbank-parser-tests-runner-lifecycle-corpus-isolation]
 #[test]
 fn reference_receiver_disconnect_stops_before_the_next_file() {
+    use super::MemoryCache;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
-    use talkbank_cache::CachePool;
 
     enum Route {
         Fresh,
@@ -28,7 +47,7 @@ fn reference_receiver_disconnect_stops_before_the_next_file() {
         lookups: AtomicUsize,
         writes: AtomicUsize,
         roundtrip_lookups: AtomicUsize,
-        store: Option<Arc<CachePool>>,
+        store: Option<Arc<MemoryCache>>,
     }
     impl talkbank_cache::VerdictReader for PausedCache {
         fn identity(&self) -> &talkbank_cache::CacheIdentity {
@@ -132,15 +151,13 @@ fn reference_receiver_disconnect_stops_before_the_next_file() {
         let store = match route {
             Route::Fresh | Route::ReadFailure => None,
             Route::CachedValidation | Route::CachedRoundtrip => {
-                let store = Arc::new(
-                    CachePool::in_memory(config.cache_identity()).expect("isolated cache"),
-                );
+                let store = Arc::new(MemoryCache::new(config.cache_identity()));
                 // Warm entries come only from completed reference-file runs.
                 let (events, _cancel) = validate_files_streaming(
                     files.to_vec(),
                     &talkbank_transform::ValidationRun::new(
                         config.clone(),
-                        RunCache::ReadWrite(store.clone()),
+                        RunCache::ReadWrite(Arc::<MemoryCache>::clone(&store)),
                     )
                     .expect("a cache opened for this run's identity"),
                 );
@@ -206,7 +223,7 @@ fn reference_receiver_disconnect_stops_before_the_next_file() {
         };
         let (events, _cancel) = validate_files_streaming(
             inputs,
-            &talkbank_transform::ValidationRun::new(config.clone(), RunCache::ReadWrite(cache))
+            &talkbank_transform::ValidationRun::new(config, RunCache::ReadWrite(cache))
                 .expect("a cache opened for this run's identity"),
         );
         // Timeouts are coarse hang guards; messages establish the ordering.
@@ -232,6 +249,16 @@ fn reference_receiver_disconnect_stops_before_the_next_file() {
     }
 }
 
+/// Guards: Callback unwind retains abandoned worker and missing file evidence
+/// Kind: contract
+/// Not a type: Typed ValidationRun, Canceller and closed RunEnding distinguish admitted scheduling,
+///   requested stop and worker loss. Cache callbacks are controlled effect doubles. Their messages
+///   admit the observed worker phase before disconnect or cancellation is issued, and cached
+///   verdicts come from completed reference runs in the typed memory store. A deliberately
+///   unwinding cache callback must produce one observed pool fault and an Incomplete terminal
+///   outcome without manufacturing a valid or invalid file verdict.
+/// State: [talkbank-parser-tests-runner-lifecycle-corpus-state]
+/// Concurrency: [talkbank-parser-tests-runner-lifecycle-corpus-isolation]
 #[test]
 fn reference_worker_failure_cannot_report_a_completed_validation() {
     struct UnwindingCache;
@@ -290,7 +317,7 @@ fn reference_worker_failure_cannot_report_a_completed_validation() {
     let (events, _cancel) = validate_files_streaming(
         vec![path],
         &talkbank_transform::ValidationRun::new(
-            config.clone(),
+            config,
             RunCache::ReadWrite(std::sync::Arc::new(UnwindingCache)),
         )
         .expect("a cache opened for this run's identity"),
@@ -348,7 +375,9 @@ fn reference_worker_failure_cannot_report_a_completed_validation() {
                 assert_eq!(stats.internal_failures(), 0);
                 phase = StreamPhase::Finished;
             }
-            other => panic!("abandoned file must not acquire a validity verdict: {other:?}"),
+            other @ (ValidationEvent::FileComplete(_) | ValidationEvent::Finished(_)) => {
+                panic!("abandoned file must not acquire a validity verdict: {other:?}")
+            }
         }
     }
     assert!(
@@ -357,6 +386,16 @@ fn reference_worker_failure_cannot_report_a_completed_validation() {
     );
 }
 
+/// Guards: Cancellation retains exact unprocessed file accounting
+/// Kind: contract
+/// Not a type: Typed ValidationRun, Canceller and closed RunEnding distinguish admitted scheduling,
+///   requested stop and worker loss. Cache callbacks are controlled effect doubles. Their messages
+///   admit the observed worker phase before disconnect or cancellation is issued, and cached
+///   verdicts come from completed reference runs in the typed memory store. Cancellation at an
+///   admitted in-flight cache lookup must allow at most that file to complete and retain the
+///   remaining count in Requested stop statistics.
+/// State: [talkbank-parser-tests-runner-lifecycle-corpus-state]
+/// Concurrency: [talkbank-parser-tests-runner-lifecycle-corpus-isolation]
 #[test]
 fn reference_cancellation_accounts_for_unprocessed_files() {
     use std::sync::{Arc, Mutex, mpsc};
@@ -437,7 +476,7 @@ fn reference_cancellation_accounts_for_unprocessed_files() {
     };
     let (events, canceller) = validate_files_streaming(
         vec![first.clone(), second],
-        &talkbank_transform::ValidationRun::new(config.clone(), RunCache::ReadWrite(cache))
+        &talkbank_transform::ValidationRun::new(config, RunCache::ReadWrite(cache))
             .expect("a cache opened for this run's identity"),
     );
     entered_rx

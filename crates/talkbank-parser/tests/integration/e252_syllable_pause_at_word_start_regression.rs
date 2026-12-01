@@ -36,6 +36,14 @@ use talkbank_model::model::TranscriptName;
 /// a structured word (no ERROR / no E316), and the typed-model validator
 /// (`check_prosodic_markers`, reading `WordContent::SyllablePause`) must emit E252
 /// because the pause precedes all spoken material.
+/// Guards: Leading syllable-pause source retains its precise lexical placement finding.
+/// Kind: boundary
+/// Not a type: SourceObservation<ModelReview> retains the exact native source parse diagnostics and completed
+///   ModelReview together. Raw recovery serialization and diagnostic selection reuse that single
+///   observation without granting valid-CHAT admission. The literal caret-banana document must emit
+///   E252 while avoiding generic E316 after the named validation path.
+/// State: [regression-parse-and-review]
+/// Concurrency: [regression-parse-isolation]
 #[test]
 fn leading_syllable_pause_emits_e252_not_e316() {
     let input = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\t^banana .\n@End\n";

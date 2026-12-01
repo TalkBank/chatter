@@ -367,7 +367,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {
@@ -408,7 +408,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {
@@ -785,7 +785,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {
@@ -823,7 +823,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {
@@ -1172,7 +1172,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {
@@ -1239,7 +1239,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {
@@ -1318,7 +1318,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {
@@ -1337,7 +1337,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {
@@ -1356,7 +1356,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {
@@ -1424,7 +1424,7 @@ expression: snapshot
                   }
                 ]
               },
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {

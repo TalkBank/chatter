@@ -8,7 +8,7 @@
 use crate::model::Word;
 use crate::model::content::word::WordCategory;
 use crate::validation::context::contains_digits;
-use crate::{ErrorCode, ErrorSink, ParseError, Severity};
+use crate::{ErrorCode, ErrorSink, ParseError};
 
 use super::helpers::mixed_language_allows_numbers;
 use super::resolve::LanguageResolution;
@@ -48,7 +48,7 @@ pub(crate) fn check_word_digits_multi(
     errors: &impl ErrorSink,
 ) {
     // Skip validation for Omission words (0word pattern) - the 0 prefix is valid CHAT
-    if word.category == Some(WordCategory::Omission) {
+    if word.category() == Some(&WordCategory::Omission) {
         return;
     }
 
@@ -86,7 +86,6 @@ pub(crate) fn check_word_digits_multi(
         errors.report(
             ParseError::at_location(
                 ErrorCode::IllegalDigits,
-                Severity::Error,
                 word.location,
                 format!(
                     "\"{}\" is not a legal word in language(s) \"{}\": {}",

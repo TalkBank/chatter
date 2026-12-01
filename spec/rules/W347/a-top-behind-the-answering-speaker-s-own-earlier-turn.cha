@@ -1,0 +1,11 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Child, MOT Mother
+@ID:	eng|corpus|CHI|||||Child|||
+@ID:	eng|corpus|MOT|||||Mother|||
+*CHI:	⌈hello⌉ .
+*MOT:	okay .
+*CHI:	more .
+*MOT:	⌊hi⌋ .
+@End

@@ -4,6 +4,17 @@
 use rstest::rstest;
 use talkbank_parser_tests::snapshot::*;
 
+/// Guards: Committed reference models retain their exact golden JSON projection
+/// Kind: wire
+/// Not a type: Canonical fixture admission carries complete native parse evidence and source
+///   identity. The historical golden population pins exact external model JSON bytes which the
+///   compiler and semantic roundtrip equality cannot establish. Snapshot identity is admitted
+///   from the actual selected reference path before any expected-output lookup.
+/// State: Selected canonical source and committed golden snapshots are read-only inputs. Native
+///   parsing is cached in the immutable fixture owner. JSON buffers and snapshot observations are
+///   local. Normal qualification never approves or updates snapshots automatically.
+/// Concurrency: OnceLock retains one native outcome per canonical fixture. Snapshot names are
+///   checked for uniqueness before generated declarations can be written.
 #[rstest]
 #[case::errors_and_replacements("corpus/reference/annotation/errors-and-replacements.cha")]
 #[case::groups_phonological("corpus/reference/annotation/groups-phonological.cha")]
@@ -106,9 +117,9 @@ use talkbank_parser_tests::snapshot::*;
 #[case::sin("corpus/reference/tiers/sin.cha")]
 #[case::user_defined("corpus/reference/tiers/user-defined.cha")]
 #[case::wor("corpus/reference/tiers/wor.cha")]
-#[case::f_000829("corpus/reference/word-features/000829.cha")]
-#[case::f_1082("corpus/reference/word-features/1082.cha")]
-#[case::impdenis("corpus/reference/word-features/impdenis.cha")]
+#[case::compound_dialogue("corpus/reference/word-features/compound-dialogue.cha")]
+#[case::compound_narration("corpus/reference/word-features/compound-narration.cha")]
+#[case::morphology_partitions("corpus/reference/word-features/morphology-partitions.cha")]
 fn reference_corpus_test(#[case] path: &str) -> Result<(), talkbank_parser_tests::test_error::TestError> {
     reference_file_test(path)?;
     Ok(())

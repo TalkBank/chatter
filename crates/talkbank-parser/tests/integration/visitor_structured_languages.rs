@@ -31,7 +31,7 @@
 //! tests retain those observable contracts independently of decoder internals.
 
 use talkbank_model::ErrorCollector;
-use talkbank_model::model::{Header, Line};
+use talkbank_model::model::Header;
 use talkbank_parser::TreeSitterParser;
 
 // Existing reference-corpus fixtures (NOT hand-authored).
@@ -50,15 +50,9 @@ fn languages_headers_and_diags(input: &str) -> (Vec<String>, Vec<(String, String
     let errors = ErrorCollector::new();
     let chat = parser.parse_chat_file_streaming(input, &errors);
     let headers = chat
-        .lines
-        .as_slice()
-        .iter()
-        .filter_map(|l| match l {
-            Line::Header { header, .. } if matches!(&**header, Header::Languages { .. }) => {
-                Some(format!("{header:?}"))
-            }
-            _ => None,
-        })
+        .headers()
+        .filter(|header| matches!(header, Header::Languages { .. }))
+        .map(|header| format!("{header:?}"))
         .collect();
     let diags = errors
         .into_vec()
@@ -70,6 +64,14 @@ fn languages_headers_and_diags(input: &str) -> (Vec<String>, Vec<(String, String
 
 /// `@Languages` with two codes exercises the inner repeat loop (the Repeat(Seq)
 /// limit path) and must produce the exact pre-migration payload with zero diagnostics.
+/// Guards: Two-code language declarations preserve exact source order.
+/// Kind: boundary
+/// Not a type: Header source admission owns real native ranges before closed model variants
+///   preserve optional fields and explicit rejected content. The fixture observation retains its
+///   exact source model and findings together. The multi-language reference must decode eng then
+///   spa and emit no parse findings.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn languages_header_two_codes_decodes_to_exact_payload() {
     let (headers, diags) = languages_headers_and_diags(MULTI_LANGUAGE);
@@ -96,6 +98,14 @@ fn languages_header_two_codes_decodes_to_exact_payload() {
 /// `@Languages` with three codes exercises the inner repeat loop (multiple
 /// Repeat(Seq) iterations) and must produce the exact pre-migration payload with
 /// zero diagnostics.
+/// Guards: Three-code language declarations preserve every repeated code.
+/// Kind: boundary
+/// Not a type: Header source admission owns real native ranges before closed model variants
+///   preserve optional fields and explicit rejected content. The fixture observation retains its
+///   exact source model and findings together. The multiple-linker reference must decode eng hrv
+///   and spa in their original declaration order.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn languages_header_three_codes_decodes_to_exact_payload() {
     let (headers, diags) = languages_headers_and_diags(LINKERS_MULTIPLE);
@@ -119,6 +129,14 @@ fn languages_header_three_codes_decodes_to_exact_payload() {
 
 /// `@Languages` with a single code (no inner repeat loop iterations) must produce
 /// the exact pre-migration payload with zero diagnostics.
+/// Guards: Single-code language declarations retain their admitted payload.
+/// Kind: boundary
+/// Not a type: Header source admission owns real native ranges before closed model variants
+///   preserve optional fields and explicit rejected content. The fixture observation retains its
+///   exact source model and findings together. The minimal reference must decode exactly one eng
+///   code with no native parse findings.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [immutable-input-owned-models]
 #[test]
 fn languages_header_single_code_decodes_to_exact_payload() {
     let (headers, diags) = languages_headers_and_diags(EMPTY_AND_MINIMAL);

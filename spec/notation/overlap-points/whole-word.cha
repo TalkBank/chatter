@@ -1,0 +1,11 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+*MOT:	is that ⌈your⌉ dog ?
+%mor:	aux|be-Fin-Ind-Pres-S3 pron|that-Dem pron|you-Prs-Gen-S2 noun|dog ?
+*CHI:	⌊yes⌋ .
+%mor:	intj|yes .
+@End

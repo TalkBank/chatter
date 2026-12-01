@@ -111,12 +111,7 @@ pub(super) fn group(
 }
 
 pub(super) fn retrace(r: &ast::Retrace<'_>, source: SourceText<'_>) -> BracketedItem {
-    let kind = match r.kind {
-        crate::ast::RetraceKindParsed::Partial => RetraceKind::Partial,
-        crate::ast::RetraceKindParsed::Complete => RetraceKind::Full,
-        crate::ast::RetraceKindParsed::Multiple => RetraceKind::Multiple,
-        crate::ast::RetraceKindParsed::Reformulation => RetraceKind::Reformulation,
-    };
+    let kind = r.kind;
     let inner: Vec<BracketedItem> = r
         .body
         .items()

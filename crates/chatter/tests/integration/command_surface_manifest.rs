@@ -20,6 +20,7 @@ use std::collections::BTreeSet;
 use crate::common::{
     CliHarness,
     command_surface::{SURFACE_GROUPS, SurfaceScope, UNPUBLISHED_TOP_LEVEL},
+    json_output::SuccessfulJson,
 };
 
 fn listed_commands(help: &str) -> BTreeSet<String> {
@@ -65,18 +66,14 @@ fn listed_commands(help: &str) -> BTreeSet<String> {
     commands
 }
 
-fn help_output(args: &[&str]) -> String {
-    let harness =
-        CliHarness::new().expect("command-surface help should get an isolated CLI harness");
-    let output = harness
-        .chatter_cmd()
-        .args(args)
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-    String::from_utf8_lossy(&output).into_owned()
+fn top_level_help() -> &'static str {
+    static TOP_LEVEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TOP_LEVEL.get_or_init(|| {
+        let harness = CliHarness::new().expect("isolated help harness");
+        let output = harness.run_output(&["--help"]).expect("native help output");
+        crate::common::assert_success(&output, "native command help");
+        String::from_utf8(output.stdout).expect("UTF-8 help output")
+    })
 }
 
 fn manifest_commands(scope: SurfaceScope) -> BTreeSet<&'static str> {
@@ -87,23 +84,28 @@ fn manifest_commands(scope: SurfaceScope) -> BTreeSet<&'static str> {
         .collect()
 }
 
-#[test]
-fn command_surface_manifest_has_unique_command_names_per_scope() {
-    for scope in [SurfaceScope::TopLevel] {
-        let mut seen = BTreeSet::new();
-        for command in manifest_commands(scope) {
-            assert!(
-                seen.insert(command),
-                "duplicate command `{command}` in {:?} surface manifest",
-                scope
-            );
-        }
-    }
-}
+// Test concurrency chatter-command-surface-manifest-isolation: onceLock serializes the single
+// immutable top-level help observation. Each remaining subprocess uses a test-owned harness,
+// without parent environment mutations or report publication.
 
+// Test state chatter-command-surface-manifest-state: immutable compile-time manifest and one read-
+// only process-wide help snapshot. Real isolated child commands qualify clap help and discovery
+// bytes. Only the documentation contract reads the actual book file.
+
+/// Guards: Published commands all appear in the actual top-level help
+/// Kind: contract
+/// Not a type: SurfaceManifest privately admits the immutable literal inventory during const
+///   evaluation, so duplicate raw commands, empty groups, absent coverage and missing rationale
+///   fail compilation. This replaces the vacuous set-projected uniqueness test and the runtime
+///   metadata test. One actual completed top-level help observation is borrowed by three consumers.
+///   SuccessfulJson binds discovery bytes to successful native process completion. Actual clap help
+///   text must expose every admitted manifest name and continue to omit the removed analyze
+///   spelling. Const inventory validity cannot prove executable help rendering.
+/// State: [chatter-command-surface-manifest-state]
+/// Concurrency: [chatter-command-surface-manifest-isolation]
 #[test]
 fn top_level_help_lists_all_manifested_commands() {
-    let commands = listed_commands(&help_output(&["--help"]));
+    let commands = listed_commands(top_level_help());
     for command in manifest_commands(SurfaceScope::TopLevel) {
         assert!(
             commands.contains(command),
@@ -123,9 +125,21 @@ fn top_level_help_lists_all_manifested_commands() {
 /// which catches a command being REMOVED. Nothing asserted help ⊆ manifest, so
 /// a command could be ADDED to the CLI and belong to no group, carry no
 /// coverage expectation, and appear in no documentation, with every gate green.
+/// Guards: Every native top-level command has current publication accounting
+/// Kind: contract
+/// Not a type: SurfaceManifest privately admits the immutable literal inventory during const
+///   evaluation, so duplicate raw commands, empty groups, absent coverage and missing rationale
+///   fail compilation. This replaces the vacuous set-projected uniqueness test and the runtime
+///   metadata test. One actual completed top-level help observation is borrowed by three consumers.
+///   SuccessfulJson binds discovery bytes to successful native process completion. Actual command
+///   help must match the published manifest plus explicit exclusions in both directions, with no
+///   stale or overlapping exclusion. The runtime CLI remains an independently authored external
+///   surface.
+/// State: [chatter-command-surface-manifest-state]
+/// Concurrency: [chatter-command-surface-manifest-isolation]
 #[test]
 fn every_top_level_command_is_published_or_declared_unpublished() {
-    let live = listed_commands(&help_output(&["--help"]));
+    let live = listed_commands(top_level_help());
     let published = manifest_commands(SurfaceScope::TopLevel);
     let unpublished: BTreeSet<&str> = UNPUBLISHED_TOP_LEVEL
         .iter()
@@ -172,6 +186,17 @@ fn every_top_level_command_is_published_or_declared_unpublished() {
 /// Deliberately scoped to published commands. The experimental ones are listed
 /// on the page as a group, and holding them to per-command documentation would
 /// be asserting a policy nobody has adopted.
+/// Guards: Every published command is named in the maintained book
+/// Kind: contract
+/// Not a type: SurfaceManifest privately admits the immutable literal inventory during const
+///   evaluation, so duplicate raw commands, empty groups, absent coverage and missing rationale
+///   fail compilation. This replaces the vacuous set-projected uniqueness test and the runtime
+///   metadata test. One actual completed top-level help observation is borrowed by three consumers.
+///   SuccessfulJson binds discovery bytes to successful native process completion. Actual Markdown
+///   bytes must contain each chatter command spelling. Compile-time manifest admission cannot
+///   establish external documentation coverage.
+/// State: [chatter-command-surface-manifest-state]
+/// Concurrency: [chatter-command-surface-manifest-isolation]
 #[test]
 fn published_commands_appear_in_the_cli_reference() {
     let page_path = talkbank_repo::root()
@@ -191,45 +216,28 @@ fn published_commands_appear_in_the_cli_reference() {
     );
 }
 
-#[test]
-fn every_surface_group_declares_coverage_and_rationale() {
-    for group in SURFACE_GROUPS {
-        assert!(
-            !group.commands.is_empty(),
-            "{:?} group {:?} has no commands",
-            group.scope,
-            group.family
-        );
-        assert!(
-            !group.coverage.is_empty(),
-            "{:?} group {:?} has no coverage expectations",
-            group.scope,
-            group.family
-        );
-        assert!(
-            !group.note.is_empty(),
-            "{:?} group {:?} has no rationale",
-            group.scope,
-            group.family
-        );
-    }
-}
-
 /// An independent public-surface oracle catches missing leaves and mismatched
 /// semantics while argument details are derived exclusively from clap.
+/// Guards: Native discovery enumerates exact leaves arguments semantics and exit codes
+/// Kind: journey
+/// Not a type: SurfaceManifest privately admits the immutable literal inventory during const
+///   evaluation, so duplicate raw commands, empty groups, absent coverage and missing rationale
+///   fail compilation. This replaces the vacuous set-projected uniqueness test and the runtime
+///   metadata test. One actual completed top-level help observation is borrowed by three consumers.
+///   SuccessfulJson binds discovery bytes to successful native process completion. Actual
+///   commands-list JSON must expose the authored leaf population and exact statuses, agree with
+///   every real leaf help flag, and preserve maturity and effect policies. Typed discovery
+///   admission cannot prove this external JSON and executable wiring.
+/// State: [chatter-command-surface-manifest-state]
+/// Concurrency: [chatter-command-surface-manifest-isolation]
 #[test]
 fn machine_discovery_covers_executable_leaves_and_their_help() {
     let harness = CliHarness::new().expect("isolated harness");
     let output = harness
         .run_output(&["commands", "list", "--format", "json"])
         .expect("discovery");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let catalog: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("one complete JSON document");
+    let observed = SuccessfulJson::admit(output).expect("completed command discovery");
+    let catalog = observed.value();
     assert_eq!(catalog["schema"], "chatter.commands.v1");
     let statuses = catalog["exit_codes"]
         .as_array()
@@ -254,7 +262,7 @@ fn machine_discovery_covers_executable_leaves_and_their_help() {
             (130, "interrupted")
         ]
     );
-    let help = help_output(&["--help"]);
+    let help = top_level_help();
     for status in statuses {
         let code = status["code"].as_u64().expect("numeric status");
         let meaning = status["meaning"].as_str().expect("meaning");
@@ -367,6 +375,18 @@ fn machine_discovery_covers_executable_leaves_and_their_help() {
     assert_eq!(clear["semantics"]["effects"], "preview_or_apply");
 }
 
+/// Guards: Native namespace help and raw argument refusals preserve usage policy
+/// Kind: boundary
+/// Not a type: SurfaceManifest privately admits the immutable literal inventory during const
+///   evaluation, so duplicate raw commands, empty groups, absent coverage and missing rationale
+///   fail compilation. This replaces the vacuous set-projected uniqueness test and the runtime
+///   metadata test. One actual completed top-level help observation is borrowed by three consumers.
+///   SuccessfulJson binds discovery bytes to successful native process completion. Ten namespace
+///   invocations must print successful help, six concrete missing/unexpected argument specimens
+///   must name their exact reason with exit two, and twelve retired spellings must issue migration
+///   guidance. Closed admitted CLI arguments cannot model malformed external argv.
+/// State: [chatter-command-surface-manifest-state]
+/// Concurrency: [chatter-command-surface-manifest-isolation]
 #[test]
 fn namespaces_are_successful_help_and_invalid_modes_are_usage_errors() {
     let harness = CliHarness::new().expect("isolated harness");

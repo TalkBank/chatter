@@ -5,11 +5,12 @@
 //! recovery; callers cannot substitute an unrelated source string.
 
 use crate::error::{ErrorCollector, ErrorSink};
-use crate::generated_traversal::{
+use crate::generated_views::{
     AsRawNode, IdHeaderNode, LanguagesHeaderNode, MediaHeaderNode, ParticipantsHeaderNode,
-    SourceBound, SourceBoundKind, TypesHeaderNode,
+    SourceBound, TypesHeaderNode,
 };
 use crate::model::Header;
+use crate::parser::typed_cst::BoundKind;
 use talkbank_model::ParseOutcome;
 
 use crate::parser::tree_parsing::header::{
@@ -29,7 +30,7 @@ fn call_sub<'tree, 'source, N, F, E>(
     sub: F,
 ) -> ParseOutcome<Header>
 where
-    N: SourceBoundKind<'tree>,
+    N: BoundKind<'tree>,
     F: FnOnce(SourceBound<'tree, 'source, N>, &ErrorCollector) -> Result<ParseOutcome<Header>, E>,
     E: Into<crate::CstFailure>,
 {

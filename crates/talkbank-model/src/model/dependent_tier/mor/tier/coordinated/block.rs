@@ -12,6 +12,8 @@
 
 use std::num::NonZeroUsize;
 
+use crate::alignment::indices::{GraHeadRef, SemanticWordIndex1};
+use crate::model::NonEmptyVec;
 use crate::model::dependent_tier::gra::{GrammaticalRelation, GrammaticalRelationType};
 use crate::model::dependent_tier::mor::item::Mor;
 
@@ -30,11 +32,13 @@ impl BlockChunk {
     pub const FIRST: Self = Self(NonZeroUsize::MIN);
 
     /// The block chunk numbered `chunk` (1-based within the block).
+    #[must_use]
     pub const fn new(chunk: NonZeroUsize) -> Self {
         Self(chunk)
     }
 
     /// The 1-based number within the block.
+    #[must_use]
     pub const fn get(self) -> usize {
         self.0.get()
     }
@@ -55,7 +59,7 @@ impl BlockChunk {
     }
 
     /// The chunk `count` chunks after this one.
-    pub(super) fn advanced_by(self, count: usize) -> Self {
+    pub(super) const fn advanced_by(self, count: usize) -> Self {
         Self(self.0.saturating_add(count))
     }
 }
@@ -104,7 +108,7 @@ pub enum SplicedBlockError {
         /// The chunk the relation stands at.
         chunk: BlockChunk,
         /// The index it carries.
-        index: usize,
+        index: SemanticWordIndex1,
     },
     /// A head names no chunk of the block (heads are `0`, the span root, or
     /// `1..=chunks`). A head the caller knows to lie outside the span is
@@ -114,7 +118,7 @@ pub enum SplicedBlockError {
         /// The chunk whose head is outside.
         chunk: BlockChunk,
         /// The head it gave.
-        head: usize,
+        head: SemanticWordIndex1,
         /// Chunks in the block.
         chunks: usize,
     },
@@ -135,17 +139,15 @@ pub enum SplicedBlockError {
 /// Dense chunk order and all head bounds have been checked. No root or
 /// reachability claim is available until this owner is consumed.
 struct BoundedBlockGraph {
-    chunk_count: NonZeroUsize,
-    relations: Vec<BlockRelation>,
+    relations: NonEmptyVec<BlockRelation>,
 }
 
 /// Every admitted chain reaches this unique root. Only graph admission can
 /// construct the immutable facts retained by a replacement block.
 #[derive(Debug, Clone, PartialEq)]
 struct RootedBlockGraph {
-    chunk_count: NonZeroUsize,
     root: BlockChunk,
-    relations: Vec<BlockRelation>,
+    relations: NonEmptyVec<BlockRelation>,
 }
 
 impl BoundedBlockGraph {
@@ -157,48 +159,40 @@ impl BoundedBlockGraph {
             });
         }
         // No chunk is no relation, so no span root.
-        let Some(chunk_count) = NonZeroUsize::new(chunks) else {
-            return Err(SplicedBlockError::RootCount { roots: 0 });
-        };
-        let relations = relations
-            .into_iter()
-            .enumerate()
-            .map(|(position, relation)| {
+        let relations = NonEmptyVec::try_from(relations)
+            .map_err(|_| SplicedBlockError::RootCount { roots: 0 })?
+            .try_map_indexed(|position, relation| {
                 let chunk = BlockChunk::at_position(position);
-                if relation.index != chunk.get() {
+                if relation.index().as_usize() != chunk.get() {
                     return Err(SplicedBlockError::IndexOutOfOrder {
                         chunk,
-                        index: relation.index,
+                        index: relation.index(),
                     });
                 }
-                let head = match NonZeroUsize::new(relation.head) {
-                    None => BlockHead::SpanRoot,
-                    Some(head) if head.get() <= chunks => BlockHead::Chunk(BlockChunk(head)),
-                    Some(_) => {
+                let head = match relation.head() {
+                    GraHeadRef::Root => BlockHead::SpanRoot,
+                    GraHeadRef::Word(head) if head.as_usize() <= chunks => {
+                        BlockHead::Chunk(BlockChunk::at_position(head.to_chunk_index().as_usize()))
+                    }
+                    GraHeadRef::Word(head) => {
                         return Err(SplicedBlockError::HeadOutOfBlock {
                             chunk,
-                            head: relation.head,
+                            head,
                             chunks,
                         });
                     }
                 };
                 Ok(BlockRelation {
                     head,
-                    relation: relation.relation,
+                    relation: relation.into_relation(),
                 })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self {
-            chunk_count,
-            relations,
-        })
+            })?;
+        Ok(Self { relations })
     }
 
     fn into_rooted(self) -> Result<RootedBlockGraph, SplicedBlockError> {
-        let Self {
-            chunk_count,
-            relations,
-        } = self;
+        let Self { relations } = self;
+        let chunk_count = relations.len();
         let mut roots = relations
             .iter()
             .enumerate()
@@ -219,9 +213,9 @@ impl BoundedBlockGraph {
             Visiting,
             Rooted,
         }
-        let mut states = vec![Reachability::Unseen; chunk_count.get()];
+        let mut states = vec![Reachability::Unseen; chunk_count];
         let mut path = Vec::new();
-        for position in 0..chunk_count.get() {
+        for position in 0..chunk_count {
             let start = BlockChunk::at_position(position);
             let mut current = start;
             loop {
@@ -242,15 +236,12 @@ impl BoundedBlockGraph {
             }
             // Every node on this path reaches either the root or an already
             // rooted path. Each head is traversed once across all starts.
-            for chunk in path.drain(..) {
+            for chunk in &path {
                 states[chunk.get() - 1] = Reachability::Rooted;
             }
+            path.clear();
         }
-        Ok(RootedBlockGraph {
-            chunk_count,
-            root,
-            relations,
-        })
+        Ok(RootedBlockGraph { root, relations })
     }
 }
 
@@ -285,8 +276,9 @@ impl SplicedBlock {
     }
 
     /// Chunks in the block (its items' chunks, summed).
-    pub fn chunk_count(&self) -> usize {
-        self.graph.chunk_count.get()
+    #[must_use]
+    pub const fn chunk_count(&self) -> usize {
+        self.chunks().get()
     }
 
     /// The block's unique root, in block-relative numbering.
@@ -294,16 +286,18 @@ impl SplicedBlock {
     /// A caller can redirect host dependents to this chunk without inspecting
     /// or admitting the relations a second time. The root and the relations
     /// are constructed together and cannot be mutated independently.
-    pub fn root_chunk(&self) -> BlockChunk {
+    #[must_use]
+    pub const fn root_chunk(&self) -> BlockChunk {
         self.graph.root
     }
 
     /// Chunks in the block, which has at least one, for a renumbering.
-    pub(super) fn chunks(&self) -> NonZeroUsize {
-        self.graph.chunk_count
+    pub(super) const fn chunks(&self) -> NonZeroUsize {
+        self.graph.relations.nonzero_len()
     }
 
     /// The replacement items.
+    #[must_use]
     pub fn items(&self) -> &[Mor] {
         &self.mors
     }
@@ -314,7 +308,7 @@ impl SplicedBlock {
     }
 
     /// The items and relations, for the splice to put in place.
-    pub(super) fn into_parts(self) -> (Vec<Mor>, Vec<BlockRelation>) {
+    pub(super) fn into_parts(self) -> (Vec<Mor>, NonEmptyVec<BlockRelation>) {
         (self.mors, self.graph.relations)
     }
 }
@@ -322,30 +316,49 @@ impl SplicedBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::dependent_tier::mor::{MorStem, MorWord, PosCategory};
+    use crate::model::dependent_tier::mor::{MorStem, MorStemRefusal, MorWord, PosCategory};
+    use crate::model::dependent_tier::test_relation;
 
-    /// `n` one-chunk items.
-    fn items(n: usize) -> Vec<Mor> {
-        (0..n)
-            .map(|_| Mor::new(MorWord::new(PosCategory::new("x"), MorStem::new("w"))))
-            .collect()
+    /// `n` one-chunk items. The stem is admitted once, at run time, so a
+    /// refusal fails the test through `?` rather than a panic.
+    fn items(n: usize) -> Result<Vec<Mor>, MorStemRefusal> {
+        let stem = MorStem::new("w")?;
+        Ok((0..n)
+            .map(|_| {
+                Mor::new(MorWord::new(
+                    PosCategory::from(crate::pos_category!("x")),
+                    stem.clone(),
+                ))
+            })
+            .collect())
     }
 
     /// The relations `index|head|DEP` for `heads`, numbered from 1.
-    fn relations(heads: &[usize]) -> Vec<GrammaticalRelation> {
+    fn relations(heads: &[usize]) -> Result<Vec<GrammaticalRelation>, Box<dyn std::error::Error>> {
         heads
             .iter()
             .enumerate()
-            .map(|(position, head)| {
-                GrammaticalRelation::new(position + 1, *head, "DEP".try_into().unwrap())
+            .map(|(position, &head)| {
+                let number = |value: usize| {
+                    u32::try_from(value).map_err(|error| format!("small test number: {error:?}"))
+                };
+                test_relation(number(position + 1)?, number(head)?, "DEP")
             })
             .collect()
     }
 
     /// A tree with one root is a block, its root parsed once.
+    /// Guards: A three-chunk tree retains its root and typed head projections.
+    /// Kind: boundary
+    /// Not a type: `SplicedBlock` privately admits one rooted tree and retains its checked root and
+    ///   typed chunk heads. The independently supplied raw heads 2 zero 2 must admit root chunk two
+    ///   at the sole construction edge.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn a_tree_with_one_root_is_a_block() {
-        let block = SplicedBlock::new(items(3), relations(&[2, 0, 2])).expect("a tree");
+    fn a_tree_with_one_root_is_a_block() -> Result<(), Box<dyn std::error::Error>> {
+        let block = SplicedBlock::new(items(3)?, relations(&[2, 0, 2])?)
+            .map_err(|error| format!("a tree: {error:?}"))?;
         assert_eq!(block.chunk_count(), 3);
         assert_eq!(block.root_chunk().get(), 2);
         assert_eq!(
@@ -356,68 +369,99 @@ mod tests {
             block.relation(BlockChunk::at_position(1)).head,
             BlockHead::SpanRoot
         );
+        Ok(())
     }
 
     /// Every shape that is not a one-rooted tree over the block's chunks is
     /// refused at the boundary, so the splice never sees one. The rootless
     /// pair (`1 -> 2`, `2 -> 1`) is the shape a morphotag reparse produced
     /// for `por@s favor@s`, which the splice used to write into the host.
+    /// Guards: Malformed blocks fail with the precise root count cycle range or cardinality reason.
+    /// Kind: boundary
+    /// Not a type: `SplicedBlock` privately admits one rooted tree and retains its checked root and
+    ///   typed chunk heads. Raw rootless duplicate-root disconnected-cycle out-of-range and empty
+    ///   graphs must be classified before a block exists.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn a_block_that_is_not_a_one_rooted_tree_is_refused() {
-        let refused = |chunks: usize, heads: &[usize]| {
-            SplicedBlock::new(items(chunks), relations(heads)).expect_err("refused")
+    fn a_block_that_is_not_a_one_rooted_tree_is_refused() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let refused = |chunks: usize, heads: &[usize]| -> Result<_, Box<dyn std::error::Error>> {
+            Ok(SplicedBlock::new(items(chunks)?, relations(heads)?)
+                .err()
+                .ok_or("refused")?)
         };
         assert_eq!(
-            refused(2, &[2, 1]),
+            refused(2, &[2, 1])?,
             SplicedBlockError::RootCount { roots: 0 }
         );
         assert_eq!(
-            refused(2, &[0, 0]),
+            refused(2, &[0, 0])?,
             SplicedBlockError::RootCount { roots: 2 }
         );
         assert_eq!(
-            refused(3, &[2, 1, 0]),
+            refused(3, &[2, 1, 0])?,
             SplicedBlockError::Cycle {
                 chunk: BlockChunk::FIRST
             }
         );
         assert_eq!(
-            refused(2, &[0, 3]),
+            refused(2, &[0, 3])?,
             SplicedBlockError::HeadOutOfBlock {
                 chunk: BlockChunk::at_position(1),
-                head: 3,
+                head: SemanticWordIndex1::new(3).map_err(|error| format!("positive: {error:?}"))?,
                 chunks: 2,
             }
         );
         assert_eq!(
-            refused(2, &[0]),
+            refused(2, &[0])?,
             SplicedBlockError::CountMismatch {
                 chunks: 2,
                 relations: 1,
             }
         );
-        assert_eq!(refused(0, &[]), SplicedBlockError::RootCount { roots: 0 });
+        assert_eq!(refused(0, &[])?, SplicedBlockError::RootCount { roots: 0 });
+        Ok(())
     }
 
     /// Heads are read by chunk position, so a relation whose index is not its
     /// position would have its heads misread: refused.
+    /// Guards: A relation index differing from its position is refused.
+    /// Kind: boundary
+    /// Not a type: `SplicedBlock` privately admits one rooted tree and retains its checked root and
+    ///   typed chunk heads. The raw second relation numbered five must fail admission before
+    ///   position-based lookup becomes available.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn a_relation_out_of_chunk_order_is_refused() {
-        let mut out_of_order = relations(&[0, 1]);
-        out_of_order[1].index = 5;
+    fn a_relation_out_of_chunk_order_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let mut out_of_order = relations(&[0, 1])?;
+        out_of_order[1] = test_relation(5, 1, "DEP")?;
         assert_eq!(
-            SplicedBlock::new(items(2), out_of_order).expect_err("refused"),
+            SplicedBlock::new(items(2)?, out_of_order)
+                .err()
+                .ok_or("refused")?,
             SplicedBlockError::IndexOutOfOrder {
                 chunk: BlockChunk::at_position(1),
-                index: 5,
+                index: SemanticWordIndex1::new(5)
+                    .map_err(|error| format!("positive: {error:?}"))?,
             }
         );
+        Ok(())
     }
 
     /// Independent bounded walks check all small raw graphs, including paths
     /// that converge, cycles with incoming tails and every root position.
+    /// Guards: All small raw head graphs agree with independent bounded reachability.
+    /// Kind: contract
+    /// Not a type: `SplicedBlock` privately admits one rooted tree and retains its checked root and
+    ///   typed chunk heads. The admission algorithm must classify every graph of one through five
+    ///   chunks against a separate semantic oracle.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn graph_admission_agrees_with_bounded_reachability() {
+    fn graph_admission_agrees_with_bounded_reachability() -> Result<(), Box<dyn std::error::Error>>
+    {
         for count in 1_usize..=5 {
             for encoding in 0..(count + 1).pow(count as u32) {
                 let mut remaining = encoding;
@@ -429,9 +473,7 @@ mod tests {
                     })
                     .collect::<Vec<_>>();
                 let roots = heads.iter().filter(|&&head| head == 0).count();
-                let expected = if roots != 1 {
-                    Err(SplicedBlockError::RootCount { roots })
-                } else {
+                let expected = if roots == 1 {
                     (1..=count)
                         .find(|&start| {
                             let mut head = start;
@@ -448,33 +490,47 @@ mod tests {
                                 chunk: BlockChunk::at_position(start - 1),
                             })
                         })
+                } else {
+                    Err(SplicedBlockError::RootCount { roots })
                 };
                 assert_eq!(
-                    SplicedBlock::new(items(count), relations(&heads)).map(|_| ()),
+                    SplicedBlock::new(items(count)?, relations(&heads)?).map(|_| ()),
                     expected,
                     "{heads:?}"
                 );
             }
         }
+        Ok(())
     }
 
     /// Long chains in either orientation avoid recursion; a separate root
     /// cannot conceal a disconnected cycle.
+    /// Guards: Long trees admit either root orientation while disconnected cycles fail.
+    /// Kind: measurement
+    /// Not a type: `SplicedBlock` privately admits one rooted tree and retains its checked root and
+    ///   typed chunk heads. Twenty-five-thousand-chunk populations exercise iterative stack
+    ///   behavior and precise cycle evidence.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn long_chains_are_rooted_and_disconnected_cycles_are_refused() {
+    fn long_chains_are_rooted_and_disconnected_cycles_are_refused()
+    -> Result<(), Box<dyn std::error::Error>> {
         let count = 25_000;
         let mut forward = (2..=count).chain([0]).collect::<Vec<_>>();
-        let block = SplicedBlock::new(items(count), relations(&forward)).unwrap();
+        let block = SplicedBlock::new(items(count)?, relations(&forward)?)?;
         assert_eq!(block.root_chunk().get(), count);
         let backward = (0..count).collect::<Vec<_>>();
-        let block = SplicedBlock::new(items(count), relations(&backward)).unwrap();
+        let block = SplicedBlock::new(items(count)?, relations(&backward)?)?;
         assert_eq!(block.root_chunk(), BlockChunk::FIRST);
         forward[count - 2] = 1;
         assert_eq!(
-            SplicedBlock::new(items(count), relations(&forward)).unwrap_err(),
+            SplicedBlock::new(items(count)?, relations(&forward)?)
+                .err()
+                .ok_or("expected an error, found a success")?,
             SplicedBlockError::Cycle {
                 chunk: BlockChunk::FIRST
             }
         );
+        Ok(())
     }
 }

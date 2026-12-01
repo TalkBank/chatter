@@ -57,7 +57,20 @@ fn assert_parity_fixture_rejected(fixture: &str, code: &str) -> Result<(), TestE
     Ok(())
 }
 
+// Test concurrency chatter-parse-error-surfacing-tests-isolation: immutable canonical inputs and
+// isolated child environments, files and caches.
+
+// Test state chatter-parse-error-surfacing-tests-state: per-case CliHarness homes/caches;
+// canonical CHECK files or owned temporary sources exercise worker-to-process propagation.
+
 /// Recovery diagnoses absent content without inventing a separator to validate.
+/// Guards: missing separator and real empty separator produce distinct diagnostic sets
+/// Kind: journey
+/// Not a type: ParseProduct and completed diagnostics distinguish syntax recovery from admitted
+///   validity; the real worker must still carry the intended finding to CLI streams. Native
+///   recovery bytes must select E342 versus E253/E306 without cascades.
+/// State: [chatter-parse-error-surfacing-tests-state]
+/// Concurrency: [chatter-parse-error-surfacing-tests-isolation]
 #[test]
 fn missing_separator_recovery_has_no_empty_content_cascade() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -69,7 +82,7 @@ fn missing_separator_recovery_has_no_empty_content_cascade() -> Result<(), TestE
         ),
         (
             reference_fixture(
-                "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E306_separator_only_2.cha",
+                "spec/rules/E306/a-comma-alone-does-not-supply-utterance-content.cha",
             ),
             &["E253", "E306"][..],
             &["E342"][..],
@@ -90,6 +103,13 @@ fn missing_separator_recovery_has_no_empty_content_cascade() -> Result<(), TestE
 
 /// `@Begin:` (a colon illegal on the no-colon `@Begin` header) leaves a stray
 /// `:` ERROR node that was silently dropped. CLAN CHECK 5/6.
+/// Guards: illegal @Begin colon reaches CLI as E316
+/// Kind: journey
+/// Not a type: ParseProduct and completed diagnostics distinguish syntax recovery from admitted
+///   validity; the real worker must still carry the intended finding to CLI streams. The canonical
+///   CHECK-005 source must survive worker diagnostic rendering.
+/// State: [chatter-parse-error-surfacing-tests-state]
+/// Concurrency: [chatter-parse-error-surfacing-tests-isolation]
 #[test]
 fn begin_with_illegal_colon_is_rejected_via_cli() -> Result<(), TestError> {
     assert_parity_fixture_rejected("CHECK_005_begin_illegal_colon.cha", "E316")
@@ -97,6 +117,13 @@ fn begin_with_illegal_colon_is_rejected_via_cli() -> Result<(), TestError> {
 
 /// `@Begins` (a misspelled `@Begin`) leaves a trailing `s` ERROR node. CLAN
 /// CHECK 6 (and incidentally 17).
+/// Guards: misspelled @Begins reaches CLI as E316
+/// Kind: journey
+/// Not a type: ParseProduct and completed diagnostics distinguish syntax recovery from admitted
+///   validity; the real worker must still carry the intended finding to CLI streams. The canonical
+///   CHECK-006 recovery tail must not disappear in lowering.
+/// State: [chatter-parse-error-surfacing-tests-state]
+/// Concurrency: [chatter-parse-error-surfacing-tests-isolation]
 #[test]
 fn malformed_begin_header_is_rejected_via_cli() -> Result<(), TestError> {
     assert_parity_fixture_rejected("CHECK_006_begin_malformed.cha", "E316")
@@ -104,6 +131,13 @@ fn malformed_begin_header_is_rejected_via_cli() -> Result<(), TestError> {
 
 /// A scoped code split across a newline (`[% comment` then a continuation line
 /// `continued]`) leaves an ERROR node in the main-tier content. CLAN CHECK 106.
+/// Guards: newline-split scoped code reaches CLI as E316
+/// Kind: journey
+/// Not a type: ParseProduct and completed diagnostics distinguish syntax recovery from admitted
+///   validity; the real worker must still carry the intended finding to CLI streams. Actual
+///   CHECK-106 source recovery must retain its diagnostic.
+/// State: [chatter-parse-error-surfacing-tests-state]
+/// Concurrency: [chatter-parse-error-surfacing-tests-isolation]
 #[test]
 fn code_spanning_a_newline_is_rejected_via_cli() -> Result<(), TestError> {
     assert_parity_fixture_rejected("CHECK_106_code_spans_newline.cha", "E316")
@@ -111,6 +145,13 @@ fn code_spanning_a_newline_is_rejected_via_cli() -> Result<(), TestError> {
 
 /// A postcode (`[+ trn]`) placed after the final time bullet leaves an ERROR
 /// node in the utterance. CLAN CHECK 108.
+/// Guards: postcode after final bullet reaches CLI as E316
+/// Kind: journey
+/// Not a type: ParseProduct and completed diagnostics distinguish syntax recovery from admitted
+///   validity; the real worker must still carry the intended finding to CLI streams. Actual
+///   CHECK-108 source ordering must not be silently accepted.
+/// State: [chatter-parse-error-surfacing-tests-state]
+/// Concurrency: [chatter-parse-error-surfacing-tests-isolation]
 #[test]
 fn postcode_after_final_bullet_is_rejected_via_cli() -> Result<(), TestError> {
     assert_parity_fixture_rejected("CHECK_108_postcode_after_bullet.cha", "E316")
@@ -122,6 +163,13 @@ fn postcode_after_final_bullet_is_rejected_via_cli() -> Result<(), TestError> {
 /// also emit a misleading whole-file E316 over `@UTF8`. So a missing-`@End` file
 /// must surface E502 and NOT E316. (Regression: the backstop reported the
 /// structural wrapper, double-flagging the file and breaking audit-record counts.)
+/// Guards: missing @End yields E502 without whole-file E316
+/// Kind: journey
+/// Not a type: ParseProduct and completed diagnostics distinguish syntax recovery from admitted
+///   validity; the real worker must still carry the intended finding to CLI streams. Native wrapper
+///   recovery and structural validation must not duplicate invalidity.
+/// State: [chatter-parse-error-surfacing-tests-state]
+/// Concurrency: [chatter-parse-error-surfacing-tests-isolation]
 #[test]
 fn missing_end_reports_e502_not_a_whole_file_e316() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -149,8 +197,8 @@ fn missing_end_reports_e502_not_a_whole_file_e316() -> Result<(), TestError> {
 /// only parse it via a synthetic MISSING recovery (`retrace_complete`), but CLAN
 /// rejects it ("< > should be followed by [ ]") and recovery is not validity.
 /// The content is built inline rather than read from `corpus/reference/`, which
-/// holds only valid CHAT. (No CLAN `(NN)` code, so it is grounded by spec/errors
-/// + these tests, not the CHECK-parity manifest.)
+/// holds only valid CHAT. (No CLAN `(NN)` code, so it is grounded by its
+/// `spec/rules/` page and these tests, not the CHECK-parity manifest.)
 const GROUP_WITHOUT_ANNOTATION: &str = "@UTF8\n@Begin\n@Languages:\teng\n\
     @Participants:\tPAR Participant\n@ID:\teng|corpus|PAR|||||Participant|||\n\
     *PAR:\t<I don't> &-uh I know xxx .\n@End\n";
@@ -183,6 +231,13 @@ fn assert_inline_rejected(
 }
 
 /// The default (tree-sitter) parser surfaces the MISSING recovery as E342.
+/// Guards: unannotated angle group reaches default CLI as E342
+/// Kind: journey
+/// Not a type: ParseProduct and completed diagnostics distinguish syntax recovery from admitted
+///   validity; the real worker must still carry the intended finding to CLI streams. Native
+///   synthetic missing-node recovery must be reported at the process boundary.
+/// State: [chatter-parse-error-surfacing-tests-state]
+/// Concurrency: [chatter-parse-error-surfacing-tests-isolation]
 #[test]
 fn group_without_annotation_is_rejected_via_cli() -> Result<(), TestError> {
     assert_inline_rejected(GROUP_WITHOUT_ANNOTATION, "E342", &[])
@@ -219,12 +274,26 @@ fn assert_inline_rejected_without(
 }
 
 /// The default (tree-sitter) parser names the mid-utterance linker E766.
+/// Guards: default parser reports E766 without generic E316 for misplaced linker
+/// Kind: journey
+/// Not a type: ParseProduct and completed diagnostics distinguish syntax recovery from admitted
+///   validity; the real worker must still carry the intended finding to CLI streams. The native CLI
+///   must carry the named policy finding without a recovery cascade.
+/// State: [chatter-parse-error-surfacing-tests-state]
+/// Concurrency: [chatter-parse-error-surfacing-tests-isolation]
 #[test]
 fn mid_utterance_linker_is_named_e766_via_cli() -> Result<(), TestError> {
     assert_inline_rejected_without(MID_UTTERANCE_LINKER, "E766", "E316", &[])
 }
 
 /// The re2c oracle agrees: same construct, same named rule.
+/// Guards: re2c reports E766 without generic E316 for misplaced linker
+/// Kind: journey
+/// Not a type: ParseProduct and completed diagnostics distinguish syntax recovery from admitted
+///   validity; the real worker must still carry the intended finding to CLI streams. Backend
+///   selection via argv and its real diagnostic streams remain external.
+/// State: [chatter-parse-error-surfacing-tests-state]
+/// Concurrency: [chatter-parse-error-surfacing-tests-isolation]
 #[test]
 fn mid_utterance_linker_is_named_e766_by_re2c() -> Result<(), TestError> {
     assert_inline_rejected_without(MID_UTTERANCE_LINKER, "E766", "E316", &["--parser", "re2c"])
@@ -241,6 +310,13 @@ const INDENTED_DEPENDENT_TIER: &str = "@UTF8\n@Begin\n@Languages:\teng\n\
     @Participants:\tCHI Target_Child\n@ID:\teng|corpus|CHI|||||Target_Child|||\n\
     *CHI:\thello .\n%com:\tfine .\n %mor:\tadj|good .\n@End\n";
 
+/// Guards: indented tier-shaped input reports E326 and actionable column-one wording
+/// Kind: journey
+/// Not a type: ParseProduct and completed diagnostics distinguish syntax recovery from admitted
+///   validity; the real worker must still carry the intended finding to CLI streams. The exact
+///   source and rendered diagnostic guidance are runtime protocol text.
+/// State: [chatter-parse-error-surfacing-tests-state]
+/// Concurrency: [chatter-parse-error-surfacing-tests-isolation]
 #[test]
 fn indented_dependent_tier_message_names_the_column_rule() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -262,6 +338,13 @@ fn indented_dependent_tier_message_names_the_column_rule() -> Result<(), TestErr
 /// The re2c oracle must reject the same input (its MISSING-Token Recovery Policy
 /// requires emitting a matching diagnostic, not treating it as a known
 /// divergence), so the two parsers agree on validity.
+/// Guards: re2c rejects unannotated angle group with E342
+/// Kind: journey
+/// Not a type: ParseProduct and completed diagnostics distinguish syntax recovery from admitted
+///   validity; the real worker must still carry the intended finding to CLI streams. The selected
+///   backend process must preserve missing-annotation invalidity.
+/// State: [chatter-parse-error-surfacing-tests-state]
+/// Concurrency: [chatter-parse-error-surfacing-tests-isolation]
 #[test]
 fn group_without_annotation_is_rejected_by_re2c() -> Result<(), TestError> {
     assert_inline_rejected(GROUP_WITHOUT_ANNOTATION, "E342", &["--parser", "re2c"])

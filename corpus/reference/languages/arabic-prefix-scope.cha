@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	ara, eng
+@Participants:	CHI Target_Child
+@ID:	ara,eng|sample|CHI|||||Target_Child|||
+@Comment:	The Arabic article is written as a bound prefix in the default language and inside an Arabic span.
+*CHI:	al# bayt .
+*CHI:	[- eng] <al# bayt> [@s:ara] means house .
+@End

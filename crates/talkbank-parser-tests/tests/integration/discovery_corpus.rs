@@ -1,7 +1,7 @@
 //! Authored CHAT travels from public discovery to named, owned admission.
 
 use std::path::{Path, PathBuf};
-use talkbank_model::{NullErrorSink, Severity, WriteChat};
+use talkbank_model::{NullErrorSink, WriteChat};
 use talkbank_parser::TreeSitterParser;
 use talkbank_transform::parse_source_with_parser;
 use talkbank_transform::paths::{
@@ -9,7 +9,7 @@ use talkbank_transform::paths::{
     walk_transcripts,
 };
 
-const SOURCE: &str = include_str!("../error_corpus/validation_errors/W109_4.cha");
+const SOURCE: &str = include_str!("../../../../spec/rules/W109/both-precomposed-control.cha");
 const NAME: &str = "Schlu\u{0308}ssel.cha";
 const EXPLICIT_NAME: &str = "Schlu\u{0308}ssel.txt";
 
@@ -20,7 +20,13 @@ fn admit_discovered(stored: StoredTranscript, parser: &TreeSitterParser) -> Path
         .admit(stored.name(), &NullErrorSink)
         .expect("canonical equivalence warns, it does not refuse admission");
     assert_eq!(admitted.source(), SOURCE);
-    assert_eq!(admitted.document().to_chat_string(), SOURCE);
+    assert_eq!(
+        admitted
+            .document()
+            .unvalidated_text()
+            .into_unvalidated_string(),
+        SOURCE
+    );
     let owned = admitted.into_owned();
     drop(source);
     assert_eq!(owned.source(), SOURCE);
@@ -35,10 +41,28 @@ fn admit_discovered(stored: StoredTranscript, parser: &TreeSitterParser) -> Path
         panic!("the decomposed stored name must retain exactly its W109 warning");
     };
     assert_eq!(warning.code.as_str(), "W109");
-    assert_eq!(warning.severity, Severity::Warning);
     stored.into_path()
 }
 
+// Test concurrency talkbank-parser-tests-discovery-corpus-isolation: each test owns its tree,
+// socket listeners and source paths. Worker width is one for the actual runner, and channel
+// completion sequences cleanup without sleeps or global environment mutation.
+
+// Test state talkbank-parser-tests-discovery-corpus-state: an owned temporary native tree holds
+// unchanged W109 source copies. Real directory entries, symlinks/cycles and Unix sockets are
+// necessary to exercise kernel file-type and stored-name resolution; the special-entry journey
+// also runs the shared uncached native validator.
+
+/// Guards: Native discovery preserves stored names filters directory input and deduplicates
+///   locations
+/// Kind: journey
+/// Not a type: StoredTranscript retains admitted regular-file identity and its stored name,
+///   distinct expansion owns each location once, and source admission carries the same named bytes
+///   into an owned valid model. Actual nested paths, explicit non-cha selection, AppleDouble
+///   filtering, Unix links and a cycle must yield the exact selected population and W109 named
+///   admission.
+/// State: [talkbank-parser-tests-discovery-corpus-state]
+/// Concurrency: [talkbank-parser-tests-discovery-corpus-isolation]
 #[test]
 fn media_spec_discovery_preserves_named_admission_and_consumes_each_location_once() {
     let directory = tempfile::tempdir().expect("isolated authored-input workflow");
@@ -153,6 +177,15 @@ fn record_nonfile_refusal(
     }
 }
 
+/// Guards: Directory-shaped transcript names refuse file admission while their regular sibling
+///   validates
+/// Kind: boundary
+/// Not a type: StoredTranscript retains admitted regular-file identity and its stored name,
+///   distinct expansion owns each location once, and source admission carries the same named bytes
+///   into an owned valid model. Native path and DirEntry constructors must both classify a real
+///   directory as InvalidInput while recursive discovery still admits its actual regular source.
+/// State: [talkbank-parser-tests-discovery-corpus-state]
+/// Concurrency: [talkbank-parser-tests-discovery-corpus-isolation]
 #[test]
 fn media_spec_directory_entries_are_not_stored_transcripts() {
     let directory = tempfile::tempdir().expect("isolated authored-input workflow");
@@ -191,6 +224,15 @@ fn media_spec_directory_entries_are_not_stored_transcripts() {
 }
 
 #[cfg(unix)]
+/// Guards: Native sockets and their links refuse source reads and retain valid sibling completion
+/// Kind: journey
+/// Not a type: StoredTranscript retains admitted regular-file identity and its stored name,
+///   distinct expansion owns each location once, and source admission carries the same named bytes
+///   into an owned valid model. Real Unix socket/link metadata must produce two I/O refusals with
+///   no CHAT diagnostics, while the named regular file completes once and runner stats count all
+///   three outcomes.
+/// State: [talkbank-parser-tests-discovery-corpus-state]
+/// Concurrency: [talkbank-parser-tests-discovery-corpus-isolation]
 #[test]
 fn media_spec_special_entries_are_refused_before_content_io() {
     let directory = tempfile::tempdir().expect("isolated authored-input workflow");

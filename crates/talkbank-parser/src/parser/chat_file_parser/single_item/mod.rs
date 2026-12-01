@@ -1,137 +1,70 @@
-//! Single item parsing
+//! Single item lowering
 //!
-//! Convenience methods for parsing individual items: utterance, main tier, word, dependent tier.
+//! The input-relative lowerings behind the Tree-sitter backend's utterance,
+//! main-tier and word fragment entry points
+//! ([`talkbank_model::ChatParser::parse_utterance`] and the rest). Each
+//! reports every diagnostic into the sink it is handed, on success as on
+//! failure, and returns a value whenever it produced one: whether that value
+//! reaches the caller is decided once, by the fragment admission
+//! (`talkbank_model::FragmentFindings`) around the backend lowering. These
+//! are crate-private, so no route reaches them that skips that admission.
 //!
-//! **Important:** the word/main-tier/utterance helpers here are synthetic
-//! tree-sitter fragment paths used for legacy audit and compatibility work.
-//! They should not be mistaken for honest isolated-fragment semantics.
+//! Word and main-tier input use their dedicated grammar roots. Utterance
+//! extraction also accepts a whole document; fragment input carries explicit
+//! synthetic context through the typed SingleUtterance result.
 //!
 //! CHAT reference anchors:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Words>
 
 pub(crate) mod helpers;
 mod parse_main_tier;
-mod parse_tiers;
 mod parse_utterance;
 mod parse_word;
 #[cfg(test)]
 mod tests;
 
 use super::TreeSitterParser;
-use crate::error::ParseResult;
-use crate::model::{MainTier, Utterance, Word};
-use talkbank_model::model::DependentTier;
+use crate::model::{MainTier, Word};
+use talkbank_model::{ErrorSink, FragmentFindings, ParseOutcome, SingleUtterance};
 
 impl TreeSitterParser {
-    /// Parse a single utterance (main tier plus any attached dependent tiers).
+    /// Lower one utterance (main tier plus any attached dependent tiers),
+    /// in input coordinates, with the semantics of its document.
     ///
-    /// The input may be either a bare utterance line (e.g., `*CHI:\thello .`) or a
-    /// complete CHAT document. When the checked parse producer does not classify
-    /// the input as a full document, it is wrapped in a minimal synthetic CHAT document
-    /// before parsing.
-    ///
-    /// This makes the method explicitly synthetic on fragment input.
-    ///
-    /// # Parameters
-    ///
-    /// - `input`: A CHAT utterance string. May include dependent tiers following the
-    ///   main tier line.
-    ///
-    /// # Returns
-    ///
-    /// An `Utterance` containing the parsed main tier. Dependent tiers attached to the
-    /// utterance are included when present.
-    ///
-    /// # Errors
-    ///
-    /// Returns `ParseErrors` when:
-    /// - Tree-sitter cannot produce a parse tree.
-    /// - The main tier node contains unrecoverable CST errors.
-    /// - No main tier line is found in the input.
-    pub fn parse_utterance(&self, input: &str) -> ParseResult<Utterance> {
-        self.parse_single_utterance(input)
-            .map(talkbank_model::SingleUtterance::into_utterance)
-    }
-
-    /// Keep document semantics attached through extraction and coordinate rebasing.
-    pub(crate) fn parse_single_utterance(
+    /// The input may be a bare utterance or a complete CHAT document; a
+    /// fragment is wrapped in a minimal synthetic document first, so this is
+    /// explicitly synthetic on fragment input. `findings` is the fragment
+    /// admission this lowering runs inside; `errors` is the sink that places
+    /// diagnostics in the caller's coordinates and reports into it.
+    pub(crate) fn lower_utterance_input<'admission, S: ErrorSink>(
         &self,
         input: &str,
-    ) -> ParseResult<talkbank_model::SingleUtterance> {
-        parse_utterance::parse_utterance(self, input)
+        findings: &'admission FragmentFindings<'_, S>,
+        errors: &impl ErrorSink,
+    ) -> ParseOutcome<SingleUtterance<'admission>> {
+        parse_utterance::lower_utterance(self, input, findings, errors)
     }
 
-    /// Parse a single main tier line (speaker code, content words, and terminator).
-    ///
-    /// The multi-root grammar parses this input directly as a main tier.
-    /// Returned spans are relative to the caller's input; no wrapper prefix
-    /// needs to be removed by the caller.
-    ///
-    /// # Parameters
-    ///
-    /// - `input`: A main tier line in CHAT format, e.g., `*CHI:\thello world .`.
-    ///
-    /// # Returns
-    ///
-    /// A `MainTier` containing the speaker, utterance content, and terminator.
-    ///
-    /// # Errors
-    ///
-    /// Returns `ParseErrors` when:
-    /// - Tree-sitter fails to parse the input.
-    /// - The CST contains error nodes inside the main tier.
-    /// - No main tier node is found in the parse tree.
-    pub fn parse_main_tier(&self, input: &str) -> ParseResult<MainTier> {
-        parse_main_tier::parse_main_tier(self, input)
+    /// Lower one main tier line (speaker code, content, terminator), in
+    /// input coordinates. The multi-root grammar parses it directly; no
+    /// wrapper prefix needs removing.
+    pub(crate) fn lower_main_tier_input(
+        &self,
+        input: &str,
+        errors: &impl ErrorSink,
+    ) -> ParseOutcome<MainTier> {
+        parse_main_tier::lower_main_tier(self, input, errors)
     }
 
-    /// Parse a single CHAT word token through the multi-root grammar.
-    ///
-    /// The input is parsed directly as `standalone_word`. Spans are relative
-    /// to that input. Inline form markers attached to the word are preserved.
-    ///
-    /// # Parameters
-    ///
-    /// - `input`: A single CHAT word token, e.g., `hello`, `go&PAST`, `hello@b`.
-    ///
-    /// # Returns
-    ///
-    /// The parsed `Word` with its annotations and span information.
-    ///
-    /// # Errors
-    ///
-    /// Returns `ParseErrors` when:
-    /// - Tree-sitter fails to parse the input as one standalone word.
-    /// - The word is empty or contains unparsable content.
-    pub fn parse_word(&self, input: &str) -> ParseResult<Word> {
-        parse_word::parse_word(self, input)
-    }
-
-    /// Parse a single dependent tier line (e.g., `%mor:\tdet|the n|cat .`)
-    ///
-    /// Uses the synthesis pattern: wraps the tier in a minimal CHAT file context,
-    /// parses with tree-sitter, and extracts the dependent tier.
-    ///
-    /// # Format
-    ///
-    /// Dependent tiers follow the format: `%tiertype:\tcontent`
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use talkbank_parser::TreeSitterParser;
-    ///
-    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-    /// let parser = TreeSitterParser::new()
-    ///     .map_err(|err| std::io::Error::new(std::io::ErrorKind::Other, err))?;
-    /// let result = parser.parse_tiers("%mor:\tpro|I v|want n|cookie-PL .");
-    /// assert!(result.is_ok());
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn parse_tiers(&self, input: &str) -> ParseResult<DependentTier> {
-        parse_tiers::parse_tiers(self, input)
+    /// Lower one CHAT word token through the multi-root grammar, in input
+    /// coordinates. Inline form markers attached to the word are preserved.
+    pub(crate) fn lower_word_input(
+        &self,
+        input: &str,
+        errors: &impl ErrorSink,
+    ) -> ParseOutcome<Word> {
+        parse_word::lower_word(self, input, errors)
     }
 }

@@ -24,20 +24,6 @@ pub struct ProvenanceMeta {
     pub prompt_version: PromptVersion,
 }
 
-/// Why a judgment could not be converted into a pending entry.
-#[derive(Debug, thiserror::Error)]
-pub enum ConsumeError {
-    /// A speaker ruled `adult` had no corresponding entry in `adult_roles`.
-    #[error("adult speaker {0} missing from adult_roles")]
-    AdultRoleMissing(String),
-
-    /// The judgment says a merge applies (`merge_applicable == true`) but no
-    /// donor speaker was ruled an adult. A self-contradictory judgment; fail
-    /// closed rather than emit a misleading placeholder suggestion.
-    #[error("judgment has merge_applicable=true but no adult speaker")]
-    NoAdultButMergeApplicable,
-}
-
 /// Build a `SpeakerIdLowConfidence` pending entry from a holistic judgment,
 /// stamped `engine = "llm"` with the full provenance block.
 ///
@@ -48,12 +34,16 @@ pub enum ConsumeError {
 /// The `session_id` identifies the CHAT session; `judgment` is the parsed
 /// holistic response; `meta` carries the model/endpoint/prompt identity;
 /// `created_at` is the creation timestamp recorded in the pending entry.
+///
+/// Infallible: a [`HolisticJudgment`] is admitted at decode, so every adult
+/// already carries its role and a merge that applies already names an
+/// adult. There is nothing left here to refuse.
 pub fn judgment_to_pending(
     session_id: &str,
     judgment: &HolisticJudgment,
     meta: &ProvenanceMeta,
     created_at: crate::recorded_time::RecordedTime,
-) -> Result<PendingEntry, ConsumeError> {
+) -> PendingEntry {
     let mut mapping: BTreeMap<String, SpeakerAction> = BTreeMap::new();
     // Collect every adult (donor code + assigned role), in the
     // BTreeMap's alphabetical donor-code traversal order; multiple
@@ -61,14 +51,9 @@ pub fn judgment_to_pending(
     // adult speaker).
     let mut adults: Vec<(String, AdultRole)> = Vec::new();
 
-    for (code, verdict) in &judgment.speaker_mapping {
+    for (code, verdict) in judgment.speaker_mapping() {
         let action = match verdict {
-            SpeakerVerdict::Adult => {
-                // Look up the role the model assigned to this adult speaker.
-                let role = judgment
-                    .adult_roles
-                    .get(code)
-                    .ok_or_else(|| ConsumeError::AdultRoleMissing(code.0.clone()))?;
+            SpeakerVerdict::Adult(role) => {
                 adults.push((code.0.clone(), *role));
                 SpeakerAction::Rename
             }
@@ -78,12 +63,6 @@ pub fn judgment_to_pending(
             SpeakerVerdict::Child | SpeakerVerdict::Drop => SpeakerAction::Drop,
         };
         mapping.insert(code.0.clone(), action);
-    }
-
-    // Fail closed on a self-contradictory judgment: a merge is said to apply
-    // but the model named no adult to merge in.
-    if judgment.merge_applicable && adults.is_empty() {
-        return Err(ConsumeError::NoAdultButMergeApplicable);
     }
 
     // Empty when there is no adult (the legitimate merge_applicable == false
@@ -100,12 +79,12 @@ pub fn judgment_to_pending(
         model: meta.model.clone(),
         endpoint: meta.endpoint.clone(),
         prompt_version: meta.prompt_version.clone(),
-        confidence: judgment.confidence.clone(),
-        merge_applicable: judgment.merge_applicable,
-        reasoning: judgment.reasoning.clone(),
+        confidence: judgment.confidence().clone(),
+        merge_applicable: judgment.merge_applicable(),
+        reasoning: judgment.reasoning().to_string(),
     };
 
-    Ok(PendingEntry {
+    PendingEntry {
         session_id: session_id.to_string(),
         created_at,
         data: PendingKindData::SpeakerIdLowConfidence { suggested },
@@ -114,7 +93,7 @@ pub fn judgment_to_pending(
         threshold_used: None,
         engine: DecisionEngine::Llm,
         judgment: Some(provenance),
-    })
+    }
 }
 
 /// Build the on-disk `adult_roles` map from `(donor_code, AdultRole)`
@@ -135,7 +114,14 @@ fn disambiguate_adult_roles(
 ) -> BTreeMap<String, InsertedRoleSpec> {
     // Human-readable ordinal labels for the common small collisions;
     // positions beyond this fall back to a bare numeral (see below).
-    const ORDINALS: &[&str] = &["First", "Second", "Third", "Fourth"];
+    // Literals checked as one word when the program is compiled.
+    use talkbank_model::ParticipantName;
+    const ORDINALS: [ParticipantName; 4] = [
+        ParticipantName::literal("First"),
+        ParticipantName::literal("Second"),
+        ParticipantName::literal("Third"),
+        ParticipantName::literal("Fourth"),
+    ];
 
     // Group donor codes by their assigned role code, preserving the
     // input (alphabetical) order within each group.
@@ -157,10 +143,11 @@ fn disambiguate_adult_roles(
             let tag = role.inserted_role_spec().tag;
             let spec = if shared {
                 // `position` is 0-based; CHAT codes and ordinals are 1-based.
-                let ordinal_label = match ORDINALS.get(position) {
-                    Some(word) => format!("{word}_{tag}"),
-                    None => format!("{}_{tag}", position + 1),
+                let ordinal = match ORDINALS.get(position) {
+                    Some(word) => word.clone(),
+                    None => ParticipantName::from_number(position + 1),
                 };
+                let ordinal_label = ParticipantName::joined(&ordinal, &role.tag_name());
                 InsertedRoleSpec {
                     code: format!("{}{}", role.as_code(), position + 1),
                     tag,
@@ -181,18 +168,14 @@ fn disambiguate_adult_roles(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use crate::adjudication::{PendingAdjudications, PendingKindData};
-    use crate::speaker_id::judgment::output::{
-        AdultRole, DonorCode, HolisticJudgment, SampleTypeVerdict, SpeakerVerdict,
-    };
+    use crate::speaker_id::judgment::output::{AdultRole, HolisticJudgment};
     use crate::speaker_id::{
         Confidence, ConfidenceField, DecisionEngine, EndpointUrl, ModelId, PromptVersion,
         SpeakerAction,
     };
 
-    use super::{ConsumeError, ProvenanceMeta, judgment_to_pending};
+    use super::{ProvenanceMeta, judgment_to_pending};
 
     // -----------------------------------------------------------------------
     // Fixtures
@@ -206,23 +189,20 @@ mod tests {
         }
     }
 
+    /// Decode a judgment the only way one can be made: from the LLM's JSON.
+    fn decode(wire: serde_json::Value) -> HolisticJudgment {
+        serde_json::from_value(wire).expect("fixture is a consistent judgment")
+    }
+
     fn test_judgment_with_one_adult() -> HolisticJudgment {
-        HolisticJudgment {
-            speaker_mapping: BTreeMap::from([
-                (DonorCode("PAR0".to_string()), SpeakerVerdict::Child),
-                (DonorCode("PAR1".to_string()), SpeakerVerdict::Adult),
-                (DonorCode("PAR2".to_string()), SpeakerVerdict::Drop),
-            ]),
-            adult_roles: BTreeMap::from([(DonorCode("PAR1".to_string()), AdultRole::Inv)]),
-            sample_type: SampleTypeVerdict::Confirmed,
-            merge_applicable: true,
-            confidence: BTreeMap::from([
-                (ConfidenceField::Mapping, Confidence(0.9)),
-                (ConfidenceField::Roles, Confidence(0.85)),
-                (ConfidenceField::MergeApplicable, Confidence(0.95)),
-            ]),
-            reasoning: "PAR0 produces child-like short turns; PAR1 prompts.".to_string(),
-        }
+        decode(serde_json::json!({
+            "speaker_mapping": { "PAR0": "CHI", "PAR1": "adult", "PAR2": "drop" },
+            "adult_roles": { "PAR1": "INV" },
+            "sample_type": "confirmed",
+            "merge_applicable": true,
+            "confidence": { "mapping": 0.9, "roles": 0.85, "merge_applicable": 0.95 },
+            "reasoning": "PAR0 produces child-like short turns; PAR1 prompts."
+        }))
     }
 
     fn fixed_ts() -> crate::recorded_time::RecordedTime {
@@ -235,11 +215,19 @@ mod tests {
 
     /// PAR0=Child -> Drop, PAR1=Adult(INV) -> Rename, PAR2=Drop -> Drop.
     /// The inserted_role should be INV / Investigator.
+    /// Guards: Speaker advice routes adults to rename and child or noise verdicts to drop.
+    /// Kind: boundary
+    /// Not a type: HolisticJudgment decoding privately admits each adult together with its required
+    ///   role. The conversion projects this completed judgment into the closed pending-review kind
+    ///   while preserving its supplied provenance. The admitted PAR0 child PAR1 INV adult and PAR2
+    ///   drop response must produce exact pending actions and the sole unnumbered Investigator
+    ///   role.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn adult_verdict_becomes_rename_child_and_drop_become_drop() {
         let judgment = test_judgment_with_one_adult();
-        let entry = judgment_to_pending("sess-001", &judgment, &test_meta(), fixed_ts())
-            .expect("judgment_to_pending should succeed for a valid single-adult judgment");
+        let entry = judgment_to_pending("sess-001", &judgment, &test_meta(), fixed_ts());
 
         let PendingKindData::SpeakerIdLowConfidence { suggested } = &entry.data else {
             panic!("expected SpeakerIdLowConfidence kind; got something else");
@@ -276,81 +264,28 @@ mod tests {
         );
     }
 
-    /// The returned entry must have engine == Llm and a populated judgment
-    /// block carrying the reasoning and confidence through.
-    #[test]
-    fn engine_is_llm_with_populated_judgment() {
-        let judgment = test_judgment_with_one_adult();
-        let entry = judgment_to_pending("sess-002", &judgment, &test_meta(), fixed_ts())
-            .expect("judgment_to_pending should succeed");
-
-        assert_eq!(
-            entry.engine,
-            DecisionEngine::Llm,
-            "engine field must be Llm for LLM-produced pending entries"
-        );
-
-        let prov = entry
-            .judgment
-            .as_ref()
-            .expect("judgment provenance block must be Some for an Llm entry");
-
-        assert_eq!(
-            prov.reasoning, "PAR0 produces child-like short turns; PAR1 prompts.",
-            "reasoning must carry through from the judgment"
-        );
-        assert_eq!(
-            prov.confidence.get(&ConfidenceField::Mapping),
-            Some(&Confidence(0.9)),
-            "confidence[mapping] must carry through from the judgment"
-        );
-        assert_eq!(
-            prov.model.0, "test-model-v1",
-            "model identifier must match the ProvenanceMeta"
-        );
-        assert_eq!(
-            prov.prompt_version.0, "v1",
-            "prompt_version must match the ProvenanceMeta"
-        );
-    }
-
-    /// The kind discriminator on the returned entry must be
-    /// SpeakerIdLowConfidence.
-    #[test]
-    fn kind_is_speaker_id_low_confidence() {
-        let judgment = test_judgment_with_one_adult();
-        let entry = judgment_to_pending("sess-003", &judgment, &test_meta(), fixed_ts())
-            .expect("judgment_to_pending should succeed");
-
-        assert!(
-            matches!(entry.data, PendingKindData::SpeakerIdLowConfidence { .. }),
-            "data kind must be SpeakerIdLowConfidence; got {:?}",
-            entry.data.kind()
-        );
-    }
-
     /// Two adult verdicts with two DIFFERENT roles must both appear in
-    /// `adult_roles`, no error (this is the behavior change from the
-    /// prior `MultipleAdults` refusal).
+    /// `adult_roles` (an earlier version refused multiple adults).
+    /// Guards: Distinct adult roles remain separate unnumbered rename suggestions.
+    /// Kind: boundary
+    /// Not a type: HolisticJudgment decoding privately admits each adult together with its required
+    ///   role. The conversion projects this completed judgment into the closed pending-review kind
+    ///   while preserving its supplied provenance. The actual two-adult INV and FAT JSON verdicts
+    ///   must produce both rename actions and their Investigator/Father role labels.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn two_adults_with_different_roles_both_map_to_rename() {
-        let judgment = HolisticJudgment {
-            speaker_mapping: BTreeMap::from([
-                (DonorCode("PAR0".to_string()), SpeakerVerdict::Adult),
-                (DonorCode("PAR1".to_string()), SpeakerVerdict::Adult),
-            ]),
-            adult_roles: BTreeMap::from([
-                (DonorCode("PAR0".to_string()), AdultRole::Inv),
-                (DonorCode("PAR1".to_string()), AdultRole::Fat),
-            ]),
-            sample_type: SampleTypeVerdict::Confirmed,
-            merge_applicable: true,
-            confidence: BTreeMap::new(),
-            reasoning: "two adults, different roles".to_string(),
-        };
+        let judgment = decode(serde_json::json!({
+            "speaker_mapping": { "PAR0": "adult", "PAR1": "adult" },
+            "adult_roles": { "PAR0": "INV", "PAR1": "FAT" },
+            "sample_type": "confirmed",
+            "merge_applicable": true,
+            "confidence": {},
+            "reasoning": "two adults, different roles"
+        }));
 
-        let entry = judgment_to_pending("sess-two-adults", &judgment, &test_meta(), fixed_ts())
-            .expect("two adults with distinct roles must succeed, not MultipleAdults");
+        let entry = judgment_to_pending("sess-two-adults", &judgment, &test_meta(), fixed_ts());
 
         let PendingKindData::SpeakerIdLowConfidence { suggested } = &entry.data else {
             panic!(
@@ -391,25 +326,26 @@ mod tests {
     /// CHI1/CHI2 convention. Disambiguation order follows BTreeMap
     /// iteration order over the donor codes (alphabetical: PAR0 before
     /// PAR1), so PAR0 becomes "First".
+    /// Guards: Same-role adult collisions receive ordered distinct CHAT codes and role labels.
+    /// Kind: boundary
+    /// Not a type: HolisticJudgment decoding privately admits each adult together with its required
+    ///   role. The conversion projects this completed judgment into the closed pending-review kind
+    ///   while preserving its supplied provenance. Two admitted INV verdicts must project to INV1
+    ///   First_Investigator and INV2 Second_Investigator in donor-code order.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn two_adults_with_same_role_auto_disambiguate() {
-        let judgment = HolisticJudgment {
-            speaker_mapping: BTreeMap::from([
-                (DonorCode("PAR0".to_string()), SpeakerVerdict::Adult),
-                (DonorCode("PAR1".to_string()), SpeakerVerdict::Adult),
-            ]),
-            adult_roles: BTreeMap::from([
-                (DonorCode("PAR0".to_string()), AdultRole::Inv),
-                (DonorCode("PAR1".to_string()), AdultRole::Inv),
-            ]),
-            sample_type: SampleTypeVerdict::Confirmed,
-            merge_applicable: true,
-            confidence: BTreeMap::new(),
-            reasoning: "two adults, same role".to_string(),
-        };
+        let judgment = decode(serde_json::json!({
+            "speaker_mapping": { "PAR0": "adult", "PAR1": "adult" },
+            "adult_roles": { "PAR0": "INV", "PAR1": "INV" },
+            "sample_type": "confirmed",
+            "merge_applicable": true,
+            "confidence": {},
+            "reasoning": "two adults, same role"
+        }));
 
-        let entry = judgment_to_pending("sess-same-role", &judgment, &test_meta(), fixed_ts())
-            .expect("two adults with the same role must succeed via auto-disambiguation");
+        let entry = judgment_to_pending("sess-same-role", &judgment, &test_meta(), fixed_ts());
 
         let PendingKindData::SpeakerIdLowConfidence { suggested } = &entry.data else {
             panic!(
@@ -433,111 +369,37 @@ mod tests {
         assert_eq!(par1.specific_role.as_deref(), Some("Second_Investigator"));
     }
 
-    /// An adult verdict with no matching adult_roles entry must return
-    /// AdultRoleMissing.
-    #[test]
-    fn adult_without_role_is_error() {
-        let judgment = HolisticJudgment {
-            speaker_mapping: BTreeMap::from([(
-                DonorCode("PAR0".to_string()),
-                SpeakerVerdict::Adult,
-            )]),
-            // adult_roles deliberately empty; PAR0 has no role assigned.
-            adult_roles: BTreeMap::new(),
-            sample_type: SampleTypeVerdict::Confirmed,
-            merge_applicable: true,
-            confidence: BTreeMap::new(),
-            reasoning: "adult with no role".to_string(),
-        };
-
-        let err = judgment_to_pending("sess-005", &judgment, &test_meta(), fixed_ts())
-            .expect_err("adult with no role must produce an error");
-        assert!(
-            matches!(err, ConsumeError::AdultRoleMissing(ref code) if code == "PAR0"),
-            "error must be AdultRoleMissing(PAR0); got: {err}"
-        );
-    }
-
-    /// merge_applicable=true with no adult speaker is a self-contradictory
-    /// judgment; judgment_to_pending must fail closed with NoAdultButMergeApplicable.
-    #[test]
-    fn merge_applicable_true_without_adult_is_error() {
-        let judgment = HolisticJudgment {
-            speaker_mapping: BTreeMap::from([
-                (DonorCode("PAR0".to_string()), SpeakerVerdict::Child),
-                (DonorCode("PAR1".to_string()), SpeakerVerdict::Drop),
-            ]),
-            adult_roles: BTreeMap::new(),
-            sample_type: SampleTypeVerdict::Confirmed,
-            // Model says merge applies but provided no adult verdict: contradiction.
-            merge_applicable: true,
-            confidence: BTreeMap::new(),
-            reasoning: "all drop but merge_applicable true".to_string(),
-        };
-
-        let err = judgment_to_pending("sess-na-ma", &judgment, &test_meta(), fixed_ts())
-            .expect_err("merge_applicable=true with no adult must produce an error");
-        assert!(
-            matches!(err, ConsumeError::NoAdultButMergeApplicable),
-            "error must be NoAdultButMergeApplicable; got: {err}"
-        );
-    }
-
-    /// merge_applicable=false with no adult succeeds and the typed
-    /// `merge_applicable` field on the provenance block is `false`, while
-    /// `reasoning` carries the original model text with NO prefix prepended.
-    #[test]
-    fn merge_not_applicable_recorded_as_typed_field() {
-        let judgment = HolisticJudgment {
-            speaker_mapping: BTreeMap::from([
-                (DonorCode("PAR0".to_string()), SpeakerVerdict::Drop),
-                (DonorCode("PAR1".to_string()), SpeakerVerdict::Child),
-            ]),
-            adult_roles: BTreeMap::new(),
-            sample_type: SampleTypeVerdict::Confirmed,
-            merge_applicable: false,
-            confidence: BTreeMap::new(),
-            reasoning: "monologic reading, no adult".to_string(),
-        };
-
-        let entry = judgment_to_pending("sess-nma-reason", &judgment, &test_meta(), fixed_ts())
-            .expect("merge_applicable=false with no adult must succeed");
-
-        let prov = entry
-            .judgment
-            .as_ref()
-            .expect("judgment provenance block must be Some");
-
-        assert!(
-            !prov.merge_applicable,
-            "merge_applicable typed field must be false when judgment reports non-mergeable"
-        );
-        assert_eq!(
-            prov.reasoning, "monologic reading, no adult",
-            "reasoning must carry the original model text verbatim, with no prefix"
-        );
-    }
-
     /// merge_applicable=false with no adult succeeds (not an error) and
     /// produces an all-Drop mapping with an empty `adult_roles` map (no
     /// adult means nothing to assign a role to; there is no placeholder).
+    /// Guards: A nonmergeable judgment retains all-drop advice without inventing adult roles.
+    /// Kind: boundary
+    /// Not a type: HolisticJudgment decoding privately admits each adult together with its required
+    ///   role. The conversion projects this completed judgment into the closed pending-review kind
+    ///   while preserving its supplied provenance. The admitted no-adult JSON must preserve false
+    ///   applicability and verbatim monologic reasoning while every action drops and the role map
+    ///   stays empty.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn merge_not_applicable_with_no_adult_yields_empty_adult_roles() {
-        let judgment = HolisticJudgment {
-            speaker_mapping: BTreeMap::from([
-                (DonorCode("PAR0".to_string()), SpeakerVerdict::Drop),
-                (DonorCode("PAR1".to_string()), SpeakerVerdict::Child),
-            ]),
-            adult_roles: BTreeMap::new(),
-            sample_type: SampleTypeVerdict::Confirmed,
-            merge_applicable: false,
-            confidence: BTreeMap::new(),
-            reasoning: "monologic, no adult".to_string(),
-        };
+        let judgment = decode(serde_json::json!({
+            "speaker_mapping": { "PAR0": "drop", "PAR1": "CHI" },
+            "adult_roles": {},
+            "sample_type": "confirmed",
+            "merge_applicable": false,
+            "confidence": {},
+            "reasoning": "monologic, no adult"
+        }));
 
-        let entry = judgment_to_pending("sess-nma-ok", &judgment, &test_meta(), fixed_ts())
-            .expect("merge_applicable=false no-adult case must succeed (not an error)");
+        let entry = judgment_to_pending("sess-nma-ok", &judgment, &test_meta(), fixed_ts());
 
+        let provenance = entry
+            .judgment
+            .as_ref()
+            .expect("retained judgment provenance");
+        assert!(!provenance.merge_applicable);
+        assert_eq!(provenance.reasoning, "monologic, no adult");
         let PendingKindData::SpeakerIdLowConfidence { suggested } = &entry.data else {
             panic!(
                 "expected SpeakerIdLowConfidence; got: {:?}",
@@ -565,6 +427,14 @@ mod tests {
 
     /// AdultRole::Slp.inserted_role_spec() must map to tag "Therapist", the
     /// only clinical-adult role in chatter's valid participant-role set.
+    /// Guards: The supported clinician role maps to the CHAT Therapist label.
+    /// Kind: boundary
+    /// Not a type: HolisticJudgment decoding privately admits each adult together with its required
+    ///   role. The conversion projects this completed judgment into the closed pending-review kind
+    ///   while preserving its supplied provenance. AdultRole Slp must project to the exact SLP code
+    ///   and Therapist tag under the adopted insertion policy.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn slp_maps_to_therapist() {
         let spec = AdultRole::Slp.inserted_role_spec();
@@ -579,15 +449,22 @@ mod tests {
     /// PendingAdjudications, serialize to TOML, confirm `engine = "llm"` and a
     /// reasoning field are present, and confirm it parses back equal to the
     /// original entry.
+    /// Guards: Pending advice preserves its LLM origin and complete judgment evidence through TOML.
+    /// Kind: boundary
+    /// Not a type: HolisticJudgment decoding privately admits each adult together with its required
+    ///   role. The conversion projects this completed judgment into the closed pending-review kind
+    ///   while preserving its supplied provenance. The actual wire output must retain llm engine
+    ///   reasoning applicability session identity model endpoint prompt version and mapping score
+    ///   0.9.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn round_trip_pending_adjudications_contains_llm_engine_and_reasoning() {
         let judgment = test_judgment_with_one_adult();
-        let entry = judgment_to_pending("sess-rt", &judgment, &test_meta(), fixed_ts())
-            .expect("judgment_to_pending should succeed");
+        let entry = judgment_to_pending("sess-rt", &judgment, &test_meta(), fixed_ts());
 
         let doc = PendingAdjudications {
-            schema_version: PendingAdjudications::CURRENT_SCHEMA_VERSION,
-            entries: vec![entry.clone()],
+            entries: vec![entry],
         };
 
         let toml_str = toml::to_string_pretty(&doc).expect("PendingAdjudications must serialize");
@@ -627,8 +504,16 @@ mod tests {
             "merge_applicable must round-trip (true for the standard one-adult fixture)"
         );
         assert_eq!(
-            back_entry.session_id, entry.session_id,
+            back_entry.session_id, "sess-rt",
             "session_id must round-trip unchanged"
+        );
+        let provenance = back_entry.judgment.as_ref().expect("LLM wire evidence");
+        assert_eq!(provenance.model.0, "test-model-v1");
+        assert_eq!(provenance.endpoint.0, "https://api.example.com/v1");
+        assert_eq!(provenance.prompt_version.0, "v1");
+        assert_eq!(
+            provenance.confidence.get(&ConfidenceField::Mapping),
+            Some(&Confidence(0.9))
         );
     }
 }

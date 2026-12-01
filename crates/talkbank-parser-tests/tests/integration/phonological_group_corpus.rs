@@ -2,7 +2,6 @@
 
 use talkbank_model::model::{ContentStructure, Descend, GroupKind, MainTier, TranscriptName};
 use talkbank_model::{ChatParser, ErrorCode, ErrorCollector, Span};
-use talkbank_parser_tests::repo_paths::workspace_root;
 
 fn assert_group_locations(tier: &MainTier, source: &str, origin: usize) {
     let expected: Vec<_> = source
@@ -35,14 +34,12 @@ fn assert_group_locations(tier: &MainTier, source: &str, origin: usize) {
 }
 
 fn check_phonological_group_contracts(parser: &impl ChatParser) {
-    let specs = talkbank_parser_tests::error_specs::load(workspace_root()).unwrap();
-    let spec = specs
-        .iter()
-        .find(|spec| spec.filename == "E371.md")
-        .unwrap();
-    assert_eq!(spec.examples().len(), 12, "all authored scope cases");
-    for example in spec.examples() {
-        let source = example.chat.as_str();
+    let directory =
+        talkbank_parser_tests::example_claims::ExampleDirectory::rule(ErrorCode::PauseInPhoGroup)
+            .expect("authored E371 examples");
+    for entry in directory.sources() {
+        let (row, source) = entry.expect("readable E371 example");
+        let source = source.as_str();
         // These fixtures have disjoint phonological groups; the outside-pause
         // control deliberately includes a pause elsewhere on the same tier.
         let expected: Vec<_> = source
@@ -56,7 +53,9 @@ fn check_phonological_group_contracts(parser: &impl ChatParser) {
             .collect();
         assert_eq!(
             !expected.is_empty(),
-            example.claim.demonstrates_own_code(),
+            row.claim()
+                .decided()
+                .any(|decided| decided.code == ErrorCode::PauseInPhoGroup),
             "authored E371 claim"
         );
         for origin in [0, 41] {
@@ -69,12 +68,16 @@ fn check_phonological_group_contracts(parser: &impl ChatParser) {
                 errors.is_empty(),
                 "{} {:?}: {:?}",
                 parser.parser_name(),
-                example.title,
+                row.shows(),
                 errors.to_vec()
             );
             let tier = &file.utterances().next().unwrap().main;
             assert_group_locations(tier, source, origin);
-            file.validate_with_alignment(&errors, TranscriptName::Anonymous);
+            file.report(
+                talkbank_model::validation::ReportCoverage::complete(),
+                &errors,
+                TranscriptName::Anonymous,
+            );
             let findings: Vec<_> = errors
                 .into_vec()
                 .into_iter()
@@ -89,13 +92,17 @@ fn check_phonological_group_contracts(parser: &impl ChatParser) {
                     .collect::<Vec<_>>(),
                 "{} {:?}",
                 parser.parser_name(),
-                example.title
+                row.shows()
             );
             let wire = serde_json::to_value(&file).unwrap();
             let mut restored: talkbank_model::model::ChatFile =
-                serde_json::from_value(wire).unwrap();
+                talkbank_parser_tests::test_error::json_import(&(wire).to_string()).unwrap();
             let errors = ErrorCollector::new();
-            restored.validate_with_alignment(&errors, TranscriptName::Anonymous);
+            restored.report(
+                talkbank_model::validation::ReportCoverage::complete(),
+                &errors,
+                TranscriptName::Anonymous,
+            );
             let findings: Vec<_> = errors
                 .into_vec()
                 .into_iter()
@@ -123,12 +130,22 @@ fn check_phonological_group_contracts(parser: &impl ChatParser) {
             errors.is_empty(),
             "{} {:?}: {:?}",
             parser.parser_name(),
-            example.title,
+            row.shows(),
             errors.to_vec()
         );
     }
 }
 
+/// Guards: E371 group scope and exact geometry survive full/fragment parsing while JSON loses
+///   locations honestly
+/// Kind: contract
+/// Not a type: Typed group kinds and source-bound spans distinguish PHO/SIN groups; source and JSON
+///   admission preserve their intentionally different provenance. Real authored group/pause bytes
+///   and wire provenance must match independent source geometry.
+/// State: Immutable authored E371 specifications read from the checkout; each backend/origin/JSON
+///   path owns its observations.
+/// Concurrency: No shared mutable state; repeated parses test distinct backend/origin/API
+///   boundaries.
 #[test]
 fn phonological_group_scope_and_locations_survive_both_source_backends() {
     check_phonological_group_contracts(&talkbank_parser::TreeSitterParser::new().unwrap());

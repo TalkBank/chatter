@@ -1,7 +1,10 @@
 //! A byte-verified candidate becomes an application result only after policy checks.
 
 use std::collections::HashMap;
-use talkbank_model::{ErrorCode, ErrorCollector, ParseError};
+use talkbank_model::{
+    CompletedDiagnostics, ErrorCode, ErrorCollector, InternalFailure, ParseError, ParseErrors,
+    SourceParseAttempt, Span,
+};
 use talkbank_parser::TreeSitterParser;
 use talkbank_transform::splice::{
     ByteVerifiedSplice, EditProvenance, FixDiagnosis, VerifiedRepairs,
@@ -17,9 +20,6 @@ impl PostCheckedFix<'_> {
     pub(in crate::commands) fn text(&self) -> &str {
         self.verified.bytes().text()
     }
-    pub(in crate::commands) fn source(&self) -> &str {
-        self.verified.diagnosis().source()
-    }
     pub(super) fn edit_count(&self) -> usize {
         self.verified.bytes().plan().sites().len()
     }
@@ -27,6 +27,11 @@ impl PostCheckedFix<'_> {
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum FixVerificationError {
+    #[error("the repaired text did not produce a model when reparsed: {0}")]
+    Unbuildable(ParseErrors),
+    #[error(transparent)]
+    Internal(#[from] InternalFailure),
+
     #[error("{code} still fires at its fix site after re-parsing the result")]
     TargetedCodeStillFires { code: ErrorCode },
     #[error(
@@ -37,6 +42,35 @@ pub(super) enum FixVerificationError {
         before: usize,
         after: usize,
     },
+}
+
+/// Post-repair geometry distinguishes a diagnostic point or deletion seam from covered bytes.
+#[derive(Clone, Copy)]
+enum OutputSite {
+    Point(usize),
+    Bytes(Span),
+}
+
+impl From<Span> for OutputSite {
+    fn from(span: Span) -> Self {
+        if span.is_empty() {
+            Self::Point(span.start())
+        } else {
+            Self::Bytes(span)
+        }
+    }
+}
+
+impl OutputSite {
+    fn meets(self, reported: Self) -> bool {
+        match (self, reported) {
+            (Self::Point(first), Self::Point(second)) => first == second,
+            (Self::Point(point), Self::Bytes(bytes)) | (Self::Bytes(bytes), Self::Point(point)) => {
+                bytes.contains_offset(point)
+            }
+            (Self::Bytes(first), Self::Bytes(second)) => first.overlaps(second),
+        }
+    }
 }
 
 /// Only the diagnosis-associated result can become an application receipt.
@@ -56,10 +90,16 @@ pub(super) fn check_fix_result(
     diagnosis: &FixDiagnosis<'_>,
 ) -> Result<(), FixVerificationError> {
     let codes_before = code_counts(diagnosis.diagnostics());
+    let (outcome, parsed) = SourceParseAttempt::parse(parser, verified.text()).into_report();
+    let mut diagnostics_after = CompletedDiagnostics::admit(parsed)?.into_diagnostics();
+    let Some(mut reparsed) = outcome.into_option() else {
+        return Err(FixVerificationError::Unbuildable(ParseErrors::from(
+            diagnostics_after,
+        )));
+    };
     let sink = ErrorCollector::new();
-    let mut reparsed = parser.parse_chat_file_streaming(verified.text(), &sink);
-    reparsed.validate_at(diagnosis.policy(), &sink, diagnosis.name());
-    let diagnostics_after = sink.into_vec();
+    reparsed.report(diagnosis.policy(), &sink, diagnosis.name());
+    diagnostics_after.extend(CompletedDiagnostics::admit(sink.into_vec())?.into_diagnostics());
     let codes_after = code_counts(&diagnostics_after);
     for (code, after_count) in &codes_after {
         // Absence in a full diagnostic multiset means zero occurrences.
@@ -72,35 +112,39 @@ pub(super) fn check_fix_result(
             });
         }
     }
+    let normalized_media = std::cell::OnceCell::new();
     for (code, fix_site) in
         verified
             .plan()
             .sites()
             .iter()
             .filter_map(|edit| match edit.provenance() {
-                EditProvenance::Diagnostic(code) => Some((*code, edit.spliced())),
+                EditProvenance::Diagnostic(code) => Some((*code, OutputSite::from(edit.spliced()))),
                 EditProvenance::Transform(_) => None,
             })
     {
         // Content repair cannot rename the stored transcript. Keep the existing
         // W109 exception only when its media token is already normalized.
         if code == ErrorCode::MediaFilenameNonCanonicalUnicode
-            && reparsed
-                .headers()
-                .find_map(|header| match header {
-                    talkbank_model::model::Header::Media(media) => Some(media),
-                    _ => None,
+            && normalized_media
+                .get_or_init(|| {
+                    reparsed
+                        .document()
+                        .media_header()
+                        .filter(|media| !media.filename.needs_unicode_normalization())
                 })
-                .is_some_and(|media| !media.filename.needs_unicode_normalization())
+                .is_some()
         {
             continue;
         }
         // A same-code diagnostic with no location cannot be shown to lie
         // elsewhere, so it counts against the fix rather than for it.
-        if diagnostics_after
-            .iter()
-            .any(|d| d.code == code && d.location.span().is_none_or(|span| span.overlaps(fix_site)))
-        {
+        if diagnostics_after.iter().any(|d| {
+            d.code == code
+                && d.location
+                    .span()
+                    .is_none_or(|span| fix_site.meets(span.into()))
+        }) {
             return Err(FixVerificationError::TargetedCodeStillFires { code });
         }
     }
@@ -108,7 +152,7 @@ pub(super) fn check_fix_result(
 }
 
 /// Count the complete multiset, not only selected or distinct codes.
-pub(super) fn code_counts(diagnostics: &[ParseError]) -> HashMap<ErrorCode, usize> {
+fn code_counts(diagnostics: &[ParseError]) -> HashMap<ErrorCode, usize> {
     let mut counts = HashMap::new();
     for diagnostic in diagnostics {
         *counts.entry(diagnostic.code).or_insert(0) += 1;

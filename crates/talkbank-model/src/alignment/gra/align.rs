@@ -5,11 +5,12 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier>
 
 use crate::model::{GraTier, MorChunk, MorTier};
-use crate::{ErrorCode, ParseError, Severity};
+use crate::{ErrorCode, ParseError};
 
-use super::super::format::format_positional_mismatch;
-use super::super::helpers::{TierPosition, to_chat_display_string as to_string};
-use super::types::{GraAlignment, GraAlignmentPair};
+use super::{ComputedGraRows, GraAlignment, GraRows, ProjectionHeads};
+use crate::alignment::format::format_positional_mismatch;
+use crate::alignment::helpers::{TierPosition, to_chat_display_string as to_string};
+use crate::alignment::{GraHeadRef, SemanticWordIndex1};
 
 /// Align %mor tier to %gra tier
 ///
@@ -32,120 +33,195 @@ use super::types::{GraAlignment, GraAlignmentPair};
 ///
 /// 1. Count %mor tier chunks (including clitics)
 /// 2. Count %gra tier relations
-/// 3. Pair up indices 1-1 up to min(mor_chunks, gra_relations)
+/// 3. Pair up indices 1-1 up to `min(mor_chunks`, `gra_relations`)
 /// 4. Create error placeholders for extras
 /// 5. Return alignment with collected errors
+#[must_use]
 pub fn align_mor_to_gra(mor: &MorTier, gra: &GraTier) -> GraAlignment {
-    let mut alignment = GraAlignment::new();
+    MorChunkInventory::observe(mor).align(gra)
+}
 
-    // Count chunks (NOT items!) - clitics create additional chunks
-    let mor_chunk_count = mor.count_chunks();
-    let gra_count = gra.len();
+/// The native chunk population belongs to the borrowed morphology tier.
+#[derive(Clone, Copy)]
+pub(crate) struct MorChunkInventory<'mor> {
+    tier: &'mor MorTier,
+    count: super::SourceCount<crate::alignment::GraIndex>,
+}
 
-    // Create 1-1 pairs for the common range
-    let min_len = mor_chunk_count.min(gra_count);
-    for i in 0..min_len {
-        alignment = alignment.with_pair(GraAlignmentPair::from_raw(Some(i), Some(i)));
-    }
-
-    // Handle length mismatch.
-    //
-    // Emit E720 (MorGraCountMismatch) for count disagreements between
-    // %mor chunks and %gra relations. E712 (GraInvalidWordIndex) and E713
-    // (GraInvalidHeadIndex) are reserved for per-relation validation
-    // (explicit word/head indices that fall outside the valid range) below.
-    if mor_chunk_count > gra_count {
-        // %mor has more chunks - %gra tier too short
-        let mor_items = extract_mor_chunk_items(mor);
-        let gra_items = extract_gra_relation_items(gra);
-        let detailed_message =
-            format_positional_mismatch("%mor chunks", "%gra relations", &mor_items, &gra_items);
-
-        let error = ParseError::at_location(
-            ErrorCode::MorGraCountMismatch,
-            Severity::Error,
-            mor.location,
-            detailed_message,
-        )
-        .with_label_at(mor.location, "%mor tier")
-        .with_label_at(gra.location, "%gra tier")
-        .with_suggestion("Each %mor chunk (including pre/post-clitics) needs a %gra relation");
-
-        alignment = alignment.with_error(error);
-
-        // Add placeholders for extra %mor chunks
-        for i in gra_count..mor_chunk_count {
-            alignment = alignment.with_pair(GraAlignmentPair::from_raw(Some(i), None));
-        }
-    } else if gra_count > mor_chunk_count {
-        // %gra tier has more relations - %mor tier too short
-        let mor_items = extract_mor_chunk_items(mor);
-        let gra_items = extract_gra_relation_items(gra);
-        let detailed_message =
-            format_positional_mismatch("%mor chunks", "%gra relations", &mor_items, &gra_items);
-
-        let error = ParseError::at_location(
-            ErrorCode::MorGraCountMismatch,
-            Severity::Error,
-            mor.location,
-            detailed_message,
-        )
-        .with_label_at(mor.location, "%mor tier")
-        .with_label_at(gra.location, "%gra tier")
-        .with_suggestion("Remove extra %gra relations or add corresponding %mor chunks");
-
-        alignment = alignment.with_error(error);
-
-        // Add placeholders for extra %gra relations
-        for i in mor_chunk_count..gra_count {
-            alignment = alignment.with_pair(GraAlignmentPair::from_raw(None, Some(i)));
+impl<'mor> MorChunkInventory<'mor> {
+    pub(crate) fn observe(tier: &'mor MorTier) -> Self {
+        Self {
+            tier,
+            count: super::SourceCount::new(tier.count_chunks()),
         }
     }
 
-    // Validate explicit relation indices when cardinalities match.
-    // If lengths already mismatch, length diagnostics above are clearer and non-duplicative.
-    if mor_chunk_count == gra_count {
-        let max_index = mor_chunk_count;
-        for relation in gra.relations.iter() {
-            if relation.index == 0 || relation.index > max_index {
-                alignment = alignment.with_error(
+    pub(crate) const fn tier(self) -> &'mor MorTier {
+        self.tier
+    }
+
+    pub(crate) const fn count(self) -> usize {
+        self.count.get()
+    }
+
+    pub(crate) fn align(self, gra: &GraTier) -> GraAlignment {
+        GraInputs::observe(self, gra).admit().finish()
+    }
+}
+
+/// Source tiers and their completed populations travel together into count admission.
+struct GraInputs<'a> {
+    mor: &'a MorTier,
+    gra: &'a GraTier,
+    counts: super::GraCardinality,
+}
+enum CountAdmission<'a> {
+    Equal(EqualGra<'a>),
+    Unequal(UnequalGra<'a>),
+}
+struct EqualGra<'a>(GraInputs<'a>);
+struct UnequalGra<'a> {
+    input: GraInputs<'a>,
+    mismatch: CountMismatch,
+}
+enum CountMismatch {
+    MissingRelations,
+    ExtraRelations,
+}
+impl CountMismatch {
+    const fn suggestion(self) -> &'static str {
+        match self {
+            Self::MissingRelations => {
+                "Each %mor chunk (including pre/post-clitics) needs a %gra relation"
+            }
+            Self::ExtraRelations => "Remove extra %gra relations or add corresponding %mor chunks",
+        }
+    }
+}
+impl<'a> GraInputs<'a> {
+    fn observe(mor: MorChunkInventory<'a>, gra: &'a GraTier) -> Self {
+        Self {
+            mor: mor.tier,
+            gra,
+            counts: super::GraCardinality::observe(mor.count, gra),
+        }
+    }
+    fn admit(self) -> CountAdmission<'a> {
+        match self.counts.mor_chunks().cmp(&self.counts.gra_relations()) {
+            std::cmp::Ordering::Equal => CountAdmission::Equal(EqualGra(self)),
+            std::cmp::Ordering::Greater => CountAdmission::Unequal(UnequalGra {
+                input: self,
+                mismatch: CountMismatch::MissingRelations,
+            }),
+            std::cmp::Ordering::Less => CountAdmission::Unequal(UnequalGra {
+                input: self,
+                mismatch: CountMismatch::ExtraRelations,
+            }),
+        }
+    }
+    fn matched_relations(&self) -> impl Iterator<Item = &crate::model::GrammaticalRelation> {
+        self.gra.relations().iter().take(self.counts.common())
+    }
+
+    fn outside_head(
+        &self,
+        relation: &crate::model::GrammaticalRelation,
+    ) -> Option<SemanticWordIndex1> {
+        match relation.head() {
+            GraHeadRef::Root => None,
+            GraHeadRef::Word(head) => (head.as_usize() > self.counts.mor_chunks()).then_some(head),
+        }
+    }
+
+    fn into_rows(self, outside: Option<SemanticWordIndex1>) -> GraRows {
+        GraRows::Computed(ComputedGraRows {
+            counts: self.counts,
+            heads: outside.map_or(ProjectionHeads::WithinInventory, ProjectionHeads::Outside),
+        })
+    }
+}
+impl CountAdmission<'_> {
+    fn finish(self) -> GraAlignment {
+        match self {
+            Self::Equal(equal) => equal.finish(),
+            Self::Unequal(unequal) => unequal.finish(),
+        }
+    }
+}
+impl EqualGra<'_> {
+    /// Count equality is the sole admission edge for authored index findings.
+    fn finish(self) -> GraAlignment {
+        let input = self.0;
+        let max_index = input.counts.mor_chunks();
+        let mut errors = Vec::new();
+        let mut first_outside = None;
+        for relation in input.matched_relations() {
+            if relation.index().as_usize() > max_index {
+                errors.push(
                     ParseError::at_location(
                         ErrorCode::GraInvalidWordIndex,
-                        Severity::Error,
-                        gra.location,
+                        input.gra.location,
                         format!(
                             "%gra relation word index {} is out of bounds for %mor chunk count {}",
-                            relation.index, mor_chunk_count
+                            relation.index(),
+                            max_index
                         ),
                     )
-                    .with_suggestion(format!(
-                        "Use word indices in range 1..={} (0 is reserved for ROOT head only)",
-                        mor_chunk_count
-                    )),
+                    .with_suggestion(format!("Use word indices in range 1..={max_index}")),
                 );
             }
 
-            if relation.head > max_index {
-                alignment = alignment.with_error(
+            if let Some(head) = input.outside_head(relation) {
+                first_outside.get_or_insert(head);
+                errors.push(
                     ParseError::at_location(
                         ErrorCode::GraInvalidHeadIndex,
-                        Severity::Error,
-                        gra.location,
+                        input.gra.location,
                         format!(
                             "%gra relation head index {} is out of bounds for %mor chunk count {}",
-                            relation.head, mor_chunk_count
+                            head.as_usize(),
+                            max_index
                         ),
                     )
                     .with_suggestion(format!(
-                        "Use head indices in range 0..={} (0 marks ROOT)",
-                        mor_chunk_count
+                        "Use head indices in range 0..={max_index} (0 marks ROOT)"
                     )),
                 );
             }
         }
+        GraAlignment {
+            rows: input.into_rows(first_outside),
+            errors,
+        }
     }
-
-    alignment
+}
+impl UnequalGra<'_> {
+    fn finish(self) -> GraAlignment {
+        let input = self.input;
+        let detailed_message = format_positional_mismatch(
+            "%mor chunks",
+            "%gra relations",
+            &extract_mor_chunk_items(input.mor),
+            &extract_gra_relation_items(input.gra),
+        );
+        let error = ParseError::at_location(
+            ErrorCode::MorGraCountMismatch,
+            input.mor.location,
+            detailed_message,
+        )
+        .with_label_at(input.mor.location, "%mor tier")
+        .with_label_at(input.gra.location, "%gra tier")
+        .with_suggestion(self.mismatch.suggestion());
+        // E720 already owns the diagnostic. Projection only needs the first
+        // refused head, so subsequent matched rows need no membership check.
+        let first_outside = input
+            .matched_relations()
+            .find_map(|relation| input.outside_head(relation));
+        GraAlignment {
+            rows: input.into_rows(first_outside),
+            errors: vec![error],
+        }
+    }
 }
 
 /// Extract %mor chunks as individual [`TierPosition`]s for diagnostic display.
@@ -174,88 +250,13 @@ fn extract_mor_chunk_items(mor: &MorTier) -> Vec<TierPosition> {
         .collect()
 }
 
-/// Extract %gra relations as TierPositions for diagnostic display.
+/// Extract %gra relations as `TierPositions` for diagnostic display.
 fn extract_gra_relation_items(gra: &GraTier) -> Vec<TierPosition> {
-    gra.relations
+    gra.relations()
         .iter()
         .map(|rel| TierPosition {
             text: to_string(rel),
             description: None,
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::align_mor_to_gra;
-    use crate::model::{GraTier, GrammaticalRelation, MorTier, Terminator};
-    use crate::{ErrorCode, Location};
-
-    #[derive(Clone, Copy, Debug)]
-    enum WordIndex {
-        Zero,
-        InRange,
-        PastEnd,
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    enum Cardinality {
-        Matched,
-        ExtraRelation,
-    }
-
-    #[test]
-    fn independent_gra_indices_respect_range_and_count_diagnostic_boundaries() {
-        // One terminator is one MOR chunk. These constructor inputs exercise
-        // the model API, not a source parser's admission of malformed indices.
-        let mor = MorTier::new_mor(
-            Location::Unlocated,
-            vec![],
-            Terminator::Period {
-                location: Location::Unlocated,
-            },
-        );
-        assert_eq!(mor.count_chunks(), 1);
-        for index in [WordIndex::Zero, WordIndex::InRange, WordIndex::PastEnd] {
-            let raw_index = match index {
-                WordIndex::Zero => 0,
-                WordIndex::InRange => 1,
-                WordIndex::PastEnd => 2,
-            };
-            for cardinality in [Cardinality::Matched, Cardinality::ExtraRelation] {
-                let mut relations = vec![GrammaticalRelation::new(
-                    raw_index,
-                    0,
-                    "PUNCT".try_into().expect("checked label"),
-                )];
-                match cardinality {
-                    Cardinality::Matched => {}
-                    Cardinality::ExtraRelation => relations.push(GrammaticalRelation::new(
-                        2,
-                        0,
-                        "PUNCT".try_into().expect("checked label"),
-                    )),
-                }
-                let gra = GraTier::new_gra(Location::Unlocated, relations);
-                let alignment = align_mor_to_gra(&mor, &gra);
-                let actual: Vec<_> = alignment.errors.iter().map(|error| error.code).collect();
-                let expected = match (cardinality, index) {
-                    (Cardinality::Matched, WordIndex::InRange) => vec![],
-                    (Cardinality::Matched, WordIndex::Zero | WordIndex::PastEnd) => {
-                        vec![ErrorCode::GraInvalidWordIndex]
-                    }
-                    (
-                        Cardinality::ExtraRelation,
-                        WordIndex::Zero | WordIndex::InRange | WordIndex::PastEnd,
-                    ) => vec![ErrorCode::MorGraCountMismatch],
-                };
-                assert_eq!(actual, expected, "{cardinality:?}, {index:?}");
-                assert_eq!(
-                    gra.relations()[0].index,
-                    raw_index,
-                    "diagnosis preserves observed indices"
-                );
-            }
-        }
-    }
 }

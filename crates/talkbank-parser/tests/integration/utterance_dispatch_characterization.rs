@@ -57,7 +57,7 @@
 
 use talkbank_model::model::{ParseHealthState, ParseHealthTier};
 
-use crate::common::parse_utterances_and_diags;
+use crate::common::SourceObservation;
 
 /// A `*CHI:` utterance whose `%gra` line is structurally valid but uses the
 /// illegal grammatical index `0` (relations are 1-indexed). Tree-sitter parses
@@ -66,32 +66,31 @@ use crate::common::parse_utterances_and_diags;
 /// existing parse-health-recovery suite shape (inline input, not a new `.cha`).
 const MALFORMED_GRA: &str = "@UTF8\n@Begin\n*CHI:\thello .\n%gra:\t0|0|ROOT\n@End\n";
 
+/// Guards: Valid utterance dispatch retains attached dependent tiers and clean health.
+/// Kind: boundary
+/// Not a type: Source-bound extraction retains tree identity and lexical ranges before closed model
+///   variants represent the decoded alternatives. The mor-gra reference must produce CHI then MOT
+///   each with actual MOR and GRA tiers and clean parser health.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [parser-findings-owned]
 #[test]
 fn valid_utterances_with_dependent_tiers_parse_to_expected_model() {
     // Read the real reference fixture (no ad-hoc `.cha`): two valid utterances,
     // each with a `%mor` and a `%gra` dependent tier.
-    let input = std::fs::read_to_string(
-        talkbank_repo::root()
-            .expect("runtime chatter checkout")
-            .join("corpus/reference/tiers/mor-gra.cha"),
-    )
-    .expect("read corpus/reference/tiers/mor-gra.cha");
+    let input = include_str!("../../../../corpus/reference/tiers/mor-gra.cha");
 
-    let (utterances, diags) = parse_utterances_and_diags(&input);
+    let observed = SourceObservation::capture(input);
+    let diags = observed.parse_diagnostics();
 
     assert!(
         diags.is_empty(),
         "valid mor/gra file must produce zero diagnostics, got: {diags:?}"
     );
 
-    let speakers: Vec<&str> = utterances.iter().map(|u| u.main.speaker.as_str()).collect();
-    assert_eq!(
-        speakers,
-        vec!["CHI", "MOT"],
-        "must parse exactly the two utterances in file order"
-    );
-
-    for utt in &utterances {
+    let mut utterances = observed.model().utterances();
+    for speaker in ["CHI", "MOT"] {
+        let utt = utterances.next().expect("authored utterance");
+        assert_eq!(utt.main.speaker.as_str(), speaker);
         assert_eq!(
             utt.dependent_tiers.len(),
             2,
@@ -105,11 +104,23 @@ fn valid_utterances_with_dependent_tiers_parse_to_expected_model() {
             utt.parse_health()
         );
     }
+    assert!(
+        utterances.next().is_none(),
+        "exactly two authored utterances"
+    );
 }
 
+/// Guards: Rejected grammar relations preserve raw source and localized health withdrawal.
+/// Kind: boundary
+/// Not a type: Source-bound extraction retains tree identity and lexical ranges before closed model
+///   variants represent the decoded alternatives. The zero-index GRA input must report one E709
+///   over bytes thirty-three through forty-one retain UnparsedGra and leave main-tier trust intact.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [parser-findings-owned]
 #[test]
 fn malformed_gra_emits_exact_diagnostic_and_taints_only_gra() {
-    let (utterances, diags) = parse_utterances_and_diags(MALFORMED_GRA);
+    let observed = SourceObservation::capture(MALFORMED_GRA);
+    let diags = observed.diagnostic_records();
 
     // EXACTLY one diagnostic, captured from the pre-migration parser: E709 at the
     // `0|0|ROOT` span, reported by `parse_and_attach_dependent_tier`.
@@ -124,8 +135,7 @@ fn malformed_gra_emits_exact_diagnostic_and_taints_only_gra() {
         "malformed %gra must emit exactly one E709 at span (33..41)"
     );
 
-    assert_eq!(utterances.len(), 1, "exactly one utterance");
-    let utt = &utterances[0];
+    let utt = observed.single_utterance();
     assert_eq!(utt.main.speaker.as_str(), "CHI");
 
     // The %gra tier is attached to the main tier that was built FIRST: this pins

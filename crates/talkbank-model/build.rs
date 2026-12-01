@@ -3,7 +3,6 @@
 // or invalid embedded data. Per-crate `deny` panic lints would
 // otherwise fire on standard `env::var().unwrap()` and
 // `fs::File::create().unwrap()` patterns.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 //! Build script for talkbank-model.
 //!
@@ -55,33 +54,35 @@ use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 
-fn main() {
-    generate_iso639_3_set();
-    generate_model_behavior_fingerprint();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    generate_iso639_3_set()?;
+    generate_model_behavior_fingerprint()?;
+    Ok(())
 }
 
 /// Hash only this crate's own source, including in a published package.
-fn generate_model_behavior_fingerprint() {
+fn generate_model_behavior_fingerprint() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=src");
-    let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let root =
+        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").ok_or("`CARGO_MANIFEST_DIR` was None")?);
     let fingerprint = talkbank_build::SourceFingerprint::read_tree(&root.join("src"))
-        .expect("model source fingerprint")
+        .map_err(|error| format!("model source fingerprint: {error:?}"))?
         .to_string();
-    let destination =
-        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("model_behavior_fingerprint.rs");
+    let destination = PathBuf::from(env::var_os("OUT_DIR").ok_or("`OUT_DIR` was None")?)
+        .join("model_behavior_fingerprint.rs");
     fs::write(
         destination,
         format!(
             "/// Build-time fingerprint of this crate's complete source tree.\n\
          pub const MODEL_BEHAVIOR_FINGERPRINT: &str = {fingerprint:?};\n"
         ),
-    )
-    .unwrap();
+    )?;
+    Ok(())
 }
 
 /// Parse the ISO 639-3 registry and generate a `phf::Set<&str>`.
-fn generate_iso639_3_set() {
-    let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
+fn generate_iso639_3_set() -> Result<(), Box<dyn std::error::Error>> {
+    let manifest_dir = env::var("CARGO_MANIFEST_DIR")?;
     let crate_root = Path::new(&manifest_dir);
 
     // The vendored copy committed inside this crate is the ONLY source.
@@ -100,26 +101,25 @@ fn generate_iso639_3_set() {
     // `cargo:warning` nobody reads. A missing data file is now a build failure,
     // and the guard that accepted everything is gone with it.
     let iso_path = crate_root.join("data/iso639-3.tsv");
-    if !iso_path.exists() {
-        panic!(
-            "ISO 639-3 data file missing at {}.\n\
-             This file is committed to the repository and is the sole source of \
-             valid language codes; regenerate it with scripts/update_iso639_3.py or \
-             restore it (git checkout -- crates/talkbank-model/data/). Building without \
-             it used to silently disable language validation entirely.",
-            iso_path.display()
-        );
-    }
+    assert!(
+        iso_path.exists(),
+        "ISO 639-3 data file missing at {}.\n\
+         This file is committed to the repository and is the sole source of \
+         valid language codes; regenerate it with scripts/update_iso639_3.py or \
+         restore it (git checkout -- crates/talkbank-model/data/). Building without \
+         it used to silently disable language validation entirely.",
+        iso_path.display()
+    );
 
     println!("cargo:rerun-if-changed={}", iso_path.display());
 
-    let content = fs::read_to_string(&iso_path).unwrap_or_else(|e| {
-        panic!(
+    let content = fs::read_to_string(&iso_path).map_err(|e| {
+        format!(
             "Failed to read ISO 639-3 file at {}: {}",
             iso_path.display(),
             e
         )
-    });
+    })?;
 
     // Derived-file format, written by scripts/update_iso639_3.py:
     //   `#` comment lines carrying provenance, then code<TAB>status<TAB>change_to.
@@ -128,11 +128,11 @@ fn generate_iso639_3_set() {
     // code was retired afterwards. `private_use` covers qaa..qtz, which the
     // standard reserves and which therefore appear in no published table.
     let mut codes: Vec<&str> = Vec::with_capacity(9000);
-    let mut release = String::new();
+    let mut release = None;
 
     for line in content.lines() {
         if let Some(stamp) = line.strip_prefix("# Release: ") {
-            release = stamp.trim().to_owned();
+            release = Some(stamp.trim());
             continue;
         }
         if line.starts_with('#') || line.trim().is_empty() {
@@ -144,42 +144,39 @@ fn generate_iso639_3_set() {
         let code = line.split_once('\t').map_or(line, |(code, _)| code);
         // Fail loudly on a shape we do not recognise rather than skipping it:
         // a silently dropped row is a language chatter would start rejecting.
-        if code.len() != 3 || !code.chars().all(|c| c.is_ascii_lowercase()) {
-            panic!(
-                "unexpected language code {code:?} in {}; regenerate it with \
-                 scripts/update_iso639_3.py rather than editing it by hand",
-                iso_path.display()
-            );
-        }
+        assert!(
+            code.len() == 3 && code.chars().all(|c| c.is_ascii_lowercase()),
+            "unexpected language code {code:?} in {}; regenerate it with \
+             scripts/update_iso639_3.py rather than editing it by hand",
+            iso_path.display()
+        );
         codes.push(code);
     }
 
-    if release.is_empty() {
-        panic!(
+    let release = release.filter(|stamp| !stamp.is_empty()).ok_or_else(|| {
+        format!(
             "{} carries no `# Release:` line. The release date is the only version \
              these tables have, so a file without one cannot be identified.",
             iso_path.display()
-        );
-    }
+        )
+    })?;
 
     // Generate the phf set.
-    let out_dir = env::var("OUT_DIR").unwrap();
+    let out_dir = env::var("OUT_DIR")?;
     let dest_path = Path::new(&out_dir).join("iso639_3_set.rs");
-    let file = fs::File::create(&dest_path).unwrap();
+    let file = fs::File::create(&dest_path)?;
     let mut writer = BufWriter::new(file);
 
     writeln!(
         writer,
         "/// ISO 639-3 language code set ({} codes).",
         codes.len()
-    )
-    .unwrap();
+    )?;
     writeln!(
         writer,
         "/// Generated from data/iso639-3.tsv by build.rs.\n\
          /// ISO 639-3 release {release}; source: iso639-3.sil.org."
-    )
-    .unwrap();
+    )?;
 
     let mut set = phf_codegen::Set::new();
     for code in &codes {
@@ -190,6 +187,6 @@ fn generate_iso639_3_set() {
         writer,
         "static ISO_639_3_CODES: phf::Set<&'static str> = {};",
         set.build()
-    )
-    .unwrap();
+    )?;
+    Ok(())
 }

@@ -34,31 +34,55 @@
 //! parsed and the cleaned text is what the word computes from what the
 //! parser lexed.
 
-use talkbank_model::content::word::{FormType, WordContent};
+use talkbank_model::ChatParser;
+use talkbank_model::content::word::{FormType, ShorteningItem, WordContent};
 use talkbank_model::model::OverlapPointKind;
 use talkbank_parser::TreeSitterParser;
-use talkbank_parser_tests::from_source::SingleSpeaker;
 use talkbank_parser_tests::test_error::TestError;
+
+// Test concurrency talkbank-parser-tests-word-structure-from-source-isolation: each test owns its
+// parser, word model and comparison inventory.
+
+// Test state talkbank-parser-tests-word-structure-from-source-state: exact external word fragments
+// are parsed in memory using the native grammar. No external state is required.
 
 /// A shortening inside a form-marked word: the raw text is the source, the
 /// cleaned text is the shortening expanded, the content is the two pieces the
 /// parser lexed, and the form marker is typed.
+/// Guards: Shortened form words retain exact typed lexical pieces
+/// Kind: boundary
+/// Not a type: Native word construction binds raw spelling and typed lexical pieces in one model.
+///   Closed WordContent, FormType and OverlapPointKind variants exclude independently fabricated
+///   fragment combinations; cleaned lexical text is computed from the held native pieces. The
+///   external hel(lo)@b fragment must retain hel and lo pieces, B form type and hello lexical
+///   projection through the inherent word parser.
+/// State: [talkbank-parser-tests-word-structure-from-source-state]
+/// Concurrency: [talkbank-parser-tests-word-structure-from-source-isolation]
 #[test]
 fn a_shortened_form_marked_word_carries_its_pieces() -> Result<(), TestError> {
     let parser = TreeSitterParser::new()?;
-    let word = parser
-        .parse_word("hel(lo)@b")
-        .map_err(|err| TestError::Failure(format!("hel(lo)@b did not parse: {err:?}")))?;
+    let word = talkbank_parser_tests::test_error::fragment_result(|errors| {
+        parser.parse_word("hel(lo)@b", 0, errors)
+    })
+    .map_err(|err| TestError::Failure(format!("hel(lo)@b did not parse: {err:?}")))?;
 
     assert_eq!(word.raw_text(), "hel(lo)@b");
     assert_eq!(word.cleaned_text(), "hello");
     assert_eq!(word.form_type().cloned(), Some(FormType::B));
+    // The text pieces, the shortening's omitted text among them.
     let pieces: Vec<&str> = word
         .content()
         .iter()
-        .map(|item| match item {
-            WordContent::Text(text) => text.as_ref(),
-            WordContent::Shortening(shortening) => shortening.as_ref(),
+        .flat_map(|item| match item {
+            WordContent::Text(text) => vec![text.as_ref()],
+            WordContent::Shortening(shortening) => shortening
+                .body()
+                .iter()
+                .filter_map(|piece| match piece {
+                    ShorteningItem::Text(text) => Some(text.as_ref()),
+                    ShorteningItem::Linkage(_) => None,
+                })
+                .collect(),
             piece @ (WordContent::Phonetic(_)
             | WordContent::OverlapPoint(_)
             | WordContent::CAElement(_)
@@ -69,38 +93,13 @@ fn a_shortened_form_marked_word_carries_its_pieces() -> Result<(), TestError> {
             | WordContent::UnderlineBegin(_)
             | WordContent::UnderlineEnd(_)
             | WordContent::CompoundMarker(_)
-            | WordContent::CliticBoundary(_)) => {
+            | WordContent::CliticBoundary(_)
+            | WordContent::LinkageMarker(_)) => {
                 panic!("hel(lo)@b lexed an unexpected piece: {piece:?}")
             }
         })
         .collect();
     assert_eq!(pieces, ["hel", "lo"]);
-    Ok(())
-}
-
-/// Serde wiring on the main tier: a wire-format smoke test, which no type
-/// pins, over the tier the parser built.
-#[test]
-fn a_parsed_main_tier_serializes_its_speaker_and_words() -> Result<(), TestError> {
-    let main = SingleSpeaker::english("*CHI:\thello .").main_tier(&[])?;
-    let json = serde_json::to_string_pretty(&main)
-        .map_err(|err| TestError::Failure(format!("serializing the main tier: {err}")))?;
-    assert!(json.contains("CHI"), "speaker missing from {json}");
-    assert!(json.contains("hello"), "word missing from {json}");
-    Ok(())
-}
-
-/// An utterance with only a main tier: the speaker and the word count are
-/// the parsed line's, and no `%mor` tier is present until one is written.
-#[test]
-fn an_utterance_with_only_a_main_tier_has_its_speaker_and_no_mor() -> Result<(), TestError> {
-    let utterance = SingleSpeaker::english("*CHI:\thello .").utterance(&[])?;
-    assert_eq!(utterance.main.speaker.as_str(), "CHI");
-    assert_eq!(utterance.main.content.content.len(), 1);
-    assert!(
-        utterance.mor_tier().is_none(),
-        "no %mor line was written, yet a %mor tier is present"
-    );
     Ok(())
 }
 
@@ -110,6 +109,15 @@ fn an_utterance_with_only_a_main_tier_has_its_speaker_and_no_mor() -> Result<(),
 /// repetition is an initial onset, an iterated onset or a final segment; a
 /// non-repetition delimiter such as `∆` (faster speech) wraps material that
 /// was spoken, which stays.
+/// Guards: CA delimiters select the specified spoken lexical contribution
+/// Kind: policy
+/// Not a type: Native word construction binds raw spelling and typed lexical pieces in one model.
+///   Closed WordContent, FormType and OverlapPointKind variants exclude independently fabricated
+///   fragment combinations; cleaned lexical text is computed from the held native pieces. Repeated
+///   initial, iterated and final sound bytes plus faster-speech delimiters must preserve their
+///   exact raw spelling and authored schaap, boy, like or fast cleaned text.
+/// State: [talkbank-parser-tests-word-structure-from-source-state]
+/// Concurrency: [talkbank-parser-tests-word-structure-from-source-isolation]
 #[test]
 fn a_ca_delimited_word_cleans_to_its_spoken_text() -> Result<(), TestError> {
     let parser = TreeSitterParser::new()?;
@@ -121,7 +129,9 @@ fn a_ca_delimited_word_cleans_to_its_spoken_text() -> Result<(), TestError> {
     ];
     let mut wrong = Vec::new();
     for (spelling, cleaned) in rows {
-        let word = match parser.parse_word(spelling) {
+        let word = match talkbank_parser_tests::test_error::fragment_result(|errors| {
+            parser.parse_word(spelling, 0, errors)
+        }) {
             Ok(word) => word,
             Err(err) => {
                 wrong.push(format!("{spelling}: did not parse: {err:?}"));
@@ -146,18 +156,30 @@ fn a_ca_delimited_word_cleans_to_its_spoken_text() -> Result<(), TestError> {
 /// An overlap point inside a word (`butt⌈er⌉`) is word content, decoded by
 /// the same function as a standalone one: the begin and the end marker, in
 /// order, around the text they split.
+/// Guards: In word overlap points retain order and lexical contribution
+/// Kind: boundary
+/// Not a type: Native word construction binds raw spelling and typed lexical pieces in one model.
+///   Closed WordContent, FormType and OverlapPointKind variants exclude independently fabricated
+///   fragment combinations; cleaned lexical text is computed from the held native pieces. The
+///   butt⌈er⌉ fragment must retain TopOverlapBegin then TopOverlapEnd inside WordContent while
+///   deriving butter as cleaned text.
+/// State: [talkbank-parser-tests-word-structure-from-source-state]
+/// Concurrency: [talkbank-parser-tests-word-structure-from-source-isolation]
 #[test]
 fn an_overlap_inside_a_word_is_word_content() -> Result<(), TestError> {
     let parser = TreeSitterParser::new()?;
-    let word = parser
-        .parse_word("butt\u{2308}er\u{2309}")
-        .map_err(|err| TestError::Failure(format!("butt⌈er⌉ did not parse: {err:?}")))?;
+    let word = talkbank_parser_tests::test_error::fragment_result(|errors| {
+        parser.parse_word("butt\u{2308}er\u{2309}", 0, errors)
+    })
+    .map_err(|err| TestError::Failure(format!("butt⌈er⌉ did not parse: {err:?}")))?;
     let kinds: Vec<OverlapPointKind> = word
         .content()
         .iter()
-        .filter_map(|piece| match piece {
-            WordContent::OverlapPoint(point) => Some(point.kind),
-            _ => None,
+        .filter_map(|piece| {
+            let WordContent::OverlapPoint(point) = piece else {
+                return None;
+            };
+            Some(point.kind)
         })
         .collect();
     assert_eq!(

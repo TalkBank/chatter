@@ -268,7 +268,7 @@ expression: snapshot
                 ]
               },
               "is_group": true,
-              "kind": "partial",
+              "retrace_kind": "repetition",
               "type": "retrace"
             },
             {
@@ -358,7 +358,7 @@ expression: snapshot
               },
               "scoped_annotations": [
                 {
-                  "type": "overlap_end"
+                  "type": "overlap_follows"
                 }
               ],
               "type": "annotated_group"
@@ -428,7 +428,7 @@ expression: snapshot
               },
               "scoped_annotations": [
                 {
-                  "type": "overlap_begin"
+                  "type": "overlap_precedes"
                 }
               ],
               "type": "annotated_group"
@@ -465,14 +465,14 @@ expression: snapshot
                         }
                       ]
                     },
-                    "kind": "partial",
+                    "retrace_kind": "repetition",
                     "type": "retrace"
                   }
                 ]
               },
               "scoped_annotations": [
                 {
-                  "type": "overlap_begin"
+                  "type": "overlap_precedes"
                 }
               ],
               "type": "annotated_group"

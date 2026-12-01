@@ -9,7 +9,7 @@ pub fn format_pho_item(item: &talkbank_model::model::PhoItem) -> String {
         PhoItem::Word(word) => word.as_str().to_string(),
         PhoItem::Group(words) => {
             let mut text = String::from("‹");
-            for (i, word) in words.iter().enumerate() {
+            for (i, word) in words.words().iter().enumerate() {
                 if i > 0 {
                     text.push(' ');
                 }

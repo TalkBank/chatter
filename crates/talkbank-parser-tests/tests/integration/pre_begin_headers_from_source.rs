@@ -31,11 +31,11 @@ fn pre_begin_header(line: &str) -> Result<Header, TestError> {
          @ID:\teng|corpus|CHI|||||Target_Child|||\n*CHI:\thello .\n@End\n"
     );
     let file = parsed_document(&source, &["E553"], Rules::Default)?;
-    file.lines
-        .into_iter()
+    file.lines()
+        .iter()
         .filter_map(|entry| match entry {
-            Line::Header { header, .. } => Some(*header),
-            _ => None,
+            Line::Header(header) => Some(header.header().clone()),
+            Line::Utterance(_) | Line::Unreadable(_) | Line::Record(_) => None,
         })
         .nth(1)
         .ok_or_else(|| TestError::Failure(format!("{line:?} built no second header")))
@@ -43,6 +43,14 @@ fn pre_begin_header(line: &str) -> Result<Header, TestError> {
 
 /// A pre-begin header with no value is empty content, never a header
 /// carrying an empty value.
+/// Guards: Pre-Begin text headers with observed empty values retain their precise empty-content
+///   kind.
+/// Kind: boundary
+/// Not a type: The source fixture admits the parsed pre-Begin header before closed HeaderKind
+///   projection can be observed. Window Color words Font and PID tab-only source bytes must select
+///   their actual shared kind without fabricated values.
+/// State: none
+/// Concurrency: none
 #[test]
 fn a_pre_begin_header_with_no_value_is_empty_content() -> Result<(), TestError> {
     let mut wrong = Vec::new();
@@ -52,10 +60,12 @@ fn a_pre_begin_header_with_no_value_is_empty_content() -> Result<(), TestError> 
         ("@Font:\t", TextKind::Font),
         ("@PID:\t", TextKind::Pid),
     ] {
-        match pre_begin_header(line)? {
-            Header::EmptyContent(found)
-                if found.kind() == HeaderKind::Plain(PlainKind::Text(kind)) => {}
-            other => wrong.push(format!("{line:?} lowered as {other:?}")),
+        let lowered = pre_begin_header(line)?;
+        if let Header::EmptyContent(found) = &lowered
+            && found.kind() == HeaderKind::Plain(PlainKind::Text(kind))
+        {
+        } else {
+            wrong.push(format!("{line:?} lowered as {lowered:?}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

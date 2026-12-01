@@ -10,11 +10,10 @@ use crate::backend::execute_commands::{
     ExecuteCommandRequest,
 };
 use crate::backend::state::Backend;
-use crate::backend::utils;
 use crate::backend::{chat_ops::ChatOpsCommandService, participants::ParticipantCommandService};
 
 use super::alignment_sidecar;
-use super::context::{document_text, get_chat_file};
+use crate::backend::chat_file_cache::with_required_analysis;
 
 /// Composition root for execute-command feature services.
 struct ExecuteCommandServices {
@@ -75,10 +74,10 @@ impl DocumentCommandService {
         backend: &Backend,
         request: &DocumentUriRequest,
     ) -> Result<Value, LspBackendError> {
-        let text = document_text(backend, &request.uri).ok_or(LspBackendError::DocumentNotFound)?;
-        let chat_file = get_chat_file(backend, &request.uri, &text)?;
-        let sidecar = alignment_sidecar::build_alignment_sidecar(&request.uri, &text, &chat_file);
-        serde_json::to_value(sidecar).map_err(Into::into)
+        with_required_analysis(backend, &request.uri, |document| {
+            let sidecar = alignment_sidecar::build_alignment_sidecar(document);
+            serde_json::to_value(sidecar).map_err(Into::into)
+        })
     }
 
     /// Resolve a dependency-graph request at one cursor position.
@@ -87,22 +86,20 @@ impl DocumentCommandService {
         backend: &Backend,
         request: &DocumentPositionRequest,
     ) -> Result<Value, LspBackendError> {
-        let text = document_text(backend, &request.uri).ok_or(LspBackendError::DocumentNotFound)?;
-        let chat_file = get_chat_file(backend, &request.uri, &text)?;
-        let utterance = utils::find_utterance_at_position(&chat_file, request.position, &text)
-            .ok_or(LspBackendError::NoUtteranceAtPosition)?;
-        let response = crate::graph::build_dependency_graph_response(
-            utterance,
-            backend.parse_state(&request.uri),
-        );
-        serde_json::to_value(response).map_err(Into::into)
+        with_required_analysis(backend, &request.uri, |document| {
+            document
+                .analysis()
+                .with_dependency_graph(request.position, |response| serde_json::to_value(response))?
+                .map_err(Into::into)
+        })
     }
 }
 
-/// Admission and execution failures have distinct protocol meanings. Neither
-/// state can be serialized as a successful command payload by a feature service.
+/// Admission, supersession and execution failures have distinct protocol meanings.
+/// None can be serialized as a successful command payload by a feature service.
 enum CommandFailure {
     Admission(LspBackendError),
+    SupersededRevision,
     Execution {
         command: ExecuteCommandName,
         source: LspBackendError,
@@ -110,9 +107,44 @@ enum CommandFailure {
 }
 
 impl CommandFailure {
+    /// Classify a dispatched command's failure. A document refused because it
+    /// has parse errors is refused at admission (-32602), like a malformed
+    /// request. Superseded revisions require ContentModified response admission.
+    /// Remaining failures happened while the command ran.
+    fn of_dispatch(command: ExecuteCommandName, source: LspBackendError) -> Self {
+        use LspBackendError as E;
+        match source {
+            E::DocumentHasParseErrors { .. } => Self::Admission(source),
+            E::DocumentNoLongerCurrent => Self::SupersededRevision,
+            E::UnrepresentableSearchMatch { .. }
+            | E::InvalidSourceSpan { .. }
+            | E::ParticipantDeclaration(_)
+            | E::MissingTier { .. }
+            | E::AlignmentMetadataMissing
+            | E::TierAlignmentMissing { .. }
+            | E::Graph(_)
+            | E::HighlightFailed { .. }
+            | E::ParseFailure { .. }
+            | E::UnreportedRecovery(_)
+            | E::UnlocatedModelLine { .. }
+            | E::LanguageServicesUnavailable(_)
+            | E::DocumentNotFound
+            | E::NoUtteranceAtPosition
+            | E::InvalidRegex { .. }
+            | E::JsonSerializeFailed { .. }
+            | E::InvalidUriParse { .. }
+            | E::UriNotFilePath { .. }
+            | E::ExternalServiceFailed { .. }
+            | E::UnknownCommand { .. }
+            | E::ArgumentMissing { .. }
+            | E::ArgumentInvalid { .. } => Self::Execution { command, source },
+        }
+    }
+
     fn into_rpc(self) -> Error {
         match self {
             Self::Admission(source) => Error::invalid_params(source.to_string()),
+            Self::SupersededRevision => Error::new(ErrorCode::ContentModified),
             Self::Execution { command, source } => {
                 let context = match command {
                     ExecuteCommandName::ShowDependencyGraph => "Dependency graph error",
@@ -148,5 +180,25 @@ pub(super) async fn handle_execute_command(
     ExecuteCommandServices::new()
         .dispatch(backend, request)
         .map(Some)
-        .map_err(|source| CommandFailure::Execution { command, source }.into_rpc())
+        .map_err(|source| CommandFailure::of_dispatch(command, source).into_rpc())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Guards: a superseded custom command serializes the ContentModified JSON-RPC error code -32801.
+    /// Kind: wire
+    /// Not a type: the closed failure enum isolates supersession, while serde and the protocol library establish the external numeric representation.
+    /// State: none, the completed native refusal is projected through the same command error adapter using pure values.
+    /// Concurrency: none, no document, parser or transport effect is required for this numeric wire contract.
+    #[test]
+    fn superseded_command_uses_content_modified() {
+        let failure = CommandFailure::of_dispatch(
+            ExecuteCommandName::FilterDocument,
+            LspBackendError::DocumentNoLongerCurrent,
+        );
+        let wire = serde_json::to_value(failure.into_rpc()).unwrap();
+        assert_eq!(wire["code"], -32801);
+    }
 }

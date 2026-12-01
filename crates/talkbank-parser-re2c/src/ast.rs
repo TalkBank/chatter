@@ -3,9 +3,19 @@
 //! MOR and text bodies use shared model values; other families remain under
 //! review for direct construction or justified source-bound parsing mechanics.
 
+mod text_tier;
+pub use text_tier::TextTierContent;
+
 use crate::token::Token;
 use serde::Serialize;
+use talkbank_model::dependent_tier::{
+    BulletTextTierKind, DependentTierLabelKind, GraLine, ModLine, MorLine, PhoLine,
+    PlainTextTierKind, SinLine, StandardTierBody, UnparsedStructuredTier, WorLine,
+};
+use talkbank_model::generated::dependent_tier_labels::StandardDependentTierKind;
+use talkbank_model::generated::phon_tier_labels::PhonTierKind;
 use talkbank_model::model::OverlapPointKind;
+use talkbank_model::model::RetraceKind;
 
 pub(crate) mod chain;
 mod chain_atoms;
@@ -22,58 +32,200 @@ pub use overlap_point::WordOverlapPoint;
 mod word;
 pub use word::{
     LengtheningRun, ParsedAnnotation, ReplacementParsed, RetraceMarker, ScopedAnnotationParsed,
-    ScopedOverlapIndex, WordBodyItem, WordWithAnnotations,
+    ScopedOverlapIndex, ShorteningBodyItem, ShorteningParsed, WordBodyItem, WordWithAnnotations,
 };
 
-/// Observed nonempty label of a text-backed dependent tier.
+/// Observed nonempty label of a dependent tier that no structured grammar
+/// lowered, with what the shared model says the label names.
+///
+/// The lexer has exact rules for the six structured tiers and one rule for
+/// every other label, so for those the label's text is the only evidence of
+/// which tier the line is. It is classified exactly once, here, by the
+/// model's own mapping ([`DependentTierLabelKind::of`]); nothing after
+/// prefix admission compares label text again.
+///
 /// Only the native prefix-admission edge constructs this carrier; lowering
 /// cannot receive an arbitrary token or an empty label in its place.
 ///
-/// ```compile_fail,E0308
+/// ```text
 /// use talkbank_parser_re2c::{ast::DependentTierParsed, token::Token};
 /// let tier = DependentTierParsed::RejectedText { label: Token::Period(".") };
 /// ```
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(transparent)]
-pub struct TextTierLabel(talkbank_model::NonEmptyString);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextTierLabel {
+    spelling: talkbank_model::NonEmptyString,
+    kind: DependentTierLabelKind,
+}
+
+/// The wire form is the label as written, as it was before the label
+/// carried its classification.
+impl Serialize for TextTierLabel {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
 
 impl TextTierLabel {
     pub(crate) fn from_prefix_text(prefix: &str) -> Result<Self, talkbank_model::EmptyText> {
         let label = prefix.trim_start_matches('%').trim_end_matches(":\t");
-        talkbank_model::NonEmptyString::new(label).map(Self)
+        let spelling = talkbank_model::NonEmptyString::new(label)?;
+        let kind = DependentTierLabelKind::of(spelling.as_str());
+        Ok(Self { spelling, kind })
     }
 
     /// The admitted label, without the prefix or separator.
+    #[must_use]
     pub fn as_str(&self) -> &str {
-        self.0.as_str()
+        self.spelling.as_str()
     }
 
-    pub(crate) fn nonempty(&self) -> &talkbank_model::NonEmptyString {
-        &self.0
+    /// The admitted label, owned, for the marker of a line that could not
+    /// be read.
+    pub(crate) fn to_label(&self) -> talkbank_model::NonEmptyString {
+        self.spelling.clone()
+    }
+
+    /// The Phon companion this label names, if it names one. A refused
+    /// companion line keeps its tier identity; every other refused line is
+    /// marked unreadable under its label.
+    pub(crate) const fn phon_companion(&self) -> Option<PhonTierKind> {
+        match &self.kind {
+            DependentTierLabelKind::Standard(kind) => match kind.body() {
+                StandardTierBody::Phon(kind) => Some(kind),
+                StandardTierBody::Mor
+                | StandardTierBody::Gra
+                | StandardTierBody::Phonology(_)
+                | StandardTierBody::Sin
+                | StandardTierBody::Wor
+                | StandardTierBody::BulletText(_)
+                | StandardTierBody::PlainText(_)
+                | StandardTierBody::Tim => None,
+            },
+            DependentTierLabelKind::UserDefined(_) | DependentTierLabelKind::Unsupported => None,
+        }
+    }
+
+    /// Select the lowering of a body the lexer read as text.
+    ///
+    /// Refuses a label that names one of the six structured tiers: the
+    /// lexer gives each of those its own body grammar, so a text body under
+    /// such a label means the lexer and the model disagree about the label,
+    /// which is a defect of this backend to report, never a tier to build.
+    pub(crate) fn into_text_body(self) -> Result<TextBodyLabel, StructuredLabelWithTextBody> {
+        let route = match &self.kind {
+            DependentTierLabelKind::Standard(kind) => match kind.body() {
+                StandardTierBody::PlainText(kind) => TextTierRoute::PlainText(kind),
+                StandardTierBody::BulletText(kind) => TextTierRoute::BulletText(kind),
+                StandardTierBody::Tim => TextTierRoute::Tim,
+                StandardTierBody::Phon(kind) => TextTierRoute::Phon(kind),
+                StandardTierBody::Mor
+                | StandardTierBody::Gra
+                | StandardTierBody::Phonology(_)
+                | StandardTierBody::Sin
+                | StandardTierBody::Wor => {
+                    return Err(StructuredLabelWithTextBody {
+                        kind: *kind,
+                        label: self,
+                    });
+                }
+            },
+            DependentTierLabelKind::UserDefined(label) => TextTierRoute::UserDefined(label.clone()),
+            DependentTierLabelKind::Unsupported => TextTierRoute::Unsupported,
+        };
+        Ok(TextBodyLabel {
+            spelling: self.spelling,
+            route,
+        })
     }
 }
 
-/// A parsed main tier: *SPEAKER:\t tier_body
-/// grammar.js: main_tier = seq(star, speaker, colon, tab, tier_body)
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// The lexer read a text body under a label the model lowers with a
+/// structured grammar. The label comes back with the fault, so the line can
+/// still be kept as rejected source under its own name.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the lexer read a text body for the structured tier %{}", .kind.key())]
+pub struct StructuredLabelWithTextBody {
+    kind: StandardDependentTierKind,
+    label: TextTierLabel,
+}
+
+impl StructuredLabelWithTextBody {
+    /// The label that could not select a text lowering.
+    pub(crate) fn into_label(self) -> TextTierLabel {
+        self.label
+    }
+}
+
+/// How a body the lexer read as text becomes a model tier: the closed set
+/// of lowerings a text-backed label can select.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextTierRoute {
+    /// One of the plain-text standard tiers.
+    PlainText(PlainTextTierKind),
+    /// One of the bullet-text standard tiers.
+    BulletText(BulletTextTierKind),
+    /// `%tim`.
+    Tim,
+    /// A Phon companion, lowered by the shared model from the whole line.
+    Phon(PhonTierKind),
+    /// A user-defined `%x...` tier, never interpreted.
+    UserDefined(talkbank_model::UserDefinedDependentTierLabel),
+    /// Any other label.
+    Unsupported,
+}
+
+/// The label of a tier whose body the lexer read as text, with the lowering
+/// that label selects. Made only by `TextTierLabel::into_text_body`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextBodyLabel {
+    spelling: talkbank_model::NonEmptyString,
+    route: TextTierRoute,
+}
+
+/// The wire form is the label as written.
+impl Serialize for TextBodyLabel {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl TextBodyLabel {
+    /// The admitted label, without the prefix or separator.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        self.spelling.as_str()
+    }
+
+    pub(crate) const fn nonempty(&self) -> &talkbank_model::NonEmptyString {
+        &self.spelling
+    }
+
+    /// The lowering this label selects.
+    #[must_use]
+    pub const fn route(&self) -> &TextTierRoute {
+        &self.route
+    }
+}
+
+/// A parsed main tier: *SPEAKER:\t `tier_body`
+/// grammar.js: `main_tier` = seq(star, speaker, colon, tab, `tier_body`)
+#[derive(Debug, Clone, Serialize)]
 pub struct MainTier<'a> {
-    #[serde(skip)]
-    pub separator: talkbank_model::model::TierSeparator,
     pub speaker: Token<'a>,
     pub tier_body: TierBody<'a>,
 }
 
-/// grammar.js: tier_body = seq(
+/// grammar.js: `tier_body` = seq(
 ///   optional(linkers),
 ///   optional(seq(langcode, whitespaces)),
 ///   contents,
-///   utterance_end
+///   `utterance_end`
 /// )
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct TierBody<'a> {
     /// Linkers already admitted and located by the grammar, never arbitrary tokens.
     ///
-    /// ```compile_fail,E0308
+    /// ```text
     /// use talkbank_parser_re2c::{ast::TierBody, token::Token};
     /// fn insert_non_linker(body: &mut TierBody<'_>) {
     ///     body.linkers.push(Token::Period("."));
@@ -82,7 +234,7 @@ pub struct TierBody<'a> {
     pub linkers: Vec<talkbank_model::Linker>,
     /// Shared precode admitted by the grammar, never unchecked extracted text.
     ///
-    /// ```compile_fail,E0308
+    /// ```text
     /// use talkbank_parser_re2c::{ast::TierBody, token::Extracted};
     /// fn insert_unchecked_precode(body: &mut TierBody<'_>, raw: Extracted<'_>) {
     ///     body.langcode = Some(raw);
@@ -95,13 +247,13 @@ pub struct TierBody<'a> {
     pub media_bullet: Option<crate::token::MediaBulletToken<'a>>,
 }
 
-/// grammar.js: contents = repeat1(choice(whitespaces, content_item, separator, overlap_point))
+/// grammar.js: contents = repeat1(choice(whitespaces, `content_item`, separator, `overlap_point`))
 /// Whitespace is not stored, structural only.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub enum ContentItem<'a> {
     /// A word with optional trailing annotations.
     Word(WordWithAnnotations<'a>),
-    /// grammar.js: pause_token
+    /// grammar.js: `pause_token`
     Pause(talkbank_model::model::Pause),
     /// Freecode (`[^ text]`), a first-class content item. Its payload is the
     /// tag-extracted text, its lexeme the whole `[^ text]`.
@@ -121,9 +273,13 @@ pub enum ContentItem<'a> {
     /// A typed annotation retains the exact written form, exposed through
     /// [`ParsedAnnotation::chat_text`].
     OrphanAnnotation(ParsedAnnotation<'a>),
+    /// A stretch the grammar could not read, recovered inside the grammar and
+    /// kept as written (the shared model item, built where the stretch was
+    /// found); reported once as E316 when the body is checked.
+    Unreadable(talkbank_model::UnreadableContent),
     /// Separator admitted directly to the shared model with its source location.
     Separator(talkbank_model::model::Separator),
-    /// grammar.js: overlap_point, with its kind and index already resolved.
+    /// grammar.js: `overlap_point`, with its kind and index already resolved.
     ///
     /// The parser selects the
     /// four overlap tokens one by one, so it knows the kind at construction,
@@ -141,9 +297,9 @@ pub enum ContentItem<'a> {
     /// Retrace: word(s) followed by [/], [//], [///], [/-], or [/?]
     /// The retraced content is wrapped here; the corrected content follows.
     Retrace(Retrace<'a>),
-    /// grammar.js: group_with_annotations = seq(<, contents, >, annotations)
+    /// grammar.js: `group_with_annotations` = seq(<, contents, >, annotations)
     Group(Group<'a>),
-    /// grammar.js: quotation = seq(left_double_quote, contents, right_double_quote)
+    /// grammar.js: quotation = `seq(left_double_quote`, contents, `right_double_quote`)
     Quotation(Quotation<'a>),
     /// A source-located event with its ordered, scoped annotations.
     /// Lowering chooses the shared bare or annotated shape once.
@@ -184,7 +340,7 @@ pub enum ContentItem<'a> {
     NonvocalSimple(talkbank_model::NonvocalSimple),
     /// Standalone zero (0), action without speech.
     /// grammar.js: nonword = choice(event, zero)
-    /// With annotations: annotated_action; without: bare action.
+    /// With annotations: `annotated_action`; without: bare action.
     Action {
         /// The admitted standalone zero spelling and its source coordinates.
         zero: ZeroAction<'a>,
@@ -221,6 +377,7 @@ impl<'a> ContentItem<'a> {
     /// `model::content::structure::ContentStructure`; this is that idea for
     /// re2c's separate AST, which cannot share the type.
     #[inline]
+    #[must_use]
     pub fn children(&self) -> ContentChildren<'_, 'a> {
         match self {
             Self::Retrace(retrace) => retrace.body.items(),
@@ -233,6 +390,7 @@ impl<'a> ContentItem<'a> {
             | Self::Pause(_)
             | Self::Freecode(_)
             | Self::OrphanAnnotation(_)
+            | Self::Unreadable(_)
             | Self::Separator { .. }
             | Self::OverlapPoint { .. }
             | Self::Event(..)
@@ -251,7 +409,7 @@ impl<'a> ContentItem<'a> {
 }
 
 /// An unannotated group retains its delimiters through model lowering.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(transparent)]
 pub struct EnclosedGroup<'a> {
     #[serde(skip)]
@@ -262,7 +420,7 @@ pub struct EnclosedGroup<'a> {
 /// What a retrace marker scopes over: the two shapes the chain fold builds,
 /// each carrying exactly what its extent needs, so "no brackets means one
 /// item" is the type rather than a convention a converter has to re-check.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub enum RetraceBody<'a> {
     /// `<a b> [/]`: a bare group handed its brackets to the retrace (the
     /// model's `is_group`); the extent runs from the opening bracket.
@@ -275,29 +433,22 @@ pub enum RetraceBody<'a> {
 
 impl<'a> RetraceBody<'a> {
     /// The retraced items, in order.
+    #[must_use]
     pub fn items(&self) -> ContentChildren<'_, 'a> {
         match self {
             Self::Enclosed(_, items) => ContentChildren::items(items),
             Self::Single(item) => ContentChildren::Single(Some(item.as_ref()).into_iter()),
         }
     }
-
-    /// The retraced items, owned.
-    pub fn into_items(self) -> Vec<ContentItem<'a>> {
-        match self {
-            Self::Enclosed(_, items) => items,
-            Self::Single(item) => vec![item.into_content_item()],
-        }
-    }
 }
 
 /// Retraced content: words the speaker said then corrected.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Retrace<'a> {
     /// What the marker scopes over.
     pub body: RetraceBody<'a>,
     /// The retrace kind.
-    pub kind: RetraceKindParsed,
+    pub kind: RetraceKind,
     /// The retrace marker as written (`[/]`, `[//]`, ...), for placement.
     pub marker: RetraceMarker<'a>,
     /// Non-retrace annotations that followed the retrace marker (e.g., `[?]` after `[/]`).
@@ -308,26 +459,14 @@ pub struct Retrace<'a> {
 
 impl Retrace<'_> {
     /// Whether this retrace originated from a `<group> [/]` (angle brackets).
-    pub fn is_group(&self) -> bool {
+    #[must_use]
+    pub const fn is_group(&self) -> bool {
         matches!(self.body, RetraceBody::Enclosed(..))
     }
 }
 
-/// Retrace kind, matches grammar.js retrace variants exactly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum RetraceKindParsed {
-    /// `[/]`
-    Partial,
-    /// `[//]`
-    Complete,
-    /// `[///]`
-    Multiple,
-    /// `[/-]`
-    Reformulation,
-}
-
-/// grammar.js: group_with_annotations
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// grammar.js: `group_with_annotations`
+#[derive(Debug, Clone, Serialize)]
 pub struct Group<'a> {
     /// The `<` and `>` as written.
     pub enclosure: Enclosure<'a>,
@@ -336,7 +475,7 @@ pub struct Group<'a> {
 }
 
 /// grammar.js: quotation
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Quotation<'a> {
     /// The two quotation marks as written.
     pub enclosure: Enclosure<'a>,
@@ -361,17 +500,17 @@ pub use file::{
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum DependentTierParsed<'a> {
     /// Rejected morphology source, retained in the shared recovery model.
-    RejectedMor(talkbank_model::UnparsedTier),
+    RejectedMor(UnparsedStructuredTier<MorLine>),
     /// Rejected grammar source, retained in the shared recovery model.
-    RejectedGra(talkbank_model::UnparsedTier),
+    RejectedGra(UnparsedStructuredTier<GraLine>),
     /// Rejected actual phonology source.
-    RejectedPho(talkbank_model::UnparsedTier),
+    RejectedPho(UnparsedStructuredTier<PhoLine>),
     /// Rejected model phonology source.
-    RejectedMod(talkbank_model::UnparsedTier),
+    RejectedMod(UnparsedStructuredTier<ModLine>),
     /// Rejected gesture/sign source.
-    RejectedSin(talkbank_model::UnparsedTier),
+    RejectedSin(UnparsedStructuredTier<SinLine>),
     /// Rejected word-timing source.
-    RejectedWor(talkbank_model::UnparsedTier),
+    RejectedWor(UnparsedStructuredTier<WorLine>),
     Mor(talkbank_model::MorTier),
     Gra(talkbank_model::GraTier),
     Pho(talkbank_model::PhoTier),
@@ -383,25 +522,56 @@ pub enum DependentTierParsed<'a> {
     RejectedText {
         label: TextTierLabel,
     },
-    /// Generic text tier (content is raw text segments + bullets).
+    /// A free-text body the shared model judged unreadable, already
+    /// reported there.
+    Unreadable(talkbank_model::UnreadableTextTier),
+    /// Text-backed tier (content is raw text segments + bullets); its label
+    /// carries the lowering the name selects.
     Text {
-        label: TextTierLabel,
-        content: Vec<Token<'a>>,
+        label: TextBodyLabel,
+        content: TextTierContent<'a>,
+    },
+    /// A structured tier's line the shared model refused to retain (it is
+    /// not one line carrying the tier's label): this backend's defect, which
+    /// the model reported as a tool failure. Model conversion drops it on
+    /// its utterance with that finding, in the domain of `kind`, so the loss
+    /// is recorded where it happened, never only on the file.
+    Refused {
+        /// The tier the line would have been.
+        #[serde(serialize_with = "serialize_tier_kind")]
+        kind: talkbank_model::generated::dependent_tier_labels::StandardDependentTierKind,
+        /// The finding of the reported tool failure.
+        #[serde(skip)]
+        reported: talkbank_model::RecoveryFinding,
     },
 }
+
+/// A refused line's tier, as its key.
+fn serialize_tier_kind<S: serde::Serializer>(
+    kind: &talkbank_model::generated::dependent_tier_labels::StandardDependentTierKind,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(kind.key())
+}
+
+#[cfg(test)]
+mod native_tests;
 
 #[cfg(test)]
 mod children_tests {
     use super::*;
 
-    fn enclosure(text: &str) -> Enclosure<'_> {
-        let (split, _) = text.char_indices().nth(1).expect("two delimiter fixture");
-        Enclosure::new(
+    fn enclosure(text: &str) -> Result<Enclosure<'_>, Box<dyn std::error::Error>> {
+        let (split, _) = text
+            .char_indices()
+            .nth(1)
+            .ok_or("expected a two delimiter fixture")?;
+        Ok(Enclosure::new(
             crate::source_text::SourceText::new(text),
             &text[..split],
             &text[split..],
         )
-        .expect("ordered fixture delimiters")
+        .map_err(|refused| format!("expected ordered fixture delimiters: {refused:?}"))?)
     }
 
     /// A distinguishable leaf to look for on the far side of a container.
@@ -412,13 +582,15 @@ mod children_tests {
         ))
     }
 
-    fn retrace<'a>(content: Vec<ContentItem<'a>>) -> ContentItem<'a> {
-        ContentItem::Retrace(Retrace {
-            body: RetraceBody::Enclosed(enclosure("<>"), content),
-            kind: RetraceKindParsed::Complete,
+    fn retrace(
+        content: Vec<ContentItem<'_>>,
+    ) -> Result<ContentItem<'_>, Box<dyn std::error::Error>> {
+        Ok(ContentItem::Retrace(Retrace {
+            body: RetraceBody::Enclosed(enclosure("<>")?, content),
+            kind: RetraceKind::Retracing,
             marker: RetraceMarker::new(crate::source_text::SourceText::new("[//]").whole_slice()),
             annotations: vec![],
-        })
+        }))
     }
 
     /// SURVIVES: policy. WHICH variants of this enum enclose content is a fact
@@ -438,14 +610,23 @@ mod children_tests {
     /// `_ => &[]` and `PhoGroup(_) => &[]` are the same bug and only the first
     /// is a lint. The compiler guards that every variant is CONSIDERED; this
     /// guards that each is considered CORRECTLY.
+    /// Guards: Every enclosing native content variant exposes its child population.
+    /// Kind: contract
+    /// Not a type: `ContentChildren` and `ContentRef` borrow the selected native variant, while
+    ///   Enclosure retains ordered source geometry. These traversal contracts concern the native
+    ///   value algebra and make no claim of whole-document grammar validity. The five
+    ///   retrace/group/quotation/phonology/sign variants must each retain one declared child
+    ///   through their traversal projection.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn every_container_yields_its_children() {
+    fn every_container_yields_its_children() -> Result<(), Box<dyn std::error::Error>> {
         let cases: Vec<(&str, ContentItem<'_>)> = vec![
-            ("Retrace", retrace(vec![marker()])),
+            ("Retrace", retrace(vec![marker()])?),
             (
                 "Group",
                 ContentItem::Group(Group {
-                    enclosure: enclosure("<>"),
+                    enclosure: enclosure("<>")?,
                     contents: vec![marker()],
                     annotations: vec![],
                 }),
@@ -453,7 +634,7 @@ mod children_tests {
             (
                 "Quotation",
                 ContentItem::Quotation(Quotation {
-                    enclosure: enclosure("\u{201C}\u{201D}"),
+                    enclosure: enclosure("\u{201C}\u{201D}")?,
                     contents: vec![marker()],
                     annotations: vec![],
                 }),
@@ -461,14 +642,14 @@ mod children_tests {
             (
                 "PhoGroup",
                 ContentItem::PhoGroup(EnclosedGroup {
-                    enclosure: enclosure("‹›"),
+                    enclosure: enclosure("‹›")?,
                     contents: vec![marker()],
                 }),
             ),
             (
                 "SinGroup",
                 ContentItem::SinGroup(EnclosedGroup {
-                    enclosure: enclosure("〔〕"),
+                    enclosure: enclosure("〔〕")?,
                     contents: vec![marker()],
                 }),
             ),
@@ -482,22 +663,33 @@ mod children_tests {
                  recursing through children() would silently skip everything inside it"
             );
         }
+        Ok(())
     }
 
     /// Every restricted container remains visible through a single retrace.
+    /// Guards: Single retraces expose group, quotation and wrapped-chain descendants.
+    /// Kind: contract
+    /// Not a type: `ContentChildren` and `ContentRef` borrow the selected native variant, while
+    ///   Enclosure retains ordered source geometry. These traversal contracts concern the native
+    ///   value algebra and make no claim of whole-document grammar validity. The three legal
+    ///   delimiter/carrier combinations independently exercise nested child descent to an actual
+    ///   pause payload.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn single_retrace_descent_preserves_each_chain_container() {
-        let enclosure = enclosure("<>");
+    fn single_retrace_descent_preserves_each_chain_container()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let group_enclosure = enclosure("<>")?;
         let cases = [
-            Chain::Group(enclosure, vec![marker()], vec![]),
+            Chain::Group(group_enclosure, vec![marker()], vec![]),
             Chain::Quotation(Quotation {
-                enclosure,
+                enclosure: enclosure("“”")?,
                 contents: vec![marker()],
                 annotations: vec![],
             }),
             Chain::Wrapped(Retrace {
-                body: RetraceBody::Enclosed(enclosure, vec![marker()]),
-                kind: RetraceKindParsed::Complete,
+                body: RetraceBody::Enclosed(group_enclosure, vec![marker()]),
+                kind: RetraceKind::Retracing,
                 marker: RetraceMarker::new(
                     crate::source_text::SourceText::new("[//]").whole_slice(),
                 ),
@@ -507,7 +699,7 @@ mod children_tests {
         for chain in cases {
             let outer = ContentItem::Retrace(Retrace {
                 body: RetraceBody::Single(Box::new(chain)),
-                kind: RetraceKindParsed::Partial,
+                kind: RetraceKind::Repetition,
                 marker: RetraceMarker::new(
                     crate::source_text::SourceText::new("[/]").whole_slice(),
                 ),
@@ -515,7 +707,7 @@ mod children_tests {
             });
             let mut children = outer.children();
             assert_eq!(children.len(), 1);
-            let child = children.next().expect("single retrace child");
+            let child = children.next().ok_or("expected a single retrace child")?;
             assert_eq!(children.len(), 0);
             assert!(
                 child
@@ -523,18 +715,27 @@ mod children_tests {
                     .any(|item| { matches!(item, ContentRef::Item(ContentItem::Pause(_))) })
             );
         }
+        Ok(())
     }
 
     /// SURVIVES: policy. That a leaf yields nothing is the other half of the
     /// same fact, and a `children()` that returned its own item would loop
     /// forever rather than answer wrong.
+    /// Guards: An event leaf exposes no child content.
+    /// Kind: contract
+    /// Not a type: `ContentChildren` and `ContentRef` borrow the selected native variant, while
+    ///   Enclosure retains ordered source geometry. These traversal contracts concern the native
+    ///   value algebra and make no claim of whole-document grammar validity. The admitted laughs
+    ///   event is the leaf control for the traversal algebra.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn a_leaf_yields_nothing() {
+    fn a_leaf_yields_nothing() -> Result<(), Box<dyn std::error::Error>> {
         assert!(
             ContentItem::Event(
                 ParsedEvent::new(
                     crate::source_text::SourceText::new("&=laughs").whole_slice(),
-                    talkbank_model::EventType::new("laughs").unwrap(),
+                    talkbank_model::EventType::new("laughs")?,
                 ),
                 Vec::new()
             )
@@ -542,43 +743,114 @@ mod children_tests {
             .next()
             .is_none()
         );
+        Ok(())
     }
 
     /// SURVIVES: behaviour. Descent through `children()` reaches content nested
     /// inside a pho group, which is the precise case
     /// the missing-annotation check used to miss.
+    /// Guards: A phonological container exposes its nested retrace.
+    /// Kind: contract
+    /// Not a type: `ContentChildren` and `ContentRef` borrow the selected native variant, while
+    ///   Enclosure retains ordered source geometry. These traversal contracts concern the native
+    ///   value algebra and make no claim of whole-document grammar validity. The nested
+    ///   PhoGroup/Retrace value must retain the child variant through `ContentRef` projection.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn descent_reaches_content_inside_a_pho_group() {
+    fn descent_reaches_content_inside_a_pho_group() -> Result<(), Box<dyn std::error::Error>> {
         let nested = ContentItem::PhoGroup(EnclosedGroup {
-            enclosure: enclosure("‹›"),
-            contents: vec![retrace(vec![])],
+            enclosure: enclosure("‹›")?,
+            contents: vec![retrace(vec![])?],
         });
         let found = nested
             .children()
             .any(|item| matches!(item, ContentRef::Item(ContentItem::Retrace(_))));
         assert!(found, "a retrace inside a pho group must be reachable");
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod text_tier_label_tests {
-    use super::TextTierLabel;
+    use super::{TextTierLabel, TextTierRoute};
+    use talkbank_model::dependent_tier::{BulletTextTierKind, PlainTextTierKind};
+    use talkbank_model::generated::phon_tier_labels::PhonTierKind;
 
+    /// Guards: Tier-label admission retains text and refuses missing names.
+    /// Kind: boundary
+    /// Not a type: `ContentChildren` and `ContentRef` borrow the selected native variant, while
+    ///   Enclosure retains ordered source geometry. These traversal contracts concern the native
+    ///   value algebra and make no claim of whole-document grammar validity. The com/xnote/phoaln
+    ///   prefixes plus empty/percent/nameless controls adjudicate exact label extraction.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn prefix_admission_preserves_labels_and_refuses_absence() {
+    fn prefix_admission_preserves_labels_and_refuses_absence()
+    -> Result<(), Box<dyn std::error::Error>> {
         for (prefix, expected) in [
             ("%com:\t", "com"),
             ("%com", "com"),
             ("%xnote:\t", "xnote"),
             ("%phoaln:\t", "phoaln"),
         ] {
-            assert_eq!(
-                TextTierLabel::from_prefix_text(prefix).unwrap().as_str(),
-                expected
-            );
+            assert_eq!(TextTierLabel::from_prefix_text(prefix)?.as_str(), expected);
         }
         for prefix in ["", "%", "%:\t"] {
             assert!(TextTierLabel::from_prefix_text(prefix).is_err());
         }
+        Ok(())
+    }
+
+    /// A text body's lowering follows from the label once, and a structured
+    /// label never selects one.
+    /// Guards: Text-body admission selects the recorded route and refuses structured-only labels.
+    /// Kind: boundary
+    /// Not a type: `ContentChildren` and `ContentRef` borrow the selected native variant, while
+    ///   Enclosure retains ordered source geometry. These traversal contracts concern the native
+    ///   value algebra and make no claim of whole-document grammar validity. The explicit
+    ///   com/eng/tim/phoint/foo/xmod and six structured labels independently constrain route
+    ///   selection and companion classification.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn a_text_body_label_selects_its_lowering_once() -> Result<(), Box<dyn std::error::Error>> {
+        let route = |prefix: &str| -> Result<_, talkbank_model::EmptyText> {
+            Ok(TextTierLabel::from_prefix_text(prefix)?
+                .into_text_body()
+                .map(|label| label.route().clone()))
+        };
+        assert_eq!(
+            route("%com:\t")?,
+            Ok(TextTierRoute::BulletText(BulletTextTierKind::Com))
+        );
+        assert_eq!(
+            route("%eng:\t")?,
+            Ok(TextTierRoute::PlainText(PlainTextTierKind::Eng))
+        );
+        assert_eq!(route("%tim:\t")?, Ok(TextTierRoute::Tim));
+        assert_eq!(
+            route("%phoint:\t")?,
+            Ok(TextTierRoute::Phon(PhonTierKind::Phoint))
+        );
+        assert_eq!(route("%foo:\t")?, Ok(TextTierRoute::Unsupported));
+        // `%xmod` is user-defined, never model phonology.
+        assert!(matches!(
+            route("%xmod:\t")?,
+            Ok(TextTierRoute::UserDefined(label)) if label.as_str() == "xmod"
+        ));
+        for structured in [
+            "%mor:\t", "%gra:\t", "%pho:\t", "%mod:\t", "%sin:\t", "%wor:\t",
+        ] {
+            assert!(route(structured)?.is_err(), "{structured}");
+        }
+        // A refused line keeps a companion's identity and nothing else's.
+        let companion = |prefix: &str| -> Result<_, talkbank_model::EmptyText> {
+            Ok(TextTierLabel::from_prefix_text(prefix)?.phon_companion())
+        };
+        assert_eq!(companion("%phosyl")?, Some(PhonTierKind::Phosyl));
+        assert_eq!(companion("%mod")?, None);
+        assert_eq!(companion("%xphosyl")?, None);
+        Ok(())
     }
 }

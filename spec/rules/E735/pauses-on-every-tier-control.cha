@@ -1,0 +1,12 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+*CHI:	a book (..) cup .
+%mod:	ə bʊk (..) kʌp
+%pho:	ə bʊk̚kʰɪ̥ (..) kʰʌp̚
+%modsyl:	ə:N b:Oʊ:Nk:C (..) k:Oʌ:Np:C
+%phosyl:	ə:N b:Oʊ:Nk̚:Ckʰ:Oɪ̥:N (..) kʰ:Oʌ:Np̚:C
+%phoaln:	ə↔ə b↔b,ʊ↔ʊ,k↔k̚,∅↔kʰ,∅↔ɪ̥ (..)↔(..) k↔kʰ,ʌ↔ʌ,p↔p̚
+@End

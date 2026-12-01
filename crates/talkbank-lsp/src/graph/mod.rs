@@ -13,21 +13,19 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#File_Headers>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Headers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use crate::backend::{LspBackendError, ParseState, TierName};
+use crate::backend::{LspBackendError, ParseState};
 use serde::{Deserialize, Serialize};
-use talkbank_model::alignment::GraAlignment;
-use talkbank_model::model::{GraTier, MorTier, Utterance};
+use talkbank_model::model::Utterance;
 
 mod builder;
 mod edges;
-mod error;
-mod labels;
+mod nodes;
 
-pub use error::GraphEdgeError;
+pub use talkbank_model::alignment::GraDependencyError;
 
 #[cfg(test)]
 mod tests;
@@ -114,39 +112,26 @@ pub fn generate_dot_graph(
     utterance: &Utterance,
     parse_state: ParseState,
 ) -> Result<String, LspBackendError> {
-    let mor_tier = require_mor_tier(utterance)?;
-    let gra_tier = require_gra_tier(utterance)?;
-    let gra_alignment = require_gra_alignment(utterance)?;
-
-    let node_labels = labels::collect_node_labels(mor_tier);
-    builder::render_graph(&node_labels, gra_tier, gra_alignment, parse_state)
+    let pairing = utterance.gra_pairing().map_err(|missing| match missing {
+        talkbank_model::alignment::GraPairingUnavailable::Mor => LspBackendError::MissingTier {
+            tier: crate::backend::TierName::Mor,
+        },
+        talkbank_model::alignment::GraPairingUnavailable::Gra => LspBackendError::MissingTier {
+            tier: crate::backend::TierName::Gra,
+        },
+        talkbank_model::alignment::GraPairingUnavailable::Alignments => {
+            LspBackendError::AlignmentMetadataMissing
+        }
+        talkbank_model::alignment::GraPairingUnavailable::Relationship => {
+            LspBackendError::TierAlignmentMissing {
+                tier: crate::backend::TierName::Gra,
+            }
+        }
+    })?;
+    let graph = pairing.into_dependencies()?;
+    Ok(builder::render_graph(graph, parse_state))
 }
 
-/// Require a `%mor` tier or return a typed [`LspBackendError::MissingTier`].
-fn require_mor_tier(utterance: &Utterance) -> Result<&MorTier, LspBackendError> {
-    utterance.mor_tier().ok_or(LspBackendError::MissingTier {
-        tier: TierName::Mor,
-    })
-}
-
-/// Require a `%gra` tier or return a typed [`LspBackendError::MissingTier`].
-fn require_gra_tier(utterance: &Utterance) -> Result<&GraTier, LspBackendError> {
-    utterance.gra_tier().ok_or(LspBackendError::MissingTier {
-        tier: TierName::Gra,
-    })
-}
-
-/// Require `%gra` alignment metadata before dependency graph rendering.
-fn require_gra_alignment(utterance: &Utterance) -> Result<&GraAlignment, LspBackendError> {
-    let alignment_metadata = utterance
-        .alignments
-        .as_ref()
-        .ok_or(LspBackendError::AlignmentMetadataMissing)?;
-
-    alignment_metadata
-        .gra
-        .as_ref()
-        .ok_or(LspBackendError::TierAlignmentMissing {
-            tier: TierName::Gra,
-        })
-}
+#[cfg(test)]
+#[path = "prepared_tests.rs"]
+mod prepared_tests;

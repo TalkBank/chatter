@@ -66,6 +66,7 @@ impl<'a> FileStem<'a> {
     /// `path.file_stem().and_then(|s| s.to_str())` straight into an
     /// `Option<&str>` parameter, so a non-UTF-8 name silently reverted to the
     /// no-name behaviour inside the site that had just been fixed to avoid it.
+    #[must_use]
     pub fn from_path(path: &'a Path) -> Option<Self> {
         path.file_stem()
             .and_then(|stem| stem.to_str())
@@ -91,7 +92,8 @@ impl<'a> FileStem<'a> {
     }
 
     /// Borrow the stem.
-    pub fn as_str(&self) -> &'a str {
+    #[must_use]
+    pub const fn as_str(&self) -> &'a str {
         self.0
     }
 }
@@ -113,6 +115,7 @@ impl OwnedFileStem {
     }
 
     /// The borrowed stem.
+    #[must_use]
     pub fn as_stem(&self) -> FileStem<'_> {
         FileStem(&self.0)
     }
@@ -150,6 +153,7 @@ impl<'a> TranscriptName<'a> {
     }
 
     /// The same name, owning its stem.
+    #[must_use]
     pub fn to_owned_name(&self) -> OwnedTranscriptName {
         match self {
             Self::Named(stem) => OwnedTranscriptName::Named(OwnedFileStem::from(*stem)),
@@ -158,7 +162,8 @@ impl<'a> TranscriptName<'a> {
     }
 
     /// The stem, when there is one.
-    pub fn stem(&self) -> Option<FileStem<'a>> {
+    #[must_use]
+    pub const fn stem(&self) -> Option<FileStem<'a>> {
         match self {
             Self::Named(stem) => Some(*stem),
             Self::Anonymous => None,
@@ -167,7 +172,9 @@ impl<'a> TranscriptName<'a> {
 }
 
 /// A [`TranscriptName`] that owns its stem, for a name that must outlive
-/// its caller (validation on another thread). The same choice, as variants,
+/// its caller (validation on another thread).
+///
+/// The same choice, as variants,
 /// rather than an `Option<String>` whose `None` means "skip the name rules".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OwnedTranscriptName {
@@ -180,6 +187,7 @@ pub enum OwnedTranscriptName {
 
 impl OwnedTranscriptName {
     /// The borrowed name validation takes.
+    #[must_use]
     pub fn borrow(&self) -> TranscriptName<'_> {
         match self {
             Self::Named(stem) => TranscriptName::Named(stem.as_stem()),
@@ -196,6 +204,13 @@ mod tests {
     ///
     /// A behaviour test, not an invariant one: "the extension is dropped" is a
     /// choice about what `@Media` compares against, and the type cannot say it.
+    /// Guards: Transcript naming drops the extension from a path basename.
+    /// Kind: policy
+    /// Not a type: Private stem admission distinguishes an anonymous transcript from a checked
+    ///   filename component. The foo.cha path must contribute foo to media matching under the
+    ///   naming policy.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_path_is_named_by_its_stem() {
         let name = TranscriptName::for_path(Path::new("/corpus/eng/foo.cha"));
@@ -204,6 +219,13 @@ mod tests {
 
     /// A path with no file name is Anonymous rather than a fabricated empty
     /// stem, which `@Media` would then compare against and reject everything.
+    /// Guards: A root-only path contributes anonymous transcript identity.
+    /// Kind: policy
+    /// Not a type: Private stem admission distinguishes an anonymous transcript from a checked
+    ///   filename component. Platform path decomposition of the root must supply absence instead of
+    ///   an empty stem.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_path_with_no_file_name_is_anonymous() {
         assert_eq!(
@@ -214,6 +236,13 @@ mod tests {
 
     /// A stem is one non-empty path component: text that is empty or has a
     /// path separator is refused, so no stem names nothing or a directory.
+    /// Guards: Stem admission refuses emptiness and separators while preserving internal dots.
+    /// Kind: boundary
+    /// Not a type: Private stem admission distinguishes an anonymous transcript from a checked
+    ///   filename component. Raw strings empty corpus slash foo and foo.bar must cross the checked
+    ///   stem constructors.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_stem_is_one_non_empty_component() {
         assert_eq!(FileStem::from_stem(""), Err(FileStemError::Empty));

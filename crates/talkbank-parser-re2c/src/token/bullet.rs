@@ -11,7 +11,8 @@ pub struct BulletTimes {
 
 impl BulletTimes {
     /// The admitted counts; zero and non-increasing pairs remain policy questions.
-    pub fn pair(self) -> (u64, u64) {
+    #[must_use]
+    pub const fn pair(self) -> (u64, u64) {
         (self.start, self.end)
     }
 }
@@ -66,17 +67,20 @@ impl<'a> MediaBulletToken<'a> {
     }
 
     /// Original token bytes, including delimiters.
-    pub fn text(self) -> &'a str {
+    #[must_use]
+    pub const fn text(self) -> &'a str {
         self.raw_text
     }
 
     /// Numeric admission, not CHAT validity. Failure remains an occupied slot.
+    #[must_use]
     pub fn times(self) -> Option<BulletTimes> {
         self.admission.times()
     }
 
     /// Original component spellings, for source diagnostics.
-    pub fn spellings(self) -> [(&'a str, &'static str); 2] {
+    #[must_use]
+    pub const fn spellings(self) -> [(&'a str, &'static str); 2] {
         [(self.start_time, "start"), (self.end_time, "end")]
     }
 

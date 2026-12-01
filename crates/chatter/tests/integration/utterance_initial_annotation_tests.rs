@@ -39,6 +39,16 @@ use crate::common::{CliHarness, combined_output, write_fixture};
 
 /// A closed replacement at utterance start: structural rejection, and nothing about a
 /// terminator.
+/// Guards: An orphaned replacement reports structural refusal without invented missing-content
+///   cascades
+/// Kind: contract
+/// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
+///   and source admission establish typed command and transcript capabilities. Native outcomes must
+///   still be observed at the actual filesystem process descriptor or OS boundary. The exact closed
+///   replacement source visibly contains its terminator. Actual rendered CLI diagnostics must
+///   contain E316 and omit E305 E306 and E253.
+/// State: [cli-harness-private-files]
+/// Concurrency: [cli-harness-children]
 #[test]
 fn closed_replacement_at_utterance_start_does_not_claim_a_missing_terminator()
 -> Result<(), TestError> {

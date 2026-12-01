@@ -1,12 +1,13 @@
 //! Source-order association: an untimed word can receive exactly one bullet.
-use talkbank_model::model::dependent_tier::WorItem;
-use talkbank_model::{Bullet, Word};
+use crate::parser::tree_parsing::main_tier::word::UntimedWord;
+use talkbank_model::model::dependent_tier::wor::{WorItem, WorSeparator};
+use talkbank_model::{Bullet, Location};
 
 /// Completed items are never searched or mutated. The pending word is consumed
 /// before timing is attached, so a later bullet cannot replace earlier timing.
 pub(super) struct WorLowering {
     items: Vec<WorItem>,
-    pending: Option<Box<Word>>,
+    pending: Option<UntimedWord>,
 }
 
 /// The owner retains raw source instead of a partial tier. Diagnostics precede
@@ -20,29 +21,25 @@ impl WorLowering {
             pending: None,
         }
     }
-    pub(super) fn push(mut self, item: WorItem) -> Self {
+    pub(super) fn push_word(mut self, word: UntimedWord) -> Self {
         self.flush();
-        match item {
-            WorItem::Word(word) => {
-                if word.inline_bullet.is_none() {
-                    self.pending = Some(word);
-                } else {
-                    self.items.push(WorItem::Word(word));
-                }
-            }
-            item @ WorItem::Separator { .. } => self.items.push(item),
-        }
+        self.pending = Some(word);
+        self
+    }
+    pub(super) fn push_separator(mut self, marker: WorSeparator, location: Location) -> Self {
+        self.flush();
+        self.items.push(WorItem::Separator { marker, location });
         self
     }
     pub(super) fn attach(mut self, bullet: Bullet) -> Result<Self, WorItemRejected> {
         let word = self.pending.take().ok_or(WorItemRejected)?;
         self.items
-            .push(WorItem::Word(Box::new(word.with_inline_bullet(bullet))));
+            .push(WorItem::from_word(word.with_bullet(bullet)));
         Ok(self)
     }
     fn flush(&mut self) {
         if let Some(word) = self.pending.take() {
-            self.items.push(WorItem::Word(word));
+            self.items.push(WorItem::from_word(word.into_word()));
         }
     }
     pub(super) fn finish(mut self) -> Vec<WorItem> {

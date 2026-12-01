@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 use talkbank_model::alignment::helpers::visit_mor_positions;
 use talkbank_model::{Mor, MorStem, MorTier, MorWord, Word};
-use talkbank_parser::generated_traversal::{
-    AsRawNode, MorContentNode, MorDependentTierNode, MorLemmaNode, SourceBound, SourceSlotView,
+use talkbank_parser::generated_views::{
+    AsRawNode, MorDependentTierNode, MorLemmaNode, SourceBound, Verdict, mor_contents,
 };
 
 use super::plan::SelectedWords;
@@ -138,6 +138,9 @@ pub enum MorphologyRefusal {
     LemmaCorrespondence,
     /// The aligned item could not be bound to its exact source lemma field.
     SourceCorrespondence,
+    /// The replacement name cannot be a %mor stem (it holds a `-`, say), so
+    /// the lemma has no admissible replacement.
+    ReplacementNotAStem,
 }
 
 /// Exact main-lemma source field, admitted from the input's retained CST.
@@ -212,14 +215,14 @@ pub(super) fn plan<'input>(
     selected: &SelectedWords<'_, 'input>,
 ) -> Vec<MorphologyReview<'input>> {
     let mut reviews = Vec::new();
-    for utterance in input.document().document().utterances() {
+    for aligned in input.document().aligned_utterances() {
+        let utterance = aligned.utterance();
         let Some(tier) = utterance.mor_tier() else {
             continue;
         };
-        let alignment = utterance
-            .alignments
-            .as_ref()
-            .and_then(|set| set.mor.as_ref());
+        // The input is valid, so its alignments were computed and checked.
+        let alignments = aligned.alignments();
+        let alignment = alignments.mor.as_ref();
         // Resolve source fields only if this tier contains a selected word,
         // and at most once even when several aligned items change.
         let sources = std::cell::OnceCell::new();
@@ -230,7 +233,7 @@ pub(super) fn plan<'input>(
             };
             let original = alignment
                 .filter(|alignment| alignment.is_error_free())
-                .and_then(|alignment| alignment.pairs.get(position.index().as_usize()))
+                .and_then(|alignment| alignment.pair_at(position.index().as_usize()))
                 .filter(|pair| pair.source_index == Some(position.index()))
                 .and_then(|pair| pair.target_index)
                 .and_then(|index| tier.items().get(index.as_usize()).map(|item| (index, item)));
@@ -282,8 +285,14 @@ fn propose<'input>(
             original,
             replacement,
         }) if item.main.lemma.as_ref() == original.as_str() => {
+            let Ok(stem) = MorStem::new(replacement.as_ref()) else {
+                return MorphologyOutcome::Refused {
+                    original: Some(item),
+                    reason: MorphologyRefusal::ReplacementNotAStem,
+                };
+            };
             let mut proposed = item.clone();
-            proposed.main.lemma = MorStem::new(replacement.as_ref());
+            proposed.main.lemma = stem;
             MorphologyOutcome::Proposed {
                 original: item,
                 proposed: Box::new(proposed),
@@ -308,39 +317,63 @@ fn lemma_sources<'input>(
     let refused = MorphologyRefusal::SourceCorrespondence;
     let parsed = input.parsed_source();
     let span = tier.location.span().ok_or(refused)?;
-    let raw = parsed
-        .root_node()
-        .named_descendant_for_byte_range(span.start(), span.end())
-        .ok_or(refused)?;
-    let bound = parsed.bind(raw).map_err(|_| refused)?;
-    let tier_node = bound.typed::<MorDependentTierNode>().ok_or(refused)?;
-    let mut fields = Vec::with_capacity(tier.items().len());
-    for descendant in tier_node.descendants() {
-        let Some(item) = descendant.map_err(|_| refused)?.typed::<MorContentNode>() else {
-            continue;
-        };
-        let item = item.extract();
-        let main = match item.field_main().slot().view() {
-            SourceSlotView::Present(field) => field.read().map_err(|_| refused)?,
-            SourceSlotView::Missing(_) | SourceSlotView::Error(_) | SourceSlotView::Absent(_) => {
-                return Err(refused);
-            }
-        };
-        let main = main.extract();
-        let lemma = match main.field_child_2().slot().view() {
-            SourceSlotView::Present(field) => field.read().map_err(|_| refused)?,
-            SourceSlotView::Missing(_) | SourceSlotView::Error(_) | SourceSlotView::Absent(_) => {
-                return Err(refused);
-            }
-        };
-        fields.push(lemma);
+    let tier_node =
+        crate::cst_source::enclosing(parsed, span, |child| child.typed::<MorDependentTierNode>())
+            .map_err(|_| refused)?
+            .ok_or(refused)?;
+    let tier_view = talkbank_parser::generated_views::mor_dependent_tier::SourceView::of(tier_node)
+        .map_err(|_| refused)?;
+    if tier_view.walk().verdict() != Verdict::Clean {
+        return Err(refused);
     }
-    if fields.len() != tier.items().len()
-        || fields
-            .iter()
-            .zip(tier.items())
-            .any(|(field, item)| field.text() != item.main.lemma.as_ref())
-    {
+    let contents = crate::cst_source::typed::<talkbank_parser::generated_views::MorContentsNode>(
+        tier_view.body().mor_contents(),
+    )
+    .ok_or(refused)?;
+    let contents = talkbank_parser::generated_views::mor_contents::SourceView::of(contents)
+        .map_err(|_| refused)?;
+    if contents.walk().verdict() != Verdict::Clean {
+        return Err(refused);
+    }
+    let mut items = tier.items().iter();
+    let mut fields = Vec::with_capacity(items.len());
+    match contents.body().part0() {
+        mor_contents::Choice0::Alternative0(list) => {
+            let members = std::iter::once(list.mor_content())
+                .chain(list.part1().iter().map(|pair| pair.mor_content()));
+            for member in members {
+                let source = crate::cst_source::typed::<
+                    talkbank_parser::generated_views::MorContentNode,
+                >(member)
+                .ok_or(refused)?;
+                let item = talkbank_parser::generated_views::mor_content::SourceView::of(source)
+                    .map_err(|_| refused)?;
+                if item.walk().verdict() != Verdict::Clean {
+                    return Err(refused);
+                }
+                let main =
+                    crate::cst_source::typed::<talkbank_parser::generated_views::MorWordNode>(
+                        item.body().main(),
+                    )
+                    .ok_or(refused)?;
+                let main = talkbank_parser::generated_views::mor_word::SourceView::of(main)
+                    .map_err(|_| refused)?;
+                if main.walk().verdict() != Verdict::Clean {
+                    return Err(refused);
+                }
+                let lemma = crate::cst_source::typed::<MorLemmaNode>(main.body().mor_lemma())
+                    .ok_or(refused)?;
+                let item = items.next().ok_or(refused)?;
+                if lemma.text() != item.main.lemma.as_ref() {
+                    return Err(refused);
+                }
+                fields.push(lemma);
+            }
+        }
+        mor_contents::Choice0::Alternative1(_) => {}
+        mor_contents::Choice0::Absent => return Err(refused),
+    }
+    if items.next().is_some() {
         return Err(refused);
     }
     Ok(fields)

@@ -1,0 +1,11 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	wor-optional-runs, audio
+*CHI:	xxx one xxx two xxx .
+%wor:	one 100_200 xxx 200_300 two 300_400 .
+*CHI:	xxx one xxx xxx two xxx .
+%wor:	xxx 500_600 one 600_700 xxx 700_800 xxx 800_900 two 900_1000 xxx 1000_1100 .
+@End

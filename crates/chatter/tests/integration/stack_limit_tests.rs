@@ -36,6 +36,19 @@ const WINDOWS_MAIN_STACK_KIB: u32 = 1024;
 /// `--help` forces full clap command-tree construction, the exact code
 /// path that overflowed. The limit is applied through `sh` so it
 /// constrains only the spawned `chatter` process, not the test runner.
+/// Guards: Native help builds its clap tree under a one-MiB main stack
+/// Kind: measurement
+/// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
+///   and source admission establish typed command and transcript capabilities. Native outcomes must
+///   still be observed at the actual filesystem process descriptor or OS boundary. An actual POSIX
+///   shell applies the process-local stack limit before exec. Compiler types cannot establish OS
+///   stack consumption during command-tree construction.
+/// State: One native shell applies a process-local stack limit then execs the actual binary with
+///   --help. Its pipes and exit status observe command-tree stack use. No cache input transcript
+///   network or shared environment is mutated.
+/// Concurrency: A `sh` child lowers its own stack limit and then execs the built binary, which
+///   inherits this process's environment. Argument parsing answers `--help`, so no home, cache or
+///   input file is touched; the limit applies to that child only.
 #[test]
 fn help_runs_within_windows_sized_main_stack() {
     let output = Command::new("sh")

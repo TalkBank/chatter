@@ -7,8 +7,30 @@ mod discovery {
         is_chat_transcript_path, walk_files, walk_transcripts,
     };
 
+    // Test concurrency talkbank-parser-tests-filesystem-api-boundaries-isolation: roots and
+    // mutations are exclusive to each test. Link cycles and dangling paths are created
+    // deterministically, and predicate counters observe actual traversal order without sleeps or
+    // process-global environment edits.
+
+    // Test state talkbank-parser-tests-filesystem-api-boundaries-state: each contract owns a
+    // unique temporary filesystem root with exactly the empty files directories or native links
+    // needed for its path/traversal claim. No CHAT parser or transcript payload is required;
+    // Unix/Windows-specific branches remain platform-qualified separately.
+
     /// The walk keeps transcripts at every depth with their relative paths
     /// and skips AppleDouble sidecars.
+    /// Guards: Traversal retains sorted transcript-relative paths while excluding sidecars and
+    ///   non-CHAT files.
+    /// Kind: contract
+    /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
+    ///   ResolvedDirectory admits a real directory, leaf-name admission derives ResolvedPath, and
+    ///   ResolvedPrefix has distinct cache-scope semantics. RootTraversal admits the requested link
+    ///   policy before enumeration. These retained adapters establish actual filesystem
+    ///   observations behind those capabilities. The actual nested empty-file population must
+    ///   return exactly a/sub-b/deeper-c CHAT locations with each full path joined to its retained
+    ///   relative name.
+    /// State: [talkbank-parser-tests-filesystem-api-boundaries-state]
+    /// Concurrency: [talkbank-parser-tests-filesystem-api-boundaries-isolation]
     #[test]
     fn walk_finds_transcripts_with_relative_paths() {
         let dir = tempfile::tempdir().unwrap();
@@ -41,6 +63,16 @@ mod discovery {
 
     /// A root that cannot be read is a failure in the result, not an empty
     /// corpus.
+    /// Guards: A missing traversal root yields a failure observation instead of an empty success.
+    /// Kind: contract
+    /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
+    ///   ResolvedDirectory admits a real directory, leaf-name admission derives ResolvedPath, and
+    ///   ResolvedPrefix has distinct cache-scope semantics. RootTraversal admits the requested link
+    ///   policy before enumeration. These retained adapters establish actual filesystem
+    ///   observations behind those capabilities. The actual absent root under the owned temporary
+    ///   parent must yield zero found transcripts and one failure.
+    /// State: [talkbank-parser-tests-filesystem-api-boundaries-state]
+    /// Concurrency: [talkbank-parser-tests-filesystem-api-boundaries-isolation]
     #[test]
     fn an_unreadable_root_is_reported() {
         let dir = tempfile::tempdir().unwrap();
@@ -51,6 +83,17 @@ mod discovery {
 
     /// A file argument is kept whatever its extension, a directory argument
     /// contributes its transcripts, and a missing argument is a failure.
+    /// Guards: Argument expansion preserves explicit-file selection directory discovery and missing
+    ///   input evidence.
+    /// Kind: contract
+    /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
+    ///   ResolvedDirectory admits a real directory, leaf-name admission derives ResolvedPath, and
+    ///   ResolvedPrefix has distinct cache-scope semantics. RootTraversal admits the requested link
+    ///   policy before enumeration. These retained adapters establish actual filesystem
+    ///   observations behind those capabilities. The actual explicit txt file and corpus directory
+    ///   must yield their two sorted stored paths and the exact absent CHAT path as one failure.
+    /// State: [talkbank-parser-tests-filesystem-api-boundaries-state]
+    /// Concurrency: [talkbank-parser-tests-filesystem-api-boundaries-isolation]
     #[test]
     fn arguments_expand_files_directories_and_report_missing() {
         let dir = tempfile::tempdir().unwrap();
@@ -76,6 +119,16 @@ mod discovery {
     /// A transcript named by a file argument and again by its directory is
     /// one transcript, however the argument spells it (`corpus/sub/../a.cha`
     /// included): the dedup compares resolved locations, not spellings.
+    /// Guards: Different argument spellings cannot duplicate one stored transcript.
+    /// Kind: contract
+    /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
+    ///   ResolvedDirectory admits a real directory, leaf-name admission derives ResolvedPath, and
+    ///   ResolvedPrefix has distinct cache-scope semantics. RootTraversal admits the requested link
+    ///   policy before enumeration. These retained adapters establish actual filesystem
+    ///   observations behind those capabilities. The actual direct directory and normalized-parent
+    ///   spellings must expand to exactly one admitted a.cha location.
+    /// State: [talkbank-parser-tests-filesystem-api-boundaries-state]
+    /// Concurrency: [talkbank-parser-tests-filesystem-api-boundaries-isolation]
     #[test]
     fn a_transcript_named_twice_is_expanded_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -97,6 +150,16 @@ mod discovery {
 
     /// A link cycle is walked once, and a linked transcript is found.
     #[cfg(unix)]
+    /// Guards: Following directory links terminates a native cycle without duplicate discoveries.
+    /// Kind: contract
+    /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
+    ///   ResolvedDirectory admits a real directory, leaf-name admission derives ResolvedPath, and
+    ///   ResolvedPrefix has distinct cache-scope semantics. RootTraversal admits the requested link
+    ///   policy before enumeration. These retained adapters establish actual filesystem
+    ///   observations behind those capabilities. The actual subdirectory-to-root symlink cycle must
+    ///   return one transcript and no failure.
+    /// State: [talkbank-parser-tests-filesystem-api-boundaries-state]
+    /// Concurrency: [talkbank-parser-tests-filesystem-api-boundaries-isolation]
     #[test]
     fn a_link_cycle_is_walked_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -112,6 +175,16 @@ mod discovery {
     /// `Links::Skip` neither walks into a linked directory nor keeps a
     /// linked file; `Links::Follow` does both.
     #[cfg(unix)]
+    /// Guards: The selected link policy controls both linked directories and linked file entries.
+    /// Kind: contract
+    /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
+    ///   ResolvedDirectory admits a real directory, leaf-name admission derives ResolvedPath, and
+    ///   ResolvedPrefix has distinct cache-scope semantics. RootTraversal admits the requested link
+    ///   policy before enumeration. These retained adapters establish actual filesystem
+    ///   observations behind those capabilities. The actual outside directory/file links must
+    ///   disappear under Skip and yield the specified three stored names under Follow.
+    /// State: [talkbank-parser-tests-filesystem-api-boundaries-state]
+    /// Concurrency: [talkbank-parser-tests-filesystem-api-boundaries-isolation]
     #[test]
     fn skipped_links_are_neither_walked_nor_kept() {
         let dir = tempfile::tempdir().unwrap();
@@ -145,6 +218,17 @@ mod discovery {
     /// Root policy applies before directory lookup, including spellings that
     /// would make the operating system follow a final directory link.
     #[cfg(unix)]
+    /// Guards: Root link admission precedes enumeration and predicate effects.
+    /// Kind: contract
+    /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
+    ///   ResolvedDirectory admits a real directory, leaf-name admission derives ResolvedPath, and
+    ///   ResolvedPrefix has distinct cache-scope semantics. RootTraversal admits the requested link
+    ///   policy before enumeration. These retained adapters establish actual filesystem
+    ///   observations behind those capabilities. The actual linked directory spellings must invoke
+    ///   no predicate under Skip and enumerate one transcript under Follow, while
+    ///   linked-file/dangling roots retain their explicit Follow failures.
+    /// State: [talkbank-parser-tests-filesystem-api-boundaries-state]
+    /// Concurrency: [talkbank-parser-tests-filesystem-api-boundaries-isolation]
     #[test]
     fn root_links_are_skipped_before_traversal_but_followed_when_requested() {
         let dir = tempfile::tempdir().unwrap();
@@ -186,6 +270,16 @@ mod discovery {
     /// unmounted subcorpus (`Eng -> /unavailable/Eng`) hides every
     /// transcript under it, so it can never vanish from a run in silence.
     #[cfg(unix)]
+    /// Guards: Dangling native links retain failure evidence independent of transcript suffix.
+    /// Kind: contract
+    /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
+    ///   ResolvedDirectory admits a real directory, leaf-name admission derives ResolvedPath, and
+    ///   ResolvedPrefix has distinct cache-scope semantics. RootTraversal admits the requested link
+    ///   policy before enumeration. These retained adapters establish actual filesystem
+    ///   observations behind those capabilities. The actual Eng and a.cha dangling entries must
+    ///   both appear with their exact paths in traversal failures.
+    /// State: [talkbank-parser-tests-filesystem-api-boundaries-state]
+    /// Concurrency: [talkbank-parser-tests-filesystem-api-boundaries-isolation]
     #[test]
     fn a_dangling_link_fails_whatever_its_name() {
         let dir = tempfile::tempdir().unwrap();
@@ -209,21 +303,28 @@ mod resolved_identity {
 
     /// Native component iteration normalizes trailing separators and `.`.
     /// That normalization must not admit a directory spelling as a file name.
+    /// Guards: File location admission refuses directory spellings and retains native filename
+    ///   bytes.
+    /// Kind: boundary
+    /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
+    ///   ResolvedDirectory admits a real directory, leaf-name admission derives ResolvedPath, and
+    ///   ResolvedPrefix has distinct cache-scope semantics. RootTraversal admits the requested link
+    ///   policy before enumeration. These retained adapters establish actual filesystem
+    ///   observations behind those capabilities. The actual admitted temporary directory must
+    ///   refuse all seven non-leaf spellings and suffixed file paths, admit a simple name and
+    ///   preserve Unix non-Unicode bytes where supported.
+    /// State: [talkbank-parser-tests-filesystem-api-boundaries-state]
+    /// Concurrency: [talkbank-parser-tests-filesystem-api-boundaries-isolation]
     #[test]
     fn file_identity_recovery_refuses_normalized_non_leaf_names() {
         let directory = tempfile::tempdir().unwrap();
         let resolved = ResolvedDirectory::resolve(directory.path()).unwrap();
-        let mut admitted = Vec::new();
         for name in ["", ".", "..", "a/b", "a/", "a//", "a/."] {
-            match resolved.file(OsStr::new(name)) {
-                Ok(path) => admitted.push((name, path)),
-                Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput),
-            }
+            assert_eq!(
+                resolved.file(OsStr::new(name)).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidInput
+            );
         }
-        assert!(
-            admitted.is_empty(),
-            "non-leaf spellings admitted: {admitted:?}"
-        );
         let name = OsStr::new("transcript.cha");
         assert_eq!(
             resolved.file(name).unwrap().as_path(),
@@ -264,16 +365,21 @@ mod resolved_identity {
 
     /// A real transcript is a file, never evidence for a directory owner.
     /// The same refusal applies to a link whose target is that file.
+    /// Guards: Directory admission cannot be established by a regular file or its symlink.
+    /// Kind: boundary
+    /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
+    ///   ResolvedDirectory admits a real directory, leaf-name admission derives ResolvedPath, and
+    ///   ResolvedPrefix has distinct cache-scope semantics. RootTraversal admits the requested link
+    ///   policy before enumeration. These retained adapters establish actual filesystem
+    ///   observations behind those capabilities. The actual empty file and Unix link must yield
+    ///   NotADirectory, while file and prefix admission of the file remain legal.
+    /// State: [talkbank-parser-tests-filesystem-api-boundaries-state]
+    /// Concurrency: [talkbank-parser-tests-filesystem-api-boundaries-isolation]
     #[test]
     fn file_identity_recovery_refuses_file_directory_owners() {
         let directory = tempfile::tempdir().unwrap();
         let transcript = directory.path().join("basic-conversation.cha");
-        std::fs::copy(
-            talkbank_parser_tests::repo_paths::workspace_root()
-                .join("corpus/reference/core/basic-conversation.cha"),
-            &transcript,
-        )
-        .unwrap();
+        std::fs::write(&transcript, b"").unwrap();
         let mut paths = vec![transcript.clone()];
         #[cfg(unix)]
         {
@@ -281,17 +387,12 @@ mod resolved_identity {
             std::os::unix::fs::symlink(&transcript, &link).unwrap();
             paths.push(link);
         }
-        let mut admitted = Vec::new();
         for path in paths {
-            match ResolvedDirectory::resolve(&path) {
-                Ok(value) => admitted.push(value),
-                Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::NotADirectory),
-            }
+            assert_eq!(
+                ResolvedDirectory::resolve(&path).unwrap_err().kind(),
+                std::io::ErrorKind::NotADirectory
+            );
         }
-        assert!(
-            admitted.is_empty(),
-            "file directory owners admitted: {admitted:?}"
-        );
         assert!(ResolvedPath::of_file(&transcript).is_ok());
         assert!(ResolvedPrefix::of(&transcript).is_ok());
     }
@@ -299,6 +400,18 @@ mod resolved_identity {
     /// Every spelling of one file resolves to one path: absolute, through
     /// `..`, and through a linked directory. Its own name is kept, so a link
     /// to a file is a different location.
+    /// Guards: Location admission normalizes parent components while retaining a file-link stored
+    ///   name.
+    /// Kind: contract
+    /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
+    ///   ResolvedDirectory admits a real directory, leaf-name admission derives ResolvedPath, and
+    ///   ResolvedPrefix has distinct cache-scope semantics. RootTraversal admits the requested link
+    ///   policy before enumeration. These retained adapters establish actual filesystem
+    ///   observations behind those capabilities. The actual direct and parent-normalized file paths
+    ///   must share one identity, directory links must resolve their parent, and the file link must
+    ///   preserve b.cha as its distinct stored name.
+    /// State: [talkbank-parser-tests-filesystem-api-boundaries-state]
+    /// Concurrency: [talkbank-parser-tests-filesystem-api-boundaries-isolation]
     #[test]
     fn spellings_of_one_file_resolve_to_one_path() {
         let dir = tempfile::tempdir().unwrap();
@@ -329,6 +442,16 @@ mod resolved_identity {
     /// A prefix names an existing directory (resolved whole) or anything
     /// else (resolved as a file), and a missing directory is resolved
     /// through its deepest existing ancestor.
+    /// Guards: Cache-prefix admission preserves intended missing-directory scope.
+    /// Kind: boundary
+    /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
+    ///   ResolvedDirectory admits a real directory, leaf-name admission derives ResolvedPath, and
+    ///   ResolvedPrefix has distinct cache-scope semantics. RootTraversal admits the requested link
+    ///   policy before enumeration. These retained adapters establish actual filesystem
+    ///   observations behind those capabilities. The actual owned root must produce the exact
+    ///   existing and missing descendant prefixes under all supplied trailing-directory spellings.
+    /// State: [talkbank-parser-tests-filesystem-api-boundaries-state]
+    /// Concurrency: [talkbank-parser-tests-filesystem-api-boundaries-isolation]
     #[test]
     fn prefixes_resolve_directories_files_and_missing_paths() {
         let dir = tempfile::tempdir().unwrap();
@@ -352,12 +475,20 @@ mod resolved_identity {
                 "missing directory prefixes retain their intended cache scope"
             );
         }
-        assert!(resolved_root.file(OsStr::new("a/b")).is_err());
-        assert!(resolved_root.file(OsStr::new("..")).is_err());
     }
 
     /// Native path semantics are external facts, not guaranteed by a proof
     /// type: POSIX retains a missing `..`; ordinary Windows paths normalize it.
+    /// Guards: A parent component after a missing directory follows the host's actual path rules.
+    /// Kind: boundary
+    /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
+    ///   ResolvedDirectory admits a real directory, leaf-name admission derives ResolvedPath, and
+    ///   ResolvedPrefix has distinct cache-scope semantics. RootTraversal admits the requested link
+    ///   policy before enumeration. These retained adapters establish actual filesystem
+    ///   observations behind those capabilities. The actual gone/../x spelling must refuse on Unix
+    ///   and resolve to the specified owned-root x prefix on Windows.
+    /// State: [talkbank-parser-tests-filesystem-api-boundaries-state]
+    /// Concurrency: [talkbank-parser-tests-filesystem-api-boundaries-isolation]
     #[test]
     fn missing_parent_components_follow_native_path_semantics() {
         let dir = tempfile::tempdir().unwrap();

@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { installerPairs } from './cli-installer-compatibility.mjs';
+import { cliInstallers } from './cli-installers.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -80,8 +80,7 @@ if (args[1] === 'upload') {
     assets: names().map(name => ({ name, size: statSync(join(store, name)).size })) }));
 } else if (args[1] === 'edit') {
   if (!args.includes('--draft=false')) fail('unexpected publication transition');
-  for (const name of ['talkbank-chatter-installer.sh', 'talkbank-chatter-installer.ps1',
-    'chatter-installer.sh', 'chatter-installer.ps1']) {
+  for (const name of ['talkbank-chatter-installer.sh', 'talkbank-chatter-installer.ps1']) {
     if (!existsSync(join(store, name))) fail('publication before installer population is complete');
   }
   writeFileSync(join(store, '.published'), 'verified upload completed');
@@ -103,10 +102,10 @@ function fixture(t) {
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(executable)} "$@"\n`, { mode: 0o755 });
   const plan = { announcement_tag: 'v1.2.3', releases: [{ app_name: 'talkbank-chatter', app_version: '1.2.3',
     env: { install_dir_env_var: 'TALKBANK_CHATTER_INSTALL_DIR', no_modify_path_env_var: 'TALKBANK_CHATTER_NO_MODIFY_PATH' } }] };
-  for (const pair of installerPairs) {
-    const bytes = `producer bytes for ${pair.current}\n`;
-    writeFileSync(join(runtime, 'cli-dist-global', pair.current), bytes);
-    writeFileSync(join(work, 'artifacts', pair.current), bytes);
+  for (const name of cliInstallers) {
+    const bytes = `producer bytes for ${name}\n`;
+    writeFileSync(join(runtime, 'cli-dist-global', name), bytes);
+    writeFileSync(join(work, 'artifacts', name), bytes);
   }
   const manifest = { version: '1.2.3', platforms: {} };
   const desktop = ['Chatter-macos-apple-silicon.dmg', 'Chatter-macos-intel.dmg', 'Chatter-windows-setup.exe',
@@ -138,42 +137,31 @@ function succeeded(result) {
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 }
 
-test('actual publication steps consume built installers, verify uploaded aliases, then upload originals exactly once', t => {
+test('actual publication stages canonical inputs, then uploads them exactly once', t => {
   const f = fixture(t);
   succeeded(f.retain());
-  for (const pair of installerPairs) {
-    assert.ok(existsSync(join(f.store, pair.legacy)));
-    assert.ok(!existsSync(join(f.store, pair.current)), 'announcement still owns the original upload');
+  for (const name of cliInstallers) {
+    assert.ok(!existsSync(join(f.store, name)), 'announcement owns the upload');
   }
   succeeded(f.verify());
-  assert.ok(!existsSync(join(f.store, '.published')));
   succeeded(f.announce());
   assert.ok(existsSync(join(f.store, '.published')));
+  assert.deepEqual(readdirSync(f.store).filter(name => name.startsWith('chatter-installer.')), []);
 });
 
-test('every missing built installer refuses the real prerequisite before any alias is uploaded', t => {
-  for (const pair of installerPairs) {
+test('every missing built installer refuses staging before publication', t => {
+  for (const name of cliInstallers) {
     const f = fixture(t);
-    rmSync(join(f.runtime, 'cli-dist-global', pair.current));
+    rmSync(join(f.runtime, 'cli-dist-global', name));
     assert.notEqual(f.retain().status, 0);
-    for (const alias of installerPairs) assert.ok(!existsSync(join(f.store, alias.legacy)));
     assert.ok(!existsSync(join(f.store, '.published')));
   }
-});
-
-test('same-length upload corruption is caught by the real downloaded-byte verification', t => {
-  const f = fixture(t);
-  f.env.TEST_CORRUPT_UPLOAD = installerPairs[0].legacy;
-  const result = f.retain();
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /CLI installer wrapper differs/);
-  assert.ok(!existsSync(join(f.store, '.published')));
 });
 
 test('pre-uploading an original is not treated as safe announcement evidence', t => {
   const f = fixture(t);
   succeeded(f.retain());
-  writeFileSync(join(f.store, installerPairs[0].current), 'unexpected existing asset');
+  writeFileSync(join(f.store, cliInstallers[0]), 'unexpected existing asset');
   const result = f.verify();
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /announcement input is already uploaded/);

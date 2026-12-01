@@ -1,24 +1,18 @@
 //! Admission for the custom dependent-tier namespace.
 
-use crate::generated::phon_tier_labels::RESERVED_CUSTOM_TIER_LABELS;
+use crate::generated::dependent_tier_labels::StandardDependentTierKind;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
 use talkbank_derive::{SemanticEq, SpanShift};
 
-/// Why a raw label cannot name a custom dependent tier.
+/// The label is not a complete custom-tier name.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum InvalidUserDefinedDependentTierLabel {
-    /// Custom labels start with lowercase x, then an ASCII letter and alphanumerics.
-    #[error("custom tier label must match x[A-Za-z][A-Za-z0-9]*")]
-    InvalidSyntax,
-    /// This spelling names a structured tier.
-    #[error("custom tier label is reserved for a structured tier")]
-    Reserved,
-}
+#[error("custom tier label must match x[A-Za-z][A-Za-z0-9]*")]
+pub struct InvalidUserDefinedDependentTierLabel;
 
 /// A complete custom-tier label, including its leading x but no percent sign.
-/// Construction and JSON import exclude structured labels and line delimiters.
+/// Construction and JSON import admit only the custom namespace and exclude line delimiters.
 ///
 /// Build custom dependent tiers with the full label rather than a separate
 /// suffix-only representation:
@@ -36,30 +30,64 @@ pub enum InvalidUserDefinedDependentTierLabel {
 /// assert_eq!(tier.to_string(), "%xgesture:\tpoints");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, SemanticEq, SpanShift)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, SemanticEq, SpanShift)]
 #[serde(try_from = "String")]
-pub struct UserDefinedDependentTierLabel(SmolStr);
+pub struct UserDefinedDependentTierLabel(UserDefinedLabelMeaning);
+
+/// Classified only at label admission; neither state interprets a payload.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, SemanticEq, SpanShift)]
+enum UserDefinedLabelMeaning {
+    Custom(SmolStr),
+    CommentedStandard {
+        spelling: SmolStr,
+        #[semantic_eq(skip)]
+        #[span_shift(skip)]
+        standard: StandardDependentTierKind,
+    },
+}
+
+impl Serialize for UserDefinedDependentTierLabel {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
 
 impl UserDefinedDependentTierLabel {
     /// Admit the full label once, before it enters the AST.
     pub fn new(text: impl AsRef<str>) -> Result<Self, InvalidUserDefinedDependentTierLabel> {
         let text = text.as_ref();
-        let mut bytes = text.bytes();
-        if bytes.next() != Some(b'x')
-            || !bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic())
+        let Some(suffix) = text.strip_prefix('x') else {
+            return Err(InvalidUserDefinedDependentTierLabel);
+        };
+        let mut bytes = suffix.bytes();
+        if !bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic())
             || !bytes.all(|byte| byte.is_ascii_alphanumeric())
         {
-            return Err(InvalidUserDefinedDependentTierLabel::InvalidSyntax);
+            return Err(InvalidUserDefinedDependentTierLabel);
         }
-        if RESERVED_CUSTOM_TIER_LABELS.contains(&text) {
-            return Err(InvalidUserDefinedDependentTierLabel::Reserved);
-        }
-        Ok(Self(SmolStr::new(text)))
+        let standard =
+            StandardDependentTierKind::shadowed_by(suffix.trim_start_matches(['x', 'X']));
+        let spelling = SmolStr::new(text);
+        Ok(Self(match standard {
+            Some(standard) => UserDefinedLabelMeaning::CommentedStandard { spelling, standard },
+            None => UserDefinedLabelMeaning::Custom(spelling),
+        }))
     }
 
     /// Borrow the original admitted spelling.
+    #[must_use]
     pub fn as_str(&self) -> &str {
-        self.0.as_str()
+        match &self.0 {
+            UserDefinedLabelMeaning::Custom(spelling)
+            | UserDefinedLabelMeaning::CommentedStandard { spelling, .. } => spelling.as_str(),
+        }
+    }
+    /// A standard-looking label, without assigning that tier's interpretation.
+    pub(crate) const fn shadowed_standard_tier(&self) -> Option<StandardDependentTierKind> {
+        match self.0 {
+            UserDefinedLabelMeaning::Custom(_) => None,
+            UserDefinedLabelMeaning::CommentedStandard { standard, .. } => Some(standard),
+        }
     }
 }
 
@@ -104,10 +132,7 @@ impl JsonSchema for UserDefinedDependentTierLabel {
         schemars::json_schema!({
             "type": "string",
             "pattern": "^x[A-Za-z][A-Za-z0-9]*$",
-            "not": { "anyOf": [
-                { "pattern": "[^A-Za-z0-9]" },
-                { "enum": RESERVED_CUSTOM_TIER_LABELS }
-            ] }
+            "not": { "pattern": "[^A-Za-z0-9]" }
         })
     }
 }

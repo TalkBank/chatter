@@ -36,6 +36,51 @@ The parser also accepts colon-refined categories such as `pro:sub` and
 head and `subcategories()` iterates the refinements. Do not discard those
 refinements merely because a particular producer emits flat UPOS-like tags.
 
+### What a part of speech may hold
+
+A part of speech is ASCII letters and digits in nonempty parts joined by
+single colons: `noun`, `n:prop`, `pro:poss:det`,
+`L2`, `NOUN`. Every part of speech in the CHAT manual, the CLAN MOR codes and
+the UD names is of that form. The symbol registry states it as a positive
+class (`mor_pos_part_symbols`, the 62 ASCII letters and digits, and
+`mor_pos_separator_symbols`, the colon, in `spec/symbols/`), not as a list of
+forbidden characters, so anything else is refused: `_`, `*`, `'`, `/`, `^`,
+`;`, `,`, any whitespace or control character, a non-ASCII letter (`nóun`),
+an emoji.
+
+The grammar's `mor_pos` and the re2c lexer's `mor_pos_char` read the letters,
+digits and the colon; `PosCategory::new` admits the same characters (the
+generated `is_mor_pos_part_byte`) and also requires a nonempty part on each
+side of every colon, which no character class states. So a part of speech a
+parser lexes can be refused only by the colon rule: `n:`, `n::x` and `:n`
+are the transcript's unreadable item (E702 on both parsers; CHECK's errors
+65 and 11), and `subcategories()` never yields an empty part. Any other
+refusal of a lexed part of speech would be the lexer and the model
+disagreeing, reported as a parser fault (E342). A character outside the class
+stops the lexer, and both parsers report the item as unreadable (E702)
+through the model's one constructor for an item no parser could lex
+(`unlexed_mor_item`), at the same span and quoting the same text: the whole
+whitespace-delimited item. Tree-sitter widens its recovery ERROR inside the
+tier to the item holding it; re2c reads its body as runs between whitespace
+and names a run whose tokens are not an item's. The same holds for the other
+items that do not lex (no pipe, a second pipe, an empty part of speech such
+as `|we`, a comma lemma, a clitic joiner with nothing after it). re2c reads
+every item of a line once, reports each fault in it, and reports the line's
+own E316 only for its structure: no terminator, a terminator glued to the
+last item, or anything after the terminator.
+
+CLAN CHECK rejects some of these (the semicolon, its errors 80 and 140; the
+empty colon parts) and accepts the rest (`n_x`, `n*x`, `n'x`, `n/x`, `n^x`,
+`nóun`, a no-break space); Chatter is stricter there.
+
+JSON imports go through the same `PosCategory::new`, and the JSON Schema
+carries the same rule as a pattern, so an imported model cannot hold an
+ill-formed part of speech either. A producer that writes a fixed set of tags
+can check them when it is compiled instead: `pos_category!("noun")` builds a
+`PosCategoryLiteral` in a `const` item from the same check, a refused literal
+does not compile, and `PosCategory::from` converts it without a refusal path.
+The check is a byte test, since the class is ASCII.
+
 ### Multi-Word Tokens (Clitics)
 
 ```text
@@ -60,19 +105,38 @@ two MOR items and four chunks: `pron|it`, the auxiliary post-clitic,
 
 ## Feature Values and Keys
 
-`MorFeature` stores an optional key and a value. These examples describe
-constructor behavior, not whole-document admission:
+A feature is written in one of two shapes, and the model has a type for
+each: a `FlatFeature` is a bare value (`Plur`, `S1`, `Int,Rel`), and a
+`KeyedFeature` is a key and a value (`Number=Plur`) whose value is a
+nonempty list of letter runs joined by single commas (`Int,Rel`); a letter
+is Unicode Alphabetic and may carry combining marks. `MorFeature` is either
+one, read from its written text in one pass by `MorFeature::from_written`,
+where the first `=` ends the key:
 
-| Constructor input | Key | Value | Serialized string |
+| Written feature | Shape | Key | Value |
 | --- | --- | --- | --- |
-| `MorFeature::new("Plur")` | absent | `Plur` | `Plur` |
-| `MorFeature::new("Number=Plur")` | `Number` | `Plur` | `Number=Plur` |
-| `MorFeature::new("Int,Rel")` | absent | `Int,Rel` | `Int,Rel` |
+| `Plur` | flat | | `Plur` |
+| `S1` | flat | | `S1` |
+| `Number=Plur` | keyed | `Number` | `Plur` |
+| `PronType=Int,Rel` | keyed | `PronType` | `Int,Rel` |
 
-`new` splits at the first `=`. `flat` stores a keyless value explicitly;
-`with_key_value` stores both parts verbatim. None of these constructors
-consults a UD feature inventory. Empty values remain representable and are
-checked by MOR content validation.
+Every constructor is fallible. `FlatFeature::new` refuses with
+`FlatFeatureRefusal` (empty, a `%mor` delimiter or whitespace, an equals
+sign, a comma without a part on each side); `KeyedFeature::new` refuses with
+`KeyedFeatureRefusal` (an empty or reserved key, an equals sign in the key,
+an empty value, a value character that is not a letter, a comma without a
+part on each side); `from_written` refuses with `MorFeatureRefusal`, the
+union of the two. In a lemma too, a comma separates two nonempty parts
+(`MorStem` refuses `a,,b` and `a,`). None consults a UD feature inventory.
+
+A word holds its features as `MorFeatures`: the flat ones in order, then at
+most one keyed feature, last (`-Plur-Number=Sing`). The keyed feature has
+its own slot, so a keyed feature before another (`-Mood=Ind-Polarity=Pos`,
+`-Number=Sing-Plur`) has no representation. `MorFeatures::new` builds a list
+from parts and cannot fail; `MorFeatures::from_written` reads the written
+sequence and refuses with `MorFeaturesRefusal`. Both parsers and JSON import
+go through `from_written`, and both parsers report a refusal as an
+unreadable item (E702), the rule CLAN CHECK enforces as its error 65.
 
 Commas remain part of the value string; Chatter does not turn `Int,Rel`
 into a set of two semantic values. Likewise, it does not reconstruct missing
@@ -110,8 +174,9 @@ Use the public types and accessors rather than copying their declarations:
 | `MorTier` | Tier kind, item collection, required terminator and source span |
 | `Mor` | Main morphological word and ordered post-clitics |
 | `MorWord` | Category, lemma and ordered features |
-| `MorFeature` | Optional feature key and value |
-| `PosCategory` / `MorStem` | Interned string values |
+| `MorFeatures` | Flat features in order, then at most one keyed feature |
+| `FlatFeature` / `KeyedFeature` | One feature of each written shape |
+| `PosCategory` / `MorStem` | Interned, validated string values: `new` returns a `Result` |
 
 `MorTier::items()` exposes item order; `items_mut()` exposes the existing
 items as a mutable slice. `chunks()` exposes main words, post-clitics and the
@@ -141,8 +206,13 @@ structure, or every downstream analysis.
 
 ## Validation
 
-- **E711:** MOR content validation checks empty POS, lemma and feature
-  values in main words and post-clitics. This is not a UD vocabulary check.
+- **E702:** an unreadable item, which includes a feature list the model
+  refuses (a keyed value that is not letters and commas, an empty value, a
+  feature after a keyed one, a comma without a part on each side), a
+  lemma that starts with a comma or has one without a part after it, and a
+  part of speech holding a character it cannot (`;`, `,`, whitespace). This is
+  not a UD vocabulary check. An empty part of speech (`|we`) is E702 too, on
+  both parsers (E760, its former re2c-only name, is retired).
 - **E705 / E706:** too few / too many MOR items for the main-tier MOR
   projection. That projection is not the raw content array: retraces,
   replacements and tag markers need the documented domain rules.

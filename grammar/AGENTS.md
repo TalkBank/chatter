@@ -24,18 +24,14 @@ regenerated from their owners, never repaired by hand.
 
 | Path | Owner |
 | --- | --- |
-| `src/parser.c`, `src/grammar.json`, `src/node-types.json`, `src/grammar-contract.json` | Tree-sitter generation from `grammar.js` by the build `tree-sitter-revision` pins (`just grammar-gen`) |
+| `src/parser.c`, `src/grammar.json`, `src/node-types.json` | Upstream Tree-sitter generation from `grammar.js`, at the release `tree-sitter-version` pins (`just grammar-gen`) |
 | `src/generated_symbol_sets.js` | `spec/symbols/symbol_registry.json` through `just symbols-gen` |
-| `test/corpus/generated/` | Authored specs through `just spec-gen` |
-| `test/corpus/manual/` | Hand-maintained grammar tests; no spec generator owns this directory |
-| `../crates/talkbank-parser/src/generated_traversal.rs` and `bindings/rust/tsgu_language_metadata.c` | The pinned traversal recipe |
-| `../crates/talkbank-parser-tests/src/conformance/inventory.rs` | `just conformance-gen` from the current traversal |
+| `test/corpus/manual/` | Hand-maintained grammar tests; no generator writes here |
+| `../crates/talkbank-parser/src/generated_views.rs`, `../vendor/tsgu-kernel`, `../vendor/tsgu-runtime` | The pinned traversal recipe |
 
-Whole-directory generated owners retain unchanged files and prune obsolete
-ones through checked ownership. Do not clear `test/corpus/`, remove ownership
-markers or put authored work in generated destinations. The spec system
-requires its `.generated-output-dir` marker and refuses conflicting human
-ownership and linked entries.
+Do not clear `test/corpus/` or put authored work in generated destinations.
+A case's tree is reviewed against the intended construct before it is
+recorded; never bless observed output.
 
 ## Regeneration and verification
 
@@ -47,11 +43,12 @@ edits do not require rebuilding an unchanged parser.
 Generate the parser before relying on behavior after a `grammar.js` change:
 `tree-sitter test` alone does not detect stale generated parser source. Keep
 the grammar, generated artifacts, typed consumers and reviewed spec changes in
-one coherent change. Inspect the observation snapshot rather than treating
-regeneration as approval of new output.
+one coherent change. Run `just examples` and adjudicate every claim it fails
+rather than treating regeneration as approval of new output.
 
 Traversal generation uses the existing recipe with a clean generator checkout
-at `tsgu-revision`. It produces both the Rust traversal and C metadata bridge.
+at `tsgu-revision`. It produces the Rust views module and vendors the runtime
+crates it is built against.
 Use the [canonical procedure](../book/src/contributing/grammar-workflow.md#3-regenerate-the-typed-traversal),
 not raw stdout redirection or an assumed build-directory executable. A generator
 API change requires consumer migration even if the grammar hashes are unchanged.
@@ -62,9 +59,10 @@ its C bridge come from tree-sitter-grammar-utils (tsgu). When a consumer needs
 a capability the generated module lacks (a descriptor, a proof, a slot shape,
 an accessor), the fix belongs in tsgu, not in a hand edit of generated output
 and not in a consumer-side workaround that re-derives what the generator
-knows. Order matters, because the generator stamps its own revision into the
-module header: commit tsgu, pin `tsgu-revision`, regenerate both artifacts
-through the owning recipe, then commit Chatter with its migrated consumers.
+knows. Order matters, because the generator records its own commit in the
+module and in the vendored crates: commit tsgu, pin `tsgu-revision`,
+regenerate through the owning recipe, then commit Chatter with its migrated
+consumers.
 
 Retain real spec/reference workflows, parser equivalence and roundtrip checks
 for affected contracts. Passing a finite corpus is not a proof of all parser

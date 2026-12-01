@@ -5,7 +5,7 @@
 //! `golden_words_validation` already gates this, and correctly: it returns an
 //! error and says how to regenerate. But it runs over
 //! `golden_words_minimal()`, one representative per feature signature, which
-//! is 47 words. The full `golden_words.txt` is 769, and the only thing
+//! is 47 words. The full `golden_words.txt` is 767, and the only thing
 //! checking it was `validate_golden_words --check-only`, which printed
 //! "Found N invalid words" and then returned `Ok(())`, so it exited 0 on
 //! precisely the state it exists to detect, and CI never ran it either way.
@@ -16,6 +16,7 @@
 use crate::gate::tree::RelPath;
 use crate::gate::{Gate, Outcome, ProbeSuite, ReadTree, UnprovenRule, listing};
 use crate::golden::entries_in;
+use talkbank_model::ChatParser;
 use talkbank_parser::TreeSitterParser;
 
 /// The golden word corpus, in one spelling.
@@ -74,7 +75,7 @@ impl Gate for GoldenWordsGate {
             Err(err) => return Outcome::failed(format!("cannot build the parser: {err}")),
         };
 
-        let text = match tree.read_to_string(&RelPath::new(GOLDEN_WORDS)) {
+        let text = match tree.read_text(&RelPath::new(GOLDEN_WORDS)) {
             Ok(text) => text,
             Err(err) => {
                 return Outcome::failed(format!("cannot read the golden word list: {err}"));
@@ -97,7 +98,12 @@ impl Gate for GoldenWordsGate {
         let invalid: Vec<&str> = words
             .iter()
             .copied()
-            .filter(|word| parser.parse_word(word).is_err())
+            .filter(|word| {
+                parser
+                    .parse_word(word, 0, &talkbank_model::NullErrorSink)
+                    .into_option()
+                    .is_none()
+            })
             .collect();
 
         if invalid.is_empty() {

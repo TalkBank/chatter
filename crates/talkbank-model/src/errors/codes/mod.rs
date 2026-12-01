@@ -15,7 +15,7 @@ mod rules_fingerprint;
 /// Temporal/media bullet validation constants.
 pub mod temporal;
 
-pub use error_code::{CheckStatus, XPHON_ERROR_CODES};
+pub use error_code::CheckStatus;
 pub use generated_error_code::ErrorCode;
 pub use rules_fingerprint::validation_rules_fingerprint;
 pub use temporal::*;

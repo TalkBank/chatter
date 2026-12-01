@@ -27,9 +27,10 @@ pub enum InvalidFormLabel {
 /// is imposed. Undeclared form-marker recovery remains a separate state.
 ///
 /// ```
-/// use talkbank_model::{FormLabel, FormType, Location, Word, WordSuffix, WordText};
-/// let word = Word::new(Location::Unlocated, WordText::new("word")?)
-///     .with_suffix(WordSuffix::Form(FormType::UserDefined(FormLabel::new("Code_9")?)));
+/// use talkbank_model::{FormLabel, FormType, Location, Word, WordContent, WordContents, WordSuffix, WordText};
+/// let pieces = WordContents::new([WordContent::Text(WordText::new("word")?)])?;
+/// let word = Word::from_marked_content(Location::Unlocated, pieces, None,
+///     Some(WordSuffix::Form(FormType::UserDefined(FormLabel::new("Code_9")?))));
 /// assert_eq!(word.to_chat(), "word@z:Code_9");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -63,6 +64,7 @@ impl FormLabel {
     }
 
     /// Exact admitted spelling.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
@@ -104,15 +106,24 @@ impl JsonSchema for FormLabel {
 mod tests {
     use super::*;
 
+    /// Guards: All ASCII bytes follow the custom-label alphabet and Unicode refusal keeps its exact
+    ///   offset.
+    /// Kind: wire
+    /// Not a type: `FormLabel` privately retains an admitted nonempty ASCII alphanumeric/underscore
+    ///   spelling. The private representation cannot classify outside character bytes before
+    ///   construction.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn form_labels_preserve_spelling_and_refuse_syntax_characters() {
+    fn form_labels_preserve_spelling_and_refuse_syntax_characters()
+    -> Result<(), Box<dyn std::error::Error>> {
         for text in ["a", "9", "_", "Code_9"] {
-            let label = FormLabel::new(text).unwrap();
+            let label = FormLabel::new(text)?;
             assert_eq!(label.as_str(), text);
             assert_eq!(label.to_string(), text);
-            assert_eq!(serde_json::to_value(&label).unwrap(), text);
+            assert_eq!(serde_json::to_value(&label)?, text);
             assert_eq!(
-                serde_json::from_value::<FormLabel>(serde_json::json!(text)).unwrap(),
+                serde_json::from_value::<FormLabel>(serde_json::json!(text))?,
                 label
             );
         }
@@ -134,5 +145,6 @@ mod tests {
                 byte_offset: 1,
             })
         );
+        Ok(())
     }
 }

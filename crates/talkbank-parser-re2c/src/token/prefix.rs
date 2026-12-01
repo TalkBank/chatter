@@ -1,93 +1,112 @@
-//! A lexer-owned prefix payload and its separator provenance.
+//! A lexer-owned prefix payload.
 
 use serde::Serialize;
-use talkbank_model::{
-    Span,
-    model::{TierSeparator, WrittenSeparator},
-};
+use talkbank_model::model::WrittenSeparator;
 
-/// Prefix payload retained together with the separator consumed by its lexer
-/// rule. Some header prefixes have no separator; their provenance is clean.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// Prefix payload, excluding the separator and any extra whitespace its
+/// lexer rule consumed after the tab.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PrefixToken<'a> {
     text: &'a str,
-    #[serde(skip)]
-    separator: TierSeparator,
 }
 
 impl<'a> PrefixToken<'a> {
-    /// Called only at lexical admission. `matched` includes any trailing
-    /// separator spaces; `payload` may instead be a tag-extracted speaker.
-    pub(crate) fn from_lexed(payload: &'a str, matched: &'a str, start: usize) -> Self {
-        Self::lex(payload, matched, start).0
+    /// Called only at lexical admission. `matched` includes any extra
+    /// whitespace after the separator's tab; `payload` may instead be a
+    /// tag-extracted speaker.
+    pub(crate) fn from_lexed(payload: &'a str, matched: &'a str) -> Self {
+        Self::lex(payload, matched).0
     }
 
     /// The prefix, and its colon and tab when this rule matched them:
     /// decided once, here, from the matched text, so no consumer re-tests
     /// the spelling.
-    fn lex(payload: &'a str, matched: &'a str, start: usize) -> (Self, Option<WrittenSeparator>) {
-        let prefix = matched.trim_end_matches(' ');
-        // The separator as written: the prefix's last two bytes (the colon
-        // and tab, when there are any) and the trailing spaces after them.
-        let written = prefix
-            .len()
-            .checked_sub(WrittenSeparator::CANONICAL.len())
-            .and_then(|at| matched.get(at..))
+    ///
+    /// Spaces and tabs after the separator's one tab are extra whitespace,
+    /// which CHAT trims (never an error): the separator owns them, so the
+    /// content starts at the first byte after them. The separator ends at
+    /// the first tab of the trailing whitespace run, which is the one right
+    /// after the colon; a label never ends in whitespace, but the speaker
+    /// gap of `@Birth of<tab>CHI` may contain tabs, so the run is measured
+    /// from the end, not searched for from the start.
+    fn lex(payload: &'a str, matched: &'a str) -> (Self, Option<WrittenSeparator>) {
+        let before_whitespace = matched.trim_end_matches([' ', '\t']).len();
+        let trailing = &matched[before_whitespace..];
+        // The colon and tab, when the run starts with the tab after a colon.
+        let written = trailing
+            .strip_prefix('\t')
+            .and_then(|_| before_whitespace.checked_sub(1))
+            .and_then(|colon| matched.get(colon..))
             .and_then(WrittenSeparator::admit);
-        let separator = match written {
-            Some(_) if prefix.len() < matched.len() => TierSeparator::with_trailing_space(
-                Span::new(start + prefix.len(), start + matched.len()),
-            ),
-            Some(_) | None => TierSeparator::CLEAN,
-        };
         let text = match written {
-            Some(_) => payload.trim_end_matches(' '),
+            Some(_) => {
+                // Extra whitespace begins after the colon and tab.
+                let extra = &trailing[1..];
+                // A payload that is the whole match loses the extra
+                // whitespace; a tag-extracted speaker never contained it.
+                payload.strip_suffix(extra).unwrap_or(payload)
+            }
             None => payload,
         };
-        (Self { text, separator }, written)
+        (Self { text }, written)
     }
 
-    pub fn text(&self) -> &'a str {
+    #[must_use]
+    pub const fn text(&self) -> &'a str {
         self.text
     }
-
-    pub fn separator(&self) -> TierSeparator {
-        self.separator
-    }
 }
+
+/// Whether whitespace separated a participant-qualified label from its
+/// participant code, decided once by the lexer rule that matched both: the
+/// model's own argument to the qualified header constructors.
+pub use talkbank_model::model::ParticipantGap;
 
 /// A prefix whose lexer rule matched its colon and tab, carrying them as a
 /// required [`WrittenSeparator`]: the speaker-qualified headers'
 /// (`@Birth of SPK:\t`) tokens, whose rules cannot match without one.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SeparatedPrefixToken<'a> {
     #[serde(flatten)]
     prefix: PrefixToken<'a>,
     #[serde(skip)]
     written: WrittenSeparator,
+    #[serde(skip)]
+    gap: ParticipantGap,
 }
 
 impl<'a> SeparatedPrefixToken<'a> {
     /// Called only at lexical admission, by a rule that matches the colon
     /// and tab; `None` when the matched text has none, which such a rule
     /// cannot produce (the lexer emits an error line for it).
-    pub(crate) fn from_lexed(payload: &'a str, matched: &'a str, start: usize) -> Option<Self> {
-        let (prefix, written) = PrefixToken::lex(payload, matched, start);
-        written.map(|written| Self { prefix, written })
+    pub(crate) fn from_lexed(
+        payload: &'a str,
+        matched: &'a str,
+        gap: ParticipantGap,
+    ) -> Option<Self> {
+        let (prefix, written) = PrefixToken::lex(payload, matched);
+        written.map(|written| Self {
+            prefix,
+            written,
+            gap,
+        })
+    }
+
+    /// Whether the label and the participant were separated.
+    #[must_use]
+    pub const fn participant_gap(&self) -> ParticipantGap {
+        self.gap
     }
 
     /// Original prefix payload, excluding trailing separator spaces.
-    pub fn text(&self) -> &'a str {
+    #[must_use]
+    pub const fn text(&self) -> &'a str {
         self.prefix.text()
     }
 
-    /// Separator admitted by the matching lexer rule.
-    pub fn separator(&self) -> TierSeparator {
-        self.prefix.separator()
-    }
-
     /// The written colon and tab.
-    pub fn written_separator(&self) -> WrittenSeparator {
+    #[must_use]
+    pub const fn written_separator(&self) -> WrittenSeparator {
         self.written
     }
 }
@@ -112,7 +131,7 @@ pub enum DependentBodyKind {
 }
 
 /// Complete dependent prefix carrying the lexer-selected body grammar.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DependentPrefixToken<'a> {
     #[serde(flatten)]
     prefix: PrefixToken<'a>,
@@ -120,22 +139,19 @@ pub struct DependentPrefixToken<'a> {
 }
 
 impl<'a> DependentPrefixToken<'a> {
-    pub(crate) fn from_lexed(prefix: PrefixToken<'a>, kind: DependentBodyKind) -> Self {
+    pub(crate) const fn from_lexed(prefix: PrefixToken<'a>, kind: DependentBodyKind) -> Self {
         Self { prefix, kind }
     }
 
     /// Original prefix payload, excluding trailing separator spaces.
-    pub fn text(&self) -> &'a str {
+    #[must_use]
+    pub const fn text(&self) -> &'a str {
         self.prefix.text()
     }
 
-    /// Separator evidence admitted by the lexer.
-    pub fn separator(&self) -> TierSeparator {
-        self.prefix.separator()
-    }
-
     /// Exact body grammar admitted by the lexer.
-    pub fn kind(&self) -> DependentBodyKind {
+    #[must_use]
+    pub const fn kind(&self) -> DependentBodyKind {
         self.kind
     }
 }
@@ -220,7 +236,7 @@ pub enum HeaderPrefixFamily {
     Unknown,
 }
 
-/// Header prefix retaining both source/separator evidence and lexical identity.
+/// Header prefix retaining its source text and lexical identity.
 ///
 /// Callers can inspect the family but cannot replace its lexer-owned identity.
 /// ```compile_fail
@@ -229,7 +245,7 @@ pub enum HeaderPrefixFamily {
 ///     prefix.family = HeaderPrefixFamily::Unknown;
 /// }
 /// ```
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HeaderPrefixToken<'a> {
     #[serde(flatten)]
     prefix: PrefixToken<'a>,
@@ -241,8 +257,8 @@ impl<'a> HeaderPrefixToken<'a> {
     /// Called only at lexical admission, by a rule that matches the header's
     /// colon and tab; `None` when the matched text has none, which such a
     /// rule cannot produce (the lexer emits an error line for it).
-    pub(crate) fn separated(matched: &'a str, start: usize, header: LexedHeader) -> Option<Self> {
-        let (prefix, written) = PrefixToken::lex(matched, matched, start);
+    pub(crate) fn separated(matched: &'a str, header: LexedHeader) -> Option<Self> {
+        let (prefix, written) = PrefixToken::lex(matched, matched);
         written.map(|written| Self {
             prefix,
             family: HeaderPrefixFamily::Separated(header, written),
@@ -251,8 +267,8 @@ impl<'a> HeaderPrefixToken<'a> {
 
     /// Called only at lexical admission, by a gem marker's rule, with or
     /// without its colon and tab.
-    pub(crate) fn gem(matched: &'a str, start: usize, gem: talkbank_model::model::GemKind) -> Self {
-        let (prefix, written) = PrefixToken::lex(matched, matched, start);
+    pub(crate) fn gem(matched: &'a str, gem: talkbank_model::model::GemKind) -> Self {
+        let (prefix, written) = PrefixToken::lex(matched, matched);
         Self {
             prefix,
             family: HeaderPrefixFamily::Gem(gem, written),
@@ -260,25 +276,22 @@ impl<'a> HeaderPrefixToken<'a> {
     }
 
     /// Called only at lexical admission, by the catch-all header rule.
-    pub(crate) fn unknown(matched: &'a str, start: usize) -> Self {
+    pub(crate) fn unknown(matched: &'a str) -> Self {
         Self {
-            prefix: PrefixToken::from_lexed(matched, matched, start),
+            prefix: PrefixToken::from_lexed(matched, matched),
             family: HeaderPrefixFamily::Unknown,
         }
     }
 
     /// Original prefix bytes, excluding trailing separator spaces.
-    pub fn text(&self) -> &'a str {
+    #[must_use]
+    pub const fn text(&self) -> &'a str {
         self.prefix.text()
     }
 
-    /// Separator admitted by the matching lexer rule.
-    pub fn separator(&self) -> TierSeparator {
-        self.prefix.separator()
-    }
-
     /// The lexer rule family and its separator evidence.
-    pub fn family(&self) -> HeaderPrefixFamily {
+    #[must_use]
+    pub const fn family(&self) -> HeaderPrefixFamily {
         self.family
     }
 }
@@ -310,7 +323,7 @@ pub(crate) enum Declaration {
 
 impl LexedHeader {
     /// The model meaning of this lexed identity.
-    pub(crate) fn route(self) -> HeaderRoute {
+    pub(crate) const fn route(self) -> HeaderRoute {
         use talkbank_model::model::{StructuredKind, TextKind};
         match self {
             Self::Id => HeaderRoute::Declaration(Declaration::Id),

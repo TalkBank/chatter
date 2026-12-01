@@ -66,24 +66,24 @@ impl std::fmt::Display for Error {
     /// Format an end-user-facing error message.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::UnsupportedPlatform => {
+            Self::UnsupportedPlatform => {
                 write!(
                     f,
                     "Platform not supported (only macOS and Windows are supported)"
                 )
             }
-            Error::LaunchFailed => write!(f, "Failed to launch CLAN application"),
-            Error::AppNotFound => {
+            Self::LaunchFailed => write!(f, "Failed to launch CLAN application"),
+            Self::AppNotFound => {
                 write!(
                     f,
                     "CLAN application not found - install from https://dali.talkbank.org/clan/"
                 )
             }
-            Error::SendFailed => write!(f, "Failed to send message to CLAN"),
-            Error::Timeout => write!(f, "Operation timed out"),
-            Error::InvalidParameter(msg) => write!(f, "Invalid parameter: {}", msg),
-            Error::Unknown => write!(f, "Unknown error occurred"),
-            Error::NulByteInString => write!(f, "String contains null byte"),
+            Self::SendFailed => write!(f, "Failed to send message to CLAN"),
+            Self::Timeout => write!(f, "Operation timed out"),
+            Self::InvalidParameter(msg) => write!(f, "Invalid parameter: {msg}"),
+            Self::Unknown => write!(f, "Unknown error occurred"),
+            Self::NulByteInString => write!(f, "String contains null byte"),
         }
     }
 }
@@ -93,7 +93,7 @@ impl std::error::Error for Error {}
 impl From<NulError> for Error {
     /// Convert `CString` construction failures into invalid-parameter errors.
     fn from(_: NulError) -> Self {
-        Error::NulByteInString
+        Self::NulByteInString
     }
 }
 
@@ -118,15 +118,16 @@ impl Error {
     /// let err = Error::AppNotFound;
     /// assert_eq!(err.error_code(), 3);
     /// ```
-    pub fn error_code(&self) -> i32 {
+    #[must_use]
+    pub const fn error_code(&self) -> i32 {
         match self {
-            Error::UnsupportedPlatform => 1,
-            Error::LaunchFailed => 2,
-            Error::AppNotFound => 3,
-            Error::SendFailed => 4,
-            Error::Timeout => 5,
-            Error::InvalidParameter(_) | Error::NulByteInString => 6,
-            Error::Unknown => 99,
+            Self::UnsupportedPlatform => 1,
+            Self::LaunchFailed => 2,
+            Self::AppNotFound => 3,
+            Self::SendFailed => 4,
+            Self::Timeout => 5,
+            Self::InvalidParameter(_) | Self::NulByteInString => 6,
+            Self::Unknown => 99,
         }
     }
 
@@ -137,14 +138,13 @@ impl Error {
     /// This function assumes the error code is a valid send2clan error code.
     pub(crate) fn from_code(code: c_int) -> Self {
         match code {
-            1 => Error::UnsupportedPlatform,
-            2 => Error::LaunchFailed,
-            3 => Error::AppNotFound,
-            4 => Error::SendFailed,
-            5 => Error::Timeout,
-            6 => Error::InvalidParameter("C library reported invalid parameter".to_string()),
-            99 => Error::Unknown,
-            _ => Error::Unknown,
+            1 => Self::UnsupportedPlatform,
+            2 => Self::LaunchFailed,
+            3 => Self::AppNotFound,
+            4 => Self::SendFailed,
+            5 => Self::Timeout,
+            6 => Self::InvalidParameter("C library reported invalid parameter".to_string()),
+            _ => Self::Unknown,
         }
     }
 
@@ -165,11 +165,9 @@ impl Error {
     /// let permanent = Error::UnsupportedPlatform;
     /// assert!(!permanent.is_recoverable());
     /// ```
-    pub fn is_recoverable(&self) -> bool {
-        matches!(
-            self,
-            Error::LaunchFailed | Error::SendFailed | Error::Timeout
-        )
+    #[must_use]
+    pub const fn is_recoverable(&self) -> bool {
+        matches!(self, Self::LaunchFailed | Self::SendFailed | Self::Timeout)
     }
 }
 

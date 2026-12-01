@@ -25,6 +25,7 @@
 // E366: Long feature begin/end label mismatch. Retired 2026-07-31 in the spec/ErrorCode divergence closure: its only reference anywhere was the generated DiagnosticKind arm itself; no emit site ever constructed it.
 // E369: Nonvocal begin/end label mismatch. Retired 2026-07-31, same closure and same reason as E366: no emit site ever constructed it.
 // E700: Unexpected node in tier content. Retired 2026-07-31 in the spec/ErrorCode divergence closure: no emit site ever constructed it.
+// E728: Separate %phoaln versus %pho count mismatch. Superseded by E727: Phon 1.0-rc.3 D5 derives one alignment-slot sequence jointly from %mod and %pho, including one-sided pauses; neither source count alone defines the expected alignment count.
 // E703: Unexpected node in morphology tier. Retired 2026-07-31, same closure and same reason as E700. Distinct from temporal.rs's separate note that E702/E703 are reserved for a strict timeline mode: that never-built feature would need its own new variant, not this number.
 // E754: LetterFormMultipleLetters. Retired 2026-08-11: it required an `@l` letter form to carry exactly one letter of stem but counted CHARACTERS, and a digraph is one letter written with two (Welsh `ll`, Dutch `ij`, Hungarian `sz`), so it reported a spurious error on valid CHAT and could not do better, never seeing the word's language. CLAN reached the same conclusion four days earlier, retiring its error 76.
 // E214: Empty scoped annotation content. Retired 2026-08-26, and it had drifted into TWO rules under one number, neither of which could fire. It began as "bare [*] carries no error code" and was deliberately DISABLED as leniency Decision 1, because reference files use bare [*] as valid CHAT; its spec file still documented that rule. The code was then reused for "the scoped-annotation LIST is empty", which no input reaches: an empty bracket is E316, and the only empty list in the model was the parser wrapping every bare 0, never validated because Action does not implement Validate. AnnotatedContentAnnotations is non-empty by construction now, so the second rule is unrepresentable and the first stays retired. The registry already recorded status = not_implemented.
@@ -32,6 +33,13 @@
 // E509: EmptyMediaHeader. Retired 2026-10-31 into E553 (Header::EmptyContent). It was never emitted: the empty @Media header was unstructured recovery (E316).
 // E516: EmptyDate. Retired 2026-10-31 into E553: an empty @Date is Header::EmptyContent, refused by the one empty-header rule, and ChatDate can no longer hold empty text.
 // E533: EmptyOptionsHeader. Retired 2026-10-31 into E553: an empty @Options is Header::EmptyContent, refused by the one empty-header rule, and ChatOptionFlags can no longer hold an empty list.
+// E758: LeadingSpaceOnMainTier. Retired 2026-11-18 by maintainer ruling (extra whitespace is never an error): spaces or tabs after a line's separator tab are extra whitespace that both parsers trim, in CA and non-CA files alike. CA column-alignment spaces are layout that CLAN INDENT regenerates, and the canonical writer already printed a single tab. Departs from CLAN CHECK error 123.
+// E750: SpaceInsideAngleGroup. Retired 2026-11-18 by maintainer ruling (extra whitespace is never an error): a space just inside an angle group (`< dog>`, `<dog >`) is extra whitespace that both parsers skip, building the same group as `<dog>`; the canonical writer prints the clean form. Its catalog repair and the splice engine's recovery-repair authority, used only by it, went with it. Departs from CLAN CHECK error 160.
+// E767: MediaWhitespaceBeforeComma. Retired 2026-11-18 by maintainer ruling (extra whitespace is never an error): whitespace between the @Media filename and its comma is extra whitespace that both parsers trim; MediaHeader no longer records its span. A missing space after the comma stays an error. Departs from CLAN CHECK error 148.
+// W108: SpeakerNotFoundInParticipants. Retired 2026-11-25: a speaker code missing from `@Participants` is reported once, by E308 (undeclared speaker); W108 was its warning-severity duplicate, and no producer emits it.
+// E711: MorEmptyContent. Retired 2026-11-26: it reported a `%mor` word with an empty part of speech, and since `PosCategory::new` refuses an empty or ill-formed part of speech on every route in (both parsers and JSON import), so no model holds one and nothing produces E711. Its earlier case, a feature with no value, became E702; its examples moved to E702's page.
+// E760: MorItemEmptyPos. Retired 2026-11-26: one fault had two codes. A `%mor` item with no part of speech (`|we`) is an unreadable item, E702 on both parsers through the model's one constructor for an item that does not lex; the re2c parser alone named it E760. Its examples moved to E702's page.
+// E778: PhonologyWordMalformed. Retired 2026-11-18, the day it was introduced, superseded by E773 when D8 became required for every %pho and %mod word with or without Phon companion tiers. E778 judged CHAT's own word shape (a compound marker between two segments, a colon only in a pause token) on tiers no companion read; corpus %pho that would not pass had been renamed %xpho.
 
 /// Standard error codes for CHAT parsing and validation.
 ///
@@ -69,21 +77,12 @@ pub enum ErrorCode {
     /// Unknown annotation type in word.
     #[code("E207")]
     UnknownAnnotation,
-    /// Replacement annotation is empty (deprecated: rejected during parsing).
-    #[code("E208")]
-    EmptyReplacement,
     /// Spoken content portion of word is empty.
     #[code("E209")]
     EmptySpokenContent,
-    /// Illegal replacement for fragment (deprecated: use E387).
-    #[code("E210")]
-    IllegalReplacementForFragment,
     /// Invalid word format.
     #[code("E212")]
     InvalidWordFormat,
-    /// Untranscribed marker in replacement (deprecated: use E391).
-    #[code("E213")]
-    UntranscribedInReplacement,
     /// Illegal digits in word content.
     #[code("E220")]
     IllegalDigits,
@@ -145,6 +144,9 @@ pub enum ErrorCode {
     /// character; CHAT requires the ASCII apostrophe. CLAN CHECK 138/139.
     #[code("E256")]
     IllegalCurlyQuote,
+    /// An explicit word language marker repeats the language already in force.
+    #[code("E257")]
+    RedundantExplicitWordLanguage,
     /// Consecutive commas (`,,`), should use single comma or `‚` (CLAN CHECK 107)
     #[code("E258")]
     ConsecutiveCommas,
@@ -183,15 +185,6 @@ pub enum ErrorCode {
     #[code("E310")]
     #[status(planned)]
     ParseFailed,
-    /// Retired raw-text unclosed-replacement classification. Malformed source remains rejected by ordinary parser recovery; this code has no live producer.
-    #[code("E311")]
-    UnexpectedNode,
-    /// Retired raw-text unclosed-bracket inference. Structural recovery still rejects malformed source.
-    #[code("E312")]
-    UnclosedBracket,
-    /// Retired raw-text unclosed-parenthesis inference. Structural recovery still rejects malformed source.
-    #[code("E313")]
-    UnclosedParenthesis,
     /// Annotation is syntactically incomplete.
     #[code("E314")]
     IncompleteAnnotation,
@@ -244,41 +237,44 @@ pub enum ErrorCode {
     /// Tree-sitter inserted a MISSING placeholder for a required element.
     #[code("E342")]
     MissingRequiredElement,
-    /// Quotation-precedes terminator (+".) with no preceding same-speaker +" utterance; runs only under enable_quotation_validation.
+    /// Quotation-precedes terminator (+".) with no preceding same-speaker +" utterance; runs only when quotation validation is enabled by `RuleSelection`.
     #[code("E344")]
     #[status(opt_in)]
     InvalidContentAnnotationNesting,
-    /// Quoted-utterance linker (+") with no +"/. before it and no +". after it by the same speaker; runs only under enable_quotation_validation.
+    /// Quoted-utterance linker (+") with no +"/. before it and no +". after it by the same speaker; runs only when quotation validation is enabled by `RuleSelection`.
     #[code("E346")]
     #[status(opt_in)]
     UnmatchedContentAnnotationEnd,
-    /// Unbalanced overlap markers.
+    /// An indexed CA overlap opening (`⌈2` or `⌊2`) that the file's overlap
+    /// relation leaves unresolved: no partner of the same index from another
+    /// speaker within reach, or a reason the relation names. The unindexed
+    /// counterpart is the warning W347.
     #[code("E347")]
     UnbalancedOverlap,
-    /// Missing overlap end marker.
+    /// A CA overlap end (`⌉` or `⌋`) with no matching region on its speaker's side and index.
+    /// A numbered region needs the same number on its written close. Onset-only marking is legal.
     #[code("E348")]
-    #[status(planned)]
-    MissingOverlapEnd,
-    /// Missing opening quotation mark.
+    StrayOverlapEnd,
+    /// Self-completion with no earlier turn by the same speaker.
     #[code("E351")]
     #[status(opt_in)]
-    MissingQuoteBegin,
-    /// Missing closing quotation mark.
+    SelfCompletionWithoutEarlierTurn,
+    /// Self-completion without an uncompleted interruption to complete.
     #[code("E352")]
     #[status(opt_in)]
-    MissingQuoteEnd,
-    /// Missing context for other-completion annotation.
+    SelfCompletionWithoutInterruption,
+    /// Other-completion with no earlier turn.
     #[code("E353")]
     #[status(opt_in)]
-    MissingOtherCompletionContext,
-    /// Missing trailing-off terminator.
+    OtherCompletionWithoutEarlierTurn,
+    /// Other-completion of an utterance that did not trail off.
     #[code("E354")]
     #[status(opt_in)]
-    MissingTrailingOffTerminator,
-    /// Interleaved scoped annotations (overlapping scopes).
+    OtherCompletionWithoutTrailingOff,
+    /// Other-completion of the same speaker's utterance.
     #[code("E355")]
     #[status(opt_in)]
-    InterleavedContentAnnotations,
+    OtherCompletionOfSameSpeaker,
     /// Unmatched underline begin marker.
     #[code("E356")]
     UnmatchedUnderlineBegin,
@@ -406,7 +402,11 @@ pub enum ErrorCode {
     /// Empty `@Languages` header.
     #[code("E507")]
     EmptyLanguagesHeader,
-    /// Empty language field in `@ID` header.
+    /// Empty language field in `@ID` header, or an empty item in its comma-separated list
+    /// (`eng,, zho`, `eng,`, `,eng`). An empty item is a value nobody wrote, not
+    /// extra whitespace, so every comma must separate two language codes
+    /// (ruled 2026-11-18). Both parsers admit the list through one model function,
+    /// which reports each offending comma.
     #[code("E510")]
     EmptyIDLanguage,
     /// Empty speaker field in `@ID` header.
@@ -441,9 +441,9 @@ pub enum ErrorCode {
     /// `@ID` header references an undeclared participant.
     #[code("E523")]
     OrphanIDHeader,
-    /// `@Birth` header references an unknown participant.
+    /// A participant-qualified header references an undeclared speaker.
     #[code("E524")]
-    BirthUnknownParticipant,
+    UndeclaredQualifiedParticipant,
     /// Unknown or unrecognized header type.
     #[code("E525")]
     UnknownHeader,
@@ -565,7 +565,18 @@ pub enum ErrorCode {
     /// `@Participants` and `@ID` keep their own declaration codes.
     #[code("E553")]
     EmptyHeaderContent,
-    /// Generic tier validation error.
+    /// An `@Participants` entry has more words than its speaker code, an
+    /// optional name and its role (`CHI Kid Target_Child Extra`). The form is
+    /// positional, so with an extra word no reader can tell which word is the
+    /// name and which the role. Corresponds to CLAN CHECK errors 12 and 15.
+    #[code("E554")]
+    ParticipantEntryExtraWords,
+    /// An opening gem marker occurs while at least two gem ranges are already open.
+    #[code("E555")]
+    TooManyOpenGems,
+    /// A header fragment the fragment API cannot parse (a library caller's input,
+    /// never a whole file). The note that a tier's alignment was not checked,
+    /// which shared this code until 2026-11-25, is W600.
     #[code("E600")]
     TierValidationError,
     /// Invalid dependent tier name or format.
@@ -589,7 +600,10 @@ pub enum ErrorCode {
     /// Invalid morphology format on `%mor` tier.
     #[code("E702")]
     InvalidMorphologyFormat,
-    /// Speaker overlaps with themselves (CLAN Error 133).
+    /// A speaker's timed utterance starts more than 500 ms before the same
+    /// speaker's previous timed utterance ends (CLAN Error 133). Overlap
+    /// markers no longer report this code: a speaker answering their own
+    /// overlap is W347 or E347, from the file's overlap relation.
     #[code("E704")]
     SpeakerSelfOverlap,
     /// `%mor` tier has fewer words than main tier.
@@ -611,9 +625,6 @@ pub enum ErrorCode {
     /// Unexpected node in `%gra` tier.
     #[code("E710")]
     UnexpectedGrammarNode,
-    /// `%mor` word has empty stem, POS category, prefix, or suffix.
-    #[code("E711")]
-    MorEmptyContent,
     /// `%gra` word index is out of range.
     #[code("E712")]
     GraInvalidWordIndex,
@@ -656,12 +667,12 @@ pub enum ErrorCode {
     /// `%phosyl` tier word count does not match `%pho` tier.
     #[code("E726")]
     PhosylPhoCountMismatch,
-    /// `%phoaln` tier word count does not match `%mod` tier.
+    /// `%phoaln` word count does not match the source-derived alignment slots.
+    ///
+    /// Phon D5 traverses `%mod` and `%pho` jointly. A pause present on only one
+    /// side occupies a slot without advancing the other source.
     #[code("E727")]
-    PhoalnModCountMismatch,
-    /// `%phoaln` tier word count does not match `%pho` tier.
-    #[code("E728")]
-    PhoalnPhoCountMismatch,
+    PhoalnSlotCountMismatch,
     /// Bullet start time overlaps with previous tier's end time (CLAN Error 84).
     ///
     /// Current tier's BEG is less than the previous tier's END, indicating
@@ -681,8 +692,7 @@ pub enum ErrorCode {
     /// Speaker's bullet start time is before their own previous bullet end time
     /// (CLAN Error 133).
     ///
-    /// Supplements the overlap-marker-based E704 with actual bullet timing
-    /// check for same-speaker self-overlap.
+    /// Not emitted: E704 owns the timed same-speaker check.
     #[code("E731")]
     #[status(planned)]
     SpeakerBulletSelfOverlap,
@@ -707,77 +717,83 @@ pub enum ErrorCode {
     /// This code is separate from E715 (`%pho`) for the same reason as E733.
     #[code("E734")]
     ModCountMismatchTooMany,
-    /// A `%xmodsyl` / `%xphosyl` syllabification unit is not a `phone:CODE` pair.
+    /// A `%modsyl` / `%phosyl` word has malformed syllabification notation.
     ///
-    /// A unit must be one IPA phone, an ASCII `:`, then a single constituent
-    /// code. A unit with no `:`, an empty phone, or an empty code is invalid.
+    /// A word contains `phone:CODE` units and permitted bare marks, or is a
+    /// standalone pause. Each unit needs a nonempty phone, an ASCII `:`, and
+    /// a single constituent-code character (Phon rule 1.1).
     #[code("E735")]
     SylUnitMalformed,
-    /// A `%xmodsyl` / `%xphosyl` constituent code is not one of `O N C L R E A D U`.
+    /// A `%modsyl` / `%phosyl` constituent code is not one of `O N C L R E A D U`.
     ///
-    /// `U` (unknown) is legal: Phon emits it when a phone has no concrete
-    /// syllable constituent. Boundary (`B`), stress (`S`), word (`W`) and tone
-    /// (`T`) are never emitted on the syllabification tiers.
+    /// `U` (unknown) is legal. Bare stress, boundary, tone and other permitted
+    /// marks carry no constituent code (Phon rule 1.2).
     #[code("E736")]
     SylIllegalConstituentCode,
-    /// `%xmodsyl` does not reproduce its `%mod` word.
+    /// `%modsyl` does not reproduce its `%mod` comparison text.
     ///
-    /// Stripping the `:CODE` from every unit and concatenating the phones must
-    /// equal the corresponding `%mod` word exactly.
+    /// Remove each `:CODE` suffix and concatenate phones and bare marks.
+    /// The result must equal the source word's D2 comparison text, with group
+    /// delimiters and internal group spaces removed (Phon rule 1.3).
     #[code("E737")]
     ModsylReconstructionMismatch,
-    /// `%xphosyl` does not reproduce its `%pho` word.
+    /// `%phosyl` does not reproduce its `%pho` comparison text.
     ///
-    /// Stripping the `:CODE` from every unit and concatenating the phones must
-    /// equal the corresponding `%pho` word exactly.
+    /// Remove each `:CODE` suffix and concatenate phones and bare marks.
+    /// The result must equal the source word's D2 comparison text, with group
+    /// delimiters and internal group spaces removed (Phon rule 1.3).
     #[code("E738")]
     PhosylReconstructionMismatch,
-    /// A `%xphoaln` alignment pair is malformed.
+    /// A `%phoaln` alignment pair violates phone-pair grammar or uses two nulls.
     ///
-    /// Every pair must contain exactly one `↔` with a non-empty side on each
-    /// side (use `∅` for a null); a pair of `∅↔∅` is invalid.
+    /// Every side is one D8 phone, a standalone pause or the explicit null `∅`.
+    /// Bare marks and tone numbers cannot form alignment columns (rule 2.1).
+    /// A pair of `∅↔∅` is a distinct semantic violation (rule 2.2).
     #[code("E739")]
     PhoalnPairMalformed,
-    /// `%xphoaln` model sides do not reproduce the `%mod` word.
+    /// `%phoaln` model sides do not reproduce the `%mod` alignment text.
     ///
-    /// Concatenating the left element of each pair, skipping `∅`, must equal the
-    /// corresponding `%mod` word exactly.
+    /// Concatenate left sides, skipping `∅`, and compare with source D3 text,
+    /// which removes bare marks and tone numbers. The authored alignment sides
+    /// are never normalized. A genuinely absent source side requires only nulls.
     #[code("E740")]
     PhoalnModReconstructionMismatch,
-    /// `%xphoaln` actual sides do not reproduce the `%pho` word.
+    /// `%phoaln` actual sides do not reproduce the `%pho` alignment text.
     ///
-    /// Concatenating the right element of each pair, skipping `∅`, must equal the
-    /// corresponding `%pho` word exactly.
+    /// Concatenate right sides, skipping `∅`, and compare with source D3 text,
+    /// which removes bare marks and tone numbers. The authored alignment sides
+    /// are never normalized. A genuinely absent source side requires only nulls.
     #[code("E741")]
     PhoalnPhoReconstructionMismatch,
-    /// A `%xphoint` time bullet has `start >= end`.
+    /// A `%phoint` time bullet has `start >= end`.
     ///
     /// Each phone interval's start offset must be strictly less than its end.
     #[code("E742")]
-    XphointBulletInvalid,
-    /// `%xphoint` interval start times are not non-decreasing.
+    PhointBulletInvalid,
+    /// A `%phoint` interval overlaps the previous interval by more than 1 ms.
     ///
-    /// Each interval's start must be greater than or equal to the previous
-    /// interval's start across the whole tier.
+    /// Each start must be at least the previous end minus 1 ms, across word
+    /// groups as well as within them. Gaps are permitted (Phon rule 3.4).
     #[code("E743")]
-    XphointIntervalNotMonotonic,
-    /// `%xphoint` intervals fall outside the record's media interval.
+    PhointIntervalNotMonotonic,
+    /// `%phoint` intervals fall outside the record's media interval.
     ///
     /// The first interval's start and last interval's end must lie within the
     /// `*SPK:` line's media bullet (subject to 1 ms rounding tolerance).
     #[code("E744")]
-    XphointMediaBoundsViolation,
-    /// `%xphoint` group phones do not reproduce the `%pho` word.
+    PhointMediaBoundsViolation,
+    /// `%phoint` group elements do not match the source word's D4 timed elements.
     ///
-    /// Concatenating a group's phones, in order, must equal the corresponding
-    /// `%pho` word exactly.
+    /// Compare exact element sequences, retaining intra-word pauses and joining
+    /// plain consonant geminates as specified. Equal concatenated text alone
+    /// does not establish correct segmentation (Phon rule 3.2).
     #[code("E745")]
-    XphointPhoneReconstructionMismatch,
-    /// `%xphoint` group count does not match the `%pho` word count.
+    PhointPhoneReconstructionMismatch,
+    /// `%phoint` group count does not match the `%pho` word count.
     ///
     /// There must be exactly one ` / `-separated group per `%pho` word.
     #[code("E746")]
-    XphointGroupCountMismatch,
+    PhointGroupCountMismatch,
     /// A blank line in the transcript.
     ///
     /// CHAT does not allow blank lines anywhere in the transcript (CLAN CHECK
@@ -799,7 +815,8 @@ pub enum ErrorCode {
     /// the file invalid.
     #[code("E748")]
     LeadingZeroBulletTime,
-    /// A comma glued to the word that follows it (`hey ,you`).
+    /// A comma glued to the word or pause that follows it (`hey ,you`,
+    /// `hey ,(.) you`).
     ///
     /// A comma on a speaker tier must be followed by a space or
     /// end-of-line (CLAN CHECK 92). Detected by span adjacency over the
@@ -809,16 +826,6 @@ pub enum ErrorCode {
     /// overlap and CA marks) are naturally not flagged.
     #[code("E749")]
     CommaGluedToNextWord,
-    /// A space directly after the opening `<` or directly before the
-    /// closing `>` of an angle-bracket group (`< dog>` / `<dog >`).
-    ///
-    /// Group delimiters hug their content (CLAN CHECK 160). The grammar
-    /// tolerates the whitespace as an explicit optional `whitespaces`
-    /// CST node so the parse recovers; this diagnostic marks the file
-    /// invalid instead of silently dropping the space (which also
-    /// silently rewrote the text on normalize).
-    #[code("E750")]
-    SpaceInsideAngleGroup,
     /// A pause marker glued to the end of the preceding word
     /// (`hello(.)`).
     ///
@@ -858,24 +865,14 @@ pub enum ErrorCode {
     #[code("E756")]
     EmptyDependentTier,
     /// Bracketed code's closing `]` glued to the following content with
-    /// no space (`hello [/]x`). Style rule; the parse is unambiguous but
-    /// codes are free-standing space-delimited items. Matches CLAN CHECK
-    /// error 19.
+    /// no space (`hello [/]x`), or a freecode glued to the word before it
+    /// (`we[^ c] ll`). Codes are free-standing space-delimited items, as commas
+    /// (E749) and pauses (E751) are. Matches CLAN CHECK errors 19 and 161.
     #[code("E757")]
     CodeGluedToFollowingContent,
-    /// Space between the tier's tab delimiter and the first content item
-    /// in a file WITHOUT `@Options: CA` (`*CHI:<tab><space>dog .`). CA
-    /// transcripts legitimately column-align with spaces after the tab
-    /// (all 457 wild occurrences are CA files, 2026-07-16 scan), so the
-    /// CA option exempts the rule. Matches CLAN CHECK error 123.
-    #[code("E758")]
-    LeadingSpaceOnMainTier,
     /// Postfix annotation without preceding material. The experimental re2c backend emits this dedicated diagnostic; tree-sitter rejects the construct through structural recovery (E375 or E316).
     #[code("E759")]
     AnnotationAtUtteranceStart,
-    /// Morphology item with an empty part-of-speech field. The experimental re2c backend emits this dedicated diagnostic; tree-sitter reports morphology recovery (E702). External depfile membership is not a CHAT validity rule.
-    #[code("E760")]
-    MorItemEmptyPos,
     /// `%gra` relation label whose HEAD is not one of Universal
     /// Dependencies' 37 universal relations (`13|3|PUNCTT`, `4|2|IOB`).
     ///
@@ -923,12 +920,14 @@ pub enum ErrorCode {
     #[code("E763")]
     PrefixMarkerLanguageNotAllowed,
     /// A `&`-prefixed form runs directly into the preceding word
-    /// (`dog&-um`, `dog&~gaga`, `dog&+fr`).
+    /// (`dog&-um`, `dog&~gaga`, `dog&+fr`), including an event
+    /// (`dog&=laughs`), another speaker's event (`dog&*MOT:yes`), or a long
+    /// feature or nonvocal marker (`am&{l=singing`).
     ///
     /// `&` cannot continue a word, so the shape parses as TWO words: the
     /// missing space silently manufactures a word boundary that the
-    /// transcriber did not write and no other diagnostic reports. Style
-    /// rule in the [`PauseGluedToWord`] / [`CodeGluedToFollowingContent`]
+    /// transcriber did not write and no other diagnostic reports. An
+    /// invalidity in the [`PauseGluedToWord`] / [`CodeGluedToFollowingContent`]
     /// family: the parse is unambiguous, which is exactly why the source
     /// must be canonically spaced.
     ///
@@ -977,22 +976,6 @@ pub enum ErrorCode {
     /// [`IllegalCurlyQuote`]: Self::IllegalCurlyQuote
     #[code("E766")]
     LinkerNotUtteranceInitial,
-    /// Whitespace between the `@Media` filename and the comma after it.
-    ///
-    /// The comma separates the filename from the media type, so the filename
-    /// ends where the comma begins. Real CLAN rejects the space too (CHECK
-    /// 148), and an unambiguous style violation still follows CHECK as an
-    /// error.
-    ///
-    /// The construct parses deliberately, so this rule can name it and point at
-    /// the space. Before 2026-08-05 the header simply failed to match and the
-    /// failure surfaced as [`UnknownHeader`] plus a "Missing media_type node"
-    /// complaint about a line that visibly ended in `, audio`: fallout rather
-    /// than a judgment, and misleading twice over.
-    ///
-    /// [`UnknownHeader`]: Self::UnknownHeader
-    #[code("E767")]
-    MediaWhitespaceBeforeComma,
     /// `@Media` filename cannot be written to a header and read back
     /// unchanged.
     ///
@@ -1016,13 +999,84 @@ pub enum ErrorCode {
     /// structural markers cannot. Parsed timing evidence is retained unchanged.
     #[code("E770")]
     TimingBulletBeforeContent,
-    /// Unknown or unrecognized error code (fallback).
+    /// A Phon companion tier is missing a required source tier.
+    ///
+    /// `%modsyl` requires `%mod`; `%phosyl` and `%phoint` require `%pho`;
+    /// `%phoaln` requires both. Presence is checked before group pauses,
+    /// grammar, counts and reconstruction. An unparsed source is present.
+    #[code("E771")]
+    PhonSourceMissing,
+    /// A source phonological group contains a pause where a Phon companion tier forbids it.
+    ///
+    /// Source words must keep standalone pauses outside `‹…›` groups. This
+    /// condition is checked after source presence and before companion grammar,
+    /// counts or reconstruction.
+    #[code("E772")]
+    PhonGroupPause,
+    /// A `%mod` or `%pho` word is not accepted under D8 (Phon rule 4.1).
+    ///
+    /// Every word of every `%mod` and `%pho` tier must be a pause token or accepted
+    /// by D8, whether or not the utterance holds `%modsyl`, `%phosyl`, `%phoaln` or
+    /// `%phoint`.
+    /// Every character must be listed by the pinned Phon character inventory and
+    /// placed by its attachment rules; `+`, `|` and `‖` stand only between two
+    /// phones of one part, with only stress marks beside them; and
+    /// every part, a plain word or one member of a phonetic group, must hold a
+    /// base glyph. Each refused word is reported, and the other words are still
+    /// judged. Rule 4.1 is evaluated first: a companion built from a refused
+    /// source is not checked further, so each word is reported once, here.
+    #[code("E773")]
+    PhonSourceMalformed,
+    /// A pause token stands on `%mod` or `%pho` at a slot where the other tier has none.
+    ///
+    /// `%phoaln` pairs the two source tiers word by word, so each pause must
+    /// stand at the same position on both; a missing word is not a pause. This
+    /// is checked after source presence and group pauses and before the
+    /// alignment grammar, counts or reconstruction.
+    #[code("E774")]
+    PhoalnOneSidedPause,
+    /// A pause on `%mod` or `%pho` does not stand at the main tier's pause position.
+    ///
+    /// The main tier, `%mod` and `%pho` pair their items by position, and a
+    /// pause is one of those items, so each pause stands at the same position on
+    /// all three. Checked only when the counts agree: a count mismatch is E714,
+    /// E715, E733 or E734 alone.
+    #[code("E775")]
+    PhonologyPauseMisplaced,
+    /// A `+` terminator (`+...`, `+/.`, `+//.`, `+/?`, `+!?`, `+"/.`, `+".`, `+//?`,
+    /// `+..?`, `+.`) runs directly into the word before it (`tower+/.`).
+    ///
+    /// Missing whitespace where CHAT separates tokens is an error (ruled
+    /// 2026-11-18): `tower+/.` could be read as a compound word part. The plain
+    /// `.`, `?` and `!` terminators are exempt and may touch the word, as in
+    /// `hi.`, a long-standing convention (1,013 corpus files). Detected by span
+    /// adjacency in shared validation, so both parsers report it from one rule.
+    #[code("E776")]
+    PlusTerminatorGluedToWord,
+    /// A participant-qualified header label runs directly into its participant
+    /// code (`@Birth ofCHI:`, `@Birthplace ofMOT:`, `@L1 ofCHI:`).
+    ///
+    /// The label and the participant are separate tokens and need whitespace
+    /// between them (ruled 2026-11-18). The header is still read, so this is the
+    /// only diagnostic; both parsers report it through one model function.
+    #[code("E777")]
+    ParticipantGluedToHeaderLabel,
+    /// A `%flo` tier holds a terminator character (`.`, `?` or `!`) before its
+    /// end: `%flo:	I wanna. I wanna go .`, `Mr. Smith`, `3.5`, or a second final
+    /// terminator (`go . .`).
+    ///
+    /// The flowing version of an utterance is one utterance and ends with its one
+    /// terminator; the CHAT manual removes periods from abbreviations and writes
+    /// numbers out because a period reads as an utterance delimiter. A pause
+    /// (`(.)`, `(1.5)`) is not a terminator. Matches CLAN CHECK errors 36 and 50
+    /// on `%flo`.
+    #[code("E779")]
+    FlowTierTerminatorNotAtEnd,
+    /// Unknown or unrecognized error code: the fallback the model gives a
+    /// diagnostic built without a specific code. A fault in Chatter, never a
+    /// finding about a transcript; no production site reports it.
     #[code("E999")]
-    #[status(planned)]
     UnknownError,
-    /// Speaker code not found in `@Participants` (non-fatal).
-    #[code("W108")]
-    SpeakerNotFoundInParticipants,
     /// `@Media` filename and the file being parsed name the same media
     /// (Unicode-canonically, NFC-equal), but one or both spellings are not
     /// themselves in NFC form (e.g. a decomposed accented letter: base letter
@@ -1046,4 +1100,29 @@ pub enum ErrorCode {
     /// [`MediaFilenameMismatch`]: Self::MediaFilenameMismatch
     #[code("W110")]
     MediaFilenameCaseDiffers,
+    /// A custom x-prefixed label resembles a standard tier commented out with x.
+    ///
+    /// The label and payload remain custom, uninterpreted text. Restore the standard
+    /// label when the annotation is intended to receive that tier's validation.
+    #[code("W111")]
+    CommentedStandardTier,
+    /// An unindexed CA overlap opening (`⌈` or `⌊`) that the file's overlap
+    /// relation leaves unresolved: no partner, a repeated floor mark, only the
+    /// same speaker in reach, the partner out of reach, or several possible
+    /// partners. The reason is in the message; an overlap index settles the
+    /// pairing. The indexed counterpart is the error E347.
+    ///
+    /// Unmodeled, not an invalidity: without an index the pairing is Chatter's
+    /// inference within a bounded reach, and a file's validity must not depend
+    /// on that bound. The index is how a transcript asserts a pairing, and E347
+    /// enforces it.
+    #[code("W347")]
+    UnresolvedOverlapStart,
+    /// An utterance's dependent-tier alignment (`%mor` with the words, `%gra`
+    /// with `%mor`) was not checked, because a tier it needs could not be parsed
+    /// or its parse provenance is unknown. Unmodeled: the check did not run, and
+    /// the tier's own error is what makes the file invalid. Said so that a skipped
+    /// check never looks like one that passed.
+    #[code("W600")]
+    AlignmentNotChecked,
 }

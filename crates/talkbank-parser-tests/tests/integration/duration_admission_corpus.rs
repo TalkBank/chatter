@@ -1,51 +1,44 @@
 //! Complete duration admission from an authored malformed header, through both parsers.
 
-use talkbank_model::model::{
-    ChatFile, Header, SemanticEq, TimeDurationValue, TranscriptName, WriteChat,
-};
+use talkbank_model::model::ReadChatFile;
+use talkbank_model::model::{Header, SemanticEq, TimeDurationValue, TranscriptName};
 use talkbank_model::{ChatParser, ErrorCode, ErrorCollector};
 
+/// Guards: Trailing empty clock segment remains rejected source instead of a partial valid duration
+/// Kind: boundary
+/// Not a type: Private source capture retains the exact source origin immutable native model and
+///   intrinsically completed findings. A consuming replay encodes and decodes that same held model
+///   once. Raw replay exposes no writer admission. Accepted replay first consumes completed
+///   diagnostics through ParseWarnings and actual recovery admission.  The authored trailing-comma
+///   header must retain its exact nonempty text zero accepted segments and one E540 finding in
+///   native and raw JSON views from both parsers. The valid zero-duration constructor supplies the
+///   independent semantic distinction.
+/// State: the committed E540 example `trailing-comma.cha`, read once; each parser's capture
+///   and replay own their models and findings, and no file is written.
+/// Concurrency: none
 #[test]
 fn duration_empty_segment_spec_cannot_become_a_partial_clock() {
-    let specs = talkbank_parser_tests::error_specs::load(
-        talkbank_parser_tests::repo_paths::workspace_root(),
-    )
-    .unwrap();
-    let mut specs = specs
-        .iter()
-        .filter(|spec| spec.filename == "E540_numeric_boundaries.md");
-    let spec = specs.next().expect("duration boundary specification");
-    assert!(specs.next().is_none(), "duplicate specification");
-    let mut examples = spec.examples().iter().filter(|example| {
-        example.title.as_deref() == Some("A trailing empty segment does not disappear")
-    });
-    let mut source = examples
-        .next()
-        .expect("authored empty-segment witness")
-        .chat
-        .as_str()
-        .to_owned();
-    assert!(examples.next().is_none(), "duplicate witness title");
+    let mut source =
+        talkbank_parser_tests::repo_paths::spec_example("rules/E540/trailing-comma.cha");
     if !source.ends_with('\n') {
         source.push('\n');
     }
 
     fn check(parser: &impl ChatParser, source: &str) {
-        let errors = ErrorCollector::new();
-        let file = parser
-            .parse_chat_file(source, 0, &errors)
-            .into_option()
-            .unwrap();
+        let captured = crate::source_capture::NativeCapture::observe(parser, source, 0).replay();
         assert!(
-            !errors.has_errors(),
+            captured.diagnostics().iter().all(|error| !error.is_error()),
             "header recovery belongs to validation"
         );
-        let restored: ChatFile =
-            serde_json::from_value(serde_json::to_value(&file).unwrap()).unwrap();
-        for file in [&file, &restored] {
-            let mut durations = file.headers().filter_map(|header| match header {
-                Header::TimeDuration { duration } => Some(duration),
-                _ => None,
+        for file in [
+            talkbank_model::ChatFileRef::from(captured.native()),
+            talkbank_model::ChatFileRef::from(captured.rejected().document()),
+        ] {
+            let mut durations = file.headers().filter_map(|header| {
+                let Header::TimeDuration { duration } = header else {
+                    return None;
+                };
+                Some(duration)
             });
             let duration = durations.next().expect("retained duration header");
             assert!(durations.next().is_none());
@@ -54,7 +47,10 @@ fn duration_empty_segment_spec_cannot_become_a_partial_clock() {
             assert!(
                 !duration.semantic_eq(&TimeDurationValue::try_new("00:00:00").expect("nonempty"))
             );
-            assert_eq!(file.to_chat_string(), source);
+            assert_eq!(
+                file.unvalidated_text().into_unvalidated_string(),
+                captured.source()
+            );
             let findings = ErrorCollector::new();
             file.validate_headers_only(&findings, TranscriptName::Anonymous);
             let findings = findings.into_vec();

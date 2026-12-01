@@ -24,9 +24,10 @@ Commit hooks do not substitute for either.
    test`, once.** Every derived artifact, one command, dependency order.
    Enforced by each artifact's currency test, which fails the gate when it is
    stale. `just regen` always runs the grammar and traversal generators, so it
-   needs `TREE_SITTER_DIR` and `TSGU_DIR`, each naming a clean checkout at the
-   commit `tree-sitter-revision` or `tsgu-revision` pins; neither has a
-   default (see the book's Grammar Workflow).
+   needs `TREE_SITTER_STOCK_CLI`, naming the upstream Tree-sitter executable
+   at the release `tree-sitter-version` pins, and `TSGU_DIR`, naming a clean
+   checkout at the commit `tsgu-revision` pins; neither has a default (see
+   the book's Grammar Workflow).
 3. **One review, on the final diff, before the commit.** Five angles: reuse,
    simplification, efficiency, altitude, typestate. Not after every edit.
 4. **Every commit reduces the bug count and says what it removed.** A commit
@@ -72,10 +73,10 @@ alone do not establish clean-machine or public-bootstrap readiness.
    mirroring their command lists here.
 2. **Never run two cargo-family commands concurrently against one workspace**
    (the root or `spec/`). The target-dir lock serializes them silently.
-3. **`grammar/src/parser.c`, `grammar/src/grammar-contract.json` (the typed
-   traversal generator's one input), `node_types.rs`,
-   `generated_traversal.rs`, the
-   conformance inventory, the spec fixtures and snapshot, the symbol and
+3. **`grammar/src/parser.c`, `grammar/src/grammar.json` and
+   `grammar/src/node-types.json` (the typed traversal generator's inputs),
+   `node_types.rs`, `generated_views.rs`, the vendored `vendor/tsgu-kernel`
+   and `vendor/tsgu-runtime`, the spec fixtures and snapshot, the symbol and
    form-marker sites, `docs/audits/check-parity-audit.md`, and
    `schema/chat-file.schema.json` are all generated.** Never hand-edit any of
    them; `just regen` rebuilds every one, and a currency test refuses each
@@ -92,12 +93,19 @@ alone do not establish clean-machine or public-bootstrap readiness.
    the specification or an existing ruling; never merely to make a test pass.
    Ask about unresolved semantic changes, especially `cleaned_text()`, overlap
    markers, CA notation, lengthening, zero-words and CST structure.
-6. **No panics in long-lived code**: typed errors, no `unwrap`/`expect`. The
-   workspace `[lints.clippy]` table denies the panic family, and every crate
-   must declare `[lints] workspace = true` or it is silently exempt. Test
-   code relaxes the family at its crate root.
+6. **No panics, in production or in tests**: typed errors, no
+   `unwrap`/`expect`/`panic!`. Both workspace lint tables carry the strict
+   baseline (`scripts/rust_strict_lints.toml`): `unsafe_code` denied, Clippy's
+   `all`, `pedantic` and `nursery` groups, and the panic family, catch-all
+   arms and clone lints denied. Tests are held to it too and return `Result`;
+   there is no crate-root or file-wide relaxation. Every crate declares
+   `[lints] workspace = true`, and `just strict-lints-check` (in the gate)
+   refuses a crate that does not, or a level that was weakened. An `allow` is
+   item-scoped with a `// Reason:` comment, and only for `unsafe` FFI items and
+   the module that includes re2c's generated lexer.
 7. **Never create ad hoc `.cha` test files.** Use `corpus/reference/` or the
-   spec system. Every error code tests through `spec/errors/`.
+   spec system. Every error code tests through its `spec/rules/<CODE>/`
+   page and example files.
 8. **Program stack discipline:** `main()` spawns the program onto a 16 MiB
    thread; never move program logic onto the bare OS main thread. Gate:
    `crates/chatter/tests/integration/stack_limit_tests.rs` (Unix startup control;
@@ -119,24 +127,26 @@ alone do not establish clean-machine or public-bootstrap readiness.
     (`gates::every_gate_fails_on_a_planted_violation`), and a limit a probe
     cannot reach is declared as an unproven rule, mirrored in
     `tests/integration/gates.rs`. See `book/src/contributing/testing.md`.
-11. **`clippy` is release-time, not inner-loop and not per push.**
-    `just release-lint` runs it with `-D warnings` over both workspaces plus
-    the feature-off build; `release-lint.yml` runs the same on every tag. A
-    finding you intend to keep gets a scoped `#[allow]` naming the reason.
-    Never widen the gate.
+11. **`clippy` is part of the pre-push gate and per-push CI, not inner-loop.**
+    `just clippy` and `just clippy-spec` run it with `-D warnings` over all
+    targets of both workspaces, as the strict lint baseline requires;
+    `just release-lint` adds the feature-off build. A finding you intend to
+    keep gets a scoped `#[expect]` or `#[allow]` naming the reason. Do not
+    add other checks to the gate without the maintainer.
 
 ## Building, testing, releasing
 
 - Dev commands: the `justfile` and `book/src/contributing/dev-checks.md`.
 - **Parser and model regression contracts:** the backend comparison
   `equivalence_reference_corpus` in `talkbank-parser-re2c` (both backends over
-  the reference corpus, compared with `SemanticEq`); `reference_corpus_parses`;
-  `roundtrip_reference_corpus`; the spec observation snapshot
-  (`spec/observations/example-diagnostics.json`), which records for every
-  spec example the codes each stage emitted and whether the parsed model
-  serializes back byte-exact; and the one-way backend error comparison
-  `backends_report_every_tree_sitter_error` in `talkbank-parser-re2c`, including
-  legal/deferred examples. Follow the testing guide for target selection and
+  the reference corpus, identical models) and `equivalence_legal_specification_examples`
+  (the same over every legal specification example); the complete
+  `roundtrip_reference_corpus` transcript journeys; the example harness
+  `example_specification` (`just examples`), which judges every rule,
+  notation and gallery example against its page's claim on both parsers and
+  roundtrips every valid one; and
+  `backends_reject_each_invalid_authored_example` in `talkbank-parser-re2c`, which
+  requires both backends to reject each authored invalid example. Follow the testing guide for target selection and
   the distinction between inner-loop prerequisites and strict gate execution.
   Snapshot changes are adjudicated in the commit, never regenerated blindly.
   A diagnostic-set baseline cannot exempt silent acceptance from the 1.0

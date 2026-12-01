@@ -67,6 +67,26 @@ fn tier(line: &str, codes: &[&str]) -> Result<MainTier, TestError> {
     SingleSpeaker::english(&lines).main_tier(codes)
 }
 
+/// A completed fixture observation is reused only for its exact source and code claim.
+#[derive(Default)]
+struct ParsedTiers {
+    admitted: std::collections::BTreeMap<(&'static str, &'static [&'static str]), MainTier>,
+}
+
+impl ParsedTiers {
+    fn observe(
+        &mut self,
+        line: &'static str,
+        codes: &'static [&'static str],
+    ) -> Result<&MainTier, TestError> {
+        use std::collections::btree_map::Entry;
+        Ok(match self.admitted.entry((line, codes)) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(tier(line, codes)?),
+        })
+    }
+}
+
 /// The cleaned text of every word the walk emits, in order.
 fn word_texts(content: &[UtteranceContent], domain: Option<TierDomain>) -> Vec<String> {
     let mut texts = Vec::new();
@@ -77,6 +97,13 @@ fn word_texts(content: &[UtteranceContent], domain: Option<TierDomain>) -> Vec<S
     });
     texts
 }
+
+// Test concurrency talkbank-parser-tests-walk-from-source-isolation: all fixture caches, native
+// parses, traversal mutations and count inventories are test-owned.
+
+// Test state talkbank-parser-tests-walk-from-source-state: in-memory source fixtures are parsed
+// natively and their exact findings admitted. One mutable raw fixture tests the real traversal
+// editing capability. Immutable row observations are reused by exact source and code claim.
 
 /// Which words `walk_words` emits for a line under a domain: flat words,
 /// words inside a bare (recovered) and an annotated group, a retrace under
@@ -92,6 +119,16 @@ fn word_texts(content: &[UtteranceContent], domain: Option<TierDomain>) -> Vec<S
 /// unreachable from real data** (no file in a ~106,000-file corpus carried a
 /// `%sin` tier when this was measured on 2026-08-26), so no comparison over
 /// corpora is evidence about the Sin domain; these rows are.
+/// Guards: Leaf walkers preserve specified domain exclusion policies
+/// Kind: policy
+/// Not a type: SingleSpeaker admits exact expected parser findings before releasing its raw method
+///   fixture. ParsedTiers retains that observation under the exact source-and-code key and lends
+///   immutable MainTier references. Closed TierDomain, PositionalDomain and Decided variants
+///   distinguish traversal domains and Into/Atomic/Excluded outcomes. Seventeen explicit main-tier
+///   rows must preserve actual group, retrace, quotation and PHO/SIN opacity word sequences,
+///   including E342 recovery.
+/// State: [talkbank-parser-tests-walk-from-source-state]
+/// Concurrency: [talkbank-parser-tests-walk-from-source-isolation]
 #[test]
 fn leaf_words_by_domain() -> Result<(), TestError> {
     use TierDomain::{Mor, Pho, Sin, Wor};
@@ -207,8 +244,9 @@ fn leaf_words_by_domain() -> Result<(), TestError> {
         },
     ];
     let mut wrong = Vec::new();
+    let mut parsed = ParsedTiers::default();
     for row in &rows {
-        let tier = tier(row.line, row.codes)?;
+        let tier = parsed.observe(row.line, row.codes)?;
         let got = word_texts(&tier.content.content, row.domain);
         if got != row.words {
             wrong.push(format!(
@@ -221,22 +259,18 @@ fn leaf_words_by_domain() -> Result<(), TestError> {
     Ok(())
 }
 
-/// A comma is a separator leaf, emitted once.
-#[test]
-fn a_comma_is_yielded_as_a_separator() -> Result<(), TestError> {
-    let tier = tier("hello , world .", &[])?;
-    let mut separators = 0;
-    walk_words(&tier.content.content, None, &mut |leaf| {
-        if let WordItem::Separator(_) = leaf {
-            separators += 1;
-        }
-    });
-    assert_eq!(separators, 1);
-    Ok(())
-}
-
 /// The mutable walk reaches every word the immutable walk does: a bullet set
 /// through one is seen by the other.
+/// Guards: Mutable traversal reaches every immutable word observation
+/// Kind: contract
+/// Not a type: SingleSpeaker admits exact expected parser findings before releasing its raw method
+///   fixture. ParsedTiers retains that observation under the exact source-and-code key and lends
+///   immutable MainTier references. Closed TierDomain, PositionalDomain and Decided variants
+///   distinguish traversal domains and Into/Atomic/Excluded outcomes. A raw hello/world fixture
+///   receives a deliberate bullet field edit through WordItemMut, and immutable traversal must
+///   observe the change on both original words.
+/// State: [talkbank-parser-tests-walk-from-source-state]
+/// Concurrency: [talkbank-parser-tests-walk-from-source-isolation]
 #[test]
 fn the_mutable_walk_reaches_every_word() -> Result<(), TestError> {
     let mut tier = tier("hello world .", &[])?;
@@ -295,8 +329,8 @@ fn count_items(content: &[UtteranceContent], domain: Option<TierDomain>) -> Coun
         ContentItem::OverlapPoint(_) => counts.overlap_points += 1,
         ContentItem::OtherSpokenEvent(_) => counts.other_spoken_events += 1,
         ContentItem::Freecode(_) => counts.freecodes += 1,
-        ContentItem::OrphanAnnotation(_) => {
-            panic!("valid reference unexpectedly retained an orphan annotation")
+        ContentItem::OrphanAnnotation(_) | ContentItem::Unreadable(_) => {
+            panic!("valid reference unexpectedly retained a recovery item")
         }
         ContentItem::InternalBullet(_) => counts.internal_bullets += 1,
         ContentItem::LongFeatureBegin(_) => counts.long_feature_begins += 1,
@@ -316,16 +350,28 @@ fn count_items(content: &[UtteranceContent], domain: Option<TierDomain>) -> Coun
 /// word under the domain that treats the group as opaque and under none.
 /// Each row states the WHOLE count, so an item kind the row did not expect
 /// is a failure too.
+/// Guards: Content walking preserves exact native item categories
+/// Kind: policy
+/// Not a type: SingleSpeaker admits exact expected parser findings before releasing its raw method
+///   fixture. ParsedTiers retains that observation under the exact source-and-code key and lends
+///   immutable MainTier references. Closed TierDomain, PositionalDomain and Decided variants
+///   distinguish traversal domains and Into/Atomic/Excluded outcomes. Six source rows must
+///   distinguish words, events, pauses, overlap endpoints and opaque phonological content without
+///   inventing extra item kinds.
+/// State: [talkbank-parser-tests-walk-from-source-state]
+/// Concurrency: [talkbank-parser-tests-walk-from-source-isolation]
 #[test]
 fn content_items_by_kind() -> Result<(), TestError> {
     struct Row {
         line: &'static str,
+        codes: &'static [&'static str],
         domain: Option<TierDomain>,
         counts: Counts,
     }
     let rows = [
         Row {
             line: "hello &=laughs (.) world .",
+            codes: &[],
             domain: None,
             counts: Counts {
                 words: 2,
@@ -336,6 +382,7 @@ fn content_items_by_kind() -> Result<(), TestError> {
         },
         Row {
             line: "&=coughs [?] .",
+            codes: &[],
             domain: None,
             counts: Counts {
                 events: 1,
@@ -344,6 +391,7 @@ fn content_items_by_kind() -> Result<(), TestError> {
         },
         Row {
             line: "hi \u{2308} hello \u{2309} .",
+            codes: &["W347"],
             domain: None,
             counts: Counts {
                 words: 2,
@@ -353,6 +401,7 @@ fn content_items_by_kind() -> Result<(), TestError> {
         },
         Row {
             line: "<inside &=claps> [?] .",
+            codes: &[],
             domain: None,
             counts: Counts {
                 words: 1,
@@ -362,6 +411,7 @@ fn content_items_by_kind() -> Result<(), TestError> {
         },
         Row {
             line: "\u{2039}phonological\u{203a} after .",
+            codes: &[],
             domain: Some(TierDomain::Pho),
             counts: Counts {
                 words: 1,
@@ -370,6 +420,7 @@ fn content_items_by_kind() -> Result<(), TestError> {
         },
         Row {
             line: "\u{2039}phonological\u{203a} after .",
+            codes: &[],
             domain: None,
             counts: Counts {
                 words: 2,
@@ -378,8 +429,9 @@ fn content_items_by_kind() -> Result<(), TestError> {
         },
     ];
     let mut wrong = Vec::new();
+    let mut parsed = ParsedTiers::default();
     for row in &rows {
-        let tier = tier(row.line, &[])?;
+        let tier = parsed.observe(row.line, row.codes)?;
         let got = count_items(&tier.content.content, row.domain);
         if got != row.counts {
             wrong.push(format!(
@@ -394,16 +446,37 @@ fn content_items_by_kind() -> Result<(), TestError> {
 
 /// The words `walk_content` emits are the words `walk_words` emits: a
 /// roundtrip between two traversals of one list.
+/// Guards: Both walkers preserve words and the same separator
+/// Kind: contract
+/// Not a type: SingleSpeaker admits exact expected parser findings before releasing its raw method
+///   fixture. ParsedTiers retains that observation under the exact source-and-code key and lends
+///   immutable MainTier references. Closed TierDomain, PositionalDomain and Decided variants
+///   distinguish traversal domains and Into/Atomic/Excluded outcomes. The exact hello comma world
+///   source must yield hello/world and one comma through both public traversal families.
+/// State: [talkbank-parser-tests-walk-from-source-state]
+/// Concurrency: [talkbank-parser-tests-walk-from-source-isolation]
 #[test]
 fn walk_content_and_walk_words_agree_on_words() -> Result<(), TestError> {
     let tier = tier("hello , world .", &[])?;
     let mut through_content = Vec::new();
+    let mut separators = 0;
     walk_content(&tier.content.content, None, &mut |item| {
         if let ContentItem::Word(word) = item {
             through_content.push(word.cleaned_text().to_string());
+        } else if let ContentItem::Separator(_) = item {
+            separators += 1;
         }
     });
-    assert_eq!(through_content, word_texts(&tier.content.content, None));
+    let mut through_words = Vec::new();
+    let mut word_separators = 0;
+    walk_words(&tier.content.content, None, &mut |item| match item {
+        WordItem::Word(word) => through_words.push(word.cleaned_text().to_string()),
+        WordItem::Separator(_) => word_separators += 1,
+        WordItem::ReplacedWord(_) => {}
+    });
+    assert_eq!(through_content, ["hello", "world"]);
+    assert_eq!(through_words, through_content);
+    assert_eq!((separators, word_separators), (1, 1));
     Ok(())
 }
 
@@ -438,6 +511,16 @@ fn walk_content_and_walk_words_agree_on_words() -> Result<(), TestError> {
 ///
 /// SURVIVES a type, and says which kind: a MEASUREMENT, of two arm groupings
 /// against one shared rule.
+/// Guards: Container descent preserves domain-specific positional accounting
+/// Kind: policy
+/// Not a type: SingleSpeaker admits exact expected parser findings before releasing its raw method
+///   fixture. ParsedTiers retains that observation under the exact source-and-code key and lends
+///   immutable MainTier references. Closed TierDomain, PositionalDomain and Decided variants
+///   distinguish traversal domains and Into/Atomic/Excluded outcomes. Nine source-derived container
+///   kinds and their representable nested forms must yield the authored Into, Atomic or Excluded
+///   result under all four domains.
+/// State: [talkbank-parser-tests-walk-from-source-state]
+/// Concurrency: [talkbank-parser-tests-walk-from-source-isolation]
 #[test]
 fn container_descent_table_is_one_rule_for_both_consumers() -> Result<(), TestError> {
     /// What the rule decided, read off the pair of consumer answers.

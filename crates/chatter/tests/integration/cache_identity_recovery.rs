@@ -8,6 +8,15 @@ use talkbank_parser_tests::test_error::TestError;
 
 /// A preview of a deleted input subtree must remain read-only, and its actual
 /// clear must leave the similarly named sibling usable as a warm cache hit.
+/// Guards: Deleted-directory preview and clear retain the similarly named sibling cache
+/// Kind: journey
+/// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
+///   and source admission establish typed command and transcript capabilities. Native outcomes must
+///   still be observed at the actual filesystem process descriptor or OS boundary. Actual learned
+///   paths then deletion of their filesystem ancestors require real cache identity recovery
+///   noncreation preview persistence idempotence and a warm sibling verdict.
+/// State: [cli-harness-private-files]
+/// Concurrency: [cli-harness-children]
 #[test]
 fn file_identity_recovery_deleted_directory_cli_preserves_preview_and_sibling()
 -> Result<(), TestError> {
@@ -67,6 +76,15 @@ fn file_identity_recovery_deleted_directory_cli_preserves_preview_and_sibling()
 
 /// A missing prefix behind an existing file is a path refusal. It must not
 /// turn into a different scope or clear an otherwise valid cached transcript.
+/// Guards: A file ancestor refuses prefix clearing without invalidating learned rows
+/// Kind: journey
+/// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
+///   and source admission establish typed command and transcript capabilities. Native outcomes must
+///   still be observed at the actual filesystem process descriptor or OS boundary. A real file
+///   followed by a nonexistent path component must fail OS path admission for both preview and
+///   apply while its actual stored verdict stays warm.
+/// State: [cli-harness-private-files]
+/// Concurrency: [cli-harness-children]
 #[test]
 fn file_identity_recovery_cli_file_ancestor_refusal_preserves_cache() -> Result<(), TestError> {
     let harness = CliHarness::new()?;

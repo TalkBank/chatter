@@ -7,12 +7,10 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 mod helpers;
+mod tier_fragment;
 
-// Re-export helpers for use in parser_api
-pub(super) use helpers::{
-    TierProjectionError, admit_wrapper, wrapper_parse_generic_tier, wrapper_parse_tier,
-    wrapper_parse_tier_with_suffix,
-};
+pub(super) use helpers::{wrapper_parse_generic_tier, wrapper_parse_tier};
+pub(super) use tier_fragment::{GraRelationFragment, MorWordFragment, PhoWordFragment};

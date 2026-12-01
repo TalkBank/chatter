@@ -42,10 +42,10 @@ use talkbank_transform::splice::{
 
 mod postcheck;
 use super::publication::SourceSnapshot;
-pub(super) use postcheck::PostCheckedFix;
+use postcheck::PostCheckedFix;
 use postcheck::verify_fix_result;
 #[cfg(test)]
-use postcheck::{FixVerificationError, check_fix_result, code_counts};
+use postcheck::{FixVerificationError, check_fix_result};
 
 use super::debug::die;
 use crate::cli::FixMode;
@@ -105,7 +105,7 @@ pub fn run_fix(
 
         let outcome = fix_one_file(
             &parser,
-            source.text(),
+            &source,
             &requested_codes,
             alignment,
             mode,
@@ -128,7 +128,7 @@ pub fn run_fix(
 
         let selected_count = spliced.edit_count();
         let write_outcome = match mode {
-            FixMode::Apply => match super::publication::publish_fix(&source, spliced) {
+            FixMode::Apply => match super::publication::publish_fix(spliced) {
                 Ok(_) => WriteOutcome::Written,
                 Err(err) => {
                     eprintln!("ERROR: cannot write {}: {err}", path.display());
@@ -256,6 +256,23 @@ struct FileFixSummary {
     write_outcome: WriteOutcome,
 }
 
+/// A policy-checked repair and its exact planning snapshot remain one owner.
+/// Its only constructor is the fixed source-observation path below.
+pub(super) struct SourceFix<'source> {
+    source: &'source SourceSnapshot,
+    checked: PostCheckedFix<'source>,
+}
+
+impl<'source> SourceFix<'source> {
+    fn edit_count(&self) -> usize {
+        self.checked.edit_count()
+    }
+
+    pub(super) fn into_parts(self) -> (&'source SourceSnapshot, PostCheckedFix<'source>) {
+        (self.source, self.checked)
+    }
+}
+
 /// Everything learned about one file: what would (or did) change, and why
 /// everything else did not.
 struct FileFixOutcome<'source> {
@@ -267,7 +284,7 @@ struct FileFixOutcome<'source> {
     /// Count of diagnostics considered and not selected, for any reason.
     skipped_count: usize,
     /// An actual byte-verified and post-checked result, never an arbitrary string.
-    spliced: Option<PostCheckedFix<'source>>,
+    spliced: Option<SourceFix<'source>>,
 }
 
 /// Parse, validate, resolve every diagnostic against the fix catalog, and
@@ -275,7 +292,7 @@ struct FileFixOutcome<'source> {
 /// whether to persist [`FileFixOutcome::spliced`].
 fn fix_one_file<'source>(
     parser: &TreeSitterParser,
-    source: &'source str,
+    source: &'source SourceSnapshot,
     requested_codes: &CodeSelection,
     alignment: talkbank_model::validation::AlignmentValidation,
     mode: FixMode,
@@ -283,8 +300,8 @@ fn fix_one_file<'source>(
 ) -> FileFixOutcome<'source> {
     let diagnosis = FixDiagnosis::observe(
         parser,
-        source,
-        talkbank_model::validation::ValidationPolicy::new(
+        source.text(),
+        talkbank_model::validation::ReportCoverage::new(
             talkbank_model::RuleSelection::new(),
             alignment,
         ),
@@ -358,7 +375,7 @@ fn fix_one_file<'source>(
             FileFixOutcome {
                 report_lines,
                 skipped_count,
-                spliced: Some(checked),
+                spliced: Some(SourceFix { source, checked }),
             }
         }
         Err(err) => {
@@ -422,7 +439,7 @@ mod tests {
         FixDiagnosis::observe(
             parser,
             source,
-            talkbank_model::validation::ValidationPolicy::new(
+            talkbank_model::validation::ReportCoverage::new(
                 talkbank_model::RuleSelection::new(),
                 talkbank_model::validation::AlignmentValidation::IncludeTierAlignment,
             ),
@@ -432,11 +449,22 @@ mod tests {
 
     /// Byte fidelity and unchanged counts cannot license an edit that leaves
     /// its diagnosed defect at the same site. Use the authored recovery input.
+    /// Guards: a byte-faithful replacement or deletion cannot certify an E241 repair while the
+    ///   diagnostic still starts at the resulting fix site.
+    /// Kind: boundary
+    /// Not a type: FixDiagnosis retains baseline source and completed findings; VerifiedSplice
+    ///   proves byte assembly only, and consuming semantic verification checks the repaired
+    ///   diagnostic relation. A correctly assembled candidate can still retain the actual targeted
+    ///   source finding. Removing `said ` leaves the authored `xx` starting exactly at an empty
+    ///   output span, with the complete diagnostic multiset unchanged.
+    /// State: One native parser and the immutable authored recovery fixture. Both counterexamples
+    ///   use actual byte mapping, reparse and validation.
+    /// Concurrency: The parser, diagnosis and candidate values belong to this test.
     #[test]
     fn verify_fix_result_rejects_a_byte_faithful_nonrepair_at_its_site() {
         let parser = parser();
         let source = include_str!(
-            "../../../talkbank-parser-tests/tests/error_corpus/validation_errors/E241_illegal_untranscribed_marker_3.cha"
+            "../../../../spec/rules/E241/xx-before-an-utterance-with-a-broken-mor-tier.cha"
         );
         let diagnosis = diagnosis_for(&parser, source);
         let diagnostics = diagnosis.diagnostics();
@@ -447,142 +475,104 @@ mod tests {
             .location
             .span()
             .expect("located diagnostic");
-        let edit = SpliceEdit::new(
-            EditTarget::Replace(span),
-            Replacement::new(&source[span.to_range()]),
-            EditProvenance::Diagnostic(ErrorCode::IllegalUntranscribed),
-        );
-        let verified = mapped_edit_sites(source, &[edit])
-            .expect("mapping")
-            .apply_verified()
-            .expect("byte-faithful nonrepair");
-        assert_eq!(verified.text(), source);
-        assert!(matches!(
-            check_fix_result(&parser, &verified, &diagnosis),
-            Err(FixVerificationError::TargetedCodeStillFires {
-                code: ErrorCode::IllegalUntranscribed
-            })
-        ));
-    }
-
-    /// Regression for the review finding that `verify_fix_result` compared
-    /// SETS of codes before/after, so a fix that MULTIPLIES an already
-    /// present code (rather than introducing a brand-new one) passed
-    /// unnoticed. `source` carries exactly one E241 `IllegalUntranscribed`
-    /// (`"xx"` is untranscribed material); `spliced` stands in for a fix
-    /// result that produced a SECOND "xx" (same code, no new code at all).
-    /// The admitted edit is a non-diagnostic `Transform`, which
-    /// the retained mapping never turns into a diagnostic fix site, so this isolates the
-    /// multiset comparison from the separate `TargetedCodeStillFires`
-    /// check.
-    #[test]
-    fn verify_fix_result_rejects_a_multiplied_existing_code() {
-        let parser = parser();
-        let source = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n\
-                       @ID:\teng|test|CHI|||||Child|||\n*CHI:\txx .\n@End\n";
-        let diagnosis = diagnosis_for(&parser, source);
-        let diagnostics_before = diagnosis.diagnostics();
-        let codes_before = code_counts(diagnostics_before);
-        assert_eq!(
-            codes_before.get(&ErrorCode::IllegalUntranscribed).copied(),
-            Some(1),
-            "fixture must start with exactly one E241"
-        );
-
-        let spliced = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n\
-                        @ID:\teng|test|CHI|||||Child|||\n*CHI:\txx and xx .\n@End\n";
-        // The actual diagnostic owns the original word range. Produce the
-        // adversarial candidate faithfully rather than pairing unrelated edits
-        // with a prewritten string; it must pass byte verification first.
-        let word_span = diagnostics_before
-            .iter()
-            .find(|d| d.code == ErrorCode::IllegalUntranscribed)
-            .expect("actual E241")
-            .location
-            .span()
-            .expect("located diagnostic");
-        assert_eq!(&source[word_span.to_range()], "xx");
-        let admitted = vec![SpliceEdit::new(
-            EditTarget::Replace(word_span),
-            Replacement::new("xx and xx"),
-            EditProvenance::Transform(TransformName::new("test")),
-        )];
-
-        let verified = mapped_edit_sites(source, &admitted)
-            .expect("source mapping")
-            .apply_verified()
-            .expect("faithful candidate");
-        assert_eq!(verified.text(), spliced);
-        let result = check_fix_result(&parser, &verified, &diagnosis);
-        match result {
-            Err(FixVerificationError::CodeCountIncreased {
-                code,
-                before,
-                after,
-            }) => {
-                assert_eq!(code, ErrorCode::IllegalUntranscribed);
-                assert_eq!(before, 1);
-                assert_eq!(after, 2);
-            }
-            other => panic!("expected CodeCountIncreased, got {other:?}"),
+        let before_said = source[..span.start()]
+            .strip_suffix("said ")
+            .expect("authored word before the diagnostic")
+            .len();
+        for (target, replacement, expected) in [
+            (span, &source[span.to_range()], source.to_owned()),
+            (
+                talkbank_model::Span::new(before_said, span.start()),
+                "",
+                source.replace("said xx", "xx"),
+            ),
+        ] {
+            let edit = SpliceEdit::new(
+                EditTarget::Replace(target),
+                Replacement::new(replacement),
+                EditProvenance::Diagnostic(ErrorCode::IllegalUntranscribed),
+            );
+            let verified = mapped_edit_sites(source, &[edit])
+                .expect("mapping")
+                .apply_verified()
+                .expect("byte-faithful nonrepair");
+            assert_eq!(verified.text(), expected);
+            let refusal = check_fix_result(&parser, &verified, &diagnosis);
+            assert!(
+                matches!(
+                    refusal,
+                    Err(FixVerificationError::TargetedCodeStillFires {
+                        code: ErrorCode::IllegalUntranscribed
+                    })
+                ),
+                "candidate at {target:?}: {refusal:?}"
+            );
         }
     }
 
-    /// The companion case: a code with zero prior occurrences still reports
-    /// as `CodeCountIncreased` with `before: 0`, the same variant the
-    /// multiplied-code case above uses. `source` is the full-header
-    /// fixture with only E241 firing (the same shape `fix_tests.rs`'s
-    /// `MECHANICAL_AND_SEMANTIC_FIXTURE` uses, minus its leading comma);
-    /// `spliced` reintroduces that comma, which `fix_tests.rs` independently
-    /// verified fires E259 `CommaAfterNonSpokenContent`, a code the
-    /// original never had at all.
+    /// Guards: A byte-verified candidate cannot increase an existing diagnostic count or
+    ///   introduce a code absent from the admitted baseline.
+    /// Kind: boundary
+    /// Not a type: One diagnosis owns the source and its actual findings. Byte verification
+    ///   preserves the requested edit and untouched text. Reparse must still observe that
+    ///   `xx and xx` doubles E241 and a new leading comma introduces E259.
+    /// State: One local parser, one immutable source and two byte-faithful candidate outputs.
+    ///   Transform provenance isolates the multiset policy from targeted-site checks.
+    /// Concurrency: Each candidate borrows the same completed baseline without mutation.
     #[test]
-    fn verify_fix_result_reports_a_genuinely_new_code_as_before_zero() {
+    fn verify_fix_result_rejects_growing_diagnostic_multisets() {
         let parser = parser();
         let source = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n\
                        @ID:\teng|test|CHI|||||Child|||\n*CHI:\txx .\n@End\n";
         let diagnosis = diagnosis_for(&parser, source);
-        let diagnostics_before = diagnosis.diagnostics();
-        let codes_before = code_counts(diagnostics_before);
-        assert_eq!(
-            codes_before.get(&ErrorCode::IllegalUntranscribed).copied(),
-            Some(1),
-            "fixture must start with exactly one E241"
-        );
+        let mut findings = diagnosis.diagnostics().iter();
+        let original = findings.next().expect("actual E241");
+        assert_eq!(original.code, ErrorCode::IllegalUntranscribed);
+        assert!(findings.next().is_none(), "only one baseline E241");
+        let span = original.location.span().expect("located diagnostic");
+        assert_eq!(&source[span.to_range()], "xx");
 
-        let spliced = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n\
-                        @ID:\teng|test|CHI|||||Child|||\n*CHI:\t, xx .\n@End\n";
-        let word_span = diagnostics_before
-            .iter()
-            .find(|d| d.code == ErrorCode::IllegalUntranscribed)
-            .expect("actual E241")
-            .location
-            .span()
-            .expect("located diagnostic");
-        assert_eq!(&source[word_span.to_range()], "xx");
-        let admitted = vec![SpliceEdit::new(
-            EditTarget::InsertAt(word_span.start()),
-            Replacement::new(", "),
-            EditProvenance::Transform(TransformName::new("test")),
-        )];
-        let verified = mapped_edit_sites(source, &admitted)
-            .expect("source mapping")
-            .apply_verified()
-            .expect("faithful candidate");
-        assert_eq!(verified.text(), spliced);
-
-        let result = check_fix_result(&parser, &verified, &diagnosis);
-        match result {
-            Err(FixVerificationError::CodeCountIncreased {
-                code,
-                before,
-                after,
-            }) => {
-                assert_eq!(code, ErrorCode::CommaAfterNonSpokenContent);
-                assert_eq!(before, 0);
-                assert_eq!(after, 1);
+        for (target, replacement, expected_line, expected_code, prior, current) in [
+            (
+                EditTarget::Replace(span),
+                "xx and xx",
+                "*CHI:\txx and xx .",
+                ErrorCode::IllegalUntranscribed,
+                1,
+                2,
+            ),
+            (
+                EditTarget::InsertAt(span.start()),
+                ", ",
+                "*CHI:\t, xx .",
+                ErrorCode::CommaAfterNonSpokenContent,
+                0,
+                1,
+            ),
+        ] {
+            let edit = SpliceEdit::new(
+                target,
+                Replacement::new(replacement),
+                EditProvenance::Transform(TransformName::new("test")),
+            );
+            let verified = mapped_edit_sites(source, &[edit])
+                .expect("source mapping")
+                .apply_verified()
+                .expect("faithful candidate");
+            assert_eq!(
+                verified.text(),
+                source.replace("*CHI:\txx .", expected_line)
+            );
+            match check_fix_result(&parser, &verified, &diagnosis) {
+                Err(FixVerificationError::CodeCountIncreased {
+                    code,
+                    before,
+                    after,
+                }) => {
+                    assert_eq!((code, before, after), (expected_code, prior, current));
+                }
+                other => panic!("expected an increase for {expected_code}, got {other:?}"),
             }
-            other => panic!("expected CodeCountIncreased with before: 0, got {other:?}"),
         }
     }
 }

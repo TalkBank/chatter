@@ -5,10 +5,24 @@ use super::{
     ValidationConfig, ValidationEvent, validate_files_streaming, workspace_root,
 };
 
+/// Guards: Negative cache replay preserves explicit roundtrip failure
+/// Kind: policy
+/// Not a type: MemoryCache retains typed keys and completed verdicts, and ValidationEntry closes
+///   whether validation is exposed. Real ValidationRun admission binds its identity. Negative cache
+///   data is supplied explicitly through the external verdict interface without claiming a fresh
+///   parse failure. A Failed roundtrip cache entry must produce cached RoundtripFailed and no
+///   fabricated fresh diff whether a completed validation entry is exposed or withheld.
+/// State: The actual runner reads an immutable canonical file and exchanges real completion events.
+///   A synchronized typed memory effect double supplies explicit cache verdicts, requiring no
+///   SQLite database.
+/// Concurrency: One run-owned store is warmed before replay. Completion drains each worker stream
+///   before the next route.
 #[test]
-fn reference_cached_roundtrip_failure_is_not_promoted_to_success() {
+fn reference_cached_roundtrip_failure_is_not_promoted_to_success()
+-> Result<(), Box<dyn std::error::Error>> {
+    use super::MemoryCache;
     use std::sync::Arc;
-    use talkbank_cache::{CacheError, CacheLookup, CachePool, ContentHash};
+    use talkbank_cache::{CacheError, CacheLookup, ContentHash};
     use talkbank_model::validation::AlignmentValidation;
 
     enum ValidationEntry {
@@ -16,7 +30,7 @@ fn reference_cached_roundtrip_failure_is_not_promoted_to_success() {
         Withheld,
     }
     struct ReplayCache {
-        store: Arc<CachePool>,
+        store: Arc<MemoryCache>,
         validation: ValidationEntry,
     }
     impl talkbank_cache::VerdictReader for ReplayCache {
@@ -74,12 +88,15 @@ fn reference_cached_roundtrip_failure_is_not_promoted_to_success() {
         ..Default::default()
     };
     let path = workspace_root().join("corpus/reference/core/basic-conversation.cha");
-    let store = Arc::new(CachePool::in_memory(config.cache_identity()).expect("isolated cache"));
+    let store = Arc::new(MemoryCache::new(config.cache_identity()));
     // Establish validation from the real file rather than inventing that verdict.
     let (events, _cancel) = validate_files_streaming(
         vec![path.clone()],
-        &talkbank_transform::ValidationRun::new(config.clone(), RunCache::ReadWrite(store.clone()))
-            .expect("a cache opened for this run's identity"),
+        &talkbank_transform::ValidationRun::new(
+            config.clone(),
+            RunCache::ReadWrite(Arc::<MemoryCache>::clone(&store)),
+        )
+        .expect("a cache opened for this run's identity"),
     );
     let mut completed = false;
     for event in events {
@@ -93,18 +110,18 @@ fn reference_cached_roundtrip_failure_is_not_promoted_to_success() {
     assert_eq!(
         crate::cache_shim::verdict(talkbank_cache::VerdictReader::get(
             &*store,
-            &crate::cache_shim::cached(&path),
-            &crate::cache_shim::content(&path),
+            &crate::cache_shim::cached(&path)?,
+            &crate::cache_shim::content(&path)?,
             config.alignment
-        )),
+        ))?,
         Some(CacheOutcome::Valid)
     );
     // Deliberately supply a negative external cache result. This is a cache
     // replay contract, NOT evidence that this reference fails a fresh roundtrip.
     ValidationCache::set_roundtrip(
         &*store,
-        &crate::cache_shim::cached(&path),
-        &crate::cache_shim::content(&path),
+        &crate::cache_shim::cached(&path)?,
+        &crate::cache_shim::content(&path)?,
         config.alignment,
         talkbank_cache::RoundtripOutcome::Failed,
     )
@@ -120,7 +137,7 @@ fn reference_cached_roundtrip_failure_is_not_promoted_to_success() {
     }
     for validation in [ValidationEntry::Retained, ValidationEntry::Withheld] {
         let cache = Arc::new(ReplayCache {
-            store: store.clone(),
+            store: Arc::<MemoryCache>::clone(&store),
             validation,
         });
         let (events, _cancel) = validate_files_streaming(
@@ -167,4 +184,5 @@ fn reference_cached_roundtrip_failure_is_not_promoted_to_success() {
         }
         assert!(matches!(phase, Phase::Closed));
     }
+    Ok(())
 }

@@ -5,8 +5,8 @@
 //! ordering across corpora.
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Line>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use super::Utterance;
 use crate::WriteChat;
@@ -16,7 +16,7 @@ use crate::WriteChat;
 /// **Do not hand-roll the walk or the word filter.** Use
 /// [`walk_words`](crate::alignment::walk_words) with the
 /// [`TierDomain`](crate::alignment::TierDomain) you
-/// care about, and [`counts_for_tier`](crate::alignment::counts_for_tier) to
+/// care about, and [`TierWord::admit`](crate::alignment::helpers::TierWord::admit) to
 /// decide which words that domain aligns against. The Alignment section of
 /// [`Word`](crate::model::Word)'s rustdoc explains why hand-rolling the
 /// traversal goes wrong, with the three bugs it produced downstream.
@@ -28,6 +28,7 @@ use crate::WriteChat;
 /// does not see it.
 impl Utterance {
     /// Serialize to an owned CHAT string.
+    #[must_use]
     pub fn to_chat(&self) -> String {
         crate::model::ChatString::render(|w| self.write_chat(w))
     }
@@ -52,9 +53,16 @@ impl WriteChat for Utterance {
         self.main.write_chat(w)?;
         w.write_char('\n')?;
 
-        // Write dependent tiers in parsed order.
-        for tier in &self.dependent_tiers {
-            tier.write_chat(w)?;
+        // Write dependent tiers in parsed order. An unreadable tier has no
+        // text in the model, so it writes no line at all (not even its line
+        // ending, which would invent a blank line). A recovered model
+        // therefore does not reproduce its source; the loss checks detect
+        // that, and no writer accepts such a model.
+        for entry in &self.dependent_tiers {
+            if matches!(entry.tier, crate::model::DependentTier::UnreadableText(_)) {
+                continue;
+            }
+            entry.write_chat(w)?;
             w.write_char('\n')?;
         }
 

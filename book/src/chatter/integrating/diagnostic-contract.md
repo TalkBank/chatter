@@ -19,8 +19,11 @@ top-level `chatter` CLI.
 ## Source admission and presentation (Rust API)
 
 `ParseError` is original evidence: its location and secondary labels stay in
-absolute source bytes, with its code, severity, message and producer context
-unchanged. `enhance_errors_with_source` and `enhance_errors_with_index` now take
+absolute source bytes, with its code, message and producer context
+unchanged. Its severity is not stored: `ParseError::severity()` derives it from
+the code's registry kind (an invalidity or an internal failure is an error,
+every other kind a warning), and the JSON `severity` field is always that
+derived value. `enhance_errors_with_source` and `enhance_errors_with_index` now take
 an immutable slice and return an iterator of `SourceDiagnostic`, not a mutation
 of that slice. Collect the iterator when a stored batch is needed.
 
@@ -94,12 +97,23 @@ further checks because of structural errors:
     {
       "code": "E502",
       "severity": "Error",
-      "message": "Missing @End header at end of file"
+      "message": "Missing @End header at end of file",
+      "line": 12,
+      "column": 1
     }
   ],
   "note": "Some additional checks may not have run because of structural errors. Fix the structural errors first, then re-validate."
 }
 ```
+
+`error_count` counts every `Error` finding the file has, including any that
+`--suppress` hid; `errors` lists only what is shown. Suppression never changes
+`status`: the verdict comes from complete validation alone.
+
+A partial check (`--skip-alignment`) that finds no error writes
+`"status":"unverified"` with `cache_hit` and, when the file showed warnings, a
+`warnings` array. It is not a verdict: an unverified file is neither valid nor
+invalid. It does not fail the run.
 
 Files whose roundtrip check failed (`--roundtrip`) use
 `"status":"roundtrip_failed"` with a `reason` string, a `diff` (the first
@@ -121,7 +135,7 @@ record. E001 belongs to `DiagnosticKind::InternalFailure`, not CHAT invalidity.
 The attempt determines neither validity nor invalidity, even if other findings
 were collected. It is not cached as a validation verdict and exits unsuccessfully.
 Report the failure; do not alter CHAT merely to accommodate a producer bug.
-Suppression or severity downgrades cannot admit the failed attempt.
+Suppression cannot admit the failed attempt, and an E001 is always an error.
 
 This also applies to producer faults during `--roundtrip` reparsing: the attempt
 contributes to neither roundtrip counter and writes neither cache verdict.
@@ -260,10 +274,15 @@ it does not recognise.
   `unprocessed_files`, and for `"max_errors"` `limit`, are stable.
 - `status` values: `valid`, `invalid`, `roundtrip_failed`, `read_error`,
   `internal_failure`. New status values may appear.
-- Errors do not include a byte-offset `location` field in this NDJSON
-  surface. For original byte ranges, use the Rust diagnostic API and retain
-  the producing source snapshot. LSP ranges use zero-based UTF-16 positions,
-  not byte offsets; human-rendered snippets are not a byte-range wire format.
+- Each diagnostic carries `code`, `severity`, `message`, `line` and
+  `column`, all stable. `line` and `column` are 1-based and point at the
+  start of what the diagnostic reports, the same values `--audit` writes;
+  both are `null` when the diagnostic has no place in a line of the file.
+  Diagnostics listed in an `internal_failure` record carry no `line` or
+  `column`, because a failed reparse reports positions in the tool's own
+  serialized text, not in the file. No byte offsets are on the wire: for
+  original byte ranges, use the Rust diagnostic API and retain the producing
+  source snapshot. LSP ranges use zero-based UTF-16 positions.
 - The `note` field on invalid file records is human-facing
   guidance and may be added or omitted between releases.
 - Exit code `0` means all files validated successfully; exit code
@@ -286,26 +305,45 @@ Contract notes:
 - `severity` is `"Error"` or `"Warning"`, spelled as the `--format json`
   records spell it. A warning does not fail its file; filter on `severity`
   to read errors only.
-- `line` and `column` are 1-based, and `null` when the diagnostic has no line
-  position.
+- `line` and `column` are 1-based. The column counts bytes from the line start.
+  Both are `null` when the diagnostic has no position in its producing source.
+  A missing final header can point at the end of the last line, or at the
+  first column after a final line break.
 - A file with no diagnostic writes no record; the summary counts it.
 - A file that cannot be written whole fails the run (exit 1).
 
+One completed file transfers its findings and original source to the audit
+renderer. It reuses one source index to locate all its records and moves
+the findings into the writer queue.
+
+```mermaid
+flowchart LR
+    status[Completed file status] --> source[Retained source and diagnostics]
+    source --> index[Project positions using the source index]
+    index --> queue[Move findings into the writer queue]
+    queue --> audit[Write JSONL and count findings]
+```
+
 ## `chatter convert to-json`
 
-`chatter convert to-json` emits the full `ChatFile` JSON model rather than a diagnostic
-summary. The authoritative contract for that output is the JSON Schema
-documented in [JSON Schema](json-schema.md).
+`chatter convert to-json` emits the full JSON model of a valid file rather
+than a diagnostic summary. The authoritative contract for that output is the
+JSON Schema documented in [JSON Schema](json-schema.md), generated from
+`ValidChatFile` (`v0.2`): it omits the recovery-only shapes, which a valid
+file never holds.
 
 Practical notes:
 
-- The JSON itself is the contract, not any validation status lines printed by the CLI.
+- Only a valid file is converted: parsing, alignment and validation under
+  every rule always run, and no flag skips them.
+- A file that is not valid writes no JSON. Its stdout is the file record
+  above (`type: file`, with `status: invalid`, or `status: internal_failure`
+  when the tool failed), one line per refused file, the same record
+  `validate --format json` writes for it. The exit status is 1 for an invalid
+  file and 3 for an internal failure; in directory mode, 1 if any file was
+  refused.
+- The JSON itself is the contract, not any status lines printed on stderr.
 - Use `-o/--output` if you want only the JSON in a file.
-- `--skip-validation` skips CHAT validation and alignment; `--skip-alignment`
-  retains structural CHAT validation. The two flags conflict.
-- `--skip-schema-validation` independently omits the JSON Schema check.
-  Parsing must still succeed, and successful conversion under reduced checks
-  does not establish full transcript validity.
 
 ## `chatter cache stats --format json`
 

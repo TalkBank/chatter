@@ -296,6 +296,7 @@ export function fileOutcome(file: FileEntry): FileOutcome {
   switch (status.type) {
     case "valid": return { kind: "valid" };
     case "invalid": return { kind: "problem", message: `Validation failed (${status.errorCount} diagnostics)` };
+    case "unverified": return { kind: "problem", message: "Not verified: alignment was skipped, so no verdict" };
     case "readError": return { kind: "problem", message: `Read error: ${status.message}` };
     case "internalFailure": return { kind: "problem", message: `Internal failure: ${status.message}` };
     case "roundtripFailed": return { kind: "problem", message: `Roundtrip failed: ${status.reason}` };

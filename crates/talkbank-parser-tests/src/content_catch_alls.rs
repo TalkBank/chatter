@@ -32,8 +32,10 @@
 //! each file is cleaned, which is a real ratchet: a new catch-all in a
 //! protected module is a COMPILE ERROR, not a number someone must notice.
 //!
-//! This module survives as the thing that lists the modules still to clean,
-//! which the lint cannot do (an undenied file is silent).
+//! The list of modules still to clean (`UNPROTECTED`) reached its finish
+//! line, empty, on 2026-11-24, and went with it. Until Clippy runs at
+//! `-D warnings` in the gate, this sweep is what enforces the rule there: any
+//! content-enum catch-all outside tests fails it, by file.
 //!
 //! # Why this is a library module and not a binary
 //!
@@ -41,7 +43,7 @@
 //! `cargo test --workspace --tests` and never `cargo run`, so the check
 //! asserted nothing anywhere while reading like a gate in every doc citing it.
 //!
-//! The crate already had the answer, in `conformance_inventory`: the logic is
+//! The logic is
 //! a library module, the runnable entry point is a thin renderer, and the GATE
 //! is a `tests/integration/` module calling the library directly. Following it
 //! keeps `test = false` a uniform rule for every bin in this crate, so no
@@ -57,45 +59,11 @@ use std::collections::BTreeSet;
 use crate::gate::tree::{RelPath, TreeError};
 use crate::gate::{Gate, Outcome, ProbeSuite, ReadTree, UnprovenRule, listing, report};
 
-/// The files still carrying a content-enum catch-all.
-///
-/// # A set of paths, not a count
-///
-/// This was `const BASELINE: usize`, and the module doc above already argued
-/// against it: a scalar over a heterogeneous set means fixing a harmless LSP
-/// hover formatter FREES A SLOT for a new catch-all in a validator, and the
-/// total never moves. Once that sentence is written the constant should stop
-/// existing.
-///
-/// Paths are stable where a count is fungible, and the set is checked in BOTH
-/// directions:
-///
-/// - a catch-all in a file that is not listed FAILS, and the file is named, so
-///   a new one cannot hide behind somebody else's cleanup;
-/// - a listed file with no catch-alls left FAILS, so the list cannot rot into
-///   a permanent exemption. Delete the entry in the commit that cleans it.
-///
-/// The finish line is this list being empty, which a number could never show.
-/// Within-file counts are deliberately not tracked: once a file is clean it
-/// gains `#![deny(clippy::wildcard_enum_match_arm)]` and the compiler takes
-/// over, so the only question this list answers is "which files are still
-/// outside the lint".
-pub const UNPROTECTED: &[&str] = &[
-    "crates/talkbank-lsp/src/alignment/finders.rs",
-    "crates/talkbank-lsp/src/backend/requests/alignment_sidecar.rs",
-    "crates/talkbank-model/src/model/file/utterance/accessors.rs",
-    "crates/talkbank-parser-re2c/src/parser/entry_points.rs",
-    "crates/talkbank-parser-tests/src/bin/generate_golden_words.rs",
-    "crates/talkbank-model/src/validation/utterance/repetition_segment.rs",
-    "crates/talkbank-model/src/validation/word/structure.rs",
-    "crates/talkbank-parser/src/parser/tree_parsing/main_tier/word/mod.rs",
-];
-
 /// The enums a catch-all must never be written over.
 ///
 /// `ContentItem` and its siblings were MISSING until 2026-08-08, and the gap was
 /// not theoretical: `validation/utterance/comma.rs` carried two `_ =>` arms over
-/// `ContentItem` and never appeared on [`UNPROTECTED`], because the scan only
+/// `ContentItem` and never appeared on the list of files still to clean, because the scan only
 /// looked for the two model enums. The walk layer's items are the same closed
 /// content vocabulary one level up, and they are what a traversal-merge extends,
 /// so a blind spot there is a blind spot exactly where it costs most.
@@ -110,12 +78,11 @@ pub const UNPROTECTED: &[&str] = &[
 ///
 /// `WordContent::` was added 2026-08-08 for the same reason, and surfaced seven
 /// more files. The one that prompted it is
-/// `validation/utterance/underline.rs`, whose word-content loop ends in
+/// the former `validation/utterance/underline.rs`, whose word-content loop ended in
 /// `_ => {}` while a neighbouring module's docs described that same traversal
 /// as "exhaustive and correct". A word's contents are the same closed content
-/// vocabulary one level further in, and underline markers live THERE, so a
-/// blind spot at that level is a blind spot in the one scoped-marker family
-/// this repo has not yet unified.
+/// vocabulary one level further in. The shared markup observer now names
+/// each variant when deciding underline, CA delimiter and repetition roles.
 const CONTENT_ENUMS: &[&str] = &[
     "UtteranceContent::",
     "BracketedItem::",
@@ -149,8 +116,11 @@ pub struct CatchAll {
 /// measurement" shape `guard-silent-failure.sh` exists to refuse, so the type
 /// refuses it instead.
 enum Sweep {
-    /// Every candidate file was read, so the hits are exact.
+    /// Every candidate file was read, at least one, so the hits are exact.
     Measured(Vec<CatchAll>),
+    /// The walk succeeded but offered no Rust source outside tests. Not a
+    /// clean tree: nothing was measured, so "no catch-alls" would be vacuous.
+    NothingScanned,
     /// At least one file could not be read, so any count would be a FLOOR.
     ///
     /// [`TreeError`] rather than a local sum of the same cases. This module
@@ -167,6 +137,7 @@ impl Sweep {
     fn run(tree: &ReadTree) -> Self {
         let mut hits = Vec::new();
         let mut unreadable = Vec::new();
+        let mut scanned = 0usize;
 
         let files = match tree.files_under("crates") {
             Ok(files) => files,
@@ -186,61 +157,27 @@ impl Sweep {
             if as_str.contains("/tests/") || as_str.contains("/generated/") {
                 continue;
             }
-            match tree.read_to_string(&file) {
-                Ok(source) => hits.extend(scan(file, &source)),
+            match tree.read_text(&file) {
+                Ok(source) => {
+                    scanned += 1;
+                    hits.extend(scan(file, &source));
+                }
                 Err(err) => unreadable.push(err),
             }
         }
 
-        if unreadable.is_empty() {
-            hits.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
-            Self::Measured(hits)
-        } else {
-            Self::Incomplete(unreadable)
+        match (unreadable.is_empty(), scanned) {
+            (false, _) => Self::Incomplete(unreadable),
+            (true, 0) => Self::NothingScanned,
+            (true, _) => {
+                hits.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+                Self::Measured(hits)
+            }
         }
     }
 }
 
-/// Whether [`UNPROTECTED`] and the tree agree.
-///
-/// TWO variants, not a struct of two vectors plus an emptiness test. The
-/// predecessor could represent "drifted, with nothing in either direction",
-/// which means clean, so one fact had two spellings and a caller could read
-/// the wrong one. In the module whose entire job is refusing that shape, it
-/// was worth one more enum.
-pub enum Agreement {
-    /// The list names precisely the files carrying a catch-all.
-    Exact,
-    /// They disagree; at least one vector is non-empty by construction.
-    Drifted {
-        /// Carrying a catch-all but not listed: a NEW one, the regression.
-        appeared: Vec<RelPath>,
-        /// Listed but carrying none: a stale exemption to delete.
-        cleaned: Vec<RelPath>,
-    },
-}
-
-impl Agreement {
-    /// Compare the two sets, in both directions.
-    ///
-    /// Both sides are `&str`, so this is two `BTreeSet::difference` calls: a
-    /// sorted merge. The predecessor held one side as `BTreeSet<&RelPath>`,
-    /// which left the two directions spelled differently (`contains` one way,
-    /// a linear `any` with a manual `as_str` the other) for no reason beyond
-    /// the element types not matching.
-    fn between(listed: &BTreeSet<&str>, carrying: &BTreeSet<&str>) -> Self {
-        let own = |file: &&str| RelPath::new(file);
-        let appeared: Vec<RelPath> = carrying.difference(listed).map(own).collect();
-        let cleaned: Vec<RelPath> = listed.difference(carrying).map(own).collect();
-        if appeared.is_empty() && cleaned.is_empty() {
-            Self::Exact
-        } else {
-            Self::Drifted { appeared, cleaned }
-        }
-    }
-}
-
-/// Everything one run established: the sites, and whether the list agrees.
+/// Everything one run established: the sites, or why there are none to trust.
 ///
 /// This is the value `main` used to compute and throw away, so the tool built
 /// to enforce design rule 3 was itself an instance of "a total function
@@ -252,34 +189,28 @@ impl Agreement {
 pub enum Audit {
     /// The sweep failed, so no count from it means anything.
     Unmeasurable(Vec<TreeError>),
-    /// The tree was measured; `agreement` says whether the list matches.
-    Measured {
-        /// Every catch-all the sweep found, in path order.
-        hits: Vec<CatchAll>,
-        /// Whether those hits match [`UNPROTECTED`] in both directions.
-        agreement: Agreement,
-    },
+    /// The sweep read no source at all, so there is nothing to report on.
+    NothingScanned,
+    /// The tree was measured: every catch-all the sweep found, in path order.
+    Measured(Vec<CatchAll>),
 }
 
 impl Audit {
-    /// Sweep the tree and compare against [`UNPROTECTED`].
+    /// Sweep the tree.
     pub fn of(tree: &ReadTree) -> Self {
-        let hits = match Sweep::run(tree) {
-            Sweep::Incomplete(unreadable) => return Self::Unmeasurable(unreadable),
-            Sweep::Measured(hits) => hits,
-        };
-        let listed: BTreeSet<&str> = UNPROTECTED.iter().copied().collect();
-        let carrying: BTreeSet<&str> = hits.iter().map(|hit| hit.file.as_str()).collect();
-        let agreement = Agreement::between(&listed, &carrying);
-        Self::Measured { hits, agreement }
+        match Sweep::run(tree) {
+            Sweep::Incomplete(unreadable) => Self::Unmeasurable(unreadable),
+            Sweep::NothingScanned => Self::NothingScanned,
+            Sweep::Measured(hits) => Self::Measured(hits),
+        }
     }
 
     /// Every site found, for the renderer to list. Empty when unmeasurable,
     /// which is correct: there is nothing trustworthy to list.
     pub fn hits(&self) -> &[CatchAll] {
         match self {
-            Self::Unmeasurable(_) => &[],
-            Self::Measured { hits, .. } => hits,
+            Self::Unmeasurable(_) | Self::NothingScanned => &[],
+            Self::Measured(hits) => hits,
         }
     }
 
@@ -296,7 +227,7 @@ impl Audit {
     /// offer: a summary about one tree paired with evidence earned by another,
     /// reconstructed twenty lines from the type built to forbid it.
     pub fn outcome(&self, tree: &ReadTree) -> Outcome {
-        let (hits, agreement) = match self {
+        let hits = match self {
             Self::Unmeasurable(unreadable) => {
                 let mut out = format!(
                     "FAIL: {} file(s) could not be read, so any count is a FLOOR,\n\
@@ -309,45 +240,29 @@ impl Audit {
                 }
                 return Outcome::failed(out);
             }
-            Self::Measured { hits, agreement } => (hits, agreement),
-        };
-
-        let (appeared, cleaned) = match agreement {
-            Agreement::Exact => {
-                let files: BTreeSet<&str> = hits.iter().map(|hit| hit.file.as_str()).collect();
-                return tree.clean(format!(
-                    "content-enum catch-alls: {} across {} file(s); \
-                     all listed in UNPROTECTED",
-                    hits.len(),
-                    files.len()
-                ));
+            Self::NothingScanned => {
+                return Outcome::failed(
+                    "FAIL: the sweep read no Rust source under `crates/`, so a clean\n\
+                     verdict would mean nothing was measured."
+                        .to_owned(),
+                );
             }
-            Agreement::Drifted { appeared, cleaned } => (appeared, cleaned),
+            Self::Measured(hits) => hits,
         };
-
-        Outcome::failed(report([
-            listing(
-                &format!(
-                    "FAIL: {} file(s) gained a content-enum catch-all.\n\
-                     A `_ =>` over UtteranceContent or BracketedItem means a future\n\
-                     content variant compiles clean and answers wrong. List the arms\n\
-                     instead; design rule 3.",
-                    appeared.len()
-                ),
-                appeared,
+        let files: BTreeSet<&str> = hits.iter().map(|hit| hit.file.as_str()).collect();
+        if files.is_empty() {
+            return tree.clean("content-enum catch-alls: none".to_owned());
+        }
+        Outcome::failed(report([listing(
+            &format!(
+                "FAIL: {} file(s) carry a content-enum catch-all.\n\
+                 A `_ =>` over UtteranceContent or BracketedItem means a future\n\
+                 content variant compiles clean and answers wrong. List the arms\n\
+                 instead; design rule 3.",
+                files.len()
             ),
-            listing(
-                &format!(
-                    "FAIL: {} file(s) are listed as unprotected but carry no catch-all.\n\
-                     Delete them from UNPROTECTED in the commit that cleaned them, and\n\
-                     add `#![deny(clippy::wildcard_enum_match_arm)]` so the compiler\n\
-                     keeps them clean. A list that outlives its entries becomes a\n\
-                     permanent exemption.",
-                    cleaned.len()
-                ),
-                cleaned,
-            ),
-        ]))
+            files,
+        )]))
     }
 }
 
@@ -456,8 +371,7 @@ pub struct CatchAllGate;
 ///
 /// The reason is this file's own sweep: a literal containing a content-enum
 /// name inside a `match` block, beside a `_ =>` line at depth 1, would be a
-/// hit in THIS file, which is not listed in [`UNPROTECTED`], so the gate would
-/// fail on the live tree. A probe that breaks its own gate is worse than no
+/// hit in THIS file, so the gate would fail on the live tree. A probe that breaks its own gate is worse than no
 /// probe. With the enum named by a parameter and substituted after formatting,
 /// no such substring exists here.
 ///
@@ -512,27 +426,14 @@ const UNPROVEN: &[UnprovenRule] = &[
         "SCOPE: everything outside `crates/`",
         "A LIVE HOLE, not a probe gap. `spec/`, `apps/`, `xtask/` and the root \
          `tests/` are never swept, and `spec/runtime-tools/src/bin/ca_census.rs` \
-         carries real catch-alls today while the gate reports Exact. The \
-         ratchet's finish line, `UNPROTECTED` empty, is reachable with those \
-         still live. The fix is a code change, not a probe.",
-    ),
-    UnprovenRule::new(
-        "VACUITY: nothing asserts the sweep read any FILE",
-        "Half of this closed when a clean verdict began requiring an \
-         `Examined`: a sweep that read nothing at all can no longer report \
-         clean, and every clean summary now prints what was examined, so \
-         `0 across 0 file(s)` no longer reads like a working sweep. What is \
-         still missing is a FLOOR. Enumerating `crates/` counts as one \
-         examination whether it offers 812 files or none, so a sweep that \
-         reaches no file still passes, and the gate is saved today only by \
-         `UNPROTECTED` being non-empty, which makes an empty sweep fail as \
-         thirteen stale entries. The floor is a code change, not a probe.",
+         carries real catch-alls today while the gate reports clean. The \
+         fix is a code change, not a probe.",
     ),
     UnprovenRule::new(
         "a BOUND wildcard (`_other =>`) is a catch-all the scan cannot see",
-        "A real weakness in the detection rule, not merely an unprobed one. It \
-         is what makes the stale-exemption probe expressible at all, and it is \
-         why that probe can clear a file without deleting its arm.",
+        "A real weakness in the detection rule, not merely an unprobed one. \
+         Clippy's `wildcard_enum_match_arm`, denied in the workspace lint \
+         table, does see it; the gap closes when Clippy runs in the gate.",
     ),
 ];
 
@@ -595,14 +496,11 @@ impl Gate for CatchAllGate {
             },
         )
         .refusing(
-            "a listed file that no longer carries a catch-all",
-            "permanent exemption",
+            "the swept directory is present but offers no source",
+            "read no Rust source",
             |edit| {
-                edit.replace_once(
-                    "crates/talkbank-parser-tests/src/bin/generate_golden_words.rs",
-                    "                    _ => {}",
-                    "                    _other => {}",
-                )
+                edit.hide_files_under("crates");
+                Ok(())
             },
         )
         .refusing(
@@ -681,6 +579,14 @@ mod tests {
     /// some other enum does not implicate the outer content match, which is
     /// the distinction the fixed-window predecessor got wrong on 16 of 41
     /// reported sites.
+    /// Guards: Nested match fallback cannot implicate an exhaustive outer content match.
+    /// Kind: boundary
+    /// Not a type: The source scanner retains balanced block/depth observations before classifying
+    ///   match arms. That lexical admission cannot decide its own source-pattern oracle; raw syntax
+    ///   remains external input to the gate. The supplied source with an inner Kind wildcard must
+    ///   produce no outer UtteranceContent hit.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn an_inner_matchs_catch_all_does_not_implicate_the_outer_block() {
         let source = r#"
@@ -704,6 +610,14 @@ fn outer(item: &UtteranceContent) -> usize {
     /// SURVIVES: behaviour. The arm-text predicate is line-anchored so a
     /// binding pattern such as `Some(_) =>` stays exhaustive; that anchoring
     /// is a property of the string scan, not of any type.
+    /// Guards: An underscore inside a binding pattern cannot be treated as a wildcard arm.
+    /// Kind: boundary
+    /// Not a type: The source scanner retains balanced block/depth observations before classifying
+    ///   match arms. That lexical admission cannot decide its own source-pattern oracle; raw syntax
+    ///   remains external input to the gate. The raw underscore/Some/Self arm spellings must
+    ///   distinguish actual catch-all from nested binding use.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn a_binding_underscore_is_not_a_catch_all() {
         assert!(has_catch_all("    _ => todo!(),"));

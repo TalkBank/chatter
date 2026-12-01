@@ -9,7 +9,10 @@
 
 use super::super::WriteChat;
 use super::relation_type::GrammaticalRelationType;
-use crate::alignment::indices::{GraHeadRef, SemanticWordIndex1, SemanticWordIndexError};
+use crate::ErrorCode;
+use crate::alignment::indices::{
+    GraDigitRejection, GraHeadRef, GraIndexRejection, SemanticWordIndex1, SemanticWordIndexError,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talkbank_derive::{SemanticEq, SpanShift};
@@ -78,19 +81,19 @@ use talkbank_derive::{SemanticEq, SpanShift};
 ///
 /// - [Universal Dependencies](https://universaldependencies.org/)
 /// - [CHAT Manual: Grammatical Relations](https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier)
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
 pub struct GrammaticalRelation {
-    /// Index of this word in %mor tier chunks (1-indexed)
+    /// Position of this word in the %mor tier chunks (1-indexed).
     ///
-    /// Note: This is 1-indexed (1, 2, 3, ...), not 0-indexed!
-    /// Index 0 is reserved for ROOT in the head field.
-    pub index: usize,
+    /// Zero is unrepresentable: it is meaningful only as a ROOT head. The
+    /// wire form is the plain positive integer.
+    index: SemanticWordIndex1,
 
-    /// Head index (index of parent word, 0 = ROOT)
-    ///
-    /// - 0 means this word is the root of the sentence
-    /// - Otherwise, points to the index of the parent word
-    pub head: usize,
+    /// The parent: the virtual ROOT (authored and serialized as `0`) or
+    /// another word's 1-indexed position.
+    head: GraHeadRef,
 
     /// Relation type (e.g., "NSUBJ", "OBJ", "ROOT", "DET", "PUNCT")
     ///
@@ -105,16 +108,22 @@ pub struct GrammaticalRelation {
     /// The label is `HEAD` or `HEAD-SUBTYPE`. The model stores it as
     /// a checked lexical token; the closed head vocabulary is enforced by validation
     /// (`E761`), never at construction.
-    pub relation: GrammaticalRelationType,
+    relation: GrammaticalRelationType,
 }
 
 impl GrammaticalRelation {
     /// Creates a new grammatical relation (index|head|relation).
     ///
-    /// This constructor performs no structural validation on index sequences or
-    /// tree shape. Those checks are handled by `%gra` tier validators where the
-    /// full relation list is available.
-    pub fn new(index: usize, head: usize, relation: GrammaticalRelationType) -> Self {
+    /// Each field arrives already admitted: a positive dependent position, a
+    /// ROOT-or-word head and a lexically checked label. Sequence and tree
+    /// shape are tier-level facts, checked by the `%gra` validators where
+    /// the full relation list is available.
+    #[must_use]
+    pub const fn new(
+        index: SemanticWordIndex1,
+        head: GraHeadRef,
+        relation: GrammaticalRelationType,
+    ) -> Self {
         Self {
             index,
             head,
@@ -147,33 +156,146 @@ impl GrammaticalRelation {
     /// report exactly that one label defect, not a cascade of "and also this
     /// tier has no root". Recognizing the label costs nothing and keeps the
     /// diagnostic pointed at the thing the transcriber has to fix.
+    #[must_use]
     pub fn is_root(&self) -> bool {
         // Structural root: head points to self
-        self.head == self.index
+        self.head == GraHeadRef::Word(self.index)
             // OR labeled as ROOT/INCROOT (even if head != self)
             || matches!(self.relation.as_str(), "ROOT" | "INCROOT")
     }
 
-    /// Classify the `head` field as either ROOT (authored as `0`) or a
-    /// reference to another word position.
+    /// Checked construction from authored numbers, `0` as a head meaning ROOT.
     ///
-    /// Prefer this accessor over raw `head == 0` comparisons: the enum
-    /// return forces callers to handle both cases explicitly, which
-    /// matches the "avoid boolean blindness" rule and makes hover /
-    /// graph-edge code self-documenting.
-    pub fn head_ref(&self) -> GraHeadRef {
-        GraHeadRef::from_raw(self.head)
+    /// For producers that hold plain numbers (a tagger's output, a test
+    /// table). A zero dependent index is refused; it cannot be represented.
+    pub fn from_numbers(
+        index: u32,
+        head: u32,
+        relation: GrammaticalRelationType,
+    ) -> Result<Self, SemanticWordIndexError> {
+        Ok(Self::new(
+            SemanticWordIndex1::new(index)?,
+            GraHeadRef::from_raw(head),
+            relation,
+        ))
     }
 
-    /// Return the dependent's position as a [`SemanticWordIndex1`].
-    ///
-    /// Returns an error if `index == 0`, which is not a valid dependent
-    /// position (0 is reserved for the ROOT marker on `head`). Public model
-    /// construction or deserialization can supply zero; the tree-sitter parser
-    /// rejects it before constructing a relation. This conversion retains the
-    /// check for callers without that parser-origin guarantee.
-    pub fn index_as_semantic(&self) -> Result<SemanticWordIndex1, SemanticWordIndexError> {
-        SemanticWordIndex1::new(self.index)
+    /// The dependent's 1-indexed position.
+    #[inline]
+    #[must_use]
+    pub const fn index(&self) -> SemanticWordIndex1 {
+        self.index
+    }
+
+    /// The parent: ROOT or another word's position.
+    #[inline]
+    #[must_use]
+    pub const fn head(&self) -> GraHeadRef {
+        self.head
+    }
+
+    /// The relation label.
+    #[inline]
+    #[must_use]
+    pub const fn relation(&self) -> &GrammaticalRelationType {
+        &self.relation
+    }
+
+    /// Take the label, consuming the relation.
+    #[inline]
+    #[must_use]
+    pub fn into_relation(self) -> GrammaticalRelationType {
+        self.relation
+    }
+}
+
+/// One `%gra` numeric field was not admitted.
+///
+/// Both parser backends admit the two numeric fields through
+/// [`GraNumberFields::admit`] and report this rejection at their own source
+/// location, so the code, message and numeric range are the same for both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GraFieldRejection {
+    /// The dependent index.
+    Index(GraIndexRejection),
+    /// The head; zero is ROOT, so only unreadable digits are refused.
+    Head(GraDigitRejection),
+}
+
+impl GraFieldRejection {
+    /// The diagnostic code: a zero index is `InvalidGrammarIndex` (E709), an
+    /// unreadable index `MalformedGrammarRelation` (E708) and an unreadable
+    /// head `UnexpectedGrammarNode` (E710).
+    #[must_use]
+    pub const fn code(self) -> ErrorCode {
+        match self {
+            Self::Index(GraIndexRejection::Zero) => ErrorCode::InvalidGrammarIndex,
+            Self::Index(GraIndexRejection::Digits(_)) => ErrorCode::MalformedGrammarRelation,
+            Self::Head(GraDigitRejection::NotDigits | GraDigitRejection::Overflow) => {
+                ErrorCode::UnexpectedGrammarNode
+            }
+        }
+    }
+
+    /// The refused field's text, of the relation's `index` and `head`.
+    #[must_use]
+    pub const fn field_text<'text>(self, index: &'text str, head: &'text str) -> &'text str {
+        match self {
+            Self::Index(_) => index,
+            Self::Head(_) => head,
+        }
+    }
+
+    /// How to repair the refused field.
+    #[must_use]
+    pub const fn suggestion(self) -> &'static str {
+        match self {
+            Self::Index(GraIndexRejection::Zero) => "Index must start at 1 for the first word",
+            Self::Index(GraIndexRejection::Digits(_)) => "Index must be 1, 2, 3, ... (1-indexed)",
+            Self::Head(GraDigitRejection::NotDigits | GraDigitRejection::Overflow) => {
+                "Head must be 0 (ROOT) or a valid word index"
+            }
+        }
+    }
+
+    /// The diagnostic message for the refused field's `text`.
+    #[must_use]
+    pub fn message(self, text: &str) -> String {
+        match self {
+            Self::Index(GraIndexRejection::Zero) => {
+                "Index cannot be 0 (indices are 1-indexed)".to_string()
+            }
+            Self::Index(GraIndexRejection::Digits(digits)) => {
+                format!("Invalid index '{text}': must be a positive integer ({digits})")
+            }
+            Self::Head(digits) => {
+                format!("Invalid head '{text}': must be a non-negative integer ({digits})")
+            }
+        }
+    }
+}
+
+/// The admitted numeric fields of one `index|head|LABEL` relation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GraNumberFields {
+    /// The dependent position.
+    pub index: SemanticWordIndex1,
+    /// The parent.
+    pub head: GraHeadRef,
+}
+
+impl GraNumberFields {
+    /// Admit the index and head digits, index first.
+    pub fn admit(index: &str, head: &str) -> Result<Self, GraFieldRejection> {
+        let index = SemanticWordIndex1::admit_digits(index).map_err(GraFieldRejection::Index)?;
+        let head = GraHeadRef::admit_digits(head).map_err(GraFieldRejection::Head)?;
+        Ok(Self { index, head })
+    }
+
+    /// The relation these fields head, with its admitted `relation` label.
+    #[must_use]
+    pub const fn with_relation(self, relation: GrammaticalRelationType) -> GrammaticalRelation {
+        GrammaticalRelation::new(self.index, self.head, relation)
     }
 }
 
@@ -184,9 +306,9 @@ impl WriteChat for GrammaticalRelation {
     /// rebase indices.
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         {
-            crate::model::WriteChat::write_chat(&self.index, w)?;
+            crate::model::WriteChat::write_chat(&self.index.get(), w)?;
             w.write_str("|")?;
-            crate::model::WriteChat::write_chat(&self.head, w)?;
+            crate::model::WriteChat::write_chat(&self.head.as_raw(), w)?;
             w.write_str("|")?;
             crate::model::WriteChat::write_chat(&self.relation, w)
         }
@@ -200,77 +322,57 @@ impl std::fmt::Display for GrammaticalRelation {
     }
 }
 
+/// Build a relation from authored numbers for in-crate test setup.
+///
+/// Fails on a zero index or a non-lexical label: both are fixture mistakes.
+#[cfg(test)]
+pub fn test_relation(
+    index: u32,
+    head: u32,
+    label: &str,
+) -> Result<GrammaticalRelation, Box<dyn std::error::Error>> {
+    Ok(GrammaticalRelation::from_numbers(
+        index,
+        head,
+        label
+            .try_into()
+            .map_err(|error| format!("lexical label: {error:?}"))?,
+    )
+    .map_err(|error| format!("test index is positive: {error:?}"))?)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::test_relation as relation;
 
-    /// Constructor stores index, head, and relation as provided.
-    ///
-    /// This guards the basic data contract before tree-level validation.
+    /// Guards: Root classification covers a head-zero ROOT, the retired INCROOT label (so a file
+    ///   carrying it reports one label defect rather than also "no ROOT"), a self-headed FLAT
+    ///   structural root, and leaves an ordinary NSUBJ edge a non-root.
+    /// Kind: policy
+    /// Not a type: Indices and head are typed; which labels and shapes count as a tree root is a
+    ///   corpus convention chosen here, not a representational fact.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn test_grammatical_relation_new() {
-        let rel = GrammaticalRelation::new(1, 2, "NSUBJ".try_into().unwrap());
-        assert_eq!(rel.index, 1);
-        assert_eq!(rel.head, 2);
-        assert_eq!(rel.relation.as_str(), "NSUBJ");
-        assert!(!rel.is_root());
+    fn root_classification_policy() -> Result<(), Box<dyn std::error::Error>> {
+        assert!(relation(2, 0, "ROOT")?.is_root());
+        assert!(relation(1, 0, "INCROOT")?.is_root());
+        assert!(relation(6, 6, "FLAT")?.is_root());
+        assert!(!relation(1, 2, "NSUBJ")?.is_root());
+        Ok(())
     }
 
-    /// Canonical `ROOT` label is recognized as root status.
-    ///
-    /// The test keeps UD-style root behavior explicit.
+    /// Guards: An edge emits the exact `index|head|LABEL` triple, with ROOT written as `0`.
+    /// Kind: wire
+    /// Not a type: The CHAT byte form of a typed head is an external format; ROOT's `0`
+    ///   spelling exists only on the wire.
+    /// State: none
+    /// Concurrency: none
     #[test]
-    fn test_grammatical_relation_root() {
-        let rel = GrammaticalRelation::new(2, 0, "ROOT".try_into().unwrap());
-        assert_eq!(rel.index, 2);
-        assert_eq!(rel.head, 0);
-        assert_eq!(rel.relation.as_str(), "ROOT");
-        assert!(rel.is_root());
-    }
-
-    /// `INCROOT` is still treated as a root marker for tree-shape purposes.
-    ///
-    /// The label is retired and validation rejects it (`E761`); recognizing
-    /// its tree role anyway is what keeps a file carrying one from reporting
-    /// a spurious "no ROOT" alongside the real defect. See `is_root`.
-    #[test]
-    fn test_grammatical_relation_incroot() {
-        let rel = GrammaticalRelation::new(1, 0, "INCROOT".try_into().unwrap());
-        assert_eq!(rel.index, 1);
-        assert_eq!(rel.head, 0);
-        assert_eq!(rel.relation.as_str(), "INCROOT");
-        assert!(rel.is_root()); // INCROOT should be recognized as a valid root
-    }
-
-    /// Self-referential edges are treated as structural roots.
-    ///
-    /// This preserves compatibility with non-standard but common corpus data.
-    #[test]
-    fn test_grammatical_relation_structural_root() {
-        // Self-referential relation with non-ROOT label (e.g., FLAT)
-        let rel = GrammaticalRelation::new(6, 6, "FLAT".try_into().unwrap());
-        assert_eq!(rel.index, 6);
-        assert_eq!(rel.head, 6);
-        assert_eq!(rel.relation.as_str(), "FLAT");
-        assert!(rel.is_root()); // Self-referential = structural root
-    }
-
-    /// Non-self, non-root-labeled edges must not be treated as roots.
-    ///
-    /// This keeps dependent edges distinct from sentence roots.
-    #[test]
-    fn test_grammatical_relation_not_root() {
-        let rel = GrammaticalRelation::new(1, 2, "NSUBJ".try_into().unwrap());
-        assert!(!rel.is_root()); // Neither self-referential nor ROOT/INCROOT
-    }
-
-    /// `%gra` relation display uses `index|head|relation` form.
-    ///
-    /// The test covers the shared `WriteChat` path used by tier serialization.
-    #[test]
-    fn test_grammatical_relation_chat_format() {
+    fn chat_format_writes_root_as_zero() -> Result<(), Box<dyn std::error::Error>> {
         use crate::model::WriteChat;
-        let rel = GrammaticalRelation::new(3, 2, "OBJ".try_into().unwrap());
-        assert_eq!(rel.to_chat_string(), "3|2|OBJ");
+        assert_eq!(relation(3, 2, "OBJ")?.to_chat_string(), "3|2|OBJ");
+        assert_eq!(relation(2, 0, "ROOT")?.to_chat_string(), "2|0|ROOT");
+        Ok(())
     }
 }

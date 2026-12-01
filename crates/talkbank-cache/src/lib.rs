@@ -1,16 +1,3 @@
-// Unit-test modules: panic-family clippy lints relaxed by policy
-// (see the workspace [lints] table for the production deny).
-#![cfg_attr(
-    test,
-    allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::todo,
-        clippy::unimplemented,
-    )
-)]
 #![cfg_attr(docsrs, feature(doc_cfg, doc_auto_cfg))]
 #![deny(missing_docs)]
 //! SQLite-backed validation and roundtrip cache for CHAT workflows.
@@ -70,8 +57,8 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 mod error;
 mod trait_def;
@@ -110,9 +97,6 @@ pub use trait_def::{
 };
 pub use types::{CacheIdentity, CacheStats, DatabaseFile, StorageStats};
 pub use version_prune::{SpaceReclaimed, VacuumSkipped, VersionPruneOutcome, VersionPruneReport};
-
-/// Backward-compatible alias. Prefer `CachePool` in new code.
-pub type UnifiedCache = CachePool;
 
 /// Compiles this crate's README so its examples cannot rot.
 ///

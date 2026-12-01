@@ -259,6 +259,24 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    // Test concurrency report-destination-staged-isolation: unique roots isolate directory
+    // mutations. Races are deterministic mutations between admission and publication; no timing or
+    // shared fixture is needed. The /dev/null contract is Unix-only and uses the discard device
+    // without changing its metadata.
+
+    // Test state report-destination-staged-state: every regular-file contract owns a unique
+    // TempDir with actual staged files, handles, hard links or symlinks needed by its
+    // identity/publication claim. The device contract opens the real /dev/null stream only.
+
+    /// Guards: Report admission cannot overwrite a source that moved after its handle was retained.
+    /// Kind: contract
+    /// Not a type: StagedReportDestination carries admitted regular/stream state and retained
+    ///   existing-file identity. ReportWriter must finish before PendingPublication can consume a
+    ///   stage. Mutable external directory entries can change after those admissions and need
+    ///   re-observation at publication. The actual renamed original file must still trigger
+    ///   SourceAlias while replacement bytes at its old path do not hide its identity.
+    /// State: [report-destination-staged-state]
+    /// Concurrency: [report-destination-staged-isolation]
     #[test]
     fn retained_source_identity_survives_path_replacement() {
         let dir = tempfile::tempdir().unwrap();
@@ -275,6 +293,15 @@ mod tests {
         assert_eq!(std::fs::read_to_string(moved).unwrap(), "retained source");
     }
 
+    /// Guards: Report outputs cannot alias through path normalization or existing hard links.
+    /// Kind: contract
+    /// Not a type: StagedReportDestination carries admitted regular/stream state and retained
+    ///   existing-file identity. ReportWriter must finish before PendingPublication can consume a
+    ///   stage. Mutable external directory entries can change after those admissions and need
+    ///   re-observation at publication. The actual dot-spelling new names and two hard-linked names
+    ///   must be refused while an independent new destination remains admissible.
+    /// State: [report-destination-staged-state]
+    /// Concurrency: [report-destination-staged-isolation]
     #[test]
     fn staged_outputs_refuse_shared_new_names_and_existing_identity() {
         let dir = tempfile::tempdir().unwrap();
@@ -301,6 +328,15 @@ mod tests {
         writer.finish().unwrap()
     }
 
+    /// Guards: Abandoning a staged regular report cleans only its private temporary file.
+    /// Kind: contract
+    /// Not a type: StagedReportDestination carries admitted regular/stream state and retained
+    ///   existing-file identity. ReportWriter must finish before PendingPublication can consume a
+    ///   stage. Mutable external directory entries can change after those admissions and need
+    ///   re-observation at publication. Actual absent and existing destinations must preserve their
+    ///   original state and final directory population after the stage drops.
+    /// State: [report-destination-staged-state]
+    /// Concurrency: [report-destination-staged-isolation]
     #[test]
     fn stage_and_abandon_never_changes_final_path() {
         let dir = tempfile::tempdir().unwrap();
@@ -317,6 +353,15 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
+    /// Guards: A new external destination appearing after staging is preserved.
+    /// Kind: contract
+    /// Not a type: StagedReportDestination carries admitted regular/stream state and retained
+    ///   existing-file identity. ReportWriter must finish before PendingPublication can consume a
+    ///   stage. Mutable external directory entries can change after those admissions and need
+    ///   re-observation at publication. The actual other-writer file created between admission and
+    ///   publication must cause refusal and retain its exact bytes.
+    /// State: [report-destination-staged-state]
+    /// Concurrency: [report-destination-staged-isolation]
     #[test]
     fn new_destination_race_refuses_without_clobber() {
         let dir = tempfile::tempdir().unwrap();
@@ -327,6 +372,15 @@ mod tests {
         assert_eq!(std::fs::read_to_string(path).unwrap(), "other writer");
     }
 
+    /// Guards: Replacing an admitted existing destination invalidates its publication authority.
+    /// Kind: contract
+    /// Not a type: StagedReportDestination carries admitted regular/stream state and retained
+    ///   existing-file identity. ReportWriter must finish before PendingPublication can consume a
+    ///   stage. Mutable external directory entries can change after those admissions and need
+    ///   re-observation at publication. The actual renamed old file and new other-writer inode must
+    ///   trigger refusal without changing the other writer's bytes.
+    /// State: [report-destination-staged-state]
+    /// Concurrency: [report-destination-staged-isolation]
     #[test]
     fn replaced_destination_identity_refuses_publication() {
         let dir = tempfile::tempdir().unwrap();
@@ -339,6 +393,16 @@ mod tests {
         assert_eq!(std::fs::read_to_string(path).unwrap(), "other writer");
     }
 
+    /// Guards: Report publication replaces the selected directory entry without mutating sibling
+    ///   links.
+    /// Kind: contract
+    /// Not a type: StagedReportDestination carries admitted regular/stream state and retained
+    ///   existing-file identity. ReportWriter must finish before PendingPublication can consume a
+    ///   stage. Mutable external directory entries can change after those admissions and need
+    ///   re-observation at publication. The actual report destination must receive new report bytes
+    ///   while its hard-linked sibling retains the old report.
+    /// State: [report-destination-staged-state]
+    /// Concurrency: [report-destination-staged-isolation]
     #[test]
     fn publication_replaces_one_name_without_mutating_sibling_hard_link() {
         let dir = tempfile::tempdir().unwrap();
@@ -352,6 +416,16 @@ mod tests {
     }
 
     #[cfg(unix)]
+    /// Guards: Symlink admission retains target selection and refuses a later dangling target.
+    /// Kind: contract
+    /// Not a type: StagedReportDestination carries admitted regular/stream state and retained
+    ///   existing-file identity. ReportWriter must finish before PendingPublication can consume a
+    ///   stage. Mutable external directory entries can change after those admissions and need
+    ///   re-observation at publication. The actual symlink must remain a link through successful
+    ///   target replacement, and deletion of that target must make subsequent admission fail
+    ///   without recreation.
+    /// State: [report-destination-staged-state]
+    /// Concurrency: [report-destination-staged-isolation]
     #[test]
     fn existing_symlink_targets_are_preserved_and_dangling_links_refused() {
         let dir = tempfile::tempdir().unwrap();
@@ -368,6 +442,15 @@ mod tests {
     }
 
     #[cfg(unix)]
+    /// Guards: An admitted device destination preserves streaming output semantics.
+    /// Kind: contract
+    /// Not a type: StagedReportDestination carries admitted regular/stream state and retained
+    ///   existing-file identity. ReportWriter must finish before PendingPublication can consume a
+    ///   stage. Mutable external directory entries can change after those admissions and need
+    ///   re-observation at publication. The actual /dev/null writer must carry Stream publication
+    ///   and complete write finish and publish without regular-file replacement.
+    /// State: [report-destination-staged-state]
+    /// Concurrency: [report-destination-staged-isolation]
     #[test]
     fn device_output_remains_a_stream() {
         let admitted = StagedReportDestination::admit(Path::new("/dev/null"), []).unwrap();

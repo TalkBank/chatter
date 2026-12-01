@@ -1,15 +1,29 @@
 //! Counting classification must not remove authored MOR/GRA chunks.
 
 use talkbank_parser::TreeSitterParser;
-use talkbank_parser_tests::{repo_paths::workspace_root, test_error::strict_parse};
+use talkbank_parser_tests::repo_paths::workspace_root;
 
+/// Guards: Punctuation classification retains actual MOR clitic and GRA chunk positions
+/// Kind: policy
+/// Not a type: Canonical ChatFixture retains its actual source and completed clean native parse.
+///   Existing morphology chunks and domain-specific graph indices distinguish lexical counting from
+///   retained dependency positions. The test borrows those immutable artifacts.  The independent
+///   reference contains cm/comma punct/tag and lexical witnesses. Actual classifier output and
+///   terminator-inclusive chunk cardinality must agree with the unchanged parsed graph. Typed
+///   positions cannot choose these source-specific spelling and membership semantics.
+/// State: [spec-registry-inputs]
+/// Concurrency: [spec-registry-inputs-isolation]
 #[test]
 fn reference_punctuation_classification_preserves_dependency_chunks() {
-    let source =
-        std::fs::read_to_string(workspace_root().join("corpus/reference/word-features/1082.cha"))
-            .expect("authored punctuation reference");
+    let corpus =
+        talkbank_parser_tests::chat_corpus::ChatCorpus::reference().expect("reference corpus");
+    let fixture = corpus
+        .fixture(&workspace_root().join("corpus/reference/word-features/morphology-partitions.cha"))
+        .expect("authored punctuation reference");
     let parser = TreeSitterParser::new().expect("parser");
-    let file = strict_parse(parser.parse_chat_file(&source)).expect("reference parses");
+    let file = fixture
+        .parsed_tree_sitter(&parser)
+        .expect("reference parses");
     let mut comma = 0;
     let mut punctuation = 0;
     let mut lexical = 0;

@@ -1,32 +1,84 @@
 //! Reference-mode lexical evidence is advisory, not speaker-identity authority.
 
-use talkbank_model::{ChatFile, SpeakerCode};
+use talkbank_model::{ErrorFreeChatFile, SpeakerCode};
 use talkbank_parser::TreeSitterParser;
-use talkbank_parser_tests::{repo_paths::workspace_root, test_error::strict_parse};
+use talkbank_parser_tests::{repo_paths::workspace_root, test_error::strict_valid};
 use talkbank_transform::speaker_id::{
     ConfidenceMargin, ConfidenceThreshold, ParseConfidenceThresholdError,
     RecordedSpeakerIdentificationAttempt, SpeakerIdError, apply_mapping_chat, identify_mapping,
     parse_mapping_spec,
 };
 
-fn reference(parser: &TreeSitterParser, fixture: &str) -> ChatFile {
-    let source = std::fs::read_to_string(workspace_root().join("corpus/reference").join(fixture))
-        .expect("canonical reference CHAT");
-    strict_parse(parser.parse_chat_file(&source)).expect("reference syntax")
+/// One source identity and its immutable admitted native model.
+struct ReferenceFixture {
+    path: &'static str,
+    model: std::sync::OnceLock<ErrorFreeChatFile<talkbank_model::validation::ValidChatFile>>,
 }
 
+impl ReferenceFixture {
+    const fn new(path: &'static str) -> Self {
+        Self {
+            path,
+            model: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn document(
+        &self,
+        parser: &TreeSitterParser,
+    ) -> &ErrorFreeChatFile<talkbank_model::validation::ValidChatFile> {
+        self.model.get_or_init(|| {
+            let source =
+                std::fs::read_to_string(workspace_root().join("corpus/reference").join(self.path))
+                    .expect("canonical reference CHAT");
+            strict_valid(parser.parse_chat_file(&source)).expect("reference syntax")
+        })
+    }
+}
+
+static BASIC: ReferenceFixture = ReferenceFixture::new("core/basic-conversation.cha");
+static SPEAKER_INFO: ReferenceFixture = ReferenceFixture::new("core/headers-speaker-info.cha");
+static CHINESE_ADULT: ReferenceFixture =
+    ReferenceFixture::new("audio/chinese-adult-conversation.cha");
+static PHONOLOGICAL: ReferenceFixture = ReferenceFixture::new("annotation/groups-phonological.cha");
+static SEPARATORS: ReferenceFixture = ReferenceFixture::new("content/separators.cha");
+static CHINESE: ReferenceFixture = ReferenceFixture::new("languages/zho-conversation.cha");
+
+// Test concurrency talkbank-parser-tests-speaker-identification-corpus-isolation: onceLock
+// serializes each immutable source admission. Local models and wire observations have no shared
+// mutable state. Real file adapters own unique temporary destinations and run sequentially.
+
+// Test state talkbank-parser-tests-speaker-identification-corpus-state: canonical admitted source
+// models are immutable process snapshots. Authored response/context JSON and fixed recorded times
+// are local values. Only context-file reading and override persistence use real owned temporary
+// files. No network provider is called.
+
+///
+/// Guards: Admitted speaker advice preserves pending status and consistent adult roles
+/// Kind: wire
+/// Not a type: ReferenceFixture retains the source identity and shares its immutable
+///   ErrorFreeChatFile admission. RankedDonors carries completed counted evidence. Consuming
+///   assess/reassess produces ConfidenceMatch<AcceptedConfidence> or
+///   ConfidenceMatch<RefusedConfidence>, retaining the actual threshold. Accepted recording and
+///   automatic overrides require the accepted state, while pending recording requires the refused
+///   state. Actual authored response JSON must preserve confirmed/uncertain tags, reject
+///   unsupported or inconsistent roles, and derive exact single/shared adult mappings and
+///   provenance. Closed AdultLayout now binds fixture cardinality and expected actions and every
+///   adult role is inspected.
+/// State: [talkbank-parser-tests-speaker-identification-corpus-state]
+/// Concurrency: [talkbank-parser-tests-speaker-identification-corpus-isolation]
 #[test]
 fn reference_speaker_advice_requires_pending_review_and_consistent_roles() {
     use talkbank_transform::adjudication::PendingKindData;
     use talkbank_transform::speaker_id::judgment::{
-        CURRENT_PROMPT_VERSION, ConsumeError, HolisticJudgment, ProvenanceMeta, SampleBudget,
+        CURRENT_PROMPT_VERSION, HolisticJudgment, ProvenanceMeta, SampleBudget,
         judgment_to_pending, sample_session,
     };
     use talkbank_transform::speaker_id::{
         DecisionEngine, EndpointUrl, ModelId, PromptVersion, SpeakerAction,
     };
     let parser = TreeSitterParser::new().expect("parser");
-    let chat = reference(&parser, "core/basic-conversation.cha");
+    let chat = BASIC.document(&parser);
     let anchor = chat
         .utterances()
         .next()
@@ -35,7 +87,7 @@ fn reference_speaker_advice_requires_pending_review_and_consistent_roles() {
         .speaker
         .clone();
     let samples = sample_session(
-        &chat,
+        chat,
         &anchor,
         SampleBudget {
             head: 1,
@@ -70,7 +122,7 @@ fn reference_speaker_advice_requires_pending_review_and_consistent_roles() {
         let judgment: HolisticJudgment =
             serde_json::from_value(wire).expect("recognized response tag");
         assert!(matches!(
-            (&judgment.sample_type, sample_type),
+            (judgment.sample_type(), sample_type),
             (
                 talkbank_transform::speaker_id::SampleTypeVerdict::Confirmed,
                 "confirmed"
@@ -79,8 +131,7 @@ fn reference_speaker_advice_requires_pending_review_and_consistent_roles() {
                 "uncertain"
             )
         ));
-        let pending = judgment_to_pending("reference-control", &judgment, &meta, timestamp)
-            .expect("recognized advice remains pending");
+        let pending = judgment_to_pending("reference-control", &judgment, &meta, timestamp);
         assert!(matches!(
             pending.data,
             PendingKindData::SpeakerIdLowConfidence { .. }
@@ -97,22 +148,29 @@ fn reference_speaker_advice_requires_pending_review_and_consistent_roles() {
                 .contains("expected confirmed | uncertain | corrected:<type>")
         );
     }
+    #[derive(Clone, Copy)]
+    enum AdultLayout {
+        One,
+        Shared,
+    }
     for (role, tag) in [
         ("INV", "Investigator"),
         ("SLP", "Therapist"),
         ("MOT", "Mother"),
         ("FAT", "Father"),
     ] {
-        for shared_role in [false, true] {
+        for layout in [AdultLayout::One, AdultLayout::Shared] {
+            let (adults, first_action): (&[usize], _) = match layout {
+                AdultLayout::One => (&[1], SpeakerAction::Drop),
+                AdultLayout::Shared => (&[0, 1], SpeakerAction::Rename),
+            };
             let mut wire = base.clone();
-            wire["adult_roles"][codes[1]] = role.into();
-            if shared_role {
-                wire["speaker_mapping"][codes[0]] = "adult".into();
-                wire["adult_roles"][codes[0]] = role.into();
+            for index in adults {
+                wire["speaker_mapping"][codes[*index]] = "adult".into();
+                wire["adult_roles"][codes[*index]] = role.into();
             }
             let judgment: HolisticJudgment = serde_json::from_value(wire).expect("response wire");
-            let entry = judgment_to_pending("reference-control", &judgment, &meta, timestamp)
-                .expect("consistent advice yields pending review");
+            let entry = judgment_to_pending("reference-control", &judgment, &meta, timestamp);
             assert_eq!(entry.engine, DecisionEngine::Llm);
             assert_eq!(entry.created_at, timestamp);
             assert!(
@@ -122,33 +180,31 @@ fn reference_speaker_advice_requires_pending_review_and_consistent_roles() {
             assert_eq!(provenance.model, meta.model);
             assert_eq!(provenance.endpoint, meta.endpoint);
             assert_eq!(provenance.prompt_version, meta.prompt_version);
-            assert_eq!(provenance.confidence, judgment.confidence);
-            assert_eq!(provenance.reasoning, judgment.reasoning);
+            assert_eq!(&provenance.confidence, judgment.confidence());
+            assert_eq!(provenance.reasoning, judgment.reasoning());
             assert!(provenance.merge_applicable);
             let PendingKindData::SpeakerIdLowConfidence { suggested } = entry.data else {
                 panic!("advice must remain a pending speaker-mapping proposal");
             };
             assert_eq!(suggested.mapping[codes[1]], SpeakerAction::Rename);
-            assert_eq!(
-                suggested.mapping[codes[0]],
-                if shared_role {
-                    SpeakerAction::Rename
-                } else {
-                    SpeakerAction::Drop
-                }
-            );
-            assert_eq!(suggested.adult_roles.len(), if shared_role { 2 } else { 1 });
-            for (index, code) in codes.iter().enumerate() {
-                if let Some(spec) = suggested.adult_roles.get(*code) {
-                    assert_eq!(spec.tag, tag);
-                    if shared_role {
+            assert_eq!(suggested.mapping[codes[0]], first_action);
+            assert_eq!(suggested.adult_roles.len(), adults.len());
+            for index in adults {
+                let spec = suggested
+                    .adult_roles
+                    .get(codes[*index])
+                    .expect("each declared adult has its role");
+                assert_eq!(spec.tag, tag);
+                match layout {
+                    AdultLayout::Shared => {
                         assert_eq!(spec.code, format!("{role}{}", index + 1));
-                        let ordinal = ["First", "Second"][index];
+                        let ordinal = ["First", "Second"][*index];
                         assert_eq!(
                             spec.specific_role.as_deref(),
                             Some(format!("{ordinal}_{tag}").as_str())
                         );
-                    } else {
+                    }
+                    AdultLayout::One => {
                         assert_eq!(spec.code, role);
                         assert!(spec.specific_role.is_none());
                     }
@@ -156,26 +212,33 @@ fn reference_speaker_advice_requires_pending_review_and_consistent_roles() {
             }
         }
     }
+    // Inconsistent advice is a malformed response: it is refused where the
+    // response is decoded, so it never reaches the pending-entry builder.
     let mut missing_role = base.clone();
     missing_role["adult_roles"] = serde_json::json!({});
-    let judgment: HolisticJudgment =
-        serde_json::from_value(missing_role).expect("role omission wire");
+    let error = serde_json::from_value::<HolisticJudgment>(missing_role)
+        .expect_err("an adult without a role must not decode");
     assert!(
-        matches!(judgment_to_pending("reference-control", &judgment, &meta, timestamp),
-        Err(ConsumeError::AdultRoleMissing(code)) if code == codes[1])
+        error.to_string().contains(&format!(
+            "adult speaker {} missing from adult_roles",
+            codes[1]
+        )),
+        "unexpected decode error: {error}"
     );
     for applicable in [false, true] {
         let mut wire = base.clone();
         wire["speaker_mapping"][codes[1]] = "drop".into();
         wire["adult_roles"] = serde_json::json!({});
         wire["merge_applicable"] = applicable.into();
-        let judgment: HolisticJudgment = serde_json::from_value(wire).expect("all-drop response");
-        match (
-            applicable,
-            judgment_to_pending("reference-control", &judgment, &meta, timestamp),
-        ) {
-            (true, Err(ConsumeError::NoAdultButMergeApplicable)) => {}
-            (false, Ok(entry)) => {
+        match (applicable, serde_json::from_value::<HolisticJudgment>(wire)) {
+            (true, Err(error)) => assert!(
+                error
+                    .to_string()
+                    .contains("merge_applicable=true but no adult speaker"),
+                "unexpected decode error: {error}"
+            ),
+            (false, Ok(judgment)) => {
+                let entry = judgment_to_pending("reference-control", &judgment, &meta, timestamp);
                 let PendingKindData::SpeakerIdLowConfidence { suggested } = entry.data else {
                     panic!("pending advice");
                 };
@@ -188,11 +251,24 @@ fn reference_speaker_advice_requires_pending_review_and_consistent_roles() {
                 assert!(suggested.adult_roles.is_empty());
                 assert!(!entry.judgment.expect("provenance").merge_applicable);
             }
-            (_, result) => panic!("unexpected merge-applicability result: {result:?}"),
+            (_, result) => panic!("unexpected merge-applicability decode: {result:?}"),
         }
     }
 }
 
+///
+/// Guards: Judgment prompts preserve actual samples and explicit age context
+/// Kind: contract
+/// Not a type: ReferenceFixture retains the source identity and shares its immutable
+///   ErrorFreeChatFile admission. RankedDonors carries completed counted evidence. Consuming
+///   assess/reassess produces ConfidenceMatch<AcceptedConfidence> or
+///   ConfidenceMatch<RefusedConfidence>, retaining the actual threshold. Accepted recording and
+///   automatic overrides require the accepted state, while pending recording requires the refused
+///   state. Two source transcripts and seven age-boundary contexts must render exact roles, labels,
+///   age bands and ordered Unicode samples. Fourteen duplicate render replays are removed while the
+///   actual independent output oracle remains.
+/// State: [talkbank-parser-tests-speaker-identification-corpus-state]
+/// Concurrency: [talkbank-parser-tests-speaker-identification-corpus-isolation]
 #[test]
 fn reference_judgment_prompts_preserve_samples_and_explicit_context() {
     use talkbank_transform::speaker_id::judgment::{
@@ -200,11 +276,9 @@ fn reference_judgment_prompts_preserve_samples_and_explicit_context() {
         render_messages, sample_session, session_context,
     };
     let parser = TreeSitterParser::new().expect("parser");
-    for fixture in [
-        "core/basic-conversation.cha",
-        "audio/chinese-adult-conversation.cha",
-    ] {
-        let chat = reference(&parser, fixture);
+    for fixture in [&BASIC, &CHINESE_ADULT] {
+        let chat = fixture.document(&parser);
+        let fixture = fixture.path;
         let anchor = chat
             .utterances()
             .next()
@@ -212,6 +286,23 @@ fn reference_judgment_prompts_preserve_samples_and_explicit_context() {
             .main
             .speaker
             .clone();
+        let mut request = JudgmentRequest {
+            session_id: SessionId(fixture.to_owned()),
+            sample_type: None,
+            declared_roles: Vec::new(),
+            consent_tier: None,
+            age_months: None,
+            samples: sample_session(
+                chat,
+                &anchor,
+                SampleBudget {
+                    head: 1,
+                    tail: 1,
+                    char_cap: 500,
+                },
+            ),
+            anchor,
+        };
         // Sidecar values are explicit caller controls, not demographic or
         // consent claims inferred from the reference transcript.
         for authored_age in [
@@ -232,24 +323,13 @@ fn reference_judgment_prompts_preserve_samples_and_explicit_context() {
                 }}))
                 .expect("admitted sidecar labels")
             });
-            let context = session_context(sidecar.as_ref(), fixture, &chat);
-            let samples = sample_session(
-                &chat,
-                &anchor,
-                SampleBudget {
-                    head: 1,
-                    tail: 1,
-                    char_cap: 500,
-                },
-            );
-            let request = JudgmentRequest {
-                session_id: SessionId(fixture.to_owned()),
+            let context = session_context(sidecar.as_ref(), fixture, chat);
+            request = JudgmentRequest {
                 sample_type: context.sample_type,
                 declared_roles: context.declared_roles,
                 consent_tier: context.consent_tier,
                 age_months: context.age_months,
-                anchor: anchor.clone(),
-                samples,
+                ..request
             };
             let (messages, version) = render_messages(&request);
             assert_eq!(version.0, CURRENT_PROMPT_VERSION);
@@ -294,39 +374,45 @@ fn reference_judgment_prompts_preserve_samples_and_explicit_context() {
                 user.ends_with(&rendered_samples),
                 "ordered samples and Unicode survive rendering"
             );
-            assert_eq!(
-                render_messages(&request),
-                (messages, version),
-                "deterministic prompt"
-            );
         }
     }
 }
 
+///
+/// Guards: Age source syntax cannot fabricate unsupported judgment metadata
+/// Kind: policy
+/// Not a type: ReferenceFixture retains the source identity and shares its immutable
+///   ErrorFreeChatFile admission. RankedDonors carries completed counted evidence. Consuming
+///   assess/reassess produces ConfidenceMatch<AcceptedConfidence> or
+///   ConfidenceMatch<RefusedConfidence>, retaining the actual threshold. Accepted recording and
+///   automatic overrides require the accepted state, while pending recording requires the refused
+///   state. Five E517 inputs must yield their exact supported or unknown age projection and honor
+///   an explicit forty-eight-month sidecar override. Syntax admission cannot decide this semantic
+///   metadata precedence.
+/// State: [talkbank-parser-tests-speaker-identification-corpus-state]
+/// Concurrency: [talkbank-parser-tests-speaker-identification-corpus-isolation]
 #[test]
 fn age_specs_do_not_promote_unsupported_age_into_judgment_context() {
     use talkbank_transform::speaker_id::{SessionContextFile, session_context};
     let parser = TreeSitterParser::new().expect("parser");
     for (case, months) in [
-        (6, Some(30)),
-        (7, Some(30)),
-        (8, None),
-        (12, None),
-        (13, None),
+        ("rules/E517/years-months-and-days.cha", Some(30)),
+        ("rules/E517/years-and-months.cha", Some(30)),
+        ("rules/E517/years-only.cha", None),
+        ("rules/E517/letter-month.cha", None),
+        ("rules/E517/letter-day.cha", None),
     ] {
-        let path = workspace_root().join(format!(
-            "crates/talkbank-parser-tests/tests/error_corpus/validation_errors/E517_{case}.cha"
-        ));
-        let source = std::fs::read_to_string(path).expect("generated age spec");
+        let source = talkbank_parser_tests::repo_paths::spec_example(case);
         // Syntax admission does not certify valid age metadata. Unsupported
         // input must stay unknown, not be reconstructed from its numeric prefix.
-        let chat = strict_parse(parser.parse_chat_file(&source)).expect("age field syntax");
+        let chat = talkbank_parser_tests::test_error::strict_parse(parser.parse_chat_file(&source))
+            .expect("age field syntax");
         assert_eq!(
             session_context(None, "age-spec", &chat)
                 .age_months
                 .map(|age| age.0),
             months,
-            "E517_{case}"
+            "{case}"
         );
         let configured: SessionContextFile = serde_json::from_value(serde_json::json!({
             "age-spec": {"age_months": 48}
@@ -341,28 +427,43 @@ fn age_specs_do_not_promote_unsupported_age_into_judgment_context() {
     }
 }
 
+///
+/// Guards: Context resolution preserves explicit labels precedence and unknown fields
+/// Kind: wire
+/// Not a type: ReferenceFixture retains the source identity and shares its immutable
+///   ErrorFreeChatFile admission. RankedDonors carries completed counted evidence. Consuming
+///   assess/reassess produces ConfidenceMatch<AcceptedConfidence> or
+///   ConfidenceMatch<RefusedConfidence>, retaining the actual threshold. Accepted recording and
+///   automatic overrides require the accepted state, while pending recording requires the refused
+///   state. Three actual transcript headers and configured JSON records must retain
+///   whitespace-bearing labels, exact age precedence and rejection of blank, malformed or unknown
+///   fields. The label types carry admitted values while these wire and precedence choices remain
+///   observable.
+/// State: [talkbank-parser-tests-speaker-identification-corpus-state]
+/// Concurrency: [talkbank-parser-tests-speaker-identification-corpus-isolation]
 #[test]
 fn reference_context_preserves_explicit_labels_age_precedence_and_unknowns() {
     use talkbank_transform::speaker_id::{SessionContextFile, session_context};
     let parser = TreeSitterParser::new().expect("parser");
     for (fixture, header_months) in [
-        ("core/basic-conversation.cha", Some(36)),
-        ("core/headers-speaker-info.cha", Some(20)),
-        ("audio/chinese-adult-conversation.cha", None),
+        (&BASIC, Some(36)),
+        (&SPEAKER_INFO, Some(20)),
+        (&CHINESE_ADULT, None),
     ] {
         // These controls have at most one declared age. They do not establish
         // which speaker should supply age when multiple participants have it.
-        let chat = reference(&parser, fixture);
-        let absent = session_context(None, fixture, &chat);
+        let chat = fixture.document(&parser);
+        let fixture = fixture.path;
+        let absent = session_context(None, fixture, chat);
         assert_eq!(absent.age_months.map(|age| age.0), header_months);
         assert!(absent.sample_type.is_none());
         assert!(absent.consent_tier.is_none());
         assert!(absent.declared_roles.is_empty());
         let empty: SessionContextFile = serde_json::from_value(serde_json::json!({fixture: {}}))
             .expect("empty record means unknown fields");
-        assert_eq!(session_context(Some(&empty), fixture, &chat), absent);
+        assert_eq!(session_context(Some(&empty), fixture, chat), absent);
         assert_eq!(
-            session_context(Some(&empty), "unlisted-session", &chat),
+            session_context(Some(&empty), "unlisted-session", chat),
             absent
         );
 
@@ -380,7 +481,7 @@ fn reference_context_preserves_explicit_labels_age_precedence_and_unknowns() {
             let context: SessionContextFile =
                 serde_json::from_value(serde_json::json!({fixture: record}))
                     .expect("admit explicitly configured labels");
-            let resolved = session_context(Some(&context), fixture, &chat);
+            let resolved = session_context(Some(&context), fixture, chat);
             assert_eq!(
                 resolved.age_months.map(|age| age.0),
                 override_age.or(header_months)
@@ -449,6 +550,20 @@ fn reference_context_preserves_explicit_labels_age_precedence_and_unknowns() {
     }
 }
 
+///
+/// Guards: Real context reading preserves admitted values and classified failures
+/// Kind: contract
+/// Not a type: ReferenceFixture retains the source identity and shares its immutable
+///   ErrorFreeChatFile admission. RankedDonors carries completed counted evidence. Consuming
+///   assess/reassess produces ConfidenceMatch<AcceptedConfidence> or
+///   ConfidenceMatch<RefusedConfidence>, retaining the actual threshold. Accepted recording and
+///   automatic overrides require the accepted state, while pending recording requires the refused
+///   state. One real file must match in-memory context admission and distinguish malformed JSON,
+///   invalid shape and non-UTF-8 bytes with the exact path. Pure serde already covers label
+///   matrices, allowing two duplicate filesystem cases and five temporary-file setups to be
+///   removed.
+/// State: [talkbank-parser-tests-speaker-identification-corpus-state]
+/// Concurrency: [talkbank-parser-tests-speaker-identification-corpus-isolation]
 #[test]
 fn reference_session_context_file_admission_preserves_evidence_and_refuses_bad_inputs() {
     use std::io::Write;
@@ -456,9 +571,10 @@ fn reference_session_context_file_admission_preserves_evidence_and_refuses_bad_i
         SessionContextError, SessionContextFile, session_context,
     };
 
-    let fixture = "core/basic-conversation.cha";
+    let fixture = &BASIC;
     let parser = TreeSitterParser::new().expect("parser");
-    let chat = reference(&parser, fixture);
+    let chat = fixture.document(&parser);
+    let fixture = fixture.path;
     // These labels are supplied by an operator, not inferred demographic or
     // consent facts about the reference recording.
     let wire = serde_json::json!({fixture: {
@@ -473,12 +589,12 @@ fn reference_session_context_file_admission_preserves_evidence_and_refuses_bad_i
     file.flush().expect("flush context");
     let loaded = SessionContextFile::read_json(file.path()).expect("read typed context");
     assert_eq!(
-        session_context(Some(&loaded), fixture, &chat),
-        session_context(Some(&memory), fixture, &chat)
+        session_context(Some(&loaded), fixture, chat),
+        session_context(Some(&memory), fixture, chat)
     );
     assert_eq!(
-        session_context(Some(&loaded), "unlisted", &chat),
-        session_context(None, "unlisted", &chat)
+        session_context(Some(&loaded), "unlisted", chat),
+        session_context(None, "unlisted", chat)
     );
 
     enum Refusal {
@@ -492,22 +608,10 @@ fn reference_session_context_file_admission_preserves_evidence_and_refuses_bad_i
             serde_json::to_vec(&serde_json::json!({fixture: {"age_months": -1}})).expect("JSON"),
             Refusal::Shape,
         ),
-        (
-            serde_json::to_vec(&serde_json::json!({fixture: {"consent_tier": "\t"}}))
-                .expect("JSON"),
-            Refusal::Shape,
-        ),
-        (
-            serde_json::to_vec(&serde_json::json!({fixture: {"unknown_field": true}}))
-                .expect("JSON"),
-            Refusal::Shape,
-        ),
         (vec![0xff], Refusal::Encoding),
     ];
     for (bytes, expected) in cases {
-        let mut file = tempfile::NamedTempFile::new().expect("refusal destination");
-        file.write_all(&bytes).expect("write external input");
-        file.flush().expect("flush input");
+        std::fs::write(file.path(), &bytes).expect("replace external context bytes");
         let error = SessionContextFile::read_json(file.path())
             .expect_err("configured input must fail loudly");
         assert!(
@@ -537,11 +641,24 @@ fn reference_session_context_file_admission_preserves_evidence_and_refuses_bad_i
     assert!(matches!(error, SessionContextError::Io { path, .. } if path == directory));
 }
 
+///
+/// Guards: Sampling preserves bounded source order and Unicode character caps
+/// Kind: policy
+/// Not a type: ReferenceFixture retains the source identity and shares its immutable
+///   ErrorFreeChatFile admission. RankedDonors carries completed counted evidence. Consuming
+///   assess/reassess produces ConfidenceMatch<AcceptedConfidence> or
+///   ConfidenceMatch<RefusedConfidence>, retaining the actual threshold. Accepted recording and
+///   automatic overrides require the accepted state, while pending recording requires the refused
+///   state. Actual English and Chinese speech must obey eight head/tail combinations including
+///   usize overflow boundaries and four scalar character caps. Admitted source ownership cannot
+///   select this sampling policy.
+/// State: [talkbank-parser-tests-speaker-identification-corpus-state]
+/// Concurrency: [talkbank-parser-tests-speaker-identification-corpus-isolation]
 #[test]
 fn reference_sampling_bounds_windows_without_overflow_or_utf8_truncation() {
     use talkbank_transform::speaker_id::{SampleBudget, sample_session};
     let parser = TreeSitterParser::new().expect("parser");
-    let file = reference(&parser, "core/basic-conversation.cha");
+    let file = BASIC.document(&parser);
     let anchor = SpeakerCode::new("MOT");
     let expected = [
         ("MOT", ["what kind of cookies", "we can make some together"]),
@@ -558,7 +675,7 @@ fn reference_sampling_bounds_windows_without_overflow_or_utf8_truncation() {
         (usize::MAX, usize::MAX, &[0, 1][..]),
     ] {
         let samples = sample_session(
-            &file,
+            file,
             &anchor,
             SampleBudget {
                 head,
@@ -582,10 +699,10 @@ fn reference_sampling_bounds_windows_without_overflow_or_utf8_truncation() {
             assert_eq!(text, selected, "bounded head/tail window {head}/{tail}");
         }
     }
-    let chinese = reference(&parser, "audio/chinese-adult-conversation.cha");
+    let chinese = CHINESE_ADULT.document(&parser);
     for (cap, expected_text) in [(0, ""), (1, "好"), (2, "好 "), (3, "好 请")] {
         let samples = sample_session(
-            &chinese,
+            chinese,
             &SpeakerCode::new("PAR0"),
             SampleBudget {
                 head: 1,
@@ -600,6 +717,19 @@ fn reference_sampling_bounds_windows_without_overflow_or_utf8_truncation() {
     }
 }
 
+///
+/// Guards: Admitted automatic decision survives real override persistence and replay
+/// Kind: journey
+/// Not a type: ReferenceFixture retains the source identity and shares its immutable
+///   ErrorFreeChatFile admission. RankedDonors carries completed counted evidence. Consuming
+///   assess/reassess produces ConfidenceMatch<AcceptedConfidence> or
+///   ConfidenceMatch<RefusedConfidence>, retaining the actual threshold. Accepted recording and
+///   automatic overrides require the accepted state, while pending recording requires the refused
+///   state. The exact timestamp, operator, role, counted support and replayed rewrite must survive
+///   actual atomic TOML persistence. Unsupported versions, malformed or invalid-UTF-8 bytes,
+///   impossible destinations and genuine absence retain distinct outcomes.
+/// State: [talkbank-parser-tests-speaker-identification-corpus-state]
+/// Concurrency: [talkbank-parser-tests-speaker-identification-corpus-isolation]
 #[test]
 fn reference_speaker_decision_survives_override_persistence_and_replay() {
     use std::collections::BTreeMap;
@@ -608,11 +738,11 @@ fn reference_speaker_decision_survives_override_persistence_and_replay() {
         DecisionEngine, InsertedRoleSpec, MergeOverride, OverrideFile, OverrideMode, SpeakerAction,
     };
     let parser = TreeSitterParser::new().expect("parser");
-    let chat = reference(&parser, "core/basic-conversation.cha");
+    let chat = BASIC.document(&parser);
     let report = identify_mapping(
-        &chat,
+        chat,
         &SpeakerCode::new("CHI"),
-        &chat,
+        chat,
         ConfidenceThreshold::DEFAULT,
     )
     .expect("identity replay lexical control, not an identity adjudication");
@@ -671,8 +801,8 @@ fn reference_speaker_decision_survives_override_persistence_and_replay() {
         .expect("persisted mapping admission");
     assert_eq!(replay, mapping);
     assert_eq!(
-        apply_mapping_chat(&chat, &replay).expect("admitted participant declaration"),
-        apply_mapping_chat(&chat, &mapping).expect("admitted participant declaration")
+        apply_mapping_chat(chat, &replay).expect("admitted participant declaration"),
+        apply_mapping_chat(chat, &mapping).expect("admitted participant declaration")
     );
 
     use talkbank_transform::speaker_id::OverrideFileError;
@@ -720,11 +850,25 @@ fn reference_speaker_decision_survives_override_persistence_and_replay() {
     assert_eq!(absent.session_ids().count(), 0);
 }
 
+///
+/// Guards: Lexical ranking retains exact support through accepted and refused policies
+/// Kind: policy
+/// Not a type: ReferenceFixture retains the source identity and shares its immutable
+///   ErrorFreeChatFile admission. RankedDonors carries completed counted evidence. Consuming
+///   assess/reassess produces ConfidenceMatch<AcceptedConfidence> or
+///   ConfidenceMatch<RefusedConfidence>, retaining the actual threshold. Accepted recording and
+///   automatic overrides require the accepted state, while pending recording requires the refused
+///   state. Authored sources require exact token totals, scores, finite/unbounded/no-information
+///   margins, stable ties and refusal wire fields. Threshold reassessment consumes the carried
+///   report, removing two full token-bag rebuilds and redundant evidence snapshots while actual
+///   wire thresholds remain checked.
+/// State: [talkbank-parser-tests-speaker-identification-corpus-state]
+/// Concurrency: [talkbank-parser-tests-speaker-identification-corpus-isolation]
 #[test]
 fn reference_lexical_ranking_retains_support_across_confidence_and_wire_boundaries() {
     let parser = TreeSitterParser::new().expect("parser");
-    let basic = reference(&parser, "core/basic-conversation.cha");
-    let phonological = reference(&parser, "annotation/groups-phonological.cha");
+    let basic = BASIC.document(&parser);
+    let phonological = PHONOLOGICAL.document(&parser);
     let anchor = SpeakerCode::new("CHI");
     let mother = SpeakerCode::new("MOT");
     let threshold = ConfidenceThreshold::DEFAULT;
@@ -752,7 +896,7 @@ fn reference_lexical_ranking_retains_support_across_confidence_and_wire_boundari
     assert_eq!(minimum.value(), 1.0);
     // Identity replay is a lexical control, not a claim that matching speech
     // by itself proves that independently supplied tracks have one identity.
-    let matched = identify_mapping(&basic, &anchor, &basic, threshold)
+    let matched = identify_mapping(basic, &anchor, basic, threshold)
         .expect("identical anchor bag has a decisive lexical margin");
     assert_eq!(matched.winner(), &anchor);
     assert_eq!(matched.lexical_evidence().len(), 2);
@@ -783,16 +927,14 @@ fn reference_lexical_ranking_retains_support_across_confidence_and_wire_boundari
         ConfidenceMargin::from_scores(runner_up_score, winner_score),
         matched.margin()
     );
-    assert!(matched.margin().meets(minimum));
     assert_eq!(matched.margin_to_serializable(), Some(6.5));
     assert_eq!(matched.margin().to_string(), "6.50x");
     assert_eq!(matched.scores_to_serializable()["CHI"], 1.0);
     assert_eq!(matched.scores_to_serializable()["MOT"], 2.0 / 13.0);
-    let accepted = serde_json::to_value(RecordedSpeakerIdentificationAttempt::accepted(
-        &matched, threshold,
-    ))
-    .expect("accepted attempt wire");
+    let accepted = serde_json::to_value(RecordedSpeakerIdentificationAttempt::accepted(&matched))
+        .expect("accepted attempt wire");
     assert_eq!(accepted["outcome"], "accepted");
+    assert_eq!(accepted["threshold"], 2.0);
     assert_eq!(
         accepted["match_report"]["speakers"]["MOT"]["shared_tokens"],
         2
@@ -801,7 +943,7 @@ fn reference_lexical_ranking_retains_support_across_confidence_and_wire_boundari
     // Comma, tag-question and vocative separators have no lexical weight.
     // The child adds "well think so" to the mother's otherwise identical bag;
     // single-letter I/a and the apostrophe-bearing wasn't are ineligible.
-    let separators = reference(&parser, "content/separators.cha");
+    let separators = SEPARATORS.document(&parser);
     let mut separator_count = 0;
     for utterance in separators.utterances() {
         talkbank_model::alignment::helpers::walk_words(
@@ -821,7 +963,7 @@ fn reference_lexical_ranking_retains_support_across_confidence_and_wire_boundari
         separator_count, 3,
         "all three separator controls must be present"
     );
-    let separated = identify_mapping(&separators, &anchor, &separators, minimum)
+    let separated = identify_mapping(separators, &anchor, separators, minimum)
         .expect("identity control with separators");
     assert_eq!(separated.winner(), &anchor);
     for (speaker, donor_tokens, shared_tokens) in [(&anchor, 11, 11), (&mother, 8, 8)] {
@@ -831,37 +973,34 @@ fn reference_lexical_ranking_retains_support_across_confidence_and_wire_boundari
         assert_eq!(evidence.shared_tokens(), shared_tokens);
         assert_eq!(evidence.union_tokens(), 11);
     }
-    let SpeakerIdError::LowConfidence { report, .. } =
-        identify_mapping(&separators, &anchor, &separators, threshold)
-            .expect_err("shared vocabulary is not decisive at the default threshold")
+    let SpeakerIdError::LowConfidence(_) = separated
+        .reassess(threshold)
+        .expect_err("shared vocabulary is not decisive at the default threshold")
     else {
         panic!("expected separator-control confidence refusal");
     };
-    assert_eq!(report.record(), separated.record());
 
     // Same observation, stricter operator policy: evidence survives refusal.
     let strict = "7"
         .parse::<ConfidenceThreshold>()
         .expect("finite threshold");
-    let SpeakerIdError::LowConfidence {
-        report,
-        threshold: refused_at,
-    } = identify_mapping(&basic, &anchor, &basic, strict).expect_err("stricter policy refuses")
+    let SpeakerIdError::LowConfidence(report) = matched
+        .reassess(strict)
+        .expect_err("stricter policy refuses")
     else {
         panic!("expected confidence refusal with evidence");
     };
-    assert_eq!(refused_at, strict);
-    assert_eq!(report.record(), matched.record());
     let refused = serde_json::to_value(RecordedSpeakerIdentificationAttempt::low_confidence(
-        &report, refused_at,
+        &report,
     ))
     .expect("refusal wire");
     assert_eq!(refused["outcome"], "low_confidence");
+    assert_eq!(refused["threshold"], 7.0);
     assert_eq!(refused["match_report"], accepted["match_report"]);
 
     // Nested phonological groups contribute non/il/pas. A/B/C are excluded
     // single-character controls, so the runner-up has no qualifying tokens.
-    let unbounded = identify_mapping(&phonological, &anchor, &phonological, strict)
+    let unbounded = identify_mapping(phonological, &anchor, phonological, strict)
         .expect("positive winner against empty runner-up");
     assert!(matches!(unbounded.margin(), ConfidenceMargin::Unbounded));
     assert_eq!(unbounded.margin().to_string(), "∞x");
@@ -872,11 +1011,8 @@ fn reference_lexical_ranking_retains_support_across_confidence_and_wire_boundari
     assert_eq!(wire["speakers"]["MOT"]["donor_tokens"], 0);
 
     // Cross-document disjoint vocabulary is not an accepted zero-score winner.
-    let SpeakerIdError::LowConfidence {
-        report,
-        threshold: refused_at,
-    } = identify_mapping(&basic, &anchor, &phonological, threshold)
-        .expect_err("no lexical overlap")
+    let SpeakerIdError::LowConfidence(report) =
+        identify_mapping(basic, &anchor, phonological, threshold).expect_err("no lexical overlap")
     else {
         panic!("expected no-information refusal");
     };
@@ -903,7 +1039,7 @@ fn reference_lexical_ranking_retains_support_across_confidence_and_wire_boundari
         0
     );
     let wire = serde_json::to_value(RecordedSpeakerIdentificationAttempt::low_confidence(
-        &report, refused_at,
+        &report,
     ))
     .expect("no-information wire");
     assert_eq!(wire["match_report"]["margin"]["kind"], "no_information");
@@ -913,12 +1049,10 @@ fn reference_lexical_ranking_retains_support_across_confidence_and_wire_boundari
     // The current lexical matcher admits ASCII alphabetic tokens only. A
     // non-Latin transcript must yield no information, even against itself;
     // document order is not identity evidence when every bag is empty.
-    let chinese = reference(&parser, "languages/zho-conversation.cha");
-    let SpeakerIdError::LowConfidence {
-        report,
-        threshold: refused_at,
-    } = identify_mapping(&chinese, &anchor, &chinese, threshold)
-        .expect_err("non-Latin-only speech has no admitted lexical evidence")
+    let chinese = CHINESE.document(&parser);
+    let SpeakerIdError::LowConfidence(report) =
+        identify_mapping(chinese, &anchor, chinese, threshold)
+            .expect_err("non-Latin-only speech has no admitted lexical evidence")
     else {
         panic!("expected no-information refusal");
     };
@@ -931,7 +1065,7 @@ fn reference_lexical_ranking_retains_support_across_confidence_and_wire_boundari
         assert_eq!(evidence.union_tokens(), 0);
     }
     let wire = serde_json::to_value(RecordedSpeakerIdentificationAttempt::low_confidence(
-        &report, refused_at,
+        &report,
     ))
     .expect("non-Latin refusal wire");
     assert_eq!(wire["outcome"], "low_confidence");
@@ -939,11 +1073,11 @@ fn reference_lexical_ranking_retains_support_across_confidence_and_wire_boundari
 
     for removed in ["CHI", "MOT"] {
         let mapping = parse_mapping_spec(&format!("{removed}=drop")).expect("operator removal");
-        let reduced = strict_parse(parser.parse_chat_file(
-            &apply_mapping_chat(&basic, &mapping).expect("admitted participant declaration"),
+        let reduced = strict_valid(parser.parse_chat_file(
+            &apply_mapping_chat(basic, &mapping).expect("admitted participant declaration"),
         ))
         .expect("transformed reference syntax");
-        let error = identify_mapping(&basic, &anchor, &reduced, threshold)
+        let error = identify_mapping(basic, &anchor, &reduced, threshold)
             .expect_err("one donor track cannot be discriminated");
         let SpeakerIdError::DonorTooFewSpeakers { speakers } = error else {
             panic!("expected donor population refusal");
@@ -958,7 +1092,7 @@ fn reference_lexical_ranking_retains_support_across_confidence_and_wire_boundari
         assert_eq!(wire["speakers"][0], speakers[0].as_str());
         if removed == "CHI" {
             let SpeakerIdError::ReferenceMissingAnchor { anchor: missing } =
-                identify_mapping(&reduced, &anchor, &basic, threshold)
+                identify_mapping(&reduced, &anchor, basic, threshold)
                     .expect_err("missing reference anchor")
             else {
                 panic!("expected anchor refusal");

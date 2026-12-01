@@ -1,0 +1,4 @@
+cb8f7a83c1c059a6e1a1df9e529d8ad1acb0c36911dd7b5d71a4fcf1f019235a  crates/talkbank-transform/src/splice/mapping.rs
+bbd02df1ee844389bec8f2d1ca7f4da1dcfa7a763ed0ebf4aa3d8ee2d3937a89  crates/talkbank-transform/src/splice/mapping/offsets.rs
+d4fedef6ebc81e5c469d8a78d156ab30aeecd0bbe128626140ec08bd4c9df35f  crates/talkbank-transform/src/splice/engine.rs
+7e3333ea175d8f7271bd90a584dde14d82d4aab8707720e353870b742e337203  crates/talkbank-model/src/errors/mod.rs

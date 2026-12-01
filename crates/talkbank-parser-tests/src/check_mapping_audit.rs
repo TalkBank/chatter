@@ -3,9 +3,9 @@
 //! The compiled ErrorCode registry is generated from the spec code registry.
 //! Runtime parity evidence belongs to the CHECK fixture harness, not this join.
 
-use crate::check_error_map::check_error_number;
+use crate::check_error_map::{CheckErrorNumber, DIRECT_MAPPINGS};
 use crate::test_error::TestError;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::fs;
 use std::path::Path;
@@ -24,7 +24,7 @@ struct CheckReferenceJson {
 }
 
 struct CheckRule {
-    id: u16,
+    number: CheckErrorNumber,
     message: String,
 }
 
@@ -73,10 +73,18 @@ pub fn report(reference: &Path) -> Result<String, TestError> {
 /// # Errors
 /// Returns malformed-reference, duplicate-code or rendering errors.
 pub fn report_json(reference: &str) -> Result<String, TestError> {
-    let mappings = parse_check_rules(reference)?
+    let rules = parse_check_rules(reference)?;
+    let mut direct = BTreeMap::<CheckErrorNumber, Vec<ErrorCode>>::new();
+    for &(code, number) in DIRECT_MAPPINGS {
+        direct.entry(number).or_default().push(code);
+    }
+    let mappings: Vec<_> = rules
         .into_iter()
-        .map(map_rule)
-        .collect::<Vec<_>>();
+        .map(|rule| {
+            let mapped = direct.remove(&rule.number).unwrap_or_default();
+            map_rule(rule, mapped)
+        })
+        .collect();
     render_report(&mappings)
 }
 
@@ -148,7 +156,7 @@ pub fn assessment_report_json(json: &str) -> Result<String, TestError> {
     for entry in &manifest.entries {
         writeln!(
             out,
-            "### CHECK {} — {}\n\n{}\n",
+            "### CHECK {}: {}\n\n{}\n",
             entry.check_code,
             entry.status.as_str(),
             entry.note
@@ -171,6 +179,18 @@ pub fn assessment_report_json(json: &str) -> Result<String, TestError> {
             writeln!(out, "Exclusion reason: `{no_obligation_reason:?}`.\n")?;
         }
     }
+    out.push_str("## Stricter than CHECK\n\nThe ledger above is keyed by CHECK error code, so it records what CHECK rejects. These constructs are the other direction: CHECK accepts them and chatter deliberately rejects them. Each acceptance was read from CHECK's source and judged incidental before the ruling; `chatter_matches_check` keeps chatter's rejection and `clan_check_grounding` confirms CHECK still accepts.\n\n");
+    for stricter in assessed.stricter_than_check() {
+        writeln!(
+            out,
+            "### {}\n\nWhy CHECK accepts it: `{}`.\n\n{}\n\nFixture: `{}`. Chatter regression codes: {}.\n",
+            stricter.construct,
+            stricter.check_acceptance.as_str(),
+            stricter.note,
+            stricter.fixture,
+            stricter.expected_chatter_codes.as_slice().join(", ")
+        )?;
+    }
     out.truncate(out.trim_end().len());
     out.push('\n');
     Ok(out)
@@ -181,7 +201,9 @@ fn parse_check_rules(content: &str) -> Result<Vec<CheckRule>, TestError> {
     let mut ids = BTreeSet::new();
     let mut rules = Vec::new();
     for row in reference.codes {
-        if !ids.insert(row.code) {
+        let number = CheckErrorNumber::new(row.code)
+            .ok_or_else(|| TestError::Failure(format!("unknown CHECK code {}", row.code)))?;
+        if !ids.insert(number) {
             return Err(TestError::Failure(format!(
                 "duplicate CHECK code {}",
                 row.code
@@ -197,21 +219,18 @@ fn parse_check_rules(content: &str) -> Result<Vec<CheckRule>, TestError> {
             )));
         }
         rules.push(CheckRule {
-            id: row.code,
+            number,
             message: row.messages.join(" / "),
         });
     }
-    rules.sort_by_key(|rule| rule.id);
+    rules.sort_by_key(|rule| rule.number);
     Ok(rules)
 }
 
-fn map_rule(rule: CheckRule) -> MappingResult {
-    let supplemental = map_by_id(rule.id);
-    let mut codes: Vec<ErrorCode> = ErrorCode::iter()
-        .copied()
-        .filter(|code| check_error_number(code) == rule.id || supplemental.contains(code))
-        .collect();
+fn map_rule(rule: CheckRule, mut codes: Vec<ErrorCode>) -> MappingResult {
+    codes.extend_from_slice(map_by_id(rule.number.get()));
     codes.sort_by_key(ErrorCode::as_str);
+    codes.dedup();
     let mut codes = codes.into_iter();
     let evidence = match codes.next() {
         Some(first) => MappingEvidence::Curated {
@@ -237,9 +256,12 @@ fn map_by_id(id: u16) -> &'static [ErrorCode] {
         22 => &[ErrorCode::ContentAnnotationParseError],
         23 => &[ErrorCode::UnmatchedContentAnnotationEnd],
         24 => &[ErrorCode::UnbalancedOverlap],
-        25 => &[ErrorCode::MissingOverlapEnd],
+        25 => &[ErrorCode::StrayOverlapEnd],
         31 => &[ErrorCode::MissingTerminator],
-        36 => &[ErrorCode::MissingTerminator],
+        36 | 50 => &[
+            ErrorCode::MissingTerminator,
+            ErrorCode::FlowTierTerminatorNotAtEnd,
+        ],
         38 | 47 => &[ErrorCode::IllegalDigits],
         40 | 140 => &[
             ErrorCode::DuplicateDependentTier,
@@ -248,8 +270,7 @@ fn map_by_id(id: u16) -> &'static [ErrorCode] {
             ErrorCode::MorGraCountMismatch,
         ],
         41 | 155 => &[ErrorCode::InvalidWordFormat],
-        50 => &[ErrorCode::MissingTerminator],
-        51 => &[ErrorCode::UnbalancedOverlap, ErrorCode::MissingOverlapEnd],
+        51 => &[ErrorCode::UnbalancedOverlap, ErrorCode::StrayOverlapEnd],
         52 => &[ErrorCode::StructuralOrderError],
         55 | 56 => &[ErrorCode::UnbalancedShortening],
         57 => &[ErrorCode::IllegalCharactersInWord],
@@ -268,11 +289,11 @@ fn map_by_id(id: u16) -> &'static [ErrorCode] {
         89 | 90 => &[ErrorCode::InvalidMediaBullet, ErrorCode::InvalidTimestamp],
         91 => &[ErrorCode::SyntaxError],
         // W210/W211 retired 2026-07-16; the spacing-family analogs now
-        // live at E243 (illegal chars), E750 (space inside angle
-        // group), E751 (glued pause), and E757 (code glued to word).
+        // live at E243 (illegal chars), E751 (glued pause), and E757 (code
+        // glued to word). E750 (space inside an angle group, CHECK 160) was
+        // retired 2026-11-18: extra whitespace is trimmed, never an error.
         92 | 93 | 160 | 161 => &[
             ErrorCode::IllegalCharactersInWord,
-            ErrorCode::SpaceInsideAngleGroup,
             ErrorCode::PauseGluedToWord,
             ErrorCode::CodeGluedToFollowingContent,
         ],
@@ -300,9 +321,7 @@ fn map_by_id(id: u16) -> &'static [ErrorCode] {
         120 => &[ErrorCode::TertiaryLanguageNeedsExplicitCode],
         121 => &[ErrorCode::InvalidLanguageCode],
         122 => &[ErrorCode::InvalidLanguageCode],
-        // 126 (E548) and 127 (E547) are supplied by check_error_map's
-        // check_error_number (the single source of truth) via the union in
-        // map_rule; not duplicated here.
+        // 126 (E548) and 127 (E547) belong to the direct mapping table.
         // 128/130 = unmatched ‹ / 〔 (non-standard CHAT brackets). chatter does
         // not model these as annotation openers; it rejects them as unparsable
         // content (E316), which still satisfies the "at least as strict" policy.
@@ -377,14 +396,14 @@ fn render_report(mappings: &[MappingResult]) -> Result<String, TestError> {
         writeln!(
             out,
             "| {} | {} | {} | {} |",
-            row.check.id,
+            row.check.number.get(),
             row.check.message.replace('|', "\\|"),
             codes,
             row.evidence.label()
         )?;
     }
     out.push_str("\n## Chatter codes without a curated CHECK mapping\n\n");
-    out.push_str("These are unmapped codes, not automatically enhancements. Status is read from the compiled spec registry.\n\n| Code | Variant | Enforcement |\n|---|---|---|\n");
+    out.push_str("These are unmapped codes, not automatically enhancements. Enforcement is read from the compiled spec registry and says whether the binary runs the rule: a rule no CHAT input can reach (`unreachable_from_chat` in `spec/codes/error-codes.toml`, such as E999, which only a diagnostic built without a code reports) is still enforced, so it is `Active` here.\n\n| Code | Variant | Enforcement |\n|---|---|---|\n");
     for code in ErrorCode::iter().filter(|code| !covered.contains(code.as_str())) {
         writeln!(out, "| `{code}` | `{code:?}` | {:?} |", code.check_status())?;
     }

@@ -35,7 +35,7 @@ records.
 DB rows, HTTP response shapes, JSON schema mirrors. Acceptable as long as
 they don't become the internal runtime shape.
 
-Examples: `WordJsonSchema`, `DbMetadata`, `CoverageReport`.
+Examples: `WordJson`, `DbMetadata`, `CoverageReport`.
 
 ### 3. Real aggregate, may stay wide
 
@@ -129,3 +129,61 @@ There is currently **no repo-local automated wide-struct lint** in
 `TalkBank/chatter`. Treat this page as a manual review checklist and refactor
 trigger: when a type grows past the threshold, decide explicitly whether it is
 an acceptable boundary/schema aggregate or a real split target.
+
+## Measured ownership layout
+
+ABI size and field-count review answer separate questions. A layout comparison
+with Rust 1.100.0 on `aarch64-apple-darwin` measured `Utterance` at 2,152 bytes
+at commit `54ae8d6e08b15f01545f7c5fdcf2c21e0ae73145` and 2,136 bytes after
+mutable tier ownership and alignment-origin admission. The comparison compiled
+both model definitions with the same compiler and dependency metadata.
+
+Removing the duplicate alignment-diagnostic vector also removes its allocated
+error copies. The owner now carries frozen recovery observation and a distinct
+imported/computed alignment origin. These sizes describe inline storage on that
+target. Error payloads, vector capacities and referenced source data require
+separate heap accounting.
+
+| Current type | Inline bytes |
+| --- | ---: |
+| `Utterance` | 2,080 |
+| `UtteranceTiers` | 1,368 |
+| `GraPairing` | 24 |
+| `GraDependencies` | 48 |
+| `MorChunkPosition` | 48 |
+
+`GraDependencies` additionally owns its node and edge allocations. Its two
+vectors retain completed endpoint resolution through rendering. `GraPairing`
+and `MorChunkPosition` borrow their model payloads. Persistent utterance storage
+still includes the existing inline tier collections, which deserve separate
+workload-based review before changing their capacities.
+
+### Compact GRA correspondence
+
+Computed GRA correspondence retains two cardinalities and the matched-head
+admission outcome. The pair array is streamed from those facts. Explicit wire
+input retains an array and receives its own endpoint admission. The result's
+private fields and producer-issued prefix keep those capabilities distinct.
+
+On the same Rust 1.100.0 Apple Silicon layout comparison, `GraAlignment` grows
+from 48 to 56 inline bytes and `Utterance` from 2,136 to 2,144 bytes. The larger
+fixed payload removes the computed pair-vector allocation. Its retained MOR
+count also sizes dependency and table inventories directly. Allocation evidence
+for the producer and graph phases belongs with the
+[alignment architecture](../alignment.md#model-owned-dependency-projections).
+
+### Document source and language ownership
+
+The next ownership comparison uses exact parent
+`d6f8039e192bd3c2f9933e9b68b4237bbfce9f4f` with the same Rust 1.100.0 Apple
+Silicon compiler. Retiring the unread document source index reduces `ChatFile`
+from 48 to 24 inline bytes. Moving completed language analysis out of utterance
+caches reduces `Utterance` from 2,144 to 2,080 bytes. The measured `AlignmentSet` and `GraAlignment`
+sizes are 696 and 56 bytes in this comparison.
+
+Language consumers request a separate `DocumentLanguages` result collection,
+which retains their actual immutable inputs and completed payloads. Its heap
+cost is paid by requested analysis. Validation keeps its language rules while
+avoiding the former eager assignment walk and second header context. Allocation
+measurements and their scope are recorded in
+[memory and ownership](../memory-and-ownership.md#measured-language-work).

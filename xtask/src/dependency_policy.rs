@@ -92,7 +92,7 @@ struct TreePackage {
 struct CheckedLspGraph;
 
 impl LspGraph {
-    fn parse(evidence: CargoEvidence) -> Result<Self> {
+    fn parse(evidence: &CargoEvidence) -> Result<Self> {
         let mut packages = Vec::new();
         for line in evidence.0.lines() {
             let (package, features) = line
@@ -140,7 +140,7 @@ impl LspGraph {
     }
 }
 
-pub(super) fn run(root: &Path) -> Result<()> {
+pub fn run(root: &Path) -> Result<()> {
     let manifests = CargoEvidence::acquire(
         root,
         &["metadata", "--locked", "--no-deps", "--format-version", "1"],
@@ -163,28 +163,44 @@ pub(super) fn run(root: &Path) -> Result<()> {
             "{p}|{f}",
         ],
     )?;
-    let CheckedLspGraph = LspGraph::parse(selected)?.check()?;
+    let CheckedLspGraph = LspGraph::parse(&selected)?.check()?;
     println!("dependency boundaries passed: dev-only exceptions and isolated LSP graph");
     Ok(())
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
 
+    // Test concurrency xtask-dependency-policy-isolation: every graph and raw byte buffer is
+    // invocation-local.
+
+    // Test state xtask-dependency-policy-state: raw Cargo text and JSON are local in-memory wire
+    // doubles. These tests exercise graph admission without filesystem Cargo subprocess network
+    // clocks or environment effects.
+
+    /// Guards: Selected LSP dependency evidence refuses malformed missing and forbidden graph rows
+    /// Kind: boundary
+    /// Not a type: Successful `CargoEvidence` admits a process result before graph decoding. Closed
+    ///   `NamedKind` decoding distinguishes dev and build from normal null edges. Consuming graph
+    ///   checks issue separate `CheckedTestEdges` and `CheckedLspGraph` outcomes after complete policy
+    ///   admission. In-memory raw Cargo-format byte controls select missing roots missing transform
+    ///   dependencies forbidden packages and forbidden validation-runner features. No actual Cargo
+    ///   process is needed for this policy matrix.
+    /// State: [xtask-dependency-policy-state]
+    /// Concurrency: [xtask-dependency-policy-isolation]
     #[test]
     fn selected_tree_rejects_missing_or_forbidden_evidence() {
         for invalid in ["", "cargo unavailable", "talkbank-lsp v1|\n"] {
             assert!(
-                LspGraph::parse(CargoEvidence(invalid.into()))
+                LspGraph::parse(&CargoEvidence(invalid.into()))
                     .and_then(LspGraph::check)
                     .is_err()
             );
         }
         let good = "talkbank-lsp v1|\ntalkbank-transform v1|\n";
         assert!(
-            LspGraph::parse(CargoEvidence(good.into()))
+            LspGraph::parse(&CargoEvidence(good.into()))
                 .and_then(LspGraph::check)
                 .is_ok()
         );
@@ -195,15 +211,26 @@ mod tests {
             "talkbank-transform v1|validation-runner",
         ] {
             assert!(
-                LspGraph::parse(CargoEvidence(format!("{good}{forbidden}\n")))
+                LspGraph::parse(&CargoEvidence(format!("{good}{forbidden}\n")))
                     .and_then(LspGraph::check)
                     .is_err()
             );
         }
     }
 
+    /// Guards: Cargo JSON null build and unknown kinds cannot acquire dev-only permission
+    /// Kind: wire
+    /// Not a type: Successful `CargoEvidence` admits a process result before graph decoding. Closed
+    ///   `NamedKind` decoding distinguishes dev and build from normal null edges. Consuming graph
+    ///   checks issue separate `CheckedTestEdges` and `CheckedLspGraph` outcomes after complete policy
+    ///   admission. Three actual JSON kind spellings and an unknown string cross serde and the
+    ///   complete manifest-policy admission boundary. Static `NamedKind` variants cannot determine
+    ///   those external wire bytes.
+    /// State: [xtask-dependency-policy-state]
+    /// Concurrency: [xtask-dependency-policy-isolation]
     #[test]
-    fn manifest_wire_kinds_cannot_turn_normal_or_build_edges_into_exceptions() {
+    fn manifest_wire_kinds_cannot_turn_normal_or_build_edges_into_exceptions()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
         for (kind, permitted) in [("\"dev\"", true), ("null", false), ("\"build\"", false)] {
             let json = format!(
                 r#"{{"packages":[
@@ -212,9 +239,11 @@ mod tests {
                 {{"name":"talkbank-cache","dependencies":[]}}
             ]}}"#
             );
-            let graph: ManifestGraph = serde_json::from_str(&json).expect("wire fixture");
+            let graph: ManifestGraph =
+                serde_json::from_str(&json).map_err(|error| format!("wire fixture: {error:?}"))?;
             assert_eq!(graph.check().is_ok(), permitted);
         }
         assert!(serde_json::from_str::<Dependency>(r#"{"name":"x","kind":"unknown"}"#).is_err());
+        Ok(())
     }
 }

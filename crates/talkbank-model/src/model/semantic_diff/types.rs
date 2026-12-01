@@ -21,6 +21,7 @@ pub const DEFAULT_MAX_DIFFS: usize = 20;
 ///
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub enum SemanticDiffKind {
     /// Values at the same path differ.
     ValueMismatch,
@@ -35,17 +36,18 @@ pub enum SemanticDiffKind {
 }
 
 impl SemanticDiffKind {
-    /// Returns the diff kind as a snake_case string.
+    /// Returns the diff kind as a `snake_case` string.
     ///
     /// These stable string keys are used in reports and logs, so callers can
     /// rely on them for text-based diagnostics and snapshot tests.
-    pub fn as_str(self) -> &'static str {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
         match self {
-            SemanticDiffKind::ValueMismatch => "value_mismatch",
-            SemanticDiffKind::LengthMismatch => "length_mismatch",
-            SemanticDiffKind::MissingKey => "missing_key",
-            SemanticDiffKind::ExtraKey => "extra_key",
-            SemanticDiffKind::VariantMismatch => "variant_mismatch",
+            Self::ValueMismatch => "value_mismatch",
+            Self::LengthMismatch => "length_mismatch",
+            Self::MissingKey => "missing_key",
+            Self::ExtraKey => "extra_key",
+            Self::VariantMismatch => "variant_mismatch",
         }
     }
 }
@@ -57,6 +59,7 @@ impl SemanticDiffKind {
 ///
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
 #[derive(Debug, Clone)]
+#[talkbank_derive::chat_model(infrastructure)]
 pub struct SemanticDifference {
     /// Dot-separated path to the differing field (e.g., `lines[0].utterance.main`).
     pub path: String,

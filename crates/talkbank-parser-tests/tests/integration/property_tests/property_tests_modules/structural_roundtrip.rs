@@ -1,47 +1,119 @@
 //! Structural roundtrip property tests for words.
 //!
-//! Unlike string-based tests that generate input text and check parser properties,
-//! these tests generate valid CHAT word strings from structured components and verify:
-//! 1. parse(input) succeeds on both parsers
-//! 2. to_chat(parse(input)) == input (roundtrip)
-//! 3. Both parsers produce semantically equal results
-//!
-//! This catches serializer bugs, ambiguous serialization, and parser/serializer drift
-//! that string-only tests miss.
+//! Generated structured word spellings must admit and preserve their source
+//! through the native parser and writer. Selected properties also check exact
+//! lexical metadata and a second parse/write fixed point.
 
 use super::*;
+use talkbank_model::model::content::word::UndeclaredFormMarker;
+use talkbank_model::model::{FormMarkerPayload, FormType, WordCategory};
 
 /// Strategy for lowercase alphabetic text (valid word body).
 fn word_text() -> impl Strategy<Value = String> {
     "[a-z]{1,8}"
 }
 
-/// Strategy for a category prefix string.
-fn category_prefix() -> impl Strategy<Value = &'static str> {
-    prop_oneof![Just("0"), Just("&-"), Just("&~"), Just("&+"),]
+/// Closed prefix spellings carry their matching category expectation.
+#[derive(Clone, Copy, Debug)]
+enum CategoryPrefix {
+    Filler,
+    Nonword,
+    Fragment,
+    Omission,
 }
 
-/// Strategy for a form type suffix string (the part after @).
-fn form_type_suffix() -> impl Strategy<Value = &'static str> {
-    prop_oneof![
-        Just("a"),
-        Just("b"),
-        Just("c"),
-        Just("d"),
-        Just("f"),
-        Just("fp"),
-        Just("g"),
-        Just("i"),
-        Just("k"),
-        Just("l"),
-        Just("n"),
-        Just("o"),
-        Just("p"),
-        Just("q"),
-        Just("t"),
-        Just("u"),
-        Just("x"),
-    ]
+impl CategoryPrefix {
+    fn spelling(self) -> &'static str {
+        match self {
+            Self::Filler => "&-",
+            Self::Nonword => "&~",
+            Self::Fragment => "&+",
+            Self::Omission => "0",
+        }
+    }
+    fn category(self) -> WordCategory {
+        match self {
+            Self::Filler => WordCategory::Filler,
+            Self::Nonword => WordCategory::Nonword,
+            Self::Fragment => WordCategory::PhonologicalFragment,
+            Self::Omission => WordCategory::Omission,
+        }
+    }
+}
+
+impl std::fmt::Display for CategoryPrefix {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.spelling())
+    }
+}
+
+fn category_prefix() -> impl Strategy<Value = CategoryPrefix> {
+    prop::sample::select(vec![
+        CategoryPrefix::Omission,
+        CategoryPrefix::Filler,
+        CategoryPrefix::Nonword,
+        CategoryPrefix::Fragment,
+    ])
+}
+
+/// Preserve the original seventeen spellings, including the undeclared `a`.
+/// Registry admission carries either the real marker or its refusal proof.
+fn form_type_suffix() -> impl Strategy<Value = Result<FormType, UndeclaredFormMarker>> {
+    prop::sample::select(vec![
+        "a", "b", "c", "d", "f", "fp", "g", "i", "k", "l", "n", "o", "p", "q", "t", "u", "x",
+    ])
+    .prop_map(|payload| FormType::from_payload(FormMarkerPayload::after_at(payload)))
+}
+
+enum FormWordBody {
+    Plain(String),
+    Categorized {
+        prefix: CategoryPrefix,
+        text: String,
+    },
+}
+
+impl FormWordBody {
+    fn into_source(self) -> (String, Option<WordCategory>) {
+        match self {
+            Self::Plain(text) => (text, None),
+            Self::Categorized { prefix, text } => {
+                (format!("{prefix}{text}"), Some(prefix.category()))
+            }
+        }
+    }
+}
+
+fn check_form_word(
+    parser: &Parser,
+    body: FormWordBody,
+    form: Result<FormType, UndeclaredFormMarker>,
+) -> Result<(), TestCaseError> {
+    let (body, category) = body.into_source();
+    match form {
+        Ok(form) => {
+            let input = format!("{body}@{}", form.to_chat_marker());
+            let observed = parser.observe_word(&input)?;
+            prop_assert_eq!(observed.model().to_chat(), observed.source());
+            prop_assert_eq!(observed.model().form_type(), Some(&form));
+            prop_assert_eq!(observed.model().category(), category.as_ref());
+        }
+        Err(refused) => {
+            let input = format!("{body}@{}", refused.payload());
+            let errors = parser.parse_word(&input).err().ok_or_else(|| {
+                TestCaseError::fail(format!("undeclared form admitted {input:?}"))
+            })?;
+            prop_assert_eq!(
+                errors
+                    .errors
+                    .iter()
+                    .map(|error| error.code)
+                    .collect::<Vec<_>>(),
+                [talkbank_model::ErrorCode::InvalidFormType]
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Strategy for a language marker suffix.
@@ -59,93 +131,121 @@ proptest! {
     #![proptest_config(slow_test_config())]
 
     /// Plain word roundtrips through both parsers.
+    /// Guards: Generated plain words retain exact native writer roundtrips.
+    /// Kind: contract
+    /// Not a type: FragmentObservation retains the exact raw source with the model admitted by the
+    ///   native word parser. Positive cases must pass that edge before observations. Lexical
+    ///   classification and output spelling remain actual grammar policy. One-to-eight-letter
+    ///   lowercase bodies must admit and reserialize to the original complete word source.
+    /// State: [proptest-local-cases]
+    /// Concurrency: [proptest-case-isolation]
     #[test]
     fn plain_word_roundtrip(text in word_text()) {
-        for parser in parser_suite_for_proptest()? {
-            let word = parser.parse_word(&text)?;
-            let output = word.to_chat();
-            prop_assert_eq!(
-                &output, &text,
-                "[{}] roundtrip: '{}' -> '{}'",
-                parser.name(), text, output
-            );
-        }
+        let [parser] = parser_suite_for_proptest()?;
+        let observed_word = parser.observe_word(&text)?;
+        let word = observed_word.model();
+        let output = word.to_chat();
+        prop_assert_eq!(
+            &output, &text,
+            "[{}] roundtrip: '{}' -> '{}'",
+            parser.name(), text, output
+        );
     }
 
     /// Category + text roundtrips.
+    /// Guards: Generated categorized words retain source spelling and category presence.
+    /// Kind: contract
+    /// Not a type: FragmentObservation retains the exact raw source with the model admitted by the
+    ///   native word parser. Positive cases must pass that edge before observations. Lexical
+    ///   classification and output spelling remain actual grammar policy. Four authored
+    ///   category-prefix families over generated lowercase bodies must admit and roundtrip without
+    ///   dropping their category.
+    /// State: [proptest-local-cases]
+    /// Concurrency: [proptest-case-isolation]
     #[test]
     fn category_word_roundtrip(
         prefix in category_prefix(),
         text in word_text()
     ) {
         let input = format!("{}{}", prefix, text);
-        for parser in parser_suite_for_proptest()? {
-            if let Ok(word) = parser.parse_word(&input) {
-                let output = word.to_chat();
-                prop_assert_eq!(
-                    &output, &input,
-                    "[{}] roundtrip: '{}' -> '{}'",
-                    parser.name(), input, output
-                );
-                // Verify category was detected
-                prop_assert!(
-                    word.category.is_some(),
-                    "[{}] category missing for '{}'",
-                    parser.name(), input
-                );
-            }
-        }
+        let [parser] = parser_suite_for_proptest()?;
+        let observed_word = parser.observe_word(&input)?;
+        let word = observed_word.model();
+        let output = word.to_chat();
+        prop_assert_eq!(
+            &output, &input,
+            "[{}] roundtrip: '{}' -> '{}'",
+            parser.name(), input, output
+        );
+        // Verify category was detected
+        prop_assert!(
+            word.category().is_some(),
+            "[{}] category missing for '{}'",
+            parser.name(), input
+        );
     }
 
     /// Text + form type roundtrips.
+    /// Guards: Generated form words preserve declared or refused marker outcomes.
+    /// Kind: contract
+    /// Not a type: FragmentObservation retains the exact raw source with the model admitted by the
+    ///   native word parser. Positive cases must pass that edge before observations. Lexical
+    ///   classification and output spelling remain actual grammar policy. Seventeen selected raw
+    ///   form suffixes over generated lowercase bodies must admit and roundtrip with the form
+    ///   marker intact.
+    /// State: [proptest-local-cases]
+    /// Concurrency: [proptest-case-isolation]
     #[test]
     fn form_type_word_roundtrip(
         text in word_text(),
         form in form_type_suffix()
     ) {
-        let input = format!("{}@{}", text, form);
-        for parser in parser_suite_for_proptest()? {
-            if let Ok(word) = parser.parse_word(&input) {
-                let output = word.to_chat();
-                prop_assert_eq!(
-                    &output, &input,
-                    "[{}] roundtrip: '{}' -> '{}'",
-                    parser.name(), input, output
-                );
-                prop_assert!(
-                    word.form_type().is_some(),
-                    "[{}] form_type missing for '{}'",
-                    parser.name(), input
-                );
-            }
-        }
+        let [parser] = parser_suite_for_proptest()?;
+        check_form_word(&parser, FormWordBody::Plain(text), form)?;
     }
 
     /// Text + language marker roundtrips.
+    /// Guards: Generated language-marker words retain source spelling and language presence.
+    /// Kind: contract
+    /// Not a type: FragmentObservation retains the exact raw source with the model admitted by the
+    ///   native word parser. Positive cases must pass that edge before observations. Lexical
+    ///   classification and output spelling remain actual grammar policy. Five selected bare
+    ///   single-language and combined-language suffixes must admit and reserialize with a retained
+    ///   language marker.
+    /// State: [proptest-local-cases]
+    /// Concurrency: [proptest-case-isolation]
     #[test]
     fn lang_marker_word_roundtrip(
         text in word_text(),
         lang in lang_suffix()
     ) {
         let input = format!("{}{}", text, lang);
-        for parser in parser_suite_for_proptest()? {
-            if let Ok(word) = parser.parse_word(&input) {
-                let output = word.to_chat();
-                prop_assert_eq!(
-                    &output, &input,
-                    "[{}] roundtrip: '{}' -> '{}'",
-                    parser.name(), input, output
-                );
-                prop_assert!(
-                    word.language_marker().is_some(),
-                    "[{}] lang missing for '{}'",
-                    parser.name(), input
-                );
-            }
-        }
+        let [parser] = parser_suite_for_proptest()?;
+        let observed_word = parser.observe_word(&input)?;
+        let word = observed_word.model();
+        let output = word.to_chat();
+        prop_assert_eq!(
+            &output, &input,
+            "[{}] roundtrip: '{}' -> '{}'",
+            parser.name(), input, output
+        );
+        prop_assert!(
+            word.language_marker().is_some(),
+            "[{}] lang missing for '{}'",
+            parser.name(), input
+        );
     }
 
     /// Shortening roundtrips: text(shortened)text.
+    /// Guards: Generated structured shortenings preserve raw and expanded forms.
+    /// Kind: contract
+    /// Not a type: FragmentObservation retains the exact raw source with the model admitted by the
+    ///   native word parser. Positive cases must pass that edge before observations. Lexical
+    ///   classification and output spelling remain actual grammar policy. Nonempty prefix
+    ///   shortening and suffix components must admit and retain parentheses in output while cleaned
+    ///   text concatenates all components.
+    /// State: [proptest-local-cases]
+    /// Concurrency: [proptest-case-isolation]
     #[test]
     fn shortening_word_roundtrip(
         before in "[a-z]{1,4}",
@@ -153,149 +253,137 @@ proptest! {
         after in "[a-z]{1,4}"
     ) {
         let input = format!("{}({}){}",  before, shortened, after);
-        for parser in parser_suite_for_proptest()? {
-            if let Ok(word) = parser.parse_word(&input) {
-                let output = word.to_chat();
-                prop_assert_eq!(
-                    &output, &input,
-                    "[{}] roundtrip: '{}' -> '{}'",
-                    parser.name(), input, output
-                );
-                // cleaned_text should include the shortened part
-                let expected_cleaned = format!("{}{}{}", before, shortened, after);
-                prop_assert_eq!(
-                    word.cleaned_text(), expected_cleaned.as_str(),
-                    "[{}] cleaned_text for '{}': got '{}'",
-                    parser.name(), input, word.cleaned_text()
-                );
-            }
-        }
+        let [parser] = parser_suite_for_proptest()?;
+        let observed_word = parser.observe_word(&input)?;
+        let word = observed_word.model();
+        let output = word.to_chat();
+        prop_assert_eq!(
+            &output, &input,
+            "[{}] roundtrip: '{}' -> '{}'",
+            parser.name(), input, output
+        );
+        // cleaned_text should include the shortened part
+        let expected_cleaned = format!("{}{}{}", before, shortened, after);
+        prop_assert_eq!(
+            word.cleaned_text(), expected_cleaned.as_str(),
+            "[{}] cleaned_text for '{}': got '{}'",
+            parser.name(), input, word.cleaned_text()
+        );
     }
 
     /// Compound word roundtrips.
+    /// Guards: Generated plus compounds retain their whole source spelling.
+    /// Kind: contract
+    /// Not a type: FragmentObservation retains the exact raw source with the model admitted by the
+    ///   native word parser. Positive cases must pass that edge before observations. Lexical
+    ///   classification and output spelling remain actual grammar policy. Two nonempty
+    ///   one-to-six-letter components joined by a plus must admit and roundtrip byte-identically.
+    /// State: [proptest-local-cases]
+    /// Concurrency: [proptest-case-isolation]
     #[test]
     fn compound_word_roundtrip(
         first in "[a-z]{1,6}",
         second in "[a-z]{1,6}"
     ) {
         let input = format!("{}+{}", first, second);
-        for parser in parser_suite_for_proptest()? {
-            if let Ok(word) = parser.parse_word(&input) {
-                let output = word.to_chat();
-                prop_assert_eq!(
-                    &output, &input,
-                    "[{}] roundtrip: '{}' -> '{}'",
-                    parser.name(), input, output
-                );
-            }
-        }
+        let [parser] = parser_suite_for_proptest()?;
+        let observed_word = parser.observe_word(&input)?;
+        let word = observed_word.model();
+        let output = word.to_chat();
+        prop_assert_eq!(
+            &output, &input,
+            "[{}] roundtrip: '{}' -> '{}'",
+            parser.name(), input, output
+        );
     }
 
     /// Lengthening roundtrips.
+    /// Guards: Generated lengthening words retain raw spelling and cleaned projection.
+    /// Kind: contract
+    /// Not a type: FragmentObservation retains the exact raw source with the model admitted by the
+    ///   native word parser. Positive cases must pass that edge before observations. Lexical
+    ///   classification and output spelling remain actual grammar policy. Two nonempty components
+    ///   separated by colon must admit and roundtrip while cleaned text excludes the colon.
+    /// State: [proptest-local-cases]
+    /// Concurrency: [proptest-case-isolation]
     #[test]
     fn lengthening_word_roundtrip(
         before in "[a-z]{1,4}",
         after in "[a-z]{1,4}"
     ) {
         let input = format!("{}:{}", before, after);
-        for parser in parser_suite_for_proptest()? {
-            if let Ok(word) = parser.parse_word(&input) {
-                let output = word.to_chat();
-                prop_assert_eq!(
-                    &output, &input,
-                    "[{}] roundtrip: '{}' -> '{}'",
-                    parser.name(), input, output
-                );
-                // cleaned_text should NOT contain the colon
-                prop_assert!(
-                    !word.cleaned_text().contains(':'),
-                    "[{}] cleaned_text contains ':' for '{}'",
-                    parser.name(), input
-                );
-            }
-        }
+        let [parser] = parser_suite_for_proptest()?;
+        let observed_word = parser.observe_word(&input)?;
+        let word = observed_word.model();
+        let output = word.to_chat();
+        prop_assert_eq!(
+            &output, &input,
+            "[{}] roundtrip: '{}' -> '{}'",
+            parser.name(), input, output
+        );
+        // cleaned_text should NOT contain the colon
+        prop_assert!(
+            !word.cleaned_text().contains(':'),
+            "[{}] cleaned_text contains ':' for '{}'",
+            parser.name(), input
+        );
     }
 
     /// Category + form type + language combined roundtrip.
+    /// Guards: Generated category and form combinations retain both lexical dimensions.
+    /// Kind: contract
+    /// Not a type: FragmentObservation retains the exact raw source with the model admitted by the
+    ///   native word parser. Positive cases must pass that edge before observations. Lexical
+    ///   classification and output spelling remain actual grammar policy. The Cartesian
+    ///   category-prefix and form-suffix source grammar must admit and roundtrip with both metadata
+    ///   dimensions present.
+    /// State: [proptest-local-cases]
+    /// Concurrency: [proptest-case-isolation]
     #[test]
     fn full_combination_roundtrip(
         prefix in category_prefix(),
         text in word_text(),
         form in form_type_suffix()
     ) {
-        let input = format!("{}{}@{}", prefix, text, form);
-        for parser in parser_suite_for_proptest()? {
-            if let Ok(word) = parser.parse_word(&input) {
-                let output = word.to_chat();
-                prop_assert_eq!(
-                    &output, &input,
-                    "[{}] roundtrip: '{}' -> '{}'",
-                    parser.name(), input, output
-                );
-                prop_assert!(word.category.is_some());
-                prop_assert!(word.form_type().is_some());
-            }
-        }
+        let [parser] = parser_suite_for_proptest()?;
+        check_form_word(&parser, FormWordBody::Categorized { prefix, text }, form)?;
     }
 
     /// Double roundtrip: parse → serialize → parse → serialize should be stable.
+    /// Guards: Generated native word serialization reaches a parse-write fixed point.
+    /// Kind: contract
+    /// Not a type: FragmentObservation retains the exact raw source with the model admitted by the
+    ///   native word parser. Positive cases must pass that edge before observations. Lexical
+    ///   classification and output spelling remain actual grammar policy. Plain filler B-form and
+    ///   combined source encodings must admit at both parses and preserve identical first and
+    ///   second writer output.
+    /// State: [proptest-local-cases]
+    /// Concurrency: [proptest-case-isolation]
     #[test]
     fn double_roundtrip_stable(
         text in word_text(),
         use_form in prop::bool::ANY,
         use_category in prop::bool::ANY
     ) {
-        let mut input = text.clone();
+        let mut input = text;
         if use_category {
             input = format!("&-{}", input);
         }
         if use_form {
             input = format!("{}@b", input);
         }
-        for parser in parser_suite_for_proptest()? {
-            if let Ok(word1) = parser.parse_word(&input) {
-                let chat1 = word1.to_chat();
-                if let Ok(word2) = parser.parse_word(&chat1) {
-                    let chat2 = word2.to_chat();
-                    prop_assert_eq!(
-                        &chat1, &chat2,
-                        "[{}] double roundtrip unstable: '{}' -> '{}' -> '{}'",
-                        parser.name(), input, chat1, chat2
-                    );
-                }
-            }
-        }
+        let [parser] = parser_suite_for_proptest()?;
+        let observed_word1 = parser.observe_word(&input)?;
+        let word1 = observed_word1.model();
+        let chat1 = word1.to_chat();
+        let observed_word2 = parser.observe_word(&chat1)?;
+        let word2 = observed_word2.model();
+        let chat2 = word2.to_chat();
+        prop_assert_eq!(
+            &chat1, &chat2,
+            "[{}] double roundtrip unstable: '{}' -> '{}' -> '{}'",
+            parser.name(), input, chat1, chat2
+        );
     }
 
-    /// Both parsers produce same serialized output for the same input.
-    #[test]
-    fn parse_roundtrip_is_stable(
-        text in word_text(),
-        prefix_opt in prop::option::of(category_prefix()),
-        form_opt in prop::option::of(form_type_suffix())
-    ) {
-        let mut input = text.clone();
-        if let Some(prefix) = prefix_opt {
-            input = format!("{}{}", prefix, input);
-        }
-        if let Some(form) = form_opt {
-            input = format!("{}@{}", input, form);
-        }
-
-        let parsers = parser_suite_for_proptest()?;
-        let mut outputs: Vec<(&str, String)> = Vec::new();
-        for parser in &parsers {
-            if let Ok(word) = parser.parse_word(&input) {
-                outputs.push((parser.name(), word.to_chat()));
-            }
-        }
-        // If both parsers succeeded, their outputs must match
-        if outputs.len() == 2 {
-            prop_assert_eq!(
-                &outputs[0].1, &outputs[1].1,
-                "Parser divergence on '{}': {} -> '{}', {} -> '{}'",
-                input, outputs[0].0, outputs[0].1, outputs[1].0, outputs[1].1
-            );
-        }
-    }
 }

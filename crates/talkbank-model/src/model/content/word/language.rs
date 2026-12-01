@@ -4,7 +4,7 @@
 //! - [Languages header](https://talkbank.org/0info/manuals/CHAT.html#Languages_Header)
 //! - [Language switching](https://talkbank.org/0info/manuals/CHAT.html#Language_Switching)
 
-use crate::model::LanguageCode;
+use crate::model::{LanguageCode, LanguageCodeError, MultipleLanguageCodes};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -47,87 +47,48 @@ pub enum WordLanguageMarker {
     /// Explicit language code (`@s:code`) using ISO 639-3.
     Explicit(LanguageCode),
     /// Multiple languages mixed together (`@s:eng+fra`).
-    Multiple(Vec<LanguageCode>),
+    Multiple(MultipleLanguageCodes),
     /// Ambiguous between multiple languages (`@s:eng&spa`).
-    Ambiguous(Vec<LanguageCode>),
-}
-
-impl From<&crate::model::CodeSwitchSpan> for WordLanguageMarker {
-    /// The marker an enclosing `<...> [@s]` span applies to each word it holds.
-    ///
-    /// Total and variant-for-variant, which is the whole content of "a span is
-    /// equivalent to marking every word inside it". It lives beside the enum so
-    /// every resolution consumer can reach it; keeping it private to the
-    /// utterance metadata module meant the next consumer would write its own.
-    fn from(span: &crate::model::CodeSwitchSpan) -> Self {
-        match span {
-            crate::model::CodeSwitchSpan::Shortcut => Self::Shortcut,
-            crate::model::CodeSwitchSpan::Explicit(code) => Self::explicit(code.clone()),
-        }
-    }
+    Ambiguous(MultipleLanguageCodes),
 }
 
 impl WordLanguageMarker {
-    /// Build an explicit single-language override (`@s:code`).
+    /// Admit the explicit payload after `@s:` on either parser.
     ///
-    /// Use this when the transcript names one concrete language code on the word.
-    pub fn explicit(lang: impl Into<LanguageCode>) -> Self {
-        Self::Explicit(lang.into())
-    }
-
-    /// Build a code-mixed override (`@s:code+code+...`).
+    /// Preserve the ampersand-first interpretation for malformed mixed
+    /// separators. Registry and shape checks still belong to validation.
     ///
-    /// This represents simultaneous multi-language content within one token.
-    pub fn multiple(langs: Vec<LanguageCode>) -> Self {
-        Self::Multiple(langs)
-    }
-
-    /// Build an ambiguous override (`@s:code&code&...`).
+    /// # Errors
     ///
-    /// This represents uncertainty between alternatives rather than code mixing.
-    pub fn ambiguous(langs: Vec<LanguageCode>) -> Self {
-        Self::Ambiguous(langs)
-    }
-
-    /// Returns primary language code when one can be inferred.
-    ///
-    /// For multi-code variants, this returns the first listed code. This helper
-    /// is convenience-oriented and should not replace full multi-code handling.
-    pub fn as_language(&self) -> Option<&LanguageCode> {
-        match self {
-            WordLanguageMarker::Shortcut => None,
-            WordLanguageMarker::Explicit(code) => Some(code),
-            WordLanguageMarker::Multiple(codes) => codes.first(),
-            WordLanguageMarker::Ambiguous(codes) => codes.first(),
+    /// An empty code segment cannot enter the marker.
+    pub fn from_explicit_payload(payload: &str) -> Result<Self, LanguageCodeError> {
+        if let Some((first, remainder)) = payload.split_once('&') {
+            MultipleLanguageCodes::from_split(first, remainder, '&').map(Self::Ambiguous)
+        } else if let Some((first, remainder)) = payload.split_once('+') {
+            MultipleLanguageCodes::from_split(first, remainder, '+').map(Self::Multiple)
+        } else {
+            LanguageCode::new(payload).map(Self::Explicit)
         }
     }
+}
 
-    /// Return `true` if this is the bare `@s` shortcut form.
-    ///
-    /// Shortcut resolution depends on broader language context and cannot be
-    /// interpreted in isolation.
-    pub fn is_shortcut(&self) -> bool {
-        matches!(self, WordLanguageMarker::Shortcut)
-    }
+#[cfg(test)]
+mod tests {
+    use super::WordLanguageMarker;
 
-    /// Return all codes for code-mixed (`+`) form.
-    ///
-    /// This returns `None` for non-`Multiple` variants to avoid silent coercion.
-    pub fn as_multiple(&self) -> Option<&[LanguageCode]> {
-        match self {
-            WordLanguageMarker::Multiple(codes) => Some(codes),
-            _ => None,
-        }
-    }
-
-    /// Return all codes for ambiguous (`&`) form.
-    ///
-    /// Ambiguous lists should be treated as alternatives, not as jointly active
-    /// language membership.
-    pub fn as_ambiguous(&self) -> Option<&[LanguageCode]> {
-        match self {
-            WordLanguageMarker::Ambiguous(codes) => Some(codes),
-            _ => None,
+    /// Guards: An empty code segment in explicit suffix text refuses admission.
+    /// Kind: boundary
+    /// Not a type: The variant and admitted list rule out undersized markers after conversion.
+    ///   The shared raw payload entry must still refuse delimiters with missing source segments.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn empty_explicit_language_segments_are_refused() {
+        for payload in ["", "+eng", "eng+", "eng++fra", "&eng", "eng&", "eng&&fra"] {
+            assert!(
+                WordLanguageMarker::from_explicit_payload(payload).is_err(),
+                "{payload}"
+            );
         }
     }
 }

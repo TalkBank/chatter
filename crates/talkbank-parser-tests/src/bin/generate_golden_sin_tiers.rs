@@ -9,8 +9,8 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use clap::Parser;
 use shellexpand::tilde;
@@ -156,7 +156,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 /// Extract %sin tiers from a parsed ChatFile and insert serialized versions into collector.
 fn insert_sin_tiers_from_chat(chat: &ChatFile, collector: &mut BTreeSet<String>, limit: usize) {
-    for line in chat.lines.iter() {
+    for line in chat.lines().iter() {
         if collector.len() >= limit {
             break;
         }

@@ -31,6 +31,34 @@ serialize a plain word in its place. A bare action `0` cannot become an empty
 word; omission words such as `0dog` retain their bodies. Word-internal structure remains supported;
 this is distinct from generating cleaned display words from a main tier.
 
+### Separator admission
+
+A word timing tier can carry a comma, tag marker, or vocative marker as an
+untimed `WorSeparator`. Tree-sitter uses the generated marker alternative.
+re2c selects the three corresponding lexer tokens. Both retain the original
+location. Main-tier projection admits the same three separators once and
+carries the marker and its location through generation. Other main-tier
+separators have no timing-tier representation.
+
+```mermaid
+flowchart LR
+    tree["Tree-sitter marker alternative"] --> typed["WorSeparator with source location"]
+    native["re2c comma, tag, or vocative token"] --> typed
+    main["Selected main-tier separator"] --> typed
+    wire["JSON separator glyph"] --> imported["WorSeparator with unlocated origin"]
+    typed --> item["WorItem::Separator"]
+    imported --> item
+    item --> chat["Write canonical CHAT glyph"]
+    item --> json["Write canonical JSON glyph"]
+```
+
+The separators occupy their original positions in the item sequence and
+contribute no word slots. Both parsers reject a main-tier-only separator
+inside `%wor` and retain the original tier in file recovery. JSON import
+admits only the three glyphs under the existing `text` key.
+
+### Timing evidence and association
+
 Actual timing presence is a separate typed question from correspondence.
 `WorTier::timing_evidence()` returns `Absent` or a `RecordedWorTiming` carrying
 the first real word-level bullet. Media validation uses this state directly.
@@ -42,8 +70,11 @@ state, and `WorTier` cannot construct or serialize it.
 
 Each parsed bullet consumes the immediately preceding untimed word. A leading
 bullet, a bullet after a separator, or a second bullet cannot be associated
-without loss. Both file parsers retain such a tier as `UnparsedWor`, with its
-complete original source, and refuse it as timing evidence. Numerically
+without loss. Tree-sitter's standalone-word lowering carries an `UntimedWord`
+into the pending slot; attaching a bullet consumes it, so an already-timed
+word cannot enter that slot. Both file parsers retain such a tier as
+`UnparsedWor`, with its complete original source, and refuse it as timing
+evidence. Numerically
 unrepresentable timing also rejects the whole parsed tier; valid sibling timing
 remains in the retained source. Fragment APIs requiring `WorTier` reject these
 inputs. Untimed words remain supported. Recovery is not a partial timing model.
@@ -93,6 +124,72 @@ whose only timing was in removed tiers becomes a pending regeneration (E544
 obligation), while one that keeps some timing is a complete replacement. A
 preservation plan has no exemption of any kind.
 
+### Rejected-model repair ownership
+
+`LoweredAdmission<Plan>` owns the native model, producing source, parser findings
+and completed tier plan. During native lowering, each `DeferredWordTier` holds
+its entry with its exact CST identity and raw findings. When the plan finishes
+the tier's utterance, still inside the parse, it consumes the tier's
+`CompletedDiagnostics` admission: an internal finding refuses the whole plan
+before retained input errors decide document refusal. A tier with no input
+error is placed in its utterance at its source slot before the utterance is
+finished; one with an input error, or with no entry, becomes a removal
+receipt. Input-error and timing classification run once, there. Consuming
+`LoweredPlan::admit_deferred` yields the placed and removed tier maps
+(`WordTimingTiers`), or the tool failure.
+
+The first candidate consumes this complete record into
+`WordTimingCandidate<State>`. Its common context carries the source, borrowed
+transcript name, parser findings and tier maps through every model phase.
+`WordTimingInput` holds native input or a completed repair. Consuming validation
+moves the same context into an admitted or rejected candidate.
+
+```mermaid
+flowchart TD
+    raw[Deferred tiers placed as their utterances finish, inside the parse] --> completion[Consume the placed tier maps]
+    completion --> failed[Intrinsic tool failure]
+    completion --> lowered[LoweredAdmission with placed tiers]
+    lowered --> input[Candidate of WordTimingInput]
+    input --> check[Consume validation]
+    check --> admitted[Admitted candidate]
+    check --> rejected[Candidate of ValidationFailure]
+    rejected --> plan[Plan against the owned rejection]
+    plan --> apply[Apply the plan to its original draft]
+    apply --> edited[Completed edit admission]
+    edited --> input
+    admitted --> finish[Consume source-bound result and receipts]
+```
+
+The rejected candidate's `reduce(self)` takes its own failure. The private tier
+maps and model cannot be supplied independently at that operation. It first
+refuses a retained fault when there are no word tiers left. Intrinsic tool
+failure also refuses repair and keeps the failed model record.
+`ValidationFailure::into_rejection` returns `RejectedChatFile`, which exposes
+read-only inspection and consuming `plan`. The planner sees the original model
+and moves the findings into its attribution. `PlannedChatRepair<Plan>` keeps the
+plan and original draft together until consuming `apply` completes edit
+admission. Its mutable draft borrow cannot escape the callback.
+
+Located attribution holds `NonEmptyVec<FaultyTier>`, so every located repair
+removes at least one tier. An unattributed repair removes the remaining tracked
+word tiers. Each receipt keeps its actual source tier and the findings that
+caused removal. Original byte spans still describe the source/CST association.
+Completed edits withdraw stale metadata and use construction-aware validation
+for both complete admission and timing regeneration. `ReplacementFailure::Edit`
+retains a refused completed draft and its recovery site.
+
+Removal receipts record their required validation phase when each receipt is
+inserted. Discarding a recorded word bullet selects regeneration for subsequent
+rounds. The owner reads this phase directly, avoiding a scan of all previous
+receipts on each validation attempt. Remaining timing can still satisfy complete
+admission during that phase. Native bounds and source-span checks establish the
+CST-to-model correspondence that the Rust owner alone cannot prove.
+
+Callback errors abort the in-memory planning or application attempt and return
+the caller's error. Completed output admission is issued only after application
+succeeds and recovery checking completes. Every revalidation follows an actual
+model change. Model payloads move through these transitions without an AST copy.
+
 ## Current membership policy
 
 The canonical policy is `FilteredLexicalV1`. A typed
@@ -108,7 +205,9 @@ path and leave the other behind.
 | Original surface of a replacement | Included when otherwise eligible |
 | Phonological fragment such as `&+w` | Excluded |
 | Nonword such as `&~gaga` | Excluded |
-| `xxx`, `yyy`, or `www` | Excluded |
+| `xxx` (unintelligible) | Never a word slot and never offered to an aligner. An optional slot of its own: bound when the sidecar writes `xxx` there, generated only when the main-tier `xxx` carries a time |
+| `yyy` (awaiting phonetic coding) | The same as `xxx`: never a word slot, an optional slot of its own, bound when the sidecar writes `yyy` there, generated only when the main-tier `yyy` carries a time |
+| `www` (deliberately untranscribed) | The same as `xxx`: never a word slot, an optional slot of its own, bound when the sidecar writes `www` there, generated only when the main-tier `www` carries a time |
 | Omission | Excluded |
 | Separator or terminator | Excluded |
 
@@ -122,11 +221,90 @@ new name and separate evaluation. It must not silently change
 Consumers call `bind_wor_timing(main, wor)`. The data state is one of:
 
 - `Missing`: no `%wor` tier exists. This is distinct from a present empty tier.
-- `Drifted`: the selected main-tier slot count differs from the physical `%wor`
-  word-entry count. No positional slots are exposed.
-- `CountMatched`: counts match under the named policy. This state permits a
-  positional comparison but exposes no timing slots. Equal counts alone do not
-  prove that a parsed legacy tier and the current main tier share origin.
+- `Drifted`: the recorded sidecar could not be placed. The metadata
+  distinguishes ordinary count drift from `unplaced_untranscribed`,
+  which gives an `ambiguous` or `unmatched` reason.
+- `CountMatched`: every recorded word has a unique provisional position. This
+  state permits a lexical comparison and exposes no timing slots.
+
+A single placement pass retains each projected word with its recorded
+partner. A run of canonical `xxx`, `yyy` and `www` between required words
+binds in source order when the supply is complete and each written marker
+is the kind the main tier has at that position. An omitted run contributes no slots,
+and a partially supplied run refuses timing reuse. A matched marker
+without a bullet remains untimed. Metadata uses the same placement
+without allocating the pair list. It reports the paired word count for
+both unit inventories on success, and the required main count and
+physical sidecar count on refusal. A bound marker is in neither count, so a
+sidecar that writes the slot and one that omits it report the same
+numbers. Refusal leaves the parsed tier available.
+
+### The untranscribed stretch is its own type
+
+A written `xxx`, `yyy` or `www` is the slot of an untranscribed stretch of
+the main tier.
+Its interval is the time of that stretch, measured by an aligner or
+estimated by one that could not align it. It is not a word, and each phase
+keeps it in a type no word API accepts:
+
+| Phase | A word | An `xxx`, `yyy` or `www` stretch |
+|---|---|---|
+| `%wor` tier model | `WorItem::Word(WorWord)` | `WorItem::Untranscribed(UntranscribedStretch<Box<Word>>)` |
+| Tier iteration | `WorTier::words()`, `word_count()` | `WorTier::untranscribed_stretches()` |
+| Main-tier membership | `WorSlotMembershipPolicy::admits` | `WorSlotMembershipPolicy::untranscribed_stretch` (`is_untranscribed_stretch` for the yes or no) |
+| Corroborated timing | `CorroboratedWorTimings::slots()` | `CorroboratedWorTimings::untranscribed_stretches()` |
+| Complete timing | `CompleteWorTimings::slots()`, adjacencies, hull | `CompleteWorTimings::untranscribed_stretches()` |
+
+One proof type, `UntranscribedStretch<W>`, says that a word stands for a
+stretch, and one function, `UntranscribedStretch::admit`, makes it: the
+word's authored body is the canonical `xxx`, `yyy` or `www`. The proof
+carries which, as the closed `UntranscribedStatus` (`kind()`), and the
+match inside `admit` is the one statement of which kinds have a slot. A
+form or language marker or a part-of-speech tag on the marker changes
+nothing, so `xxx@s:spa`, `www@b` and `yyy$n` are stretches too. The
+main-tier membership policy and the `%wor`
+item admission both take their answer from that function, so the two tiers
+cannot classify a word differently.
+
+Both parsers, JSON import, `WorTier::from_words` and generation build tier
+items through `WorItem::from_word`. No other code can make a `WorWord`, the
+payload of `WorItem::Word`, so a consumer matching on `WorItem` meets the
+stretch as its own variant and never as a word. The stretch item keeps the
+word as written, so a marked `xxx` or `yyy` round-trips through CHAT and JSON
+unchanged. A tier's words are changed in place only through
+`WorTier::rewrite_words`, which admits each result again.
+`WorUntranscribedStretch`
+carries the main-tier marker, its `kind()`, its producing root and
+`interval() -> Option<WorRecordedInterval>`. It has no lexical text and no
+slot index. Completeness, adjacency and the hull describe words only: a
+stretch, written or omitted, timed or not, neither completes nor rejects a
+sequence. A written marker binds only a main-tier marker of its own kind:
+`xxx` written where the main tier has `yyy` is reported as unmatched, and
+the tier stays valid.
+
+To record a time for a stretch, set `Word::inline_bullet` on the main-tier
+`xxx`, `yyy` or `www`, the same field that times a word, and call
+`generate_wor_tier`. The generated tier then carries the bare marker of
+that kind and its bullet at that position. A marker with no time generates
+nothing, so a file that times none generates the tier it always did.
+
+The authored `wor-optional-runs.cha` reference checks both native parsers
+and validating JSON import. Its first turn omits the opening and closing
+`xxx` runs but binds the middle one. Its second turn supplies the entire
+sequence. Each interval is checked against its producing main-tier position.
+
+```mermaid
+flowchart LR
+    main["Required words and optional xxx, yyy, www"] --> place{"Place recorded slots"}
+    wor["Authored %wor entries"] --> place
+    place -->|Unique| pairs["Word pairs retain their main-tier roots"]
+    place -->|Unique| stretches["Stretches retain their main-tier marker"]
+    place -->|Drift or unplaced marker| withheld["Withhold timing reuse"]
+    pairs --> lexical["Corroborate display spelling"]
+    lexical --> timing["Use corroborated word intervals"]
+    lexical --> stretchtime["Read stretch intervals, apart from words"]
+    stretches --> stretchtime
+```
 
 Consumers pass `CountMatched` to `corroborate_wor_timing`. The next state is:
 
@@ -160,6 +338,12 @@ word, not a second name search over `%wor`. Count drift or lexical drift
 requires an explicit refusal/review path, not an independently guessed pairing.
 The `tiers/wor-drift.cha` reference file witnesses both count-drift directions
 and same-count lexical drift; these are stale sidecars in otherwise valid CHAT.
+
+Sequence assessment builds a complete hull and adjacency evidence while
+each interval is positive. The first defect ends that computation, releases
+any partial hull and adjacency storage, and becomes the first element of an
+ordered, nonempty refusal. Only later defects are collected from the
+remaining slots.
 
 ## Temporal sequence transition
 
@@ -265,13 +449,13 @@ flowchart LR
     Parsed[Parsed legacy WorTier] --> Binding
     Binding --> Missing
     Binding --> Drifted
-    Binding --> CountMatched[CountMatched, source roots retained]
+    Binding --> CountMatched[CountMatched, one sequence of pairs with source roots]
     CountMatched --> Correspondence{Canonical token correspondence}
     Correspondence --> Uncorroborated
     Correspondence --> Corroborated[Corroborated, source roots retained]
     Corroborated --> Sequence{Sequence assessment}
     Sequence --> Empty
-    Sequence --> Rejected
+    Sequence -->|first defect, then remaining defects| Rejected[Rejected, nonempty issues]
     Sequence --> Complete[Complete, source roots retained]
 ```
 

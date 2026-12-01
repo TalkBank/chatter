@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	a-timed-wildcard-phone, audio
+*CHI:	cat . 0_150
+%pho:	*
+%phoint:	* 0_150
+@End

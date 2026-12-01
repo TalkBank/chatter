@@ -37,15 +37,15 @@ struct Args {
 /// The machine-readable shape. Derived from the report rather than accumulated
 /// alongside it, so the two cannot disagree.
 #[derive(Serialize)]
-struct JsonReport {
+struct JsonReport<'report> {
     required: usize,
     exercised: usize,
     missing_count: usize,
     coverage_pct: f64,
     supertype_count: usize,
-    missing: Vec<String>,
+    missing: &'report [String],
     invalid_present: Vec<String>,
-    stale_exclusions: Vec<String>,
+    stale_exclusions: &'report [&'static str],
     files_parsed: usize,
     files_with_errors: usize,
 }
@@ -98,24 +98,20 @@ fn main() -> ExitCode {
 
     if args.json {
         let payload = JsonReport {
-            required: report.required,
+            required: report.required(),
             exercised: report.exercised(),
-            missing_count: report.missing.len(),
+            missing_count: report.missing().len(),
             coverage_pct: report.coverage_pct(),
-            supertype_count: report.supertype_count,
-            missing: report.missing.clone(),
+            supertype_count: report.supertype_count(),
+            missing: report.missing(),
             invalid_present: report
-                .invalid_present
+                .invalid_present()
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
-            stale_exclusions: report
-                .stale_exclusions
-                .iter()
-                .map(|k| (*k).to_owned())
-                .collect(),
-            files_parsed: report.files_parsed,
-            files_with_errors: report.files_with_errors,
+            stale_exclusions: report.stale_exclusions(),
+            files_parsed: report.files_parsed(),
+            files_with_errors: report.files_with_errors(),
         };
         match serde_json::to_string_pretty(&payload) {
             Ok(text) => println!("{text}"),

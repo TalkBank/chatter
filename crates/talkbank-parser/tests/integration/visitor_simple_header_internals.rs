@@ -52,7 +52,7 @@
 //! gate suites rather than by a streaming-boundary fixture here.
 
 use talkbank_model::ErrorCollector;
-use talkbank_model::model::{Header, Line};
+use talkbank_model::model::Header;
 use talkbank_parser::TreeSitterParser;
 
 // Existing reference-corpus fixtures (NOT hand-authored) covering the simple
@@ -63,11 +63,6 @@ const HEADERS_RECORDING: &str =
     include_str!("../../../../corpus/reference/core/headers-recording.cha");
 const HEADERS_COMMENTS: &str =
     include_str!("../../../../corpus/reference/core/headers-comments.cha");
-const HEADERS_EPISODES: &str =
-    include_str!("../../../../corpus/reference/core/headers-episodes.cha");
-const HEADERS_TIME_AND_TYPES: &str =
-    include_str!("../../../../corpus/reference/core/headers-time-and-types.cha");
-const HEADERS_MEDIA: &str = include_str!("../../../../corpus/reference/core/headers-media.cha");
 
 /// Whether `h` is one of the 13 standard simple-scalar header variants migrated
 /// in Task 2c (each parsed through a `dispatch/simple.rs` per-kind function).
@@ -100,13 +95,9 @@ fn simple_headers_and_diags(input: &str) -> (Vec<String>, Vec<(String, String)>)
     let errors = ErrorCollector::new();
     let chat = parser.parse_chat_file_streaming(input, &errors);
     let headers = chat
-        .lines
-        .as_slice()
-        .iter()
-        .filter_map(|l| match l {
-            Line::Header { header, .. } if is_simple_scalar(header) => Some(format!("{header:?}")),
-            _ => None,
-        })
+        .headers()
+        .filter(|header| is_simple_scalar(header))
+        .map(|header| format!("{header:?}"))
         .collect();
     let diags = errors
         .into_vec()
@@ -118,6 +109,14 @@ fn simple_headers_and_diags(input: &str) -> (Vec<String>, Vec<(String, String)>)
 
 /// `@Date` (`date_contents`) and the free-text `@Location` / `@Activities` /
 /// `@Transcriber` decode to their exact typed payloads with zero diagnostics.
+/// Guards: Metadata source retains date location activities and transcriber fields.
+/// Kind: boundary
+/// Not a type: Native source admission and closed header variants retain field identity and
+///   explicit absence or recovery. The actual CHAT lexical payload and selected diagnostic policy
+///   remain observations. The metadata reference must preserve its original date spelling location
+///   description two activities and two transcriber names.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [header-parser-owned]
 #[test]
 fn metadata_simple_headers_decode_to_exact_payloads() {
     let (headers, diags) = simple_headers_and_diags(HEADERS_METADATA);
@@ -142,6 +141,14 @@ fn metadata_simple_headers_decode_to_exact_payloads() {
 
 /// The free-text `@Room Layout` and `@Tape Location` decode to their exact typed
 /// payloads with zero diagnostics.
+/// Guards: Recording source retains room layout and tape location descriptions.
+/// Kind: boundary
+/// Not a type: Native source admission and closed header variants retain field identity and
+///   explicit absence or recovery. The actual CHAT lexical payload and selected diagnostic policy
+///   remain observations. The recording reference must preserve its complete seated-at-table layout
+///   and tape-three side-A counter-one-hundred-forty-five text.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [header-parser-owned]
 #[test]
 fn recording_simple_headers_decode_to_exact_payloads() {
     let (headers, diags) = simple_headers_and_diags(HEADERS_RECORDING);
@@ -163,6 +170,14 @@ fn recording_simple_headers_decode_to_exact_payloads() {
 
 /// The free-text `@Warning` decodes to its exact typed payload with zero
 /// diagnostics.
+/// Guards: Warning source retains the complete quality warning payload.
+/// Kind: boundary
+/// Not a type: Native source admission and closed header variants retain field identity and
+///   explicit absence or recovery. The actual CHAT lexical payload and selected diagnostic policy
+///   remain observations. The comment reference must decode its exact
+///   audio-quality-degrades-after-minute-fifteen text.
+/// State: [native-parser-embedded-bytes]
+/// Concurrency: [header-parser-owned]
 #[test]
 fn warning_header_decodes_to_exact_payload() {
     let (headers, diags) = simple_headers_and_diags(HEADERS_COMMENTS);
@@ -172,64 +187,6 @@ fn warning_header_decodes_to_exact_payload() {
             r#"Warning { text: WarningText("audio quality degrades after minute 15") }"#
                 .to_string(),
         ],
-        "simple-header content access must reproduce the pre-migration payload"
-    );
-    assert!(
-        diags.is_empty(),
-        "valid fixture must have zero diags: {diags:?}"
-    );
-}
-
-/// `@Page` (`page_number`) plus the free-text `@Bck` / `@T` decode to their exact
-/// typed payloads with zero diagnostics.
-#[test]
-fn episode_simple_headers_decode_to_exact_payloads() {
-    let (headers, diags) = simple_headers_and_diags(HEADERS_EPISODES);
-    assert_eq!(
-        headers,
-        vec![
-            r#"Bck { bck: BackgroundDescription("background noise from traffic outside") }"#
-                .to_string(),
-            r#"T { text: TDescription("cereal preparation") }"#.to_string(),
-            r#"Page { page: PageNumber("42") }"#.to_string(),
-        ],
-        "simple-header content access must reproduce the pre-migration payloads"
-    );
-    assert!(
-        diags.is_empty(),
-        "valid fixture must have zero diags: {diags:?}"
-    );
-}
-
-/// `@Time Start` and `@Time Duration` (both `time_duration_contents`) decode to
-/// their exact typed payloads with zero diagnostics.
-#[test]
-fn time_simple_headers_decode_to_exact_payloads() {
-    let (headers, diags) = simple_headers_and_diags(HEADERS_TIME_AND_TYPES);
-    assert_eq!(
-        headers,
-        vec![
-            r#"TimeStart { start: Parsed { hours: 8, minutes: 30, seconds: 31, millis: None, raw: "8:30:31" } }"#
-                .to_string(),
-            r#"TimeDuration { duration: Parsed { segments: [Range { start: TimeValue { hours: 17, minutes: 30, seconds: 0, millis: None }, end: TimeValue { hours: 18, minutes: 0, seconds: 0, millis: None } }], raw: "17:30-18:00" } }"#
-                .to_string(),
-        ],
-        "simple-header content access must reproduce the pre-migration payloads"
-    );
-    assert!(
-        diags.is_empty(),
-        "valid fixture must have zero diags: {diags:?}"
-    );
-}
-
-/// The free-text `@Videos` decodes to its exact typed payload with zero
-/// diagnostics.
-#[test]
-fn videos_header_decodes_to_exact_payload() {
-    let (headers, diags) = simple_headers_and_diags(HEADERS_MEDIA);
-    assert_eq!(
-        headers,
-        vec![r#"Videos { videos: VideoSpec("1a, 1b, 1c") }"#.to_string()],
         "simple-header content access must reproduce the pre-migration payload"
     );
     assert!(

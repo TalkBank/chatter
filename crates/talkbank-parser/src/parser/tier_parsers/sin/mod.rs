@@ -16,15 +16,11 @@
 //!
 //! # Related CHAT Manual Sections
 //!
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Gestures>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Sign_Group>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#GesturePosition_Tier>
 
-mod groups;
 mod parse;
 
-#[cfg(test)]
-mod tests;
-
-pub use parse::parse_sin_tier;
+pub(in crate::parser) use parse::parse_healthy_sin_envelope;

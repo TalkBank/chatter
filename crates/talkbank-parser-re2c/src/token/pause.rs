@@ -5,7 +5,7 @@ use talkbank_model::Span;
 
 /// A pause's payload text and complete extent, including both parentheses.
 /// Only lexical admission constructs this value; parsing and lowering retain it.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PauseLexeme<'source> {
     text: &'source str,
     #[serde(skip)]
@@ -13,7 +13,7 @@ pub struct PauseLexeme<'source> {
 }
 
 impl<'source> PauseLexeme<'source> {
-    pub(crate) fn from_lexed(text: &'source str, start: usize, end: usize) -> Self {
+    pub(crate) const fn from_lexed(text: &'source str, start: usize, end: usize) -> Self {
         Self {
             text,
             span: Span::new(start, end),
@@ -21,12 +21,14 @@ impl<'source> PauseLexeme<'source> {
     }
 
     /// The original token payload (numeric content for a timed pause).
-    pub fn text(&self) -> &'source str {
+    #[must_use]
+    pub const fn text(&self) -> &'source str {
         self.text
     }
 
     /// The full match from the same lexer step that selected the pause kind.
-    pub fn span(&self) -> Span {
+    #[must_use]
+    pub const fn span(&self) -> Span {
         self.span
     }
 }

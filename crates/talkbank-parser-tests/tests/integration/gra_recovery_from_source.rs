@@ -1,20 +1,30 @@
 //! Rejected file GRA retains source rather than exposing a fabricated graph.
 
 use super::completed;
+use talkbank_model::ReadChatFile as _;
 
-use talkbank_model::validation::{AlignmentValidation, ValidationPolicy};
 use talkbank_model::{ChatParser, DependentTier, ErrorCode, ErrorCollector, WriteChat};
 use talkbank_parser_tests::test_error::ParseProductTestExt;
-use talkbank_parser_tests::{error_specs, repo_paths};
 
+/// Guards: Malformed GRA remains source-owned recovery through fragment APIs slot replacement JSON
+///   and construction refusal
+/// Kind: wire
+/// Not a type: NativeCapture binds the exact input and origin to its immutable actual native model
+///   and completed diagnostics. Replay encodes that model once and keeps the one import outcome,
+///   ValidChatFile::from_json's acceptance or refusal, beside the native peer.  Sixty native cases across
+///   real backends line endings and origins must retain exact raw GRA text and blocked health. Each
+///   producer field also drives both independent public fragment boundaries. The JSON must be
+///   refused on import, naming the tier, and native validation must keep the conditional
+///   missing-MOR diagnostic. Tier replacement must preserve original neighboring entries.
+/// State: [recovery-json-inputs]
+/// Concurrency: [recovery-json-isolation]
 #[test]
 fn both_backends_preserve_rejected_gra_source_and_wire_invalidity() {
     let primary = talkbank_parser::TreeSitterParser::new().unwrap();
     let native = talkbank_parser_re2c::Re2cParser::new();
-    let specs = error_specs::load(repo_paths::workspace_root()).unwrap();
     let control = primary
         .parse_chat_file(include_str!(
-            "../error_corpus/validation_errors/E604_gra_without_mor_1.cha"
+            "../../../../spec/rules/E604/gra-without-mor.cha"
         ))
         .expect_built();
     let replacement = control
@@ -25,18 +35,24 @@ fn both_backends_preserve_rejected_gra_source_and_wire_invalidity() {
         .unwrap()
         .clone();
     let mut cases = 0;
-    for spec in specs
-        .iter()
-        .filter(|spec| matches!(spec.filename.as_str(), "E708.md" | "E709.md" | "E710.md"))
-    {
-        for example in spec.examples() {
+    // Every example of the three %gra-format rule pages.
+    for code in [
+        talkbank_model::ErrorCode::MalformedGrammarRelation,
+        talkbank_model::ErrorCode::InvalidGrammarIndex,
+        talkbank_model::ErrorCode::UnexpectedGrammarNode,
+    ] {
+        let page = talkbank_parser_tests::example_claims::ExampleDirectory::rule(code)
+            .expect("a %gra rule page");
+        for row in page.examples() {
+            let example = row.read().expect("example");
             for ending in ["\n", "\r\n", "\r"] {
-                let source = example.chat.as_str().replace('\n', ending);
+                let source = example.replace('\n', ending);
                 for offset in [0, 200] {
-                    for file in [
+                    for captured in [
                         parse(&primary, &source, offset),
                         parse(&native, &source, offset),
                     ] {
+                        let file = captured.native();
                         let utterance = file.utterances().next().unwrap();
                         assert!(utterance.gra_tier().is_none());
                         assert!(!utterance.parse_health().can_align_mor_to_gra());
@@ -49,10 +65,7 @@ fn both_backends_preserve_rejected_gra_source_and_wire_invalidity() {
                             panic!("recovery must retain raw source: {entry:?}");
                         };
                         let span = raw.location().span().unwrap();
-                        assert_eq!(
-                            raw.source(),
-                            &source[span.start() - offset..span.end() - offset]
-                        );
+                        assert_eq!(captured.native_text(span), Some(raw.source()));
                         let body = raw
                             .source()
                             .strip_prefix("%gra:\t")
@@ -61,7 +74,11 @@ fn both_backends_preserve_rejected_gra_source_and_wire_invalidity() {
                         reject_fragment(&primary, body, body_start);
                         reject_fragment(&native, body, body_start);
                         assert_eq!(format!("{}{ending}", raw.to_chat_string()), raw.source());
-                        assert!(file.to_chat_string().contains(&raw.to_chat_string()));
+                        assert!(
+                            file.unvalidated_text()
+                                .into_unvalidated_string()
+                                .contains(&raw.to_chat_string())
+                        );
                         let mut replaced = utterance.dependent_tiers.clone();
                         let position = replaced
                             .iter()
@@ -73,40 +90,19 @@ fn both_backends_preserve_rejected_gra_source_and_wire_invalidity() {
                         );
                         assert_eq!(replaced.len(), utterance.dependent_tiers.len());
                         assert!(matches!(replaced[position].tier, DependentTier::Gra(_)));
-                        assert_eq!(replaced[position].separator, entry.separator);
                         for (index, unchanged) in utterance.dependent_tiers.iter().enumerate() {
                             if index != position {
                                 assert_eq!(&replaced[index], unchanged);
                             }
                         }
-                        let encoded = serde_json::to_string(&file).unwrap();
-                        let decoded: talkbank_model::ChatFile =
-                            serde_json::from_str(&encoded).unwrap();
-                        let decoded_entry = decoded
-                            .utterances()
-                            .next()
-                            .unwrap()
-                            .dependent_tiers
-                            .iter()
-                            .find(|entry| entry.kind() == "gra")
-                            .unwrap();
-                        let DependentTier::UnparsedGra(decoded_raw) = &decoded_entry.tier else {
-                            panic!("JSON must preserve recovery");
-                        };
-                        assert_eq!(decoded_raw.source(), raw.source());
-                        assert!(decoded_raw.location().span().is_none());
                         let findings = ErrorCollector::new();
-                        assert!(
-                            decoded
-                                .validate_construction_with_policy(
-                                    ValidationPolicy::new(
-                                        talkbank_model::RuleSelection::new(),
-                                        AlignmentValidation::IncludeTierAlignment
-                                    ),
-                                    &findings,
-                                    talkbank_model::TranscriptName::Anonymous,
-                                )
-                                .is_err()
+                        file.clone().report(
+                            talkbank_model::validation::ReportCoverage::new(
+                                talkbank_model::RuleSelection::new(),
+                                talkbank_model::validation::AlignmentValidation::Structure,
+                            ),
+                            &findings,
+                            talkbank_model::TranscriptName::Anonymous,
                         );
                         let findings = completed(findings).into_diagnostics();
                         assert!(
@@ -118,15 +114,20 @@ fn both_backends_preserve_rejected_gra_source_and_wire_invalidity() {
                             findings
                                 .iter()
                                 .any(|error| error.code == ErrorCode::GraWithoutMor),
-                            utterance.mor_tier().is_none()
+                            captured
+                                .native()
+                                .utterances()
+                                .next()
+                                .unwrap()
+                                .mor_tier()
+                                .is_none()
                         );
-                        assert!(matches!(
-                            talkbank_transform::redact::sanitize(
-                                file,
-                                &talkbank_transform::redact::SanitizationPolicy::strict(),
-                            ),
-                            Err(talkbank_transform::redact::RedactError::UnparsedGrammar)
-                        ));
+                        // The recovered %gra keeps the model from every
+                        // writer, and its JSON from import, naming the tier.
+                        let Err(refusal) = captured.imported() else {
+                            panic!("recovered %gra is not error-free");
+                        };
+                        assert!(refusal.to_string().contains("(%gra) did not parse"));
                         cases += 1;
                     }
                 }
@@ -136,20 +137,17 @@ fn both_backends_preserve_rejected_gra_source_and_wire_invalidity() {
     assert_eq!(cases, 60);
 }
 
-fn parse(parser: &impl ChatParser, source: &str, offset: usize) -> talkbank_model::ChatFile {
-    let errors = ErrorCollector::new();
-    let file = parser
-        .parse_chat_file(source, offset, &errors)
-        .into_option()
-        .expect("recovery model");
+fn parse<'source>(
+    parser: &impl ChatParser,
+    source: &'source str,
+    offset: usize,
+) -> crate::source_capture::RawReplay<'source> {
+    let captured = crate::source_capture::NativeCapture::observe(parser, source, offset);
     assert!(
-        completed(errors)
-            .diagnostics()
-            .iter()
-            .any(|error| error.severity == talkbank_model::Severity::Error),
+        captured.diagnostics().iter().any(|error| error.is_error()),
         "rejection requires a diagnostic"
     );
-    file
+    captured.replay()
 }
 
 fn reject_fragment(parser: &impl ChatParser, body: &str, offset: usize) {

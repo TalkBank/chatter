@@ -8,7 +8,6 @@ Err(
         errors: [
             ParseError {
                 code: TierValidationError,
-                severity: Error,
                 location: Known {
                     span: Span {
                         start: 0,
@@ -23,18 +22,13 @@ Err(
                             start: 0,
                             end: 14,
                         },
-                        expected: [],
                         found: "header",
-                        line_offset: None,
                     },
                 ),
                 labels: [],
                 message: "Tier validation error: header node resolved outside input range (wrapper artifact)",
                 suggestion: Some(
                     "Check header formatting, the line may be malformed or in the wrong position",
-                ),
-                help_url: Some(
-                    "https://talkbank.org/errors/E600",
                 ),
             },
         ],

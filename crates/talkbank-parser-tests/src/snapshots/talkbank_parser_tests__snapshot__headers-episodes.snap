@@ -76,6 +76,13 @@ expression: snapshot
     },
     {
       "header": {
+        "number": "2",
+        "type": "number"
+      },
+      "line_type": "header"
+    },
+    {
+      "header": {
         "content": {
           "segments": [
             {
@@ -258,13 +265,6 @@ expression: snapshot
     {
       "header": {
         "type": "new_episode"
-      },
-      "line_type": "header"
-    },
-    {
-      "header": {
-        "number": "2",
-        "type": "number"
       },
       "line_type": "header"
     },

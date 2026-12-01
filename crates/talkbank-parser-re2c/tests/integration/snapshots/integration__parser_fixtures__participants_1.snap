@@ -6,9 +6,9 @@ expression: result
   details:
     state: complete
     name: ~
-    role: Target_Child
-- speaker_code: INV
+    role: Child
+- speaker_code: MOT
   details:
     state: complete
     name: ~
-    role: Investigator
+    role: Mother

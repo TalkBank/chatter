@@ -1,23 +1,17 @@
 //! Reference-mode identification: pick the donor speaker matching a
 //! reference anchor by multiset-Jaccard text similarity.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 use talkbank_model::SpeakerCode;
 use talkbank_model::alignment::helpers::{WordItem, walk_words};
-use talkbank_model::model::{ChatFile, Line};
+use talkbank_model::model::ChatFile;
 
 use crate::PipelineError;
 
 use super::error::SpeakerIdError;
 use super::types::{ConfidenceMargin, ConfidenceThreshold, JaccardScore};
-
-/// Minimum number of distinct donor speakers required for
-/// reference-mode identification. With fewer than two speakers there
-/// is nothing for the multiset-Jaccard step to choose between, the
-/// operator should fall back to explicit-mapping mode.
-const MIN_DONOR_SPEAKERS: usize = 2;
 
 /// Default confidence threshold for reference mode: the
 /// winner→runner-up Jaccard margin must be at least 2.0× for the
@@ -50,12 +44,32 @@ pub struct DonorMatchReport {
     /// discarded or drifted.
     evidence: HashMap<SpeakerCode, LexicalMatchEvidence>,
 
-    /// Winner→runner-up ratio. On the success path always
-    /// satisfies `margin.meets(threshold)`.
+    /// Winner-to-runner-up ratio, retained before any confidence admission.
     margin: ConfidenceMargin,
 }
 
 impl DonorMatchReport {
+    /// Consume completed lexical evidence into admission at one concrete threshold.
+    /// Refusal retains the same report for review or a different policy.
+    pub fn assess(
+        self,
+        threshold: ConfidenceThreshold,
+    ) -> Result<ConfidenceMatch<AcceptedConfidence>, SpeakerIdError> {
+        if self.margin.meets(threshold) {
+            Ok(ConfidenceMatch {
+                report: self,
+                threshold,
+                state: std::marker::PhantomData,
+            })
+        } else {
+            Err(SpeakerIdError::LowConfidence(ConfidenceMatch {
+                report: self,
+                threshold,
+                state: std::marker::PhantomData,
+            }))
+        }
+    }
+
     /// Donor speaker selected by the ranking step.
     pub fn winner(&self) -> &SpeakerCode {
         &self.winner
@@ -125,6 +139,51 @@ impl DonorMatchReport {
     }
 }
 
+/// The retained threshold was met by the completed lexical evidence.
+#[derive(Debug, Clone)]
+pub enum AcceptedConfidence {}
+
+/// The retained threshold refused the completed lexical evidence.
+#[derive(Debug, Clone)]
+pub enum RefusedConfidence {}
+
+/// A completed report classified at one retained confidence threshold.
+/// Only DonorMatchReport::assess constructs these owners after its actual comparison.
+#[derive(Debug, Clone)]
+pub struct ConfidenceMatch<State> {
+    report: DonorMatchReport,
+    threshold: ConfidenceThreshold,
+    state: std::marker::PhantomData<State>,
+}
+
+impl<State> ConfidenceMatch<State> {
+    /// The threshold established by this admission.
+    pub fn threshold(&self) -> ConfidenceThreshold {
+        self.threshold
+    }
+
+    /// Consume the policy judgment while retaining completed lexical evidence.
+    pub fn into_report(self) -> DonorMatchReport {
+        self.report
+    }
+
+    /// Reassess another policy without rebuilding or ranking token bags.
+    pub fn reassess(
+        self,
+        threshold: ConfidenceThreshold,
+    ) -> Result<ConfidenceMatch<AcceptedConfidence>, SpeakerIdError> {
+        self.report.assess(threshold)
+    }
+}
+
+impl<State> std::ops::Deref for ConfidenceMatch<State> {
+    type Target = DonorMatchReport;
+
+    fn deref(&self) -> &Self::Target {
+        &self.report
+    }
+}
+
 /// Stable serialization boundary for one reference-mode match report.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RecordedDonorMatchReport {
@@ -154,22 +213,22 @@ pub struct RecordedSpeakerIdentificationAttempt {
 
 impl RecordedSpeakerIdentificationAttempt {
     /// Record an accepted lexical match.
-    pub fn accepted(report: &DonorMatchReport, threshold: ConfidenceThreshold) -> Self {
+    pub fn accepted(report: &ConfidenceMatch<AcceptedConfidence>) -> Self {
         Self {
             schema_version: 1,
             outcome: RecordedSpeakerIdentificationOutcome::Accepted {
-                threshold: threshold.value(),
+                threshold: report.threshold().value(),
                 match_report: report.record(),
             },
         }
     }
 
     /// Record a match that was observed but refused by its threshold.
-    pub fn low_confidence(report: &DonorMatchReport, threshold: ConfidenceThreshold) -> Self {
+    pub fn low_confidence(report: &ConfidenceMatch<RefusedConfidence>) -> Self {
         Self {
             schema_version: 1,
             outcome: RecordedSpeakerIdentificationOutcome::LowConfidence {
-                threshold: threshold.value(),
+                threshold: report.threshold().value(),
                 match_report: report.record(),
             },
         }
@@ -206,10 +265,12 @@ impl RecordedSpeakerIdentificationAttempt {
     ) -> Self {
         let failure_kind = match error {
             PipelineError::SpeakerRewrite(reason) => match reason {
-                crate::SpeakerRewriteError::Declaration(_) => {
+                // An entry with extra words (E554) is a declaration that
+                // cannot be read, recorded as such.
+                crate::SpeakerRewriteError::Declaration(_)
+                | crate::SpeakerRewriteError::ExtraWords { .. } => {
                     RecordedInputFailureKind::ParticipantDeclaration
                 }
-                crate::SpeakerRewriteError::UnparsedID => RecordedInputFailureKind::UnparsedID,
             },
             PipelineError::InternalFailure(_) => RecordedInputFailureKind::InternalFailure,
             PipelineError::Io(_) => RecordedInputFailureKind::Io,
@@ -221,6 +282,7 @@ impl RecordedSpeakerIdentificationAttempt {
             }
             PipelineError::JsonSerialization(_) => RecordedInputFailureKind::JsonSerialization,
             PipelineError::DroppedContent(_) => RecordedInputFailureKind::DroppedContent,
+            PipelineError::UnreportedRecovery(_) => RecordedInputFailureKind::UnreportedRecovery,
         };
         // A failure without located diagnostics records no codes.
         let diagnostic_codes = error.diagnostics().map_or_else(Vec::new, |diagnostics| {
@@ -256,9 +318,6 @@ pub enum RecordedSpeakerIdentificationInput {
 pub enum RecordedInputFailureKind {
     /// The input has no single admitted participant declaration.
     ParticipantDeclaration,
-    /// A recognized ID header is unreadable for speaker rewriting.
-    #[serde(rename = "unparsed_id")]
-    UnparsedID,
     /// The tool failed without establishing input validity.
     InternalFailure,
     /// An I/O operation inside the typed pipeline failed.
@@ -276,6 +335,8 @@ pub enum RecordedInputFailureKind {
     JsonSerialization,
     /// A rewrite-safety check found content that would be lost.
     DroppedContent,
+    /// The parser kept a line it could not read without reporting an error.
+    UnreportedRecovery,
 }
 
 /// Closed set of reference-mode attempt outcomes.
@@ -371,6 +432,26 @@ impl From<LexicalMatchEvidence> for RecordedLexicalMatchEvidence {
     }
 }
 
+/// Token multiplicities and their completed total are updated through one edge.
+#[derive(Default)]
+struct TokenBag {
+    counts: HashMap<String, u64>,
+    total: u64,
+}
+
+impl TokenBag {
+    fn record(&mut self, token: String) {
+        *self.counts.entry(token).or_insert(0) += 1;
+        self.total += 1;
+    }
+
+    #[cfg(test)]
+    fn from_counts(counts: HashMap<String, u64>) -> Self {
+        let total = counts.values().copied().sum();
+        Self { counts, total }
+    }
+}
+
 /// The multiset counts from which one donor speaker's Jaccard score is
 /// derived.
 ///
@@ -385,24 +466,23 @@ pub struct LexicalMatchEvidence {
 }
 
 impl LexicalMatchEvidence {
-    fn from_bags(a: &HashMap<String, u32>, b: &HashMap<String, u32>) -> Self {
-        let reference_tokens = a.values().map(|count| u64::from(*count)).sum();
-        let donor_tokens = b.values().map(|count| u64::from(*count)).sum();
-        let mut vocab: HashSet<&str> = HashSet::with_capacity(a.len() + b.len());
-        for token in a.keys().chain(b.keys()) {
-            vocab.insert(token.as_str());
-        }
-        let shared_tokens = vocab
-            .into_iter()
-            .map(|token| {
-                let reference_count = u64::from(*a.get(token).unwrap_or(&0));
-                let donor_count = u64::from(*b.get(token).unwrap_or(&0));
-                reference_count.min(donor_count)
+    fn from_bags(a: &TokenBag, b: &TokenBag) -> Self {
+        let (smaller, other) = if a.counts.len() <= b.counts.len() {
+            (&a.counts, &b.counts)
+        } else {
+            (&b.counts, &a.counts)
+        };
+        let shared_tokens = smaller
+            .iter()
+            .filter_map(|(token, count)| {
+                other
+                    .get(token)
+                    .map(|other_count| (*count).min(*other_count))
             })
             .sum();
         Self {
-            reference_tokens,
-            donor_tokens,
+            reference_tokens: a.total,
+            donor_tokens: b.total,
             shared_tokens,
         }
     }
@@ -439,7 +519,7 @@ impl LexicalMatchEvidence {
 /// The returned evidence derives a `0.0` score when both bags are empty or
 /// when their vocabularies are disjoint. Retaining both bag sizes keeps those
 /// two semantically different states distinguishable to evidence consumers.
-fn jaccard(a: &HashMap<String, u32>, b: &HashMap<String, u32>) -> LexicalMatchEvidence {
+fn jaccard(a: &TokenBag, b: &TokenBag) -> LexicalMatchEvidence {
     LexicalMatchEvidence::from_bags(a, b)
 }
 
@@ -450,29 +530,120 @@ fn jaccard(a: &HashMap<String, u32>, b: &HashMap<String, u32>) -> LexicalMatchEv
 /// content. Tokens are lowercased and filtered to alphabetic-only forms of
 /// length ≥ 2. This lexical policy is not an empirical identity guarantee.
 ///
-/// A speaker with no utterances, or whose utterances contain no
-/// qualifying tokens after filtering, yields an empty bag, that
-/// speaker then scores 0.0 against any reference bag and will fail
-/// any sane confidence threshold downstream.
-fn speaker_bag(chat: &ChatFile, speaker: &SpeakerCode) -> HashMap<String, u32> {
-    let mut bag: HashMap<String, u32> = HashMap::new();
-    for line in chat.lines.as_slice().iter() {
-        if let Line::Utterance(u) = line
-            && &u.main.speaker == speaker
-        {
-            walk_words(&u.main.content.content, None, &mut |item| {
-                let word = match item {
-                    WordItem::Word(word) => word,
-                    WordItem::ReplacedWord(replaced) => &replaced.word,
-                    WordItem::Separator(_) => return,
-                };
-                if let Some(token) = clean_token(word.cleaned_text()) {
-                    *bag.entry(token).or_insert(0) += 1;
-                }
-            });
+/// A present reference speaker can have no eligible tokens. Absence and an
+/// empty observed bag have distinct meanings at this admission edge.
+fn speaker_bag(chat: &ChatFile, speaker: &SpeakerCode) -> Option<TokenBag> {
+    let mut utterances = chat
+        .utterances()
+        .filter(|utterance| &utterance.main.speaker == speaker);
+    let first = utterances.next()?;
+    let mut bag = TokenBag::default();
+    for utterance in std::iter::once(first).chain(utterances) {
+        extend_bag(&mut bag, utterance);
+    }
+    Some(bag)
+}
+
+fn extend_bag(bag: &mut TokenBag, utterance: &talkbank_model::Utterance) {
+    walk_words(&utterance.main.content.content, None, &mut |item| {
+        let word = match item {
+            WordItem::Word(word) => word,
+            WordItem::ReplacedWord(replaced) => &replaced.word,
+            WordItem::Separator(_) => return,
+        };
+        if let Some(token) = clean_token(word.cleaned_text()) {
+            bag.record(token);
+        }
+    });
+}
+
+struct ObservedBag {
+    first_utterance: usize,
+    tokens: TokenBag,
+}
+
+/// A score keeps the speaker and its source-order tie key with the counted
+/// evidence throughout sorting. Comparators require no map/index lookups.
+struct ScoredSpeaker {
+    code: SpeakerCode,
+    first_utterance: usize,
+    evidence: LexicalMatchEvidence,
+}
+
+/// Only a ranking with two actual speakers can construct a report. The
+/// winner and runner-up are owned payloads, eliminating indexed assumptions.
+struct RankedDonors {
+    winner: ScoredSpeaker,
+    runner_up: ScoredSpeaker,
+    remaining: std::vec::IntoIter<ScoredSpeaker>,
+}
+
+impl RankedDonors {
+    fn observe(donor: &ChatFile, reference: &TokenBag) -> Result<Self, SpeakerIdError> {
+        let mut bags: HashMap<&SpeakerCode, ObservedBag> = HashMap::new();
+        for (first_utterance, utterance) in donor.utterances().enumerate() {
+            let bag = bags
+                .entry(&utterance.main.speaker)
+                .or_insert_with(|| ObservedBag {
+                    first_utterance,
+                    tokens: TokenBag::default(),
+                });
+            extend_bag(&mut bag.tokens, utterance);
+        }
+        Self::rank(
+            bags.into_iter()
+                .map(|(code, bag)| ScoredSpeaker {
+                    code: code.clone(),
+                    first_utterance: bag.first_utterance,
+                    evidence: jaccard(reference, &bag.tokens),
+                })
+                .collect(),
+        )
+    }
+
+    fn rank(mut speakers: Vec<ScoredSpeaker>) -> Result<Self, SpeakerIdError> {
+        speakers.sort_by(|a, b| {
+            b.evidence
+                .score()
+                .value()
+                .total_cmp(&a.evidence.score().value())
+                .then_with(|| a.first_utterance.cmp(&b.first_utterance))
+        });
+        let mut remaining = speakers.into_iter();
+        let winner = remaining
+            .next()
+            .ok_or_else(|| SpeakerIdError::DonorTooFewSpeakers {
+                speakers: Vec::new(),
+            })?;
+        let runner_up = remaining
+            .next()
+            .ok_or_else(|| SpeakerIdError::DonorTooFewSpeakers {
+                speakers: vec![winner.code.clone()],
+            })?;
+        Ok(Self {
+            winner,
+            runner_up,
+            remaining,
+        })
+    }
+
+    fn into_report(self) -> DonorMatchReport {
+        let margin = ConfidenceMargin::from_scores(
+            self.winner.evidence.score(),
+            self.runner_up.evidence.score(),
+        );
+        let winner = self.winner.code.clone();
+        let evidence = [self.winner, self.runner_up]
+            .into_iter()
+            .chain(self.remaining)
+            .map(|speaker| (speaker.code, speaker.evidence))
+            .collect();
+        DonorMatchReport {
+            winner,
+            evidence,
+            margin,
         }
     }
-    bag
 }
 
 /// Normalize a raw word's cleaned text to a Jaccard-comparable token:
@@ -498,7 +669,7 @@ fn clean_token(raw: &str) -> Option<String> {
 /// bag best matches the reference anchor's bag, refusing when the
 /// winner→runner-up margin is below `threshold`.
 ///
-/// On success returns a [`DonorMatchReport`] carrying the winner,
+/// On success returns a [`ConfidenceMatch<AcceptedConfidence>`] carrying its admitted threshold, winner,
 /// per-speaker lexical support, derived scores, and the margin (always ≥
 /// `threshold` on the success path). On `margin < threshold` returns
 /// [`SpeakerIdError::LowConfidence`] with the same evidence and computed
@@ -512,62 +683,14 @@ pub fn identify_mapping(
     anchor: &SpeakerCode,
     donor: &ChatFile,
     threshold: ConfidenceThreshold,
-) -> Result<DonorMatchReport, SpeakerIdError> {
-    // Presence is structural evidence, not a property of the filtered token
-    // bag. A present speaker can have no eligible words; that yields the
-    // existing NoInformation margin rather than a false missing-speaker claim.
-    if !reference
-        .utterances()
-        .any(|utterance| &utterance.main.speaker == anchor)
-    {
-        return Err(SpeakerIdError::ReferenceMissingAnchor {
+) -> Result<ConfidenceMatch<AcceptedConfidence>, SpeakerIdError> {
+    let reference =
+        speaker_bag(reference, anchor).ok_or_else(|| SpeakerIdError::ReferenceMissingAnchor {
             anchor: anchor.clone(),
-        });
-    }
-    let ref_bag = speaker_bag(reference, anchor);
-
-    let donor_speakers = donor.unique_utterance_speakers();
-    if donor_speakers.len() < MIN_DONOR_SPEAKERS {
-        return Err(SpeakerIdError::DonorTooFewSpeakers {
-            speakers: donor_speakers,
-        });
-    }
-
-    let mut evidence: HashMap<SpeakerCode, LexicalMatchEvidence> = HashMap::new();
-    for spk in donor_speakers.iter() {
-        evidence.insert(spk.clone(), jaccard(&ref_bag, &speaker_bag(donor, spk)));
-    }
-
-    // Sort donors by descending Jaccard score. Ties break on the
-    // donor's document-order position (already captured in
-    // `donor_speakers`); the resulting order is deterministic across
-    // runs given the same input.
-    let mut ranked: Vec<&SpeakerCode> = donor_speakers.iter().collect();
-    // `total_cmp` is a total order over the scalar (a NaN sorts, it does not
-    // read as equal to everything); the old `partial_cmp(..).unwrap_or(Equal)`
-    // made an unordered pair a tie the sort could place either way.
-    ranked.sort_by(|a, b| {
-        evidence[*b]
-            .score()
-            .value()
-            .total_cmp(&evidence[*a].score().value())
-    });
-    let winner = (*ranked[0]).clone();
-    let winner_score = evidence[&winner].score();
-    let runner_up_score = evidence[ranked[1]].score();
-    let margin = ConfidenceMargin::from_scores(winner_score, runner_up_score);
-
-    let report = DonorMatchReport {
-        winner,
-        evidence,
-        margin,
-    };
-
-    if !margin.meets(threshold) {
-        return Err(SpeakerIdError::LowConfidence { report, threshold });
-    }
-
-    Ok(report)
+        })?;
+    RankedDonors::observe(donor, &reference)?
+        .into_report()
+        .assess(threshold)
 }
 
 #[cfg(test)]
@@ -576,38 +699,78 @@ mod tests {
 
     use super::jaccard;
 
+    // Test state speaker-id-identify-state: in-memory authored token bags, counted evidence and
+    // local JSON values. No external resources.
+
+    ///
+    /// Guards: Multiset overlap retains exact counted support in both size directions
+    /// Kind: policy
+    /// Not a type: RankedDonors admits an actual winner/runner-up pair and LexicalMatchEvidence
+    ///   privately retains the counts deriving each score. ConfidenceMatch uses phantom acceptance
+    ///   states with the actual report and compared threshold as payload. Shared read methods
+    ///   preserve that evidence while state-specific record builders require the correct admission.
+    ///   The authored frog jumped pond grass bags require totals three, shared one, union five and
+    ///   score one fifth in both directions. Iterating the smaller map removes the union HashSet
+    ///   allocation while this exact arithmetic oracle remains semantic evidence.
+    /// State: [speaker-id-identify-state]
+    /// Concurrency: none
     #[test]
     fn lexical_match_retains_the_counts_that_produce_its_score() {
-        let reference = HashMap::from([("frog".to_owned(), 2), ("jumped".to_owned(), 1)]);
-        let donor = HashMap::from([("frog".to_owned(), 1), ("pond".to_owned(), 2)]);
+        let reference = super::TokenBag::from_counts(HashMap::from([
+            ("frog".to_owned(), 2),
+            ("jumped".to_owned(), 1),
+        ]));
+        let donor = super::TokenBag::from_counts(HashMap::from([
+            ("frog".to_owned(), 1),
+            ("pond".to_owned(), 1),
+            ("grass".to_owned(), 1),
+        ]));
 
-        let evidence = jaccard(&reference, &donor);
+        for (left, right) in [(&reference, &donor), (&donor, &reference)] {
+            let evidence = jaccard(left, right);
 
-        assert_eq!(evidence.reference_tokens(), 3);
-        assert_eq!(evidence.donor_tokens(), 3);
-        assert_eq!(evidence.shared_tokens(), 1);
-        assert_eq!(evidence.union_tokens(), 5);
-        assert_eq!(evidence.score().value(), 0.2);
+            assert_eq!(evidence.reference_tokens(), 3);
+            assert_eq!(evidence.donor_tokens(), 3);
+            assert_eq!(evidence.shared_tokens(), 1);
+            assert_eq!(evidence.union_tokens(), 5);
+            assert_eq!(evidence.score().value(), 0.2);
+        }
     }
 
+    ///
+    /// Guards: Recorded ranking retains support and explicit unbounded margin
+    /// Kind: wire
+    /// Not a type: RankedDonors admits an actual winner/runner-up pair and LexicalMatchEvidence
+    ///   privately retains the counts deriving each score. ConfidenceMatch uses phantom acceptance
+    ///   states with the actual report and compared threshold as payload. Shared read methods
+    ///   preserve that evidence while state-specific record builders require the correct admission.
+    ///   The actual JSON representation of a privately ranked frog-versus-pond report must retain
+    ///   PAR0, one shared token, zero runner-up support and the explicit unbounded margin tag.
+    /// State: [speaker-id-identify-state]
+    /// Concurrency: none
     #[test]
     fn recorded_report_preserves_support_and_margin_state() {
-        let reference = HashMap::from([("frog".to_owned(), 2)]);
-        let winner_bag = HashMap::from([("frog".to_owned(), 1)]);
-        let runner_up_bag = HashMap::from([("pond".to_owned(), 1)]);
+        let reference = super::TokenBag::from_counts(HashMap::from([("frog".to_owned(), 2)]));
+        let winner_bag = super::TokenBag::from_counts(HashMap::from([("frog".to_owned(), 1)]));
+        let runner_up_bag = super::TokenBag::from_counts(HashMap::from([("pond".to_owned(), 1)]));
         let winner = talkbank_model::SpeakerCode::new("PAR0");
         let runner_up = talkbank_model::SpeakerCode::new("PAR1");
         let winner_evidence = jaccard(&reference, &winner_bag);
         let runner_up_evidence = jaccard(&reference, &runner_up_bag);
-        let report = super::DonorMatchReport {
-            winner: winner.clone(),
-            evidence: HashMap::from([(winner, winner_evidence), (runner_up, runner_up_evidence)]),
-            margin: super::ConfidenceMargin::from_scores(
-                winner_evidence.score(),
-                runner_up_evidence.score(),
-            ),
-        };
-
+        let report = super::RankedDonors::rank(vec![
+            super::ScoredSpeaker {
+                code: winner,
+                first_utterance: 0,
+                evidence: winner_evidence,
+            },
+            super::ScoredSpeaker {
+                code: runner_up,
+                first_utterance: 1,
+                evidence: runner_up_evidence,
+            },
+        ])
+        .expect("two ranked source observations")
+        .into_report();
         let recorded = report.record();
 
         assert_eq!(recorded.schema_version, 1);
@@ -617,6 +780,18 @@ mod tests {
         assert_eq!(recorded.speakers["PAR1"].shared_tokens, 0);
     }
 
+    ///
+    /// Guards: Recorded refusals expose only their outcome-specific wire fields
+    /// Kind: wire
+    /// Not a type: RankedDonors admits an actual winner/runner-up pair and LexicalMatchEvidence
+    ///   privately retains the counts deriving each score. ConfidenceMatch uses phantom acceptance
+    ///   states with the actual report and compared threshold as payload. Shared read methods
+    ///   preserve that evidence while state-specific record builders require the correct admission.
+    ///   Missing-anchor, too-few-speakers and input-rejected records must serialize their exact
+    ///   tags and fields and omit unrelated success payloads. Closed result variants cannot
+    ///   establish these serializer bytes.
+    /// State: [speaker-id-identify-state]
+    /// Concurrency: none
     #[test]
     fn recorded_attempt_uses_outcome_specific_shapes() {
         let missing = super::RecordedSpeakerIdentificationAttempt::reference_missing_anchor(

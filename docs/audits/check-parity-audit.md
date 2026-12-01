@@ -7,7 +7,7 @@ This is a curated mapping inventory, not a runtime parity report. A mapping does
 - Emitted CHECK codes in the committed reference: 143
 - CHECK codes with curated mappings: 86
 - CHECK codes without curated mappings: 57
-- Compiled Chatter error codes (from the spec registry): 224
+- Compiled Chatter error codes (from the spec registry): 225
 
 ## Evidence and reproduction
 
@@ -40,7 +40,7 @@ Runtime expectations and documented divergences live in `crates/talkbank-parser-
 | 19 | Illegal use of delimiter in a word. / Or a SPACE should be added after it. |  | unmapped |
 | 20 | Undeclared suffix in depfile. |  | unmapped |
 | 21 | Utterance delimiter expected. | `E304`, `E305` | curated mapping |
-| 22 | Unmatched [ found on the tier. | `E312`, `E356`, `E358`, `E367`, `E375` | curated mapping |
+| 22 | Unmatched [ found on the tier. | `E356`, `E358`, `E367`, `E375` | curated mapping |
 | 23 | Unmatched ] found on the tier. | `E346`, `E357`, `E359`, `E368` | curated mapping |
 | 24 | Unmatched < found on the tier. | `E347` | curated mapping |
 | 25 | Unmatched > found on the tier. | `E348` | curated mapping |
@@ -52,7 +52,7 @@ Runtime expectations and documented divergences live in `crates/talkbank-parser-
 | 33 | Either illegal date or time or symbol is not declared in depfile. |  | unmapped |
 | 34 | Illegal date representation. | `E518` | curated mapping |
 | 35 | Illegal time representation. |  | unmapped |
-| 36 | Utterance delimiter must be at the end of the utterance. | `E305` | curated mapping |
+| 36 | Utterance delimiter must be at the end of the utterance. | `E305`, `E779` | curated mapping |
 | 37 | Undeclared prefix. |  | unmapped |
 | 38 | Numbers should be written out in words. | `E220` | curated mapping |
 | 42 | Use either "&" or "()", but not both. |  | unmapped |
@@ -62,7 +62,7 @@ Runtime expectations and documented divergences live in `crates/talkbank-parser-
 | 46 | This @Eg does not have matching @Bg. | `E527` | curated mapping |
 | 47 | Numbers are not allowed inside words. | `E220` | curated mapping |
 | 48 | Illegal character(s) found. / Illegal character(s) '%s' found. | `E202`, `E207`, `E212`, `E243`, `E252`, `E330`, `E364`, `E375`, `E769` | curated mapping |
-| 50 | Redundant utterance delimiter. | `E305` | curated mapping |
+| 50 | Redundant utterance delimiter. | `E305`, `E779` | curated mapping |
 | 51 | expected [ ]; < > should be followed by [ ] | `E347`, `E348` | curated mapping |
 | 52 | This item must be preceded by text. / Item '%s' must be preceded by text. | `E370` | curated mapping |
 | 53 | Only one "@Begin" can be in a file. |  | unmapped |
@@ -99,8 +99,8 @@ Runtime expectations and documented divergences live in `crates/talkbank-parser-
 | 89 | Missing or extra or wrong characters found in bullet. | `E360`, `E361` | curated mapping |
 | 90 | Illegal time representation inside a bullet. | `E360`, `E361` | curated mapping |
 | 91 | Blank lines are not allowed. | `E303` | curated mapping |
-| 92 | This item must be followed by space or end-of-line. / Item '%s' must be followed by space or end-of-line. | `E243`, `E750`, `E751`, `E757` | curated mapping |
-| 93 | This item must be preceded by SPACE. / Item '%s' must be preceded by SPACE. | `E243`, `E750`, `E751`, `E757` | curated mapping |
+| 92 | This item must be followed by space or end-of-line. / Item '%s' must be followed by space or end-of-line. | `E243`, `E751`, `E757` | curated mapping |
+| 93 | This item must be preceded by SPACE. / Item '%s' must be preceded by SPACE. | `E243`, `E751`, `E757` | curated mapping |
 | 94 | Mismatch of speaker and %%mor: utterance delimiters. | `E705`, `E706`, `E707`, `E714`, `E715`, `E716`, `E718`, `E719`, `E720` | curated mapping |
 | 96 | Word color is now illegal. |  | unmapped |
 | 97 | Illegal character inside parentheses. |  | unmapped |
@@ -160,21 +160,18 @@ Runtime expectations and documented divergences live in `crates/talkbank-parser-
 | 157 | Media file name has to match datafile name. | `E531` | curated mapping |
 | 158 | [: ...] has to have real word, not 0... or &... or xxx. | `E390`, `E391` | curated mapping |
 | 159 | Pause markers should appear after retrace markers. | `E370` | curated mapping |
-| 160 | Space character is not allowed after '<' or before '>' character. | `E243`, `E750`, `E751`, `E757` | curated mapping |
-| 161 | Space character is required before '[' code item. | `E243`, `E750`, `E751`, `E757` | curated mapping |
+| 160 | Space character is not allowed after '<' or before '>' character. | `E243`, `E751`, `E757` | curated mapping |
+| 161 | Space character is required before '[' code item. | `E243`, `E751`, `E757` | curated mapping |
 
 ## Chatter codes without a curated CHECK mapping
 
-These are unmapped codes, not automatically enhancements. Status is read from the compiled spec registry.
+These are unmapped codes, not automatically enhancements. Enforcement is read from the compiled spec registry and says whether the binary runs the rule: a rule no CHAT input can reach (`unreachable_from_chat` in `spec/codes/error-codes.toml`, such as E999, which only a diagnostic built without a code reports) is still enforced, so it is `Active` here.
 
 | Code | Variant | Enforcement |
 |---|---|---|
 | `E001` | `InternalError` | Active |
 | `E002` | `TestError` | Active |
 | `E003` | `EmptyString` | Planned |
-| `E208` | `EmptyReplacement` | Active |
-| `E210` | `IllegalReplacementForFragment` | Active |
-| `E213` | `UntranscribedInReplacement` | Active |
 | `E232` | `InvalidCompoundMarkerPosition` | Active |
 | `E233` | `EmptyCompoundPart` | Active |
 | `E244` | `ConsecutiveStressMarkers` | Active |
@@ -185,14 +182,13 @@ These are unmapped codes, not automatically enhancements. Status is read from th
 | `E250` | `SecondaryStressWithoutPrimary` | Active |
 | `E251` | `EmptyWordContentText` | Active |
 | `E255` | `WholeUtteranceLanguageSwitchShouldUsePrecode` | Active |
+| `E257` | `RedundantExplicitWordLanguage` | Active |
 | `E259` | `CommaAfterNonSpokenContent` | Active |
 | `E301` | `MissingMainTier` | Active |
 | `E302` | `MissingNode` | Active |
 | `E307` | `InvalidSpeaker` | Active |
 | `E309` | `UnexpectedSyntax` | Active |
 | `E310` | `ParseFailed` | Planned |
-| `E311` | `UnexpectedNode` | Active |
-| `E313` | `UnclosedParenthesis` | Active |
 | `E314` | `IncompleteAnnotation` | Active |
 | `E319` | `UnparsableLine` | Active |
 | `E320` | `UnparsableHeader` | Active |
@@ -206,11 +202,11 @@ These are unmapped codes, not automatically enhancements. Status is read from th
 | `E341` | `UnbalancedQuotationCrossUtterance` | OptIn |
 | `E342` | `MissingRequiredElement` | Active |
 | `E344` | `InvalidContentAnnotationNesting` | OptIn |
-| `E351` | `MissingQuoteBegin` | OptIn |
-| `E352` | `MissingQuoteEnd` | OptIn |
-| `E353` | `MissingOtherCompletionContext` | OptIn |
-| `E354` | `MissingTrailingOffTerminator` | OptIn |
-| `E355` | `InterleavedContentAnnotations` | OptIn |
+| `E351` | `SelfCompletionWithoutEarlierTurn` | OptIn |
+| `E352` | `SelfCompletionWithoutInterruption` | OptIn |
+| `E353` | `OtherCompletionWithoutEarlierTurn` | OptIn |
+| `E354` | `OtherCompletionWithoutTrailingOff` | OptIn |
+| `E355` | `OtherCompletionOfSameSpeaker` | OptIn |
 | `E365` | `MalformedTierContent` | Planned |
 | `E371` | `PauseInPhoGroup` | Active |
 | `E373` | `InvalidOverlapIndex` | Active |
@@ -223,7 +219,7 @@ These are unmapped codes, not automatically enhancements. Status is read from th
 | `E512` | `EmptyParticipantCode` | Active |
 | `E514` | `EmptyIDCorpus` | Active |
 | `E515` | `EmptyIDRole` | Active |
-| `E524` | `BirthUnknownParticipant` | Active |
+| `E524` | `UndeclaredQualifiedParticipant` | Active |
 | `E528` | `GemLabelMismatch` | Active |
 | `E529` | `NestedBeginGem` | Active |
 | `E530` | `LazyGemInsideScope` | Active |
@@ -238,6 +234,8 @@ These are unmapped codes, not automatically enhancements. Status is read from th
 | `E551` | `OptionsHeaderOutOfOrder` | Active |
 | `E552` | `MediaUnlinkedWithTiming` | Active |
 | `E553` | `EmptyHeaderContent` | Active |
+| `E554` | `ParticipantEntryExtraWords` | Active |
+| `E555` | `TooManyOpenGems` | Active |
 | `E601` | `InvalidDependentTier` | Active |
 | `E602` | `MalformedTierHeader` | Active |
 | `E603` | `InvalidTimTierFormat` | Active |
@@ -245,7 +243,6 @@ These are unmapped codes, not automatically enhancements. Status is read from th
 | `E708` | `MalformedGrammarRelation` | Active |
 | `E709` | `InvalidGrammarIndex` | Active |
 | `E710` | `UnexpectedGrammarNode` | Active |
-| `E711` | `MorEmptyContent` | Active |
 | `E712` | `GraInvalidWordIndex` | Active |
 | `E721` | `GraNonSequentialIndex` | Active |
 | `E722` | `GraNoRoot` | Active |
@@ -253,8 +250,7 @@ These are unmapped codes, not automatically enhancements. Status is read from th
 | `E724` | `GraCircularDependency` | Active |
 | `E725` | `ModsylModCountMismatch` | Active |
 | `E726` | `PhosylPhoCountMismatch` | Active |
-| `E727` | `PhoalnModCountMismatch` | Active |
-| `E728` | `PhoalnPhoCountMismatch` | Active |
+| `E727` | `PhoalnSlotCountMismatch` | Active |
 | `E733` | `ModCountMismatchTooFew` | Active |
 | `E734` | `ModCountMismatchTooMany` | Active |
 | `E735` | `SylUnitMalformed` | Active |
@@ -264,11 +260,11 @@ These are unmapped codes, not automatically enhancements. Status is read from th
 | `E739` | `PhoalnPairMalformed` | Active |
 | `E740` | `PhoalnModReconstructionMismatch` | Active |
 | `E741` | `PhoalnPhoReconstructionMismatch` | Active |
-| `E742` | `XphointBulletInvalid` | Active |
-| `E743` | `XphointIntervalNotMonotonic` | Active |
-| `E744` | `XphointMediaBoundsViolation` | Active |
-| `E745` | `XphointPhoneReconstructionMismatch` | Active |
-| `E746` | `XphointGroupCountMismatch` | Active |
+| `E742` | `PhointBulletInvalid` | Active |
+| `E743` | `PhointIntervalNotMonotonic` | Active |
+| `E744` | `PhointMediaBoundsViolation` | Active |
+| `E745` | `PhointPhoneReconstructionMismatch` | Active |
+| `E746` | `PhointGroupCountMismatch` | Active |
 | `E747` | `BlankLineNotAllowed` | Active |
 | `E748` | `LeadingZeroBulletTime` | Active |
 | `E749` | `CommaGluedToNextWord` | Active |
@@ -276,19 +272,25 @@ These are unmapped codes, not automatically enhancements. Status is read from th
 | `E753` | `WordOnlyRepetitionSegments` | Active |
 | `E755` | `UndeclaredUtteranceLanguage` | Active |
 | `E756` | `EmptyDependentTier` | Active |
-| `E758` | `LeadingSpaceOnMainTier` | Active |
 | `E759` | `AnnotationAtUtteranceStart` | Active |
-| `E760` | `MorItemEmptyPos` | Active |
 | `E761` | `GraRelationHeadNotUniversal` | Active |
 | `E762` | `PrefixMarkerIllegalPosition` | Active |
 | `E763` | `PrefixMarkerLanguageNotAllowed` | Active |
 | `E764` | `PrefixedFormGluedToPrecedingWord` | Active |
 | `E765` | `SeparatorGluedToFollowingContent` | Active |
 | `E766` | `LinkerNotUtteranceInitial` | Active |
-| `E767` | `MediaWhitespaceBeforeComma` | Active |
 | `E768` | `MediaFilenameNotRepresentable` | Active |
 | `E770` | `TimingBulletBeforeContent` | Active |
-| `E999` | `UnknownError` | Planned |
-| `W108` | `SpeakerNotFoundInParticipants` | Active |
+| `E771` | `PhonSourceMissing` | Active |
+| `E772` | `PhonGroupPause` | Active |
+| `E773` | `PhonSourceMalformed` | Active |
+| `E774` | `PhoalnOneSidedPause` | Active |
+| `E775` | `PhonologyPauseMisplaced` | Active |
+| `E776` | `PlusTerminatorGluedToWord` | Active |
+| `E777` | `ParticipantGluedToHeaderLabel` | Active |
+| `E999` | `UnknownError` | Active |
 | `W109` | `MediaFilenameNonCanonicalUnicode` | Active |
 | `W110` | `MediaFilenameCaseDiffers` | Active |
+| `W111` | `CommentedStandardTier` | Active |
+| `W347` | `UnresolvedOverlapStart` | Active |
+| `W600` | `AlignmentNotChecked` | Active |

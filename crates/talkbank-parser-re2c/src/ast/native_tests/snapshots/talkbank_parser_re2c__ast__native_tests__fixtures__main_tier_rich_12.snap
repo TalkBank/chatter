@@ -1,0 +1,50 @@
+---
+source: crates/talkbank-parser-re2c/src/ast/native_tests/fixtures.rs
+expression: model
+---
+speaker:
+  Speaker: CHI
+tier_body:
+  linkers: []
+  langcode: ~
+  contents:
+    - Group:
+        enclosure:
+          open: "<"
+          close: ">"
+        contents:
+          - Word:
+              category: ~
+              body:
+                - Text: here
+              form_marker: ~
+              lang: ~
+              pos_tag: ~
+              annotations: []
+              raw_text: here
+          - Word:
+              category: ~
+              body:
+                - Text: it
+              form_marker: ~
+              lang: ~
+              pos_tag: ~
+              annotations: []
+              raw_text: it
+          - Word:
+              category: ~
+              body:
+                - Text: is
+              form_marker: ~
+              lang: ~
+              pos_tag: ~
+              annotations: []
+              raw_text: is
+        annotations:
+          - annotation:
+              type: overlap_follows
+            lexeme: "[>]"
+  terminator:
+    type: period
+  postcodes: []
+  media_bullet: ~

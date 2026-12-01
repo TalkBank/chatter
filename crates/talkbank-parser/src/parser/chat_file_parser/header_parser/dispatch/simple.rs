@@ -17,70 +17,59 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Tape_Location_Header>
 
 use crate::error::ErrorSink;
-use crate::generated_traversal::{
-    ActivitiesHeaderNode, BckHeaderNode, DateHeaderNode, LocationHeaderNode, NamedKind,
-    PageHeaderNode, RoomLayoutHeaderNode, SituationHeaderNode, SourceBound, SourceBoundKind,
-    SourceField, SourceRecovery, THeaderNode, TapeLocationHeaderNode, TimeDurationHeaderNode,
-    TimeStartHeaderNode, TranscriberHeaderNode, VideosHeaderNode, WarningHeaderNode,
+use crate::generated_views::{
+    ActivitiesHeaderNode, AsRawNode, BckHeaderNode, DateContentsNode, DateHeaderNode, FreeTextNode,
+    LocationHeaderNode, PageHeaderNode, PageNumberNode, RoomLayoutHeaderNode, SituationHeaderNode,
+    SourceBound, SourceMember, THeaderNode, TapeLocationHeaderNode, TimeDurationContentsNode,
+    TimeDurationHeaderNode, TimeStartHeaderNode, TranscriberHeaderNode, VideosHeaderNode,
+    WarningHeaderNode,
 };
 use crate::model::{Header, PlainKind, StructuredKind, TextKind};
 use crate::parser::tree_parsing::parser_helpers::{
-    Body, ContentSlot, HeaderSite, read_body, surface_displaced, unsupported_header_from_node,
+    Body, ContentSlot, HeaderSite, read_view_body, unsupported_header_from_node,
 };
-use crate::parser::typed_cst::AnySelectedKindSlot;
+use crate::parser::typed_cst::BoundKind;
+use crate::parser::typed_cst::report_admission;
 use talkbank_model::ParseOutcome;
 use tree_sitter::Node;
 
-/// One text-kind header with one optional content slot: read the body once
-/// ([`read_body`]), and build the empty state or the kind's header from it;
-/// or hand back the recovery the slot produced. Then surface the carrier's
-/// own unexpected sink. The one owner of the arms every text header used to
-/// write. Generic over the content slot's recovery payloads, as
-/// [`read_body`] is.
-pub(crate) fn content_header<'value, 'tree: 'value, 'source, T, M, E>(
-    site: &HeaderSite<'tree, 'source>,
-    content_slot: SourceField<'value, 'tree, 'source, Option<AnySelectedKindSlot<T, M, E>>>,
-    unexpected: &[Node<'tree>],
+/// One text header owns its layout, body selection and displaced children.
+pub(crate) fn content_header<'tree, 'source, T>(
+    site: &HeaderSite<'_, 'tree, 'source>,
+    content: SourceMember<'tree, 'source>,
     words: &ContentSlot<'_>,
     errors: &impl ErrorSink,
     kind: TextKind,
 ) -> ParseOutcome<Header>
 where
-    T: SourceBoundKind<'tree> + NamedKind,
-    M: SourceRecovery<'value, 'tree, 'source>,
-    E: SourceRecovery<'value, 'tree, 'source>,
+    T: BoundKind<'tree>,
 {
-    let header = match read_body(site, content_slot, words, errors) {
+    let header = match read_view_body::<T>(site, content, words, errors) {
         Ok(Body::Empty(separator)) => ParseOutcome::parsed(PlainKind::Text(kind).empty(separator)),
         Ok(Body::Written { text, .. }) => ParseOutcome::parsed(kind.header(text)),
         Err(failure) => failure.into_outcome(site, errors),
     };
-    surface_displaced(unexpected, site.kind(), site.input(), errors);
+    site.surface_displaced(errors);
     header
 }
 
 /// One text-kind header entry point: admit the envelope, then
 /// [`content_header`] over its content slot (`child_2`) with the kind.
 macro_rules! text_header {
-    ($(#[$doc:meta])* $name:ident, $node:ident, $kind:expr, $missing:literal) => {
+    ($(#[$doc:meta])* $name:ident, $node:ident, $view:ident, $content:ident, $kind:expr, $missing:literal) => {
         $(#[$doc])*
         pub(super) fn $name<'tree>(
             typed: SourceBound<'tree, '_, $node<'tree>>,
             errors: &impl ErrorSink,
         ) -> ParseOutcome<Header> {
-            let site = HeaderSite::bound(typed);
-            let Ok(children) = crate::parser::typed_cst::report_admission(
-                crate::parser::typed_cst::extract_envelope(typed),
-                site.actual(),
-                site.input(),
-                errors,
-            ) else {
+            let view = crate::generated_views::$view::SourceView::of(typed).map_err(crate::CstFailure::from);
+            let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
                 return ParseOutcome::Rejected;
             };
-            content_header(
+            let site = HeaderSite::from_walk(view.walk());
+            content_header::<$content>(
                 &site,
-                children.field_child_2().slot(),
-                &children.children().unexpected,
+                view.body().part2(),
                 &ContentSlot {
                     missing: $missing,
                     suggested_fix: None,
@@ -96,55 +85,120 @@ text_header!(
     /// `@Date` -> `Header::Date`. `date_contents` is `choice(strict_date,
     /// generic_date)`; the text is kept and `ChatDate` classifies it, and the
     /// validator reports E518 for a malformed date.
-    date, DateHeaderNode, TextKind::Date, "Missing @Date content"
+    date,
+    DateHeaderNode,
+    date_header,
+    DateContentsNode,
+    TextKind::Date,
+    "Missing @Date content"
 );
 text_header!(
     /// `@Situation` -> `Header::Situation`.
-    situation, SituationHeaderNode, TextKind::Situation, "Missing @Situation content"
+    situation,
+    SituationHeaderNode,
+    situation_header,
+    FreeTextNode,
+    TextKind::Situation,
+    "Missing @Situation content"
 );
 text_header!(
     /// `@Tape Location` -> `Header::TapeLocation`.
-    tape_location, TapeLocationHeaderNode, TextKind::TapeLocation, "Missing @Tape Location content"
+    tape_location,
+    TapeLocationHeaderNode,
+    tape_location_header,
+    FreeTextNode,
+    TextKind::TapeLocation,
+    "Missing @Tape Location content"
 );
 text_header!(
     /// `@Time Duration` -> `Header::TimeDuration`.
-    time_duration, TimeDurationHeaderNode, TextKind::TimeDuration, "Missing @Time Duration content"
+    time_duration,
+    TimeDurationHeaderNode,
+    time_duration_header,
+    TimeDurationContentsNode,
+    TextKind::TimeDuration,
+    "Missing @Time Duration content"
 );
 text_header!(
     /// `@Time Start` -> `Header::TimeStart`.
-    time_start, TimeStartHeaderNode, TextKind::TimeStart, "Missing @Time Start content"
+    time_start,
+    TimeStartHeaderNode,
+    time_start_header,
+    TimeDurationContentsNode,
+    TextKind::TimeStart,
+    "Missing @Time Start content"
 );
 text_header!(
     /// `@Location` -> `Header::Location`.
-    location, LocationHeaderNode, TextKind::Location, "Missing @Location content"
+    location,
+    LocationHeaderNode,
+    location_header,
+    FreeTextNode,
+    TextKind::Location,
+    "Missing @Location content"
 );
 text_header!(
     /// `@Room Layout` -> `Header::RoomLayout`.
-    room_layout, RoomLayoutHeaderNode, TextKind::RoomLayout, "Missing @Room Layout content"
+    room_layout,
+    RoomLayoutHeaderNode,
+    room_layout_header,
+    FreeTextNode,
+    TextKind::RoomLayout,
+    "Missing @Room Layout content"
 );
 text_header!(
     /// `@Transcriber` -> `Header::Transcriber`.
-    transcriber, TranscriberHeaderNode, TextKind::Transcriber, "Missing @Transcriber content"
+    transcriber,
+    TranscriberHeaderNode,
+    transcriber_header,
+    FreeTextNode,
+    TextKind::Transcriber,
+    "Missing @Transcriber content"
 );
 text_header!(
     /// `@Warning` -> `Header::Warning`.
-    warning, WarningHeaderNode, TextKind::Warning, "Missing @Warning content"
+    warning,
+    WarningHeaderNode,
+    warning_header,
+    FreeTextNode,
+    TextKind::Warning,
+    "Missing @Warning content"
 );
 text_header!(
     /// `@Activities` -> `Header::Activities`.
-    activities, ActivitiesHeaderNode, TextKind::Activities, "Missing @Activities content"
+    activities,
+    ActivitiesHeaderNode,
+    activities_header,
+    FreeTextNode,
+    TextKind::Activities,
+    "Missing @Activities content"
 );
 text_header!(
     /// `@Bck` -> `Header::Bck`.
-    bck, BckHeaderNode, TextKind::Bck, "Missing @Bck content"
+    bck,
+    BckHeaderNode,
+    bck_header,
+    FreeTextNode,
+    TextKind::Bck,
+    "Missing @Bck content"
 );
 text_header!(
     /// `@Videos` -> `Header::Videos`.
-    videos, VideosHeaderNode, TextKind::Videos, "Missing @Videos content"
+    videos,
+    VideosHeaderNode,
+    videos_header,
+    FreeTextNode,
+    TextKind::Videos,
+    "Missing @Videos content"
 );
 text_header!(
     /// `@T` -> `Header::T`.
-    t, THeaderNode, TextKind::T, "Missing @T content"
+    t,
+    THeaderNode,
+    t_header,
+    FreeTextNode,
+    TextKind::T,
+    "Missing @T content"
 );
 
 /// `@Page` -> `Header::Page`. Its content is a page number, admitted by
@@ -153,20 +207,18 @@ pub(super) fn page<'tree>(
     typed: SourceBound<'tree, '_, PageHeaderNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<Header> {
-    let site = HeaderSite::bound(typed);
-    let Ok(children) = crate::parser::typed_cst::report_admission(
-        crate::parser::typed_cst::extract_envelope(typed),
-        site.actual(),
-        site.input(),
-        errors,
-    ) else {
+    let view =
+        crate::generated_views::page_header::SourceView::of(typed).map_err(crate::CstFailure::from);
+    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
         return ParseOutcome::Rejected;
     };
+    let site = HeaderSite::from_walk(view.walk());
     let words = ContentSlot {
         missing: "Missing @Page number",
         suggested_fix: None,
     };
-    let header = match read_body(&site, children.field_child_2().slot(), &words, errors) {
+    let header = match read_view_body::<PageNumberNode>(&site, view.body().part2(), &words, errors)
+    {
         Ok(Body::Empty(separator)) => {
             ParseOutcome::parsed(PlainKind::Structured(StructuredKind::Page).empty(separator))
         }
@@ -176,12 +228,7 @@ pub(super) fn page<'tree>(
         },
         Err(failure) => failure.into_outcome(&site, errors),
     };
-    surface_displaced(
-        &children.children().unexpected,
-        site.kind(),
-        site.input(),
-        errors,
-    );
+    site.surface_displaced(errors);
     header
 }
 

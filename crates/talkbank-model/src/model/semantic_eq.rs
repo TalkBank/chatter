@@ -7,7 +7,7 @@
 //! Non-semantic fields are intentionally ignored by design:
 //! - Source positions (`span` fields) via `impl SemanticEq for Span` returning `true`
 //! - Computed alignment data (`alignments`) via `#[semantic_eq(skip)]`
-//! - Derived language metadata (`language_metadata`) via `#[semantic_eq(skip)]`
+//! - Language analysis lives outside the authored model and is compared separately.
 //!
 //! Reference: <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
 
@@ -72,7 +72,7 @@ impl SemanticEq for &str {
     }
 }
 
-impl<'a> SemanticEq for Cow<'a, str> {
+impl SemanticEq for Cow<'_, str> {
     fn semantic_eq(&self, other: &Self) -> bool {
         self.as_ref() == other.as_ref()
     }
@@ -126,29 +126,20 @@ impl SemanticEq for usize {
     }
 }
 
-impl SemanticEq for i8 {
-    fn semantic_eq(&self, other: &Self) -> bool {
-        self == other
-    }
+// Every signed width delegates directly to that type's equality operation.
+macro_rules! exact_signed_equality {
+    ($($integer:ty),+ $(,)?) => {
+        $(
+            impl SemanticEq for $integer {
+                fn semantic_eq(&self, other: &Self) -> bool {
+                    self == other
+                }
+            }
+        )+
+    };
 }
 
-impl SemanticEq for i16 {
-    fn semantic_eq(&self, other: &Self) -> bool {
-        self == other
-    }
-}
-
-impl SemanticEq for i32 {
-    fn semantic_eq(&self, other: &Self) -> bool {
-        self == other
-    }
-}
-
-impl SemanticEq for i64 {
-    fn semantic_eq(&self, other: &Self) -> bool {
-        self == other
-    }
-}
+exact_signed_equality!(i8, i16, i32, i64);
 
 // =============================================================================
 // Blanket implementations for containers
@@ -164,9 +155,15 @@ impl<T: SemanticEq> SemanticEq for Option<T> {
     }
 }
 
-impl<T: SemanticEq> SemanticEq for Vec<T> {
+impl<T: SemanticEq> SemanticEq for [T] {
     fn semantic_eq(&self, other: &Self) -> bool {
         self.len() == other.len() && self.iter().zip(other.iter()).all(|(a, b)| a.semantic_eq(b))
+    }
+}
+
+impl<T: SemanticEq> SemanticEq for Vec<T> {
+    fn semantic_eq(&self, other: &Self) -> bool {
+        self.as_slice().semantic_eq(other.as_slice())
     }
 }
 
@@ -179,7 +176,7 @@ where
     }
 }
 
-impl<T: SemanticEq> SemanticEq for Box<T> {
+impl<T: SemanticEq + ?Sized> SemanticEq for Box<T> {
     fn semantic_eq(&self, other: &Self) -> bool {
         (**self).semantic_eq(&**other)
     }
@@ -217,18 +214,16 @@ impl<K: SemanticEq + Eq + std::hash::Hash, V: SemanticEq> SemanticEq for indexma
 mod tests {
     use super::*;
 
-    /// `SemanticEq` for strings matches exact lexical equality.
-    ///
-    /// This is the primitive behavior other composite impls build upon.
-    #[test]
-    fn test_string_semantic_eq() {
-        assert!("hello".to_string().semantic_eq(&"hello".to_string()));
-        assert!(!"hello".to_string().semantic_eq(&"world".to_string()));
-    }
-
     /// `SemanticEq` for `Option<T>` handles both value and `None` branches.
     ///
     /// The test covers equal values and mismatched `Some`/`None` combinations.
+    /// Guards: Optional semantic comparison preserves presence and absence distinctions.
+    /// Kind: policy
+    /// Not a type: Composite semantic equality traverses closed optional and ordered collection
+    ///   payloads. The comparison implementation must distinguish Some from None in both argument
+    ///   orders.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_option_semantic_eq() {
         assert!(Some("a".to_string()).semantic_eq(&Some("a".to_string())));
@@ -240,6 +235,13 @@ mod tests {
     /// `SemanticEq` for vectors is order-sensitive and length-sensitive.
     ///
     /// Different element values or shorter vectors must compare as non-equal.
+    /// Guards: Vector semantic comparison preserves order values and length.
+    /// Kind: policy
+    /// Not a type: Composite semantic equality traverses closed optional and ordered collection
+    ///   payloads. Equal two-element lists changed lexical values and a shorter list require
+    ///   distinct semantic results.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn test_vec_semantic_eq() {
         let v1 = vec!["a".to_string(), "b".to_string()];

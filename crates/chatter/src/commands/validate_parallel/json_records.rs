@@ -1,6 +1,10 @@
 //! The `chatter validate --format json` wire records: one typed model,
 //! serialized once where a record is written.
 //!
+//! A file's own outcome, [`FileRecord`], is the library's diagnostics wire
+//! (`talkbank_transform::diagnostics_wire`), shared with `convert to-json`;
+//! this module adds the stream envelope and the run-level records.
+//!
 //! Every record is a [`JsonRecord`], tagged by `type`; a record with
 //! variants carries its own second tag (`status`, `reason`, `action`,
 //! `notice`). The model is what the diagnostic contract documents, so a
@@ -11,11 +15,12 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use serde::Serialize;
+pub(crate) use talkbank_transform::diagnostics_wire::{FileRecord, WireDiagnostic, WireFinding};
 
 /// One JSONL record.
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub(super) enum JsonRecord<'a> {
+pub(crate) enum JsonRecord<'a> {
     /// A file's outcome (`status` says which).
     File(FileRecord<'a>),
     /// The run's totals, last.
@@ -45,110 +50,9 @@ pub(super) enum JsonRecord<'a> {
     Notice(NoticeRecord<'a>),
 }
 
-/// A file record, tagged by `status`.
-#[derive(Debug, Serialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub(super) enum FileRecord<'a> {
-    /// No error: the file is valid, with any warnings it showed.
-    Valid {
-        /// The file.
-        file: Cow<'a, str>,
-        /// Whether the verdict came from the cache.
-        cache_hit: bool,
-        /// Its warnings, absent when there are none.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        warnings: Vec<WireDiagnostic<'a>>,
-    },
-    /// Errors were found.
-    Invalid {
-        /// The file.
-        file: Cow<'a, str>,
-        /// How many diagnostics of severity `Error`; warnings not counted.
-        error_count: usize,
-        /// Every diagnostic shown, errors and warnings, each with its
-        /// severity.
-        errors: Vec<WireDiagnostic<'a>>,
-        /// Present when structural errors may have kept other checks from
-        /// running.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        note: Option<&'static str>,
-    },
-    /// The file validated but did not write back byte for byte.
-    RoundtripFailed {
-        /// The file.
-        file: Cow<'a, str>,
-        /// Why.
-        reason: &'a str,
-        /// The difference, when it was computed (not for a cached verdict).
-        diff: Option<&'a str>,
-        /// The warnings it showed, absent when there are none.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        warnings: Vec<WireDiagnostic<'a>>,
-    },
-    /// The tool failed on this file; its validity is undetermined.
-    InternalFailure {
-        /// The file.
-        file: Cow<'a, str>,
-        /// The failure.
-        error: String,
-        /// The diagnostics of the failed attempt.
-        errors: Vec<WireDiagnostic<'a>>,
-    },
-    /// The file could not be read.
-    ReadError {
-        /// The file.
-        file: Cow<'a, str>,
-        /// Why.
-        error: &'a str,
-    },
-}
-
-/// A diagnostic as the JSON records carry it.
-#[derive(Debug, Serialize)]
-pub(super) struct WireDiagnostic<'a> {
-    /// The error code, e.g. `E316`.
-    code: &'static str,
-    /// `Error` or `Warning`.
-    severity: WireSeverity,
-    /// The message.
-    message: &'a str,
-}
-
-/// A diagnostic's severity on the wire: `Error` or `Warning`, spelled as the
-/// contract says, not borrowed from a `Debug` rendering. The one spelling for
-/// every wire that carries a severity: these records and each `--audit`
-/// JSONL record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub(crate) enum WireSeverity {
-    /// `Severity::Error`.
-    Error,
-    /// `Severity::Warning`.
-    Warning,
-}
-
-impl From<talkbank_model::Severity> for WireSeverity {
-    fn from(severity: talkbank_model::Severity) -> Self {
-        match severity {
-            talkbank_model::Severity::Error => Self::Error,
-            talkbank_model::Severity::Warning => Self::Warning,
-        }
-    }
-}
-
-impl<'a> WireDiagnostic<'a> {
-    /// The record form of `error`.
-    pub(super) fn of(error: &'a talkbank_model::ParseError) -> Self {
-        Self {
-            code: error.code.as_str(),
-            severity: error.severity.into(),
-            message: &error.message,
-        }
-    }
-}
-
 /// The summary record.
 #[derive(Debug, Serialize)]
-pub(super) struct SummaryRecord<'a> {
+pub(crate) struct SummaryRecord<'a> {
     /// The run's label (its first argument).
     pub(super) directory: Cow<'a, str>,
     /// How the run ended.
@@ -160,7 +64,7 @@ pub(super) struct SummaryRecord<'a> {
 
 /// A summary's counts.
 #[derive(Debug, Serialize)]
-pub(super) struct SummaryCounts {
+pub(crate) struct SummaryCounts {
     /// Files discovered.
     pub(super) total_files: usize,
     /// Files with no diagnostic.
@@ -186,7 +90,7 @@ pub(super) struct SummaryCounts {
 /// How a summarized run ended.
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum SummaryOutcome {
+pub(crate) enum SummaryOutcome {
     /// Every discovered file was accounted for.
     Complete,
     /// The input named no transcript; the summary has no counts.
@@ -199,7 +103,7 @@ pub(super) enum SummaryOutcome {
 
 /// The summary's roundtrip totals.
 #[derive(Debug, Serialize)]
-pub(super) struct RoundtripTotals {
+pub(crate) struct RoundtripTotals {
     /// Files whose roundtrip passed.
     pub(super) roundtrip_passed: usize,
     /// Files whose roundtrip failed.
@@ -209,7 +113,7 @@ pub(super) struct RoundtripTotals {
 /// A stop record, tagged by `reason`.
 #[derive(Debug, Serialize)]
 #[serde(tag = "reason", rename_all = "snake_case")]
-pub(super) enum StopRecord {
+pub(crate) enum StopRecord {
     /// The errors found reached `--max-errors`.
     MaxErrors {
         /// The limit.
@@ -227,7 +131,7 @@ pub(super) enum StopRecord {
 /// A cache record, tagged by `action`.
 #[derive(Debug, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
-pub(super) enum CacheRecord<'a> {
+pub(crate) enum CacheRecord<'a> {
     /// Unreachable rows were reclaimed on open.
     Prune {
         /// Rows deleted.
@@ -253,7 +157,7 @@ pub(super) enum CacheRecord<'a> {
 /// runner's `LossCause`.
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum WireLossCause {
+pub(crate) enum WireLossCause {
     /// Workers failed; `detail` lists each failure.
     WorkerFaults,
     /// No worker failed and no stop was asked for: a validator defect.
@@ -274,7 +178,7 @@ impl WireLossCause {
 /// A notice record, tagged by `notice`.
 #[derive(Debug, Serialize)]
 #[serde(tag = "notice", rename_all = "snake_case")]
-pub(super) enum NoticeRecord<'a> {
+pub(crate) enum NoticeRecord<'a> {
     /// These codes are suppressed.
     Suppressing {
         /// The codes, sorted.
@@ -287,8 +191,48 @@ pub(super) enum NoticeRecord<'a> {
     },
 }
 
+/// The `note` of an invalid file's record: present when its errors are
+/// structural only, so alignment checks may not have run. One wording for
+/// every command that writes the record.
+pub(crate) fn cascading_note(errors: &[talkbank_model::ParseError]) -> Option<&'static str> {
+    match crate::output::should_show_cascading_hint(errors) {
+        true => Some(
+            "Some additional checks may not have run because of structural errors. \
+             Fix the structural errors first, then re-validate.",
+        ),
+        false => None,
+    }
+}
+
+/// The record of a transcript `convert to-json` refused: the same file
+/// record `validate --format json` writes for it, every diagnostic of the
+/// attempt included.
+pub(crate) fn refusal_record<'a>(
+    path: &'a Path,
+    refusal: &'a talkbank_transform::JsonRefusal,
+) -> JsonRecord<'a> {
+    use talkbank_transform::JsonRefusal;
+    let file = wire_path(path);
+    JsonRecord::File(match refusal {
+        JsonRefusal::Invalid(diagnostics) => FileRecord::Invalid {
+            file,
+            error_count: diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.is_error())
+                .count(),
+            errors: WireDiagnostic::all(diagnostics),
+            note: cascading_note(diagnostics),
+        },
+        JsonRefusal::InternalFailure { cause, diagnostics } => FileRecord::InternalFailure {
+            file,
+            error: cause.to_string(),
+            errors: diagnostics.iter().map(WireFinding::of).collect(),
+        },
+    })
+}
+
 /// A path as the records carry it.
-pub(super) fn wire_path(path: &Path) -> Cow<'_, str> {
+pub(crate) fn wire_path(path: &Path) -> Cow<'_, str> {
     path.to_string_lossy()
 }
 
@@ -296,7 +240,7 @@ impl JsonRecord<'_> {
     /// Write the record as one line to `out`, serialized straight into it
     /// (no intermediate string). The records have no non-string map key, so
     /// serialization cannot fail; a write can, and is returned.
-    pub(super) fn write_line(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+    pub(crate) fn write_line(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
         serde_json::to_writer(&mut *out, self).map_err(std::io::Error::from)?;
         out.write_all(b"\n")
     }
@@ -311,6 +255,13 @@ mod tests {
     }
 
     /// The nested tags land in one flat object, as the contract shows.
+    /// Guards: record tags and variant payloads flatten into the exact JSON object
+    /// Kind: wire
+    /// Not a type: Closed JsonRecord and variant-specific payloads prevent mixing file stop cache
+    ///   notice and summary fields before serialization. Serde attribute behavior and external
+    ///   field spelling remain wire semantics.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn records_flatten_their_tags_into_one_object() {
         assert_eq!(
@@ -346,6 +297,13 @@ mod tests {
     /// The roundtrip totals appear only when present, a hit rate with
     /// nothing consulted is `null`, and a run that found nothing has an
     /// outcome and no counts.
+    /// Guards: summary JSON distinguishes absent counts and unrequested roundtrip totals
+    /// Kind: wire
+    /// Not a type: Closed JsonRecord and variant-specific payloads prevent mixing file stop cache
+    ///   notice and summary fields before serialization. Omission versus null versus numeric totals
+    ///   is deliberate current wire policy.
+    /// State: none
+    /// Concurrency: none
     #[test]
     fn the_summary_carries_counts_and_roundtrip_totals_only_when_present() {
         let summary = |roundtrip| {

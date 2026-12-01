@@ -16,6 +16,8 @@ const COPYFILE_METADATA: u32 = (1 << 0) | (1 << 1) | (1 << 2);
 // Darwin <sys/fcntl.h>: refuse a raced symlink; do not block on a raced FIFO.
 const READ_NOFOLLOW_NONBLOCK: i32 = 0x100 | 0x4;
 
+// Reason: Darwin metadata FFI (copyfile, xattr and ACL calls) has no safe std wrapper.
+#[allow(unsafe_code)]
 unsafe extern "C" {
     fn fcopyfile(from: i32, to: i32, state: *mut c_void, flags: u32) -> i32;
     fn fsetattrlist(
@@ -59,11 +61,24 @@ struct Timespec {
     nanoseconds: i64,
 }
 
+/// The extended attribute macOS assigns to a file according to the program
+/// that wrote it. The kernel sets it on every file a tagged program creates,
+/// a caller can neither copy nor remove it, and it describes the writer
+/// rather than the file's content or owner.
+const WRITER_PROVENANCE: &std::ffi::CStr = c"com.apple.provenance";
+
 /// Observable ACL and extended attributes, captured without decoding their values.
+///
+/// Equality over the whole value answers "is this still the same file?", so
+/// it includes the writer's provenance. Whether a rewrite kept the file's
+/// metadata is a different question, answered by [`Self::carried_onto`].
 #[derive(PartialEq, Eq)]
 struct ExtendedMetadata {
-    attributes: BTreeMap<CString, Vec<u8>>,
+    /// Every attribute that belongs to the file and travels with a rewrite.
+    carried: BTreeMap<CString, Vec<u8>>,
     acl: AclSnapshot,
+    /// The kernel's record of which program wrote the file, when it has one.
+    writer_provenance: Option<Vec<u8>>,
 }
 
 /// No extended ACL is different from a failed ACL observation.
@@ -74,6 +89,8 @@ enum AclSnapshot {
 }
 
 impl AclSnapshot {
+    // Reason: Darwin metadata FFI (copyfile, xattr and ACL calls) has no safe std wrapper.
+    #[allow(unsafe_code)]
     fn read(file: &File) -> Result<Self> {
         // SAFETY: a live descriptor; only nonnull results become owned ACLs.
         let raw = unsafe { acl_get_fd(file.as_raw_fd()) };
@@ -94,6 +111,8 @@ impl AclSnapshot {
 }
 
 impl ExtendedMetadata {
+    // Reason: Darwin metadata FFI (copyfile, xattr and ACL calls) has no safe std wrapper.
+    #[allow(unsafe_code)]
     fn read(file: &File) -> Result<Self> {
         let fd = file.as_raw_fd();
         let names = native_bytes(|buffer, size| {
@@ -101,7 +120,8 @@ impl ExtendedMetadata {
             // writable buffer of exactly size bytes. The file remains open.
             unsafe { flistxattr(fd, buffer, size, 0) }
         })?;
-        let mut attributes = BTreeMap::new();
+        let mut carried = BTreeMap::new();
+        let mut writer_provenance = None;
         for name in names.split_inclusive(|byte| *byte == 0) {
             let name = CString::from_vec_with_nul(name.to_vec())
                 .map_err(|_| PublicationError::MetadataPreservation)?;
@@ -109,12 +129,28 @@ impl ExtendedMetadata {
                 // SAFETY: same buffer contract, with a live NUL-terminated name.
                 unsafe { fgetxattr(fd, name.as_ptr(), buffer, size, 0, 0) }
             })?;
-            attributes.insert(name, value);
+            if name.as_c_str() == WRITER_PROVENANCE {
+                writer_provenance = Some(value);
+            } else {
+                carried.insert(name, value);
+            }
         }
         Ok(Self {
-            attributes,
+            carried,
             acl: AclSnapshot::read(file)?,
+            writer_provenance,
         })
+    }
+
+    /// Whether `staged` holds everything of this file's that a rewrite must
+    /// keep: its own attributes and its ACL.
+    ///
+    /// The writer's provenance is left out on purpose. A staged file carries
+    /// the provenance of the program writing it, which the kernel assigns and
+    /// which legitimately differs from that of whatever wrote the original;
+    /// requiring it to match refused every rewrite made by a tagged program.
+    fn carried_onto(&self, staged: &Self) -> bool {
+        self.carried == staged.carried && self.acl == staged.acl
     }
 }
 
@@ -122,6 +158,8 @@ impl ExtendedMetadata {
 struct NativeAcl(std::ptr::NonNull<c_void>);
 
 impl NativeAcl {
+    // Reason: Darwin metadata FFI (copyfile, xattr and ACL calls) has no safe std wrapper.
+    #[allow(unsafe_code)]
     fn external(&self) -> Result<Vec<u32>> {
         // SAFETY: this owner holds a live acl_get_fd allocation.
         let size = unsafe { acl_size(self.0.as_ptr()) };
@@ -147,6 +185,8 @@ impl NativeAcl {
 }
 
 impl Drop for NativeAcl {
+    // Reason: Darwin metadata FFI (copyfile, xattr and ACL calls) has no safe std wrapper.
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: exactly the allocation admitted by acl_get_fd, freed once.
         unsafe {
@@ -215,6 +255,8 @@ impl ExistingFile {
         &self.path
     }
 
+    // Reason: Darwin metadata FFI (copyfile, xattr and ACL calls) has no safe std wrapper.
+    #[allow(unsafe_code)]
     pub(super) fn preserve_on(&self, stage: &File) -> Result<()> {
         // SAFETY: both descriptors remain live for the synchronous call. The
         // documented null state selects default operation; the bitmask copies
@@ -262,7 +304,7 @@ impl ExistingFile {
         // copyfile can succeed without privileged ownership changes. Never
         // convert that into successful publication with silently lost metadata.
         if !same_preserved_metadata(&self.admitted, &stage.metadata()?)
-            || self.extended != ExtendedMetadata::read(stage)?
+            || !self.extended.carried_onto(&ExtendedMetadata::read(stage)?)
         {
             return Err(PublicationError::MetadataPreservation);
         }
@@ -317,6 +359,23 @@ fn same_snapshot(left: &Metadata, right: &Metadata) -> bool {
 mod tests {
     use super::*;
 
+    /// Guards: Native staged publication copies exactly the existing file metadata
+    /// Kind: contract
+    /// Not a type: ExistingFile admission binds a live nonfollowing descriptor to its actual
+    ///   metadata snapshot. The staged rewrite has a distinct owner and metadata preservation must
+    ///   complete before publication or recheck can consume the existing-file witness. The real
+    ///   Darwin descriptor-based copy and observation APIs must preserve actual timestamps mode
+    ///   ownership flags ACL and the file's own xattr bytes measured inside preserve_on. Rust
+    ///   ownership cannot certify those FFI effects. Both files here are written by one process,
+    ///   so they carry the same writer provenance; a different writer's provenance on the stage is
+    ///   reached by the CLI subprocess journeys (fix, normalize, replacement publication), which
+    ///   refused every rewrite before ExtendedMetadata kept that tag apart.
+    /// State: A private temporary directory contains the original file and an unpublished
+    ///   NamedTempFile stage. Actual filesystem metadata and Darwin FFI are required for this
+    ///   focused native adapter contract. No network process environment or deliberate clock wait
+    ///   is used.
+    /// Concurrency: Both descriptors directory and stage belong to one invocation. No competing
+    ///   writer is introduced.
     #[test]
     fn metadata_copy_is_exact_before_publication() {
         let directory = tempfile::tempdir().unwrap();

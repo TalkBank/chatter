@@ -43,7 +43,7 @@ pub enum RegistryError {
     )]
     MarkerCode { value: String },
 
-    #[error("variant name {value:?} must be a Rust enum variant name (upper camel, ASCII)")]
+    #[error("variant name {value:?} must be a non-keyword ASCII upper-camel Rust identifier")]
     VariantName { value: String },
 
     #[error(
@@ -110,7 +110,7 @@ macro_rules! non_empty_text {
 }
 
 non_empty_text!(
-    /// What the marker means, as the CHAT manual's "Categories" column gives it.
+    /// What the marker means in the authored CHAT specification.
     Gloss,
     "gloss"
 );
@@ -191,7 +191,8 @@ impl TryFrom<String> for VariantName {
         let mut chars = value.chars();
         let shaped = matches!(chars.next(), Some(first) if first.is_ascii_uppercase())
             && chars.all(|c| c.is_ascii_alphanumeric());
-        if !shaped {
+        // Self is the only Rust keyword with this ASCII shape.
+        if !shaped || value == "Self" {
             return Err(RegistryError::VariantName { value });
         }
         Ok(Self(value))
@@ -272,7 +273,7 @@ impl std::fmt::Display for ExampleLabel {
 /// remove; here it would have allowed a label-free marker to carry an example
 /// label that nothing would ever render.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
 pub enum LabelPolicy {
     /// The marker is written bare: `stuff@x`. Writing `@x:foo` is E203.
     Forbidden,
@@ -303,8 +304,8 @@ pub struct MarkerRow {
     pub variant: VariantName,
     /// What it means.
     pub gloss: Gloss,
-    /// Its own anchor in the CHAT manual.
-    pub manual_anchor: ManualAnchor,
+    /// An anchor that documents this marker in the CHAT manual, when one exists.
+    pub manual_anchor: Option<ManualAnchor>,
     /// The word the example is built on.
     pub example_stem: ExampleStem,
     /// A clause that reads on after the example, when the manual gives one.
@@ -417,13 +418,24 @@ impl FormMarkerRegistry {
         // not a rule anyone has to remember. Every generated site lists markers
         // in this order, so sorting once keeps a new row from landing wherever
         // it was typed and reshuffling four generated files.
-        markers.sort_by(|left, right| left.marker.cmp(&right.marker));
-
-        check_unique("marker", markers.iter().map(|row| row.marker.as_str()))?;
+        markers.sort_unstable_by(|left, right| left.marker.cmp(&right.marker));
+        // Equal marker codes are adjacent in the order the renderers need.
+        // Variant names and anchors need their own ownership indexes.
+        if let Some([first, _]) = markers
+            .array_windows::<2>()
+            .find(|[first, second]| first.marker == second.marker)
+        {
+            return Err(RegistryError::Duplicate {
+                field: "marker",
+                value: first.marker.as_str().to_owned(),
+            });
+        }
         check_unique("variant", markers.iter().map(|row| row.variant.as_str()))?;
         check_unique(
             "manual_anchor",
-            markers.iter().map(|row| row.manual_anchor.as_str()),
+            markers
+                .iter()
+                .filter_map(|row| row.manual_anchor.as_ref().map(ManualAnchor::as_str)),
         )?;
 
         Ok(Self { markers })
@@ -437,8 +449,7 @@ impl FormMarkerRegistry {
 
 /// Reject two rows claiming the same value for a field that identifies a row.
 ///
-/// Borrows rather than taking `String`, so the happy path allocates nothing and
-/// only the error path owns its value.
+/// The index borrows each key. Only a diagnostic owns a copy of the value.
 fn check_unique<'a>(
     field: &'static str,
     values: impl Iterator<Item = &'a str>,

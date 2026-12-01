@@ -6,7 +6,7 @@
 //! - `Annotated` - Base annotated item
 //!
 //! References:
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Scoped_Symbols>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Replacement_Scope>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Repetition_Scope>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope>

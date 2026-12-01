@@ -3,8 +3,8 @@
 //! # Related CHAT Manual Sections
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Main_Tier>
-//! - <https://talkbank.org/0info/manuals/CHAT.html#Dependent_Tiers>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
+//! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use sqlx::SqlitePool;
 
@@ -49,9 +49,8 @@ pub async fn get_roundtrip(
     match row {
         // A verdict for other content is no verdict for this content.
         Some((cached_hash, ..)) if cached_hash != content.as_str() => Ok(CacheLookup::Miss),
-        None => Ok(CacheLookup::Miss),
+        None | Some((_, 0, _)) => Ok(CacheLookup::Miss),
         // Not roundtrip-tested: no roundtrip verdict.
-        Some((_, 0, _)) => Ok(CacheLookup::Miss),
         Some((_, 1, Some(passed))) => Ok(CacheLookup::Hit(roundtrip_from_column(passed)?)),
         Some((_, 1, None)) => Err(CacheError::CorruptColumn {
             column: "roundtrip_passed",
@@ -106,22 +105,32 @@ pub async fn set_roundtrip(
 mod tests {
     use super::*;
 
-    async fn test_pool() -> SqlitePool {
+    async fn test_pool() -> Result<SqlitePool, Box<dyn std::error::Error>> {
         let pool = SqlitePool::connect("sqlite::memory:")
             .await
-            .expect("open sqlite in-memory");
+            .map_err(|error| format!("open sqlite in-memory: {error:?}"))?;
         sqlx::migrate!("./migrations")
             .run(&pool)
             .await
-            .expect("run migrations");
-        pool
+            .map_err(|error| format!("run migrations: {error:?}"))?;
+        Ok(pool)
     }
 
+    /// Guards: Rewriting a roundtrip key retains one row and the latest verdict.
+    /// Kind: boundary
+    /// Not a type: Parser-qualified `CacheIdentity` `ContentHash` and `AlignmentValidation` carry the
+    ///   complete roundtrip row key before SQL effects. Actual SQLite must contain one
+    ///   parser-qualified row after Failed then Passed writes and read back Passed.
+    /// State: The async contract owns a fresh migrated in-memory SQLite pool and one resolved path
+    ///   identity for actual uniqueness/readback behavior.
+    /// Concurrency: The database and runtime task are isolated from every other test and no on-disk
+    ///   cache or global settings are used.
     #[tokio::test]
-    async fn set_roundtrip_replaces_existing_row_for_same_key() {
-        let pool = test_pool().await;
-        let path =
-            ResolvedPath::of_file(std::path::Path::new("sample.cha")).expect("resolvable path");
+    async fn set_roundtrip_replaces_existing_row_for_same_key()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let pool = test_pool().await?;
+        let path = ResolvedPath::of_file(std::path::Path::new("sample.cha"))
+            .map_err(|error| format!("resolvable path: {error:?}"))?;
         let content = ContentHash::of("@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n@ID:\teng|demo|CHI|2;00.00|||Target_Child|||\n*CHI:\thello .\n@End\n".as_bytes());
         let identity = CacheIdentity::new(
             crate::RulesVersion::for_testing("test-rules"),
@@ -137,7 +146,7 @@ mod tests {
                 outcome,
             )
             .await
-            .expect("cache roundtrip result");
+            .map_err(|error| format!("cache roundtrip result: {error:?}"))?;
         }
 
         let key = CacheKey::of(&path, identity.roundtrip_namespace());
@@ -151,7 +160,7 @@ mod tests {
         .bind("tree-sitter")
         .fetch_one(&pool)
         .await
-        .expect("count roundtrip rows");
+        .map_err(|error| format!("count roundtrip rows: {error:?}"))?;
 
         assert_eq!(
             row_count.0, 1,
@@ -165,10 +174,10 @@ mod tests {
                 &content,
                 AlignmentValidation::Structure
             )
-            .await
-            .unwrap(),
+            .await?,
             CacheLookup::Hit(RoundtripOutcome::Passed),
             "latest roundtrip result should win"
         );
+        Ok(())
     }
 }

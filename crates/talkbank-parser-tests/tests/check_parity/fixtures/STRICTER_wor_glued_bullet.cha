@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@Media:	STRICTER_wor_glued_bullet, audio
+*CHI:	hello world . 100_600
+%wor:	hello100_300 world 300_600 .
+@End

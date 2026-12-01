@@ -1,0 +1,17 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+@New Episode
+*CHI:	hello .
+@Blank
+@Room Layout:	kitchen table
+@Warning:	noisy tape
+@Bck:	quiet
+@Videos:	clip1
+@T:	the toy
+@Page:	3
+*CHI:	bye .
+@End

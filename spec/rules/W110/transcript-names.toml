@@ -1,0 +1,9 @@
+# Each example's transcript name: the name its rule is about, which a
+# tracked file cannot carry (see transcript-names.toml in the harness).
+
+[names]
+"media-lowercase-file-capitalized.cha" = "Session"
+"media-capitalized-file-lowercase.cha" = "interview"
+"identical-spellings-control.cha" = "interview"
+"a-different-name-is-a-mismatch.cha" = "interview"
+"non-ascii-case-is-a-different-name.cha" = "caf\u00e9"
