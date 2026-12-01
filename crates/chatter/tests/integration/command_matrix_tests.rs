@@ -320,7 +320,10 @@ fn debug_fix_s_leaves_already_correct_file_unmodified() -> Result<(), TestError>
         WHOLE_UTTERANCE_PRECODE_CHAT,
     )?;
 
-    fs::File::open(&file_path)?
+    // Setting a file time needs write access on Windows.
+    fs::File::options()
+        .write(true)
+        .open(&file_path)?
         .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000))?;
     let before_modified = fs::metadata(&file_path)?.modified()?;
 

@@ -972,7 +972,14 @@ pub fn every_example<S: ExampleTree>(
         let within = root
             .strip_prefix(spec_root)
             .map_err(|error| ExampleSetError::Placement(error.to_string()))?;
-        let page = format!("spec/{}/{PAGE}", within.to_string_lossy());
+        // A repository-relative page path always uses `/`, whatever the host
+        // separator: `page_location` reads the same form on every platform.
+        let within_slashed = within
+            .components()
+            .map(|component| component.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        let page = format!("spec/{within_slashed}/{PAGE}");
         let placed = page_location(&page)
             .ok_or_else(|| ExampleSetError::Placement(format!("{page} is not an example page")))?
             .map_err(ExampleSetError::Placement)?;
