@@ -33,6 +33,8 @@ fn checked(result: i32) -> Result<()> {
     }
 }
 
+// Reason: Win32 file identity, security descriptor and copy calls have no safe std wrapper.
+#[allow(unsafe_code)]
 fn single_link(file: &File) -> Result<()> {
     let mut information = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: live handle and initialized, writable native structure.
@@ -48,6 +50,8 @@ fn single_link(file: &File) -> Result<()> {
 struct Security(Vec<u32>);
 
 impl Security {
+    // Reason: Win32 file identity, security descriptor and copy calls have no safe std wrapper.
+    #[allow(unsafe_code)]
     fn read(file: &File) -> Result<Self> {
         let mut bytes = 0;
         // SAFETY: live handle and sizing-only null buffer.
@@ -78,6 +82,8 @@ impl Security {
         Ok(Self(descriptor))
     }
 
+    // Reason: Win32 file identity, security descriptor and copy calls have no safe std wrapper.
+    #[allow(unsafe_code)]
     fn copy_to(&self, path: &Path) -> Result<()> {
         let mut control = 0;
         let mut revision = 0;
@@ -136,6 +142,8 @@ impl ExistingFile {
         &self.path
     }
 
+    // Reason: Win32 file identity, security descriptor and copy calls have no safe std wrapper.
+    #[allow(unsafe_code)]
     pub(super) fn prepare_stage(&self, stage: NamedTempFile) -> Result<NamedTempFile> {
         let (file, path) = stage.into_parts();
         drop(file);
@@ -166,6 +174,8 @@ impl ExistingFile {
         Ok(NamedTempFile::from_parts(file, path))
     }
 
+    // Reason: Win32 file identity, security descriptor and copy calls have no safe std wrapper.
+    #[allow(unsafe_code)]
     pub(super) fn preserve_on(&self, stage: &File) -> Result<()> {
         let basic = FILE_BASIC_INFO {
             CreationTime: self.admitted.creation_time() as i64,

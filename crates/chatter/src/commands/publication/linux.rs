@@ -25,6 +25,8 @@ fn attributes(file: &File) -> Result<Attributes> {
 // EXTENTS is a storage implementation flag, not a user policy. Other flags
 // (immutable, append-only, encryption, verity, compression, project policy,
 // and unknown future flags) are refused rather than silently discarded.
+// Reason: Linux inode flags (ioctl) and fchown have no safe std wrapper.
+#[allow(unsafe_code)]
 fn admit_flags(file: &File) -> Result<()> {
     let mut flags: libc::c_long = 0;
     // SAFETY: a live descriptor and writable native-long ioctl result buffer.
@@ -70,6 +72,8 @@ impl ExistingFile {
         &self.path
     }
 
+    // Reason: Linux inode flags (ioctl) and fchown have no safe std wrapper.
+    #[allow(unsafe_code)]
     pub(super) fn preserve_on(&self, stage: &File) -> Result<()> {
         let metadata = stage.metadata()?;
         if metadata.uid() != self.admitted.uid() || metadata.gid() != self.admitted.gid() {

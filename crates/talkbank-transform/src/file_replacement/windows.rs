@@ -25,6 +25,8 @@ struct RenameRequest {
 }
 
 impl RenameRequest {
+    // Reason: Win32 rename, handle and file-information calls have no safe std wrapper.
+    #[allow(unsafe_code)]
     fn new(destination: &Path) -> io::Result<Self> {
         let absolute = std::path::absolute(destination)?;
         let name: Vec<u16> = absolute.as_os_str().encode_wide().collect();
@@ -73,6 +75,8 @@ pub(super) struct PreparedRename {
 }
 
 impl PreparedRename {
+    // Reason: Win32 rename, handle and file-information calls have no safe std wrapper.
+    #[allow(unsafe_code)]
     pub(super) fn prepare(staged: NamedTempFile, destination: &Path) -> io::Result<Self> {
         let request = RenameRequest::new(destination)?;
         // tempfile marks fresh stages TEMPORARY. Clear only that staging hint;
@@ -124,6 +128,8 @@ impl PreparedRename {
         })
     }
 
+    // Reason: Win32 rename, handle and file-information calls have no safe std wrapper.
+    #[allow(unsafe_code)]
     pub(super) fn publish(self) -> io::Result<()> {
         // SAFETY: owned DELETE-capable handle and aligned, fully initialized
         // native request retained throughout this synchronous call. There is no
