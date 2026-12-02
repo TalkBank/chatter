@@ -72,11 +72,7 @@ impl OrderConstraints {
         Ok(Self { cuts, proposals })
     }
 
-    pub(super) fn precedes(&self, reference: MergeOrigin, donor: MergeOrigin) -> Option<bool> {
-        let (MergeOrigin::Retained(reference), MergeOrigin::Inserted(donor)) = (reference, donor)
-        else {
-            return None;
-        };
+    pub(super) fn precedes(&self, reference: ReferenceIdx, donor: DonorIdx) -> Option<bool> {
         let &(lower, upper) = self.cuts.get(reference.utterance().raw())?;
         if donor.utterance().raw() < lower {
             Some(false)
@@ -87,10 +83,13 @@ impl OrderConstraints {
         }
     }
 
-    pub(super) fn verify(&self, origins: &[MergeOrigin]) -> Result<(), MergeError> {
+    pub(super) fn verify(
+        &self,
+        origins: impl Iterator<Item = MergeOrigin>,
+    ) -> Result<(), MergeError> {
         let mut references = std::collections::BTreeMap::new();
         let mut donors = std::collections::BTreeMap::new();
-        for (position, origin) in origins.iter().enumerate() {
+        for (position, origin) in origins.enumerate() {
             match origin {
                 MergeOrigin::Retained(index) => {
                     references.insert(index.utterance().raw(), position);

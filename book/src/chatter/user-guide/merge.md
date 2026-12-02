@@ -26,16 +26,20 @@ can explicitly opt in through
 `SourceBoundDonorSelection::with_flagged_draft_order`, which applies to the
 reference the selection was bound to. This uses reference-first serialization at unresolved
 frontiers and preserves both source sequences. Uncertainty is returned only as
-structured `DraftOrderReview` records; no generated review `@Comment` lines are
-inserted. Contributor comments remain unchanged. Callers present review information
-outside the transcript using `MergeDraft::draft_order_reviews()` before validation
-or `Merged::draft_order_reviews()` afterward.
+structured records; no generated review `@Comment` lines are inserted.
+Contributor comments remain unchanged. Callers present review information
+outside the transcript, from the draft before validation or the merged result
+afterward.
 
-Each record carries an `OutputUtteranceBoundary`, not a CHAT line index. Its
-`utterances_before()` count excludes all headers and comments; zero means before
-the first utterance. The reason distinguishes competing utterances, a section
-against an utterance, and competing sections. Optional section navigation bounds
-are milliseconds from neighboring recorded speech, not inferred section times.
+Competing utterances are an `OrderGuess` in the later (donor) utterance's
+`order_decisions()` (see `utterances()`), naming both utterances and, for an
+untimed utterance, the timed utterances bounding its untimed run and the run's
+length. Section placements are `draft_order_reviews()`: each carries an
+`OutputUtteranceBoundary`, not a CHAT line index. Its `utterances_before()`
+count excludes all headers and comments; zero means before the first
+utterance. The reason distinguishes a section against an utterance from
+competing sections. Optional section navigation bounds are milliseconds from
+neighboring recorded speech, not inferred section times.
 
 That convention does **not** establish chronology or task membership. It does
 not authorize speech deletion, invented timestamps, or overriding contradictory

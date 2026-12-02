@@ -23,7 +23,8 @@ including the Phon companions `%phosyl`, `%phoaln` and `%phoint` that require
 the removed `%pho` source. It preserves model-only `%mod` and `%modsyl`.
 Explicit custom strip selections remain explicit: the `MergeDraft` to `Merged`
 validation transition refuses an orphaned companion rather than certifying an
-inconsistent output. The returned donor fate counts every tier actually removed.
+inconsistent output. The inserted utterance's receipt counts every tier
+actually removed (`DependentTierPreservation::Stripped`).
 
 ## Designed vs shipped (quick map)
 
@@ -59,8 +60,10 @@ selected-source API should retain these relationships rather than serialize
 bare ordinals and reuse them with another document.
 
 `MergeDraft` owns an assembled but unvalidated model. Its only edits are to
-an output utterance's end-of-line bullet, and both require an existing parsed
-terminal bullet:
+an output utterance's end-of-line bullet, both require an existing parsed
+terminal bullet, and both take a `BulletEditReason` (a repaired
+`SpeakerTimingFinding` that holds in the draft and names the edited
+utterance, or the caller's own reason):
 
 - `set_terminal_bullet` replaces it and records the assembled timing beside
   `TerminalBulletOutcome::Replaced` with the new timing. Restoring the
@@ -72,9 +75,11 @@ terminal bullet:
   A withdrawn bullet cannot be set or withdrawn again: a draft edit never
   gives an utterance timing it does not have.
 
-`Merged::bullet_edits` carries every record, one per edited utterance in
+Each record lives in its utterance's `OutputUtterance` receipt, with every
+reason given since the assembled timing; `bullet_edits()` lists them in
 output order, so a caller comparing the merge with its sources can explain
-each timing the merge did not assemble. This is not an acoustic aligner.
+each timing the merge did not assemble, and why. This is not an acoustic
+aligner.
 
 `validate` consumes the draft and returns `Merged` only after model policy,
 including tier alignment, accepts it. `Merged::report` yields `Reported`

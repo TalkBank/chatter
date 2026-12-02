@@ -157,3 +157,53 @@ decides how the bytes are published. `FileReplacement::prepare` is removed.
 
 Start with `FileReplacement::begin(target)` and write through `Write` or
 `file()`, or pass the whole content to `FileReplacement::with_contents`.
+
+## A structural merge returns one receipt per output utterance
+
+`talkbank_transform::transcript_merge` replaces the parallel per-output
+vectors of `Merged` and `MergeDraft` with one `Vec<OutputUtterance>` in
+output order. `utterances()[n]` describes output utterance `n`.
+
+- `origins()` returns an iterator: write `origins().collect::<Vec<_>>()`
+  where a slice was compared, `origins().next()` for `origins()[0]`.
+- `bullet_edits()` yields `(output, &BulletEdit)` in output order on both
+  the draft and the result. `BulletEdit::output()` is gone (the pair carries
+  it), and `BulletEdit` is no longer `Copy`; clone it to keep one.
+- `gem_exterior_placements()` returns an iterator; collect it to index.
+- `DonorFate::Inserted` is a unit variant. The stripped tier count is
+  `utterances()[n].preservation().dependent_tiers()`, `Verbatim` or
+  `Stripped { count }`, on the output utterance whose origin is that donor.
+- `set_terminal_bullet(output, bullet, reason)` and
+  `withdraw_terminal_bullet(output, reason)` take a
+  `BulletEditReason<R>`: `Repairs(finding)` with a finding from
+  `draft.file().speaker_timing_findings()` that names `output`, or
+  `Caller(r)` with your own type implementing `CallerEditReason`
+  (`stored_name()`). A repair is refused with
+  `BulletEditError::RepairElsewhere` or `RepairNotHeld`, and a draft whose
+  claimed repair still holds fails validation with
+  `MergeError::UnrepairedTimingFinding`. Each edit's reason is kept in
+  `BulletEdit::reasons()`.
+- `Merged` and `MergeDraft` take the reason type as a parameter defaulting to
+  `NoCallerReason`. `merge_chat_files_with_donor_selection_draft` is generic
+  over it: it is inferred from your edits, and a caller that makes none
+  writes `merge_chat_files_with_donor_selection_draft::<NoCallerReason>(..)`.
+- An ambiguous utterance pair under `with_flagged_draft_order` is no longer a
+  `DraftOrderReview`: it is an `OrderDecision::Guess(OrderGuess)` in the later
+  (donor) utterance's `order_decisions()`, naming both utterances and the
+  `GuessBasis::UnresolvedBounds` positions (an untimed run's anchors and
+  length). `DraftOrderReason::Utterances` is removed; section reviews are
+  unchanged. Equal recorded starts are now recorded the same way, as
+  `GuessBasis::EqualStart`.
+- `MergeError::AmbiguousUtteranceOrder` holds `ReferenceIdx` and `DonorIdx`
+  instead of two `MergeOrigin` values.
+- A receipt you re-proved by comparing each output utterance with its source
+  can read `preservation()` instead: the main tier is always the source's,
+  and `is_verbatim()` says when nothing else changed either.
+
+## A replacement's words are nonempty by type
+
+`ReplacementWords` holds a `NonEmptyVec<Word>` and dereferences to `[Word]`.
+`first()` now returns `&Word` directly, so `words.first().map(...)` becomes
+`words.first()...` and an `else` branch for an empty replacement can go;
+`rest()` returns the words after the first. Code that used a `Vec` method
+through `Deref` reads the slice instead, or calls `into_vec()`.

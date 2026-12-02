@@ -7,7 +7,12 @@
 //! while `-b` alone is not. So the rule reads the word's written spine, the
 //! sequence of written characters, joins and shortening parentheses with
 //! every marker that divides nothing (stress, lengthening, overlap, CA marks,
-//! underline) left out.
+//! underline) left out. A segment-repetition delimiter (`↫`) is the one CA
+//! mark that is a step: it brackets repeated material that is not lexical
+//! (`↫b-b-b↫boy`), so it bounds the word's text the way a join does, and a
+//! hyphen right after it (`↫-g-g↫go`, `↫uh-uh↫-um`) opens nothing. CHECK
+//! reads it the same way and accepts both, while it refuses a hyphen after a
+//! mark that divides nothing (`≠-um`, `ˈ-ab`; CHECK 11), as Chatter does.
 //!
 //! # The rules, as measured against CLAN CHECK
 //!
@@ -27,9 +32,10 @@
 //! A hyphen:
 //!
 //! - never opens a word, a part after a join, or a shortening (`-nition`,
-//!   `ice+-cream`, `(-n)ition`; CHECK 11, 65 and 67). Chatter applies this to
-//!   every word category, so it is stricter than CHECK on `&--uh`, `&~-f` and
-//!   `0-ing`, where a hyphen opening the text is as meaningless;
+//!   `ice+-cream`, `(-n)ition`; CHECK 11, 65 and 67). As in CHECK, a filler,
+//!   a nonword and an omitted word (`&--uh`, `&~-f`, `&~≠-um`, `0-ing`) are
+//!   not judged for an opening hyphen: refusing them would be stricter than
+//!   CHECK, which needs a maintainer's ruling that has not been made;
 //! - never follows another hyphen (`re--do`; CHECK 67);
 //! - is never followed by a join, a shortening's closing parenthesis or an
 //!   apostrophe (`a-+b`, `(re-)do`, `a-'s`; CHECK 66 and 67);
@@ -40,7 +46,7 @@
 //! occurrence. A phonetic form (`@u`) is opaque and never judged.
 
 use crate::model::content::word::{ShorteningItem, WordCategory, WordLeaf};
-use crate::model::{Word, WordContent};
+use crate::model::{CADelimiterType, Word, WordContent};
 use crate::{ErrorCode, ErrorSink, ParseError};
 
 /// The slash, as word text literally holds it.
@@ -66,6 +72,9 @@ enum Spine {
     Close,
     /// A phonetic form, opaque to this rule.
     Phonetic,
+    /// A segment-repetition delimiter (`↫`), opening or closing a stretch of
+    /// repeated material that is not lexical.
+    Repetition,
 }
 
 impl Spine {
@@ -82,6 +91,11 @@ impl Spine {
                 | WordContent::CliticBoundary(_),
             ) => Some(Self::Join),
             WordLeaf::Item(WordContent::Phonetic(_)) => Some(Self::Phonetic),
+            WordLeaf::Item(WordContent::CADelimiter(delimiter))
+                if matches!(delimiter.delimiter_type, CADelimiterType::SegmentRepetition) =>
+            {
+                Some(Self::Repetition)
+            }
             WordLeaf::ShorteningItem(ShorteningItem::Text(_))
             | WordLeaf::Item(
                 WordContent::Text(_)
@@ -121,10 +135,35 @@ enum MisplacedHyphen {
     BeforeSuffix,
 }
 
+/// Whether a hyphen at the start of a word's text is judged, by the word's
+/// category: CHECK judges an ordinary word, a fragment and a replacement,
+/// and passes a filler, a nonword and an omitted word.
+#[derive(Clone, Copy)]
+enum OpeningHyphen {
+    /// An opening hyphen is misplaced.
+    Judged,
+    /// An opening hyphen is not judged (filler, nonword, omission).
+    NotJudged,
+}
+
+impl OpeningHyphen {
+    const fn of(category: Option<&WordCategory>) -> Self {
+        match category {
+            Some(WordCategory::Filler | WordCategory::Nonword | WordCategory::Omission) => {
+                Self::NotJudged
+            }
+            None | Some(WordCategory::CAOmission | WordCategory::PhonologicalFragment) => {
+                Self::Judged
+            }
+        }
+    }
+}
+
 /// The written spine of one word, read leaf by leaf in the walk that
 /// measures its prosody, so the word is walked once.
 pub(crate) struct MarkPlacement {
     previous: Spine,
+    opening_hyphen: OpeningHyphen,
     opens_fragment: bool,
     slash: Option<MisplacedSlash>,
     hyphen: Option<MisplacedHyphen>,
@@ -135,6 +174,7 @@ impl MarkPlacement {
     pub(crate) fn of(word: &Word) -> Self {
         Self {
             previous: Spine::Start,
+            opening_hyphen: OpeningHyphen::of(word.category()),
             opens_fragment: matches!(word.category(), Some(WordCategory::PhonologicalFragment)),
             slash: None,
             hyphen: None,
@@ -170,7 +210,11 @@ impl MarkPlacement {
                 Spine::Close => Some(MisplacedHyphen::BeforeClose),
                 Spine::Char(APOSTROPHE) => Some(MisplacedHyphen::BeforeApostrophe),
                 // A doubled hyphen is reported at the second one, below.
-                Spine::Char(_) | Spine::Start | Spine::Open | Spine::Phonetic => None,
+                Spine::Char(_)
+                | Spine::Start
+                | Spine::Open
+                | Spine::Phonetic
+                | Spine::Repetition => None,
             };
             self.hyphen = self.hyphen.or(misplaced);
         }
@@ -184,17 +228,21 @@ impl MarkPlacement {
                     | Spine::Char(_)
                     | Spine::Open
                     | Spine::Close
-                    | Spine::Phonetic => None,
+                    | Spine::Phonetic
+                    | Spine::Repetition => None,
                 };
                 self.slash = self.slash.or(misplaced);
             }
             Spine::Char(HYPHEN) => {
                 let misplaced = match previous {
-                    Spine::Start => Some(MisplacedHyphen::Opens),
+                    Spine::Start => match self.opening_hyphen {
+                        OpeningHyphen::Judged => Some(MisplacedHyphen::Opens),
+                        OpeningHyphen::NotJudged => None,
+                    },
                     Spine::Join => Some(MisplacedHyphen::AfterJoin),
                     Spine::Open => Some(MisplacedHyphen::OpensShortening),
                     Spine::Char(HYPHEN) => Some(MisplacedHyphen::Doubled),
-                    Spine::Char(_) | Spine::Close | Spine::Phonetic => None,
+                    Spine::Char(_) | Spine::Close | Spine::Phonetic | Spine::Repetition => None,
                 };
                 self.hyphen = self.hyphen.or(misplaced);
             }
@@ -203,7 +251,8 @@ impl MarkPlacement {
             | Spine::Join
             | Spine::Open
             | Spine::Close
-            | Spine::Phonetic => {}
+            | Spine::Phonetic
+            | Spine::Repetition => {}
         }
         self.previous = step;
     }
@@ -223,7 +272,8 @@ impl MarkPlacement {
             | Spine::Join
             | Spine::Open
             | Spine::Close
-            | Spine::Phonetic => {}
+            | Spine::Phonetic
+            | Spine::Repetition => {}
         }
         if let Some(slash) = self.slash {
             let (message, suggestion) = slash.describe();

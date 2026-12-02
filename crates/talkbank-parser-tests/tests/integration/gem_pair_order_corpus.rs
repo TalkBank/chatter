@@ -7,7 +7,7 @@ use talkbank_parser_tests::repo_paths::workspace_root;
 use talkbank_parser_tests::test_error::strict_parse;
 use talkbank_parser_tests::test_error::valid_edit;
 use talkbank_transform::transcript_merge::{
-    DonorIdx, DraftOrderReason, MergeError, MergeOrigin, SourceBoundDonorSelection,
+    DonorIdx, DraftOrderReason, MergeError, MergeOrigin, NoCallerReason, SourceBoundDonorSelection,
     merge_chat_files, merge_chat_files_by_source_order, merge_chat_files_with_donor_selection,
     merge_chat_files_with_donor_selection_draft,
 };
@@ -100,7 +100,7 @@ fn reference_distinct_gem_brackets_order_both_sources_without_retiming() {
     ] {
         let merged = merge_chat_files(reference, donor, std::slice::from_ref(retained), &[])
             .expect("recorded brackets prove the same unique section order in both directions");
-        assert!(merged.bullet_edits().is_empty());
+        assert!(merged.bullet_edits().next().is_none());
         assert!(merged.draft_order_reviews().is_empty());
         let reported = merged.report(|_, _| panic!("complementary selections lose no speech"));
         let mut actual = structural(reported.file());
@@ -303,9 +303,10 @@ fn reference_gem_excerpt_preserves_headers_without_claiming_their_order() {
         "excerpt admission is not section-order evidence: {result:?}"
     );
     let flagged = selection.with_flagged_draft_order();
-    let draft = merge_chat_files_with_donor_selection_draft(&flagged, &[child], &[])
-        .expect("explicitly requested review serialization, not validated output");
-    assert_eq!(draft.origins().len(), 3);
+    let draft =
+        merge_chat_files_with_donor_selection_draft::<NoCallerReason>(&flagged, &[child], &[])
+            .expect("explicitly requested review serialization, not validated output");
+    assert_eq!(draft.origins().count(), 3);
     assert_eq!(draft.bullet_edits().count(), 0);
     for (u, origin) in draft.utterances_with_origin() {
         let original = match origin {
@@ -442,7 +443,7 @@ fn reference_gem_review_drafts_report_crossed_and_missing_navigation_bounds() {
         let selection = selection.with_flagged_draft_order();
         let merged = merge_chat_files_with_donor_selection(&selection, &retained, &[])
             .expect("explicit review draft remains model-valid");
-        assert!(merged.bullet_edits().is_empty());
+        assert!(merged.bullet_edits().next().is_none());
         assert_eq!(merged.draft_order_reviews().len(), case.bounds.len());
         for (review, expected) in merged.draft_order_reviews().iter().zip(case.bounds) {
             assert_eq!(
@@ -453,7 +454,7 @@ fn reference_gem_review_drafts_report_crossed_and_missing_navigation_bounds() {
                 previous_end, next_start, competing: MergeOrigin::Inserted(_), ..
             } if *previous_end == expected.previous_end && *next_start == expected.next_start));
         }
-        assert_eq!(merged.origins().len(), source.utterances().count());
+        assert_eq!(merged.origins().count(), source.utterances().count());
         for (u, origin) in merged.utterances_with_origin() {
             let original = match origin {
                 MergeOrigin::Retained(i) => reference.utterances().nth(i.utterance().raw()),

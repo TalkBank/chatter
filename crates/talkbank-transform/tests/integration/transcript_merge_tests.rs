@@ -26,10 +26,10 @@ use talkbank_model::model::ChatFile;
 use talkbank_model::model::{Header, Line};
 use talkbank_parser_tests::test_error::{refused_by_validation, valid_edit, valid_fixture};
 use talkbank_transform::transcript_merge::{
-    DonorFate, DonorIdx, MergeError, MergeOrigin, Merged, ReferenceFate, ReferenceIdx,
-    SourceBoundDonorSelection, default_strip_tiers, merge_chat_files,
-    merge_chat_files_by_source_order, merge_chat_files_with_donor_selection,
-    merge_chat_files_with_donor_selection_draft,
+    DependentTierPreservation, DonorFate, DonorIdx, GuessBasis, MergeError, MergeOrigin, Merged,
+    OrderDecision, ReferenceFate, ReferenceIdx, SourceBoundDonorSelection, SourcePosition,
+    default_strip_tiers, merge_chat_files, merge_chat_files_by_source_order,
+    merge_chat_files_with_donor_selection, merge_chat_files_with_donor_selection_draft,
 };
 
 /// Bind `donor` as its own original, every utterance kept under `parents`,
@@ -107,7 +107,7 @@ fn timed_gem_exterior_is_opt_in_strict_source_bound_and_preserves_content() {
         .with_timed_gem_exterior("Reading")
         .unwrap();
     let merged = merge_chat_files_with_donor_selection(&selected, &retain, &[]).unwrap();
-    let evidence = merged.gem_exterior_placements();
+    let evidence = merged.gem_exterior_placements().collect::<Vec<_>>();
     assert_eq!(evidence.len(), 2);
     assert_eq!(evidence[0].exterior, GemExterior::Before);
     assert_eq!(evidence[1].exterior, GemExterior::After);
@@ -124,7 +124,7 @@ fn timed_gem_exterior_is_opt_in_strict_source_bound_and_preserves_content() {
         .unwrap();
     let leading_merged =
         merge_chat_files_with_donor_selection(&leading_bound, &retain, &[]).unwrap();
-    let leading_evidence = leading_merged.gem_exterior_placements();
+    let leading_evidence = leading_merged.gem_exterior_placements().collect::<Vec<_>>();
     assert_eq!(leading_evidence.len(), 1);
     assert_eq!(leading_evidence[0].exterior, GemExterior::After);
     for (row, origin) in merged.utterances_with_origin() {
@@ -215,9 +215,32 @@ fn flagged_draft_order_preserves_sources_and_comments_but_not_contradictions() {
     let retain = [SpeakerCode::new("CHI")];
     let draft = select(&reference, &donor, &[d]).with_flagged_draft_order();
     let merged = merge_chat_files_with_donor_selection(&draft, &retain, &[]).unwrap();
-    assert_eq!(merged.draft_order_reviews().len(), 1);
+    // The untimed reference turn and the donor turn are unordered by any
+    // evidence: the reference goes first by guess, recorded on the donor
+    // turn with the run that left the reference turn unplaced.
+    assert!(merged.draft_order_reviews().is_empty());
+    let second = ReferenceIdx::new(UtteranceIdx::new(1));
+    let [OrderDecision::Guess(guess)] = merged.utterances()[1].order_decisions() else {
+        panic!("a guess, not a rule outcome");
+    };
+    assert_eq!((guess.reference(), guess.donor()), (r, d));
+    let GuessBasis::UnresolvedBounds {
+        reference: SourcePosition::Untimed(run),
+        donor: SourcePosition::Timed { start_ms: 3500 },
+    } = guess.basis()
+    else {
+        panic!("the untimed reference run against the timed donor turn");
+    };
+    assert_eq!(run.previous(), None);
     assert_eq!(
-        merged.origins(),
+        run.next()
+            .map(|anchor| (anchor.utterance(), anchor.start_ms())),
+        Some((second, 5000))
+    );
+    assert_eq!(run.length().get(), 1);
+    assert!(merged.utterances()[0].order_decisions().is_empty());
+    assert_eq!(
+        merged.origins().collect::<Vec<_>>(),
         &[
             MergeOrigin::Retained(r),
             MergeOrigin::Inserted(d),
@@ -246,7 +269,7 @@ fn flagged_draft_order_preserves_sources_and_comments_but_not_contradictions() {
         .unwrap()
         .with_flagged_draft_order();
     let merged = merge_chat_files_with_donor_selection(&attested, &retain, &[]).unwrap();
-    assert_eq!(merged.origins()[0], MergeOrigin::Inserted(d));
+    assert_eq!(merged.origins().next(), Some(MergeOrigin::Inserted(d)));
     assert!(merged.draft_order_reviews().is_empty());
     let timed = parse(&FIX_REF_RICH_CHI.replace("500_3500", "500_3400"));
     let contradiction = select(&timed, &donor, &[d])
@@ -272,6 +295,138 @@ fn flagged_draft_order_preserves_sources_and_comments_but_not_contradictions() {
     let text = merged.report(|_, _| {}).file().to_chat_string();
     assert!(text.contains("@Bg:\tReading"));
     assert!(text.contains("@Eg:\tReading"));
+}
+
+/// Guards: two utterances with the same recorded start are placed reference
+///   first by a recorded guess on the donor utterance, never as a decided outcome.
+/// Kind: policy
+/// Not a type: `OrderGuess` and `GuessBasis::EqualStart` make the record
+///   unforgeable and distinct from `GemExterior`, but whether two recorded
+///   starts are equal is a property of the input bullets, known only once the
+///   two sources meet at a frontier.
+/// State: none
+/// Concurrency: none
+#[test]
+fn equal_recorded_starts_are_a_recorded_guess_not_a_decision() {
+    let donor_text = FIX_ASR_LABELED_RICH.replace("3500_4800", "5000_5200");
+    let (_, _, merged) = merge_fixtures(FIX_REF_RICH_CHI, &donor_text);
+    assert_eq!(
+        merged.origins().collect::<Vec<_>>(),
+        [
+            MergeOrigin::Retained(reference_idx(0)),
+            MergeOrigin::Retained(reference_idx(1)),
+            MergeOrigin::Inserted(donor_idx(0)),
+        ]
+    );
+    let [OrderDecision::Guess(guess)] = merged.utterances()[2].order_decisions() else {
+        panic!("the shared start is a guess on the later, donor, utterance");
+    };
+    assert_eq!(
+        (guess.reference(), guess.donor(), guess.basis()),
+        (
+            reference_idx(1),
+            donor_idx(0),
+            GuessBasis::EqualStart { start_ms: 5000 }
+        )
+    );
+    assert!(
+        merged.utterances()[..2]
+            .iter()
+            .all(|receipt| receipt.order_decisions().is_empty())
+    );
+}
+
+/// Guards: the stored names a caller writes to a database are exactly these
+///   strings, distinct within each column, whatever the variants are called.
+/// Kind: wire
+/// Not a type: each `stored_name` is one exhaustive match, so a new variant
+///   cannot compile without a name, but no type keeps two literal strings
+///   apart or keeps a published string from changing.
+/// State: none
+/// Concurrency: none
+#[test]
+fn receipt_stored_names_are_a_fixed_distinct_vocabulary() {
+    use talkbank_model::MediaTiming;
+    use talkbank_model::validation::{TimingRule, same_speaker_overlap};
+    use talkbank_transform::transcript_merge::{
+        DraftOrderReason, GemExterior, GemExteriorPlacement, TerminalBulletOutcome,
+    };
+    let overlap = same_speaker_overlap(&MediaTiming::new(0, 2000), &MediaTiming::new(0, 3000))
+        .expect("a 2000 ms overlap exceeds the tolerance");
+    let columns: [Vec<&str>; 5] = [
+        [
+            TimingRule::BackwardStart,
+            TimingRule::ExcessOverlap(overlap),
+            TimingRule::BackwardDocumentStart,
+        ]
+        .map(TimingRule::stored_name)
+        .to_vec(),
+        [
+            TerminalBulletOutcome::Replaced(MediaTiming::new(0, 1)),
+            TerminalBulletOutcome::Withdrawn,
+        ]
+        .map(TerminalBulletOutcome::stored_name)
+        .to_vec(),
+        [GemExterior::Before, GemExterior::After]
+            .map(GemExterior::stored_name)
+            .to_vec(),
+        [
+            GuessBasis::EqualStart { start_ms: 0 },
+            GuessBasis::UnresolvedBounds {
+                reference: SourcePosition::Timed { start_ms: 0 },
+                donor: SourcePosition::Timed { start_ms: 0 },
+            },
+        ]
+        .iter()
+        .map(GuessBasis::stored_name)
+        .collect(),
+        [
+            DraftOrderReason::Section {
+                header: String::new(),
+                competing: MergeOrigin::Inserted(donor_idx(0)),
+                previous_end: None,
+                next_start: None,
+            },
+            DraftOrderReason::Sections {
+                reference: String::new(),
+                donor: String::new(),
+            },
+        ]
+        .iter()
+        .map(DraftOrderReason::stored_name)
+        .collect(),
+    ];
+    assert_eq!(
+        columns,
+        [
+            vec![
+                "backward_start",
+                "excess_overlap",
+                "backward_document_start"
+            ],
+            vec!["replaced", "withdrawn"],
+            vec!["before", "after"],
+            vec!["equal_start", "unresolved_bounds"],
+            vec!["section_against_utterance", "sections"],
+        ]
+    );
+    // The decision kinds. A guess is minted only by a merge, so one is taken
+    // from the equal-start merge.
+    let (_, _, tied) = merge_fixtures(
+        FIX_REF_RICH_CHI,
+        &FIX_ASR_LABELED_RICH.replace("3500_4800", "5000_5200"),
+    );
+    let gem = OrderDecision::GemExterior(GemExteriorPlacement {
+        donor: donor_idx(0),
+        label: String::new(),
+        reference_interval: 0..=1,
+        donor_interval: 2..=3,
+        exterior: GemExterior::After,
+    });
+    assert_eq!(
+        [&gem, &tied.utterances()[2].order_decisions()[0]].map(OrderDecision::stored_name),
+        ["gem_exterior", "guess"]
+    );
 }
 
 /// Guards: attested order retains untimed content while cycles invalid indices and timing conflict
@@ -317,7 +472,7 @@ fn source_bound_relative_order_preserves_untimed_content_and_refuses_conflicts()
             .unwrap();
         let merged =
             merge_chat_files_with_donor_selection(&bound, &[SpeakerCode::new("CHI")], &[]).unwrap();
-        assert_eq!(merged.origins()[0], first);
+        assert_eq!(merged.origins().next(), Some(first));
         let (manual, _) = merged
             .utterances_with_origin()
             .find(|(_, origin)| *origin == MergeOrigin::Retained(r))
@@ -363,9 +518,18 @@ fn source_bound_relative_order_preserves_untimed_content_and_refuses_conflicts()
 fn a_refused_merge_draft_admits_only_bullet_repair_before_validation() {
     use talkbank_model::model::Bullet;
     use talkbank_transform::transcript_merge::{
-        BulletEditError, RelativeOrderConstraint, TerminalBulletOutcome,
+        BulletEdit, BulletEditError, BulletEditReason, CallerEditReason, RelativeOrderConstraint,
+        TerminalBulletOutcome,
     };
-    let replaced = |edit: &talkbank_transform::transcript_merge::BulletEdit| match edit.outcome() {
+    /// The caller's own reason for the follow-up edits.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct Widened;
+    impl CallerEditReason for Widened {
+        fn stored_name(&self) -> &'static str {
+            "widened"
+        }
+    }
+    let replaced = |edit: &BulletEdit<Widened>| match edit.outcome() {
         TerminalBulletOutcome::Replaced(timing) => timing,
         TerminalBulletOutcome::Withdrawn => panic!("no bullet is withdrawn here"),
     };
@@ -387,17 +551,20 @@ fn a_refused_merge_draft_admits_only_bullet_repair_before_validation() {
         let bound = select(&reference, &donor, &[d])
             .with_relative_order(vec![after])
             .unwrap();
-        let mut draft = merge_chat_files_with_donor_selection_draft(&bound, &retain, &[]).unwrap();
+        let mut draft =
+            merge_chat_files_with_donor_selection_draft::<Widened>(&bound, &retain, &[]).unwrap();
         assert!(matches!(
             draft.clone().validate(),
             Err(MergeError::InvalidOutput(_))
         ));
-        let origins = draft.origins().to_vec();
+        let origins = draft.origins().collect::<Vec<_>>();
         let count = draft.utterances_with_origin().count();
+        let widened = || BulletEditReason::Caller(Widened);
         assert_eq!(
             draft.set_terminal_bullet(
                 count,
-                Bullet::new(talkbank_model::Location::Unlocated, 1, 2)
+                Bullet::new(talkbank_model::Location::Unlocated, 1, 2),
+                widened()
             ),
             Err(BulletEditError::NoSuchUtterance { output: count })
         );
@@ -408,105 +575,162 @@ fn a_refused_merge_draft_admits_only_bullet_repair_before_validation() {
             assert_eq!(
                 draft.set_terminal_bullet(
                     untimed_output,
-                    Bullet::new(talkbank_model::Location::Unlocated, 1, 2)
+                    Bullet::new(talkbank_model::Location::Unlocated, 1, 2),
+                    widened()
                 ),
                 Err(BulletEditError::NoTerminalBullet {
                     output: untimed_output
                 })
             );
         }
-        // Repair: move each backward start to the previous start.
-        let mut previous = None;
-        let mut repairs = Vec::new();
-        for (output, (utterance, _)) in draft.utterances_with_origin().enumerate() {
-            let Some(bullet) = utterance
-                .main
-                .content
-                .bullet
-                .as_ref()
-                .and_then(talkbank_model::BulletState::as_parsed)
-            else {
-                continue;
-            };
-            let start = match previous {
-                Some(previous) if bullet.timing.start_ms < previous => {
-                    repairs.push((output, previous));
-                    previous
-                }
-                _ => bullet.timing.start_ms,
-            };
-            previous = Some(start);
-        }
-        assert!(!repairs.is_empty());
+        // Repair: move each backward start to its previous start, citing the
+        // finding the draft itself reports.
+        let findings: Vec<_> = draft.file().speaker_timing_findings().collect();
+        assert!(!findings.is_empty());
         assert_eq!(draft.bullet_edits().count(), 0);
-        let repaired = repairs.len();
-        for (output, start) in repairs {
+        for finding in &findings {
+            // A repair that does not touch the finding's turns is refused.
+            let elsewhere = (0..count)
+                .find(|&output| {
+                    output != finding.previous().idx().raw()
+                        && output != finding.current().idx().raw()
+                })
+                .unwrap();
+            assert_eq!(
+                draft.set_terminal_bullet(
+                    elsewhere,
+                    Bullet::new(talkbank_model::Location::Unlocated, 1, 2),
+                    BulletEditReason::Repairs(finding.clone())
+                ),
+                Err(BulletEditError::RepairElsewhere { output: elsewhere })
+            );
+        }
+        let repaired = findings.len();
+        for finding in &findings {
+            let start = finding.previous().timing().start_ms;
             draft
                 .set_terminal_bullet(
-                    output,
+                    finding.current().idx().raw(),
                     Bullet::new(talkbank_model::Location::Unlocated, start, start + 1),
+                    BulletEditReason::Repairs(finding.clone()),
                 )
                 .unwrap();
         }
-        // The draft records every edit itself: one per utterance, in output order.
-        let edits: Vec<_> = draft.bullet_edits().copied().collect();
-        assert_eq!(edits.len(), repaired);
-        assert!(
-            edits
-                .windows(2)
-                .all(|pair| pair[0].output() < pair[1].output())
+        // A finding already repaired no longer holds, so citing it again is refused.
+        let stale = &findings[0];
+        assert_eq!(
+            draft.set_terminal_bullet(
+                stale.current().idx().raw(),
+                Bullet::new(talkbank_model::Location::Unlocated, 1, 2),
+                BulletEditReason::Repairs(stale.clone())
+            ),
+            Err(BulletEditError::RepairNotHeld {
+                output: stale.current().idx().raw()
+            })
         );
-        assert!(edits.iter().all(|edit| edit.assembled() != replaced(edit)
-            && replaced(edit).end_ms == replaced(edit).start_ms + 1));
-        // Editing again keeps the assembled timing; restoring it removes the record.
-        let first = edits[0];
-        let again = replaced(&first);
+        // The draft records every edit itself, in the utterance's own receipt
+        // (so one per utterance, in output order, by construction).
+        let edits: Vec<(usize, BulletEdit<Widened>)> = draft
+            .bullet_edits()
+            .map(|(output, edit)| (output, edit.clone()))
+            .collect();
+        assert_eq!(edits.len(), repaired);
+        assert!(edits.iter().all(|(_, edit)| {
+            edit.assembled() != replaced(edit)
+                && replaced(edit).end_ms == replaced(edit).start_ms + 1
+                && edit
+                    .reasons()
+                    .iter()
+                    .all(|reason| reason.stored_name() == "backward_document_start")
+        }));
+        // Editing again keeps the assembled timing and adds the new reason;
+        // restoring the assembled timing removes the record.
+        let (first, first_edit) = edits[0].clone();
+        let again = replaced(&first_edit);
         draft
             .set_terminal_bullet(
-                first.output(),
+                first,
                 Bullet::new(
                     talkbank_model::Location::Unlocated,
                     again.start_ms,
                     again.end_ms + 5,
                 ),
+                widened(),
             )
             .unwrap();
+        let reedited = draft.utterances()[first].bullet_edit().unwrap();
+        assert_eq!(reedited.assembled(), first_edit.assembled());
         assert_eq!(
-            draft.bullet_edits().next().map(|edit| edit.assembled()),
-            Some(first.assembled())
+            reedited
+                .reasons()
+                .iter()
+                .map(BulletEditReason::stored_name)
+                .collect::<Vec<_>>(),
+            ["backward_document_start", "widened"]
         );
         draft
             .set_terminal_bullet(
-                first.output(),
+                first,
                 Bullet::new(
                     talkbank_model::Location::Unlocated,
-                    first.assembled().start_ms,
-                    first.assembled().end_ms,
+                    first_edit.assembled().start_ms,
+                    first_edit.assembled().end_ms,
                 ),
+                widened(),
             )
             .unwrap();
-        assert!(
-            draft
-                .bullet_edits()
-                .all(|edit| edit.output() != first.output())
-        );
+        assert!(draft.utterances()[first].preservation().is_verbatim());
+        // A claimed repair that leaves the finding in place refuses validation
+        // and names the edit.
+        let mut unrepaired = draft.clone();
+        let finding = unrepaired
+            .file()
+            .speaker_timing_findings()
+            .find(|finding| finding.current().idx().raw() == first)
+            .unwrap();
+        let held = finding.current().timing();
+        unrepaired
+            .set_terminal_bullet(
+                first,
+                Bullet::new(
+                    talkbank_model::Location::Unlocated,
+                    held.start_ms,
+                    held.end_ms + 1,
+                ),
+                BulletEditReason::Repairs(finding),
+            )
+            .unwrap();
+        assert!(matches!(
+            unrepaired.validate(),
+            Err(MergeError::UnrepairedTimingFinding { output, .. }) if output == first
+        ));
         draft
             .set_terminal_bullet(
-                first.output(),
+                first,
                 Bullet::new(
                     talkbank_model::Location::Unlocated,
                     again.start_ms,
                     again.end_ms,
                 ),
+                first_edit.reasons().first().clone(),
             )
             .unwrap();
         assert_eq!(
-            (draft.origins(), draft.utterances_with_origin().count()),
-            (origins.as_slice(), count)
+            (
+                draft.origins().collect::<Vec<_>>(),
+                draft.utterances_with_origin().count()
+            ),
+            (origins.clone(), count)
         );
         let merged = draft.validate().unwrap();
-        assert_eq!(merged.origins(), origins.as_slice());
-        assert_eq!(merged.bullet_edits(), edits.as_slice());
+        assert_eq!(merged.origins().collect::<Vec<_>>(), origins);
+        assert_eq!(
+            merged
+                .bullet_edits()
+                .map(|(output, edit)| (output, edit.clone()))
+                .collect::<Vec<_>>(),
+            edits
+        );
     }
 }
 
@@ -936,7 +1160,7 @@ fn source_order_merge_preserves_untimed_rows_and_origins_when_bracket_is_unique(
         merge_chat_files_by_source_order(&reference, &donor, &[SpeakerCode::new("CHI")], &[])
             .unwrap();
     assert_eq!(
-        merged.origins(),
+        merged.origins().collect::<Vec<_>>(),
         &[
             MergeOrigin::Retained(ReferenceIdx::new(UtteranceIdx::new(0))),
             MergeOrigin::Retained(ReferenceIdx::new(UtteranceIdx::new(1))),
@@ -1002,7 +1226,7 @@ fn source_order_merge_preserves_equal_starts_with_reference_first() {
         merge_chat_files_by_source_order(&reference, &donor, &[SpeakerCode::new("CHI")], &[])
             .unwrap();
     assert_eq!(
-        merged.origins(),
+        merged.origins().collect::<Vec<_>>(),
         &[
             MergeOrigin::Retained(ReferenceIdx::new(UtteranceIdx::new(0))),
             MergeOrigin::Inserted(DonorIdx::new(UtteranceIdx::new(0))),
@@ -1144,7 +1368,7 @@ fn source_order_boundary_sections_preserve_headers_or_refuse_ambiguous_placement
         merge_chat_files_by_source_order(&reference, &donor, &[SpeakerCode::new("CHI")], &[])
             .unwrap();
     assert_eq!(
-        merged.origins(),
+        merged.origins().collect::<Vec<_>>(),
         &[
             MergeOrigin::Retained(ReferenceIdx::new(UtteranceIdx::new(0))),
             MergeOrigin::Retained(ReferenceIdx::new(UtteranceIdx::new(1))),
@@ -1192,7 +1416,7 @@ fn source_order_boundary_entirely_untimed_single_selected_source_is_preserved() 
         merge_chat_files_by_source_order(&reference, &donor, &[SpeakerCode::new("CHI")], &[])
             .unwrap();
     assert_eq!(
-        merged.origins(),
+        merged.origins().collect::<Vec<_>>(),
         &[
             MergeOrigin::Retained(ReferenceIdx::new(UtteranceIdx::new(0))),
             MergeOrigin::Retained(ReferenceIdx::new(UtteranceIdx::new(1))),
@@ -2758,7 +2982,7 @@ fn a_retained_ordinal_counts_every_file_one_utterance_not_only_the_kept_ones() {
     let (_, _, merged) = merge_fixtures(FIX_REF_WITH_UNRETAINED_SPEAKER, FIX_ASR_LABELED_RICH);
 
     assert_eq!(
-        merged.origins().to_vec(),
+        merged.origins().collect::<Vec<_>>(),
         vec![
             MergeOrigin::Retained(reference_idx(0)),
             MergeOrigin::Inserted(donor_idx(0)),
@@ -2789,10 +3013,7 @@ fn merge_reports_the_fate_of_every_donor_utterance() {
         merged.donor_fates(),
         // Zero stripped: this donor's utterances carry no dependent tiers, so
         // `Inserted` reports that it arrived byte-preserved.
-        &[
-            DonorFate::Inserted { tiers_stripped: 0 },
-            DonorFate::ExcludedByRetain,
-        ],
+        &[DonorFate::Inserted, DonorFate::ExcludedByRetain,],
         "the donor's retained-speaker utterance must be reported as excluded, \
          not merely absent from the origins"
     );
@@ -2876,10 +3097,18 @@ fn merge_reports_the_fate_of_every_file_one_utterance() {
 fn an_inserted_utterance_reports_how_many_tiers_were_stripped_from_it() {
     let (_, _, merged) = merge_fixtures(FIX_REF_RICH_CHI, FIX_ASR_INV_WITH_DERIVED);
 
+    assert_eq!(merged.donor_fates(), &[DonorFate::Inserted],);
+    let receipt = &merged.utterances()[1];
+    assert_eq!(receipt.origin(), MergeOrigin::Inserted(donor_idx(0)));
     assert_eq!(
-        merged.donor_fates(),
-        &[DonorFate::Inserted { tiers_stripped: 2 }],
+        receipt.preservation().dependent_tiers(),
+        DependentTierPreservation::Stripped {
+            count: std::num::NonZeroUsize::new(2).unwrap()
+        },
         "the donor utterance carries %wor and %mor, both stripped by default, \
-         so `Inserted` must say two rather than implying it arrived untouched"
+         so its receipt must say two rather than implying it arrived untouched"
     );
+    assert!(!receipt.preservation().is_verbatim());
+    // File 1's retained utterances are their sources unchanged.
+    assert!(merged.utterances()[0].preservation().is_verbatim());
 }

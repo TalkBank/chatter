@@ -30,6 +30,7 @@
 //! ```
 
 use super::{ContentAnnotation, Word, WriteChat};
+use crate::NonEmptyVec;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::ops::Deref;
@@ -37,14 +38,15 @@ use talkbank_derive::{SemanticEq, SpanShift};
 
 /// Ordered list of words in a replacement annotation (`[: word1 word2]`).
 ///
-/// Wraps a `Vec<Word>` and provides collection-like access via `Deref`.
+/// Wraps a [`NonEmptyVec`] of words, so at least one is present by
+/// construction, and reads as a slice through `Deref`.
 ///
 /// Reference:
 /// - <https://talkbank.org/0info/manuals/CHAT.html#Replacement_Scope>
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema, SemanticEq, SpanShift)]
 #[serde(transparent)]
 #[schemars(transparent)]
-pub struct ReplacementWords(#[schemars(length(min = 1))] Vec<Word>);
+pub struct ReplacementWords(NonEmptyVec<Word>);
 
 /// Replacement syntax requires at least one intended word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -56,33 +58,43 @@ impl ReplacementWords {
     ///
     /// Empty collections are rejected at admission, including JSON decoding.
     pub fn new(words: Vec<Word>) -> Result<Self, EmptyReplacementWords> {
-        if words.is_empty() {
-            Err(EmptyReplacementWords)
-        } else {
-            Ok(Self(words))
-        }
+        NonEmptyVec::try_from(words)
+            .map(Self)
+            .map_err(|_empty| EmptyReplacementWords)
     }
 
     /// Admit a known first word without a fallible collection check.
     pub fn from_word(word: Word) -> Self {
-        Self(vec![word])
+        Self(NonEmptyVec::new(word, []))
     }
 
     /// Borrow the words without permitting collection resizing.
     #[must_use]
     pub fn as_slice(&self) -> &[Word] {
-        &self.0
+        self.0.as_slice()
+    }
+
+    /// The first intended word, present by construction.
+    #[must_use]
+    pub fn first(&self) -> &Word {
+        self.0.first()
+    }
+
+    /// The intended words after the first, possibly none.
+    #[must_use]
+    pub fn rest(&self) -> &[Word] {
+        self.0.rest()
     }
 
     /// Edit individual words without emptying the collection.
     pub fn as_mut_slice(&mut self) -> &mut [Word] {
-        &mut self.0
+        self.0.as_mut_slice()
     }
 
     /// Consume the proof before resizing or filtering; rebuilding rechecks it.
     #[must_use]
     pub fn into_vec(self) -> Vec<Word> {
-        self.0
+        self.0.into_vec()
     }
 
     /// Append an intended word while retaining nonempty admission.
@@ -92,7 +104,7 @@ impl ReplacementWords {
 }
 
 impl Deref for ReplacementWords {
-    type Target = Vec<Word>;
+    type Target = [Word];
 
     /// Exposes the underlying words for read-only collection operations.
     fn deref(&self) -> &Self::Target {
@@ -131,7 +143,7 @@ impl<'a> IntoIterator for &'a mut ReplacementWords {
 
     /// Iterates over mutable replacement words.
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter_mut()
+        self.0.as_mut_slice().iter_mut()
     }
 }
 

@@ -17,9 +17,9 @@ use talkbank_parser_tests::{
     test_error::{refused_by_validation, strict_parse, strict_valid},
 };
 use talkbank_transform::transcript_merge::{
-    DonorFate, DonorIdx, DraftOrderReason, MergeError, MergeOrigin, ReferenceFate, ReferenceIdx,
-    RelativeOrderConstraint, SourceBoundDonorSelection, default_strip_tiers,
-    merge_chat_files_with_donor_selection,
+    DependentTierPreservation, DonorFate, DonorIdx, MergeError, MergeOrigin, OrderDecision,
+    ReferenceFate, ReferenceIdx, RelativeOrderConstraint, SourceBoundDonorSelection,
+    default_strip_tiers, merge_chat_files_with_donor_selection,
 };
 
 // Test state talkbank-parser-tests-merge-corpus-state: the canonical reference corpus is read
@@ -166,18 +166,27 @@ fn reference_untimed_review_draft_preserves_speech_and_visible_uncertainty() {
     let selection = selection.with_flagged_draft_order();
     let merged = merge_chat_files_with_donor_selection(&selection, &[retained], &[])
         .expect("explicitly flagged review draft");
-    assert!(merged.bullet_edits().is_empty());
-    assert_eq!(merged.draft_order_reviews().len(), 2);
-    for (i, review) in merged.draft_order_reviews().iter().enumerate() {
-        assert_eq!(review.before_output_utterance.utterances_before(), i);
-        assert!(
-            matches!(review.reason, DraftOrderReason::Utterances { reference, donor }
-            if reference == MergeOrigin::Retained(ReferenceIdx::new(UtteranceIdx::new(i)))
-            && donor == MergeOrigin::Inserted(DonorIdx::new(UtteranceIdx::new(0))))
-        );
-    }
+    assert!(merged.bullet_edits().next().is_none());
+    // Each unresolved pair is a guess on the later output utterance, the first
+    // donor turn, naming the reference turn serialized before it.
+    assert!(merged.draft_order_reviews().is_empty());
+    let guesses: Vec<_> = merged.utterances()[2]
+        .order_decisions()
+        .iter()
+        .map(|decision| match decision {
+            OrderDecision::Guess(guess) => (guess.reference(), guess.donor()),
+            OrderDecision::GemExterior(_) => panic!("no gem policy here"),
+        })
+        .collect();
     assert_eq!(
-        merged.origins(),
+        guesses,
+        [0, 1].map(|i| (
+            ReferenceIdx::new(UtteranceIdx::new(i)),
+            DonorIdx::new(UtteranceIdx::new(0))
+        ))
+    );
+    assert_eq!(
+        merged.origins().collect::<Vec<_>>(),
         &[
             MergeOrigin::Retained(ReferenceIdx::new(UtteranceIdx::new(0))),
             MergeOrigin::Retained(ReferenceIdx::new(UtteranceIdx::new(1))),
@@ -391,7 +400,7 @@ fn canonical_mixed_timing_refuses_to_invent_retained_turn_positions() {
     )
     .expect("one retained source already supplies the order of its own turns");
     assert_eq!(
-        ordered.origins(),
+        ordered.origins().collect::<Vec<_>>(),
         [
             MergeOrigin::Retained(ReferenceIdx::new(UtteranceIdx::new(0))),
             MergeOrigin::Retained(ReferenceIdx::new(UtteranceIdx::new(1))),
@@ -403,7 +412,7 @@ fn canonical_mixed_timing_refuses_to_invent_retained_turn_positions() {
             "source order cannot invent a time bullet"
         );
     }
-    assert!(ordered.bullet_edits().is_empty());
+    assert!(ordered.bullet_edits().next().is_none());
 }
 
 /// Guards: Source-bound selection admits actual identity and rejects raw coordinate faults
@@ -616,9 +625,9 @@ fn reference_retain_all_merge_preserves_speech_and_total_provenance() {
         );
         assert_eq!(merged.dropped_not_retained().count(), 0);
         assert_eq!(merged.excluded_by_retain().count(), count);
-        assert!(merged.bullet_edits().is_empty());
+        assert!(merged.bullet_edits().next().is_none());
         assert!(merged.draft_order_reviews().is_empty());
-        assert!(merged.gem_exterior_placements().is_empty());
+        assert!(merged.gem_exterior_placements().next().is_none());
         let reported = merged.report(|_, _| panic!("retain-all cannot drop speech"));
         let output = reported.file().to_chat_string();
         let reparsed =
@@ -907,22 +916,19 @@ fn reconstruct_speaker_partition(
     let merged =
         merge_chat_files_with_donor_selection(&selection, std::slice::from_ref(&retained), &[])
             .expect("complementary speaker projections reconstruct source order");
-    assert_eq!(merged.origins(), origins);
+    assert_eq!(merged.origins().collect::<Vec<_>>(), origins);
     assert_eq!(
         merged.reference_fates(),
         vec![ReferenceFate::Retained; reference_count]
     );
-    assert_eq!(
-        merged.donor_fates(),
-        vec![DonorFate::Inserted { tiers_stripped: 0 }; donor_count]
-    );
+    assert_eq!(merged.donor_fates(), vec![DonorFate::Inserted; donor_count]);
     for ((actual, _), original) in merged.utterances_with_origin().zip(source.utterances()) {
         assert!(
             actual.semantic_eq(original),
             "partition reconstruction preserves all speech and tiers"
         );
     }
-    assert!(merged.bullet_edits().is_empty());
+    assert!(merged.bullet_edits().next().is_none());
     assert!(merged.draft_order_reviews().is_empty());
     let reported = merged.report(|_, _| panic!("complementary partition omits no speech"));
     let parsed = strict_valid(parser.parse_chat_file(&reported.file().to_chat_string()))
@@ -992,11 +998,14 @@ fn donor_insertion_preserves_selected_payload(
                 .iter()
                 .filter(|tier| !strip.iter().any(|kind| kind == tier.kind()));
             let removed = source.dependent_tiers.len() - kept.clone().count();
+            assert_eq!(merged.donor_fate(index), Some(&DonorFate::Inserted));
             assert_eq!(
-                merged.donor_fate(index),
-                Some(&DonorFate::Inserted {
-                    tiers_stripped: removed
-                })
+                merged.utterances()[i].preservation().dependent_tiers(),
+                std::num::NonZeroUsize::new(removed)
+                    .map_or(DependentTierPreservation::Verbatim, |count| {
+                        DependentTierPreservation::Stripped { count }
+                    }),
+                "the output receipt counts the tiers actually stripped"
             );
             assert_eq!(output.dependent_tiers.len(), kept.clone().count());
             for (actual, expected) in output.dependent_tiers.iter().zip(kept) {
@@ -1014,7 +1023,7 @@ fn donor_insertion_preserves_selected_payload(
             total_stripped += removed;
         }
         assert!(
-            merged.bullet_edits().is_empty(),
+            merged.bullet_edits().next().is_none(),
             "insertion cannot invent timestamps"
         );
         let reported = merged.report(|_, _| panic!("header-only reference cannot drop speech"));

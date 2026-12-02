@@ -11,6 +11,7 @@ version and are listed under "Changed" / "Removed".
 
 ### Changed
 
+- `ReplacementWords` holds a `NonEmptyVec<Word>`: `first()` returns the first word (no `Option`), `rest()` the others, and it dereferences to `[Word]` instead of `Vec<Word>`.
 - **In-place rewrites are portable and no longer carry file metadata.** `fix
   --apply`, in-place experimental transforms, `format --output` over an
   existing file, report outputs and the TOML records Chatter rewrites all use
@@ -140,6 +141,25 @@ version and are listed under "Changed" / "Removed".
   no terminator there (already rejected as E305) and a lone `%gra` (already
   E604) now also report E707; CLAN CHECK accepts the first, and Chatter is
   stricter. E707 was registered but never reported until now.
+- **API: a structural merge returns one receipt per output utterance.**
+  `Merged::utterances()` and `MergeDraft::utterances()` return
+  `OutputUtterance` records in output order, each with its `origin()`, a
+  `Preservation` (dependent tiers `Verbatim` or `Stripped { count }`, the
+  end-of-line bullet `Source` or `Edited(BulletEdit)`) and its
+  `order_decisions()`. They replace the parallel origin, gem exterior and
+  bullet edit vectors; `origins()`, `bullet_edits()` and
+  `gem_exterior_placements()` are now iterators over that record, and
+  `DonorFate::Inserted` no longer carries a tier count. Every bullet edit
+  carries a `BulletEditReason`: `Repairs(SpeakerTimingFinding)`, admitted only
+  for a finding that holds in the draft and names the edited utterance and
+  refused at validation (`MergeError::UnrepairedTimingFinding`) if it still
+  holds, or `Caller(R)` for the caller's own `CallerEditReason`. Two
+  placements no evidence decides are recorded as an `OrderGuess` on the later
+  (donor) utterance: equal recorded starts, and unresolved bounds under the
+  flagged draft order, with the untimed run's anchors and length.
+  `DraftOrderReview` now covers section placements only, and
+  `MergeError::AmbiguousUtteranceOrder` names a `ReferenceIdx` and a
+  `DonorIdx`. No merge output changes.
 
 ### Added
 
@@ -179,6 +199,22 @@ version and are listed under "Changed" / "Removed".
   over `BulletSlot` values, returning `SelectedMedia` (`Terminal` or
   `Internal`). `Utterance::selected_media_bullet()` is now public and calls
   it; `Utterance::media_bullet()` is unchanged.
+- Stable stored names for a caller that writes receipts to a database:
+  `TimingRule::stored_name()`, and in the merge, `BulletEditReason`,
+  `TerminalBulletOutcome`, `OrderDecision`, `GemExterior`, `GuessBasis` and
+  `DraftOrderReason`. `NonEmptyVec::push` is public.
+- The bullet selection rule as one public function, `select_media_bullet`,
+  over `BulletSlot` values, returning `SelectedMedia` (`Terminal` or
+  `Internal`). `Utterance::selected_media_bullet()` is now public and makes
+  the same selection; `Utterance::media_bullet()` is unchanged.
+- `Utterance::selected_media_position()` returns which bullet position times
+  the line, as `SelectedMedia<&BulletState>`, whatever it holds: the occupied
+  terminal slot, otherwise the first internal bullet, and `None` only when
+  no slot is occupied. An occupied terminal bullet that could not be read is
+  returned as `BulletState::Unparsed`, so a consumer can report the line's
+  bullet as unreadable instead of reading the line as untimed.
+  `selected_media_bullet()` is this position read as timing, so the two
+  cannot choose different slots.
 
 ### Development
 
@@ -190,6 +226,11 @@ version and are listed under "Changed" / "Removed".
   person or a wire format are allowed one by one with a reason.
 - Symbolic-link tests run on every platform through
   `talkbank_repo::links`, the one place that creates a link.
+
+### Fixed
+
+- E243 no longer reports a hyphen right after a segment-repetition mark (`↫-g-g↫go`, `↫uh-uh↫-um`): the mark brackets repeated material that is not lexical, so the hyphen opens nothing, and CLAN CHECK accepts these. A hyphen after a mark that divides nothing, such as blocking (`≠-um`), is still reported, as CHECK does.
+- E243 no longer reports a hyphen opening a filler, a nonword or an omitted word (`&--uh`, `&~-gaga`, `&~≠-um`, `0-ing`), which CLAN CHECK accepts; rejecting them was stricter than CHECK without a maintainer's ruling.
 
 ## [0.35.0] - 2026-12-01
 

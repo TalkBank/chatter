@@ -4,12 +4,27 @@ use super::*;
 use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::Bullet;
 use talkbank_transform::transcript_merge::{
-    BulletEdit, BulletEditError, MergeDraft, TerminalBulletOutcome,
-    merge_chat_files_with_donor_selection_draft,
+    BulletEdit, BulletEditError, BulletEditReason, CallerEditReason, MergeDraft,
+    TerminalBulletOutcome, merge_chat_files_with_donor_selection_draft,
 };
 
+/// The caller reason these tests give: a timing the test chose. The merge
+/// stores it and never reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Chosen;
+
+impl CallerEditReason for Chosen {
+    fn stored_name(&self) -> &'static str {
+        "chosen"
+    }
+}
+
+fn chosen() -> BulletEditReason<Chosen> {
+    BulletEditReason::Caller(Chosen)
+}
+
 /// The timing a replacement record holds; a withdrawal here is a test failure.
-fn replaced(edit: &BulletEdit) -> talkbank_model::model::MediaTiming {
+fn replaced(edit: &BulletEdit<Chosen>) -> talkbank_model::model::MediaTiming {
     match edit.outcome() {
         TerminalBulletOutcome::Replaced(timing) => timing,
         TerminalBulletOutcome::Withdrawn => panic!("expected a replacement, found a withdrawal"),
@@ -31,7 +46,7 @@ fn reference(path: &str) -> ErrorFreeChatFile<talkbank_model::validation::ValidC
         .expect("reference validates")
 }
 
-fn draft(source: &impl talkbank_model::ErrorFreeDocument) -> MergeDraft {
+fn draft(source: &impl talkbank_model::ErrorFreeDocument) -> MergeDraft<Chosen> {
     let parents = source
         .document()
         .utterances()
@@ -74,7 +89,7 @@ fn reference_merge_timing_edits_preserve_original_and_latest_evidence() {
         .collect();
     assert_eq!(originals.len(), 2);
     let mut edited = draft(&source);
-    let origins = edited.origins().to_vec();
+    let origins = edited.origins().collect::<Vec<_>>();
     // Apply in reverse order: reporting is by output ordinal, not edit order.
     for i in [1, 0] {
         let timing = originals[i].timing;
@@ -86,6 +101,7 @@ fn reference_merge_timing_edits_preserve_original_and_latest_evidence() {
                     timing.start_ms,
                     timing.end_ms + 10,
                 ),
+                chosen(),
             )
             .expect("replace existing timing");
     }
@@ -95,22 +111,27 @@ fn reference_merge_timing_edits_preserve_original_and_latest_evidence() {
         originals[0].timing.end_ms + 20,
     );
     edited
-        .set_terminal_bullet(0, latest.clone())
+        .set_terminal_bullet(0, latest.clone(), chosen())
         .expect("repeat edit");
     let records: Vec<_> = edited.bullet_edits().collect();
     assert_eq!(records.len(), 2);
-    for (i, record) in records.iter().enumerate() {
-        assert_eq!(record.output(), i);
+    for (i, (output, record)) in records.iter().enumerate() {
+        assert_eq!(*output, i);
         assert_eq!(record.assembled(), originals[i].timing);
     }
-    assert_eq!(replaced(records[0]), latest.timing);
-    assert_eq!(replaced(records[1]).end_ms, originals[1].timing.end_ms + 10);
-    assert_eq!(edited.origins(), origins);
+    assert_eq!(replaced(records[0].1), latest.timing);
+    // Each edit's reason is kept: the repeated edit of output 0 holds two.
+    assert_eq!(records[0].1.reasons().len(), 2);
+    assert_eq!(
+        replaced(records[1].1).end_ms,
+        originals[1].timing.end_ms + 10
+    );
+    assert_eq!(edited.origins().collect::<Vec<_>>(), origins);
 
     // Refusal is transactional even after successful edits.
     let edited_before = edited.file().unvalidated_text().into_unvalidated_string();
     assert_eq!(
-        edited.set_terminal_bullet(usize::MAX, latest),
+        edited.set_terminal_bullet(usize::MAX, latest, chosen()),
         Err(BulletEditError::NoSuchUtterance { output: usize::MAX })
     );
     assert_eq!(
@@ -120,20 +141,22 @@ fn reference_merge_timing_edits_preserve_original_and_latest_evidence() {
     assert_eq!(edited.bullet_edits().count(), 2);
 
     edited
-        .set_terminal_bullet(0, originals[0].clone())
+        .set_terminal_bullet(0, originals[0].clone(), chosen())
         .expect("restore original");
     assert_eq!(
         edited
             .bullet_edits()
-            .map(|edit| edit.output())
+            .map(|(output, _)| output)
             .collect::<Vec<_>>(),
         vec![1]
     );
     let accepted = edited.validate().expect("edited draft still validates");
-    assert_eq!(accepted.bullet_edits().len(), 1);
-    assert_eq!(accepted.bullet_edits()[0].assembled(), originals[1].timing);
+    let accepted_edits: Vec<_> = accepted.bullet_edits().collect();
+    assert_eq!(accepted_edits.len(), 1);
+    assert_eq!(accepted_edits[0].0, 1);
+    assert_eq!(accepted_edits[0].1.assembled(), originals[1].timing);
     assert_eq!(
-        replaced(&accepted.bullet_edits()[0]).end_ms,
+        replaced(accepted_edits[0].1).end_ms,
         originals[1].timing.end_ms + 10
     );
     let reported = accepted.report(|_, _| panic!("retain-all drops no speech"));
@@ -151,10 +174,11 @@ fn reference_merge_timing_edits_preserve_original_and_latest_evidence() {
                 originals[0].timing.start_ms,
                 originals[0].timing.end_ms + 10,
             ),
+            chosen(),
         )
         .expect("edit");
     restored
-        .set_terminal_bullet(0, originals[0].clone())
+        .set_terminal_bullet(0, originals[0].clone(), chosen())
         .expect("restore");
     assert_eq!(restored.bullet_edits().count(), 0);
     assert_eq!(
@@ -187,16 +211,16 @@ fn reference_merge_timing_refusal_preserves_untimed_speech() {
     let mut edited = draft(&source);
     let assembled = edited.file().clone();
     let before = edited.file().unvalidated_text().into_unvalidated_string();
-    let origins = edited.origins().to_vec();
+    let origins = edited.origins().collect::<Vec<_>>();
     assert_eq!(
-        edited.set_terminal_bullet(0, replacement),
+        edited.set_terminal_bullet(0, replacement, chosen()),
         Err(BulletEditError::NoTerminalBullet { output: 0 })
     );
     assert_eq!(
         edited.file().unvalidated_text().into_unvalidated_string(),
         before
     );
-    assert_eq!(edited.origins(), origins);
+    assert_eq!(edited.origins().collect::<Vec<_>>(), origins);
     assert_eq!(edited.bullet_edits().count(), 0);
     let accepted = edited.validate().expect("refusal preserves validity");
     let reported = accepted.report(|_, _| panic!("no speech dropped"));
@@ -219,9 +243,9 @@ fn reference_merge_timing_refusal_preserves_untimed_speech() {
 fn reference_merge_withdrawal_keeps_the_line_and_records_assembled_timing() {
     let source = reference("corpus/reference/content/media-bullets.cha");
     let mut edited = draft(&source);
-    let origins = edited.origins().to_vec();
+    let origins = edited.origins().collect::<Vec<_>>();
     let last = edited.utterances_with_origin().count() - 1;
-    let main_before = |draft: &MergeDraft| {
+    let main_before = |draft: &MergeDraft<Chosen>| {
         let utterance = draft.file().utterances().nth(last).expect("final turn");
         (
             utterance.main.speaker.clone(),
@@ -249,37 +273,59 @@ fn reference_merge_withdrawal_keeps_the_line_and_records_assembled_timing() {
                 assembled.start_ms,
                 assembled.end_ms + 10,
             ),
+            chosen(),
         )
         .expect("replace");
-    edited.withdraw_terminal_bullet(last).expect("withdraw");
+    edited
+        .withdraw_terminal_bullet(last, chosen())
+        .expect("withdraw");
     let final_turn = edited.file().utterances().nth(last).expect("final turn");
     assert!(final_turn.main.content.bullet.is_none());
     assert_eq!(main_before(&edited), words, "line and words stay");
-    let records: Vec<BulletEdit> = edited.bullet_edits().copied().collect();
+    let records: Vec<(usize, BulletEdit<Chosen>)> = edited
+        .bullet_edits()
+        .map(|(output, edit)| (output, edit.clone()))
+        .collect();
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].output(), last);
-    assert_eq!(records[0].assembled(), assembled);
-    assert_eq!(records[0].outcome(), TerminalBulletOutcome::Withdrawn);
+    assert_eq!(records[0].0, last);
+    assert_eq!(records[0].1.assembled(), assembled);
+    assert_eq!(records[0].1.outcome(), TerminalBulletOutcome::Withdrawn);
 
     // The bullet is gone: neither edit can reach it again, and the refusal
     // leaves the record as it was.
     assert_eq!(
-        edited.withdraw_terminal_bullet(last),
+        edited.withdraw_terminal_bullet(last, chosen()),
         Err(BulletEditError::NoTerminalBullet { output: last })
     );
     assert_eq!(
-        edited.set_terminal_bullet(last, Bullet::new(talkbank_model::Location::Unlocated, 0, 1)),
+        edited.set_terminal_bullet(
+            last,
+            Bullet::new(talkbank_model::Location::Unlocated, 0, 1),
+            chosen()
+        ),
         Err(BulletEditError::NoTerminalBullet { output: last })
     );
     assert_eq!(
-        edited.withdraw_terminal_bullet(usize::MAX),
+        edited.withdraw_terminal_bullet(usize::MAX, chosen()),
         Err(BulletEditError::NoSuchUtterance { output: usize::MAX })
     );
-    assert_eq!(edited.bullet_edits().copied().collect::<Vec<_>>(), records);
-    assert_eq!(edited.origins(), origins);
+    assert_eq!(
+        edited
+            .bullet_edits()
+            .map(|(output, edit)| (output, edit.clone()))
+            .collect::<Vec<_>>(),
+        records
+    );
+    assert_eq!(edited.origins().collect::<Vec<_>>(), origins);
 
     let accepted = edited.validate().expect("an untimed final turn validates");
-    assert_eq!(accepted.bullet_edits(), records.as_slice());
+    assert_eq!(
+        accepted
+            .bullet_edits()
+            .map(|(output, edit)| (output, edit.clone()))
+            .collect::<Vec<_>>(),
+        records
+    );
     let reported = accepted.report(|_, _| panic!("retain-all drops no speech"));
     assert_eq!(reported.file().utterances().count(), origins.len());
 }

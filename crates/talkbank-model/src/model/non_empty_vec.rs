@@ -70,7 +70,7 @@ impl<T> NonEmptyVec<T> {
     }
 
     /// Append an element while retaining the collection's nonempty proof.
-    pub(crate) fn push(&mut self, item: T) {
+    pub fn push(&mut self, item: T) {
         self.0.push(item);
     }
 

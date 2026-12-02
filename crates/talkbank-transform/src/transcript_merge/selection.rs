@@ -286,11 +286,15 @@ pub fn merge_chat_files_with_donor_selection(
 
 /// The same merge, stopped before model validation. See [`MergeDraft`] for the
 /// one edit a draft admits and for its only route to a validated [`Merged`].
-pub fn merge_chat_files_with_donor_selection_draft(
+///
+/// `R` is the caller's own bullet edit reason ([`CallerEditReason`]); it is
+/// inferred from the edits made, and a caller that makes none can name
+/// [`NoCallerReason`].
+pub fn merge_chat_files_with_donor_selection_draft<R: CallerEditReason>(
     donor: &SourceBoundDonorSelection<'_>,
     retain: &[SpeakerCode],
     strip_tiers: &[String],
-) -> Result<MergeDraft, MergeError> {
+) -> Result<MergeDraft<R>, MergeError> {
     merge_with_placement(
         &donor.reference,
         &donor.selected,

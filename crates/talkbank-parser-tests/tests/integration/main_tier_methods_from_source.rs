@@ -314,7 +314,7 @@ fn ca_omission_span_is_found_in_a_replacement_shortening() -> Result<(), TestErr
             let UtteranceContent::ReplacedWord(replaced) = item else {
                 return None;
             };
-            replaced.replacement.words.first().map(|w| w.location)
+            Some(replaced.replacement.words.first().location)
         })
         .ok_or_else(|| TestError::Failure("the replacement built no word".into()))?;
     assert_eq!(main.find_context_dependent_ca_omission(), Some(shortening));

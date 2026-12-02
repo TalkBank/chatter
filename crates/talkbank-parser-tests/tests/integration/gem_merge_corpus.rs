@@ -254,7 +254,7 @@ fn reference_timed_gem_reconstructs_exterior_speech_without_retiming() {
     let merged =
         merge_chat_files_with_donor_selection(&selection, std::slice::from_ref(&retained), &[])
             .expect("strictly exterior donor speech is placeable");
-    let placements = merged.gem_exterior_placements();
+    let placements = merged.gem_exterior_placements().collect::<Vec<_>>();
     assert_eq!(
         placements.len(),
         2,
@@ -283,7 +283,7 @@ fn reference_timed_gem_reconstructs_exterior_speech_without_retiming() {
             bullet.timing.start_ms..=bullet.timing.end_ms
         );
     }
-    assert!(merged.bullet_edits().is_empty());
+    assert!(merged.bullet_edits().next().is_none());
     assert!(merged.draft_order_reviews().is_empty());
     let reported = merged.report(|_, _| panic!("complementary projections drop no speech"));
     let actual: Vec<_> = reported.file().utterances().collect();
@@ -449,7 +449,7 @@ fn reference_timed_gem_interleaving_preserves_sections_or_refuses_ambiguity() {
             })
         }
         for merged in [forward, reverse] {
-            assert!(merged.bullet_edits().is_empty());
+            assert!(merged.bullet_edits().next().is_none());
             assert!(merged.draft_order_reviews().is_empty());
             let reported = merged.report(|_, _| panic!("complementary projections omit no speech"));
             let mut actual = structural(reported.file());

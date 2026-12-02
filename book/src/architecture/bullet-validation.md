@@ -98,13 +98,16 @@ selected bullet, including after a backward start, so later violations are
 still reported against their immediate predecessors.
 
 The temporal E701/E704 sequence uses `Utterance::selected_media_bullet()`,
-the selection `Utterance::media_bullet()` also returns. The rule itself is
-one pure function, `select_media_bullet`, which the utterance calls with its
-own bullet slots and which a caller holding only timings can call directly.
-It first selects the written bullet state. An occupied terminal slot takes priority,
-including when parsing rejected its contents. With an empty terminal slot,
-the selection uses the first top-level `InternalBullet`. Only a parsed
-selection contributes numeric timing. Each speaker's successive entries
+the selection `Utterance::media_bullet()` also returns. It first selects the
+written bullet state, which `Utterance::selected_media_position()` returns. An
+occupied terminal slot takes priority, including when parsing rejected its
+contents. With an empty terminal slot, the selection uses the first top-level
+`InternalBullet`. Only a parsed selection contributes numeric timing:
+`selected_media_bullet()` is that position read as timing, and `None` when
+it could not be read. The priority rule is one private function, generic in
+what a slot holds, so whether a bullet was read cannot change which slot is
+chosen. The public `select_media_bullet`, for a caller holding only timings,
+applies the same function and then reads the chosen slot. Each speaker's successive entries
 are compared independently, including across intervening speakers.
 
 Media-linkage checks use a broader timing-evidence view, including nested

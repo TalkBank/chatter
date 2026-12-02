@@ -376,11 +376,15 @@ for inspection. Source-bound adaptive admission retains explicit removal receipt
 when a concrete word tier is refused. The timing rules and examples are collected
 in [bullet validation](../../architecture/bullet-validation.md).
 
-Merged drafts expose structured `draft_order_reviews()`. Each
+Merged drafts expose one `OutputUtterance` receipt per output utterance
+(`utterances()`), with its origin, its `Preservation` and its
+`order_decisions()`. An unresolved utterance pair is an `OrderGuess` on the
+later (donor) utterance, naming both utterances and what the guess rested on.
+Unresolved section placements are `draft_order_reviews()`: each
 `DraftOrderReview` contains a `DraftOrderReason` and an
-`OutputUtteranceBoundary`. Its `utterances_before()` counts output utterances,
-including the boundary before the first utterance. Consumers project the closed
-reason variants and this ordinal into their own review format. The records
+`OutputUtteranceBoundary`, whose `utterances_before()` counts output
+utterances, including the boundary before the first utterance. Every rule,
+reason and decision kind has a `stored_name()` for storage. The records
 represent unresolved ordering conventions and live outside the transcript.
 
 ## Admission for dependent-tier regeneration

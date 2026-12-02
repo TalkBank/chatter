@@ -11,8 +11,19 @@ pub enum GemExterior {
     After,
 }
 
+impl GemExterior {
+    /// A stable name for this relation, for a caller that stores it.
+    #[must_use]
+    pub const fn stored_name(self) -> &'static str {
+        match self {
+            Self::Before => "before",
+            Self::After => "after",
+        }
+    }
+}
+
 /// Source-derived placement evidence; not acoustic or lexical authority.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GemExteriorPlacement {
     /// Selected donor coordinate, translated to original parents by the caller.
     pub donor: DonorIdx,
@@ -123,33 +134,31 @@ impl TimedGem {
         }
     }
 
-    pub(super) fn precedes(&self, header: &Header, bullet: &Bullet) -> Option<bool> {
-        match (header, self.classify(bullet)) {
-            (Header::BeginGem { label: Some(label) }, Some(GemExterior::Before))
-                if label.as_str() == self.label =>
-            {
-                Some(false)
-            }
-            (Header::EndGem { label: Some(label) }, Some(GemExterior::After))
-                if label.as_str() == self.label =>
-            {
-                Some(true)
-            }
-            _ => None,
-        }
-    }
-
-    pub(super) fn evidence(
+    /// The placement this policy decides for a donor utterance meeting one
+    /// of this gem's markers, when it decides one: a donor interval strictly
+    /// before the gem precedes its `@Bg`, one strictly after follows its
+    /// `@Eg`. Any other marker, label or interval decides nothing here.
+    ///
+    /// One answer carries both the direction ([`GemExteriorPlacement::exterior`])
+    /// and its evidence, so the two cannot be computed apart and disagree.
+    pub(super) fn place(
         &self,
+        header: &Header,
         donor: DonorIdx,
         bullet: &Bullet,
     ) -> Option<GemExteriorPlacement> {
-        Some(GemExteriorPlacement {
+        let exterior = self.classify(bullet)?;
+        let marker = match (header, exterior) {
+            (Header::BeginGem { label: Some(label) }, GemExterior::Before)
+            | (Header::EndGem { label: Some(label) }, GemExterior::After) => label,
+            _ => return None,
+        };
+        (marker.as_str() == self.label).then(|| GemExteriorPlacement {
             donor,
             label: self.label.clone(),
             reference_interval: self.start..=self.end,
             donor_interval: bullet.timing.start_ms..=bullet.timing.end_ms,
-            exterior: self.classify(bullet)?,
+            exterior,
         })
     }
 }

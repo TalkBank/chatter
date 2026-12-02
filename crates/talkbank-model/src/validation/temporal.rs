@@ -374,6 +374,22 @@ impl TimingRule {
         }
     }
 
+    /// A stable name for this rule, for a caller that stores it (a database
+    /// column, a receipt) and queries it later.
+    ///
+    /// The names match the `finding` tags of the JSON form today, but they are
+    /// their own contract: renaming a variant never changes one, and a stored
+    /// name is never reused for a different rule. Exhaustive, so a new rule
+    /// cannot compile without one.
+    #[must_use]
+    pub const fn stored_name(self) -> &'static str {
+        match self {
+            Self::BackwardStart => "backward_start",
+            Self::ExcessOverlap(_) => "excess_overlap",
+            Self::BackwardDocumentStart => "backward_document_start",
+        }
+    }
+
     /// Where validation reports this rule's findings among the file's
     /// document-wide diagnostics.
     const fn report_order(self) -> ReportOrder {

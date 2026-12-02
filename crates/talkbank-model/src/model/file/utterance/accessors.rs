@@ -114,15 +114,50 @@ impl<'a> BulletSlot<&'a Bullet> {
     }
 }
 
-/// The selection rule for the bullet an utterance is timed by, the only copy
-/// of it: the terminal slot when it is occupied, otherwise the first internal
-/// bullet; the chosen slot must have been read, or nothing is selected.
+/// Which bullet position times an utterance, the only copy of the priority
+/// rule: the terminal slot when it is occupied, otherwise the first internal
+/// bullet; `None` only when neither exists.
+///
+/// The rule is generic in the occupant `T` and so cannot look at what a slot
+/// holds: whether a bullet was read never changes which slot is chosen.
+/// [`Utterance::selected_media_position`] calls it with the written bullet
+/// states, and [`select_media_bullet`] with [`BulletSlot`] values before
+/// reading the chosen one.
+fn select_media_position<T>(
+    terminal: Option<T>,
+    internal: impl IntoIterator<Item = T>,
+) -> Option<SelectedMedia<T>> {
+    match terminal {
+        Some(occupant) => Some(SelectedMedia::Terminal(occupant)),
+        None => internal.into_iter().next().map(SelectedMedia::Internal),
+    }
+}
+
+impl<T> SelectedMedia<BulletSlot<T>> {
+    /// The chosen slot's timing with its role, or `None` when the chosen slot
+    /// could not be read. It never falls back to another slot: the choice was
+    /// made by [`select_media_position`] before anything was read.
+    fn read(self) -> Option<SelectedMedia<T>> {
+        match self {
+            Self::Terminal(BulletSlot::Parsed(bullet)) => Some(SelectedMedia::Terminal(bullet)),
+            Self::Internal(BulletSlot::Parsed(bullet)) => Some(SelectedMedia::Internal(bullet)),
+            Self::Terminal(BulletSlot::Rejected) | Self::Internal(BulletSlot::Rejected) => None,
+        }
+    }
+}
+
+/// The selection rule for the bullet an utterance is timed by.
+///
+/// It chooses the position [`Utterance::selected_media_position`] would (the
+/// terminal slot when it is occupied, otherwise the first internal bullet),
+/// and selects it only if that position was read; otherwise nothing is
+/// selected.
 ///
 /// `terminal` is the terminal slot (`None` when the utterance has none) and
 /// `internal` the internal bullets in source order.
-/// [`Utterance::selected_media_bullet`] calls this with the utterance's own
-/// bullets; a caller holding only timings it read itself calls it with
-/// [`MediaTiming`] values and gets a [`SelectedMediaTiming`].
+/// [`Utterance::selected_media_bullet`] makes the same selection from the
+/// utterance's own bullets; a caller holding only timings it read itself
+/// calls this with [`MediaTiming`] values and gets a [`SelectedMediaTiming`].
 ///
 /// ```
 /// use talkbank_model::{BulletSlot, MediaTiming, SelectedMedia, select_media_bullet};
@@ -141,14 +176,7 @@ pub fn select_media_bullet<T>(
     terminal: Option<BulletSlot<T>>,
     internal: impl IntoIterator<Item = BulletSlot<T>>,
 ) -> Option<SelectedMedia<T>> {
-    match terminal {
-        Some(BulletSlot::Parsed(bullet)) => Some(SelectedMedia::Terminal(bullet)),
-        Some(BulletSlot::Rejected) => None,
-        None => match internal.into_iter().next() {
-            Some(BulletSlot::Parsed(bullet)) => Some(SelectedMedia::Internal(bullet)),
-            Some(BulletSlot::Rejected) | None => None,
-        },
-    }
+    select_media_position(terminal, internal)?.read()
 }
 
 use super::Utterance;
@@ -321,8 +349,9 @@ impl Utterance {
     ///
     /// Returns usable timing from the occupied terminal slot, or from the first
     /// internal bullet only when no terminal slot exists. A rejected occupied
-    /// slot returns no numeric timing and never promotes another bullet. Inspect
-    /// `main.content.bullet` to distinguish absence from rejected source.
+    /// slot returns no numeric timing and never promotes another bullet. Use
+    /// [`selected_media_position`](Self::selected_media_position) to tell an
+    /// untimed line from one whose bullet could not be read.
     pub fn media_bullet(&self) -> Option<&Bullet> {
         self.selected_media_bullet()
             .map(SelectedMediaBullet::into_inner)
@@ -331,21 +360,37 @@ impl Utterance {
     /// Return the record's media bullet with the role that supplied it.
     ///
     /// The same selection as [`media_bullet`](Self::media_bullet), and the
-    /// one speaker timing uses: the occupied terminal slot's bullet when it
-    /// parsed ([`SelectedMedia::Terminal`]); the first internal bullet, when
-    /// it parsed, only if there is no terminal slot
-    /// ([`SelectedMedia::Internal`]); otherwise `None`. A rejected occupied
-    /// slot never promotes an internal bullet.
+    /// one speaker timing uses: the position
+    /// [`selected_media_position`](Self::selected_media_position) chooses,
+    /// read as timing. `None` when no slot is occupied or the chosen one
+    /// could not be read; a rejected occupied slot never promotes another
+    /// bullet.
     #[must_use]
     pub fn selected_media_bullet(&self) -> Option<SelectedMediaBullet<'_>> {
+        self.selected_media_position()?.map(BulletSlot::of).read()
+    }
+
+    /// Return the bullet position that times this line, whatever it holds,
+    /// with the role that supplied it.
+    ///
+    /// The occupied terminal slot ([`SelectedMedia::Terminal`]), otherwise
+    /// the first internal bullet ([`SelectedMedia::Internal`]); `None` only
+    /// when no slot is occupied. The chosen state may be
+    /// [`BulletState::Unparsed`]: an occupied terminal slot is chosen over a
+    /// readable internal bullet even when it could not be read, so a
+    /// consumer can report the line's bullet as unreadable instead of
+    /// reading the line as untimed.
+    /// [`selected_media_bullet`](Self::selected_media_bullet) is this
+    /// position read as timing.
+    #[must_use]
+    pub fn selected_media_position(&self) -> Option<SelectedMedia<&BulletState>> {
         let content = &self.main.content;
-        select_media_bullet(
-            content.bullet.as_ref().map(BulletSlot::of),
+        select_media_position(
+            content.bullet.as_ref(),
             content
                 .content
                 .iter()
-                .filter_map(UtteranceContent::as_internal_bullet)
-                .map(BulletSlot::of),
+                .filter_map(UtteranceContent::as_internal_bullet),
         )
     }
 

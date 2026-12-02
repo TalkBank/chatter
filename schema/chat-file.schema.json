@@ -6059,7 +6059,7 @@
       "type": "object"
     },
     "ReplacementWords": {
-      "description": "Ordered list of words in a replacement annotation (`[: word1 word2]`).\n\nWraps a `Vec<Word>` and provides collection-like access via `Deref`.\n\nReference:\n- <https://talkbank.org/0info/manuals/CHAT.html#Replacement_Scope>",
+      "description": "Ordered list of words in a replacement annotation (`[: word1 word2]`).\n\nWraps a [`NonEmptyVec`] of words, so at least one is present by\nconstruction, and reads as a slice through `Deref`.\n\nReference:\n- <https://talkbank.org/0info/manuals/CHAT.html#Replacement_Scope>",
       "items": {
         "$ref": "#/$defs/Word"
       },

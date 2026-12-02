@@ -30,10 +30,16 @@
 mod draft_order;
 mod gem_exterior;
 mod ordered;
+mod receipt;
 mod relative_order;
 mod selection;
 pub use draft_order::{DraftOrderReason, DraftOrderReview, OutputUtteranceBoundary};
 pub use gem_exterior::{GemExterior, GemExteriorPlacement};
+pub use receipt::{
+    BulletEdit, BulletEditReason, BulletPreservation, CallerEditReason, DependentTierPreservation,
+    GuessBasis, NoCallerReason, OrderDecision, OrderGuess, OutputUtterance, Preservation,
+    SourcePosition, TerminalBulletOutcome, TimedAnchor, UntimedRun,
+};
 pub use relative_order::RelativeOrderConstraint;
 pub use selection::{
     SourceBoundDonorSelection, merge_chat_files_with_donor_selection,
@@ -123,9 +129,22 @@ pub enum MergeError {
     #[error("source order is ambiguous between {reference:?} and {donor:?}")]
     AmbiguousUtteranceOrder {
         /// Selected reference utterance.
-        reference: MergeOrigin,
+        reference: ReferenceIdx,
         /// Selected donor utterance.
-        donor: MergeOrigin,
+        donor: DonorIdx,
+    },
+    /// A bullet edit claimed to repair a speaker timing finding that still
+    /// holds in the edited draft. Full validation would refuse the draft too
+    /// (every speaker timing rule is an invalidity); this names the edit.
+    #[error(
+        "the bullet edit of output utterance {output} claims to repair a {rule} finding that still holds",
+        rule = finding.rule().stored_name()
+    )]
+    UnrepairedTimingFinding {
+        /// The zero-based output utterance whose edit claimed the repair.
+        output: usize,
+        /// The finding as it holds in the edited draft.
+        finding: Box<talkbank_model::validation::SpeakerTimingFinding>,
     },
     /// Reordering an invalid donor's opening metadata would silently repair it.
     #[error("donor @ID occurs after an opening @Comment; repair header order before merging")]
@@ -380,6 +399,20 @@ pub enum MergeOrigin {
     Inserted(DonorIdx),
 }
 
+/// A reference ordinal is a retained origin. Total: it skips no invariant.
+impl From<ReferenceIdx> for MergeOrigin {
+    fn from(index: ReferenceIdx) -> Self {
+        Self::Retained(index)
+    }
+}
+
+/// A donor ordinal is an inserted origin. Total: it skips no invariant.
+impl From<DonorIdx> for MergeOrigin {
+    fn from(index: DonorIdx) -> Self {
+        Self::Inserted(index)
+    }
+}
+
 /// What became of one donor (File 2) utterance.
 ///
 /// One entry per donor utterance, in donor order, so this IS the partition
@@ -393,25 +426,13 @@ pub enum MergeOrigin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DonorFate {
     /// Carried into the output, under the matching `Inserted` origin.
-    Inserted {
-        /// How many dependent tiers `strip_tiers` removed from this utterance.
-        ///
-        /// Zero means it arrived byte-preserved, unless [`Merged::bullet_edits`]
-        /// names its output utterance: a draft edit replaces or withdraws its
-        /// end-of-line bullet after assembly. A bare `Inserted` used to
-        /// claim that of every donor utterance, which is a lie of omission:
-        /// stripping applies to the donor side and to it alone, so an inserted
-        /// utterance is carried over AND edited. The merge knew the number at
-        /// the moment it did the work and threw it away.
-        ///
-        /// A count rather than the kinds, deliberately. WHICH kinds is already
-        /// known to the caller: they are the subset of the `strip_tiers` the
-        /// caller passed in that this utterance actually carried. Recording
-        /// the names would allocate a collection per donor utterance to say
-        /// something the caller can already derive, against the standing rule
-        /// about materializing over six-figure corpora.
-        tiers_stripped: usize,
-    },
+    ///
+    /// What changed on the way (stripped tiers, an edited bullet) is a fact
+    /// about the output utterance, so it lives in that utterance's
+    /// [`Preservation`], not here. It used to be a tier count on this variant,
+    /// beside a bullet edit record kept elsewhere; one per-output record now
+    /// says both.
+    Inserted,
     /// Kept out because its speaker is in `retain`, so File 1's version wins.
     ///
     /// A variant rather than a bare "excluded" flag: a future second reason to
@@ -452,7 +473,32 @@ pub enum ReferenceFate {
     },
 }
 
-/// A merged transcript together with the provenance of every utterance in it.
+/// The per-output and per-input records of one merge, shared unchanged by
+/// the draft and the validated result, so validation moves them whole.
+#[derive(Debug, Clone)]
+struct Receipt<R> {
+    /// One record per output utterance, in output order.
+    utterances: Vec<OutputUtterance<R>>,
+    reference_fates: Vec<ReferenceFate>,
+    donor_fates: Vec<DonorFate>,
+    /// Section placements made by the flagged draft order.
+    draft_order_reviews: Vec<DraftOrderReview>,
+}
+
+impl<R> Receipt<R> {
+    fn origins(&self) -> impl Iterator<Item = MergeOrigin> + '_ {
+        self.utterances.iter().map(OutputUtterance::origin)
+    }
+
+    fn bullet_edits(&self) -> impl Iterator<Item = (usize, &BulletEdit<R>)> {
+        self.utterances
+            .iter()
+            .enumerate()
+            .filter_map(|(output, utterance)| Some((output, utterance.bullet_edit()?)))
+    }
+}
+
+/// A merged transcript together with the receipt of every utterance in it.
 ///
 /// # Why the merge returns this rather than a bare `ChatFile`
 ///
@@ -464,41 +510,62 @@ pub enum ReferenceFate {
 ///
 /// # The invariant, and where it is enforced
 ///
-/// There is exactly one origin per output utterance, in the same order. That
-/// is constructed by ordered assembly: each utterance and its origin are
-/// consumed together. The assembled model must also pass validation before
-/// this state is constructed.
+/// There is exactly one [`OutputUtterance`] per output utterance, in the same
+/// order. That is constructed by ordered assembly: each utterance and its
+/// receipt are emitted together, and a draft can neither add, remove nor
+/// reorder either. The assembled model must also pass validation before this
+/// state is constructed.
 ///
-/// Prefer [`Merged::utterances_with_origin`] to pairing the two accessors by
-/// hand: zipping [`Merged::origins`] against `file().lines()` type-checks and is
-/// wrong by the number of header lines.
+/// `R` is the caller's own bullet edit reason (see [`CallerEditReason`]); a
+/// merge that never edits uses the default, [`NoCallerReason`].
+///
+/// Prefer [`Merged::utterances_with_origin`] to pairing the receipt with the
+/// file by hand: zipping [`Merged::utterances`] against `file().lines()`
+/// type-checks and is wrong by the number of header lines.
 #[derive(Debug, Clone)]
-pub struct Merged {
+pub struct Merged<R = NoCallerReason> {
     file: talkbank_model::validation::ValidChatFile,
-    origins: Vec<MergeOrigin>,
-    reference_fates: Vec<ReferenceFate>,
-    donor_fates: Vec<DonorFate>,
-    gem_exterior_placements: Vec<GemExteriorPlacement>,
-    draft_order_reviews: Vec<DraftOrderReview>,
-    bullet_edits: Vec<BulletEdit>,
+    receipt: Receipt<R>,
 }
 
-impl Merged {
+impl<R> Merged<R> {
+    /// The receipt of every output utterance, in output order: its origin,
+    /// how it differs from its source, and the recorded decisions about its
+    /// place. Index `n` describes output utterance `n`.
+    #[must_use]
+    pub fn utterances(&self) -> &[OutputUtterance<R>] {
+        &self.receipt.utterances
+    }
+
     /// End-of-line bullets replaced or withdrawn on the draft before
-    /// validation, in output order, at most one per utterance. Empty for every
+    /// validation, with their output ordinals, in output order. Empty for every
     /// merge that did not go through [`MergeDraft::set_terminal_bullet`] or
-    /// [`MergeDraft::withdraw_terminal_bullet`].
-    pub fn bullet_edits(&self) -> &[BulletEdit] {
-        &self.bullet_edits
+    /// [`MergeDraft::withdraw_terminal_bullet`]. A view of
+    /// [`Merged::utterances`].
+    pub fn bullet_edits(&self) -> impl Iterator<Item = (usize, &BulletEdit<R>)> {
+        self.receipt.bullet_edits()
     }
-    /// Ambiguous frontiers serialized by the explicitly enabled draft policy.
+
+    /// Section placements the explicitly enabled flagged draft order made.
+    /// Ambiguous utterance pairs are not here: each is an [`OrderGuess`] on
+    /// the later output utterance (see [`OutputUtterance::order_decisions`]).
     pub fn draft_order_reviews(&self) -> &[DraftOrderReview] {
-        &self.draft_order_reviews
+        &self.receipt.draft_order_reviews
     }
-    /// Recorded strict exterior relations under the caller's opt-in gem policy.
-    pub fn gem_exterior_placements(&self) -> &[GemExteriorPlacement] {
-        &self.gem_exterior_placements
+
+    /// Recorded strict exterior relations under the caller's opt-in gem
+    /// policy, in output order. A view of [`Merged::utterances`].
+    pub fn gem_exterior_placements(&self) -> impl Iterator<Item = &GemExteriorPlacement> {
+        self.receipt
+            .utterances
+            .iter()
+            .flat_map(OutputUtterance::order_decisions)
+            .filter_map(|decision| match decision {
+                OrderDecision::GemExterior(placement) => Some(placement),
+                OrderDecision::Guess(_) => None,
+            })
     }
+
     /// Each output utterance with where it came from, in output order.
     ///
     /// The accessor to reach for: it cannot be mis-paired, because the pairing
@@ -507,13 +574,13 @@ impl Merged {
         self.file
             .document()
             .utterances()
-            .zip(self.origins.iter().copied())
+            .zip(self.receipt.origins())
     }
 
-    /// Where each output utterance came from, in output order.
-    #[must_use]
-    pub fn origins(&self) -> &[MergeOrigin] {
-        &self.origins
+    /// Where each output utterance came from, in output order. A view of
+    /// [`Merged::utterances`].
+    pub fn origins(&self) -> impl Iterator<Item = MergeOrigin> + '_ {
+        self.receipt.origins()
     }
 
     /// What became of every File 1 utterance, in file order.
@@ -523,14 +590,14 @@ impl Merged {
     /// with the ordinal in a [`MergeOrigin::Retained`].
     #[must_use]
     pub fn reference_fates(&self) -> &[ReferenceFate] {
-        &self.reference_fates
+        &self.receipt.reference_fates
     }
 
     /// The fate of one File 1 utterance, or `None` if there is no such
     /// utterance. The pointwise query, in O(1).
     #[must_use]
     pub fn reference_fate(&self, index: ReferenceIdx) -> Option<&ReferenceFate> {
-        self.reference_fates.get(index.utterance().raw())
+        self.receipt.reference_fates.get(index.utterance().raw())
     }
 
     /// File 1 utterances dropped because their speaker is not retained, in
@@ -539,7 +606,8 @@ impl Merged {
     /// Derived from [`Merged::reference_fates`] rather than stored beside it,
     /// so the two cannot disagree.
     pub fn dropped_not_retained(&self) -> impl Iterator<Item = ReferenceIdx> + '_ {
-        self.reference_fates
+        self.receipt
+            .reference_fates
             .iter()
             .enumerate()
             .filter(|(_, fate)| matches!(fate, ReferenceFate::DroppedNotRetained { .. }))
@@ -555,7 +623,7 @@ impl Merged {
     /// describing the wrong file.
     pub fn dropped_speakers(&self) -> Vec<(SpeakerCode, usize)> {
         let mut counts: Vec<(SpeakerCode, usize)> = Vec::new();
-        for fate in &self.reference_fates {
+        for fate in &self.receipt.reference_fates {
             // Exhaustive, not `let ... else`: a third variant must be decided
             // here rather than falling through a `continue`.
             let speaker = match fate {
@@ -576,7 +644,7 @@ impl Merged {
     /// `donor_fates()[n]` is the fate of donor utterance `n`.
     #[must_use]
     pub fn donor_fates(&self) -> &[DonorFate] {
-        &self.donor_fates
+        &self.receipt.donor_fates
     }
 
     /// The fate of one donor utterance, or `None` if the donor has no such
@@ -587,7 +655,7 @@ impl Merged {
     /// absence from [`Merged::origins`] alone cannot express.
     #[must_use]
     pub fn donor_fate(&self, index: DonorIdx) -> Option<&DonorFate> {
-        self.donor_fates.get(index.utterance().raw())
+        self.receipt.donor_fates.get(index.utterance().raw())
     }
 
     /// Donor utterances the `retain` filter kept out, in donor order.
@@ -604,9 +672,10 @@ impl Merged {
     /// declaration, which is a judgement rather than a flat policy, and donor
     /// headers other than `@ID` and `@Comment`.
     ///
-    /// Tier stripping is reported, not omitted: see [`DonorFate::Inserted`].
+    /// Tier stripping is reported, not omitted: see [`Preservation`].
     pub fn excluded_by_retain(&self) -> impl Iterator<Item = DonorIdx> + '_ {
-        self.donor_fates
+        self.receipt
+            .donor_fates
             .iter()
             .enumerate()
             .filter(|(_, fate)| matches!(fate, DonorFate::ExcludedByRetain))
@@ -644,73 +713,21 @@ impl Merged {
 /// model validation. A draft admits edits to one thing only, an output
 /// utterance's end-of-line bullet: replacing it with
 /// [`MergeDraft::set_terminal_bullet`] or withdrawing it with
-/// [`MergeDraft::withdraw_terminal_bullet`]. It
-/// offers no way to add, remove or reorder utterances or headers, so the
-/// one-origin-per-output-utterance invariant documented on [`Merged`] holds for
-/// an edited draft by construction.
+/// [`MergeDraft::withdraw_terminal_bullet`], each with a
+/// [`BulletEditReason`]. It offers no way to add, remove or reorder
+/// utterances or headers, so the one-receipt-per-output-utterance invariant
+/// documented on [`Merged`] holds for an edited draft by construction.
 ///
 /// This lets a caller repair timing that would fail validation, such as a start
 /// that runs backwards once two sources are interleaved, or withdraw timing
 /// that cannot be repaired, before validating.
-/// Every edit is recorded as a [`BulletEdit`] and carried into [`Merged`], so a
-/// validated merge always says which timings are not the ones it assembled.
+/// Every edit is recorded in the edited utterance's [`Preservation`] and
+/// carried into [`Merged`], so a validated merge always says which timings are
+/// not the ones it assembled, and why.
 #[derive(Debug, Clone)]
-pub struct MergeDraft {
+pub struct MergeDraft<R = NoCallerReason> {
     file: ChatFile,
-    origins: Vec<MergeOrigin>,
-    reference_fates: Vec<ReferenceFate>,
-    donor_fates: Vec<DonorFate>,
-    gem_exterior_placements: Vec<GemExteriorPlacement>,
-    draft_order_reviews: Vec<DraftOrderReview>,
-    /// Keyed by output ordinal: one record per edited utterance, in output order.
-    bullet_edits: std::collections::BTreeMap<usize, BulletEdit>,
-}
-
-/// One end-of-line bullet replaced or withdrawn on a [`MergeDraft`] before
-/// validation.
-///
-/// Recorded by [`MergeDraft::set_terminal_bullet`] and
-/// [`MergeDraft::withdraw_terminal_bullet`] themselves rather than by the
-/// caller, so the record cannot be forgotten or disagree with the file. Evidence
-/// the merge computed at assembly, such as [`Merged::gem_exterior_placements`],
-/// [`Merged::draft_order_reviews`] and [`DonorFate::Inserted`], describes the
-/// assembled timing; for an edited utterance this record says what became of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BulletEdit {
-    output: usize,
-    assembled: talkbank_model::model::MediaTiming,
-    outcome: TerminalBulletOutcome,
-}
-
-/// What an edited utterance's end-of-line bullet became.
-///
-/// A closed set rather than an optional timing, so "the bullet is gone" is a
-/// variant every consumer's match must name, not a `None` that reads like
-/// "nothing was recorded".
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TerminalBulletOutcome {
-    /// The bullet now carries this timing, different from the assembled one.
-    Replaced(talkbank_model::model::MediaTiming),
-    /// The bullet was removed; the utterance's line and words stay.
-    Withdrawn,
-}
-
-impl BulletEdit {
-    /// The zero-based output utterance whose end-of-line bullet was edited.
-    #[must_use]
-    pub fn output(&self) -> usize {
-        self.output
-    }
-    /// The timing the merge assembled, before any edit.
-    #[must_use]
-    pub fn assembled(&self) -> talkbank_model::model::MediaTiming {
-        self.assembled
-    }
-    /// What the bullet became after the last edit.
-    #[must_use]
-    pub fn outcome(&self) -> TerminalBulletOutcome {
-        self.outcome
-    }
+    receipt: Receipt<R>,
 }
 
 /// Why [`MergeDraft::set_terminal_bullet`] or
@@ -737,24 +754,45 @@ pub enum BulletEditError {
         /// The zero-based output utterance ordinal that was requested.
         output: usize,
     },
+    /// A [`BulletEditReason::Repairs`] finding whose two turns do not include
+    /// the edited utterance: editing this bullet cannot repair it.
+    #[error("output utterance {output} is neither turn of the finding it claims to repair")]
+    RepairElsewhere {
+        /// The zero-based output utterance ordinal that was requested.
+        output: usize,
+    },
+    /// A [`BulletEditReason::Repairs`] finding that does not hold in the draft
+    /// as it stands: taken from another file, or already repaired.
+    #[error("the finding the edit of output utterance {output} claims to repair does not hold")]
+    RepairNotHeld {
+        /// The zero-based output utterance ordinal that was requested.
+        output: usize,
+    },
 }
 
-impl MergeDraft {
-    /// Unresolved frontiers, available even when the draft cannot validate.
-    /// These records are not inserted into the transcript as comments.
+impl<R> MergeDraft<R> {
+    /// The receipt of every output utterance, in output order, with the
+    /// edits made so far. Index `n` describes output utterance `n`.
+    #[must_use]
+    pub fn utterances(&self) -> &[OutputUtterance<R>] {
+        &self.receipt.utterances
+    }
+
+    /// Section placements the flagged draft order made, available even when
+    /// the draft cannot validate. These records are not inserted into the
+    /// transcript as comments.
     pub fn draft_order_reviews(&self) -> &[DraftOrderReview] {
-        &self.draft_order_reviews
+        &self.receipt.draft_order_reviews
     }
 
     /// Each output utterance with where it came from, in output order.
     pub fn utterances_with_origin(&self) -> impl Iterator<Item = (&Utterance, MergeOrigin)> {
-        self.file.utterances().zip(self.origins.iter().copied())
+        self.file.utterances().zip(self.receipt.origins())
     }
 
     /// Where each output utterance came from, in output order.
-    #[must_use]
-    pub fn origins(&self) -> &[MergeOrigin] {
-        &self.origins
+    pub fn origins(&self) -> impl Iterator<Item = MergeOrigin> + '_ {
+        self.receipt.origins()
     }
 
     /// The assembled transcript, not yet validated, borrowed.
@@ -763,70 +801,119 @@ impl MergeDraft {
         &self.file
     }
 
-    /// The bullet edits made so far, in output order.
-    pub fn bullet_edits(&self) -> impl Iterator<Item = &BulletEdit> {
-        self.bullet_edits.values()
+    /// The bullet edits made so far, with their output ordinals, in output
+    /// order.
+    pub fn bullet_edits(&self) -> impl Iterator<Item = (usize, &BulletEdit<R>)> {
+        self.receipt.bullet_edits()
     }
+}
 
+impl<R: CallerEditReason> MergeDraft<R> {
     /// Replace the end-of-line bullet of output utterance `output`, recording
-    /// the edit. Editing an utterance again keeps its assembled timing in the
-    /// record; restoring that timing removes the record.
+    /// the edit with `reason`. Editing an utterance again keeps its assembled
+    /// timing in the record and adds the new reason; restoring that timing
+    /// removes the record and its reasons.
     pub fn set_terminal_bullet(
         &mut self,
         output: usize,
         bullet: talkbank_model::model::Bullet,
+        reason: BulletEditReason<R>,
     ) -> Result<(), BulletEditError> {
-        let (slot, current) = parsed_terminal_bullet(&mut self.file, output)?;
-        let assembled = self
-            .bullet_edits
-            .get(&output)
-            .map_or(current, |edit| edit.assembled);
+        self.admit_reason(output, &reason)?;
+        let target = self.target(output)?;
         let replacement = bullet.timing;
-        *slot = Some(talkbank_model::BulletState::Parsed(bullet));
-        if replacement == assembled {
-            self.bullet_edits.remove(&output);
+        *target.slot = Some(talkbank_model::BulletState::Parsed(bullet));
+        if replacement == target.assembled {
+            target.preservation.terminal_bullet = BulletPreservation::Source;
         } else {
-            self.bullet_edits.insert(
-                output,
-                BulletEdit {
-                    output,
-                    assembled,
-                    outcome: TerminalBulletOutcome::Replaced(replacement),
-                },
-            );
+            target.record(TerminalBulletOutcome::Replaced(replacement), reason);
         }
         Ok(())
     }
 
     /// Remove the end-of-line bullet of output utterance `output`, recording
-    /// the edit. The utterance's line and words stay; only its timing goes.
+    /// the edit with `reason`. The utterance's line and words stay; only its
+    /// timing goes.
     ///
     /// The counterpart of [`MergeDraft::set_terminal_bullet`], for timing that
     /// cannot be repaired, such as a final bullet past the end of the measured
     /// media. A withdrawal after a replacement keeps the assembled timing in
     /// the record. A withdrawn bullet cannot be set again: a draft edit never
     /// gives an utterance timing it does not have.
-    pub fn withdraw_terminal_bullet(&mut self, output: usize) -> Result<(), BulletEditError> {
+    pub fn withdraw_terminal_bullet(
+        &mut self,
+        output: usize,
+        reason: BulletEditReason<R>,
+    ) -> Result<(), BulletEditError> {
+        self.admit_reason(output, &reason)?;
+        let target = self.target(output)?;
+        *target.slot = None;
+        target.record(TerminalBulletOutcome::Withdrawn, reason);
+        Ok(())
+    }
+
+    /// Output utterance `output`'s preservation record and its end-of-line
+    /// bullet slot. Nothing is changed until both are found, so a refusal
+    /// leaves the draft as it was.
+    fn target(&mut self, output: usize) -> Result<EditTarget<'_, R>, BulletEditError> {
+        let preservation = &mut self
+            .receipt
+            .utterances
+            .get_mut(output)
+            .ok_or(BulletEditError::NoSuchUtterance { output })?
+            .preservation;
         let (slot, current) = parsed_terminal_bullet(&mut self.file, output)?;
-        let assembled = self
-            .bullet_edits
-            .get(&output)
-            .map_or(current, |edit| edit.assembled);
-        *slot = None;
-        self.bullet_edits.insert(
-            output,
-            BulletEdit {
-                output,
-                assembled,
-                outcome: TerminalBulletOutcome::Withdrawn,
-            },
-        );
+        // An edited bullet keeps the timing the merge assembled; an unedited
+        // one holds it.
+        let assembled = match &preservation.terminal_bullet {
+            BulletPreservation::Source => current,
+            BulletPreservation::Edited(edit) => edit.assembled,
+        };
+        Ok(EditTarget {
+            preservation,
+            slot,
+            assembled,
+        })
+    }
+
+    /// Admit a reason before its edit touches the draft. A caller's reason is
+    /// the caller's; a repair must name a finding that holds in the draft as
+    /// it stands and has the edited utterance as one of its two turns, so the
+    /// receipt cannot claim to repair what was never wrong or what this bullet
+    /// does not touch. One walk of the draft per repair, the same order as
+    /// finding the utterance itself.
+    fn admit_reason(
+        &self,
+        output: usize,
+        reason: &BulletEditReason<R>,
+    ) -> Result<(), BulletEditError> {
+        let finding = match reason {
+            BulletEditReason::Caller(_) => return Ok(()),
+            BulletEditReason::Repairs(finding) => finding,
+        };
+        if finding.previous().idx().raw() != output && finding.current().idx().raw() != output {
+            return Err(BulletEditError::RepairElsewhere { output });
+        }
+        if !self
+            .file
+            .speaker_timing_findings()
+            .any(|held| held == *finding)
+        {
+            return Err(BulletEditError::RepairNotHeld { output });
+        }
         Ok(())
     }
 
     /// Validate the draft with the full model policy, producing the reportable
     /// merge result.
-    pub fn validate(self) -> Result<Merged, MergeError> {
+    ///
+    /// Every [`BulletEditReason::Repairs`] claim is checked first: a finding
+    /// of the same rule between the same two turns that still holds refuses
+    /// with [`MergeError::UnrepairedTimingFinding`], naming the edit. Full
+    /// validation would refuse it too, since every speaker timing rule is an
+    /// invalidity; the check is there so the refusal says which repair failed.
+    pub fn validate(self) -> Result<Merged<R>, MergeError> {
+        self.require_repairs_hold()?;
         let file = self
             .file
             .validate_construction(
@@ -837,14 +924,80 @@ impl MergeDraft {
             .map_err(|failure| MergeError::InvalidOutput(Box::new(failure)))?;
         Ok(Merged {
             file,
-            origins: self.origins,
-            reference_fates: self.reference_fates,
-            donor_fates: self.donor_fates,
-            gem_exterior_placements: self.gem_exterior_placements,
-            draft_order_reviews: self.draft_order_reviews,
-            bullet_edits: self.bullet_edits.into_values().collect(),
+            receipt: self.receipt,
         })
     }
+
+    /// Refuse when a claimed repair still holds. Walks the file only when a
+    /// repair was claimed.
+    fn require_repairs_hold(&self) -> Result<(), MergeError> {
+        let mut claims = self
+            .receipt
+            .bullet_edits()
+            .flat_map(|(output, edit)| {
+                edit.reasons()
+                    .iter()
+                    .filter_map(move |reason| match reason {
+                        BulletEditReason::Repairs(finding) => Some((output, finding)),
+                        BulletEditReason::Caller(_) => None,
+                    })
+            })
+            .peekable();
+        if claims.peek().is_none() {
+            return Ok(());
+        }
+        let remaining: Vec<_> = self.file.speaker_timing_findings().collect();
+        for (output, claimed) in claims {
+            if let Some(held) = remaining.iter().find(|held| same_finding(held, claimed)) {
+                return Err(MergeError::UnrepairedTimingFinding {
+                    output,
+                    finding: Box::new(held.clone()),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One output utterance's bullet slot and preservation record, found
+/// together so an edit changes both or neither.
+struct EditTarget<'draft, R> {
+    preservation: &'draft mut Preservation<R>,
+    slot: &'draft mut Option<talkbank_model::BulletState>,
+    /// The timing the merge assembled for this bullet, before any edit.
+    assembled: talkbank_model::model::MediaTiming,
+}
+
+impl<R> EditTarget<'_, R> {
+    /// Record one edit: a first edit starts a record, a later one updates its
+    /// outcome and adds its reason.
+    fn record(self, outcome: TerminalBulletOutcome, reason: BulletEditReason<R>) {
+        match &mut self.preservation.terminal_bullet {
+            BulletPreservation::Edited(edit) => {
+                edit.outcome = outcome;
+                edit.reasons.push(reason);
+            }
+            BulletPreservation::Source => {
+                self.preservation.terminal_bullet = BulletPreservation::Edited(BulletEdit {
+                    assembled: self.assembled,
+                    outcome,
+                    reasons: talkbank_model::model::NonEmptyVec::new(reason, []),
+                });
+            }
+        }
+    }
+}
+
+/// Whether two findings are the same rule between the same two turns, whatever
+/// the turns' timings or the measured overlap now are: the identity a repair
+/// claim is about.
+fn same_finding(
+    held: &talkbank_model::validation::SpeakerTimingFinding,
+    claimed: &talkbank_model::validation::SpeakerTimingFinding,
+) -> bool {
+    std::mem::discriminant(&held.rule()) == std::mem::discriminant(&claimed.rule())
+        && held.previous().idx() == claimed.previous().idx()
+        && held.current().idx() == claimed.current().idx()
 }
 
 /// The end-of-line bullet slot of output utterance `output`, with the timing
@@ -951,14 +1104,14 @@ pub fn merge_chat_files_by_source_order(
     .and_then(MergeDraft::validate)
 }
 
-fn merge_with_placement(
+fn merge_with_placement<R: CallerEditReason>(
     f1: &impl talkbank_model::ErrorFreeDocument,
     f2: &impl talkbank_model::ErrorFreeDocument,
     retain: &[SpeakerCode],
     strip_tiers: &[String],
     placement: ordered::Placement,
     selection: Option<&SourceBoundDonorSelection<'_>>,
-) -> Result<MergeDraft, MergeError> {
+) -> Result<MergeDraft<R>, MergeError> {
     // Precondition: donor (File 2) must not declare a language reference
     // (File 1) doesn't have. Donor under-claiming (ASR run in a fixed
     // language mode) is expected and fine; donor over-claiming is
