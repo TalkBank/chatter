@@ -394,11 +394,9 @@ fn union_bullets(
     match (u_bullet, v_bullet) {
         (Some(u), Some(v)) => {
             let hull = u.timing.try_admit()?.hull(v.timing.try_admit()?);
-            let written = hull.written();
-            Ok(Some(Bullet::new(
+            Ok(Some(Bullet::from_timing(
                 talkbank_model::Location::Unlocated,
-                written.start_ms,
-                written.end_ms,
+                hull,
             )))
         }
         (Some(u), None) => Ok(Some(u.clone())),

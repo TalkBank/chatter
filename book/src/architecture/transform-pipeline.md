@@ -15,8 +15,11 @@ rewrite are distinct operations.
 
 ### Transcript construction
 
-`build_chat` assembles a typed `TranscriptDescription` into a mutable CHAT
-document; validation remains a separate step. The facts a builder cannot
+`build_chat(desc)` consumes a typed `TranscriptDescription` and assembles
+it into a mutable CHAT document; validation remains a separate step. It
+takes the description by value, so the body's model nodes, comments and
+`%com` tiers move into the built file instead of being copied; a caller
+that builds one description twice clones it first. The facts a builder cannot
 invent are typed in the description itself: `langs` is a nonempty list of
 `LanguageCode`, `participants` is nonempty, and each participant's corpus is
 a `StatedCorpus`, which refuses blank text when it is made. The builder
@@ -26,6 +29,120 @@ quotes, extensions and Unicode spelling. They are not filesystem paths and
 are never fetched. Complete input spelling must pass media representability
 admission before local basename/extension reduction; malformed directory text
 cannot be hidden by normalization. The resulting local stem is admitted again.
+
+#### The body: utterances as text or as model nodes, and comments
+
+After the header block, a description holds its body in document order,
+`body: Vec<BodyItem>`, a closed enum:
+
+- `BodyItem::Utterance(UtteranceDesc)`: one utterance.
+- `BodyItem::Comment(CommentContent)`: an `@Comment` line where it stands,
+  between utterances or before the first. A comment before the first
+  utterance is written right after the header block, where the former
+  `comments` list put it, so that list is gone: a comment has one route.
+
+An `UtteranceDesc` names its speaker as a `MainTierSpeaker` (admitted by
+`talkbank_model::validation::MainTierSpeaker::admit`: ASCII, no colon or
+whitespace, at most eight characters), so the builder neither splices an
+unchecked string into the text route's `*SPK:` prefix nor builds an
+unchecked `SpeakerCode` on the typed route. It gives its main tier as a
+closed `MainTierInput`, plus three typed facts both forms share:
+
+- `MainTierInput::Text(String)`: CHAT main-tier text, read by the fragment
+  parser in the description's `@Options` context. It serves a caller that
+  holds text, such as the `new-file` command's `--utterance` flag. Blank
+  text is refused (`UtteranceBuildError::BlankText`); a caller with nothing
+  to say omits the body item. It used to be skipped silently when nothing
+  else was stated, which made "no utterance" a second meaning of the text.
+- `MainTierInput::Typed(TypedMainTier)`: model nodes, for a converter that
+  builds a transcript from another format and never writes CHAT text.
+  `TypedMainTier` holds the linkers, a `NonEmptyVec<UtteranceContent>`, an
+  optional terminator (a CA transcript may end an utterance without one) and
+  the postcodes. CHAT text first exists when the writer serializes the model.
+- `language: Option<LanguageCode>`: the `[- code]` precode, a switch to a
+  secondary language. The builder admits it against the description's
+  `langs` when it builds the utterance: the primary (first) language is
+  refused (`UtteranceBuildError::PrimaryLanguage`), since a marker repeating
+  the language already in force is not written, and a language `langs` does
+  not declare is refused (`UndeclaredLanguage`), since the file would not
+  declare it either. This narrows only what the builder writes; validation
+  of parsed files is unchanged.
+- `timing: Option<MediaTiming>`: the terminal bullet, as an admitted
+  interval (see [Admitted Timing](admitted-timing.md)). One field, so a start
+  without an end cannot be stated (it was two `Option<u64>` fields and a
+  runtime refusal), and an admitted one, so neither can an empty or backward
+  bullet; the builder writes it back with `written()`.
+- `comment: Option<ComTier>`: a `%com` tier on the utterance.
+
+```mermaid
+flowchart TD
+    text["MainTierInput::Text"] -->|"fragment parser, @Options context"| main["MainTier"]
+    typed["MainTierInput::Typed"] -->|"MainTier::new, then @Options interpretation"| main
+    main -->|"language precode, timing, trailing-bullet rule"| utt["Utterance (+ %com)"]
+    comment["BodyItem::Comment"] --> line["Line::Header(@Comment)"]
+    utt --> file["ChatFile"]
+    line --> file
+    file -->|"validate_construction"| valid["ValidChatFile"]
+```
+
+The typed route goes through everything the fragment parser applies beyond
+reading characters, and no more: the `@Options` interpretation
+(`FragmentSemanticContext::interpret_main_tier`, which refuses a
+parenthesized omission outside CA and normalizes it inside CA) and the
+parser's trailing-bullet rule (`TierContent::extract_terminal_bullet`).
+Node-level admission belongs to the node constructors (`WordText`,
+`RetraceContent`, the scoped annotation payloads): each refuses what the
+grammar cannot read in that node on its own. `WordText` holds only the
+registry's word-segment characters and never begins with a character a
+segment cannot begin with (the omission prefix `0`: `0ab` is the omission
+of `ab`, so a word whose text began with it would be written as one thing
+and read back as another). A constructor sees one node and not its
+neighbours, so the guarantee is per node, not that every sequence of nodes
+reads back as itself; validation and the round-trip contract below hold the
+whole. Two sequence rules are held where a word's leaves are admitted, so
+that no leaf is one the written form would absorb into the leaf before it:
+
+- Two adjacent lengthenings are refused everywhere (`WordContents::new`,
+  `as_written`, the producers' `WrittenWordBodyBuilder`): `no::` is one run.
+- Text beginning with a digit `1` to `9` directly after an unindexed overlap
+  point (`butt`, `⌈`, `2er` would be written `butt⌈2er` and read back as the
+  point `⌈2` and `er`) depends on how the word writes its text, which its
+  category decides (`TextWriting::of`, from the category's written prefix):
+  a CA omission writes its opened body, first text through last, inside one
+  pair of parentheses (`⌈(2er)`, `(all_right)`), so its first text is not
+  next to the point. The same span decides what a CA omission may hold at
+  all: inside the parentheses a shortening's body (text and `_`), beside them
+  only non-lexical marks, and some text; anything else (`(a⌈b)`, which
+  neither parser reads, `(a)+`) is `CaOmissionNotOneSpan`. The leaf
+  classification is the CA normalization's own (`CaOmissionLeaf`), so what
+  a parser opens and what a constructor admits are one decision. So the
+  refusal (`WrittenWordRefusal`: `IndexDigitAfterPoint` or
+  `CaOmissionNotOneSpan`) is the word
+  constructors' (`Word::from_content`, `from_marked_content`, `with_content`,
+  `replace_content`, word JSON), each with the word's own category, and the
+  builder's, which writes bare: `Word::from_written_body` takes a
+  `PrefixCategory`, the categories a prefix spells, so a producer cannot
+  claim a CA omission for pieces it appended without parentheses. A CA omission word's own leaves
+  (`Word::contents`) therefore go back into a CA omission word and are
+  refused by one that would write them bare. Leaves no written form can glue
+  (`GlueFreeContents`: one leaf, a `%wor` display spelling, a redaction's
+  letters) go in through `Word::replace_glue_free` with no refusal.
+
+The writer and the admission read one definition of the parenthesized span
+(`parenthesized_span`): the writer once wrapped each text leaf of a CA
+omission on its own and wrote `(all_right)` as `(all)_(right)`, two
+shortenings. The builder returns a mutable `ChatFile` for both inputs, and
+`validate_construction` admits it by the same full validation as parsed
+input: there is no second admission.
+
+A fact stated twice is refused, never settled by precedence: text that
+already holds a `[- code]` precode or a terminal bullet, given `language` or
+`timing` as well, is refused. Builder failures for one utterance are typed
+(`UtteranceBuildError`), with the utterance's place in the body.
+
+What the typed route guarantees, held by a contract test over the reference
+corpus and an authored CA document: the written text of a typed document
+reads back, on both parser backends, into the model that was built.
 
 ### Parse + Validate
 

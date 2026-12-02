@@ -104,6 +104,20 @@ they cannot introduce partial shortenings or underline markers. The scanner's
 fallible API remains necessary for independently supplied bodies. Admission
 here does not certify suffixes, annotations or whole-word validity.
 
+Both backends lower word pieces through the shared `WrittenWordBodyBuilder`,
+which refuses two appends whose written form would read back as something
+else: text beginning with an index digit right after an unindexed overlap
+point (`⌈` then `2er` is written `⌈2er`, read as `⌈2` then `er`), and a
+lengthening right after a lengthening (`::` is one run). Neither scanner
+produces them: the native scanner's `OverlapSpelling::read` takes a following
+`1` to `9` into the point and `LengtheningRun::take_prefix` takes the whole
+run, and Tree-sitter's `overlap_point` and `lengthening` tokens are the same
+maximal shapes. A refusal is therefore a backend defect, handled the same way
+by both: reported (Tree-sitter's tree-fault diagnostic, the native
+conversion's `InternalError`, threaded with the main tier's sink) and the
+piece left out. Where the native parser lowers a word inside a combinator with
+no sink (an `&*SPK:` word, a `%wor` word), the defect faults that token.
+
 Native CA marker carriers retain shared `CAElementType` and `CADelimiterType`
 alongside their source lexemes. Character scanning uses the shared generated
 symbol registry; lowering only adds location to the retained kind. There is no

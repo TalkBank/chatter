@@ -144,6 +144,11 @@ The generated exclusion sets, not this overview, own the complete inventory.
 character of `word_segment` (it is the omission prefix). `0` in
 non-initial positions can be represented: `200`, `h0me`, `abc0` can parse.
 Their lexical validity still depends on the applicable language and word rules.
+The exclusion is the symbol registry's
+`word_segment_forbidden_start_extra_symbols` class, read by `grammar.js`
+(`WORD_SEGMENT_FIRST_RE`), `lexer.re` (`ws_first`) and the model
+(`is_word_segment_start_char`, which `WordText::new` and `word_text!` apply
+to the first character, refusing `0ab` with `WordTextRefusal::Start`).
 
 ## The Rust Data Model
 

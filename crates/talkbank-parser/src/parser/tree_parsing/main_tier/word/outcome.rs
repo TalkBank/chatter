@@ -2,7 +2,7 @@
 //! prefix or suffix without producing any body pieces.
 
 use crate::error::ErrorSink;
-use talkbank_model::content::word::{WordPosTag, WordSuffix, WrittenWordBody};
+use talkbank_model::content::word::{PrefixCategory, WordPosTag, WordSuffix, WrittenWordBody};
 use talkbank_model::model::annotation::replacement_omission_diagnostic;
 use talkbank_model::model::{Bullet, Word, WordCategory};
 use talkbank_model::{ParseOutcome, Span};
@@ -30,7 +30,7 @@ pub(in crate::parser) struct LoweredWord(Result<UntimedWord, WordRefusal>);
 enum WordRefusal {
     Incomplete {
         span: Span,
-        category: Option<WordCategory>,
+        category: Option<PrefixCategory>,
     },
     DiagnosedRejection,
 }
@@ -39,7 +39,7 @@ impl LoweredWord {
     pub(super) fn complete(
         span: Span,
         body: WrittenWordBody,
-        category: Option<WordCategory>,
+        category: Option<PrefixCategory>,
         suffix: Option<WordSuffix>,
         part_of_speech: Option<WordPosTag>,
     ) -> Self {
@@ -48,7 +48,7 @@ impl LoweredWord {
         Self(Ok(UntimedWord(word)))
     }
 
-    pub(super) fn incomplete(span: Span, category: Option<WordCategory>) -> Self {
+    pub(super) fn incomplete(span: Span, category: Option<PrefixCategory>) -> Self {
         Self(Err(WordRefusal::Incomplete { span, category }))
     }
 
@@ -100,6 +100,7 @@ impl LoweredWord {
         match self.0 {
             Ok(word) => ParseOutcome::Parsed(word.into_word()),
             Err(WordRefusal::Incomplete { span, category }) => {
+                let category = category.map(WordCategory::from);
                 if let Some(error) = replacement_omission_diagnostic(category.as_ref(), span.into())
                 {
                     errors.report(error);

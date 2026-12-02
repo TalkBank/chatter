@@ -97,16 +97,19 @@ pub(super) fn push_piece(
             let raw = node.raw_node();
             let source = node.source();
             let text = node.text();
-            match WrittenWordText::new(text) {
-                Ok(text) => items.push_text(text),
-                // The grammar's word_segment token refuses every join, so
-                // only an empty token can reach here, and that is a tree fault.
-                Err(refusal) => report_tree_shape(
-                    raw,
-                    format!("word_segment token is not word text: {refusal}"),
-                    source,
-                    errors,
-                ),
+            // The grammar's word_segment token refuses every join, so only
+            // an empty token is not word text; and its overlap_point token
+            // takes a following index digit, so no segment after an
+            // unindexed point begins with one. Either is a tree fault.
+            let appended = WrittenWordText::new(text)
+                .map_err(|refusal| format!("word_segment token is not word text: {refusal}"))
+                .and_then(|text| {
+                    items.push_text(text).map_err(|refusal| {
+                        format!("word_segment token cannot follow its overlap point: {refusal}")
+                    })
+                });
+            if let Err(message) = appended {
+                report_tree_shape(raw, message, source, errors);
             }
         }
         Piece::Shortening(node) => {
@@ -198,8 +201,18 @@ pub(super) fn push_piece(
             // The grammar's lengthening token consists only of colons. A
             // failed extraction already reports its error; do not turn its
             // empty fallback into an invented one-colon marker.
-            if let Some(count) = std::num::NonZeroUsize::new(text.len()) {
-                items.push_lengthening(WordLengthening::with_count(span_of(raw), count));
+            // The token is a maximal run of colons, so no lengthening comes
+            // right after another; one that did is a tree fault.
+            if let Some(count) = std::num::NonZeroUsize::new(text.len())
+                && let Err(refusal) =
+                    items.push_lengthening(WordLengthening::with_count(span_of(raw), count))
+            {
+                report_tree_shape(
+                    raw,
+                    format!("lengthening token cannot follow a lengthening: {refusal}"),
+                    node.source(),
+                    errors,
+                );
             }
         }
         Piece::Overlap(node) => {

@@ -186,17 +186,19 @@ a finding. It asks the relation instead of re-deriving the matching rule:
 
 ```mermaid
 flowchart LR
-    F["&D: OverlapDocument (ChatFile, AdmittedSourceChat)"] -->|"OverlapQuery::of"| Q["OverlapQuery over D: the document + its FileOverlaps"]
+    F["&D: OverlapDocument (ChatFile, ValidChatFile, AdmittedSourceChat)"] -->|"OverlapQuery::of"| Q["OverlapQuery over D: the document + its FileOverlaps"]
     Q -->|"overlaps().unsettled_unindexed()"| U["unindexed openings not settled (W347 or preference only)"]
     Q -->|"IndexProposals::new(query, (OpeningId, OverlapIndex)...)"| P["IndexProposals: each an unindexed opening of this file"]
     P -->|"pair()"| A["PairingAnswer: the proposals + FileOverlaps with the indices written in + findings()"]
     A -->|"sound()"| S["SoundPairing: no E347, no E348"]
     A -->|"sound()"| X["UnsoundPairing: errors(), implication()"]
-    X -->|"implication()"| I["Implication: Proposals(ids) | WrittenMarkBroken | FileAsWritten"]
+    S -->|"apply()"| W["IndexedChatFile: the file with the indices on its nodes + its FileOverlaps (or IndexWriteFailure)"]
+    X -->|"implication(), Unchecked document"| I["Implication: Proposals(ids) | WrittenMarkBroken | FileAsWritten"]
+    X -->|"implication(), Admitted document"| J["AdmittedImplication: Proposals(ids) | WrittenMarkBroken"]
 ```
 
 - The query is generic over the document it was built from
-  (`OverlapDocument`, implemented by `ChatFile` and, in
+  (`OverlapDocument`, implemented by `ChatFile`, by `ValidChatFile` and, in
   `talkbank-transform`, by `AdmittedSourceChat`). It reads the document's
   file once, when built, and keeps the document, so whatever the document
   holds besides the model (an admitted transcript's source text) travels
@@ -232,16 +234,19 @@ flowchart LR
   has no W347 arm to reach. `attributed_errors()` pairs each error with the
   mark it is on, a `FindingMark`: `Proposed(mark)` when the finding's point
   (the unresolved opening of an E347, the stray end of an E348) is in the
-  pairing's map, or `Written` when no proposal numbered it. The attribution
-  is the pairing's own map, keyed by the point's place in the collection,
-  never a comparison of locations.
+  pairing's map, `NamesProposal(opening)` for a written end whose fault
+  names an opening a proposal numbered (below), or `Written` otherwise.
+  `FindingMark::proposal()` is the proposal a finding is tied to, if any.
+  The attribution is the pairing's own map, keyed by the point's place in
+  the collection, never a comparison of locations.
 - `UnsoundPairing::implication()` is the converter's next step, a closed
-  `Implication`:
-  - `Proposals(ids)`: some error is on a proposed mark. `ids` are those
+  `Implication` (for an admitted document, the `AdmittedImplication` below):
+  - `Proposals(ids)`: some error is tied to a proposal. `ids` are those
     proposals' openings, each once, in document order: a proposed opening
-    left unresolved, and a proposal whose digit on its region's end makes
-    that end close nothing. Withdraw exactly those and ask again.
-  - `WrittenMarkBroken`: every error is on a written mark, and at least one
+    left unresolved, a proposal whose digit on its region's end makes that
+    end close nothing, and a proposal whose opening a written end's fault
+    names. Withdraw exactly those and ask again.
+  - `WrittenMarkBroken`: no error is tied to a proposal, and at least one
     is not an error of the file as written. The proposals broke a mark none
     of them numbered (an inner numbered top that loses its answer to a newly
     numbered outer one); no single proposal is named.
@@ -253,7 +258,44 @@ flowchart LR
   point is an opening (E347) or an end (E348), so comparing points decides
   whether an error is the file's own.
 
-### Writing the indices
+### An E348 that names a proposal's opening
+
+An E348 on a written end can still be a proposal's doing. Its `EndFault`
+says which opening the end failed to match: `MissingIndex(RequiredCloseIndex::
+Unique { open, .. })` for a bare end whose only candidate on its side is the
+numbered region `open`, and `WrongIndex { open }` for a numbered end whose
+side's latest open region is `open`. When a proposal numbered `open`, the
+finding is attributed to that proposal, `FindingMark::NamesProposal(open)`
+(`EndFault::own_side_opening` is the one statement of which opening a
+fault names for this purpose),
+and lands in `Implication::Proposals`. `WrittenMarkBroken` keeps only the
+errors no proposal can be tied to. `WrongSide { open }` is not attributed:
+it names a region of the other side, and no digit on that side decides
+whether the end closes a region of its own.
+
+### Two document states, two implication types
+
+What an unsound answer can imply depends on what is known about the queried
+document as written. `OverlapDocument` names it in an associated type,
+`AsWritten`, one of two states of a sealed trait (`AsWrittenState`):
+
+- `Unchecked` (a `ChatFile`): the file as written may hold E347 or E348, so
+  `implication()` returns `Implication`, with `FileAsWritten`.
+- `Admitted` (a `ValidChatFile`, and in `talkbank-transform` an
+  `AdmittedSourceChat`): validation admitted the file, and E347 and E348 are
+  errors no rule selection turns off, so the file as written has neither.
+  `implication()` returns `AdmittedImplication`, which has only `Proposals`
+  and `WrittenMarkBroken`: a caller of the admitted query has no arm it
+  cannot reach.
+
+The state is a proof, not a label: `OverlapDocument::overlap_file` returns
+an `OverlapFile<'_, State>`, and an `OverlapFile<'_, Admitted>` is made only
+from a `&ValidChatFile`. Both routes share one attribution (the implicated
+proposals, in document order, each once); each state only concludes from it,
+and the admitted state never computes the as-written comparison it cannot
+use.
+
+### Writing the indices into the source text
 
 `talkbank_transform::overlap_indices` builds the query over the admitted
 transcript itself: `AdmittedOverlapQuery::of(&admitted)` is an
@@ -276,6 +318,38 @@ pairing's relation has the same pairing, but the input's byte locations,
 which every inserted digit shifts. Canonical rewriting is a separate pass;
 nothing here re-serializes the model.
 
+### Writing the indices into the model
+
+A converter that builds a transcript from model nodes (`build_chat` with
+typed main tiers) has no source text to splice. `SoundPairing::apply`
+consumes the sound pairing and returns an `IndexedChatFile`: a copy of the
+queried file with each proposal's index set on its opening's
+`OverlapPoint` and on the bare end that closes its region, a point inside a
+word included, and the relation that file has. The pairing borrows the
+queried document, so it cannot be applied to another file. Points are found
+by the place the shared walk gives them, `(UtteranceIdx, PointWithin)`,
+never by location: a built model has none. The walk that writes is the
+mutable twin of `walk_utterance` (`walk_content_mut` visits the same leaves
+in the same order) and numbers points with the same `Numbering`.
+
+The plan of what to write is owned by the writer and consumed as it goes:
+each planned point leaves the plan when its index is written. Whatever is
+left when the walk ends is a planned point the walk never reached, and the
+writer refuses (`IndexWriteFailure::Unreached`) rather than return a file
+missing an index. Two marks planned at one point
+(`IndexWriteFailure::PlannedTwice`) and a planned point that already carries
+an index (`IndexWriteFailure::AlreadyIndexed`, since a proposal numbers only
+unindexed points) are refused the same way. Each is an internal failure:
+it means the two walks disagree, which their shared leaves and numbering
+are meant to rule out, so `apply` returns `Result` and never skips. The sound pairing's relation is the
+result's relation, since the copy keeps every location, so nothing is
+paired again. The result is a mutable `ChatFile`; `validate_construction`
+admits it. What a proposal numbers (its opening, then its region's end when
+closed) is stated once, `IndexProposal::marks()`, and read by the pairing,
+the splice and this writer alike; utterances are numbered through
+`ChatFile::utterances_mut`, the mutable twin of the `utterances` the
+collection enumerates.
+
 ### Reading a region's words
 
 `OverlapQuery::region_content(opening)` returns the spoken content of the
@@ -297,6 +371,22 @@ point's `(UtteranceIdx, PointWithin)` with the opening's and the closing
 end's. Neither counts points itself, so they cannot disagree about which
 mark is which. The reader's state is a phase (before the opening, inside the
 region, past its end), not a flag.
+
+## Follow-ups
+
+- **One walk definition for reading and writing points.** The writer finds
+  points by the mutable twin of the collection's walk, so the two must agree
+  and the writer refuses when they do not (`IndexWriteFailure`). The
+  principled form makes disagreement unrepresentable: either one walk
+  definition generic over shared and mutable access, or a structural
+  `PointAddress` (utterance, content path, position within a word) recorded
+  at collection and resolved by an addressed mutable accessor on the
+  utterance, so writing is a lookup and not a second walk.
+- **One implication type.** `Implication` and `AdmittedImplication` differ
+  only in `FileAsWritten`, which an admitted document cannot reach. They
+  could be one type generic over the document's `AsWrittenState`, with the
+  `FileAsWritten` case uninhabited for `Admitted`. The tell is the unused
+  `_all_as_written` parameter of `Admitted`'s `conclude`.
 
 ## `chatter inspect overlaps`
 

@@ -4,22 +4,22 @@ use super::*;
 use talkbank_model::alignment::helpers::{WordItem, WordItemMut, walk_words, walk_words_mut};
 use talkbank_model::model::{
     Line, ParseHealthState, WordCategory, WordCompoundMarker, WordContent, WordContents,
+    WrittenWordRefusal,
 };
 use talkbank_model::{ErrorCode, ErrorCollector, RuleSelection};
 
 /// An imported draft is not proof of valid CA omission structure. Exercise
 /// deletion and typed component substitution without reparsing its CHAT output.
-/// Guards: Imported omission edits require actual structure validation while preserving rejected
-///   content
+/// Guards: An imported CA omission edited into a shape one pair of parentheses cannot write (no
+///   text, a shortening, a join beside it) is refused by the word's constructor rather than
+///   silently normalized, and the unedited control survives JSON and validates unchanged
 /// Kind: boundary
 /// Not a type: The closed Edit variant owns its actual source-derived shortening or compound
 ///   payload and determines the expected construction result. JSON is explicit raw draft admission.
-///   Both construction policies consume their owned candidate and retain an accepted or rejected
-///   model. Immutable seed bytes are encoded once for all five edits.  Five source-derived raw
-///   component edits through both structure/alignment policies must retain exact E212 refusal or
-///   unchanged legal semantics. Construction must not silently erase unsupported components. Native
-///   parse admission cannot certify deliberately edited JSON inputs; the raw JSON edge remains open
-///   to these exact byte structures.
+///   Immutable seed bytes are encoded once for all five edits. Four source-derived component edits
+///   must be refused with `CaOmissionNotOneSpan` where the word is built, and the preserved word
+///   must round-trip through JSON into a valid model. Native parse admission cannot certify
+///   deliberately edited JSON inputs; the raw JSON edge remains open to these exact structures.
 /// State: [spec-registry-inputs]
 /// Concurrency: [spec-registry-inputs-isolation]
 #[test]
@@ -77,6 +77,7 @@ fn ca_omission_imports_require_checked_structure_without_silent_normalization() 
         )
         .expect("imported draft");
         let mut witnesses = 0;
+        let mut refused_edits = 0;
         for line in draft.lines_mut() {
             if let Line::Utterance(utterance) = line {
                 assert!(utterance.parse_health().is_unknown());
@@ -103,15 +104,39 @@ fn ca_omission_imports_require_checked_structure_without_silent_normalization() 
                                     content
                                 }
                             };
-                            *word = word.clone().with_content(
-                                WordContents::new(content).expect("each edit keeps runs delimited"),
-                            );
+                            let content =
+                                WordContents::new(content).expect("each edit keeps runs delimited");
+                            match (&edit, word.clone().with_content(content)) {
+                                (Edit::Preserve, Ok(edited)) => *word = edited,
+                                (
+                                    Edit::Delete
+                                    | Edit::ShorteningOnly(_)
+                                    | Edit::AppendShortening(_)
+                                    | Edit::AppendCompound(_),
+                                    Err(WrittenWordRefusal::CaOmissionNotOneSpan(_)),
+                                ) => refused_edits += 1,
+                                (_, outcome) => panic!("unexpected edit outcome: {outcome:?}"),
+                            }
                         }
                     },
                 );
             }
         }
         assert_eq!(witnesses, 1, "one spec-authored omission must be edited");
+        // An edit that leaves no single parenthesized body (no text, a
+        // shortening, a join beside it) has no CHAT that reads back as the
+        // word, so the word's constructor refuses it and it never reaches
+        // validation.
+        match edit {
+            Edit::Preserve => assert_eq!(refused_edits, 0),
+            Edit::Delete
+            | Edit::ShorteningOnly(_)
+            | Edit::AppendShortening(_)
+            | Edit::AppendCompound(_) => {
+                assert_eq!(refused_edits, 1);
+                continue;
+            }
+        }
         // Roundtrip the *edited* structure through JSON, not CHAT. Wire
         // acceptance remains draft admission and cannot restore parser proof.
         let wire = serde_json::to_string(&draft).expect("edited wire");
@@ -127,48 +152,21 @@ fn ca_omission_imports_require_checked_structure_without_silent_normalization() 
                 &errors,
                 TranscriptName::Anonymous,
             );
-            match edit {
-                Edit::Preserve => {
-                    let admitted = result.expect("legal spec control must be admitted");
-                    assert!(admitted.document().semantic_eq(&imported));
-                    assert!(
-                        admitted
-                            .document()
-                            .utterances()
-                            .all(|u| u.parse_health() == ParseHealthState::Constructed)
-                    );
-                    assert!(
-                        !errors
-                            .to_vec()
-                            .iter()
-                            .any(|e| e.code == ErrorCode::InvalidWordFormat)
-                    );
-                }
-                Edit::Delete
-                | Edit::ShorteningOnly(_)
-                | Edit::AppendShortening(_)
-                | Edit::AppendCompound(_) => {
-                    let refused = result.expect_err("invalid omission cannot establish validity");
-                    assert!(!refused.has_incomplete_parse());
-                    assert!(!refused.has_internal_failure());
-                    assert!(
-                        errors
-                            .to_vec()
-                            .iter()
-                            .any(|e| e.code == ErrorCode::InvalidWordFormat)
-                    );
-                    assert!(
-                        refused.document().semantic_eq(&imported),
-                        "do not silently normalize"
-                    );
-                    assert!(
-                        refused
-                            .document()
-                            .utterances()
-                            .all(|u| u.parse_health().is_unknown())
-                    );
-                }
-            }
+            // Only the preserved control reaches validation.
+            let admitted = result.expect("legal spec control must be admitted");
+            assert!(admitted.document().semantic_eq(&imported));
+            assert!(
+                admitted
+                    .document()
+                    .utterances()
+                    .all(|u| u.parse_health() == ParseHealthState::Constructed)
+            );
+            assert!(
+                !errors
+                    .to_vec()
+                    .iter()
+                    .any(|e| e.code == ErrorCode::InvalidWordFormat)
+            );
         }
     }
 }

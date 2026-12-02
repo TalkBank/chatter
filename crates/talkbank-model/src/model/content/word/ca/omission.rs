@@ -30,6 +30,43 @@
 use crate::alignment::helpers::{WordItemMut, walk_words_mut};
 use crate::model::{Word, WordCategory, WordContent};
 
+/// What a leaf can be in a CA omission word: the one decision both the
+/// normalization here (which shortening qualifies) and the word's admission
+/// ([`super::super::CaOmissionNotOneSpan`], which opened word the writer can
+/// write) read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::model::content::word) enum CaOmissionLeaf {
+    /// The parenthesized material, before it is opened.
+    Shortening,
+    /// Lexical material, which a CA omission holds only inside its
+    /// parentheses (text, a linkage, a join, a phonetic form).
+    Lexical,
+    /// A non-lexical marker, which may stand beside the parentheses
+    /// (`⌊(ja)`, `(a):`).
+    Beside,
+}
+
+impl CaOmissionLeaf {
+    pub(in crate::model::content::word) const fn of(leaf: &WordContent) -> Self {
+        match leaf {
+            WordContent::Shortening(_) => Self::Shortening,
+            WordContent::Text(_)
+            | WordContent::Phonetic(_)
+            | WordContent::CompoundMarker(_)
+            | WordContent::LinkageMarker(_) => Self::Lexical,
+            WordContent::OverlapPoint(_)
+            | WordContent::CAElement(_)
+            | WordContent::CADelimiter(_)
+            | WordContent::StressMarker(_)
+            | WordContent::Lengthening(_)
+            | WordContent::SyllablePause(_)
+            | WordContent::UnderlineBegin(_)
+            | WordContent::UnderlineEnd(_)
+            | WordContent::CliticBoundary(_) => Self::Beside,
+        }
+    }
+}
+
 /// One qualifying shortening in its original word, by its position. Only
 /// `inspect` constructs this; a second shortening or lexical content beside
 /// it refuses it.
@@ -47,27 +84,15 @@ impl CaOmission {
         }
         let mut found = None;
         for (index, item) in content.iter().enumerate() {
-            match item {
-                WordContent::Shortening(_) => {
+            match CaOmissionLeaf::of(item) {
+                CaOmissionLeaf::Shortening => {
                     if found.is_some() {
                         return None;
                     }
                     found = Some(Self { index });
                 }
-                WordContent::Text(_)
-                | WordContent::Phonetic(_)
-                | WordContent::CompoundMarker(_)
-                | WordContent::LinkageMarker(_) => return None,
-                // A non-lexical marker beside the shortening (`⌊(ja)`).
-                WordContent::OverlapPoint(_)
-                | WordContent::CAElement(_)
-                | WordContent::CADelimiter(_)
-                | WordContent::StressMarker(_)
-                | WordContent::Lengthening(_)
-                | WordContent::SyllablePause(_)
-                | WordContent::UnderlineBegin(_)
-                | WordContent::UnderlineEnd(_)
-                | WordContent::CliticBoundary(_) => {}
+                CaOmissionLeaf::Lexical => return None,
+                CaOmissionLeaf::Beside => {}
             }
         }
         found

@@ -226,17 +226,23 @@ impl<'main> ProjectedWorWord<'main> {
     /// keeps its `_` as a join item, never as text.
     pub(super) fn display_word(self) -> Word {
         let unlocated = crate::Location::Unlocated;
-        let main = self.word();
         // Spelling admission decided whether the word is a phonetic form.
-        if let Some(phonetic) = main.phonetic_leaf() {
-            return Word::from_marked_content(
-                unlocated,
-                crate::model::WordContents::single(phonetic.clone()),
-                None,
-                Some(crate::model::WordSuffix::Form(crate::model::FormType::U)),
-            );
+        let suffix = self
+            .word()
+            .phonetic_leaf()
+            .map(|_| crate::model::WordSuffix::Form(crate::model::FormType::U));
+        Word::from_glue_free(unlocated, self.display_spelling(), None, suffix)
+    }
+
+    /// The display word's leaves: one phonetic form, or text and joins.
+    pub(super) fn display_spelling(self) -> crate::model::content::word::GlueFreeContents {
+        let main = self.word();
+        match main.phonetic_leaf() {
+            Some(phonetic) => {
+                crate::model::content::word::GlueFreeContents::single(phonetic.clone())
+            }
+            None => display_contents(main),
         }
-        Word::from_marked_content(unlocated, display_contents(main), None, None)
     }
 }
 
@@ -439,10 +445,10 @@ impl<'main> WorMainTierProjection<'main> {
 /// each linkage join kept as its item, so the generated word reads back as
 /// these items. Runs are joined from the word's own admitted text, never
 /// built from a string.
-fn display_contents(word: &Word) -> crate::model::WordContents {
-    use crate::model::content::word::{LexicalContribution, WordLeaf};
+fn display_contents(word: &Word) -> crate::model::content::word::GlueFreeContents {
+    use crate::model::content::word::{LexicalContribution, TextAndJoins, WordLeaf};
     use crate::model::{ShorteningItem, WordContent};
-    let mut items = crate::model::WordContents::default();
+    let mut items = TextAndJoins::default();
     for part in word.lexical_parts() {
         match (part.leaf(), part.contribution()) {
             (
@@ -460,7 +466,7 @@ fn display_contents(word: &Word) -> crate::model::WordContents {
             ) => {}
         }
     }
-    items
+    items.finish()
 }
 
 /// The word a generated `%wor` writes for a timed main-tier `xxx`, `yyy`

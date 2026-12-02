@@ -19,7 +19,7 @@ use serde::Deserialize;
 use talkbank_derive::{SemanticEq, SpanShift};
 
 use super::body::WordBody;
-use super::category::WordCategory;
+use super::category::{PrefixCategory, TextWriting, WordCategory};
 use super::content::{WordContent, WordText};
 use super::form::FormType;
 use super::language::WordLanguageMarker;
@@ -27,7 +27,7 @@ use super::pos_tag::WordPosTag;
 use super::spelling::{SpellingConflict, WordSpelling};
 use super::suffix::WordSuffix;
 use super::untranscribed::UntranscribedStatus;
-use super::word_contents::WordContents;
+use super::word_contents::{GlueFreeContents, WordContents, WrittenWordRefusal};
 use super::written_body::WrittenWordBody;
 use crate::model::Bullet;
 
@@ -143,7 +143,13 @@ impl Word {
     /// Construct from explicit structured content. Surface spelling and cleaned
     /// text are derived from this single owner; no temporary lexical text is
     /// needed. This does not certify CHAT validity or require spoken material.
-    pub fn from_content(location: impl Into<crate::Location>, content: WordContents) -> Self {
+    ///
+    /// # Errors
+    /// [`WrittenWordRefusal`] as [`Self::from_marked_content`] refuses it.
+    pub fn from_content(
+        location: impl Into<crate::Location>,
+        content: WordContents,
+    ) -> Result<Self, WrittenWordRefusal> {
         Self::from_marked_content(location, content, None, None)
     }
 
@@ -153,41 +159,75 @@ impl Word {
     /// General builders can supply any model leaf and spelling admission
     /// checks those leaves against the marker. Parser producers can use
     /// [`Self::from_written_body`] with their already admitted pieces.
+    ///
+    /// # Errors
+    /// [`WrittenWordRefusal`] when, as a word of `category` writes it, the
+    /// leaves read back as another word: an unindexed overlap point directly
+    /// followed by text beginning with a digit the grammar would read as the
+    /// point's index, or a CA omission whose leaves are not one parenthesized
+    /// shortening body.
     pub fn from_marked_content(
         location: impl Into<crate::Location>,
         content: WordContents,
         category: Option<WordCategory>,
         suffix: Option<WordSuffix>,
+    ) -> Result<Self, WrittenWordRefusal> {
+        WrittenWordRefusal::find(&content, TextWriting::of(category.as_ref()))?;
+        Ok(Self::from_spelling(
+            location.into(),
+            WordSpelling::authored(content, suffix),
+            category,
+        ))
+    }
+
+    /// [`Self::from_marked_content`] for leaves no written form can glue
+    /// together, which therefore needs no refusal.
+    pub(crate) fn from_glue_free(
+        location: impl Into<crate::Location>,
+        content: GlueFreeContents,
+        category: Option<WordCategory>,
+        suffix: Option<WordSuffix>,
     ) -> Self {
         Self::from_spelling(
             location.into(),
-            WordSpelling::authored(content, suffix),
+            WordSpelling::authored(content.into_contents(), suffix),
             category,
         )
     }
 
     /// Construct from written pieces admitted by a producer. The pieces have
     /// no opaque phonetic leaf until the authored suffix selects that form.
+    ///
+    /// The category is one a prefix spells ([`PrefixCategory`]), never a CA
+    /// omission, so the pieces are written as they were appended and the
+    /// builder's checks are the whole admission.
     pub fn from_written_body(
         location: impl Into<crate::Location>,
         body: WrittenWordBody,
-        category: Option<WordCategory>,
+        category: Option<PrefixCategory>,
         suffix: Option<WordSuffix>,
     ) -> Self {
         Self::from_spelling(
             location.into(),
             WordSpelling::written(body, suffix),
-            category,
+            category.map(WordCategory::from),
         )
     }
 
+    /// A word read from JSON, admitted as [`Self::from_marked_content`]
+    /// admits one, with the category beside its content.
     pub(super) fn from_decoded_parts(
         location: crate::Location,
         content: WordContents,
         category: Option<WordCategory>,
         suffix: Option<WordSuffix>,
-    ) -> Self {
-        Self::from_spelling(location, WordSpelling::decoded(content, suffix), category)
+    ) -> Result<Self, WrittenWordRefusal> {
+        WrittenWordRefusal::find(&content, TextWriting::of(category.as_ref()))?;
+        Ok(Self::from_spelling(
+            location,
+            WordSpelling::decoded(content, suffix),
+            category,
+        ))
     }
 
     fn from_spelling(
@@ -213,6 +253,16 @@ impl Word {
     /// Returns the typed elements that make up this word.
     pub fn content(&self) -> &[WordContent] {
         self.body.content()
+    }
+
+    /// The CA overlap points inside this word (`butt⌈er⌉`), in content
+    /// order, lent for setting their indices: the overlap query's typed
+    /// writer is the caller. Unlike [`Self::replace_content`], which
+    /// re-admits a whole spelling, this changes nothing but the points.
+    pub(crate) fn overlap_points_mut(
+        &mut self,
+    ) -> impl Iterator<Item = &mut crate::model::OverlapPoint> {
+        self.body.overlap_points_mut()
     }
 
     /// This word's elements as an owned, admitted [`WordContents`], for
@@ -294,18 +344,29 @@ impl Word {
     ///
     /// Invalidates cached lexical text. Surface spelling is always derived
     /// from the current structure and needs no separate update.
-    #[must_use]
-    pub fn with_content(mut self, content: WordContents) -> Self {
-        self.replace_content(content);
-        self
+    ///
+    /// # Errors
+    /// [`WrittenWordRefusal`] as [`Self::replace_content`] refuses it.
+    pub fn with_content(mut self, content: WordContents) -> Result<Self, WrittenWordRefusal> {
+        self.replace_content(content)?;
+        Ok(self)
     }
 
     /// Replace complete typed content and invalidate derived lexical text.
     ///
     /// Build the replacement before calling this method; the word never
     /// exposes an intermediate empty content sequence during a rewrite.
-    pub fn replace_content(&mut self, content: WordContents) {
+    ///
+    /// # Errors
+    /// [`WrittenWordRefusal`] when, as this word's category writes it, the
+    /// content would read back as another word (see
+    /// [`Self::from_marked_content`]). A CA omission word's own leaves
+    /// ([`Self::contents`]) are admitted back into a CA omission word, never
+    /// into a word that writes them bare.
+    pub fn replace_content(&mut self, content: WordContents) -> Result<(), WrittenWordRefusal> {
+        WrittenWordRefusal::find(&content, TextWriting::of(self.category()))?;
         self.body.replace(content);
+        Ok(())
     }
 
     /// Remove an existing word-level language marker during a tier rewrite.
@@ -369,6 +430,13 @@ impl Word {
         super::WordLexicalParts::new(self.content())
     }
 
+    /// Replace the content with leaves no written form glues together (a
+    /// `%wor` display spelling, a redaction's letters): no refusal is
+    /// possible, whatever this word's category.
+    pub fn replace_glue_free(&mut self, content: GlueFreeContents) {
+        self.body.replace(content.into_contents());
+    }
+
     /// Replaces content with one plain-text segment.
     ///
     /// Used by ASR-postprocess pipelines when substituting a word with a
@@ -383,7 +451,8 @@ impl Word {
     /// }
     /// ```
     pub fn replace_simple_text(&mut self, text: WordText) {
-        self.replace_content(WordContents::single(WordContent::Text(text)));
+        // One leaf has nothing before it to be read as part of.
+        self.replace_glue_free(GlueFreeContents::single(WordContent::Text(text)));
     }
 
     /// Serializes this word to an owned CHAT string.
@@ -515,7 +584,7 @@ mod tests {
                 WordContents::single(WordContent::Text(WordText::new("word")?)),
                 None,
                 Some(WordSuffix::Form(FormType::Undeclared(payload.to_owned()))),
-            );
+            )?;
             let wire = serde_json::to_value(word)?;
             let readback: Word = serde_json::from_value(wire)?;
             let errors = crate::ErrorCollector::new();
@@ -577,7 +646,7 @@ mod tests {
         assert_eq!(edited.cleaned_text(), "old");
         edited.replace_content(WordContents::single(WordContent::Text(WordText::from(
             crate::word_text!("whole"),
-        ))));
+        ))))?;
         assert_eq!(edited.cleaned_text(), "whole");
 
         edited.replace_simple_text(WordText::from(crate::word_text!("XXX")));
@@ -594,7 +663,7 @@ mod tests {
             WordContents::single(WordContent::Text(WordText::from(crate::word_text!("tʃɛ")))),
             None,
             Some(WordSuffix::Form(FormType::U)),
-        );
+        )?;
         assert_eq!(phonetic.cleaned_text(), "tʃɛ");
         phonetic.replace_simple_text(WordText::from(crate::word_text!("ŋa")));
         assert_eq!(phonetic.cleaned_text(), "ŋa");

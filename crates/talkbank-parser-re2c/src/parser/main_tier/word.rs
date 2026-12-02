@@ -40,7 +40,9 @@ pub fn rich_word<'tokens, 'a: 'tokens>(
 pub(crate) fn standalone_word<'tokens, 'a: 'tokens>(
     source: SourceText<'a>,
 ) -> impl Parser<'tokens, Tokens<'tokens, 'a>, talkbank_model::Word, Faulted> + Clone {
-    unannotated_word(source).map(|word| crate::convert::word_from_parsed(&word))
+    unannotated_word(source).try_map(|word, span| {
+        crate::convert::word_from_parsed_or_fault(&word).map_err(|_| TokenFault::at(span))
+    })
 }
 
 /// Parse lexical word syntax only; suffix admission belongs to `rich_word`.

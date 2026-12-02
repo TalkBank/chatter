@@ -18,11 +18,11 @@ use super::{
     ProposalMark, TopEnd, TopId, TopOpening,
 };
 use crate::Location;
-use crate::alignment::helpers::{ContentItem, walk_content};
+use crate::alignment::helpers::{ContentItem, ContentItemMut, walk_content, walk_content_mut};
 use crate::indices::UtteranceIdx;
 use crate::model::{
     BulletState, ChatFile, Event, OtherSpokenEvent, OverlapIndex, OverlapPoint, OverlapPointKind,
-    SpeakerCode, Utterance, Word, WordContent, WrittenTiming,
+    SpeakerCode, Utterance, UtteranceContent, Word, WordContent, WrittenTiming,
 };
 
 /// One overlap point as the closing phase reads it, in document order. The
@@ -167,6 +167,62 @@ impl Numbering {
         self.0 += word_points(word).count();
         Walked::Word(NumberedWord { word, first })
     }
+
+    /// Lend a word's points mutably, numbered as [`Self::word`] numbers
+    /// them: from the next number, in the word's content order. A word with
+    /// no point is not lent at all, so its derived text is kept.
+    fn word_points_mut(
+        &mut self,
+        word: &mut Word,
+        f: &mut impl FnMut(PointWithin, &mut OverlapPoint),
+    ) {
+        if word_points(word).next().is_none() {
+            return;
+        }
+        for point in word.overlap_points_mut() {
+            f(self.point(), point);
+        }
+    }
+}
+
+/// Walk one utterance's main-tier content in document order, lending each
+/// overlap point mutably with the number [`walk_utterance`] gives it: the
+/// typed index writer's walk ([`super::SoundPairing::apply`]).
+///
+/// It is that walk's mutable twin, not a second numbering: the leaves come
+/// from [`walk_content_mut`], which visits exactly the leaves
+/// [`walk_content`] visits in the same order, and the numbers from the same
+/// [`Numbering`], one per point standing alone and one per point inside a
+/// word, in the word's content order. A replaced word lends its spoken word,
+/// never the replacement, as the collection reads it.
+pub(super) fn walk_utterance_points_mut(
+    content: &mut [UtteranceContent],
+    f: &mut impl FnMut(PointWithin, &mut OverlapPoint),
+) {
+    let mut numbering = Numbering(0);
+    walk_content_mut(content, None, &mut |item| match item {
+        ContentItemMut::OverlapPoint(point) => f(numbering.point(), point),
+        ContentItemMut::Word(word) => numbering.word_points_mut(word, f),
+        ContentItemMut::ReplacedWord(replaced) => {
+            numbering.word_points_mut(&mut replaced.word, f);
+        }
+        ContentItemMut::Event(_)
+        | ContentItemMut::OtherSpokenEvent(_)
+        | ContentItemMut::Separator(_)
+        | ContentItemMut::Pause(_)
+        | ContentItemMut::Action(_)
+        | ContentItemMut::Freecode(_)
+        | ContentItemMut::OrphanAnnotation(_)
+        | ContentItemMut::Unreadable(_)
+        | ContentItemMut::InternalBullet(_)
+        | ContentItemMut::LongFeatureBegin(_)
+        | ContentItemMut::LongFeatureEnd(_)
+        | ContentItemMut::UnderlineBegin(_)
+        | ContentItemMut::UnderlineEnd(_)
+        | ContentItemMut::NonvocalBegin(_)
+        | ContentItemMut::NonvocalEnd(_)
+        | ContentItemMut::NonvocalSimple(_) => {}
+    });
 }
 
 /// Walk one utterance's main-tier content in document order, numbering its

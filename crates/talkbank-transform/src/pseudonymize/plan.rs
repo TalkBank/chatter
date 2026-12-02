@@ -274,7 +274,7 @@ fn assess_word<'input>(
             }
             match plan
                 .source_edits(input.parsed_source())
-                .map(|edits| (plan.apply(), edits))
+                .and_then(|edits| plan.apply().map(|proposed| (proposed, edits)))
             {
                 Ok((proposed, edits)) => result.previews.push(WordPreview {
                     location,

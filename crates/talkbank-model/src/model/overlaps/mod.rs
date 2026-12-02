@@ -51,11 +51,14 @@
 //! collection and pairing. Findings ([`OverlapFinding`]) are classified
 //! once, by [`FileOverlaps::findings`], for validation and for that answer;
 //! [`PairingAnswer::sound`] turns an answer with no error finding into the
-//! [`SoundPairing`] a writer of the indices takes, and an answer with one
-//! into an [`UnsoundPairing`] whose [`Implication`] says what to do next:
-//! withdraw the proposals whose marks the error findings are on, or stop
-//! because the file itself is wrong, or know that the proposals broke a
-//! written mark ([`UnsoundPairing::implication`]). [`OverlapQuery::region_content`]
+//! [`SoundPairing`] a writer of the indices takes ([`SoundPairing::apply`]
+//! writes them into the model), and an answer with one into an
+//! [`UnsoundPairing`] whose implication says what to do next: withdraw the
+//! proposals the error findings are tied to, or stop because the file
+//! itself is wrong, or know that the proposals broke a written mark
+//! ([`UnsoundPairing::implication`]). Over a file validation admitted the
+//! file cannot be wrong as written, and the implication's type
+//! ([`AdmittedImplication`]) has no such case. [`OverlapQuery::region_content`]
 //! reads the words and events of one region from the model, finding its
 //! marks by the same walk that numbers them for the collection.
 //!
@@ -69,6 +72,7 @@
 //! bottom marks. A speaker's successive bottoms answer tops in document
 //! order. One top may be answered by several speakers (1:N).
 
+mod apply;
 mod closings;
 mod collect;
 mod findings;
@@ -77,10 +81,12 @@ mod query;
 mod region;
 mod turns;
 
+pub use apply::{IndexWriteFailure, IndexedChatFile};
 pub use findings::{OverlapErrorFinding, OverlapFinding};
 pub use query::{
-    FindingMark, Implication, IndexProposal, IndexProposals, OverlapDocument, OverlapQuery,
-    PairingAnswer, ProposalError, ProposalMark, SoundPairing, UnsoundPairing,
+    Admitted, AdmittedImplication, AsWrittenState, FindingMark, Implication, IndexProposal,
+    IndexProposals, OverlapDocument, OverlapFile, OverlapQuery, PairingAnswer, ProposalError,
+    ProposalMark, SoundPairing, Unchecked, UnsoundPairing,
 };
 pub use region::{RegionContent, RegionExtent, RegionItem};
 
@@ -109,7 +115,7 @@ pub struct DocumentOrder(usize);
 /// order the shared walk yields them; only that walk numbers one. With the
 /// utterance it finds the point again in the model without a source
 /// location.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct PointWithin(usize);
 
 /// The facts every overlap point in the relation carries.
@@ -711,6 +717,23 @@ impl EndFault {
             Self::WrongSide { .. } => "wrong_side",
             Self::WrongIndex { .. } => "wrong_index",
             Self::MissingIndex(_) => "missing_index",
+        }
+    }
+
+    /// The opening of the end's own side the end failed to match, when the
+    /// evidence names one: the only numbered candidate of a bare end
+    /// (`MissingIndex` with `Unique`), or the latest open region of a
+    /// numbered end's side (`WrongIndex`). `WrongSide` names a region of the
+    /// other side, which decides nothing about whether this end closes one
+    /// of its own, so it is not here; [`Self::related_opening`] includes it.
+    #[must_use]
+    pub const fn own_side_opening(self) -> Option<OpeningId> {
+        match self {
+            Self::WrongIndex { open }
+            | Self::MissingIndex(RequiredCloseIndex::Unique { open, .. }) => Some(open),
+            Self::WrongSide { .. }
+            | Self::NoOpenRegion
+            | Self::MissingIndex(RequiredCloseIndex::Ambiguous) => None,
         }
     }
 

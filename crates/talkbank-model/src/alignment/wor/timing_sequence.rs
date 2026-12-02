@@ -8,7 +8,7 @@ use super::{
     WorDurationMs, WorMediaOffsetMs, WorRecordedInterval, WorSlotIndex, WorSlotMembershipPolicy,
     WorSlotTiming, WorSourceContent, WorUntranscribedStretch,
 };
-use crate::model::{NonEmptyVec, WorTier, Word};
+use crate::model::{MediaTiming, NonEmptyVec, WorTier, Word};
 
 /// Result of checking whether a count-matched `%wor` sequence can supply complete
 /// positive word timing and a location hull.
@@ -193,7 +193,9 @@ impl<'main> CompleteWorTimings<'main> {
 #[derive(Debug, PartialEq)]
 pub struct CompleteWorTimingSlot<'main> {
     main_slot: super::projection::ProjectedWorWord<'main>,
-    timing: WorRecordedInterval,
+    /// The slot's interval, admitted by assessment: positive by its type,
+    /// so neither [`Self::duration`] nor a hull over slots re-checks it.
+    interval: MediaTiming,
 }
 
 impl<'main> CompleteWorTimingSlot<'main> {
@@ -215,16 +217,25 @@ impl<'main> CompleteWorTimingSlot<'main> {
         self.main_word().cleaned_text()
     }
 
-    /// Positive `%wor` timing observation.
+    /// Positive `%wor` timing observation, as its offsets.
     #[must_use]
     pub const fn timing(&self) -> WorRecordedInterval {
-        self.timing
+        WorRecordedInterval::of_admitted(self.interval)
     }
 
-    /// Positive duration derived from this complete interval.
+    /// The slot's admitted interval: what a consumer folds into a hull
+    /// ([`MediaTiming::hull`]) or writes as a bullet
+    /// ([`crate::model::Bullet::from_timing`]).
+    #[must_use]
+    pub const fn interval(&self) -> MediaTiming {
+        self.interval
+    }
+
+    /// Positive duration of this complete interval, read from the admitted
+    /// interval rather than computed by subtraction.
     #[must_use]
     pub const fn duration(&self) -> WorDurationMs {
-        WorDurationMs(self.timing.end.0 - self.timing.start.0)
+        WorDurationMs(self.interval.duration_ms().get())
     }
 }
 
@@ -284,11 +295,11 @@ pub fn assess_wor_timing_sequence(
     };
 
     let completed = first.and_then(|(first_index, first)| {
-        let mut previous = (first_index, first.timing);
+        let mut previous = (first_index, first.timing());
         let following = assessed.len();
         let mut hull = WorTimingHull {
-            start: first.timing.start,
-            end: first.timing.end,
+            start: first.timing().start,
+            end: first.timing().end,
         };
         let mut slots = CompleteWorTimingSlots {
             first,
@@ -298,10 +309,11 @@ pub fn assess_wor_timing_sequence(
 
         for next in assessed.by_ref() {
             let (index, slot) = next?;
-            adjacencies.push(wor_adjacency(previous.0, previous.1, index, slot.timing));
-            hull.start = hull.start.min(slot.timing.start);
-            hull.end = hull.end.max(slot.timing.end);
-            previous = (index, slot.timing);
+            let timing = slot.timing();
+            adjacencies.push(wor_adjacency(previous.0, previous.1, index, timing));
+            hull.start = hull.start.min(timing.start);
+            hull.end = hull.end.max(timing.end);
+            previous = (index, timing);
             slots.following.push(slot);
         }
 
@@ -336,18 +348,19 @@ fn assess_wor_timing_slot(
         return Err(WorTimingSequenceIssue::Unaligned { slot: index });
     };
 
-    if !interval.is_positive() {
-        return Err(WorTimingSequenceIssue::NonPositiveInterval {
+    // Admission is the positivity check: the slot keeps the admitted
+    // interval, so nothing after it compares the offsets again.
+    match interval.admit() {
+        Ok(interval) => Ok(CompleteWorTimingSlot {
+            main_slot: slot.main_slot,
+            interval,
+        }),
+        Err(_) => Err(WorTimingSequenceIssue::NonPositiveInterval {
             slot: index,
             start: interval.start,
             end: interval.end,
-        });
+        }),
     }
-
-    Ok(CompleteWorTimingSlot {
-        main_slot: slot.main_slot,
-        timing: interval,
-    })
 }
 
 fn wor_adjacency(

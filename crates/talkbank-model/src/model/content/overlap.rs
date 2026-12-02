@@ -228,6 +228,18 @@ impl OverlapIndex {
     }
 }
 
+/// Whether `character`, written directly after an overlap point's glyph, is
+/// read as that point's index: the digits `1` to `9` (`overlap_point` in
+/// grammar.js, `[⌈⌉⌊⌋][1-9]?`, and `w_overlap` in lexer.re). `1` is
+/// included though no index is 1: both parsers read it as one and report
+/// E373. So a written point is never followed by such a digit unless the
+/// digit is its index, and a model whose unindexed point is directly followed
+/// by one would read back as another model.
+#[must_use]
+pub const fn is_overlap_index_digit(character: char) -> bool {
+    matches!(character, '1'..='9')
+}
+
 impl<'de> Deserialize<'de> for OverlapIndex {
     /// Wire input crosses the same range-checked admission.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -288,15 +300,19 @@ impl OverlapSpelling {
             _ => return None,
         };
         let glyph_len = glyph.len_utf8();
-        Some(match source.as_bytes().get(glyph_len) {
-            Some(&digit @ b'1'..=b'9') => {
-                OverlapIndex::new(u32::from(digit - b'0')).map(|index| Self {
-                    kind,
-                    index: Some(index),
-                    byte_len: glyph_len + 1,
-                })
-            }
-            Some(_) | None => Ok(Self {
+        // The one definition of a digit the point takes as its index.
+        let digit = source[glyph_len..]
+            .chars()
+            .next()
+            .filter(|&next| is_overlap_index_digit(next))
+            .and_then(|next| next.to_digit(10));
+        Some(match digit {
+            Some(digit) => OverlapIndex::new(digit).map(|index| Self {
+                kind,
+                index: Some(index),
+                byte_len: glyph_len + 1,
+            }),
+            None => Ok(Self {
                 kind,
                 index: None,
                 byte_len: glyph_len,

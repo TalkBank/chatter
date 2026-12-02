@@ -54,7 +54,7 @@ pub use authored_role::{
 };
 pub use ca::{CADelimiter, CADelimiterType, CAElement, CAElementType, NotationFamily};
 pub(crate) use category::WordRole;
-pub use category::{WordCategory, WordMaterial};
+pub use category::{PrefixCategory, WordCategory, WordMaterial};
 pub use content::{
     ShorteningItem, ShorteningMarker, UnderlineMarker, WordCliticBoundary, WordCompoundMarker,
     WordContent, WordLengthening, WordLinkageMarker, WordPhonetic, WordShortening,
@@ -74,7 +74,11 @@ pub use pos_tag::{InvalidWordPosTag, WordPosTag};
 pub use stretch::UntranscribedStretch;
 pub use suffix::{ConflictingWordSuffixes, WordSuffix};
 pub use untranscribed::{MarkerSpelling, UntranscribedStatus};
-pub use word_contents::{AdjacentRunLeaves, LeafRun, WordContents};
+pub(crate) use word_contents::TextAndJoins;
+pub use word_contents::{
+    AdjacentRunLeaves, CaOmissionNotOneSpan, GlueFreeContents, IndexDigitAfterPoint, LeafRun,
+    WordContents, WrittenWordRefusal,
+};
 pub use word_type::Word;
 pub use written_body::{
     WrittenBodyWithoutText, WrittenSegment, WrittenWordBody, WrittenWordBodyBuilder,

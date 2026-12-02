@@ -96,12 +96,12 @@ fn run_word_validation(
 /// State: none
 /// Concurrency: none
 #[test]
-fn test_e253_empty_word_content_list() {
+fn test_e253_empty_word_content_list() -> Result<(), crate::model::WrittenWordRefusal> {
     let word = Word::new(
         crate::Location::Unlocated,
         crate::WordText::from(crate::word_text!("test")),
     )
-    .with_content(WordContents::default());
+    .with_content(WordContents::default())?;
     let errors = run_word_validation(
         &word,
         None,
@@ -113,6 +113,7 @@ fn test_e253_empty_word_content_list() {
         errors.iter().any(|e| e.code.as_str() == "E253"),
         "Expected E253 error for empty word content list, got: {errors:#?}"
     );
+    Ok(())
 }
 
 /// Deserialization admits empty text; validation must reject both textual

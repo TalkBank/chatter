@@ -111,6 +111,22 @@ impl Bullet {
         }
     }
 
+    /// Build an authoritative bullet from an admitted interval.
+    ///
+    /// The interval was admitted, so the bullet written from it is never
+    /// empty or backward; a caller holding a [`crate::model::MediaTiming`]
+    /// never splits it back into two integers to build a bullet.
+    pub fn from_timing(
+        location: impl Into<crate::Location>,
+        timing: crate::model::MediaTiming,
+    ) -> Self {
+        Self {
+            timing: timing.written(),
+            location: location.into(),
+            source: BulletSource::Authoritative,
+        }
+    }
+
     /// Build a provisional UTR hint bullet.
     ///
     /// UTR sets this before FA runs to mark the audio window for grouping.

@@ -955,7 +955,9 @@ mod tests {
                 Some(&mut replaced.word)
             })
             .expect("the authored replacement");
-        original.replace_content(WordContents::default());
+        original
+            .replace_content(WordContents::default())
+            .expect("an empty sequence holds no overlap point");
 
         for domain in [PositionalDomain::Pho, PositionalDomain::Sin] {
             let result = extract_words(&chat, domain);

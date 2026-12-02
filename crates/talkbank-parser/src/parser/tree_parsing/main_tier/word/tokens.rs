@@ -9,7 +9,7 @@ use crate::generated_views::{
 };
 use crate::parser::node_span::span_of;
 use crate::parser::typed_cst::BoundKind;
-use talkbank_model::content::word::{FormMarkerPayload, FormType, WordCategory, WordPosTag};
+use talkbank_model::content::word::{FormMarkerPayload, FormType, PrefixCategory, WordPosTag};
 
 /// A closed association between a generated token kind and its leading marker.
 /// Neither the source, marker nor diagnostic label is supplied independently.
@@ -48,11 +48,11 @@ fn after_marker<'tree, 'source, T: MarkedToken<'tree>>(
 pub(super) fn word_category<'tree>(
     token: SourceBound<'tree, '_, WordPrefixNode<'tree>>,
     errors: &impl ErrorSink,
-) -> Option<WordCategory> {
+) -> Option<PrefixCategory> {
     match token.text() {
-        "&-" => Some(WordCategory::Filler),
-        "&~" => Some(WordCategory::Nonword),
-        "&+" => Some(WordCategory::PhonologicalFragment),
+        "&-" => Some(PrefixCategory::Filler),
+        "&~" => Some(PrefixCategory::Nonword),
+        "&+" => Some(PrefixCategory::PhonologicalFragment),
         other => {
             report_tree_shape(
                 token.raw_node(),

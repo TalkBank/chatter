@@ -628,6 +628,34 @@ validation of the completed edit (`admit()` then `validated`) yields something
 writable again. Retain the source-admission carrier described above when the
 requirement is unchanged original bytes; it writes the source, not the model.
 
+## Building a transcript from model nodes
+
+A converter from another format builds a transcript with
+`talkbank_transform::build_chat`. Give each utterance's main tier as model
+nodes (`MainTierInput::Typed(TypedMainTier)`), never as CHAT text: the nodes
+come from the model's admitting constructors, the builder applies what the
+parser applies to a main tier it reads, and `validate_construction` admits
+the file. The body is one ordered list of utterances and `@Comment` lines
+(`BodyItem`). An utterance's speaker is a `MainTierSpeaker`
+(`MainTierSpeaker::admit`), and its `[- code]` precode and timing are typed
+fields of its `UtteranceDesc`; the precode names a secondary language the
+description declares, never the primary one. `build_chat` consumes the
+description, so its nodes move into the file. `MainTierInput::Text` remains
+for a caller that holds CHAT text; blank text is refused, so omit the body
+item instead.
+
+```rust,ignore
+{{#include ../../../../crates/talkbank-transform/tests/integration/book_library_usage_examples.rs:book_build_typed}}
+```
+
+A converter that writes CA overlap marks unindexed asks the overlap query
+which of its sets need an index (`OverlapQuery::of(&file)`,
+`IndexProposals::new(..).pair().sound()`), then writes the indices into the
+model with `SoundPairing::apply()`, which returns the indexed file or an
+internal `IndexWriteFailure` (never a file missing an index), and validates
+the result. See
+[Overlap Pairing](../../architecture/overlap-pairing.md#writing-the-indices-into-the-model).
+
 ## Serializing to JSON
 
 Model JSON describes valid transcripts only. The one writer,

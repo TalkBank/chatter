@@ -46,6 +46,11 @@ refused, where it used to be admitted and written out as other syntax.
 - `WordTextRefusal::Delimiter(char)` and `WordTextRefusal::Backslash` are
   replaced by `WordTextRefusal::Reserved(char)`; `Empty` and `Join(Join)`
   are unchanged. Update exhaustive matches.
+- Text whose first character is `0` is refused with the new
+  `WordTextRefusal::Start(char)`: no word segment begins with the omission
+  prefix, so `0ab` read back as the omission of `ab`. Build an omitted word
+  as a word of category `WordCategory::Omission` with text `ab`. Add the
+  `Start` arm to exhaustive matches.
 - `LexicalPart` and `LexicalPartRefusal` are removed: `Word::joined` takes
   `WrittenWordText` parts, which now refuse everything `LexicalPart` did.
 - A `@u` word's phonetic text (`tʃɛ:`) is `WordContent::Phonetic`, never
@@ -53,6 +58,32 @@ refused, where it used to be admitted and written out as other syntax.
 - Split multi-word text into words before building (`"F B I"` is three
   words, or one word `F_B_I`), and turn punctuation into its own construct
   (a terminator, a separator, a group).
+
+## A word cannot hold a leaf its written form would absorb
+
+A lengthening is now a run (`LeafRun::Lengthening`): two adjacent
+lengthenings are refused with `AdjacentRunLeaves`; state one with
+`WordLengthening::with_count`. Text or a phonetic form beginning with `1` to
+`9` directly after an unindexed overlap point is refused with
+`IndexDigitAfterPoint` by the word's constructors, which know how the word's
+category writes its text (a CA omission writes its body in parentheses). A
+CA omission's leaves must be what one pair of parentheses writes: text and
+linkage inside, only non-lexical marks beside (`CaOmissionNotOneSpan`).
+Give the point its index (`⌈2` then `er`) or put a letter first.
+
+| Before | After |
+| --- | --- |
+| `Word::from_content(loc, c)`, `Word::from_marked_content(..)` | `...?`, refusing `WrittenWordRefusal` (`IndexDigitAfterPoint`, or `CaOmissionNotOneSpan` for a CA omission that is not one parenthesized shortening body with only non-lexical marks beside it) |
+| `word.with_content(c)`, `word.replace_content(c)` | `...?`, refusing `WrittenWordRefusal` as the word's own category writes `c` |
+| `Word::from_written_body(loc, body, Some(WordCategory::Filler), ..)` | `Some(PrefixCategory::Filler)`: a prefix category, never a CA omission; `WordCategory::from` converts |
+| `WordContents::as_written(leaves)` | `WordContents::as_written(leaves)?`, refusing two adjacent lengthenings (`AdjacentRunLeaves`) |
+| `content.map_runs(\|t\| WordText::from(..), \|p\| WordPhonetic::from(..), ..)` then `word.replace_content(..)` | closures return `AsciiLowercaseText`; the result is `GlueFreeContents`, put into the word with `word.replace_glue_free(..)` |
+| `matched.main_display_words()` then `word.replace_content(display.contents())` | `matched.main_display_spellings()` then `word.replace_glue_free(spelling)` |
+| `builder.push_text(text)`, `builder.push_lengthening(l)` | `...?` (`IndexDigitAfterPoint`, `AdjacentRunLeaves`) |
+| exhaustive `match` on `LeafRun` or `WordRefusal` | add `LeafRun::Lengthening`, `WordRefusal::IndexDigitAfterOverlap` and `AdjacentLengthenings` |
+
+Word JSON carrying such a sequence is refused; the refusal is the
+deserialization error's message.
 
 ## A bracketed construct encloses at least one item
 
@@ -343,8 +374,29 @@ converter makes next:
   proposal set can be sound.
 
 `UnsoundPairing::attributed_errors()` yields each error finding with its
-`FindingMark`: `Proposed(ProposalMark)` (`Opening(id)` or `Closing(id)`) or
-`Written`. `UnsoundPairing::errors()` now yields `OverlapErrorFinding`
+`FindingMark`: `Proposed(ProposalMark)` (`Opening(id)` or `Closing(id)`),
+`NamesProposal(id)` (an E348 on a written end whose fault, a bare end with
+one numbered candidate or a numbered end of another index, names an
+opening a proposal numbered; it implicates that proposal), or `Written`.
+`FindingMark::proposal()` gives the proposal a finding is tied to, if any;
+use it instead of matching the variants.
+
+What an unsound answer can imply depends on the queried document.
+`OverlapDocument` has an associated type `AsWritten` and lends its file
+through `overlap_file()`, which replaces `chat_file()`:
+
+| Before | After |
+| --- | --- |
+| `impl OverlapDocument for T { fn chat_file(&self) -> &ChatFile { .. } }` | `impl OverlapDocument for T { type AsWritten = Unchecked; fn overlap_file(&self) -> OverlapFile<'_, Unchecked> { OverlapFile::unchecked(..) } }`, or `Admitted` with `OverlapFile::admitted(&valid_chat_file)` when `T` holds a `ValidChatFile` |
+| `unsound.implication()` over `AdmittedOverlapQuery`, matched as `Implication` | an `AdmittedImplication` (`Proposals(ids)` or `WrittenMarkBroken`): drop the `FileAsWritten` arm, which could never match there |
+| an E348 on a written end counted as `Written`, implying `FileAsWritten` or `WrittenMarkBroken` | `NamesProposal(id)` when its fault names a proposal's opening, implying `Proposals` |
+
+`OverlapQuery::of(&valid_chat_file)` is new and answers with
+`AdmittedImplication` too. `SoundPairing::apply()` writes a sound pairing
+into a copy of the queried file's model (`IndexedChatFile`), for a
+converter that builds nodes rather than text. It returns
+`Result<IndexedChatFile, IndexWriteFailure>`; the failure is internal (the
+writer refuses rather than skip a point it cannot find), so propagate it. `UnsoundPairing::errors()` now yields `OverlapErrorFinding`
 (`UnresolvedIndexed` or `StrayEnd`, with `code()`) instead of
 `OverlapFinding`: drop any W347 arm, which could never match there.
 `OverlapFinding::error()` narrows a finding to it, and
@@ -515,3 +567,36 @@ document order as a `MainTierBullet` (`Internal(&BulletState)` or
 `content.bullet` separately can fold over it instead. The bullet that times
 an utterance is still `Utterance::selected_media_bullet`, which reads only
 top-level internal bullets.
+
+## `build_chat` takes an ordered body and typed main tiers
+
+`TranscriptDescription` holds its body as `body: Vec<BodyItem>`, replacing
+`utterances: Vec<UtteranceDesc>` and `comments: Vec<CommentContent>`, and an
+`UtteranceDesc` gives its main tier as a closed `MainTierInput`:
+
+| Before | After |
+| --- | --- |
+| `utterances: vec![UtteranceDesc { speaker, text, comment: None, start_ms: None, end_ms: None, lang: None }]` | `body: vec![BodyItem::Utterance(UtteranceDesc::new(speaker, MainTierInput::Text(text)))]`, `speaker` a `MainTierSpeaker` from `MainTierSpeaker::admit(SpeakerCode::new(code))?` |
+| `build_chat(&desc)` | `build_chat(desc)`: the description is consumed; clone it first to build it twice |
+| blank `text`, skipped when nothing else was stated | refused with `UtteranceBuildError::BlankText`; leave the body item out |
+| `comments: vec![c]` (written at the end of the header block) | `BodyItem::Comment(c)` before the first utterance, written in the same place; place later ones between the utterances they belong between |
+| `start_ms: Some(a), end_ms: Some(b)` | `timing: Some(MediaTiming::try_new(a, b)?)` (or `.with_timing(..)`), an admitted interval; half a timing, or an empty or backward one, cannot be stated |
+| `lang: Some("spa".into())`, written only when it differed from the primary language | `language: Some(LanguageCode::new("spa")?)` (or `.with_language(..)`), a secondary language the description declares; the primary language is refused (`UtteranceBuildError::PrimaryLanguage`), as is an undeclared one (`UndeclaredLanguage`), so state no precode for the primary language |
+| a `[- code]` precode or terminal bullet in `text` plus `lang` or `start_ms`/`end_ms`, the field overwriting the text | refused with `UtteranceBuildError::StatedTwice`, naming `UtteranceFact::Language` or `Timing`; state each fact once |
+| CHAT text rendered from typed values, then parsed | `MainTierInput::Typed(TypedMainTier::new(content, terminator))` with `with_linkers` and `with_postcodes`, `content` a `NonEmptyVec<UtteranceContent>` built with the model's constructors |
+| `Err(BuildChatError::Build(message))` for an utterance | `Err(BuildChatError::Utterance { position, speaker, error })`, `speaker` a `MainTierSpeaker`, `error` an `UtteranceBuildError`: `TextRefused { diagnostics }`, `BlankText`, `StatedTwice(fact)` (`UtteranceFact::Language` or `Timing`), `PrimaryLanguage { language }`, `UndeclaredLanguage { language }` or `NeedsCaOption { location }` |
+
+The typed route applies what the fragment parser applies beyond reading
+characters (the `@Options` interpretation and the trailing-bullet rule), and
+`validate_construction` admits the built file exactly as before. A
+converter that rendered its typed values to text for `build_chat` can build
+the nodes instead and delete its text writers.
+
+## A complete `%wor` slot holds an admitted interval
+
+`CompleteWorTimingSlot::interval()` returns the slot's `MediaTiming`, and
+`WorRecordedInterval::admit()` admits any recorded pair. Use them instead
+of `WorRecordedInterval::is_positive`, which is removed: replace
+`interval.is_positive()` followed by reading the offsets with
+`interval.admit()`, then fold intervals with `MediaTiming::hull` and write
+a bullet with `Bullet::from_timing`.

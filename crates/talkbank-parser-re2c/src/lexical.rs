@@ -14,7 +14,7 @@
 
 use crate::token::{ByteRange, ColonTab, GemMarker, LabelGap, WordPrefix};
 use talkbank_model::Span;
-use talkbank_model::model::{GemKind, ParticipantGap, WordCategory, WrittenSeparator};
+use talkbank_model::model::{GemKind, ParticipantGap, PrefixCategory, WrittenSeparator};
 
 /// The model span of a range the lexer matched.
 pub(crate) const fn span(range: ByteRange) -> Span {
@@ -40,12 +40,12 @@ pub(crate) const fn participant_gap(gap: LabelGap) -> ParticipantGap {
 }
 
 /// The category of a word written with this prefix.
-pub(crate) const fn word_category(prefix: WordPrefix) -> WordCategory {
+pub(crate) const fn word_category(prefix: WordPrefix) -> PrefixCategory {
     match prefix {
-        WordPrefix::AmpersandDash => WordCategory::Filler,
-        WordPrefix::AmpersandTilde => WordCategory::Nonword,
-        WordPrefix::AmpersandPlus => WordCategory::PhonologicalFragment,
-        WordPrefix::Zero => WordCategory::Omission,
+        WordPrefix::AmpersandDash => PrefixCategory::Filler,
+        WordPrefix::AmpersandTilde => PrefixCategory::Nonword,
+        WordPrefix::AmpersandPlus => PrefixCategory::PhonologicalFragment,
+        WordPrefix::Zero => PrefixCategory::Omission,
     }
 }
 

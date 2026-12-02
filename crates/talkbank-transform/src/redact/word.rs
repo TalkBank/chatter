@@ -11,7 +11,7 @@
 //! cached cleaned text without a separate raw-spelling synchronization step.
 
 use talkbank_model::word_text;
-use talkbank_model::{Word, WordContents, WordPhonetic, WordShortening, WordText};
+use talkbank_model::{GlueFreeContents, Word, WordContents, WordShortening, WordText};
 
 use super::placeholder::{PlaceholderState, PlaceholderToken};
 
@@ -20,10 +20,10 @@ use super::placeholder::{PlaceholderState, PlaceholderToken};
 /// parentheses. A `@u` phonetic form is spoken content (it can encode a name
 /// phonetically), so it is replaced like text. Every marker is kept, so each
 /// redacted part stays a part of one word (`XXX_XXX`).
-fn redacted(content: &WordContents, placeholder: &PlaceholderToken) -> WordContents {
+fn redacted(content: &WordContents, placeholder: &PlaceholderToken) -> GlueFreeContents {
     content.map_runs(
-        |_| WordText::from(placeholder.letters().clone()),
-        |_| WordPhonetic::from(placeholder.text().clone()),
+        |_| placeholder.letters().clone(),
+        |_| placeholder.letters().clone(),
         |shortening| {
             WordShortening::single(
                 shortening.open().clone(),
@@ -44,7 +44,7 @@ pub(crate) fn sanitize_word(word: &mut Word, state: &mut PlaceholderState) {
     }
 
     let placeholder = PlaceholderToken::word(state.next());
-    word.replace_content(redacted(&word.contents(), &placeholder));
+    word.replace_glue_free(redacted(&word.contents(), &placeholder));
 }
 
 #[cfg(test)]

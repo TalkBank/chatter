@@ -119,12 +119,10 @@ pub(super) fn other_spoken_event<'tokens, 'a: 'tokens>(
                 return Err(TokenFault::at(span));
             }
             let location = talkbank_model::Span::new(prefix_span.start(), word_span.end());
+            let word = crate::convert::word_from_parsed_or_fault(&word)
+                .map_err(|_| TokenFault::at(span))?;
             Ok(ContentItem::OtherSpokenEvent(
-                talkbank_model::OtherSpokenEvent::new(
-                    location,
-                    prefix.text(),
-                    crate::convert::word_from_parsed(&word),
-                ),
+                talkbank_model::OtherSpokenEvent::new(location, prefix.text(), word),
             ))
         })
 }

@@ -29,6 +29,24 @@ function renderRust(categories) {
     ...categories.word_attached_symbols,
     ...categories.paired_stretch_symbols,
   ])];
+  // The first character of a segment also refuses the start-only class
+  // (\`0\`, the omission prefix), as grammar.js's WORD_SEGMENT_FIRST_RE and
+  // lexer.re's \`ws_first\` do.
+  const startForbidden = [...new Set([
+    ...categories.word_segment_forbidden_start_symbols,
+    ...categories.word_segment_forbidden_start_extra_symbols,
+    ...categories.word_segment_forbidden_common_symbols,
+    ...categories.word_attached_symbols,
+    ...categories.paired_stretch_symbols,
+  ])];
+  rows.push(`/// Registry character-class membership for the first character of a word
+/// segment: the class both parsers begin every segment with, which also
+/// refuses the omission prefix \`0\`.
+#[inline]
+#[must_use]
+pub const fn is_word_segment_start_char(character: char) -> bool {
+    !matches!(character, ${startForbidden.map(rustCharPattern).join(' | ')})
+}`);
   rows.push(`/// Registry character-class membership for continuation of a word segment.
 /// Source validity and nonempty segment admission belong to the parser.
 #[inline]
@@ -41,6 +59,13 @@ pub const fn is_word_segment_rest_char(character: char) -> bool {
   rows.push(`/// JSON Schema pattern for a character word text may not hold: the
 /// complement of [\`is_word_segment_rest_char\`].
 pub const WORD_SEGMENT_FORBIDDEN_PATTERN: &str = ${rustLiteral(`[${jsonSchemaClassBody(restForbidden)}]`)};`);
+  // Text beginning with a character only a segment's first position refuses
+  // (the omission prefix), so the schema states what
+  // \`is_word_segment_start_char\` adds to the class above.
+  rows.push(`/// JSON Schema pattern for word text beginning with a character a word
+/// segment may hold only after its first: what [\`is_word_segment_start_char\`]
+/// refuses beyond [\`WORD_SEGMENT_FORBIDDEN_PATTERN\`].
+pub const WORD_SEGMENT_FORBIDDEN_START_PATTERN: &str = ${rustLiteral(`^[${jsonSchemaClassBody(categories.word_segment_forbidden_start_extra_symbols)}]`)};`);
   const eventForbidden = [...new Set([
     ...categories.event_segment_forbidden_symbols,
     ...categories.event_segment_forbidden_common_symbols,

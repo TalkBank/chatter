@@ -8,12 +8,12 @@ use serde::Serialize;
 
 use crate::model::{WordContent, WriteChat};
 
-use super::category::WordCategory;
+use super::category::{TextWriting, WordCategory};
 use super::form::FormType;
 use super::language::WordLanguageMarker;
 use super::suffix::WordSuffix;
 use super::untranscribed::UntranscribedStatus;
-use super::word_contents::WordContents;
+use super::word_contents::{WordContents, parenthesized_span};
 use super::word_type::Word;
 use crate::model::Bullet;
 
@@ -140,19 +140,21 @@ impl WriteChat for Word {
             category.write_chat(w)?;
         }
 
-        let wrap_ca_omission = matches!(category, Some(WordCategory::CAOmission));
-
-        for item in self.content() {
-            // CA normalization replaces the single lexical shortening with
-            // Text while preserving neighboring markers. Only that lexical
-            // text belongs inside parentheses; moving an overlap/prosodic
-            // boundary inside would change its source spelling and grammar.
-            let wrap_text = wrap_ca_omission && matches!(item, WordContent::Text(_));
-            if wrap_text {
+        // CA normalization replaces the single lexical shortening with its
+        // body (text, and a `_` linkage between parts) while preserving
+        // neighbouring markers. That body, first text through last, is
+        // written inside one pair of parentheses (`⌈(all_right)`), as it was
+        // read; an overlap or prosodic mark outside it stays outside, and
+        // wrapping each text leaf on its own would write `(all)_(right)`,
+        // two shortenings. Admission reads the same span.
+        let content = self.content();
+        let span = parenthesized_span(content, TextWriting::of(category));
+        for (at, item) in content.iter().enumerate() {
+            if span.as_ref().is_some_and(|span| *span.start() == at) {
                 w.write_char('(')?;
             }
             item.write_chat(w)?;
-            if wrap_text {
+            if span.as_ref().is_some_and(|span| *span.end() == at) {
                 w.write_char(')')?;
             }
         }

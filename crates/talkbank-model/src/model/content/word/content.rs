@@ -243,6 +243,12 @@ pub enum WordTextRefusal {
     /// text by.
     #[error("word text cannot contain {0:?}: it is not a word-segment character")]
     Reserved(char),
+    /// The text begins with a character a word segment may hold only after
+    /// its first: the omission prefix `0`. Both parsers read `0ab` as the
+    /// omission of `ab`, never as word text, so a built word beginning with
+    /// it would be written as one thing and read back as another.
+    #[error("word text cannot begin with {0:?}: a word segment never starts with it")]
+    Start(char),
 }
 
 impl From<crate::model::EmptyText> for WordTextRefusal {
@@ -311,19 +317,54 @@ const fn admit_word_scalar(scalar: char) -> Result<(), WordTextRefusal> {
     })
 }
 
+/// The rule for the FIRST character of word text: it must be in the
+/// registry's word-segment start class
+/// ([`crate::generated::symbol_sets::is_word_segment_start_char`]), the class
+/// both parsers begin every segment with. Every [`WordText`] is a whole
+/// segment as the parsers read one (adjacent text is one run, see
+/// [`super::WordContents`]), so its first character is always a segment's
+/// first, in a shortening's body and after a join or marker included.
+///
+/// A character refused everywhere is reported as [`admit_word_scalar`]
+/// reports it; one refused only here (the omission prefix `0`) is
+/// [`WordTextRefusal::Start`].
+const fn admit_word_start(scalar: char) -> Result<(), WordTextRefusal> {
+    if crate::generated::symbol_sets::is_word_segment_start_char(scalar) {
+        return Ok(());
+    }
+    match admit_word_scalar(scalar) {
+        Err(refusal) => Err(refusal),
+        Ok(()) => Err(WordTextRefusal::Start(scalar)),
+    }
+}
+
+/// The rule for the character at character position `at` of word text: the
+/// start rule for the first, the segment rule for every other.
+const fn admit_word_char(at: usize, scalar: char) -> Result<(), WordTextRefusal> {
+    match at {
+        0 => admit_word_start(scalar),
+        _ => admit_word_scalar(scalar),
+    }
+}
+
 /// The admission of word text at run time, for [`WordText::new`]: nonempty,
-/// and every character admitted by [`admit_word_scalar`]. Returns the text
-/// with its nonempty proof, so nothing re-checks it. Most word text is
-/// ASCII, which is checked byte by byte without decoding.
+/// its first character admitted by [`admit_word_start`] and every other by
+/// [`admit_word_scalar`]. Returns the text with its nonempty proof, so
+/// nothing re-checks it. Most word text is ASCII, which is checked byte by
+/// byte without decoding (a byte offset is then a character position).
 fn admit_word_text(text: &str) -> Result<crate::model::NonEmptyStr<'_>, WordTextRefusal> {
     let text = crate::model::NonEmptyStr::new(text)?;
     let written = text.as_str();
     if written.is_ascii() {
         written
             .bytes()
-            .try_for_each(|byte| admit_word_scalar(char::from(byte)))?;
+            .enumerate()
+            .try_for_each(|(at, byte)| admit_word_char(at, char::from(byte)))?;
     } else {
-        written.chars().try_for_each(admit_word_scalar)?;
+        written
+            .chars()
+            .enumerate()
+            .try_for_each(|(at, scalar)| admit_word_char(at, scalar))?;
     }
     Ok(text)
 }
@@ -343,7 +384,8 @@ const fn admit_literal_word_text(
         let Some((scalar, length)) = scalar_at(bytes, at) else {
             return Err(WordTextRefusal::Reserved(char::REPLACEMENT_CHARACTER));
         };
-        if let Err(refusal) = admit_word_scalar(scalar) {
+        // `at` is a byte offset; only the first character sits at 0.
+        if let Err(refusal) = admit_word_char(at, scalar) {
             return Err(refusal);
         }
         at += length;
@@ -373,6 +415,20 @@ const fn admit_literal_word_text(
 /// const BAD: talkbank_model::WordTextLiteral = talkbank_model::word_text!("dog[");
 /// ```
 ///
+/// Nor text beginning with the omission prefix `0`, which both parsers read
+/// as an omission (`0ab` is the omitted word `ab`), though a `0` later in
+/// the text is word text (`h0me`):
+///
+/// ```compile_fail
+/// const BAD: talkbank_model::WordTextLiteral = talkbank_model::word_text!("0ab");
+/// ```
+///
+/// ```
+/// use talkbank_model::{WordText, word_text};
+///
+/// assert_eq!(&*WordText::from(word_text!("h0me")), "h0me");
+/// ```
+///
 /// and the run-time admission, which JSON import uses, refuses it the same way:
 ///
 /// ```
@@ -380,6 +436,7 @@ const fn admit_literal_word_text(
 ///
 /// assert_eq!(WordText::new("ca\\fe"), Err(WordTextRefusal::Reserved('\\')));
 /// assert_eq!(WordText::new("dog."), Err(WordTextRefusal::Reserved('.')));
+/// assert_eq!(WordText::new("0ab"), Err(WordTextRefusal::Start('0')));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WordTextLiteral(crate::model::NonEmptyStr<'static>);
@@ -473,8 +530,9 @@ impl<'de> Deserialize<'de> for WordText {
 }
 
 /// The schema admits what JSON import admits: the empty recovery string, or
-/// a string holding no character outside the registry's word-segment class,
-/// the class the admission reads.
+/// a string holding no character outside the registry's word-segment class
+/// and not beginning with a character only a segment's first position
+/// refuses (the omission prefix `0`), the classes the admission reads.
 impl JsonSchema for WordText {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         "WordText".into()
@@ -482,8 +540,13 @@ impl JsonSchema for WordText {
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "string",
-            "description": "Plain text within a word: only characters of the word-segment class both parsers lex word text by. A join (+, _ or ~) is its own word item, @ begins a suffix, a shortening's parentheses are its own item, and terminators, brackets, CA marks, quotation marks, separators and controls are not word text.",
-            "not": { "pattern": crate::generated::symbol_sets::WORD_SEGMENT_FORBIDDEN_PATTERN }
+            "description": "Plain text within a word: only characters of the word-segment class both parsers lex word text by, never beginning with the omission prefix 0. A join (+, _ or ~) is its own word item, @ begins a suffix, a shortening's parentheses are its own item, and terminators, brackets, CA marks, quotation marks, separators and controls are not word text.",
+            "not": {
+                "anyOf": [
+                    { "pattern": crate::generated::symbol_sets::WORD_SEGMENT_FORBIDDEN_PATTERN },
+                    { "pattern": crate::generated::symbol_sets::WORD_SEGMENT_FORBIDDEN_START_PATTERN }
+                ]
+            }
         })
     }
 }
@@ -520,8 +583,9 @@ impl WordText {
     ///
     /// # Errors
     ///
-    /// [`WordTextRefusal`] when `text` is empty or holds a join (`+`, `_`,
-    /// `~`), a structure delimiter (`@`, `(`, `)`) or a backslash.
+    /// [`WordTextRefusal`] when `text` is empty, holds a join (`+`, `_`,
+    /// `~`) or a character outside the word-segment class, or begins with
+    /// the omission prefix `0`.
     pub fn new(text: impl AsRef<str>) -> Result<Self, WordTextRefusal> {
         Ok(Self(RecoveryText::NonEmpty(
             admit_word_text(text.as_ref())?.into_owned(),
@@ -1281,9 +1345,11 @@ mod word_text_admission_tests {
     use crate::model::content::word::Join;
 
     /// Guards: Word text refuses each join and every other character outside the parsers'
-    ///   word-segment class by run-time admission and by JSON import, while JSON keeps an empty
-    ///   text as the explicit recovery state (a built word once held `[`, `.` or `<` that the
-    ///   writer then wrote as other syntax).
+    ///   word-segment class, and a first character outside their segment-start class (the
+    ///   omission prefix `0`), by run-time admission and by JSON import, while JSON keeps an
+    ///   empty text as the explicit recovery state (a built word once held `[`, `.` or `<` that
+    ///   the writer then wrote as other syntax, and `0ab`, which both parsers read back as an
+    ///   omission).
     /// Kind: wire
     /// Not a type: `WordText` has one admission shared with its compile-time literal; this is the
     ///   run-time route and the external JSON bytes, which arrive as strings before any proof.
@@ -1324,7 +1390,20 @@ mod word_text_admission_tests {
             let wire = serde_json::to_string(text)?;
             assert!(serde_json::from_str::<WordText>(&wire).is_err(), "{text}");
         }
-        for admitted in ["and/or", "re-do", "'cause", "caf\u{E9}", "\u{4F60}\u{597D}"] {
+        // A segment never begins with the omission prefix; a later `0`, or
+        // a segment beginning with another digit, is word text.
+        assert_eq!(WordText::new("0ab"), Err(WordTextRefusal::Start('0')));
+        assert_eq!(WordText::new("0"), Err(WordTextRefusal::Start('0')));
+        assert!(serde_json::from_str::<WordText>("\"0ab\"").is_err());
+        for admitted in [
+            "and/or",
+            "re-do",
+            "'cause",
+            "caf\u{E9}",
+            "\u{4F60}\u{597D}",
+            "h0me",
+            "200",
+        ] {
             assert_eq!(&*WordText::new(admitted)?, admitted);
         }
         Ok(())

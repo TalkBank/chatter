@@ -31,6 +31,7 @@ const CHARACTER_CLASS_KEYS = [
   'word_segment_forbidden_start_symbols',
   'word_segment_forbidden_rest_symbols',
   'word_segment_forbidden_common_symbols',
+  'word_segment_forbidden_start_extra_symbols',
   'compound_part_forbidden_alone_symbols',
   'pho_word_forbidden_symbols',
   'mor_lemma_forbidden_rest_symbols',

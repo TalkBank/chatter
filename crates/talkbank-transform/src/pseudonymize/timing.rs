@@ -101,7 +101,7 @@ pub(super) fn plan<'input>(
                                 let edits = plan
                                     .source_edits(input.parsed_source())
                                     .map_err(TimingRefusal::UnsafeWord)?;
-                                let proposed = plan.apply();
+                                let proposed = plan.apply().map_err(TimingRefusal::UnsafeWord)?;
                                 changes.push(TimingWordPreview {
                                     location: preview.location(),
                                     original,

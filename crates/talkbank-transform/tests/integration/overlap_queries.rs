@@ -3,11 +3,11 @@
 //! content of a region. Every input is authored minimal CHAT.
 
 use talkbank_model::model::overlaps::{
-    BottomStatus, FindingMark, Implication, IndexProposals, OpeningId, OverlapDocument,
-    OverlapFinding, OverlapQuery, PairingEvidence, ProposalError, ProposalMark, RegionExtent,
-    RegionItem, StrictRule, TopStatus, UnresolvedBottom,
+    AdmittedImplication, BottomStatus, FileOverlaps, FindingMark, Implication, IndexProposals,
+    OpeningId, OverlapDocument, OverlapFinding, OverlapQuery, PairingEvidence, ProposalError,
+    ProposalMark, RegionExtent, RegionItem, StrictRule, TopStatus, UnresolvedBottom,
 };
-use talkbank_model::model::{NonEmptyVec, OverlapIndex, TranscriptName};
+use talkbank_model::model::{NonEmptyVec, OverlapIndex, SemanticEq, TranscriptName};
 use talkbank_model::{ErrorCode, NullErrorSink};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::test_error::ParseProductTestExt;
@@ -272,9 +272,11 @@ fn an_unsound_answer_implicates_the_proposal_whose_closing_digit_is_an_e348() {
             ),
         ]
     );
+    // The query is over an admitted transcript, so the implication is the
+    // admitted one: it has no `FileAsWritten` arm to reach.
     assert_eq!(
         unsound.implication(),
-        Implication::Proposals(NonEmptyVec::new(outer, []))
+        AdmittedImplication::Proposals(NonEmptyVec::new(outer, []))
     );
     assert!(IndexProposals::none(&query).pair().sound().is_ok());
 }
@@ -328,7 +330,131 @@ fn an_error_on_a_written_mark_is_the_files_own_or_one_the_proposals_caused() {
         attributed,
         [(ErrorCode::UnbalancedOverlap, FindingMark::Written)]
     );
-    assert_eq!(unsound.implication(), Implication::WrittenMarkBroken);
+    assert_eq!(
+        unsound.implication(),
+        AdmittedImplication::WrittenMarkBroken
+    );
+}
+
+/// Guards: An E348 on a written end whose fault names an opening a proposal numbered is
+///   tied to that proposal, so the answer implicates it instead of blaming the file: a bare
+///   end whose only open region is the proposal's numbered one (MissingIndex with a unique
+///   candidate), and a numbered end whose side's latest open region is the proposal's
+///   (WrongIndex). Withdrawing the proposal leaves the file as written, wrong on its own.
+/// Kind: contract
+/// Not a type: Which opening an end's fault names is decided by the closing rule over the
+///   authored marks and the proposed digit; the attribution must come from the pairing's own
+///   map of proposed marks, over the real relation.
+/// State: [authored-constants]
+/// Concurrency: [own-parse]
+#[test]
+fn an_e348_whose_fault_names_a_proposals_opening_implicates_it() {
+    let parser = TreeSitterParser::new().expect("parser");
+    let two = OverlapIndex::FIRST;
+    // MOT's first top is onset-only as written (the second top takes the
+    // bare slot, and the first end closes it); its last end closes nothing.
+    // Numbering the first top 2 leaves that end bare with one numbered
+    // candidate: MissingIndex. CHI's numbered bottom answers the numbered
+    // top, so the E347 it has as written goes away.
+    let missing = parser
+        .parse_chat_file(&transcript(&[
+            "*MOT:\t⌈ a ⌈ b ⌉ c ⌉ .",
+            "*CHI:\t⌊2 x ⌋2 .",
+            "*FAT:\t⌊ y ⌋ .",
+        ]))
+        .expect_error_free();
+    // MOT's end carries an index its bare top does not: WrongIndex, with
+    // the top as the latest open region, as written and once it is
+    // numbered.
+    let wrong = parser
+        .parse_chat_file(&transcript(&["*MOT:\t⌈ a ⌉3 .", "*CHI:\t⌊2 x ⌋2 ."]))
+        .expect_error_free();
+    for file in [&missing, &wrong] {
+        let query = OverlapQuery::of(file.document());
+        let first = top(&query, 0);
+        let unsound = IndexProposals::new(&query, [(first, two)])
+            .expect("proposals")
+            .pair()
+            .sound()
+            .expect_err("the written end closes nothing");
+        let attributed: Vec<_> = unsound
+            .attributed_errors()
+            .map(|(finding, mark)| (finding.code(), mark))
+            .collect();
+        assert_eq!(
+            attributed,
+            [(
+                ErrorCode::StrayOverlapEnd,
+                FindingMark::NamesProposal(first)
+            )]
+        );
+        assert_eq!(
+            unsound.implication(),
+            Implication::Proposals(NonEmptyVec::new(first, []))
+        );
+        let as_written = IndexProposals::none(&query)
+            .pair()
+            .sound()
+            .expect_err("the file is wrong as written");
+        assert_eq!(as_written.implication(), Implication::FileAsWritten);
+    }
+}
+
+/// The ambiguous fixture with MOT's top inside a word, so the writers set a
+/// point inside a word as well as standing ones.
+const AMBIGUOUS_IN_A_WORD: [&str; 3] = [
+    "*MOT:\tbutt⌈er one ⌉ .",
+    "*FAT:\t⌈ two ⌉ .",
+    "*CHI:\t⌊ three ⌋ .",
+];
+
+/// Guards: Applying a sound pairing to the model sets exactly the indices the splice writes
+///   into the text, a point inside a word included: the applied file equals the spliced and
+///   readmitted one, its relation as validation builds it is the pairing's, and it is valid.
+/// Kind: contract
+/// Not a type: The pairing borrows the queried file, so it cannot be applied to another; that
+///   the mutable walk finds each planned point by the number the collection gave it is a
+///   property of two walks over real content, checked here against the byte-exact splice and
+///   the relation built again from the result.
+/// State: [authored-constants]
+/// Concurrency: [own-parse]
+#[test]
+fn applying_a_sound_pairing_sets_the_indices_the_splice_writes() {
+    let source = transcript(&AMBIGUOUS_IN_A_WORD);
+    let admitted = admit(&source);
+    let two = OverlapIndex::FIRST;
+
+    let query = OverlapQuery::of(admitted.document());
+    let (mot, chi) = (top(&query, 0), bottom(&query, 0));
+    let applied = IndexProposals::new(&query, [(mot, two), (chi, two)])
+        .expect("proposals")
+        .pair()
+        .sound()
+        .expect("the proposals settle the set")
+        .apply()
+        .expect("the writer reaches every planned point");
+    assert_eq!(&FileOverlaps::of(applied.file()), applied.overlaps());
+
+    let admitted_query = AdmittedOverlapQuery::of(&admitted);
+    let pairing = IndexProposals::new(&admitted_query, [(mot, two), (chi, two)])
+        .expect("proposals")
+        .pair()
+        .sound()
+        .expect("the proposals settle the set");
+    let parser = TreeSitterParser::new().expect("parser");
+    let spliced =
+        splice_overlap_indices(pairing, &parser, TranscriptName::Anonymous, &NullErrorSink)
+            .expect("the spliced transcript is admitted");
+    assert!(applied.file().semantic_eq(spliced.admitted().document()));
+
+    applied
+        .into_file()
+        .validate_construction(
+            talkbank_model::RuleSelection::new(),
+            &NullErrorSink,
+            TranscriptName::Anonymous,
+        )
+        .expect("the applied file is valid");
 }
 
 /// Guards: Writing a sound pairing changes only the bytes after each proposed mark and its

@@ -25,7 +25,7 @@ function main() {
   const eventCommon = [...c.event_segment_forbidden_common_symbols, ...markers, '\0'];
   const definitions = [
     `scope_label_char = [${scalars(c.scoped_marker_label_symbols)}];`,
-    `ws_first = [^${scalars(c.word_segment_forbidden_start_symbols, wordCommon, ['0'])}];`,
+    `ws_first = [^${scalars(c.word_segment_forbidden_start_symbols, wordCommon, c.word_segment_forbidden_start_extra_symbols)}];`,
     `ws_rest = [^${scalars(c.word_segment_forbidden_rest_symbols, wordCommon)}];`,
     `cp_alone = [${scalars(c.compound_part_forbidden_alone_symbols)}];`,
     `pho_word_char = [^${scalars(c.pho_word_forbidden_symbols, ['\0'])}];`,

@@ -1,147 +1,216 @@
-//! Assemble utterance lines from pre-formatted CHAT main-tier text.
+//! Assemble the body of a transcript: utterances and `@Comment` lines.
 //!
-//! Each [`super::UtteranceDesc`] carries a CHAT utterance as text; this module parses
-//! it through the tree-sitter parser (producing parsed model structure, not a
-//! whole-file validation proof) and applies an optional per-utterance language
-//! override. The batchalign word-level path (timed ASR tokens, retrace runs,
-//! `%wor` generation) is not part of this general builder.
+//! An utterance's main tier arrives as text or as model nodes
+//! ([`MainTierInput`]). Text goes through the fragment parser in the
+//! description's `@Options` context. Model nodes go through what that parser
+//! applies beyond reading characters: the `@Options` interpretation and the
+//! trailing-bullet rule. Both then take the description's typed facts
+//! (precode, timing, `%com`) the same way, so the two routes differ only in
+//! where the main tier's content comes from. The body is consumed: every
+//! node, comment and `%com` tier moves into the built file.
+//!
+//! ```text
+//! MainTierInput::Text  --fragment parser-->            Utterance --+
+//! MainTierInput::Typed --MainTier::new, bullet rule, interpret--> MainTier --+--> state facts --> Line
+//! BodyItem::Comment ----------------------------------------------------------------> Line
+//! ```
 
-use talkbank_model::model::LanguagePrecode;
-use talkbank_model::model::{LanguageCode, Line, Utterance};
+use talkbank_model::Location;
+use talkbank_model::model::{
+    Bullet, DependentTier, Header, LanguageCode, LanguagePrecode, Line, MainTier,
+    MainTierLocations, Utterance,
+};
+use talkbank_model::validation::MainTierSpeaker;
 
-use super::UtteranceDesc;
 use super::parser::BuildChatContext;
+use super::{
+    BodyItem, BodyPosition, BuildChatError, MainTierInput, TypedMainTier, UtteranceBuildError,
+    UtteranceDesc, UtteranceFact,
+};
 
-/// A declared timing is either absent or complete; a half-pair never renders.
-enum TextTiming {
-    Absent,
-    Complete { start: u64, end: u64 },
-}
-
-/// Admission keeps supplied timing from vanishing with empty text.
-enum TextInput<'a> {
-    Empty,
-    Present {
-        speaker: &'a str,
-        text: &'a str,
-        timing: TextTiming,
-    },
-}
-
-impl<'a> TextInput<'a> {
-    fn admit(row: &'a UtteranceDesc) -> Result<Self, String> {
-        let timing = match (row.start_ms, row.end_ms) {
-            (None, None) => TextTiming::Absent,
-            (Some(start), Some(end)) => TextTiming::Complete { start, end },
-            (Some(_), None) | (None, Some(_)) => {
-                return Err(format!(
-                    "utterance timing for speaker {} requires both start_ms and end_ms",
-                    row.speaker,
-                ));
+/// Build every body line, in the description's order, consuming the body:
+/// each item's nodes move into the line built from it.
+pub(super) fn build_body_lines(
+    context: &BuildChatContext<'_>,
+    body: Vec<BodyItem>,
+) -> Result<Vec<Line>, BuildChatError> {
+    let mut lines = Vec::with_capacity(body.len());
+    for (position, item) in body.into_iter().enumerate() {
+        let line = match item {
+            BodyItem::Comment(content) => {
+                Line::header(Location::Unlocated, Header::Comment { content })
+            }
+            BodyItem::Utterance(desc) => {
+                let UtteranceDesc {
+                    speaker,
+                    main,
+                    language,
+                    timing,
+                    comment,
+                } = desc;
+                let facts = StatedFacts { language, timing };
+                let built = build_utterance(context, &speaker, main, facts).map(|mut utterance| {
+                    if let Some(comment) = comment {
+                        utterance
+                            .edit_tiers()
+                            .dependent_tiers
+                            .push(DependentTier::Com(comment).into());
+                    }
+                    utterance
+                });
+                match built {
+                    Ok(utterance) => Line::Utterance(Box::new(utterance)),
+                    Err(error) => {
+                        return Err(BuildChatError::Utterance {
+                            position: BodyPosition(position),
+                            speaker,
+                            error,
+                        });
+                    }
+                }
             }
         };
-        let text = row.text.trim();
-        if text.is_empty() {
-            return match timing {
-                TextTiming::Absent => Ok(Self::Empty),
-                TextTiming::Complete { .. } => Err(format!(
-                    "utterance timing for speaker {} requires main-tier content",
-                    row.speaker,
-                )),
-            };
-        }
-        Ok(Self::Present {
-            speaker: &row.speaker,
-            text,
-            timing,
-        })
+        lines.push(line);
     }
-}
-
-pub(super) fn build_utterance_lines(context: &BuildChatContext<'_>) -> Result<Vec<Line>, String> {
-    let utterances = &context.description().utterances;
-    let mut lines = Vec::with_capacity(utterances.len());
-
-    for utterance in utterances {
-        let built = build_text_utterance(context, TextInput::admit(utterance)?)?;
-
-        if let Some(mut built) = built {
-            apply_utterance_language_override(
-                &mut built,
-                utterance.lang.as_deref(),
-                context.primary_lang(),
-            )?;
-            if let Some(comment) = &utterance.comment {
-                built
-                    .edit_tiers()
-                    .dependent_tiers
-                    .push(talkbank_model::model::DependentTier::Com(comment.clone()).into());
-            }
-            lines.push(Line::Utterance(Box::new(built)));
-        } else if utterance.comment.is_some() {
-            return Err("an utterance comment requires main-tier content".to_owned());
-        }
-    }
-
     Ok(lines)
 }
 
-fn apply_utterance_language_override(
-    utterance: &mut Utterance,
-    utterance_lang: Option<&str>,
-    primary_lang: &LanguageCode,
-) -> Result<(), String> {
-    if let Some(utterance_lang) = utterance_lang
-        && utterance_lang != primary_lang.as_str()
-    {
-        let code = LanguageCode::new(utterance_lang)
-            .map_err(|e| format!("invalid utterance language code {utterance_lang:?}: {e}"))?;
+/// The facts a description states beside its main tier that the main tier
+/// itself could also state: written by [`state_facts`] for both routes.
+struct StatedFacts {
+    language: Option<LanguageCode>,
+    timing: Option<talkbank_model::model::MediaTiming>,
+}
+
+/// Build one utterance from its main tier and stated facts.
+fn build_utterance(
+    context: &BuildChatContext<'_>,
+    speaker: &MainTierSpeaker,
+    main: MainTierInput,
+    facts: StatedFacts,
+) -> Result<Utterance, UtteranceBuildError> {
+    let mut utterance = match main {
+        MainTierInput::Text(text) => parse_text(context, speaker, &text)?,
+        MainTierInput::Typed(typed) => Utterance::new(build_typed(context, speaker, typed)?),
+    };
+    state_facts(context, &mut utterance.edit_tiers().main, facts)?;
+    Ok(utterance)
+}
+
+/// Read main-tier text through the fragment parser. Blank text is refused:
+/// it is no utterance, and a caller with nothing to say omits the body item
+/// rather than handing the builder a line to drop.
+fn parse_text(
+    context: &BuildChatContext<'_>,
+    speaker: &MainTierSpeaker,
+    text: &str,
+) -> Result<Utterance, UtteranceBuildError> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(UtteranceBuildError::BlankText);
+    }
+    // THE FRAGMENT PARSER, not a fabricated document: `parse_utterance` is
+    // the entry point for exactly one main tier line. It once was a whole
+    // `format!`ted document with an invented language and corpus. The
+    // speaker was admitted as a main-tier speaker (no colon, no whitespace),
+    // so it cannot change where the tier's prefix ends.
+    let line = format!("*{}:\t{text}", speaker.as_code());
+    context
+        .parse_utterance(&line)
+        .map_err(|diagnostics| UtteranceBuildError::TextRefused { diagnostics })
+}
+
+/// Build a main tier from model nodes and bring it to the state the
+/// fragment parser leaves a tier it reads: the trailing-bullet rule applied,
+/// then interpreted in the description's `@Options` context. Both routes
+/// then reach [`state_facts`] in the same state. The nodes are moved, not
+/// copied: the description was consumed.
+fn build_typed(
+    context: &BuildChatContext<'_>,
+    speaker: &MainTierSpeaker,
+    typed: TypedMainTier,
+) -> Result<MainTier, UtteranceBuildError> {
+    let TypedMainTier {
+        linkers,
+        content,
+        terminator,
+        postcodes,
+    } = typed;
+    // Precode and bullet are the description's own facts, stated by
+    // `state_facts` for both routes; nothing else of a main tier is left out.
+    let mut main = MainTier::new(
+        MainTierLocations::UNLOCATED,
+        speaker.as_code().clone(),
+        content.into_vec(),
+        terminator,
+    )
+    .with_linkers(linkers)
+    .with_postcodes(postcodes);
+    main.content.extract_terminal_bullet();
+    context
+        .interpret(main)
+        .map_err(|location| UtteranceBuildError::NeedsCaOption { location })
+}
+
+/// State the description's precode and timing on a main tier, refusing a
+/// fact the tier already states and a precode that is not a switch to a
+/// secondary language.
+fn state_facts(
+    context: &BuildChatContext<'_>,
+    main: &mut MainTier,
+    facts: StatedFacts,
+) -> Result<(), UtteranceBuildError> {
+    if let Some(code) = facts.language {
         // A built utterance has no source for its precode.
-        utterance.edit_tiers().main.content.language_code = Some(LanguagePrecode::new(
-            talkbank_model::Location::Unlocated,
-            code,
-        ));
+        let precode = LanguagePrecode::new(Location::Unlocated, secondary(context, code)?);
+        state_once(
+            &mut main.content.language_code,
+            precode,
+            UtteranceFact::Language,
+        )?;
+    }
+    if let Some(timing) = facts.timing {
+        // The description holds an admitted interval, so the bullet written
+        // from it is never empty or backward.
+        let bullet = Bullet::from_timing(Location::Unlocated, timing);
+        state_once(
+            &mut main.content.bullet,
+            bullet.into(),
+            UtteranceFact::Timing,
+        )?;
     }
     Ok(())
 }
 
-/// Build a text-level utterance by parsing through tree-sitter.
-///
-/// Parses a main-tier fragment through the description-bound semantic context.
-/// File-level options must influence the model before it leaves the builder.
-/// Retains the fragment parser's utterance type through row enrichment; only
-/// insertion into the file widens it to `Line`, so headers cannot enter here.
-fn build_text_utterance(
+/// Admit a stated precode language as a secondary language of the
+/// description: declared in `@Languages`, and not the primary (first) one.
+/// The builder writes a precode only to switch language; it never writes
+/// one repeating the language already in force, nor one naming a language
+/// the file does not declare.
+fn secondary(
     context: &BuildChatContext<'_>,
-    input: TextInput<'_>,
-) -> Result<Option<Utterance>, String> {
-    let TextInput::Present {
-        speaker,
-        text,
-        timing,
-    } = input
-    else {
-        return Ok(None);
-    };
+    language: LanguageCode,
+) -> Result<LanguageCode, UtteranceBuildError> {
+    if &language == context.primary_lang() {
+        return Err(UtteranceBuildError::PrimaryLanguage { language });
+    }
+    match context.langs().any(|declared| declared == &language) {
+        true => Ok(language),
+        false => Err(UtteranceBuildError::UndeclaredLanguage { language }),
+    }
+}
 
-    let bullet_str = match timing {
-        TextTiming::Complete { start, end } => format!(" \x15{start}_{end}\x15"),
-        TextTiming::Absent => String::new(),
-    };
-
-    // THE FRAGMENT PARSER, not a fabricated document.
-    //
-    // This used to `format!` a whole `@UTF8`/`@Begin`/`@Languages`/
-    // `@Participants`/`@ID`/`@End` document around the utterance, parse it
-    // strictly, then walk the result to dig the one `Line::Utterance` back out.
-    // The scaffolding carried two invented values of its own along the way, an
-    // `unwrap_or("eng")` language and a literal `corpus_name`, both discarded
-    // after they had served to make the fake document parse.
-    //
-    // `parse_utterance` is the entry point for exactly this: a main tier line.
-    let line = format!("*{speaker}:\t{text}{bullet_str}");
-    let utterance = context
-        .parse_utterance(&line)
-        .map_err(|error| format!("Failed to parse utterance for speaker {speaker}: {error}"))?;
-    Ok(Some(utterance))
+/// Fill an empty slot of the main tier, or refuse a fact stated twice.
+fn state_once<T>(
+    slot: &mut Option<T>,
+    value: T,
+    fact: UtteranceFact,
+) -> Result<(), UtteranceBuildError> {
+    match slot {
+        Some(_) => Err(UtteranceBuildError::StatedTwice(fact)),
+        None => {
+            *slot = Some(value);
+            Ok(())
+        }
+    }
 }

@@ -23,6 +23,12 @@ pub enum WordRefusal {
     /// A part of the word holds no lexical material (validation reports
     /// E233), so its name components cannot be read.
     EmptyPart,
+    /// The replacement would begin with a digit right after an unindexed
+    /// overlap mark, which would read the digit as the mark's index.
+    IndexDigitAfterOverlap,
+    /// Removing the replaced name's own items would leave two lengthenings
+    /// side by side, which are written as one.
+    AdjacentLengthenings,
 }
 
 enum RewriteSafety {
@@ -234,13 +240,19 @@ impl<'word> WordPlan<'word> {
     /// untouched; callers still owe source association and cross-tier agreement.
     /// The leaves are admitted as written ([`talkbank_model::WordContents::as_written`]),
     /// so the result is the word the rewritten text reads back as and no
-    /// split run can be refused.
-    pub(super) fn apply(&self) -> Word {
+    /// split text run can be refused.
+    ///
+    /// # Errors
+    /// [`WordRefusal::IndexDigitAfterOverlap`] when a replacement beginning
+    /// with a digit would follow an unindexed overlap mark;
+    /// [`WordRefusal::AdjacentLengthenings`] when the rewrite would leave two
+    /// lengthenings side by side.
+    pub(super) fn apply(&self) -> Result<Word, WordRefusal> {
         if !self
             .decisions()
             .any(|decision| matches!(decision, ComponentDecision::Replace { .. }))
         {
-            return self.original.clone();
+            return Ok(self.original.clone());
         }
         let mut content = Vec::with_capacity(self.original.content().len());
         let mut cursor = 0;
@@ -286,9 +298,14 @@ impl<'word> WordPlan<'word> {
             }
             cursor = component.range.end;
         }
+        let content = talkbank_model::WordContents::as_written(content)
+            .map_err(|_| WordRefusal::AdjacentLengthenings)?;
+        // The word keeps its category, so its constructor decides how the
+        // replacement is written beside a mark.
         self.original
             .clone()
-            .with_content(talkbank_model::WordContents::as_written(content))
+            .with_content(content)
+            .map_err(|_| WordRefusal::IndexDigitAfterOverlap)
     }
 }
 

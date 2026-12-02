@@ -12,7 +12,7 @@
 
 //! Boundary test for the extracted number-normalization utility.
 //!
-//! Any CHAT generator (the MICASE/SBCSAE converters, ASR pipelines, external
+//! Any CHAT generator (format converters, ASR pipelines, external
 //! tools) that emits digit-bearing content needs to spell digits out so the
 //! output satisfies E220. This is the general core of what was the batchalign
 //! ASR post-processor's `expand_number`, now a chatter utility.

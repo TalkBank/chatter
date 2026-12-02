@@ -4,7 +4,9 @@
 //! builder of a word from admitted parts. Validation reads the same slots
 //! through [`super::NoSpelling`] in the parent module and never calls this.
 
-use super::super::{Word, WordContent, WrittenWordBodyBuilder, WrittenWordText};
+use super::super::word_contents::TextAndJoins;
+use super::super::written_body::WrittenWordBody;
+use super::super::{Word, WordContent, WrittenWordText};
 use super::{Join, PartMaterial, PartSlot, SlotSpelling, part_slots};
 use crate::model::{NonEmptyStr, NonEmptyString};
 
@@ -303,12 +305,19 @@ impl Word {
         first: WrittenWordText,
         rest: impl IntoIterator<Item = (Join, WrittenWordText)>,
     ) -> Self {
-        let mut body = WrittenWordBodyBuilder::default();
-        body.push_text(first);
+        // Text and joins only: no overlap point, so nothing can be read as
+        // one's index, and the body needs no producer's checks.
+        let mut body = TextAndJoins::default();
+        body.push_text(first.into_leaf());
         for (join, part) in rest {
             body.push_join(join);
-            body.push_text(part);
+            body.push_text(part.into_leaf());
         }
-        Self::from_written_body(location, body.finish(), None, None)
+        Self::from_written_body(
+            location,
+            WrittenWordBody::glue_free(body.finish()),
+            None,
+            None,
+        )
     }
 }

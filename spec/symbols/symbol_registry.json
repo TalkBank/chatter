@@ -316,6 +316,9 @@
       "≡",
       "$"
     ],
+    "word_segment_forbidden_start_extra_symbols": [
+      "0"
+    ],
     "compound_part_forbidden_alone_symbols": [
       "/"
     ],

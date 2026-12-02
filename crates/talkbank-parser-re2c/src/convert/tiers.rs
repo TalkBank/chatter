@@ -28,7 +28,7 @@ pub(crate) fn main_tier_to_model(
         .tier_body
         .contents
         .iter()
-        .map(|c| content_item_to_model(c, source))
+        .map(|c| content_item_to_model(c, source, errors))
         .collect();
     let terminator = mt.tier_body.terminator;
 

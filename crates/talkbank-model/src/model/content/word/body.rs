@@ -134,6 +134,17 @@ impl WordBody {
         self.spelling.content()
     }
 
+    /// The overlap points of the spelling, for setting their indices. The
+    /// derived lexical text is dropped first, so nothing derived from the
+    /// old pieces survives an edit of them (an index changes none of it
+    /// today; the cache does not rely on that).
+    pub(super) fn overlap_points_mut(
+        &mut self,
+    ) -> impl Iterator<Item = &mut crate::model::OverlapPoint> {
+        self.cleaned = LexicalCache::default();
+        self.spelling.overlap_points_mut()
+    }
+
     pub(super) fn contents(&self) -> WordContents {
         self.spelling.contents()
     }

@@ -129,7 +129,7 @@ fn selective_components_preserve_structure_and_refuse_pronunciation_leaks() {
                     return;
                 }
                 let plan = plan.unwrap();
-                let rewritten = plan.apply();
+                let rewritten = plan.apply().unwrap();
                 assert_eq!(word.to_chat(), before, "source must remain immutable");
                 assert_eq!(word.cleaned_text(), before_cleaned);
                 if let Some(&(raw, output, matched)) =
@@ -155,7 +155,7 @@ fn selective_components_preserve_structure_and_refuse_pronunciation_leaks() {
                             .decisions()
                             .any(|decision| matches!(decision, ComponentDecision::Replace { .. }))
                     );
-                    assert_eq!(again.apply().to_chat(), output);
+                    assert_eq!(again.apply().unwrap().to_chat(), output);
                     witnessed.insert(raw);
                 } else {
                     assert_eq!(rewritten.to_chat(), before);

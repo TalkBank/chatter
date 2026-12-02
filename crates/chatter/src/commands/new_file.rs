@@ -22,9 +22,11 @@
 use std::io::Write;
 use std::path::Path;
 use talkbank_model::errors::ErrorCollector;
-use talkbank_model::model::{LanguageCode, NonEmptyVec, TranscriptName, WriteChat};
+use talkbank_model::model::{LanguageCode, NonEmptyVec, SpeakerCode, TranscriptName, WriteChat};
+use talkbank_model::validation::MainTierSpeaker;
 use talkbank_transform::build_chat::{
-    ParticipantDesc, StatedCorpus, TranscriptDescription, UtteranceDesc, build_chat,
+    BodyItem, MainTierInput, ParticipantDesc, StatedCorpus, TranscriptDescription, UtteranceDesc,
+    build_chat,
 };
 
 /// Create a minimal valid CHAT file that conforms to the File Format and Header sections of the manual.
@@ -99,7 +101,7 @@ pub fn create_new_file(
 /// # Why a description and not lines
 ///
 /// `talkbank_transform::build_chat` is the project's general CHAT-generation
-/// entry point, used by the MICASE converter and documented as the path "for
+/// entry point, used by format converters and documented as the path "for
 /// any converter". This command assembled its own `Vec<Line>` instead, which
 /// made it a second owner of what a minimal file's header block IS: a header
 /// added to `build_header_lines` would not have reached `new-file`, and
@@ -113,7 +115,7 @@ fn describe(
     language: LanguageCode,
     role: &str,
     corpus: StatedCorpus,
-    utterance: Option<&str>,
+    utterance: Option<FirstUtterance<'_>>,
 ) -> TranscriptDescription {
     TranscriptDescription {
         langs: NonEmptyVec::new(language, []),
@@ -126,19 +128,44 @@ fn describe(
         situation: None,
         options: None,
         transcriber: None,
-        comments: Vec::new(),
-        utterances: utterance
-            .map(|text| UtteranceDesc {
-                comment: None,
-                speaker: speaker.to_string(),
-                text: text.to_string(),
-                start_ms: None,
-                end_ms: None,
-                lang: None,
+        // The flag's text is CHAT the user typed, so it takes the builder's
+        // text route.
+        body: utterance
+            .map(|FirstUtterance { speaker, text }| {
+                BodyItem::Utterance(UtteranceDesc::new(
+                    speaker,
+                    MainTierInput::Text(text.to_string()),
+                ))
             })
             .into_iter()
             .collect(),
     }
+}
+
+/// The `--utterance` line: its text, nonblank, and the speaker admitted as
+/// one a main tier can carry. Made only by [`first_utterance`].
+struct FirstUtterance<'a> {
+    speaker: MainTierSpeaker,
+    text: &'a str,
+}
+
+/// Read the `--utterance` flag. A blank one asks for no utterance, as an
+/// absent one does: the builder refuses blank text, so the command omits the
+/// body item rather than handing it a line to drop. Only a file that has an
+/// utterance needs `--speaker` to be a main-tier speaker (at most eight
+/// characters); a speaker only declared in the headers has no length limit.
+fn first_utterance<'a>(
+    speaker: &str,
+    utterance: Option<&'a str>,
+) -> Result<Option<FirstUtterance<'a>>, String> {
+    utterance
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| {
+            MainTierSpeaker::admit(SpeakerCode::new(speaker))
+                .map(|speaker| FirstUtterance { speaker, text })
+                .map_err(|refusal| format!("--speaker: Speaker ID '{speaker}' {refusal}"))
+        })
+        .transpose()
 }
 
 /// Build and serialize only a model accepted by the validation boundary.
@@ -162,9 +189,10 @@ fn build_validated(
     if speaker.trim().is_empty() {
         return Err("--speaker cannot be empty".to_string());
     }
+    let utterance = first_utterance(speaker, utterance)?;
 
     let desc = describe(speaker, language, role, corpus, utterance);
-    let file = build_chat(&desc).map_err(|e| e.to_string())?;
+    let file = build_chat(desc).map_err(|e| e.to_string())?;
 
     // Rules about a transcript's own file name (E531) compare against the stem
     // the file will be WRITTEN as, so the destination is what to validate under.

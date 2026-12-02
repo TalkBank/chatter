@@ -44,7 +44,7 @@ impl<'a> ScopedOverlapIndex<'a> {
 #[derive(Debug, Clone, Serialize)]
 pub struct WordWithAnnotations<'a> {
     /// Category prefix: Zero (0), `PrefixFiller` (&-), `PrefixNonword` (&~), `PrefixFragment` (&+).
-    pub(crate) category: Option<talkbank_model::model::WordCategory>,
+    pub(crate) category: Option<talkbank_model::model::PrefixCategory>,
     /// Word body content, mirrors model `WordContent`.
     pub(crate) body: Vec<WordBodyItem<'a>>,
     /// One form or language suffix, admitted by the shared model before lowering.
@@ -112,8 +112,8 @@ impl<'a> WordWithAnnotations<'a> {
     /// Admitted word category, absent for ordinary lexical words.
     #[must_use]
     #[cfg(test)]
-    pub const fn category(&self) -> Option<&talkbank_model::model::WordCategory> {
-        self.category.as_ref()
+    pub fn category(&self) -> Option<talkbank_model::model::WordCategory> {
+        self.category.map(talkbank_model::model::WordCategory::from)
     }
 
     /// Parsed body items in their authored order.
@@ -602,7 +602,11 @@ mod replacement_source_tests {
         assert_eq!(annotation.source_text(SourceText::new(&foreign)), None);
         let orphan = crate::ast::ContentItem::OrphanAnnotation(annotation.clone());
         let talkbank_model::UtteranceContent::OrphanAnnotation(raw) =
-            crate::convert::content_item_to_model(&orphan, SourceText::new(&foreign))
+            crate::convert::content_item_to_model(
+                &orphan,
+                SourceText::new(&foreign),
+                &talkbank_model::NullErrorSink,
+            )
         else {
             return Err("orphan must remain explicit recovery content".into());
         };

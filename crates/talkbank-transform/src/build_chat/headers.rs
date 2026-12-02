@@ -44,7 +44,7 @@ pub(super) fn build_header_lines(context: &BuildChatContext<'_>) -> Vec<Line> {
     ]);
 
     // `@Options` sits between `@Participants` and the `@ID` block (published
-    // MICASE order). Optional: emitted only when the caller supplies flags.
+    // order). Optional: emitted only when the caller supplies flags.
     if let Some(options) = &desc.options {
         lines.push(Line::header(
             talkbank_model::Location::Unlocated,
@@ -84,7 +84,7 @@ pub(super) fn build_header_lines(context: &BuildChatContext<'_>) -> Vec<Line> {
         ));
     }
 
-    // Changeable headers follow `@Media`, in published MICASE order:
+    // Changeable headers follow `@Media`, in published order:
     // `@Date` then `@Situation`. Each is optional.
     if let Some(date) = &desc.date {
         lines.push(Line::header(
@@ -110,17 +110,9 @@ pub(super) fn build_header_lines(context: &BuildChatContext<'_>) -> Vec<Line> {
         ));
     }
 
-    // `@Comment` lines close the header block (e.g. speaker usage restrictions,
-    // preserved provenance).
-    for comment in &desc.comments {
-        lines.push(Line::header(
-            talkbank_model::Location::Unlocated,
-            Header::Comment {
-                content: comment.clone(),
-            },
-        ));
-    }
-
+    // `@Comment` lines that close the header block (speaker usage
+    // restrictions, preserved provenance) are the body's leading comments:
+    // `BodyItem::Comment` before the first utterance writes exactly there.
     lines
 }
 

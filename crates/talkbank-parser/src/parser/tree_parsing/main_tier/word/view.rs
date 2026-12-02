@@ -10,7 +10,7 @@ use crate::parser::typed_cst::BoundKind;
 use crate::parser::typed_cst::{ReportedCstFailure, report_admission};
 use talkbank_model::ErrorSink;
 use talkbank_model::content::word::{
-    ConflictingWordSuffixes, WordCategory, WordPosTag, WordSuffix, WrittenWordBodyBuilder,
+    ConflictingWordSuffixes, PrefixCategory, WordPosTag, WordSuffix, WrittenWordBodyBuilder,
 };
 
 use super::outcome::LoweredWord;
@@ -40,7 +40,7 @@ pub(super) fn lower_word<'tree>(
             }
             Some(standalone_word::Choice0::Alternative1(zero)) => {
                 written::<crate::generated_views::ZeroNode>(zero, WORD)?
-                    .map(|_| WordCategory::Omission)
+                    .map(|_| PrefixCategory::Omission)
             }
             Some(standalone_word::Choice0::Absent) | None => None,
         };

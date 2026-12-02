@@ -30,7 +30,7 @@ pub enum InvalidFormLabel {
 /// use talkbank_model::{FormLabel, FormType, Location, Word, WordContent, WordContents, WordSuffix, WordText};
 /// let pieces = WordContents::new([WordContent::Text(WordText::new("word")?)])?;
 /// let word = Word::from_marked_content(Location::Unlocated, pieces, None,
-///     Some(WordSuffix::Form(FormType::UserDefined(FormLabel::new("Code_9")?))));
+///     Some(WordSuffix::Form(FormType::UserDefined(FormLabel::new("Code_9")?))))?;
 /// assert_eq!(word.to_chat(), "word@z:Code_9");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```

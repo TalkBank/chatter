@@ -19,7 +19,7 @@ pub struct ConflictingWordSuffixes;
 /// use talkbank_model::{FormType, Location, Word, WordContent, WordContents, WordSuffix, WordText};
 /// let pieces = WordContents::new([WordContent::Text(WordText::new("word")?)])?;
 /// let word = Word::from_marked_content(Location::Unlocated, pieces, None,
-///     Some(WordSuffix::Form(FormType::B)));
+///     Some(WordSuffix::Form(FormType::B)))?;
 /// assert_eq!(word.to_chat(), "word@b");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```

@@ -368,6 +368,12 @@ impl<'source> SourceChat<'source, ValidChatFile> {
         }
     }
 
+    /// The validation proof itself, for a reader whose answer depends on
+    /// the file being valid (the overlap query's admitted state).
+    pub(crate) const fn valid_file(&self) -> &ValidChatFile {
+        &self.standing
+    }
+
     /// Consume the source binding and retain only model admission.
     #[must_use]
     pub fn into_valid_file(self) -> ValidChatFile {

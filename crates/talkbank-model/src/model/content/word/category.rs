@@ -103,6 +103,65 @@ impl WordCategory {
     }
 }
 
+/// A category a written prefix states: `0`, `&~`, `&-`, `&+`. Every category
+/// but a CA omission, which no prefix spells: a parser derives that one from
+/// a shortening (`(word)`) under `@Options: CA`. So a producer lowering
+/// written pieces ([`super::Word::from_written_body`]) cannot claim a CA
+/// omission, whose text the writer would put in parentheses the pieces never
+/// had.
+/// It serializes as the [`WordCategory`] it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(into = "WordCategory")]
+pub enum PrefixCategory {
+    /// `0`
+    Omission,
+    /// `&~`
+    Nonword,
+    /// `&-`
+    Filler,
+    /// `&+`
+    PhonologicalFragment,
+}
+
+impl From<PrefixCategory> for WordCategory {
+    /// Total: every prefix category is a word category.
+    fn from(category: PrefixCategory) -> Self {
+        match category {
+            PrefixCategory::Omission => Self::Omission,
+            PrefixCategory::Nonword => Self::Nonword,
+            PrefixCategory::Filler => Self::Filler,
+            PrefixCategory::PhonologicalFragment => Self::PhonologicalFragment,
+        }
+    }
+}
+
+/// How a word writes its text leaves, which decides what a written leaf
+/// stands next to. The one answer to "is this a CA omission?" for the writer
+/// and for admission, derived from the category's [`WrittenCategoryPrefix`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TextWriting {
+    /// Text leaves are written as they are (no category, `0`, `&~`, `&-`,
+    /// `&+`).
+    Bare,
+    /// The text leaves, from the first through the last, are written inside
+    /// one pair of parentheses: a CA omission (`⌈(all_right)`).
+    Parenthesized,
+}
+
+impl TextWriting {
+    /// How a word of `category` writes its text; `None` is a word with no
+    /// category.
+    pub(crate) const fn of(category: Option<&WordCategory>) -> Self {
+        match category {
+            None => Self::Bare,
+            Some(category) => match category.written_prefix() {
+                WrittenCategoryPrefix::Parenthesized => Self::Parenthesized,
+                WrittenCategoryPrefix::Zero | WrittenCategoryPrefix::Ampersand(_) => Self::Bare,
+            },
+        }
+    }
+}
+
 /// The surface prefix is a distinct property of an authored category.
 pub(crate) enum WrittenCategoryPrefix {
     Zero,

@@ -32,19 +32,29 @@
 //! from, keyed by the point's place in the one collection. So an unsound
 //! answer says what its error findings imply ([`UnsoundPairing::implication`]):
 //!
-//! - [`Implication::Proposals`]: some error is on a mark a proposal
-//!   numbered (an E347 on a proposed opening, or an E348 on the end a
-//!   proposal's digit closed nothing with). A converter withdraws exactly
-//!   those proposals and asks again.
-//! - [`Implication::WrittenMarkBroken`]: every error is on a written mark,
+//! - [`Implication::Proposals`]: some error is tied to a proposal: an E347
+//!   on a proposed opening, an E348 on the end a proposal's digit closed
+//!   nothing with, or an E348 on a written end whose fault names an opening
+//!   a proposal numbered. A converter withdraws exactly those proposals and
+//!   asks again.
+//! - [`Implication::WrittenMarkBroken`]: no error is tied to a proposal,
 //!   and at least one is not an error of the file as written, so the
 //!   proposals together broke a written mark that none of them numbered.
 //! - [`Implication::FileAsWritten`]: every error is an error of the file as
 //!   written. No withdrawal makes the answer sound; the file itself is wrong.
 //!
 //! "As written" is the query's own relation, the answer to no proposals.
+//! What the document is decides which of these can happen
+//! ([`OverlapDocument::AsWritten`]): over a file validation admitted
+//! ([`Admitted`]) there is no error as written, and the answer is an
+//! [`AdmittedImplication`], which has no `FileAsWritten`.
+//!
+//! A [`SoundPairing`] is written into the model by
+//! [`SoundPairing::apply`] (see the `apply` module), or into the source
+//! text by the transform crate's byte-exact splice.
 
 use std::collections::HashSet;
+use std::marker::PhantomData;
 
 use super::collect::{ProposedMarks, ProposedPoint, ProposedRelation};
 use super::{
@@ -52,22 +62,155 @@ use super::{
     OverlapFinding, PointFacts, Region, Top, TopStatus,
 };
 use crate::model::{ChatFile, NonEmptyVec, OverlapIndex};
+use crate::validation::ValidChatFile;
 
 /// A document an overlap query can be built from: one that holds exactly
-/// one parsed [`ChatFile`].
+/// one [`ChatFile`], with what is known about that file's relation as
+/// written.
 ///
 /// The query reads the file once, when it is built, and keeps the document
 /// beside the relation, so whatever the document holds besides the model
 /// (an admitted transcript's source text) stays tied to that relation. An
 /// implementation returns the same file on every call.
 pub trait OverlapDocument {
-    /// The model the relation is built from.
-    fn chat_file(&self) -> &ChatFile;
+    /// What is known about the file's relation as written: [`Unchecked`],
+    /// or [`Admitted`] when validation admitted the file. It decides what an
+    /// unsound answer can imply ([`UnsoundPairing::implication`]).
+    type AsWritten: AsWrittenState;
+
+    /// The model the relation is built from, with its state as proof.
+    fn overlap_file(&self) -> OverlapFile<'_, Self::AsWritten>;
 }
 
 impl OverlapDocument for ChatFile {
-    fn chat_file(&self) -> &ChatFile {
-        self
+    type AsWritten = Unchecked;
+
+    fn overlap_file(&self) -> OverlapFile<'_, Unchecked> {
+        OverlapFile::unchecked(self)
+    }
+}
+
+/// A validated file has no E347 or E348 as written: both are errors, and no
+/// rule selection turns them off.
+impl OverlapDocument for ValidChatFile {
+    type AsWritten = Admitted;
+
+    fn overlap_file(&self) -> OverlapFile<'_, Admitted> {
+        OverlapFile::admitted(self)
+    }
+}
+
+/// Keeps outside crates from adding a third state: the two below are the
+/// only things known about a file as written.
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::Unchecked {}
+    impl Sealed for super::Admitted {}
+}
+
+/// What is known about a queried file's relation as written, and so what
+/// an unsound answer about it can imply. Sealed: [`Unchecked`] and
+/// [`Admitted`] are the two states.
+pub trait AsWrittenState: sealed::Sealed {
+    /// What [`UnsoundPairing::implication`] returns for a file in this
+    /// state.
+    type Implication: Clone + std::fmt::Debug + PartialEq + Eq;
+
+    /// Conclude from the one attribution every state shares: the proposals
+    /// the error findings are tied to, in document order, each once
+    /// (`implicated`), or none. `all_as_written` answers, when asked,
+    /// whether every error is one the file as written already has; a state
+    /// that knows the answer does not ask. Called by
+    /// [`UnsoundPairing::implication`].
+    fn conclude(
+        implicated: Option<NonEmptyVec<OpeningId>>,
+        all_as_written: impl FnOnce() -> bool,
+    ) -> Self::Implication;
+}
+
+/// A file nothing is known about as written: it may hold E347 or E348, so
+/// an unsound answer can be the file's own fault
+/// ([`Implication::FileAsWritten`]). The state of a plain [`ChatFile`].
+#[derive(Clone, Copy, Debug)]
+pub enum Unchecked {}
+
+/// A file validation admitted: as written it has no E347 and no E348, so
+/// an unsound answer is always the proposals' doing
+/// ([`AdmittedImplication`]). Proven by the [`ValidChatFile`] an
+/// [`OverlapFile`] in this state is made from.
+#[derive(Clone, Copy, Debug)]
+pub enum Admitted {}
+
+impl AsWrittenState for Unchecked {
+    type Implication = Implication;
+
+    fn conclude(
+        implicated: Option<NonEmptyVec<OpeningId>>,
+        all_as_written: impl FnOnce() -> bool,
+    ) -> Implication {
+        match implicated {
+            Some(proposals) => Implication::Proposals(proposals),
+            None => match all_as_written() {
+                true => Implication::FileAsWritten,
+                false => Implication::WrittenMarkBroken,
+            },
+        }
+    }
+}
+
+impl AsWrittenState for Admitted {
+    type Implication = AdmittedImplication;
+
+    /// The file as written has no error, so an error no proposal is tied
+    /// to is one the proposals caused: `all_as_written` is never asked.
+    fn conclude(
+        implicated: Option<NonEmptyVec<OpeningId>>,
+        _all_as_written: impl FnOnce() -> bool,
+    ) -> AdmittedImplication {
+        match implicated {
+            Some(proposals) => AdmittedImplication::Proposals(proposals),
+            None => AdmittedImplication::WrittenMarkBroken,
+        }
+    }
+}
+
+/// A document's file in a known state: the value an [`OverlapDocument`]
+/// lends a query. `OverlapFile<'_, Admitted>` is made only from a
+/// [`ValidChatFile`], so the state is a proof, not a label a document
+/// could claim.
+#[derive(Debug)]
+pub struct OverlapFile<'file, State: AsWrittenState> {
+    file: &'file ChatFile,
+    state: PhantomData<State>,
+}
+
+impl<'file> OverlapFile<'file, Unchecked> {
+    /// A file nothing is known about as written.
+    #[must_use]
+    pub const fn unchecked(file: &'file ChatFile) -> Self {
+        Self {
+            file,
+            state: PhantomData,
+        }
+    }
+}
+
+impl<'file> OverlapFile<'file, Admitted> {
+    /// A file validation admitted.
+    #[must_use]
+    pub const fn admitted(file: &'file ValidChatFile) -> Self {
+        Self {
+            file: file.document(),
+            state: PhantomData,
+        }
+    }
+}
+
+impl<'file, State: AsWrittenState> OverlapFile<'file, State> {
+    /// The model.
+    #[must_use]
+    pub const fn file(&self) -> &'file ChatFile {
+        self.file
     }
 }
 
@@ -84,7 +227,7 @@ impl<'file, D: OverlapDocument + ?Sized> OverlapQuery<'file, D> {
     /// Build the relation of `document`'s file and hold both.
     #[must_use]
     pub fn of(document: &'file D) -> Self {
-        let file = document.chat_file();
+        let file = document.overlap_file().file();
         Self {
             document,
             file,
@@ -217,6 +360,18 @@ impl<'q> IndexProposal<'q> {
     pub const fn closing_facts(&self) -> Option<&'q PointFacts> {
         self.closing_facts
     }
+
+    /// Every mark the proposal numbers, with its facts: its opening, then
+    /// the end closing its region when the region is closed. Both carry
+    /// [`Self::index`]. The one statement of what a proposal numbers, read
+    /// by the pairing and by both writers.
+    pub fn marks(&self) -> impl Iterator<Item = (ProposalMark, &'q PointFacts)> + use<'q> {
+        let opening = self.opening;
+        std::iter::once((ProposalMark::Opening(opening), self.opening_facts)).chain(
+            self.closing_facts
+                .map(|facts| (ProposalMark::Closing(opening), facts)),
+        )
+    }
 }
 
 /// Indices proposed for unindexed openings of one queried file. Built only
@@ -303,20 +458,15 @@ impl<'q, 'file, D: OverlapDocument + ?Sized> IndexProposals<'q, 'file, D> {
             .proposals
             .iter()
             .flat_map(|proposal| {
-                let point = |mark| ProposedPoint {
-                    index: proposal.index,
-                    mark,
-                };
-                std::iter::once((
-                    proposal.opening_facts.order(),
-                    point(ProposalMark::Opening(proposal.opening)),
-                ))
-                .chain(proposal.closing_facts.map(|facts| {
+                proposal.marks().map(|(mark, facts)| {
                     (
                         facts.order(),
-                        point(ProposalMark::Closing(proposal.opening)),
+                        ProposedPoint {
+                            index: proposal.index,
+                            mark,
+                        },
                     )
-                }))
+                })
             })
             .collect();
         let relation = ProposedRelation::collect(self.query.file, marks);
@@ -348,15 +498,35 @@ impl ProposalMark {
 }
 
 /// What a finding's mark is in an answer: a mark some proposal numbered,
-/// or one the proposals left as written.
+/// a written end whose fault names a proposal's opening, or a mark the
+/// proposals have nothing to do with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FindingMark {
     /// A proposal numbered the mark: withdrawing that proposal takes the
     /// digit away.
     Proposed(ProposalMark),
-    /// No proposal numbered the mark: its index, or its absence, is the
-    /// file's own.
+    /// The mark is a written end (an E348) whose fault names this opening,
+    /// which a proposal numbered: a bare end whose only candidate is that
+    /// numbered region (`EndFault::MissingIndex` with
+    /// `RequiredCloseIndex::Unique`), or a numbered end whose side's latest
+    /// open region is it (`EndFault::WrongIndex`). The end fails to match
+    /// that proposal's digit.
+    NamesProposal(OpeningId),
+    /// No proposal numbered the mark or the opening its fault names: its
+    /// index, or its absence, is the file's own.
     Written,
+}
+
+impl FindingMark {
+    /// The proposal (its opening) the finding is tied to, if any.
+    #[must_use]
+    pub const fn proposal(self) -> Option<OpeningId> {
+        match self {
+            Self::Proposed(mark) => Some(mark.proposal()),
+            Self::NamesProposal(opening) => Some(opening),
+            Self::Written => None,
+        }
+    }
 }
 
 /// The relation a file would have with proposed indices written in, with
@@ -416,12 +586,30 @@ impl<'q, 'file, D: OverlapDocument + ?Sized> PairingAnswer<'q, 'file, D> {
         }
     }
 
-    /// The mark an error finding of this answer is on: the point validation
-    /// would report (the unresolved opening of an E347, the stray end of an
-    /// E348).
+    /// The mark an error finding of this answer is on (the point validation
+    /// would report: the unresolved opening of an E347, the stray end of an
+    /// E348), and for a written end, the proposal its fault names.
     fn mark_of(&self, finding: OverlapErrorFinding<'_>) -> FindingMark {
-        match self.relation.mark_at(finding.point()) {
-            Some(mark) => FindingMark::Proposed(mark),
+        if let Some(mark) = self.relation.mark_at(finding.point()) {
+            return FindingMark::Proposed(mark);
+        }
+        // A written mark. Only an end's fault can name an opening, and only
+        // one of the end's own side decides whether the end closes a region.
+        let named = match finding {
+            OverlapErrorFinding::StrayEnd(stray) => stray.fault().own_side_opening(),
+            OverlapErrorFinding::UnresolvedIndexed(..) => None,
+        };
+        // The answer's ids are the queried file's, so `open` names an
+        // opening of this relation; it is tied to a proposal when a proposal
+        // was admitted for it.
+        let proposed = named.filter(|&open| {
+            self.proposals
+                .proposals()
+                .iter()
+                .any(|proposal| proposal.opening() == open)
+        });
+        match proposed {
+            Some(open) => FindingMark::NamesProposal(open),
             None => FindingMark::Written,
         }
     }
@@ -457,26 +645,45 @@ impl<'q, 'file, D: OverlapDocument + ?Sized> SoundPairing<'q, 'file, D> {
     pub const fn overlaps(&self) -> &FileOverlaps {
         &self.overlaps
     }
+
+    /// Both parts, for the typed writer ([`Self::apply`]).
+    pub(super) fn into_parts(self) -> (IndexProposals<'q, 'file, D>, FileOverlaps) {
+        (self.proposals, self.overlaps)
+    }
 }
 
 /// What an unsound answer's error findings imply for the proposals: the
-/// decision a converter makes next. See the module documentation.
+/// decision a converter makes next, about a file nothing is known about as
+/// written. See the module documentation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Implication {
-    /// Some error finding is on a mark a proposal numbered. These are the
-    /// openings of every such proposal, each once, in document order:
-    /// withdrawing exactly these removes those findings' proposed digits.
-    /// Ask again without them.
+    /// Some error finding is tied to a proposal ([`FindingMark::proposal`]).
+    /// These are the openings of every such proposal, each once, in
+    /// document order: withdrawing exactly these removes those findings'
+    /// proposed digits. Ask again without them.
     Proposals(NonEmptyVec<OpeningId>),
-    /// Every error finding is on a mark no proposal numbered, and at least
-    /// one is not an error of the file as written: the proposals together
-    /// broke a written mark (a digit moved a pairing away from it, say).
-    /// No single proposal is named; withdraw some and ask again.
+    /// No error finding is tied to a proposal, and at least one is not an
+    /// error of the file as written: the proposals together broke a
+    /// written mark (a digit moved a pairing away from it, say). No single
+    /// proposal is named; withdraw some and ask again.
     WrittenMarkBroken,
     /// Every error finding is an error of the file as written, on a mark no
     /// proposal numbered. No set of proposals makes the answer sound: the
     /// file itself is wrong.
     FileAsWritten,
+}
+
+/// What an unsound answer's error findings imply about a file validation
+/// admitted: [`Implication`] without `FileAsWritten`, which such a file
+/// cannot have, so a caller has no arm it cannot reach.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AdmittedImplication {
+    /// Some error finding is tied to a proposal: as
+    /// [`Implication::Proposals`].
+    Proposals(NonEmptyVec<OpeningId>),
+    /// No error finding is tied to a proposal: the proposals together broke
+    /// a written mark, as [`Implication::WrittenMarkBroken`].
+    WrittenMarkBroken,
 }
 
 /// A pairing answer whose written result would have an error finding.
@@ -494,8 +701,9 @@ impl<'q, 'file, D: OverlapDocument + ?Sized> UnsoundPairing<'q, 'file, D> {
     }
 
     /// The error findings, each with the mark it is on: a proposal's
-    /// opening (E347), the end a proposal numbered (E348), or a mark no
-    /// proposal numbered.
+    /// opening (E347), the end a proposal numbered (E348), a written end
+    /// whose fault names a proposal's opening (E348), or a mark no proposal
+    /// has to do with.
     pub fn attributed_errors(
         &self,
     ) -> impl Iterator<Item = (OverlapErrorFinding<'_>, FindingMark)> {
@@ -503,44 +711,40 @@ impl<'q, 'file, D: OverlapDocument + ?Sized> UnsoundPairing<'q, 'file, D> {
     }
 
     /// What the error findings imply: the proposals to withdraw, a written
-    /// mark the proposals broke, or a file wrong as written.
+    /// mark the proposals broke, or (for a file not known to be valid) a
+    /// file wrong as written. The type is the document's state's
+    /// ([`AsWrittenState::Implication`]): [`Implication`] for a plain
+    /// [`ChatFile`], [`AdmittedImplication`] for an admitted file.
     #[must_use]
-    pub fn implication(&self) -> Implication {
+    pub fn implication(&self) -> <D::AsWritten as AsWrittenState>::Implication {
         let query = self.answer.proposals.query;
-        // The proposal of every error on a proposed mark, put in document
-        // order of the proposal's opening (the order proposals are kept in)
-        // and each kept once.
+        // The one attribution every state shares: the proposal of every
+        // error tied to one, put in document order of the proposal's
+        // opening (the order proposals are kept in) and each kept once.
         let mut implicated: Vec<OpeningId> = self
             .attributed_errors()
-            .filter_map(|(_, mark)| match mark {
-                FindingMark::Proposed(mark) => Some(mark.proposal()),
-                FindingMark::Written => None,
-            })
+            .filter_map(|(_, mark)| mark.proposal())
             .collect();
         implicated.sort_unstable_by_key(|&opening| query.overlaps.opening_facts(opening).order());
         implicated.dedup();
-        match NonEmptyVec::try_from(implicated) {
-            Ok(proposals) => Implication::Proposals(proposals),
-            // Every error is on a written mark. It is the file's own when the
-            // file as written has an error on the same point: ids and points
-            // are the queried file's, as proposals add no point, and a point
-            // is an opening (E347) or an end (E348), so the point decides
-            // the code too.
-            Err(_) => {
-                let as_written: Vec<DocumentOrder> = query
-                    .overlaps
-                    .errors()
-                    .map(|finding| finding.point())
-                    .collect();
-                match self
-                    .errors()
-                    .all(|finding| as_written.contains(&finding.point()))
-                {
-                    true => Implication::FileAsWritten,
-                    false => Implication::WrittenMarkBroken,
-                }
-            }
-        }
+        // Every error is the file's own when the file as written has an
+        // error on the same point: ids and points are the queried file's,
+        // as proposals add no point, and a point is an opening (E347) or an
+        // end (E348), so the point decides the code too. Asked only by a
+        // state that does not already know the answer.
+        let all_as_written = || {
+            let as_written: Vec<DocumentOrder> = query
+                .overlaps
+                .errors()
+                .map(|finding| finding.point())
+                .collect();
+            self.errors()
+                .all(|finding| as_written.contains(&finding.point()))
+        };
+        <D::AsWritten as AsWrittenState>::conclude(
+            NonEmptyVec::try_from(implicated).ok(),
+            all_as_written,
+        )
     }
 
     /// The answer, with every finding.

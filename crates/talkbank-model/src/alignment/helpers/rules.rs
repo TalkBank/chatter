@@ -208,13 +208,15 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn wor_membership_classifies_spelling_without_admitting_timestamps()
-    -> Result<(), crate::model::AdjacentRunLeaves> {
+    -> Result<(), Box<dyn std::error::Error>> {
         // These are independent model API inputs, not claims that a parser
         // admits each spelling as valid CHAT or that any interval is valid.
         for control in [
             SpellingControl::TimingLike("100_200"),
             SpellingControl::TimingLike("200_100"),
-            SpellingControl::TimingLike("999999999999999999999999999999_0"),
+            // Huge and reversed. Its end is `1`, not `0`: no word text
+            // begins with the omission prefix, so `_0` has no word to build.
+            SpellingControl::TimingLike("999999999999999999999999999999_1"),
             SpellingControl::Lexical("hello"),
             SpellingControl::Lexical("_200"),
             SpellingControl::Lexical("100_"),
@@ -242,7 +244,7 @@ mod tests {
                 crate::model::WordContents::new(items)?,
                 None,
                 None,
-            );
+            )?;
             assert_eq!(
                 WorSlotMembershipPolicy::FilteredLexicalV1.admits(&word),
                 expected,

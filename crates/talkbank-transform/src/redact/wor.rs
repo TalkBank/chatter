@@ -75,16 +75,17 @@ fn agreement(main: &MainTier, wor: &WorTier) -> WorAgreement {
 fn take_main_placeholders(wor: &mut WorTier, main: &MainTier, state: &mut PlaceholderState) {
     // The binding borrows the tier, so the paired texts are taken before
     // the tier is rewritten; one small word per `%wor` word.
-    let paired: Vec<talkbank_model::Word> = match main.wor_projection().bind_present_timing(wor) {
-        Ok(matched) => matched.main_display_words().collect(),
-        // Sanitizing changes no word count, so a tier decided Corroborated
-        // binds count-matched again; count drift still takes the
-        // non-asserting action.
-        Err(_) => {
-            take_fresh_placeholders(wor, state);
-            return;
-        }
-    };
+    let paired: Vec<talkbank_model::GlueFreeContents> =
+        match main.wor_projection().bind_present_timing(wor) {
+            Ok(matched) => matched.main_display_spellings().collect(),
+            // Sanitizing changes no word count, so a tier decided Corroborated
+            // binds count-matched again; count drift still takes the
+            // non-asserting action.
+            Err(_) => {
+                take_fresh_placeholders(wor, state);
+                return;
+            }
+        };
     // Both sides are word slots only: an `xxx` stretch is in neither.
     let mut paired = paired.into_iter();
     wor.rewrite_words(|mut word| {
@@ -92,7 +93,7 @@ fn take_main_placeholders(wor: &mut WorTier, main: &MainTier, state: &mut Placeh
         // the `%wor` word keeps its place, bullet, id, part of speech,
         // category and suffix, as `replace_simple_text` kept them.
         if let Some(display) = paired.next() {
-            word.replace_content(display.contents());
+            word.replace_glue_free(display);
         }
         word
     });

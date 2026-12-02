@@ -17,6 +17,7 @@ pub const WORD_SEGMENT_FORBIDDEN_COMMON_SYMBOLS: &[&str] = &[
     "\u{15}", "\u{1}", "\u{2}", "\u{3}", "\u{4}", "\u{7}", "\u{8}", "\t", "\n", "\r", " ", "‹",
     "›", "\"", "“", "”", "‘", "’", "„", "@", "*", "&", "%", "‡", "+", "=", "~", "_", "∞", "≡", "$",
 ];
+pub const WORD_SEGMENT_FORBIDDEN_START_EXTRA_SYMBOLS: &[&str] = &["0"];
 pub const COMPOUND_PART_FORBIDDEN_ALONE_SYMBOLS: &[&str] = &["/"];
 pub const PHO_WORD_FORBIDDEN_SYMBOLS: &[&str] = &[" ", "\t", "\r", "\n", "‹", "›", "\u{15}"];
 pub const MOR_LEMMA_FORBIDDEN_REST_SYMBOLS: &[&str] = &[
@@ -106,6 +107,107 @@ pub const MOR_POS_SYMBOLS: &[&str] = &[
     "5", "6", "7", "8", "9", ":",
 ];
 pub const PHON_BARE_MARKS: &[&str] = &["ˈ", "ˌ", ".", "^", "+", "|", "‖"];
+/// Registry character-class membership for the first character of a word
+/// segment: the class both parsers begin every segment with, which also
+/// refuses the omission prefix `0`.
+#[inline]
+#[must_use]
+pub const fn is_word_segment_start_char(character: char) -> bool {
+    !matches!(
+        character,
+        '\u{2C}'
+            | '\u{3B}'
+            | '\u{3A}'
+            | '\u{21}'
+            | '\u{3F}'
+            | '\u{2E}'
+            | '\u{28}'
+            | '\u{29}'
+            | '\u{5B}'
+            | '\u{5D}'
+            | '\u{7B}'
+            | '\u{7D}'
+            | '\u{2308}'
+            | '\u{2309}'
+            | '\u{230A}'
+            | '\u{230B}'
+            | '\u{3014}'
+            | '\u{3015}'
+            | '\u{5C}'
+            | '\u{5E}'
+            | '\u{2C8}'
+            | '\u{2CC}'
+            | '\u{2190}'
+            | '\u{2192}'
+            | '\u{2196}'
+            | '\u{2197}'
+            | '\u{2198}'
+            | '\u{2199}'
+            | '\u{21D7}'
+            | '\u{21D8}'
+            | '\u{3C}'
+            | '\u{3E}'
+            | '\u{2248}'
+            | '\u{224B}'
+            | '\u{30}'
+            | '\u{15}'
+            | '\u{1}'
+            | '\u{2}'
+            | '\u{3}'
+            | '\u{4}'
+            | '\u{7}'
+            | '\u{8}'
+            | '\u{9}'
+            | '\u{A}'
+            | '\u{D}'
+            | '\u{20}'
+            | '\u{2039}'
+            | '\u{203A}'
+            | '\u{22}'
+            | '\u{201C}'
+            | '\u{201D}'
+            | '\u{2018}'
+            | '\u{2019}'
+            | '\u{201E}'
+            | '\u{40}'
+            | '\u{2A}'
+            | '\u{26}'
+            | '\u{25}'
+            | '\u{2021}'
+            | '\u{2B}'
+            | '\u{3D}'
+            | '\u{7E}'
+            | '\u{5F}'
+            | '\u{221E}'
+            | '\u{2261}'
+            | '\u{24}'
+            | '\u{2051}'
+            | '\u{2191}'
+            | '\u{2193}'
+            | '\u{21BB}'
+            | '\u{2260}'
+            | '\u{2219}'
+            | '\u{223E}'
+            | '\u{2906}'
+            | '\u{2907}'
+            | '\u{2368}'
+            | '\u{2047}'
+            | '\u{A7}'
+            | '\u{204E}'
+            | '\u{B0}'
+            | '\u{21AB}'
+            | '\u{2206}'
+            | '\u{2207}'
+            | '\u{222C}'
+            | '\u{222E}'
+            | '\u{2581}'
+            | '\u{2594}'
+            | '\u{25C9}'
+            | '\u{263A}'
+            | '\u{264B}'
+            | '\u{2365}'
+    )
+}
 /// Registry character-class membership for continuation of a word segment.
 /// Source validity and nonempty segment admission belong to the parser.
 #[inline]
@@ -208,6 +310,10 @@ pub const fn is_word_segment_rest_char(character: char) -> bool {
 /// JSON Schema pattern for a character word text may not hold: the
 /// complement of [`is_word_segment_rest_char`].
 pub const WORD_SEGMENT_FORBIDDEN_PATTERN: &str = "[\\u002c\\u003b\\u003a\\u0021\\u003f\\u002e\\u0028\\u0029\\u005b\\u005d\\u007b\\u007d\\u2308\\u2309\\u230a\\u230b\\u3014\\u3015\\u005c\\u005e\\u02c8\\u02cc\\u2190\\u2192\\u2196\\u2197\\u2198\\u2199\\u21d7\\u21d8\\u003c\\u003e\\u2248\\u224b\\u0015\\u0001\\u0002\\u0003\\u0004\\u0007\\u0008\\u0009\\u000a\\u000d\\u0020\\u2039\\u203a\\u0022\\u201c\\u201d\\u2018\\u2019\\u201e\\u0040\\u002a\\u0026\\u0025\\u2021\\u002b\\u003d\\u007e\\u005f\\u221e\\u2261\\u0024\\u2051\\u2191\\u2193\\u21bb\\u2260\\u2219\\u223e\\u2906\\u2907\\u2368\\u2047\\u00a7\\u204e\\u00b0\\u21ab\\u2206\\u2207\\u222c\\u222e\\u2581\\u2594\\u25c9\\u263a\\u264b\\u2365]";
+/// JSON Schema pattern for word text beginning with a character a word
+/// segment may hold only after its first: what [`is_word_segment_start_char`]
+/// refuses beyond [`WORD_SEGMENT_FORBIDDEN_PATTERN`].
+pub const WORD_SEGMENT_FORBIDDEN_START_PATTERN: &str = "^[\\u0030]";
 /// Registry character-class membership for an event description.
 /// NUL is reserved for physical end of input by the native lexer.
 #[inline]

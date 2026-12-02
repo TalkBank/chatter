@@ -236,6 +236,43 @@ impl WordSpelling {
         }
     }
 
+    /// The overlap points among [`Self::content`]'s leaves, in the same
+    /// order, for setting their indices. No other leaf is lent: an index is
+    /// the one thing about a word's spelling an edit may change in place,
+    /// since it decides neither the spelling's form nor its role.
+    pub(super) fn overlap_points_mut(
+        &mut self,
+    ) -> impl Iterator<Item = &mut crate::model::OverlapPoint> {
+        self.content_mut().iter_mut().filter_map(|leaf| match leaf {
+            WordContent::OverlapPoint(point) => Some(point),
+            WordContent::Text(_)
+            | WordContent::Phonetic(_)
+            | WordContent::Shortening(_)
+            | WordContent::CAElement(_)
+            | WordContent::CADelimiter(_)
+            | WordContent::StressMarker(_)
+            | WordContent::Lengthening(_)
+            | WordContent::SyllablePause(_)
+            | WordContent::UnderlineBegin(_)
+            | WordContent::UnderlineEnd(_)
+            | WordContent::CompoundMarker(_)
+            | WordContent::CliticBoundary(_)
+            | WordContent::LinkageMarker(_) => None,
+        })
+    }
+
+    /// [`Self::content`]'s leaves, mutably: the same slice per variant.
+    /// Private, lent only through [`Self::overlap_points_mut`].
+    fn content_mut(&mut self) -> &mut [WordContent] {
+        match &mut self.0 {
+            Spelling::Structured { content, .. } | Spelling::EmptyPhonetic(content) => {
+                content.0.as_mut_slice()
+            }
+            Spelling::Phonetic(spelling) => std::slice::from_mut(&mut spelling.0),
+            Spelling::Conflicting(raw) => raw.content.0.as_mut_slice(),
+        }
+    }
+
     pub(super) fn content(&self) -> &[WordContent] {
         match &self.0 {
             Spelling::Structured { content, .. } | Spelling::EmptyPhonetic(content) => {

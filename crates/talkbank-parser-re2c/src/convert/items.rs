@@ -7,9 +7,9 @@ mod chain;
 use crate::ast;
 use crate::source_text::SourceText;
 use crate::token::Token;
-use talkbank_model::Span;
 use talkbank_model::annotation::AnnotatedContentAnnotations;
 use talkbank_model::model::*;
+use talkbank_model::{ErrorSink, Span};
 
 // ═══════════════════════════════════════════════════════════════
 // ContentItem → UtteranceContent
@@ -20,9 +20,10 @@ use talkbank_model::model::*;
 pub(crate) fn content_item_to_model(
     item: &ast::ContentItem<'_>,
     source: SourceText<'_>,
+    errors: &(impl ErrorSink + ?Sized),
 ) -> UtteranceContent {
     match item {
-        ast::ContentItem::Word(w) => word_with_annotations_to_model(w),
+        ast::ContentItem::Word(w) => word_with_annotations_to_model(w, errors),
         ast::ContentItem::Pause(pause) => UtteranceContent::Pause(pause.clone()),
         ast::ContentItem::Event(event, annotations) => {
             let event_location = talkbank_model::Location::Located(event.span());
@@ -56,7 +57,7 @@ pub(crate) fn content_item_to_model(
         ast::ContentItem::Unreadable(stretch) => UtteranceContent::Unreadable(stretch.clone()),
         ast::ContentItem::Retrace(r) => {
             let kind = r.kind;
-            let content = chain::retraced_content(&r.body, source);
+            let content = chain::retraced_content(&r.body, source, errors);
             let retrace_location = talkbank_model::Location::Located(retrace_span(r));
             let retrace = Retrace::new(
                 retrace_location,
@@ -82,7 +83,9 @@ pub(crate) fn content_item_to_model(
             }
         }
         ast::ContentItem::Group(g) => {
-            let content = g.contents.map_ref(|i| content_item_to_bracketed(i, source));
+            let content = g
+                .contents
+                .map_ref(|i| content_item_to_bracketed(i, source, errors));
             let group_location = talkbank_model::Location::Located(g.enclosure.span());
             let group = Group::new(group_location, BracketedContent::new(content));
             let scoped = annotations_to_scoped(&g.annotations);
@@ -95,7 +98,7 @@ pub(crate) fn content_item_to_model(
                 )),
             }
         }
-        ast::ContentItem::Quotation(q) => match ModelQuotation::from_parsed(q, source) {
+        ast::ContentItem::Quotation(q) => match ModelQuotation::from_parsed(q, source, errors) {
             ModelQuotation::Bare(quotation) => UtteranceContent::Quotation(quotation),
             ModelQuotation::Annotated(quotation) => UtteranceContent::AnnotatedQuotation(quotation),
         },
@@ -145,7 +148,7 @@ pub(crate) fn content_item_to_model(
         ast::ContentItem::PhoGroup(group) => {
             let items = group
                 .contents
-                .map_ref(|i| content_item_to_bracketed(i, source));
+                .map_ref(|i| content_item_to_bracketed(i, source, errors));
             UtteranceContent::PhoGroup(PhoGroup::new(
                 talkbank_model::Location::Located(group.enclosure.span()),
                 BracketedContent::new(items),
@@ -154,7 +157,7 @@ pub(crate) fn content_item_to_model(
         ast::ContentItem::SinGroup(group) => {
             let items = group
                 .contents
-                .map_ref(|i| content_item_to_bracketed(i, source));
+                .map_ref(|i| content_item_to_bracketed(i, source, errors));
             UtteranceContent::SinGroup(SinGroup::new(
                 talkbank_model::Location::Located(group.enclosure.span()),
                 BracketedContent::new(items),
@@ -172,10 +175,14 @@ enum ModelQuotation {
 }
 
 impl ModelQuotation {
-    fn from_parsed(quotation: &ast::Quotation<'_>, source: SourceText<'_>) -> Self {
+    fn from_parsed(
+        quotation: &ast::Quotation<'_>,
+        source: SourceText<'_>,
+        errors: &(impl ErrorSink + ?Sized),
+    ) -> Self {
         let content = quotation
             .contents
-            .map_ref(|item| content_item_to_bracketed(item, source));
+            .map_ref(|item| content_item_to_bracketed(item, source, errors));
         let quotation_location = talkbank_model::Location::Located(quotation.enclosure.span());
         let model = Quotation::new(quotation_location, BracketedContent::new(content));
         match AnnotatedContentAnnotations::new(annotations_to_scoped(&quotation.annotations)) {
@@ -203,14 +210,17 @@ pub(crate) fn annotations_to_scoped(
 /// - No annotations → Word
 /// - Has [: replacement] → `ReplacedWord` (with any other annotations as scoped)
 /// - Has other annotations → `AnnotatedWord`
-pub(crate) fn word_with_annotations_to_model(w: &ast::WordWithAnnotations<'_>) -> UtteranceContent {
-    let word = word_from_parsed(w);
+pub(crate) fn word_with_annotations_to_model(
+    w: &ast::WordWithAnnotations<'_>,
+    errors: &(impl ErrorSink + ?Sized),
+) -> UtteranceContent {
+    let word = word_from_parsed(w, errors);
 
     // Check if there's a replacement annotation
     let parsed_replacement = w.replacement();
 
     if let Some(parsed_replacement) = parsed_replacement {
-        let replacement = replacement_to_model(parsed_replacement);
+        let replacement = replacement_to_model(parsed_replacement, errors);
 
         let scoped = annotations_to_scoped(&w.annotations);
 
@@ -306,10 +316,13 @@ fn annotated_location(
 }
 
 /// Convert words already admitted by the grammar, retaining original source spans.
-fn replacement_to_model(parsed: &ast::ReplacementParsed<'_>) -> Replacement {
-    let mut replacement = Replacement::from_word(word_from_parsed(parsed.first()));
+fn replacement_to_model(
+    parsed: &ast::ReplacementParsed<'_>,
+    errors: &(impl ErrorSink + ?Sized),
+) -> Replacement {
+    let mut replacement = Replacement::from_word(word_from_parsed(parsed.first(), errors));
     for word in parsed.rest() {
-        replacement.words.push(word_from_parsed(word));
+        replacement.words.push(word_from_parsed(word, errors));
     }
     replacement
 }
@@ -374,18 +387,19 @@ pub(crate) fn bullet_from_token(
 pub(crate) fn content_item_to_bracketed(
     item: &ast::ContentItem<'_>,
     source: SourceText<'_>,
+    errors: &(impl ErrorSink + ?Sized),
 ) -> BracketedItem {
     match item {
-        ast::ContentItem::Word(w) => chain::word(w),
+        ast::ContentItem::Word(w) => chain::word(w, errors),
         ast::ContentItem::Pause(pause) => BracketedItem::Pause(pause.clone()),
         ast::ContentItem::Event(event, annotations) => chain::event(event, annotations),
         ast::ContentItem::Action { zero, annotations } => chain::action(*zero, annotations),
         ast::ContentItem::OtherSpokenEvent(event) => BracketedItem::OtherSpokenEvent(event.clone()),
         ast::ContentItem::Separator(separator) => BracketedItem::Separator(separator.clone()),
         ast::ContentItem::Group(g) => {
-            chain::group(g.enclosure, &g.contents, &g.annotations, source)
+            chain::group(g.enclosure, &g.contents, &g.annotations, source, errors)
         }
-        ast::ContentItem::Retrace(r) => chain::retrace(r, source),
+        ast::ContentItem::Retrace(r) => chain::retrace(r, source, errors),
         ast::ContentItem::Freecode(text) => BracketedItem::Freecode(Freecode::from_lexed(
             super::locate(source, text.lexeme()),
             text.text(),
@@ -424,7 +438,7 @@ pub(crate) fn content_item_to_bracketed(
         ast::ContentItem::PhoGroup(group) => {
             let items = group
                 .contents
-                .map_ref(|i| content_item_to_bracketed(i, source));
+                .map_ref(|i| content_item_to_bracketed(i, source, errors));
             BracketedItem::PhoGroup(PhoGroup::new(
                 talkbank_model::Location::Located(group.enclosure.span()),
                 BracketedContent::new(items),
@@ -433,13 +447,13 @@ pub(crate) fn content_item_to_bracketed(
         ast::ContentItem::SinGroup(group) => {
             let items = group
                 .contents
-                .map_ref(|i| content_item_to_bracketed(i, source));
+                .map_ref(|i| content_item_to_bracketed(i, source, errors));
             BracketedItem::SinGroup(SinGroup::new(
                 talkbank_model::Location::Located(group.enclosure.span()),
                 BracketedContent::new(items),
             ))
         }
-        ast::ContentItem::Quotation(q) => match ModelQuotation::from_parsed(q, source) {
+        ast::ContentItem::Quotation(q) => match ModelQuotation::from_parsed(q, source, errors) {
             ModelQuotation::Bare(quotation) => BracketedItem::Quotation(quotation),
             ModelQuotation::Annotated(quotation) => BracketedItem::AnnotatedQuotation(quotation),
         },

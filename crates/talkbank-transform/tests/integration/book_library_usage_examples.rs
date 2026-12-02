@@ -172,6 +172,74 @@ fn book_serializing_to_chat() -> Result<(), Box<dyn std::error::Error>> {
 }
 // ANCHOR_END: book_chat
 
+/// Book example: "Building a transcript from model nodes".
+// ANCHOR: book_build_typed
+/// Guards: The typed-construction recipe writes the nodes it was given and the comment where
+///   the body placed it, with no CHAT text before the writer.
+/// Kind: wire
+/// Not a type: The book includes this exact compiled recipe. The description's types hold the
+///   nodes and their order; only the writer's bytes show where the builder put the comment
+///   line and that the nodes are written as the CHAT the recipe promises.
+/// State: none
+/// Concurrency: none
+#[test]
+fn book_building_from_model_nodes() -> Result<(), Box<dyn std::error::Error>> {
+    use talkbank_model::model::{
+        CommentContent, LanguageCode, NonEmptyVec, SpeakerCode, Terminator, UtteranceContent, Word,
+    };
+    use talkbank_model::validation::MainTierSpeaker;
+    use talkbank_model::{Location, word_text};
+    use talkbank_transform::build_chat::{
+        BodyItem, MainTierInput, ParticipantDesc, StatedCorpus, TranscriptDescription,
+        TypedMainTier, UtteranceDesc, build_chat,
+    };
+
+    // Each node comes from the model's admitting constructors, the speaker
+    // included.
+    let chi = MainTierSpeaker::admit(SpeakerCode::new("CHI"))?;
+    let word = |text| UtteranceContent::Word(Box::new(Word::new(Location::Unlocated, text)));
+    let main = TypedMainTier::new(
+        NonEmptyVec::new(
+            word(word_text!("hello").into()),
+            [word(word_text!("world").into())],
+        ),
+        Some(Terminator::Period {
+            location: Location::Unlocated,
+        }),
+    );
+    let desc = TranscriptDescription {
+        langs: NonEmptyVec::new(LanguageCode::new("eng")?, []),
+        participants: NonEmptyVec::new(
+            ParticipantDesc::new("CHI", "Target_Child", StatedCorpus::new("corpus")?),
+            [],
+        ),
+        media_name: None,
+        media_type: None,
+        pid: None,
+        media_status: None,
+        date: None,
+        situation: None,
+        options: None,
+        transcriber: None,
+        body: vec![
+            BodyItem::Comment(CommentContent::try_from_text("converted from XML")?),
+            BodyItem::Utterance(UtteranceDesc::new(chi, MainTierInput::Typed(main))),
+        ],
+    };
+
+    // Build, admit by full validation, then write: the only text is the
+    // writer's.
+    let valid = build_chat(desc)?.validate_construction(
+        RuleSelection::new(),
+        &talkbank_model::NullErrorSink,
+        TranscriptName::Anonymous,
+    )?;
+    let text = valid.to_chat_string();
+    assert!(text.contains("@Comment:\tconverted from XML\n*CHI:\thello world .\n"));
+    Ok(())
+}
+// ANCHOR_END: book_build_typed
+
 /// Book example: "Serializing to JSON" from a validity proof.
 // ANCHOR: book_json
 /// Guards: The book's JSON recipe writes the valid transcript it was given, and only a valid one

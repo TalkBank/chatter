@@ -95,14 +95,15 @@ pub use utterance_content::*;
 // Re-export word types at content level
 pub use word::{
     AdjacentRunLeaves, AuthoredWordRole, CADelimiter, CADelimiterType, CAElement, CAElementType,
-    ConflictingWordSuffixes, CountingPolicy, FormLabel, FormMarkerPayload, FormType,
-    InvalidFormLabel, InvalidWordPosTag, LeafRun, LexicalSpelling, OmissionKind, RecoveredWordRole,
-    ReplacementCounting, RetraceCounting, ShorteningItem, ShorteningMarker, UndeclaredFormMarker,
-    UnderlineMarker, UntranscribedStatus, UntranscribedStretch, VocalizationKind, Word,
-    WordCategory, WordCliticBoundary, WordCompoundMarker, WordContent, WordContents, WordInclusion,
+    CaOmissionNotOneSpan, ConflictingWordSuffixes, CountingPolicy, FormLabel, FormMarkerPayload,
+    FormType, GlueFreeContents, IndexDigitAfterPoint, InvalidFormLabel, InvalidWordPosTag, LeafRun,
+    LexicalSpelling, OmissionKind, PrefixCategory, RecoveredWordRole, ReplacementCounting,
+    RetraceCounting, ShorteningItem, ShorteningMarker, UndeclaredFormMarker, UnderlineMarker,
+    UntranscribedStatus, UntranscribedStretch, VocalizationKind, Word, WordCategory,
+    WordCliticBoundary, WordCompoundMarker, WordContent, WordContents, WordInclusion,
     WordLanguageMarker, WordLengthening, WordLinkageMarker, WordMaterial, WordPhonetic, WordPosTag,
     WordRecoveryKind, WordShortening, WordStressMarker, WordStressMarkerType, WordSuffix,
-    WordSyllablePause, WordText, WordTextLiteral, WordTextRefusal,
+    WordSyllablePause, WordText, WordTextLiteral, WordTextRefusal, WrittenWordRefusal,
 };
 pub use word::{
     EmptyWordPart, Join, Linkage, PartIndex, PartMaterial, WordComposition, WordPart, WordParts,

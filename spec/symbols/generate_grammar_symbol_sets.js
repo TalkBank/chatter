@@ -61,6 +61,9 @@ function renderGeneratedFile(categories) {
   const wordSegmentForbiddenCommon = categories.word_segment_forbidden_common_symbols
     .map(escapeRegexClassSymbol)
     .join('');
+  const wordSegmentForbiddenStartExtra = categories.word_segment_forbidden_start_extra_symbols
+    .map(escapeRegexClassSymbol)
+    .join('');
   const compoundPartForbiddenAlone = categories.compound_part_forbidden_alone_symbols
     .map(escapeRegexClassSymbol)
     .join('');
@@ -98,6 +101,7 @@ export const ALL_MARKER_SYMBOLS = String.raw\`${renderRawTemplateLiteral(allMark
 export const WORD_SEGMENT_FORBIDDEN_START_BASE = ${JSON.stringify(wordSegmentForbiddenStartBase)};
 export const WORD_SEGMENT_FORBIDDEN_REST_BASE = ${JSON.stringify(wordSegmentForbiddenRestBase)};
 export const WORD_SEGMENT_FORBIDDEN_COMMON = ${JSON.stringify(wordSegmentForbiddenCommon)};
+export const WORD_SEGMENT_FORBIDDEN_START_EXTRA = ${JSON.stringify(wordSegmentForbiddenStartExtra)};
 export const COMPOUND_PART_FORBIDDEN_ALONE = ${JSON.stringify(compoundPartForbiddenAlone)};
 export const PHO_WORD_FORBIDDEN = ${JSON.stringify(phoWordForbidden)};
 export const MOR_LEMMA_FORBIDDEN_REST = ${JSON.stringify(morLemmaForbiddenRest)};

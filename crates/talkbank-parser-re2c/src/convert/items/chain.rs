@@ -5,31 +5,35 @@ use super::*;
 pub(super) fn content_ref_to_bracketed(
     item: ast::ContentRef<'_, '_>,
     source: SourceText<'_>,
+    errors: &(impl ErrorSink + ?Sized),
 ) -> BracketedItem {
     match item {
-        ast::ContentRef::Item(item) => content_item_to_bracketed(item, source),
+        ast::ContentRef::Item(item) => content_item_to_bracketed(item, source, errors),
         ast::ContentRef::Chain(item) => match item {
-            ast::Chain::Word(w) => word(w),
+            ast::Chain::Word(w) => word(w, errors),
             ast::Chain::Event(e, annotations) => event(e, annotations),
             ast::Chain::Action(zero, annotations) => action(*zero, annotations),
             ast::Chain::Group(enclosure, contents, annotations) => {
-                group(*enclosure, contents, annotations, source)
+                group(*enclosure, contents, annotations, source, errors)
             }
-            ast::Chain::Quotation(q) => match ModelQuotation::from_parsed(q, source) {
+            ast::Chain::Quotation(q) => match ModelQuotation::from_parsed(q, source, errors) {
                 ModelQuotation::Bare(q) => BracketedItem::Quotation(q),
                 ModelQuotation::Annotated(q) => BracketedItem::AnnotatedQuotation(q),
             },
-            ast::Chain::Wrapped(r) => retrace(r, source),
+            ast::Chain::Wrapped(r) => retrace(r, source, errors),
         },
     }
 }
 
-pub(super) fn word(w: &ast::WordWithAnnotations<'_>) -> BracketedItem {
-    let word = word_from_parsed(w);
+pub(super) fn word(
+    w: &ast::WordWithAnnotations<'_>,
+    errors: &(impl ErrorSink + ?Sized),
+) -> BracketedItem {
+    let word = word_from_parsed(w, errors);
     let parsed_replacement = w.replacement();
 
     if let Some(parsed_replacement) = parsed_replacement {
-        let replacement = replacement_to_model(parsed_replacement);
+        let replacement = replacement_to_model(parsed_replacement, errors);
         let scoped = annotations_to_scoped(&w.annotations);
         let replaced = ReplacedWord::new(
             replaced_word_location(w.source(), parsed_replacement, &w.annotations),
@@ -89,8 +93,9 @@ pub(super) fn group(
     contents: &NonEmptyVec<ast::ContentItem<'_>>,
     annotations: &[ast::ScopedAnnotationParsed<'_>],
     source: SourceText<'_>,
+    errors: &(impl ErrorSink + ?Sized),
 ) -> BracketedItem {
-    let inner = contents.map_ref(|i| content_item_to_bracketed(i, source));
+    let inner = contents.map_ref(|i| content_item_to_bracketed(i, source, errors));
     let group_location = talkbank_model::Location::Located(enclosure.span());
     let group = Group::new(group_location, BracketedContent::new(inner));
     // `BracketedItem` HAS a bare `Group` now. It did not until
@@ -107,9 +112,13 @@ pub(super) fn group(
     }
 }
 
-pub(super) fn retrace(r: &ast::Retrace<'_>, source: SourceText<'_>) -> BracketedItem {
+pub(super) fn retrace(
+    r: &ast::Retrace<'_>,
+    source: SourceText<'_>,
+    errors: &(impl ErrorSink + ?Sized),
+) -> BracketedItem {
     let kind = r.kind;
-    let inner = retraced_content(&r.body, source);
+    let inner = retraced_content(&r.body, source, errors);
     let retrace_location = talkbank_model::Location::Located(retrace_span(r));
     let retrace = talkbank_model::model::Retrace::new(
         retrace_location,
@@ -137,16 +146,18 @@ pub(super) fn retrace(r: &ast::Retrace<'_>, source: SourceText<'_>) -> Bracketed
 pub(super) fn retraced_content(
     body: &ast::RetraceBody<'_>,
     source: SourceText<'_>,
+    errors: &(impl ErrorSink + ?Sized),
 ) -> RetraceContent {
     match body {
         ast::RetraceBody::Enclosed(_, items) => {
             RetraceContent::Group(BracketedContent::new(items.map_ref(|item| {
-                content_ref_to_bracketed(ast::ContentRef::Item(item), source)
+                content_ref_to_bracketed(ast::ContentRef::Item(item), source, errors)
             })))
         }
         ast::RetraceBody::Single(item) => RetraceContent::Single(content_ref_to_bracketed(
             ast::ContentRef::Chain(item),
             source,
+            errors,
         )),
     }
 }

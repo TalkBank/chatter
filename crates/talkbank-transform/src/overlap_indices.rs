@@ -27,9 +27,10 @@
 //! model.
 
 use talkbank_model::model::overlaps::{
-    FileOverlaps, OpeningId, OverlapDocument, OverlapQuery, PointFacts, SoundPairing,
+    Admitted, FileOverlaps, OpeningId, OverlapDocument, OverlapFile, OverlapQuery, PointFacts,
+    ProposalMark, SoundPairing,
 };
-use talkbank_model::model::{ChatFile, OverlapIndex, OverlapPointKind, TranscriptName};
+use talkbank_model::model::{OverlapIndex, OverlapPointKind, TranscriptName};
 use talkbank_model::{DocumentParser, ErrorSink, Span};
 
 use crate::splice::{
@@ -43,10 +44,13 @@ const TRANSFORM: &str = "overlap-index";
 
 /// An admitted transcript's model is the file its overlap query is about;
 /// the query keeps the transcript, and with it the source the splice
-/// writes into.
+/// writes into. Validation admitted it, so it has no E347 or E348 as
+/// written, and an unsound answer about it is an `AdmittedImplication`.
 impl OverlapDocument for AdmittedSourceChat<'_> {
-    fn chat_file(&self) -> &ChatFile {
-        self.document()
+    type AsWritten = Admitted;
+
+    fn overlap_file(&self) -> OverlapFile<'_, Admitted> {
+        OverlapFile::admitted(self.valid_file())
     }
 }
 
@@ -153,20 +157,12 @@ pub fn splice_overlap_indices(
     let source = pairing.proposals().query().document().source();
     let mut edits = Vec::new();
     for proposal in pairing.proposals().proposals() {
-        let opening = proposal.opening();
-        edits.push(digit_after(
-            source,
-            ProposedMark::Opening(opening),
-            proposal.opening_facts(),
-            proposal.index(),
-        )?);
-        if let Some(closing) = proposal.closing_facts() {
-            edits.push(digit_after(
-                source,
-                ProposedMark::Closing(opening),
-                closing,
-                proposal.index(),
-            )?);
+        for (mark, facts) in proposal.marks() {
+            let mark = match mark {
+                ProposalMark::Opening(opening) => ProposedMark::Opening(opening),
+                ProposalMark::Closing(opening) => ProposedMark::Closing(opening),
+            };
+            edits.push(digit_after(source, mark, facts, proposal.index())?);
         }
     }
     let spliced = mapped_edit_sites(source, &edits)

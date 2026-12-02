@@ -42,10 +42,13 @@ impl<'a> BuildChatContext<'a> {
     }
 
     /// Parse only through this description's declared semantic context.
+    ///
+    /// # Errors
+    /// The parser's diagnostics, when the fragment admission refused it.
     pub(super) fn parse_utterance(
         &self,
         input: &str,
-    ) -> Result<talkbank_model::model::Utterance, String> {
+    ) -> Result<talkbank_model::model::Utterance, Vec<talkbank_model::ParseError>> {
         let errors = ErrorCollector::new();
         match self
             .parser
@@ -54,11 +57,19 @@ impl<'a> BuildChatContext<'a> {
             // The fragment admission refuses an utterance whose parse
             // reported an error, so a parsed one is clean.
             ParseOutcome::Parsed(utterance) => Ok(utterance),
-            ParseOutcome::Rejected => Err(format!(
-                "failed to parse utterance: {:?}",
-                errors.into_vec()
-            )),
+            ParseOutcome::Rejected => Err(errors.into_vec()),
         }
+    }
+
+    /// Interpret a typed main tier in this description's `@Options`
+    /// context, as the fragment parser interprets one it reads: inside CA a
+    /// parenthesized omission is normalized, outside CA it is refused with
+    /// its location.
+    pub(super) fn interpret(
+        &self,
+        main: talkbank_model::model::MainTier,
+    ) -> Result<talkbank_model::model::MainTier, talkbank_model::Location> {
+        self.semantics.interpret_main_tier(main)
     }
 
     /// Every declared language, primary first.

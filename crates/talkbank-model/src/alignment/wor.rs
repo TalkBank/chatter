@@ -293,14 +293,17 @@ impl<'main> CountMatchedWorTimings<'main> {
         self.slots.iter().map(|slot| slot.main.display_text())
     }
 
-    /// Each main-tier slot's display word, in this pairing's order: the
-    /// word a generated `%wor` carries for that slot, unlocated and with no
-    /// bullet, so a linkage's `_` is its join item. A consumer that rewrites
-    /// `%wor` words in the main tier's terms (the sanitizer) takes these, so
-    /// it writes the structure a parser reads back, never a spelling holding
-    /// a join as text.
-    pub fn main_display_words(&self) -> impl ExactSizeIterator<Item = Word> + '_ {
-        self.slots.iter().map(|slot| slot.main.display_word())
+    /// Each main-tier slot's display spelling, in this pairing's order: the
+    /// leaves of the word a generated `%wor` carries for that slot, so a
+    /// linkage's `_` is its join item. A consumer that rewrites `%wor` words
+    /// in the main tier's terms (the sanitizer) puts these into its words
+    /// ([`Word::replace_glue_free`]), so it writes the structure a parser
+    /// reads back, never a spelling holding a join as text. The leaves are
+    /// text and joins, or one phonetic leaf: nothing a written form glues.
+    pub fn main_display_spellings(
+        &self,
+    ) -> impl ExactSizeIterator<Item = crate::model::content::word::GlueFreeContents> + '_ {
+        self.slots.iter().map(|slot| slot.main.display_spelling())
     }
 
     /// Shared word-slot count proved by the count-matching transition.
@@ -385,9 +388,9 @@ impl std::fmt::Display for WorDurationMs {
 
 /// Start and end offsets recorded on one admitted `%wor` bullet.
 ///
-/// This type does not assert positive duration. Positivity is established by
-/// [`assess_wor_timing_sequence`] before an interval reaches
-/// [`CompleteWorTimingSlot`].
+/// This type does not assert positive duration. [`Self::admit`] makes the
+/// admitted interval ([`crate::model::MediaTiming`]) that
+/// [`assess_wor_timing_sequence`] keeps in each [`CompleteWorTimingSlot`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorRecordedInterval {
     start: WorMediaOffsetMs,
@@ -407,10 +410,21 @@ impl WorRecordedInterval {
         self.end
     }
 
-    /// Whether the recorded end follows the recorded start.
-    #[must_use]
-    pub fn is_positive(self) -> bool {
-        self.start < self.end
+    /// Admit the recorded offsets as an interval of media time.
+    ///
+    /// # Errors
+    /// [`crate::model::NonPositiveTiming`] when the end does not follow the
+    /// start.
+    pub const fn admit(self) -> Result<crate::model::MediaTiming, crate::model::NonPositiveTiming> {
+        crate::model::MediaTiming::try_new(self.start.0, self.end.0)
+    }
+
+    /// The offsets of an admitted interval.
+    pub(super) const fn of_admitted(interval: crate::model::MediaTiming) -> Self {
+        Self {
+            start: WorMediaOffsetMs(interval.start_ms()),
+            end: WorMediaOffsetMs(interval.end_ms()),
+        }
     }
 
     const fn from_bullet(bullet: &Bullet) -> Self {

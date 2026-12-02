@@ -2,10 +2,12 @@
 
 use serde::Serialize;
 
+use super::word_contents::GlueFreeContents;
 use super::{
-    CADelimiter, CAElement, UnderlineMarker, WordCliticBoundary, WordCompoundMarker, WordContent,
-    WordContents, WordLengthening, WordLinkageMarker, WordShortening, WordStressMarker,
-    WordSyllablePause, WordText, WordTextRefusal,
+    AdjacentRunLeaves, CADelimiter, CAElement, IndexDigitAfterPoint, UnderlineMarker,
+    WordCliticBoundary, WordCompoundMarker, WordContent, WordContents, WordLengthening,
+    WordLinkageMarker, WordShortening, WordStressMarker, WordSyllablePause, WordText,
+    WordTextRefusal,
 };
 use crate::model::OverlapPoint;
 
@@ -51,6 +53,12 @@ impl WrittenWordBody {
     pub(super) fn into_contents(self) -> WordContents {
         self.0
     }
+
+    /// A body of leaves no written form can glue together, which needs no
+    /// producer's checks: [`super::Word::joined`]'s text and joins.
+    pub(super) fn glue_free(contents: GlueFreeContents) -> Self {
+        Self(contents.into_contents())
+    }
 }
 
 /// Evidence established as the producer appends admitted lexical segments.
@@ -95,16 +103,37 @@ macro_rules! markers {
 impl WrittenWordBodyBuilder {
     /// Append the text already admitted by the lexical producer. After text
     /// it extends that run: the two are one run as written.
+    ///
+    /// # Errors
+    /// [`IndexDigitAfterPoint`] when the last leaf is an unindexed overlap
+    /// point and the text begins with a digit the grammar reads as the
+    /// point's index. A lexer reads such a digit into the point, so it never
+    /// appends this; a caller assembling leaves itself can, and it would
+    /// write a word that reads back as another.
     #[inline]
-    pub fn push_text(&mut self, text: WrittenWordText) {
-        self.contents.push_text(text.into_leaf());
+    pub fn push_text(&mut self, text: WrittenWordText) -> Result<(), IndexDigitAfterPoint> {
+        let text = text.into_leaf();
+        IndexDigitAfterPoint::appending_text(self.contents.last(), &text, self.contents.len())?;
+        self.contents.push_text(text);
         self.text = WrittenText::Present;
+        Ok(())
     }
 
-    /// Append a built join (unlocated), as `Word::joined` writes one.
+    /// Append a written lengthening.
+    ///
+    /// # Errors
+    /// [`AdjacentRunLeaves`] when the last leaf is a lengthening: `::` is one
+    /// run as written (a lexer takes the whole run as one lengthening), so
+    /// two adjacent lengthenings would read back as one.
     #[inline]
-    pub(super) fn push_join(&mut self, join: super::Join) {
-        self.contents.push_join(join);
+    pub fn push_lengthening(
+        &mut self,
+        lengthening: WordLengthening,
+    ) -> Result<(), AdjacentRunLeaves> {
+        let leaf = WordContent::Lengthening(lengthening);
+        AdjacentRunLeaves::appending(self.contents.last(), &leaf, self.contents.len())?;
+        self.contents.0.push(leaf);
+        Ok(())
     }
 
     /// Append a shortening, whole: its parentheses always pair.
@@ -119,7 +148,6 @@ impl WrittenWordBodyBuilder {
         push_ca_element, CAElement, CAElement;
         push_ca_delimiter, CADelimiter, CADelimiter;
         push_stress, WordStressMarker, StressMarker;
-        push_lengthening, WordLengthening, Lengthening;
         push_syllable_pause, WordSyllablePause, SyllablePause;
         push_underline_begin, UnderlineMarker, UnderlineBegin;
         push_underline_end, UnderlineMarker, UnderlineEnd;

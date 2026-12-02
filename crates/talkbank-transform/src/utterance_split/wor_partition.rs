@@ -1,12 +1,11 @@
 //! Carry parent correspondence and recorded intervals into the rebuilt children.
 
 use talkbank_model::alignment::{
-    CompleteWorTimings, WorMainTierProjection, WorMediaOffsetMs, WorRecordedInterval,
-    WorSlotTiming, WorSourceContent, WorTimingCorrespondence, WorUntranscribedStretch,
-    corroborate_wor_timing,
+    CompleteWorTimings, WorMainTierProjection, WorSlotTiming, WorSourceContent,
+    WorTimingCorrespondence, WorUntranscribedStretch, corroborate_wor_timing,
 };
 use talkbank_model::model::dependent_tier::wor::WorItem;
-use talkbank_model::model::{Bullet, DependentTier, WorTier};
+use talkbank_model::model::{Bullet, DependentTier, MediaTiming, WorTier};
 
 use super::content_groups::{ContentItemGroups, RebuiltChildren};
 
@@ -54,9 +53,11 @@ impl<'source> SplitWordTiming<'source> {
         partition(
             corroborated.tier(),
             corroborated.slots().iter().map(|slot| {
+                // An empty or backward interval times nothing, exactly as an
+                // unaligned word does: either leaves its child incomplete.
                 let interval = match slot.timing() {
-                    WorSlotTiming::Timed(interval) if interval.is_positive() => Some(interval),
-                    WorSlotTiming::Timed(_) | WorSlotTiming::Unaligned => None,
+                    WorSlotTiming::Timed(interval) => interval.admit().ok(),
+                    WorSlotTiming::Unaligned => None,
                 };
                 (slot.source_content(), interval)
             }),
@@ -76,7 +77,7 @@ pub(super) fn partition_complete_timing<'source, Affiliation>(
         timing
             .slots()
             .iter()
-            .map(|slot| (slot.source_content(), Some(slot.timing()))),
+            .map(|slot| (slot.source_content(), Some(slot.interval()))),
         timing.untranscribed_stretches(),
         groups,
     )
@@ -89,7 +90,7 @@ pub(super) fn partition_complete_timing<'source, Affiliation>(
 /// item's child. Leading separators belong to the first child.
 fn partition<'source, Affiliation>(
     parent: &'source WorTier,
-    mut slots: impl Iterator<Item = (WorSourceContent<'source>, Option<WorRecordedInterval>)>,
+    mut slots: impl Iterator<Item = (WorSourceContent<'source>, Option<MediaTiming>)>,
     stretches: &[WorUntranscribedStretch<'source>],
     groups: &ContentItemGroups<'source, Affiliation>,
 ) -> Option<PartitionedWorTiers<'source>> {
@@ -173,39 +174,34 @@ impl ChildWor {
     }
 }
 
+/// What a child's words say about its time, folded word by word.
 #[derive(Clone, Copy)]
 enum ChildTiming {
+    /// No word yet.
     NoWords,
-    Complete {
-        earliest: WorMediaOffsetMs,
-        latest: WorMediaOffsetMs,
-    },
+    /// Every word so far is timed; the hull of their intervals.
+    Complete(MediaTiming),
+    /// A word without a positive interval: the child cannot be timed.
     Incomplete,
 }
 
 impl ChildTiming {
-    fn include(&mut self, interval: Option<WorRecordedInterval>) {
+    /// Fold one word's interval (or its absence) into the child's timing.
+    fn include(&mut self, interval: Option<MediaTiming>) {
         *self = match (*self, interval) {
-            (Self::NoWords | Self::Complete { .. }, None) | (Self::Incomplete, _) => {
-                Self::Incomplete
-            }
-            (Self::NoWords, Some(interval)) => Self::Complete {
-                earliest: interval.start(),
-                latest: interval.end(),
-            },
-            (Self::Complete { earliest, latest }, Some(interval)) => Self::Complete {
-                earliest: earliest.min(interval.start()),
-                latest: latest.max(interval.end()),
-            },
+            (Self::NoWords | Self::Complete(_), None) | (Self::Incomplete, _) => Self::Incomplete,
+            (Self::NoWords, Some(interval)) => Self::Complete(interval),
+            (Self::Complete(hull), Some(interval)) => Self::Complete(hull.hull(interval)),
         };
     }
 
+    /// The child's terminal bullet: the hull of its words' intervals, an
+    /// admitted interval and so never empty or backward.
     fn bullet(self) -> Option<Bullet> {
         match self {
-            Self::Complete { earliest, latest } => Some(Bullet::new(
+            Self::Complete(hull) => Some(Bullet::from_timing(
                 talkbank_model::Location::Unlocated,
-                earliest.get(),
-                latest.get(),
+                hull,
             )),
             Self::NoWords | Self::Incomplete => None,
         }

@@ -862,7 +862,7 @@ mod tests {
     /// State: none
     /// Concurrency: none
     #[test]
-    fn fillers_count_as_transcribed_content() -> Result<(), crate::model::AdjacentRunLeaves> {
+    fn fillers_count_as_transcribed_content() -> Result<(), Box<dyn std::error::Error>> {
         let content = vec![UtteranceContent::Word(Box::new(Word::from_marked_content(
             crate::Location::Unlocated,
             crate::WordContents::new([
@@ -874,7 +874,7 @@ mod tests {
             ])?,
             Some(WordCategory::Filler),
             None,
-        )))];
+        )?))];
 
         assert!(has_transcribed_content(&content));
         Ok(())

@@ -4,7 +4,7 @@
 //! CHAT satisfies E220 (numeric digits are not allowed in words for languages
 //! that do not permit them). This is a general CHAT-generation utility: any
 //! tool that emits digit-bearing content into CHAT (ASR pipelines, the
-//! MICASE/SBCSAE converters, external generators) needs it.
+//! format converters, external generators) needs it.
 //!
 //! Coverage: 13 languages via lookup tables (`num2text`), CJK via
 //! `num2chinese`, English ordinals/decades/years via `ordinal_year_eng`, and

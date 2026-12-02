@@ -19,7 +19,7 @@ use crate::generated_views::{AsRawNode, SourceBound, StandaloneWordNode};
 use crate::parser::tree_parsing::parser_helpers::collect_recovery_nodes;
 use crate::parser::typed_cst::ReportedCstFailure;
 use talkbank_model::content::word::{
-    ConflictingWordSuffixes, WordCategory, WordPosTag, WordSuffix, WrittenBodyWithoutText,
+    ConflictingWordSuffixes, PrefixCategory, WordPosTag, WordSuffix, WrittenBodyWithoutText,
     WrittenWordBodyBuilder,
 };
 use talkbank_model::model::{EmptyText, NonEmptyStr};
@@ -69,7 +69,7 @@ pub(in crate::parser) fn convert_word_node<'tree>(
 fn finish_word<'tree>(
     typed: SourceBound<'tree, '_, StandaloneWordNode<'tree>>,
     content_items: WrittenWordBodyBuilder,
-    category: Option<WordCategory>,
+    category: Option<PrefixCategory>,
     suffix: Result<Option<WordSuffix>, ConflictingWordSuffixes>,
     part_of_speech: Option<WordPosTag>,
     errors: &impl ErrorSink,

@@ -259,6 +259,14 @@ impl Line {
         }
     }
 
+    /// [`Self::as_utterance`], mutably.
+    pub fn as_utterance_mut(&mut self) -> Option<&mut Utterance> {
+        match self {
+            Self::Utterance(u) => Some(u),
+            Self::Header(_) | Self::Unreadable(_) | Self::Record(_) => None,
+        }
+    }
+
     /// Return this line's source span.
     #[must_use]
     pub fn location(&self) -> crate::Location {

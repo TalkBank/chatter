@@ -169,6 +169,15 @@ impl ChatFile {
         self.lines().iter().filter_map(|line| line.as_utterance())
     }
 
+    /// [`Self::utterances`], mutably: the same utterances in the same order,
+    /// so a position among them means the same in both.
+    pub fn utterances_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Utterance> {
+        self.lines_mut()
+            .as_mut_slice()
+            .iter_mut()
+            .filter_map(crate::model::Line::as_utterance_mut)
+    }
+
     /// Finds the utterance whose main tier or a dependent tier contains `offset`.
     ///
     /// Containment is half-open (`start <= offset < end`), matching

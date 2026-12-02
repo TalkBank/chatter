@@ -1,9 +1,12 @@
 //! Structured description of a transcript to assemble into CHAT.
 //!
-//! This is the general, text-based input to [`build_chat`](super::build_chat):
-//! participants, optional media, and utterances given as pre-formatted CHAT
-//! main-tier text. Any CHAT generator (the MICASE/SBCSAE converters, external
-//! tools) fills this in and gets back a mutable `ChatFile` requiring validation.
+//! This is the general input to [`build_chat`](super::build_chat):
+//! participants, optional media, and a body of utterances and comments in
+//! document order. An utterance's main tier is either CHAT text (for a
+//! caller that holds text) or model nodes (for a converter that never
+//! writes CHAT text); see [`MainTierInput`]. Any CHAT generator (format
+//! converters, external tools) fills this in and gets back a mutable
+//! `ChatFile` requiring validation.
 //!
 //! The facts a builder cannot invent arrive already typed: the languages
 //! and participants are nonempty lists, the languages are `LanguageCode`s,
@@ -11,16 +14,19 @@
 //! blank. A description without them cannot be written down, so the builder
 //! never checks for them. The remaining raw `String` fields are parsed into
 //! typed model values at the build boundary (speaker codes and roles in
-//! `headers`), following the parse-at-the-edge rule. The batchalign
-//! ASR path (word-level tokens with per-word timing, retrace runs, `%wor`) is
+//! `headers`), following the parse-at-the-edge rule; an utterance's
+//! speaker arrives admitted (`MainTierSpeaker`). The batchalign ASR path
+//! (word-level tokens with per-word timing, retrace runs, `%wor`) is
 //! deliberately NOT part of this general builder; it layers its own richer
 //! schema on top downstream.
 
 use talkbank_model::model::{
-    AgeValue, BlankContent, ChatDate, ChatOptionFlags, CommentContent, CorpusName, CustomIdField,
-    EducationDescription, GroupName, HeaderContent, LanguageCode, MediaStatus, NonEmptyVec,
-    PidValue, SesValue, Sex, SituationDescription, TranscriberName,
+    AgeValue, BlankContent, ChatDate, ChatOptionFlags, ComTier, CommentContent, CorpusName,
+    CustomIdField, EducationDescription, GroupName, HeaderContent, LanguageCode, Linker,
+    MediaStatus, MediaTiming, NonEmptyVec, PidValue, Postcode, SesValue, Sex, SituationDescription,
+    Terminator, TranscriberName, UtteranceContent,
 };
+use talkbank_model::validation::MainTierSpeaker;
 
 /// Description of a transcript to assemble into CHAT.
 #[derive(Debug, Clone)]
@@ -58,13 +64,23 @@ pub struct TranscriptDescription {
     pub options: Option<ChatOptionFlags>,
     /// Optional `@Transcriber` (transcriber name(s)). `None` omits the header.
     pub transcriber: Option<TranscriberName>,
-    /// Free-text `@Comment` header lines (e.g. speaker usage restrictions,
-    /// preserved provenance). Emitted in order at the end of the header block.
-    /// Each is nonblank by construction (`CommentContent::try_from_text`), so
-    /// the builder cannot write an empty `@Comment` header.
-    pub comments: Vec<CommentContent>,
-    /// Utterances in document order.
-    pub utterances: Vec<UtteranceDesc>,
+    /// Everything after the header block, in document order: utterances
+    /// and `@Comment` lines. A comment placed before the first utterance is
+    /// written right after the header block (where speaker usage
+    /// restrictions or preserved provenance go), so it needs no list of its
+    /// own.
+    pub body: Vec<BodyItem>,
+}
+
+/// One item of a transcript's body, in document order.
+#[derive(Debug, Clone)]
+pub enum BodyItem {
+    /// An utterance.
+    Utterance(UtteranceDesc),
+    /// An `@Comment` line where it stands. Nonblank by construction
+    /// (`CommentContent::try_from_text`), so the builder cannot write an
+    /// empty one.
+    Comment(CommentContent),
 }
 
 /// A participant in the transcript.
@@ -214,22 +230,140 @@ impl TryFrom<&str> for StatedCorpus {
     }
 }
 
-/// A single utterance, given as pre-formatted CHAT main-tier text.
+/// One utterance: its speaker, its main tier (text or model nodes) and the
+/// typed facts either form can carry.
+///
+/// `language` and `timing` are stated here, typed, for both forms. Text
+/// that already holds a `[- code]` precode or a terminal bullet must not
+/// state the same fact again here: the builder refuses it rather than
+/// choosing one.
 #[derive(Debug, Clone)]
 pub struct UtteranceDesc {
-    /// Optional utterance comment, retained as a typed `%com` tier.
-    pub comment: Option<talkbank_model::model::ComTier>,
-    /// Speaker code for this utterance's main tier.
-    pub speaker: String,
-    /// The CHAT main-tier text, parsed via tree-sitter into a validated
-    /// utterance.
-    pub text: String,
-    /// Optional utterance-level start time in ms (emits an inline bullet).
-    /// Must be supplied together with `end_ms` and nonempty main-tier text.
-    pub start_ms: Option<u64>,
-    /// Optional utterance-level end time in ms; requires `start_ms` too.
-    pub end_ms: Option<u64>,
-    /// Optional per-utterance language (ISO 639-3). When set and different
-    /// from the primary language, a `[- lang]` precode is prepended.
-    pub lang: Option<String>,
+    /// Speaker code for this utterance's main tier, admitted as one a main
+    /// tier can carry (`MainTierSpeaker::admit`: ASCII, no colon or
+    /// whitespace, at most eight characters), so the builder never writes a
+    /// speaker it was not given or splices a refused one into text.
+    pub speaker: MainTierSpeaker,
+    /// The main tier's content, as CHAT text or as model nodes.
+    pub main: MainTierInput,
+    /// The utterance's `[- code]` language precode: a switch to a secondary
+    /// language. The builder refuses the primary language (the first of
+    /// [`TranscriptDescription::langs`]; a marker repeating the language
+    /// already in force is not written) and a language `langs` does not
+    /// declare, with [`super::UtteranceBuildError::PrimaryLanguage`] and
+    /// [`super::UtteranceBuildError::UndeclaredLanguage`].
+    pub language: Option<LanguageCode>,
+    /// The utterance's terminal media bullet (`start_end`), as an admitted
+    /// interval: a converter states a real span of media time, so the
+    /// builder cannot write an empty or backward bullet.
+    pub timing: Option<MediaTiming>,
+    /// An utterance comment, kept as a `%com` tier.
+    pub comment: Option<ComTier>,
+}
+
+impl UtteranceDesc {
+    /// An utterance with no precode, timing or `%com` tier; add them with
+    /// the `with_*` setters.
+    pub fn new(speaker: MainTierSpeaker, main: MainTierInput) -> Self {
+        Self {
+            speaker,
+            main,
+            language: None,
+            timing: None,
+            comment: None,
+        }
+    }
+
+    /// Sets the `[- code]` language precode, a secondary language of the
+    /// description (see [`Self::language`]).
+    #[must_use]
+    pub fn with_language(mut self, language: LanguageCode) -> Self {
+        self.language = Some(language);
+        self
+    }
+
+    /// Sets the terminal media bullet.
+    #[must_use]
+    pub fn with_timing(mut self, timing: MediaTiming) -> Self {
+        self.timing = Some(timing);
+        self
+    }
+
+    /// Sets the `%com` tier.
+    #[must_use]
+    pub fn with_comment(mut self, comment: ComTier) -> Self {
+        self.comment = Some(comment);
+        self
+    }
+}
+
+/// An utterance's main-tier content, in one of two closed forms.
+#[derive(Debug, Clone)]
+pub enum MainTierInput {
+    /// CHAT main-tier text (what follows `*SPK:\t`), read by the fragment
+    /// parser in the description's `@Options` context. For a caller that
+    /// holds text, such as a command-line flag. Blank text is refused
+    /// ([`super::UtteranceBuildError::BlankText`]): a caller with nothing to
+    /// say omits the body item.
+    Text(String),
+    /// Model nodes, for a converter that builds a transcript from another
+    /// format: no CHAT text exists before the writer serializes the model.
+    Typed(TypedMainTier),
+}
+
+/// A main tier as model nodes: everything [`talkbank_model::model::MainTier`]
+/// holds except what the description states itself (speaker, precode and
+/// terminal bullet in [`UtteranceDesc`]) and what only a parser can
+/// observe (locations, recovery).
+///
+/// Each node comes from the model's admitting constructors, which refuse
+/// what the grammar cannot read in that node on its own: word text holds
+/// only word-segment characters and never begins with the omission prefix
+/// `0`, a bracketed construct encloses something, and so on. A constructor
+/// sees one node, not its neighbours, so it does not promise that every
+/// sequence of nodes is written as text that reads back as the same
+/// sequence; validation of the built file, and the round-trip contract test
+/// over the reference corpus, are what hold the whole. The builder applies
+/// what the fragment parser applies beyond reading characters (the
+/// `@Options` interpretation and the trailing-bullet rule), and validation
+/// admits the whole file as it admits parsed input.
+#[derive(Debug, Clone)]
+pub struct TypedMainTier {
+    /// Discourse linkers at the start of the tier (`++`, `+<`, ...).
+    pub linkers: Vec<Linker>,
+    /// The content: words, groups, events, pauses, overlap points and the
+    /// rest. Nonempty: an utterance with nothing in it cannot be stated.
+    pub content: NonEmptyVec<UtteranceContent>,
+    /// The terminator. Optional, as in CHAT: a CA transcript may end an
+    /// utterance without one, and validation decides where that is legal.
+    pub terminator: Option<Terminator>,
+    /// Postcodes after the terminator (`[+ bch]`, ...).
+    pub postcodes: Vec<Postcode>,
+}
+
+impl TypedMainTier {
+    /// A main tier with this content and terminator, and no linkers or
+    /// postcodes.
+    pub fn new(content: NonEmptyVec<UtteranceContent>, terminator: Option<Terminator>) -> Self {
+        Self {
+            linkers: Vec::new(),
+            content,
+            terminator,
+            postcodes: Vec::new(),
+        }
+    }
+
+    /// Sets the linkers.
+    #[must_use]
+    pub fn with_linkers(mut self, linkers: Vec<Linker>) -> Self {
+        self.linkers = linkers;
+        self
+    }
+
+    /// Sets the postcodes.
+    #[must_use]
+    pub fn with_postcodes(mut self, postcodes: Vec<Postcode>) -> Self {
+        self.postcodes = postcodes;
+        self
+    }
 }

@@ -26,6 +26,11 @@ marks rather than Conversation Analysis notation, and CLAN names them
 the name of a `ca_*` array.
 
 Most classes say which characters a word or event segment may not contain.
+`word_segment_forbidden_start_extra_symbols` adds what only a segment's
+FIRST character may not be (`0`, the omission prefix): grammar.js
+(`WORD_SEGMENT_FIRST_RE`), lexer.re (`ws_first`) and the model
+(`is_word_segment_start_char`, applied by word text admission, and
+`WORD_SEGMENT_FORBIDDEN_START_PATTERN` in the JSON Schema) all read it.
 `compound_part_forbidden_alone_symbols` says which may not make up a whole
 compound part by themselves (`/`, since `+/.` and its kin are terminators);
 grammar.js (`COMPOUND_PART_TEXT_RE`) and lexer.re (`w_plus_text`) both

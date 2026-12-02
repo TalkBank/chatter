@@ -132,6 +132,48 @@ version and are listed under "Changed" / "Removed".
   are removed: `Word::joined` takes `WrittenWordText`. The JSON Schema states
   the class (`WordText` is `not` the registry's forbidden pattern). See the
   migration guide.
+- **API: a word cannot hold a leaf its written form would absorb.** Text
+  beginning with a digit `1` to `9` directly after an unindexed overlap point
+  (`butt`, `⌈`, `2er`) was written `butt⌈2er`, which both parsers read back
+  as the indexed point `⌈2` and `er`; two adjacent lengthenings were written
+  `no::`, which reads back as one. A lengthening is now a run
+  (`LeafRun::Lengthening`): `WordContents::new`, `as_written` (now
+  `Result<WordContents, AdjacentRunLeaves>`) and
+  `WrittenWordBodyBuilder::push_lengthening` (now `Result<(), AdjacentRunLeaves>`)
+  refuse two adjacent ones. The index digit depends on how the word writes
+  its text, which its category decides, so `Word::from_content`,
+  `from_marked_content`, `with_content`, `replace_content` and word JSON now
+  return or refuse with the new `WrittenWordRefusal`: `IndexDigitAfterPoint`,
+  or `CaOmissionNotOneSpan` for a CA omission whose leaves are not one
+  parenthesized shortening body (text and `_`) with only non-lexical marks
+  beside it (`(a⌈b)`, which neither parser reads, `(a)+`, or no text); a
+  built CA omission like that passed validation and wrote CHAT no parser
+  accepts. `Word::from_written_body` takes `Option<PrefixCategory>` (new: the
+  categories a prefix spells), so a producer cannot claim a CA omission, and
+  `WrittenWordBodyBuilder::push_text` returns `Result<(), IndexDigitAfterPoint>`.
+  New: `GlueFreeContents` and `Word::replace_glue_free` (no refusal), which
+  `WordContents::map_runs` (closures return `AsciiLowercaseText`) and
+  `WorMainTierProjection`'s `main_display_spellings` (replacing
+  `main_display_words`) produce; `is_overlap_index_digit`.
+  Pseudonymization refuses such a rewrite (`WordRefusal::IndexDigitAfterOverlap`,
+  `AdjacentLengthenings`). No parsed file's verdict changes. See the
+  migration guide.
+- **Fixed: a CA omission with a linkage is written as it was read.** The
+  writer wrapped each text leaf of a CA omission in its own parentheses, so a
+  valid `(all_right)` in a CA file was written `(all)_(right)`, two
+  shortenings, and `chatter format` refused to rewrite the file. It now
+  writes the opened body, first text through last, in one pair.
+- **API: word text never begins with the omission prefix `0`.**
+  `WordText::new`, `WrittenWordText::new`, `word_text!` and JSON import
+  refuse text whose first character is `0` with the new
+  `WordTextRefusal::Start(char)`, as both parsers never begin a word
+  segment with it: `0ab` is the omission of `ab`, so a built word holding
+  that text was written as `0ab` and read back as an omission. A later `0`
+  (`h0me`) is unchanged. The character is the symbol registry's new
+  `word_segment_forbidden_start_extra_symbols` class, read by the grammar,
+  the re2c lexer and the generated `is_word_segment_start_char`; the JSON
+  Schema states it (`WORD_SEGMENT_FORBIDDEN_START_PATTERN`). No parsed file's
+  verdict changes: no parser produces such text. See the migration guide.
 - **API: a bracketed construct encloses at least one item, by type.**
   `BracketedContent::new` takes `NonEmptyVec<BracketedItem>`, and
   `BracketedItems` wraps one, so an empty group, quotation, phonological or
@@ -293,35 +335,6 @@ version and are listed under "Changed" / "Removed".
   `UnspellableReplacement` and the list of diagnostics. `Descend::Skip` is
   gone with the nested-quotation rule, its only producer; `Descend` is
   `Into` or `Stop`. See the migration guide.
-- **API: a bullet's offsets as written and an admitted interval are two
-  types.** `Bullet::timing`, `BulletContentBullet`, `SelectedMediaTiming` and
-  the speaker timing predicates hold `WrittenTiming` (public `start_ms` and
-  `end_ms`, any order, no `Default`). `MediaTiming` is now the admitted
-  interval: private fields, no `Default`, built only by
-  `MediaTiming::try_new`, `WrittenTiming::try_admit` or `TryFrom`, which
-  refuse an empty or backward pair with `NonPositiveTiming`; it offers
-  `start_ms()`, `end_ms()`, `duration_ms()` (`NonZeroU64`), `overlaps()` and
-  `written()`. `OverlapMarkerInfo::estimate_onset_ms` takes a `MediaTiming`.
-  A merge input's end-of-line timing is admitted when the input is read
-  (`SourcePosition::Timed(MediaTiming)`), refusing a non-positive one with
-  `MergeError::NonPositiveTiming`, which a valid input never holds. The JSON
-  Schema definition `MediaTiming` is renamed `WrittenTiming`; the JSON shape
-  is unchanged. No validity verdict or code changes. See the migration guide.
-- **API: a bullet's offsets as written and an admitted interval are two
-  types.** `Bullet::timing`, `BulletContentBullet`, `SelectedMediaTiming` and
-  the speaker timing predicates hold `WrittenTiming` (public `start_ms` and
-  `end_ms`, any order, no `Default`). `MediaTiming` is now the admitted
-  interval: private fields, no `Default`, built only by
-  `MediaTiming::try_new` or `WrittenTiming::try_admit`, which refuse an
-  empty or backward pair with `NonPositiveTiming`; it offers `start_ms()`,
-  `end_ms()`, `duration_ms()` (`NonZeroU64`), `overlaps()`, `hull()` and
-  `written()`. Validation's interval checks (E362, E742) call the same
-  admission. `OverlapMarkerInfo::estimate_onset_ms` takes a `MediaTiming`.
-  A merge input's end-of-line timing is admitted when the input is read
-  (`SourcePosition::Timed(MediaTiming)`), refusing a non-positive one with
-  `MergeError::NonPositiveTiming`, which a valid input never holds. The JSON
-  Schema definition `MediaTiming` is renamed `WrittenTiming`; the JSON shape
-  is unchanged. No validity verdict or code changes. See the migration guide.
 - E362 now also checks a main-tier internal bullet: one that ends at or
   before its start is refused, as the terminal bullet already was and as
   CLAN CHECK does (its error 82). Such a file was valid before.
@@ -354,21 +367,76 @@ version and are listed under "Changed" / "Removed".
   (earliest start to latest end) instead of the first start to the second
   end, and leaves the pair unjoined when either bullet is empty or
   backward. See the migration guide.
+- **API: `build_chat` takes typed main tiers and an ordered body.**
+  `TranscriptDescription::body` is a `Vec<BodyItem>`: `Utterance(UtteranceDesc)`
+  or `Comment(CommentContent)`, an `@Comment` line where it stands, so a
+  converter places comments between utterances. It replaces `utterances` and
+  `comments` (a comment before the first utterance is written where the
+  header-block list put it). An `UtteranceDesc` gives its main tier as
+  `MainTierInput::Text(String)`, read by the fragment parser as before, or
+  `MainTierInput::Typed(TypedMainTier)`: linkers, a nonempty list of
+  `UtteranceContent`, an optional terminator and postcodes, built with the
+  model's constructors, so a converter writes no CHAT text before the
+  serializer. The typed route applies the parser's `@Options` interpretation
+  and trailing-bullet rule, and validation admits the file as it admits
+  parsed input. `build_chat` takes the description by value
+  (`build_chat(desc)`), so the body's nodes move into the file instead of
+  being cloned. `UtteranceDesc::speaker` is a `MainTierSpeaker` (was
+  `String`), admitted by `MainTierSpeaker::admit`, and
+  `UtteranceDesc::new` takes one. `language: Option<LanguageCode>` (was
+  `lang: Option<String>`) is the `[- code]` precode, a switch to a secondary
+  language: the builder refuses the primary language
+  (`UtteranceBuildError::PrimaryLanguage`) and an undeclared one
+  (`UndeclaredLanguage`); validation of parsed files is unchanged.
+  `timing: Option<MediaTiming>`, an admitted interval, replaces `start_ms`
+  and `end_ms`. A precode or terminal bullet stated both in the text and in
+  the description is refused (`UtteranceBuildError::StatedTwice`) rather
+  than overwritten. Blank main-tier text is refused
+  (`UtteranceBuildError::BlankText`) instead of silently meaning "no
+  utterance"; omit the body item instead. An utterance's failure is
+  `BuildChatError::Utterance { position, speaker, error }` with a typed
+  `UtteranceBuildError`, no longer a `Build(String)`. See the migration guide.
+- **API: an unsound overlap pairing says what its errors imply.**
+  `UnsoundPairing::implication()` returns an `Implication`:
+  `Proposals(ids)`, the opening of every proposal whose mark an error
+  finding is on (a proposed opening with an E347, or the end a proposed
+  digit leaves closing nothing, E348), to withdraw and ask again;
+  `WrittenMarkBroken`, when every error is on a written mark and the
+  proposals caused at least one; or `FileAsWritten`, when every error is the
+  file's own. `attributed_errors()` pairs each error with its `FindingMark`
+  (`Proposed(ProposalMark::Opening | Closing)`, `NamesProposal(opening)` for
+  an E348 on a written end whose fault, `MissingIndex` with a unique
+  candidate or `WrongIndex`, names an opening a proposal numbered, or
+  `Written`), and `FindingMark::proposal()` is the proposal it is tied to.
+  Such an E348 now implicates its proposal (`Proposals`) instead of being
+  counted against the file. The query over an admitted file
+  (`AdmittedOverlapQuery`, or `OverlapQuery::of(&ValidChatFile)`) returns an
+  `AdmittedImplication`, which has no `FileAsWritten`: such a file has no
+  E347 or E348 as written. `OverlapDocument` names that state in an
+  associated type (`AsWritten`: `Unchecked` or `Admitted`) and lends its
+  file as an `OverlapFile` proving it (`overlap_file()`, replacing
+  `chat_file()`); an `OverlapFile<Admitted>` is made only from a
+  `ValidChatFile`. The attribution is the map the pairing wrote the indices
+  from, never a comparison of locations. `UnsoundPairing::errors()` now yields
+  `OverlapErrorFinding` (E347 or E348 only, from `OverlapFinding::error`),
+  and `FileOverlaps::errors()` yields a relation's error findings.
 
 ### Added
 
-- **API: an admitted source parse can be indexed once.**
-  `AdmittedSourceChat::into_indexed()` returns an `IndexedSourceChat` holding
-  the source bytes, the valid model and a non-optional span for every header
-  line, main tier (continuation lines included), retrace, freecode and
-  terminal and internal main-tier bullet, each bullet with an admitted
-  `MediaTiming`. Readers (`header_lines()`, `utterances()`, then
-  `main_tier()`, `retraces()`, `freecodes()`, `terminal_bullet()`,
-  `internal_bullets()`) return `SourceText` values with no `Option`. A refusal
-  (`RefusedIndex`, with a `SourceIndexRefusal`) hands the admitted parse back;
-  an empty or backward main-tier bullet is `NonPositiveBullet`, which a valid
-  file reaches only through an internal bullet, since validation does not
-  order an internal bullet's offsets.
+- **API: a source-bound parse can be indexed once.** `SourceChat<'s, S>`
+  pairs source bytes with a parse at one of three sealed standings
+  (`ErrorFreeSourceChat`, `DeferredTimingSourceChat`, `AdmittedSourceChat`),
+  and `index(&self)` returns an `IndexedSourceChat` borrowing it: a
+  non-optional span for every header line, main tier (continuation lines
+  included), retrace (with its nesting), freecode (with its code text) and
+  main-tier bullet (as an admitted `MediaTiming`), each entry holding its own
+  model node and `ModelLineIdx`, in document order (`lines()`), plus
+  `selected_media()` taken from the model's own selection. An empty or
+  backward main-tier bullet is `SourceIndexRefusal::NonPositiveBullet`,
+  reachable only on the error-free standing, since E362 refuses it before a
+  file is valid.
+- `Bullet::from_timing(location, MediaTiming)` builds a bullet from an
+  admitted interval.
 - `ChatFile::media_headers()` and `ChatFile::media_headers_mut()`: every
   `@Media` header in file order, beside `media_header()` (the first), so a
   reader or an in-place edit of the declarations no longer filters lines
@@ -446,22 +514,6 @@ version and are listed under "Changed" / "Removed".
   admission are refused (`OverlapSpliceError`). `PointFacts::mark_location`
   gives a mark's own location, `OverlapPointKind::glyph` a kind's glyph, and
   `OpeningId::kind` and `closing_kind` the kinds of an opening and its end.
-- **The overlap pairing query.** `OverlapQuery::of(document)` holds a
-  document (any `OverlapDocument`: a `ChatFile`, or an admitted transcript)
-  and its file's `FileOverlaps`; `IndexProposals::new(&query, [(opening,
-  index), ...])` admits indices for unindexed openings of that file
-  (refusing unknown, already indexed or repeated openings), and `pair()`
-  answers how Chatter would pair the file with them written in: each set
-  settled with its partners, ambiguous, or the finding it would produce.
-  `PairingAnswer::sound()` consumes the answer into a `SoundPairing` when it
-  has no E347 or E348, or an `UnsoundPairing` naming those errors. The answer comes from
-  the pairing and the finding classification validation uses
-  (`FileOverlaps::findings`, `OverlapFinding`), so it cannot disagree with
-  validation of the written file. `FileOverlaps::unsettled_unindexed` yields
-  the unindexed openings no rule settles; `FileOverlaps::openings` yields
-  every opening with its id and status in document order (`Opening`),
-  `FileOverlaps::region_of` the region an opening begins, and `bottom_ids`,
-  `Region::opening` and `Region::closing_facts` complete the read API.
 - The rules as public functions in `talkbank_model::validation`:
   `starts_before` (E701 on a speaker's timeline, E362 on the document's)
   and `same_speaker_overlap` (with the 500 ms tolerance; returns
@@ -503,6 +555,41 @@ version and are listed under "Changed" / "Removed".
   every media bullet of a main tier in document order, each a
   `MainTierBullet` (`Internal` or `Terminal`), the one definition E362, the
   media timing search and `has_unparsed_bullets` read.
+- **`SoundPairing::apply()`** writes a sound overlap pairing into the model:
+  a copy of the queried file with each proposal's index on its opening's
+  `OverlapPoint` and on the bare end closing its region (a point inside a
+  word included), returned as an `IndexedChatFile` with its relation. The
+  typed counterpart of `splice_overlap_indices`, for a converter that builds
+  nodes rather than text; the pairing borrows the queried file, so it cannot
+  be applied to another. It returns `Result<IndexedChatFile,
+  IndexWriteFailure>`: a planned point the writer's walk does not reach, two
+  marks planned at one point, or a planned point already indexed is an
+  internal failure it refuses, never a point it skips.
+- `CompleteWorTimingSlot::interval()`, the slot's admitted `MediaTiming`,
+  and `WorRecordedInterval::admit()`. `WorRecordedInterval::is_positive` is
+  removed: admit the interval instead. Utterance splitting folds a child's
+  word intervals with `MediaTiming::hull` and writes its bullet with
+  `Bullet::from_timing`.
+- **The overlap pairing query.** `OverlapQuery::of(document)` holds a
+  document (any `OverlapDocument`: a `ChatFile`, a `ValidChatFile`, or an
+  admitted transcript)
+  and its file's `FileOverlaps`; `IndexProposals::new(&query, [(opening,
+  index), ...])` admits indices for unindexed openings of that file
+  (refusing unknown, already indexed or repeated openings), and `pair()`
+  answers how Chatter would pair the file with them written in: each set
+  settled with its partners, ambiguous, or the finding it would produce.
+  `PairingAnswer::sound()` consumes the answer into a `SoundPairing` when it
+  has no E347 or E348, or an `UnsoundPairing` naming those errors. The answer comes from
+  the pairing and the finding classification validation uses
+  (`FileOverlaps::findings`, `OverlapFinding`), so it cannot disagree with
+  validation of the written file. `FileOverlaps::unsettled_unindexed` yields
+  the unindexed openings no rule settles; `FileOverlaps::openings` yields
+  every opening with its id and status in document order (`Opening`),
+  `FileOverlaps::region_of` the region an opening begins, and `bottom_ids`,
+  `Region::opening` and `Region::closing_facts` complete the read API.
+- `IndexProposal::marks()` (the marks a proposal numbers, with their facts),
+  `EndFault::own_side_opening()` (the opening of the end's own side a fault
+  names), `ChatFile::utterances_mut()` and `Line::as_utterance_mut()`.
 
 ### Development
 

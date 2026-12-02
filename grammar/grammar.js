@@ -37,6 +37,7 @@ import {
   WORD_SEGMENT_FORBIDDEN_START_BASE,
   WORD_SEGMENT_FORBIDDEN_REST_BASE,
   WORD_SEGMENT_FORBIDDEN_COMMON,
+  WORD_SEGMENT_FORBIDDEN_START_EXTRA,
   COMPOUND_PART_FORBIDDEN_ALONE,
   PHO_WORD_FORBIDDEN,
   MOR_LEMMA_FORBIDDEN_REST,
@@ -99,11 +100,14 @@ const EVENT_SEGMENT_RE = new RegExp(`[^${EVENT_SEGMENT_FORBIDDEN}]+`);
 //
 // INVARIANT: word_segment is guaranteed clean. No post-processing needed
 // to extract overlap markers, CA elements, underline markers, etc.
-// First char also excludes 0 (omission prefix → zero token, not word_segment)
+// The first character also excludes the registry's start-only class
+// (`0`, the omission prefix: `0word` is an omission, never a word_segment).
+// lexer.re's `ws_first` and the model's `is_word_segment_start_char` are
+// generated from the same class.
 const WORD_SEGMENT_FORBIDDEN_FIRST = WORD_SEGMENT_FORBIDDEN_START_BASE
   + ALL_MARKER_SYMBOLS
   + WORD_SEGMENT_FORBIDDEN_COMMON
-  + '0';
+  + WORD_SEGMENT_FORBIDDEN_START_EXTRA;
 const WORD_SEGMENT_FORBIDDEN_REST = WORD_SEGMENT_FORBIDDEN_REST_BASE
   + ALL_MARKER_SYMBOLS
   + WORD_SEGMENT_FORBIDDEN_COMMON;
