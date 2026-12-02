@@ -18,8 +18,9 @@
 # There were two, `gate-fast` and `gate-slow`, because the slow half exceeded a
 # single command invocation's time ceiling on a cold build. That split existed
 # to work around a gate that compiled the same code four or five times; clippy
-# and the feature-off build moved to `just release-lint` and the remaining gate
-# runs in one go, so the halves and their two stamps are gone. One gate, one
+# and the feature-off build moved out to a release-time recipe for a while,
+# the remaining gate ran in one go, and the halves and their two stamps went.
+# Both checks are back in the one gate. One gate, one
 # stamp, one thing for this hook to check.
 #
 # # Why it exists at all

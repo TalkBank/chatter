@@ -80,8 +80,9 @@ pub mod lexer {
     const NONE: usize = usize::MAX;
 
     // Reason: the DFA is re2rust's output (an external tool we cannot change),
-    // generated explicitly with the pinned tool; build.rs only copies the
-    // vendored artifact into OUT_DIR. The generator emits a `continue` after
+    // generated explicitly with the pinned tool and committed as
+    // `src/generated/lexer.rs`, which is included below by its path (relative
+    // to this file, so a packaged crate resolves it too). The generator emits a `continue` after
     // every state transition, `match` over single bytes, sign casts on its
     // tags. The DFA block in lexer.re has its own scoped exception for the
     // generator's hard fault on an invalid numeric state. The start-condition
@@ -105,7 +106,7 @@ pub mod lexer {
     mod dfa {
         use super::{LexerInput, NONE};
 
-        include!(concat!(env!("OUT_DIR"), "/lexer.rs"));
+        include!("generated/lexer.rs");
 
         // The start conditions map onto the DFA's private condition constants,
         // so they live beside the include. This module is hand-written: the

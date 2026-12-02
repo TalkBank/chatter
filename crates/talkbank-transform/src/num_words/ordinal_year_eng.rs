@@ -12,11 +12,12 @@
 //! and compound numbers are written with a space (`twenty five`, `twenty
 //! first`) rather than a hyphen (see [`tens_and_units`]). The retained fixture
 //! records that CHAT policy (`data/eng_ordinal_year_fixtures.json`).
+//!
+//! Every cardinal word here comes from [`english_cardinal`], the `eng` table's
+//! composer; this module owns only the ordinal words and the year and decade
+//! shapes. Each composer returns `None` only if that table lacks a word.
 
-/// Cardinal tens words; index N is the word for N*10, the head of a compound.
-const CARDINAL_TENS: [&str; 10] = [
-    "", "ten", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
-];
+use super::english_cardinal::{english_cardinal, tens_and_units};
 
 /// Irregular ordinal forms for 0-19; index N is the ordinal of N.
 const ORDINAL_0_19: [&str; 20] = [
@@ -56,29 +57,6 @@ const ORDINAL_TENS_MULTIPLE: [&str; 10] = [
     "ninetieth",
 ];
 
-const CARDINAL_0_19: [&str; 20] = [
-    "zero",
-    "one",
-    "two",
-    "three",
-    "four",
-    "five",
-    "six",
-    "seven",
-    "eight",
-    "nine",
-    "ten",
-    "eleven",
-    "twelve",
-    "thirteen",
-    "fourteen",
-    "fifteen",
-    "sixteen",
-    "seventeen",
-    "eighteen",
-    "nineteen",
-];
-
 /// An ordinal within the composer's supported range; rejection preserves input.
 #[derive(Clone, Copy)]
 pub(super) struct SupportedOrdinal(u16);
@@ -95,45 +73,38 @@ impl SupportedOrdinal {
 /// - 0-19: irregular table lookup
 /// - 20-99: tens-multiple ordinal OR [`tens_and_units`] of the cardinal tens
 ///   word and the units ordinal (`twenty first`)
-/// - 100-999: `cardinal-N-hundred` then either `"th"` (for `N00`) or
-///   `" and "` + sub-100 ordinal
-/// - 1000-9999: same shape with thousands
-pub(super) fn expand_ordinal_eng(SupportedOrdinal(n): SupportedOrdinal) -> String {
+/// - 100-999: the cardinal `N00` (`two hundred`) then either `"th"` (for
+///   `N00`) or `" and "` + sub-100 ordinal
+/// - 1000-9999: same shape with the cardinal `N000`
+pub(super) fn expand_ordinal_eng(SupportedOrdinal(n): SupportedOrdinal) -> Option<String> {
     if n < 20 {
-        return ORDINAL_0_19[n as usize].to_string();
+        return Some(ORDINAL_0_19[n as usize].to_string());
     }
     if n < 100 {
-        let tens = (n / 10) as usize;
+        let tens = n / 10;
         let ones = (n % 10) as usize;
         if ones == 0 {
-            return ORDINAL_TENS_MULTIPLE[tens].to_string();
+            return Some(ORDINAL_TENS_MULTIPLE[tens as usize].to_string());
         }
-        return tens_and_units(CARDINAL_TENS[tens], ORDINAL_0_19[ones]);
+        return Some(tens_and_units(
+            &english_cardinal(u64::from(tens * 10))?,
+            ORDINAL_0_19[ones],
+        ));
     }
-    if n < 1000 {
-        let hundreds = n / 100;
-        let remainder = n % 100;
-        let head = format!("{} hundred", CARDINAL_0_19[hundreds as usize]);
-        if remainder == 0 {
-            return format!("{head}th");
-        }
-        return format!(
-            "{head} and {}",
-            expand_ordinal_eng(SupportedOrdinal(remainder))
-        );
-    }
-    // Admission bounds the thousands index; each remainder stays admitted.
-    let thousands = n / 1000;
-    let remainder = n % 1000;
-    let head = format!("{} thousand", CARDINAL_0_19[thousands as usize]);
+    // Admission bounds the head; each remainder stays admitted.
+    let (head, remainder) = if n < 1000 {
+        (english_cardinal(u64::from(n / 100 * 100))?, n % 100)
+    } else {
+        (english_cardinal(u64::from(n / 1000 * 1000))?, n % 1000)
+    };
     if remainder == 0 {
-        return format!("{head}th");
+        return Some(format!("{head}th"));
     }
     let connector = if remainder < 100 { " and " } else { " " };
-    format!(
+    Some(format!(
         "{head}{connector}{}",
-        expand_ordinal_eng(SupportedOrdinal(remainder))
-    )
+        expand_ordinal_eng(SupportedOrdinal(remainder))?
+    ))
 }
 
 /// A year inside the lexical composer's supported domain.
@@ -171,72 +142,49 @@ impl SupportedDecade {
 /// thousand and seven"`, `2010 → "twenty ten"`. Mirrors
 /// `num2words(n, to="year", lang="en")` for 4-digit years
 /// 1100-2999. Unsupported years cannot enter composition.
-fn expand_year_eng(SupportedYear(n): SupportedYear) -> String {
-    let century = n / 100;
-    let two_low = n % 100;
+fn expand_year_eng(SupportedYear(n): SupportedYear) -> Option<String> {
+    let century = u64::from(n / 100);
+    let two_low = u64::from(n % 100);
 
     // Special cases for 2000-2009: "two thousand", "two thousand and one"
     if century == 20 && two_low < 10 {
+        let thousand = english_cardinal(2000)?;
         if two_low == 0 {
-            return "two thousand".to_string();
+            return Some(thousand);
         }
-        return format!("two thousand and {}", CARDINAL_0_19[two_low as usize]);
+        return Some(format!("{thousand} and {}", english_cardinal(two_low)?));
     }
 
-    // 1900, 2000, 2100: "<century> hundred"
+    // 1900, 2100: "<century> hundred"
     if two_low == 0 {
-        return format!("{} hundred", cardinal_under_100(century as u32));
+        return Some(format!("{} hundred", english_cardinal(century)?));
     }
 
     // Default: "<century-pair> <decade-pair>"
-    format!(
+    Some(format!(
         "{} {}",
-        cardinal_under_100(century as u32),
-        cardinal_under_100(two_low as u32)
-    )
+        english_cardinal(century)?,
+        english_cardinal(two_low)?
+    ))
 }
 
 /// English decade: `1950s → "nineteen fifties"`, `80s → "eighties"`.
 /// Composes year-form for 4-digit, then pluralizes the trailing
 /// decade word per English rule (`-y` → `-ies`, otherwise `-s`).
-pub(super) fn expand_decade_eng(SupportedDecade(decade): SupportedDecade) -> String {
+pub(super) fn expand_decade_eng(SupportedDecade(decade): SupportedDecade) -> Option<String> {
     // Numeric construction supplies a nonempty phrase with no trailing space.
     // Keep inflection here: an arbitrary-string helper would admit empty input
     // and lose the producer invariant. Decade separates supported full years
-    // from the bounded shorthand input consumed by cardinal_under_100.
+    // from the bounded shorthand cardinals (multiples of ten up to ninety).
     let phrase = match decade {
-        Decade::FullYear(year_input) => expand_year_eng(year_input),
-        Decade::Shorthand(n) => cardinal_under_100(u32::from(n)),
+        Decade::FullYear(year_input) => expand_year_eng(year_input)?,
+        Decade::Shorthand(n) => english_cardinal(u64::from(n))?,
     };
-    if let Some(stem) = phrase.strip_suffix('y') {
+    Some(if let Some(stem) = phrase.strip_suffix('y') {
         format!("{stem}ies")
     } else {
         format!("{phrase}s")
-    }
-}
-
-fn cardinal_under_100(n: u32) -> String {
-    if n < 20 {
-        return CARDINAL_0_19[n as usize].to_string();
-    }
-    let tens = (n / 10) as usize;
-    let ones = (n % 10) as usize;
-    if ones == 0 {
-        return CARDINAL_TENS[tens].to_string();
-    }
-    tens_and_units(CARDINAL_TENS[tens], CARDINAL_0_19[ones])
-}
-
-/// Join a tens word and a units word into one English compound number.
-///
-/// The CHAT manual (section 8.8.4, "Numbers and Titles") asks for "fifty six"
-/// rather than "fifty-six", because CHAT uses the hyphen for
-/// morphemicization. This is the one place the composers spell that join, for
-/// cardinals (`twenty five`) and ordinals (`twenty first`) alike; the `eng`
-/// cardinal table in `data/num2lang.json` writes its 21-99 entries the same
-/// way.
-fn tens_and_units(tens: &str, units: &str) -> String {
-    format!("{tens} {units}")
+    })
 }
 
 #[cfg(test)]
@@ -311,7 +259,8 @@ mod tests {
             let n: u64 = k.parse().expect("numeric key");
             let actual = expand_ordinal_eng(SupportedOrdinal::admit(n).expect("supported fixture"));
             assert_eq!(
-                &actual, expected,
+                actual.as_ref(),
+                Some(expected),
                 "ordinal({n}), actual: {actual:?}, CHAT spelling: {expected:?}"
             );
         }
@@ -333,7 +282,8 @@ mod tests {
             let n: u64 = k.parse().expect("numeric key");
             let actual = expand_year_eng(SupportedYear::admit(n).expect("supported year fixture"));
             assert_eq!(
-                &actual, expected,
+                actual.as_ref(),
+                Some(expected),
                 "year({n}), actual: {actual:?}, CHAT spelling: {expected:?}"
             );
         }
@@ -364,7 +314,7 @@ mod tests {
             (2990, "twenty nine nineties"),
         ] {
             let admitted = SupportedDecade::admit(n).expect("supported decade control");
-            assert_eq!(expand_decade_eng(admitted), expected);
+            assert_eq!(expand_decade_eng(admitted).as_deref(), Some(expected));
         }
     }
 

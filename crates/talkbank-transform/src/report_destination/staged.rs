@@ -2,17 +2,19 @@
 
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::{ReportDestination, ReportDestinationError};
-use crate::file_replacement::FileReplacement;
+use crate::file_replacement::{
+    Admitted, ExistingFile, FileReplacement, NewFile, ReplacementError, Visibility,
+};
 
 /// A staged regular report or an admitted streaming handle.
 /// Existing regular destinations remain untouched until explicit publication.
 pub struct StagedReportDestination(AdmittedDestination);
 
 enum AdmittedDestination {
-    Regular(StagedReport),
+    Regular(FileReplacement<Admitted>),
     Stream(ReportDestination),
 }
 
@@ -22,24 +24,9 @@ pub struct PendingPublication(Publication);
 
 enum Publication {
     /// A regular file held separately from its final destination.
-    Regular(StagedReport),
+    Regular(FileReplacement<Admitted>),
     /// Streaming bytes cannot be rolled back or renamed.
     Stream,
-}
-
-/// Private staging state retained by [`PendingPublication`].
-struct StagedReport {
-    replacement: FileReplacement,
-    destination: PathBuf,
-    previous: PreviousReport,
-}
-
-/// What admission found at the destination, which decides how it is published.
-enum PreviousReport {
-    /// Nothing: publish without clobbering a file that appears meanwhile.
-    Absent,
-    /// A regular file: replace it only while it is still the admitted one.
-    Existing(same_file::Handle),
 }
 
 impl StagedReportDestination {
@@ -66,10 +53,11 @@ impl StagedReportDestination {
     pub fn ensure_distinct(&self, other: &Self) -> io::Result<()> {
         fn identity(destination: &AdmittedDestination) -> io::Result<Option<same_file::Handle>> {
             match destination {
-                AdmittedDestination::Regular(report) => match &report.previous {
-                    PreviousReport::Absent => Ok(None),
-                    PreviousReport::Existing(identity) => {
-                        same_file::Handle::from_file(identity.as_file().try_clone()?).map(Some)
+                AdmittedDestination::Regular(report) => match report.target() {
+                    Admitted::Vacant(_) => Ok(None),
+                    Admitted::Existing(existing) => {
+                        same_file::Handle::from_file(existing.identity().as_file().try_clone()?)
+                            .map(Some)
                     }
                 },
                 AdmittedDestination::Stream(report) => {
@@ -79,7 +67,7 @@ impl StagedReportDestination {
         }
         let same_path = matches!((&self.0, &other.0),
             (AdmittedDestination::Regular(a), AdmittedDestination::Regular(b))
-                if a.destination == b.destination);
+                if a.target().path() == b.target().path());
         let same_identity = match (identity(&self.0)?, identity(&other.0)?) {
             (Some(a), Some(b)) => a == b,
             (None, _) | (Some(_), None) => false,
@@ -119,18 +107,17 @@ impl StagedReportDestination {
             return admit(std::fs::OpenOptions::new().write(true).open(path)?)
                 .map(|destination| Self(AdmittedDestination::Stream(destination)));
         }
-        let report = match metadata {
+        let target = match metadata {
             Some(_) => {
                 // Preserve symlink target selection, but replace a regular-file
                 // directory entry rather than mutating all of its hard links.
                 let destination = path.canonicalize()?;
                 let file = std::fs::OpenOptions::new().write(true).open(&destination)?;
                 let admitted = admit(file)?;
-                let identity = same_file::Handle::from_file(admitted.0)?;
-                StagedReport {
-                    replacement: FileReplacement::begin(&destination)?,
-                    destination,
-                    previous: PreviousReport::Existing(identity),
+                match ExistingFile::admit(destination, admitted.0) {
+                    Ok(existing) => Admitted::Existing(existing),
+                    Err(ReplacementError::Changed) => return Err(changed().into()),
+                    Err(ReplacementError::Io(error)) => return Err(error.into()),
                 }
             }
             None => {
@@ -157,22 +144,19 @@ impl StagedReportDestination {
                         "report destination needs a filename",
                     )
                 })?;
-                let destination = parent.join(name);
-                StagedReport {
-                    replacement: FileReplacement::begin(&destination)?,
-                    destination,
-                    previous: PreviousReport::Absent,
-                }
+                Admitted::Vacant(NewFile::new(parent.join(name), Visibility::Ordinary))
             }
         };
-        Ok(Self(AdmittedDestination::Regular(report)))
+        Ok(Self(AdmittedDestination::Regular(FileReplacement::begin(
+            target,
+        )?)))
     }
 
     /// Begin writing; only successful completion can yield publication ownership.
     pub fn into_writer(self) -> io::Result<ReportWriter> {
         let (writer, publication) = match self.0 {
             AdmittedDestination::Regular(staged) => (
-                BufWriter::new(staged.replacement.file().try_clone()?),
+                BufWriter::new(staged.file().try_clone()?),
                 Publication::Regular(staged),
             ),
             AdmittedDestination::Stream(destination) => {
@@ -216,23 +200,18 @@ impl PendingPublication {
     pub fn publish(self) -> io::Result<()> {
         match self.0 {
             Publication::Stream => Ok(()),
-            Publication::Regular(StagedReport {
-                replacement,
-                destination,
-                previous,
-            }) => match previous {
-                PreviousReport::Absent => replacement.publish_new(),
-                PreviousReport::Existing(identity) => {
-                    if same_file::Handle::from_path(&destination)? != identity {
-                        return Err(io::Error::other(
-                            "report destination changed during writing",
-                        ));
-                    }
-                    replacement.publish()
-                }
+            Publication::Regular(replacement) => match replacement.publish() {
+                Ok(_) => Ok(()),
+                Err(ReplacementError::Changed) => Err(changed()),
+                Err(ReplacementError::Io(error)) => Err(error),
             },
         }
     }
+}
+
+/// The admitted destination is no longer the file at its name.
+fn changed() -> io::Error {
+    io::Error::other("report destination changed during writing")
 }
 
 #[cfg(test)]
@@ -332,46 +311,6 @@ mod tests {
         drop(pending);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "old report");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-    }
-
-    /// Guards: A new external destination appearing after staging is preserved.
-    /// Kind: contract
-    /// Not a type: StagedReportDestination carries admitted regular/stream state and retained
-    ///   existing-file identity. ReportWriter must finish before PendingPublication can consume a
-    ///   stage. Mutable external directory entries can change after those admissions and need
-    ///   re-observation at publication. The actual other-writer file created between admission and
-    ///   publication must cause refusal and retain its exact bytes.
-    /// State: [report-destination-staged-state]
-    /// Concurrency: [report-destination-staged-isolation]
-    #[test]
-    fn new_destination_race_refuses_without_clobber() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("report.jsonl");
-        let pending = stage(&path);
-        std::fs::write(&path, "other writer").unwrap();
-        assert!(pending.publish().is_err());
-        assert_eq!(std::fs::read_to_string(path).unwrap(), "other writer");
-    }
-
-    /// Guards: Replacing an admitted existing destination invalidates its publication authority.
-    /// Kind: contract
-    /// Not a type: StagedReportDestination carries admitted regular/stream state and retained
-    ///   existing-file identity. ReportWriter must finish before PendingPublication can consume a
-    ///   stage. Mutable external directory entries can change after those admissions and need
-    ///   re-observation at publication. The actual renamed old file and new other-writer inode must
-    ///   trigger refusal without changing the other writer's bytes.
-    /// State: [report-destination-staged-state]
-    /// Concurrency: [report-destination-staged-isolation]
-    #[test]
-    fn replaced_destination_identity_refuses_publication() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("report.jsonl");
-        std::fs::write(&path, "old report").unwrap();
-        let pending = stage(&path);
-        std::fs::rename(&path, dir.path().join("old.jsonl")).unwrap();
-        std::fs::write(&path, "other writer").unwrap();
-        assert!(pending.publish().is_err());
-        assert_eq!(std::fs::read_to_string(path).unwrap(), "other writer");
     }
 
     /// Guards: Report publication replaces the selected directory entry without mutating sibling

@@ -2,6 +2,7 @@
 
 use super::*;
 use talkbank_model::SemanticEq;
+use talkbank_model::validation::starts_before;
 use talkbank_model::{ErrorFreeChatRef, ErrorFreeDocument};
 
 /// A selected transcript bound to its original header positions and parents,
@@ -161,8 +162,10 @@ impl<'a> SourceBoundDonorSelection<'a> {
                         selected_count += 1;
                     }
                     if let Some(bullet) = terminal_bullet(row)? {
+                        // The document's timeline: each terminal bullet
+                        // against the previous one, whoever spoke it.
                         if previous
-                            .is_some_and(|before| bullet.timing.start_ms < before.timing.start_ms)
+                            .is_some_and(|before| starts_before(&before.timing, &bullet.timing))
                         {
                             return Err(MergeError::InvalidDonorSelection);
                         }

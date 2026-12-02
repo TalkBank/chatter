@@ -103,9 +103,9 @@ pub use state::{
     TimingRegenerationEdit, TimingRegenerationFailure,
 };
 pub use temporal::{
-    SPEAKER_OVERLAP_TOLERANCE_MS, SpeakerOverlap, SpeakerTimingFinding, TimedTurn,
-    document_order_backward, has_transcribed_content, same_speaker_backward,
-    same_speaker_end_ceiling, same_speaker_overlap, same_speaker_start_floor,
+    EndCeiling, SPEAKER_OVERLAP_TOLERANCE_MS, SpeakerOverlap, SpeakerTimingFinding, StartFloor,
+    TimedTurn, TimingRule, has_transcribed_content, same_speaker_end_ceiling, same_speaker_overlap,
+    same_speaker_start_floor, starts_before,
 };
 pub use r#trait::Validate;
 

@@ -303,7 +303,9 @@ word structure, so a part cannot smuggle in a join as text.
 
 `WordText` itself refuses a join, `@`, `(` and `)` on every route in:
 `WordText::new`, a compile-time `word_text!("hello")` literal and JSON import
-all share one admission (`admit_word_text` in `word/content.rs`), and
+all share one rule per character (`admit_word_scalar` in `word/content.rs`,
+read by `admit_word_text` at run time and by `admit_literal_word_text` in a
+constant), and
 compile-time checks tie those characters to the registry's word-segment
 class, which both parsers lex word text by. So a join, a suffix and a
 shortening are always structure. `WordText` does not refuse the whole

@@ -29,6 +29,19 @@ version and are listed under "Changed" / "Removed".
   targets are still refused, as before (report outputs still write through a
   symlink to its regular target, as before). Files with platform file flags
   are no longer refused up front; the operating system decides.
+- **Every temporary file Chatter writes is visible.** `pseudonymize`
+  outputs and receipts and `speaker-id` match reports are staged as
+  `<name><random>.chatter-tmp`, like every other write, instead of a hidden
+  `.tmp` name. `speaker-id` match reports now get ordinary new-file
+  permissions (they were owner-only on Unix); `pseudonymize` outputs and
+  receipts stay owner-only.
+- **API: `talkbank_transform::file_replacement` names its target before
+  staging.** `FileReplacement` takes a `NewFile` (published without
+  clobbering, with a `Visibility` of `Ordinary` or `OwnerPrivate`), an
+  `Admitted` (`Vacant`, or `Existing` holding an `ExistingFile` admitted with
+  its identity and replaced only while its name still holds it, else
+  `ReplacementError::Changed`) or an `Overwrite`. `FileReplacement::prepare`
+  is removed. See the migration guide.
 - **Validation cache keys are the same on every platform.** A path component
   is keyed by its UTF-8 bytes (non-Unicode names by the standard library's
   encoded bytes); Windows used UTF-16. The key scheme is now
@@ -91,7 +104,7 @@ version and are listed under "Changed" / "Removed".
   `retain`, and `is_empty` on `Group`, `PhoGroup`, `SinGroup` and
   `Quotation`; their `len` returns `NonZeroUsize`. Added
   `BracketedItems::first`, `rest` and `into_non_empty`, and
-  `NonEmptyVec::map` and `map_ref`.
+  `NonEmptyVec::map`, `map_ref` and `rest`.
 - **API: a retrace's group-ness is its content's shape.** `Retrace.is_group`
   and `Retrace::as_group` are removed. `Retrace.content` is a
   `RetraceContent`: `Single(BracketedItem)` for `dog [/]`, `Group(
@@ -107,6 +120,8 @@ version and are listed under "Changed" / "Removed".
   `ScopedParalinguistic`, `ScopedAlternative` and `ScopedPercentComment` hold
   a private `ScopedText`, and `ScopedError` a private `Option<ScopedText>`;
   build them with `::new` and read them with `text()` or `code()`.
+  `ScopedText` reads as `&str` (`as_str`, `Deref`, `AsRef<str>`, `Display`)
+  and implements `WriteChat`.
   `ScopedText::new` admits what the grammar's `annotation_content` admits
   (nonempty, no `]` or line break, no space or tab at either end), so a built
   `[= text]` can no longer hold a `]` that closes it early. Both parsers and
@@ -126,25 +141,31 @@ version and are listed under "Changed" / "Removed".
   no input reached.
 - Speaker timing findings as typed values. `ChatFile::speaker_timing_findings()`
   (also on every `ReadChatFile`: a parse, its view, an admitted file) yields a
-  `SpeakerTimingFinding` for each E701 (`BackwardStart`), E704
-  (`ExcessOverlap`) and E362 document order (`BackwardDocumentStart`)
-  diagnostic, naming both utterances as `TimedTurn` values (`UtteranceIdx`,
-  speaker, selected interval). Validation reads the same walk, so the
-  findings are exactly those diagnostics; no verdict, code or message
-  changes.
+  `SpeakerTimingFinding` for each E701, E704 and E362 document order
+  diagnostic: `previous()` and `current()` name both utterances as
+  `TimedTurn` values (`UtteranceIdx`, speaker, selected interval), and
+  `rule()` is a `TimingRule` (`BackwardStart`, `ExcessOverlap` with its
+  `SpeakerOverlap`, or `BackwardDocumentStart`). Validation reads the same
+  walk, so the findings are exactly those diagnostics; no verdict, code or
+  message changes. The E704 suggestion now names the earliest start that
+  fires neither E704 nor E701, which differs from the previous end less the
+  tolerance only when the previous interval is shorter than the tolerance.
 - `ParseError::speaker_timing()` returns the finding a speaker timing
   diagnostic reports, and `chatter validate --format json`, `--audit` and
   model JSON write it as a `speaker_timing` object. The JSON Schema gains
   `SpeakerTimingFinding`, `TimedTurn`, `SelectedMedia`, `SpeakerOverlap` and
   `UtteranceIdx`.
 - The rules as public functions in `talkbank_model::validation`:
-  `same_speaker_backward`, `same_speaker_overlap` (with the 500 ms
-  tolerance; returns `SpeakerOverlap`) and `document_order_backward`, each
-  over two `&MediaTiming` values. Validation calls these functions.
+  `starts_before` (E701 on a speaker's timeline, E362 on the document's)
+  and `same_speaker_overlap` (with the 500 ms tolerance; returns
+  `SpeakerOverlap`), each over two `&MediaTiming` values. Validation calls
+  these functions.
 - The same rules as bounds, for tools that choose a time rather than judge
-  one: `same_speaker_start_floor(previous)` is the earliest start a
-  following same-speaker turn may have, and `same_speaker_end_ceiling(current)`
-  the latest end the previous one may have, without a finding.
+  one: `same_speaker_start_floor(previous)` returns a `StartFloor`, the
+  earliest start a following same-speaker turn may have, and
+  `same_speaker_end_ceiling(current)` an `EndCeiling`, the latest end the
+  previous one may have, without a finding. Read either with
+  `milliseconds()`.
 - The bullet selection rule as one public function, `select_media_bullet`,
   over `BulletSlot` values, returning `SelectedMedia` (`Terminal` or
   `Internal`). `Utterance::selected_media_bullet()` is now public and calls

@@ -97,7 +97,8 @@ Always regenerate from source inputs.
   separate in that recipe, not inherently excluded by bare `cargo test`.
 - **Clippy runs in the pre-push gate and per-push CI** (`just clippy`,
   `just clippy-spec`), never per edit. The recipes cover all targets of both
-  Cargo workspaces; `just release-lint` adds a feature-off build. The Clippy
+  Cargo workspaces; `just check-feature-off` adds `talkbank-transform` with
+  default features off. The Clippy
   commands carry `-D warnings`, so
   ANY finding is red, not only a violation of the panic family the
   workspace `[lints]` table denies; test code relaxes that family via

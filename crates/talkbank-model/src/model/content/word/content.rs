@@ -250,8 +250,9 @@ impl From<crate::model::EmptyText> for WordTextRefusal {
 }
 
 /// The scalar value starting at byte `at` of the UTF-8 text `bytes`, with
-/// its encoded length. A `const fn` because the admission it serves runs in
-/// constants too; `str::chars` is not available there.
+/// its encoded length: the decoder [`admit_literal_word_text`] needs because
+/// it runs in constants, where `str::chars` is not available. The run-time
+/// admission, [`admit_word_text`], decodes with `str::chars`.
 ///
 /// `bytes` is a `&str`'s bytes and `at` a character boundary, so the lead
 /// byte gives the length and the scalar is valid; `None` cannot occur and is
@@ -286,15 +287,51 @@ const fn scalar_at(bytes: &[u8], at: usize) -> Option<(char, usize)> {
     }
 }
 
-/// The one admission of word text, shared by [`WordText::new`] at run time
-/// and [`WordTextLiteral::new`] in a constant: nonempty, and every character
-/// in the registry's word-segment class
+/// The one rule for a character of word text, shared by both admissions:
+/// it must be in the registry's word-segment class
 /// ([`crate::generated::symbol_sets::is_word_segment_rest_char`]), the class
 /// both parsers lex word text by. So a built word holds exactly the text a
 /// parsed one can, and text holding `[`, `<`, `.`, `⌈` or `&` is refused
-/// here rather than written out as something else. Returns the text with its
-/// nonempty proof, so nothing re-checks it.
-const fn admit_word_text(text: &str) -> Result<crate::model::NonEmptyStr<'_>, WordTextRefusal> {
+/// rather than written out as something else.
+const fn admit_word_scalar(scalar: char) -> Result<(), WordTextRefusal> {
+    if crate::generated::symbol_sets::is_word_segment_rest_char(scalar) {
+        return Ok(());
+    }
+    // A join is ASCII, and named as the join it is.
+    let join = if scalar.is_ascii() {
+        super::Join::of_byte(scalar as u8)
+    } else {
+        None
+    };
+    Err(match join {
+        Some(join) => WordTextRefusal::Join(join),
+        None => WordTextRefusal::Reserved(scalar),
+    })
+}
+
+/// The admission of word text at run time, for [`WordText::new`]: nonempty,
+/// and every character admitted by [`admit_word_scalar`]. Returns the text
+/// with its nonempty proof, so nothing re-checks it. Most word text is
+/// ASCII, which is checked byte by byte without decoding.
+fn admit_word_text(text: &str) -> Result<crate::model::NonEmptyStr<'_>, WordTextRefusal> {
+    let text = crate::model::NonEmptyStr::new(text)?;
+    let written = text.as_str();
+    if written.is_ascii() {
+        written
+            .bytes()
+            .try_for_each(|byte| admit_word_scalar(char::from(byte)))?;
+    } else {
+        written.chars().try_for_each(admit_word_scalar)?;
+    }
+    Ok(text)
+}
+
+/// The same admission in a constant, for [`WordTextLiteral::new`]: the same
+/// checks in the same order, decoding with [`scalar_at`] because `str::chars`
+/// and `?` are unavailable in a `const fn`.
+const fn admit_literal_word_text(
+    text: &str,
+) -> Result<crate::model::NonEmptyStr<'_>, WordTextRefusal> {
     let Ok(text) = crate::model::NonEmptyStr::new(text) else {
         return Err(WordTextRefusal::Empty);
     };
@@ -304,17 +341,8 @@ const fn admit_word_text(text: &str) -> Result<crate::model::NonEmptyStr<'_>, Wo
         let Some((scalar, length)) = scalar_at(bytes, at) else {
             return Err(WordTextRefusal::Reserved(char::REPLACEMENT_CHARACTER));
         };
-        if !crate::generated::symbol_sets::is_word_segment_rest_char(scalar) {
-            // A join is ASCII, and named as the join it is.
-            let join = if scalar.is_ascii() {
-                super::Join::of_byte(scalar as u8)
-            } else {
-                None
-            };
-            return Err(match join {
-                Some(join) => WordTextRefusal::Join(join),
-                None => WordTextRefusal::Reserved(scalar),
-            });
+        if let Err(refusal) = admit_word_scalar(scalar) {
+            return Err(refusal);
         }
         at += length;
     }
@@ -361,7 +389,7 @@ impl WordTextLiteral {
     /// # Errors
     /// [`WordTextRefusal`], exactly as [`WordText::new`] refuses.
     pub const fn new(text: &'static str) -> Result<Self, WordTextRefusal> {
-        match admit_word_text(text) {
+        match admit_literal_word_text(text) {
             Ok(text) => Ok(Self(text)),
             Err(refusal) => Err(refusal),
         }
@@ -414,7 +442,7 @@ const _: () = {
             panic!("an ASCII letter is UTF-8");
         };
         assert!(
-            admit_word_text(spelled).is_ok(),
+            admit_literal_word_text(spelled).is_ok(),
             "an ASCII lowercase letter must be admissible word text"
         );
         at += 1;

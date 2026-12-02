@@ -25,9 +25,9 @@ pub struct EmptyCollection;
 ///
 /// Read it as a slice: it dereferences to `[T]`, so `iter`, `len` and
 /// indexing work unchanged. `first` and `last` are total here and return the
-/// element, not an `Option`. It offers no way to remove an element. JSON is
-/// a plain array; an empty array is refused on input and the schema says
-/// `minItems: 1`.
+/// element, not an `Option`; `rest` is every element after the first.
+/// Nothing it offers can leave it empty. JSON is a plain array; an empty
+/// array is refused on input and the schema says `minItems: 1`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[talkbank_derive::chat_model(infrastructure)]
 pub struct NonEmptyVec<T>(Vec<T>);
@@ -74,12 +74,31 @@ impl<T> NonEmptyVec<T> {
         self.0.push(item);
     }
 
-    /// The first element and an iterator over the rest, consuming the
-    /// collection: the first exists by construction.
-    pub(crate) fn into_first_and_rest(mut self) -> (T, std::vec::IntoIter<T>) {
-        // In bounds by construction, as in `first`.
-        let first = self.0.remove(0);
-        (first, self.0.into_iter())
+    /// The collection rebuilt in order, each element after the first folded
+    /// against the last one kept: `step(last, next)` may edit `last` in
+    /// place, and returns the element to keep after it, if any. The first
+    /// element is always kept and nothing kept is removed, so the result is
+    /// nonempty by construction. One pass, one allocation.
+    pub(crate) fn coalesce(self, mut step: impl FnMut(&mut T, T) -> Option<T>) -> Self {
+        let mut kept = Vec::with_capacity(self.0.len());
+        for item in self.0 {
+            let after = match kept.last_mut() {
+                // Only the first element finds nothing kept.
+                None => Some(item),
+                Some(last) => step(last, item),
+            };
+            kept.extend(after);
+        }
+        Self(kept)
+    }
+
+    /// The only element, or the collection back when it holds more than one.
+    /// Total, and moves nothing: a one-element vector converts to an array.
+    pub(crate) fn into_single(self) -> Result<T, Self> {
+        match <[T; 1]>::try_from(self.0) {
+            Ok([only]) => Ok(only),
+            Err(items) => Err(Self(items)),
+        }
     }
 
     /// Replace the collection with `rewrite` of it, in place. The rewrite
@@ -143,6 +162,13 @@ impl<T> NonEmptyVec<T> {
         // In bounds by construction: every constructor stores at least one
         // element and nothing removes one.
         &self.0[0]
+    }
+
+    /// Every element after the first: empty when there is only one.
+    #[must_use]
+    pub fn rest(&self) -> &[T] {
+        // In bounds by construction, as in `first`: the length is at least one.
+        &self.0[1..]
     }
 
     /// The last element. Total, for the same reason as [`Self::first`].

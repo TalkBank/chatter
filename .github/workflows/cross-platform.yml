@@ -30,10 +30,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: short
-  # Only `main` (pushes and the nightly run) and release candidates write the
-  # caches; see ci.yml for why, and for why the name avoids the CARGO and RUST
-  # prefixes.
-  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/candidate/') }}
 
 jobs:
   rust:
@@ -55,31 +51,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install just
-        uses: taiki-e/install-action@v2
-        with:
-          tool: just
-
       # The current stable release, as everywhere in this repo. The
       # rust-cache key changes with each new stable, so the first run after a
       # release builds cold on all three OSes: the same one cold build per
-      # release that bumping a pin cost.
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      # release that bumping a pin cost. Caches are saved by `main` (pushes
+      # and the nightly run) only; see the action for why.
+      - uses: ./.github/actions/setup
         with:
+          rust: stable
           components: rustfmt, clippy
+          cache-key: cross-platform-${{ matrix.os }}
 
       # Tauri Linux system deps. macOS bundles equivalents; Windows
       # uses WebView2 (preinstalled on runner images).
       - name: Install Tauri Linux system dependencies
         if: runner.os == 'Linux'
         uses: ./.github/actions/tauri-linux-deps
-
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: cross-platform-${{ matrix.os }}
-          save-if: ${{ env.SAVE_CACHE }}
 
       - name: cargo build
         run: cargo build --workspace --all-targets --locked

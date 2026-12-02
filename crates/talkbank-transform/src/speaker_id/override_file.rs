@@ -361,7 +361,8 @@ impl OverrideFile {
     pub fn write(&self, path: &Path) -> Result<(), OverrideFileError> {
         let serialized =
             toml::to_string_pretty(self).map_err(|e| OverrideFileError::Toml(e.to_string()))?;
-        crate::file_replacement::FileReplacement::with_contents(path, serialized.as_bytes())?
+        let target = crate::file_replacement::Overwrite::new(path.to_owned());
+        crate::file_replacement::FileReplacement::with_contents(target, serialized.as_bytes())?
             .publish()?;
         Ok(())
     }

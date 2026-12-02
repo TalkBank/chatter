@@ -48,13 +48,13 @@ Commit hooks do not substitute for either.
    (`just platform-allowlist`).
 6. **No push without the maintainer's word, ever.** No hook can know this; it
    is the standing rule and has no exception.
-7. **Release: `just fmt`, `just release-lint`, `just gate`, then apply the
+7. **Release: `just fmt`, `just gate`, then apply the
    unpublished-history squash rule in the architecture reference, with the
    CHANGELOG section as the release commit message.**
    The content-bound gate receipt survives a squash; reuse it when the tree is
    unchanged. On the maintainer's word push the squash to
-   `candidate/X.Y.Z`, never first to main; when CI, Cross-platform and
-   release-lint are green on that commit, fast-forward main to it, then
+   `candidate/X.Y.Z`, never first to main; when CI and Cross-platform are
+   green on that commit, fast-forward main to it, then
    `just release-tag X.Y.Z`.
 
 **The spec system owns authored construct/error examples.** The checked-in
@@ -156,10 +156,10 @@ alone do not establish clean-machine or public-bootstrap readiness.
   contract. Fragment coverage and isolated-fault controls remain separate.
 - Releases: cargo-dist on `vX.Y.Z` tags, via two commands and never a hand
   bump or raw `git tag`: `just release-bump X.Y.Z`; the squash goes to
-  `candidate/X.Y.Z` and main is fast-forwarded to it only when CI,
-  Cross-platform and release-lint are green there; then `just release-tag
-  X.Y.Z` (fail-closed on drift, a missing CHANGELOG section, or any of the
-  three workflows not green on the exact commit).
+  `candidate/X.Y.Z` and main is fast-forwarded to it only when CI and
+  Cross-platform are green there; then `just release-tag X.Y.Z` (fail-closed
+  on drift, a missing CHANGELOG section, either workflow not green on the
+  exact commit, or no green CI run on a candidate branch).
   `book/src/contributing/ci-and-release.md`. The desktop version inherits the
   workspace version; `tauri.conf.json` carries no `version` key.
 

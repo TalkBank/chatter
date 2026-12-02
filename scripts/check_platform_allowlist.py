@@ -222,8 +222,18 @@ def _offences_in(path: PurePosixPath, code: str) -> Iterator[Offence]:
         yield Offence(path, line_of(match.start()), OffenceKind.FFI)
 
 
+#: Words every offence contains. `code_only` only blanks characters, so an
+#: offence in the code-only text is also in the raw text: a file in which none
+#: of these appears has no offence, and skipping the character-level lexer for
+#: it changes no verdict. `extern` rather than `extern "`, because the ABI
+#: pattern allows any whitespace between the two.
+_OFFENCE_WORDS = ("cfg", "unsafe", "extern")
+
+
 def file_offences(path: PurePosixPath, source: str) -> list[Offence]:
     """Every offence in one file's source, in line order."""
+    if not any(word in source for word in _OFFENCE_WORDS):
+        return []
     found = _offences_in(path, code_only(source))
     return sorted(found, key=lambda o: (o.line, o.kind.value))
 

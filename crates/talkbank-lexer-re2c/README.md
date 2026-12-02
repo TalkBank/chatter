@@ -21,7 +21,7 @@ building the parser's unit tests, does not compile the lexer again.
 | `src/generated/lexer.rs` | The vendored re2rust output; never edit it |
 | `src/lexer/` | The input boundary and the typed start conditions |
 | `src/token.rs`, `src/token/` | The `Token` enum and its payload types |
-| `build.rs` | Copies the vendored lexer into `OUT_DIR` and passes the crate's source fingerprint to the parser |
+| `build.rs` | Passes the crate's source fingerprint to the parser; `src/lib.rs` includes the vendored lexer from `src/generated/` directly |
 
 Every token payload is constructed only by the lexer's rules: the
 constructors are private to this crate, so a token another crate holds was
@@ -39,7 +39,7 @@ the parser, which maps them once at its lexical boundary.
 Ordinary builds compile the committed `src/generated/lexer.rs` and never run
 `re2rust`. After changing `lexer.re` or a file it includes, install the exact
 `re2rust` version pinned in `re2c-version.toml` at the repository root,
-regenerate with the command in `build.rs`, and run:
+regenerate with the command in the `build.rs` header, and run:
 
 ```bash
 just verify-vendored-lexer

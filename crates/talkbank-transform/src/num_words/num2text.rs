@@ -255,7 +255,7 @@ fn try_expand_eng_ordinal(word: &str) -> Option<String> {
             && let Ok(n) = stem.parse::<u64>()
         {
             let admitted = super::ordinal_year_eng::SupportedOrdinal::admit(n)?;
-            return Some(super::ordinal_year_eng::expand_ordinal_eng(admitted));
+            return super::ordinal_year_eng::expand_ordinal_eng(admitted);
         }
     }
     None
@@ -274,7 +274,7 @@ fn try_expand_eng_decade(word: &str) -> Option<String> {
     }
     let n: u64 = stem.parse().ok()?;
     let admitted = super::ordinal_year_eng::SupportedDecade::admit(n)?;
-    Some(super::ordinal_year_eng::expand_decade_eng(admitted))
+    super::ordinal_year_eng::expand_decade_eng(admitted)
 }
 
 #[cfg(test)]

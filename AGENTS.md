@@ -118,12 +118,12 @@ after a push.
   descriptors or OS-specific timestamps, unless the code under test is on the
   allowlist.
 - **Until the exceptions are gone, cross-build before every push:**
-  `just cross-build` (in the gate) builds and lints the workspace for
-  `x86_64-unknown-linux-gnu` (without the desktop app) and
-  `x86_64-pc-windows-gnu` through `cargo-zigbuild` and `zig`, and fails if
-  either is missing. A cross-build catches compile, link and lint errors
-  only; Linux and Windows tests run in CI, on the release candidate branch
-  before `main` moves.
+  `just cross-build` (in the gate) runs one Clippy pass over every target
+  kind of the workspace for `x86_64-unknown-linux-gnu` (without the desktop
+  app) and `x86_64-pc-windows-gnu` through `cargo-zigbuild` and `zig`, and
+  fails if either is missing. A cross-build catches compile and lint errors
+  only; linking and the Linux and Windows tests are CI's, on the release
+  candidate branch before `main` moves.
 - **Use a best-of-class crate before writing infrastructure.** Before writing
   code that is not CHAT domain logic (file writing, paths, locking, caching,
   concurrency, retries, formats, CLI, HTTP, terminal or platform calls),
@@ -134,11 +134,11 @@ after a push.
   limitations. Use the best maintained, portable option. Write it ourselves
   only when none fits, and say why in the commit message.
 
-Current exceptions to remove: in-place file publication with per-platform
-metadata preservation (`crates/chatter/src/commands/publication/` and
-`crates/talkbank-transform/src/file_replacement/`), the platform-conditional
-code in `talkbank-cache`, `talkbank-llm` and the report and receipt writers,
-and the terminal and closed-stdout test helpers.
+Current exceptions to remove: the cache key bytes in `talkbank-cache`, the
+grammar bindings' compiler flag, and the tests listed in
+`scripts/platform-allowlist.txt` (terminal and closed-stdout helpers, Unix
+modes and write limits). File publication has none: every writer goes through
+`talkbank_transform::file_replacement`, the same code on every platform.
 
 ## Scope and safety
 
@@ -222,11 +222,11 @@ only while the checked inputs/tooling remain valid. `just test` omits doctests
 and cannot replace the gate. Never run concurrent cargo-family commands in the
 same workspace. Clippy (both workspaces, `-D warnings`) is part of `just gate`
 and per-push CI, as are the feature-off build and the Linux and Windows
-cross-build. Release sequence: `just fmt`, `just release-lint`, `just gate`,
-reviewed squash of unpublished work onto `origin/main`, then, with
-authorization, push it to `candidate/X.Y.Z` (never first to `main`), wait for
-CI, Cross-platform and release-lint green on that commit, fast-forward `main`
-to the same commit, and `just release-tag X.Y.Z`.
+cross-build. Release sequence: `just fmt`, `just gate`, reviewed squash of
+unpublished work onto `origin/main`, then, with authorization, push it to
+`candidate/X.Y.Z` (never first to `main`), wait for CI and Cross-platform
+green on that commit, fast-forward `main` to the same commit, and
+`just release-tag X.Y.Z`.
 
 ## Task references
 

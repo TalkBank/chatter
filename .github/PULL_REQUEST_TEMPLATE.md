@@ -32,7 +32,7 @@ Closes #
 
 <!-- List commands, outcomes and the source revision checked; explain omitted
 or unavailable checks. Reuse applicable retained evidence without presenting it
-as a new run. Follow the final pre-push gate and release-lint requirements in
+as a new run. Follow the final pre-push gate and release requirements in
 CONTRIBUTING.md; this template does not add a per-edit workspace test/lint gate.
 Distinguish local checks from hosted CI, platform and release acceptance. -->
 

@@ -378,10 +378,12 @@ impl PendingAdjudications {
     /// Serialize completely into an exclusively owned sibling, then replace
     /// the destination. Existing temporary siblings are never reused.
     pub fn write(&self, path: &Path) -> Result<(), AdjudicationError> {
+        use crate::file_replacement::{FileReplacement, Overwrite};
         let serialized =
             toml::to_string_pretty(self).map_err(|e| AdjudicationError::Toml(e.to_string()))?;
-        crate::file_replacement::FileReplacement::with_contents(path, serialized.as_bytes())
-            .and_then(crate::file_replacement::FileReplacement::publish)
+        FileReplacement::with_contents(Overwrite::new(path.to_owned()), serialized.as_bytes())
+            .and_then(FileReplacement::<Overwrite>::publish)
+            .map(drop)
             .map_err(|source| AdjudicationError::FileIo {
                 path: path.to_path_buf(),
                 source,

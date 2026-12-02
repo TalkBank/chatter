@@ -198,7 +198,7 @@ impl ReportedHeaders<'_> {
         errors: &impl ErrorSink,
     ) -> P::Outcome {
         // Bind each independent rule to this file's header and turn evidence.
-        // Terminal inversions report during the pass. Linkage, precodes, and
+        // Terminal inversions report as the pass ends. Linkage, precodes, and
         // speaker timing consume their retained findings in that order.
         let mut media = self.media.timing_scan();
         let mut precodes = self.language_membership.as_ref().map(TierLanguageScan::new);

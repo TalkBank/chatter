@@ -2,8 +2,9 @@ name: CI
 
 on:
   # `candidate/**`: a release squash is pushed there first and must be green
-  # here, in Cross-platform and in release-lint on that exact commit before
-  # `main` is fast-forwarded to it (book: CI and release).
+  # here and in Cross-platform on that exact commit before `main` is
+  # fast-forwarded to it (book: CI and release). The tag dispatcher refuses to
+  # build a release whose commit has not passed both.
   push:
     branches: [main, 'candidate/**']
   pull_request:
@@ -36,17 +37,6 @@ env:
   MDBOOK_VERSION: '0.5.4'
   MDBOOK_MERMAID_VERSION: '0.17.1'
   LYCHEE_VERSION: '0.24.2'
-  # Only `main` and release candidates write the Rust caches; every other ref
-  # (PRs, tags) restores `main`'s and saves nothing. GitHub lets a ref restore
-  # its own caches and the default branch's, so a PR's or a tag's saved cache
-  # could only ever be read by that same PR or tag, and each one took space in
-  # the repository's shared cache budget, evicting the caches every push uses.
-  #
-  # The name must NOT start with CARGO, CC, CFLAGS, CXX, CMAKE or RUST:
-  # rust-cache hashes every such variable into its cache key, so this value,
-  # which differs between `main` and a PR, would split the key and no PR would
-  # ever restore `main`'s cache.
-  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/candidate/') }}
 
 jobs:
   # THE RUST JOBS RUN IN PARALLEL. Until 2026-12-01 they were one job of seven
@@ -62,10 +52,14 @@ jobs:
   # compile, or even to check, on a hosted runner. Every job below that reaches
   # it pays those minutes; no workflow arrangement removes them.
   #
+  # EVERY JOB SETS UP THROUGH `.github/actions/setup`: uv, just and, for a job
+  # that compiles Rust, the stable toolchain and its rust-cache, saved on
+  # `main` only (the action says why). `just` owns every command this workflow
+  # runs, so that the local gate and CI cannot describe different checks; see
+  # scripts/check_ci_gate_sync.py.
+  #
   # Each job has its own rust-cache key, so no job's save can replace another
-  # job's cache with a different set of artifacts. The `clippy-*` keys are
-  # shared with release-lint.yml, which runs the same recipes with the same
-  # toolchain and the same cargo environment.
+  # job's cache with a different set of artifacts.
   #
   # Workspace crates are not cached (rust-cache's default, kept on purpose).
   # Cargo decides freshness by file modification time, and a checkout stamps
@@ -79,24 +73,15 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-
-
-      # `just` owns every command this workflow runs, so that the local
-      # gate and CI cannot describe different checks. See
-      # scripts/check_ci_gate_sync.py.
-      - name: Install just
-        uses: taiki-e/install-action@v2
-        with:
-          tool: just
-      - name: Verify gate receipt protocol
-        run: just gate-receipts-test
       # The current stable release, the same channel rust-toolchain.toml
       # selects, so CI and local builds use one compiler.
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup
         with:
+          rust: stable
           components: rustfmt, clippy
+          cache-key: rust-test
+      - name: Verify gate receipt protocol
+        run: just gate-receipts-test
 
       # The chatter-desktop Tauri crate links against GTK / webkit /
       # libsoup on Linux. If Tauri-on-Linux maintenance starts costing
@@ -105,24 +90,16 @@ jobs:
       - name: Install Tauri Linux system dependencies
         uses: ./.github/actions/tauri-linux-deps
 
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: rust-test
-          save-if: ${{ env.SAVE_CACHE }}
-
       # Both workspaces: `--all` covers the members of ONE workspace, and
       # `spec/` is its own. Checking only the root left spec/ unformatted and
       # unnoticed for as long as it has existed.
       - name: cargo fmt --check (both workspaces)
         run: just fmt-check
 
-      # `--all-targets` builds the test targets `cargo test` then runs, so the
-      # test step below compiles nothing; it also builds the examples and
-      # benches, which no test reaches.
-      - name: cargo build
-        run: cargo build --workspace --all-targets --locked
-
+      # `cargo test --tests` builds exactly what it runs. A separate
+      # `cargo build --workspace --all-targets` ran before it until
+      # 2026-12-01, which also built the examples and benches no test reaches;
+      # Clippy (`rust-clippy` below) still type-checks and lints those.
       # `timeout-minutes` bounds a hung test; the runner is ephemeral, so a
       # hung process cannot outlive the job.
       - name: cargo test --workspace
@@ -135,31 +112,23 @@ jobs:
 
   # Clippy over all targets with `-D warnings`, per push, as the strict lint
   # baseline requires (decided 2026-11-20). The same recipes run in `just
-  # gate`. `release-lint.yml` still adds the feature-off build.
+  # gate`. The `feature-off` job below adds talkbank-transform with default
+  # features off.
   rust-clippy:
     name: Clippy (root workspace) + proc-macro UI suite
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-      - name: Install just
-        uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/setup
         with:
-          tool: just
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
+          rust: stable
           components: rustfmt, clippy
+          cache-key: clippy-root
       # Clippy checks chatter-desktop too, and its GTK and webkit `-sys`
       # build scripts need the system libraries even in check mode.
       - name: Install Tauri Linux system dependencies
         uses: ./.github/actions/tauri-linux-deps
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: clippy-root
-          save-if: ${{ env.SAVE_CACHE }}
 
       - name: cargo clippy (root workspace)
         timeout-minutes: 20
@@ -196,21 +165,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-      - name: Install just
-        uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/setup
         with:
-          tool: just
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
+          rust: stable
           components: rustfmt, clippy
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: spec-test
+          cache-key: spec-test
           workspaces: spec -> target
-          save-if: ${{ env.SAVE_CACHE }}
       - name: cargo test (spec workspace)
         timeout-minutes: 15
         run: just test-spec
@@ -221,24 +181,38 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-      - name: Install just
-        uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/setup
         with:
-          tool: just
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
+          rust: stable
           components: rustfmt, clippy
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: clippy-spec
+          cache-key: clippy-spec
           workspaces: spec -> target
-          save-if: ${{ env.SAVE_CACHE }}
       - name: cargo clippy (spec workspace)
         timeout-minutes: 15
         run: just clippy-spec
+
+  # talkbank-transform with default features off, the surface downstream
+  # consumers opt into with `default-features = false`; no workspace crate
+  # builds it, so only this job and `just gate` do. Clippy, not tests (see
+  # `check-feature-off` in the justfile). Its own target directory, which is
+  # the one cached. It ran in a separate release-lint workflow until
+  # 2026-12-01, beside a second run of the Clippy jobs above on the same
+  # commit; it is the one check that workflow had and this one lacked.
+  feature-off:
+    name: Clippy (talkbank-transform, default features off)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          rust: stable
+          components: rustfmt, clippy
+          cache-key: feature-off
+          workspaces: . -> target/feature-off
+      - name: cargo clippy (default features off)
+        timeout-minutes: 20
+        run: just check-feature-off
 
   # THE REQUIRED CHECK. Branch protection requires a check named "Rust build +
   # test", which until 2026-12-01 was the single job that ran everything above.
@@ -249,7 +223,7 @@ jobs:
   rust:
     name: Rust build + test
     if: always()
-    needs: [rust-test, rust-clippy, spec-test, spec-clippy]
+    needs: [rust-test, rust-clippy, spec-test, spec-clippy, feature-off]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -268,27 +242,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-
-
-      # `just` owns every command this workflow runs, so that the local
-      # gate and CI cannot describe different checks. See
-      # scripts/check_ci_gate_sync.py.
-      - name: Install just
-        uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/setup
         with:
-          tool: just
-      # Same channel as the rust job above.
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
+          rust: stable
           targets: wasm32-unknown-unknown
-
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: wasm-job
-          save-if: ${{ env.SAVE_CACHE }}
+          cache-key: wasm-job
 
       - name: Check wasm32 compilation
         run: just wasm-check
@@ -303,21 +261,11 @@ jobs:
           # last commit and refuses a shallow clone, where every file would
           # carry the checkout's date.
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v10.4.0
-
-      - name: Install just
-        uses: taiki-e/install-action@v2
+      # The cache holds the installed book tools (cargo install below).
+      - uses: ./.github/actions/setup
         with:
-          tool: just
-
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo registry + target (book tooling)
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: book-job
-          save-if: ${{ env.SAVE_CACHE }}
+          rust: stable
+          cache-key: book-job
 
       - name: Install mdbook + mdbook-mermaid + lychee
         run: |
@@ -340,16 +288,10 @@ jobs:
           # check_doc_dates.py needs per-file commit dates, so it refuses to
           # run on a shallow clone rather than passing vacuously.
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v10.4.0
-
-
-      # `just` owns every command this workflow runs, so that the local
-      # gate and CI cannot describe different checks. See
-      # scripts/check_ci_gate_sync.py.
-      - name: Install just
-        uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/setup
         with:
-          tool: just
+          rust: none
+          cache-key: none
       - name: Documentation date headers are honest
         run: just doc-dates
       - name: Every new or changed test says why it exists
@@ -360,16 +302,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-
-
-      # `just` owns every command this workflow runs, so that the local
-      # gate and CI cannot describe different checks. See
-      # scripts/check_ci_gate_sync.py.
-      - name: Install just
-        uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/setup
         with:
-          tool: just
+          rust: none
+          cache-key: none
       # Cheap guard (pure Python, no build): the app version must match across the
       # canonical [workspace.package] version, tauri.conf.json, package.json, and a
       # CHANGELOG entry. Bumping the version is then: edit Cargo.toml, run
@@ -384,16 +320,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-
-
-      # `just` owns every command this workflow runs, so that the local
-      # gate and CI cannot describe different checks. See
-      # scripts/check_ci_gate_sync.py.
-      - name: Install just
-        uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/setup
         with:
-          tool: just
+          rust: none
+          cache-key: none
       # Every tracked shell script must pass shellcheck at its default
       # (strictest) severity. ubuntu-latest ships shellcheck; the runner finds
       # every *.sh plus shebang scripts via git ls-files. See AGENTS.md.
@@ -408,16 +338,10 @@ jobs:
         working-directory: grammar
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-
-
-      # `just` owns every command this workflow runs, so that the local
-      # gate and CI cannot describe different checks. See
-      # scripts/check_ci_gate_sync.py.
-      - name: Install just
-        uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/setup
         with:
-          tool: just
+          rust: none
+          cache-key: none
       - uses: actions/setup-node@v7
         with:
           node-version-file: grammar/.nvmrc
@@ -472,16 +396,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-
-
-      # `just` owns every command this workflow runs, so that the local
-      # gate and CI cannot describe different checks. See
-      # scripts/check_ci_gate_sync.py.
-      - name: Install just
-        uses: taiki-e/install-action@v2
+      # No Rust cache: cargo-deny needs only the manifests and the lockfile,
+      # and the xtask dependency check compiles one small crate.
+      - uses: ./.github/actions/setup
         with:
-          tool: just
+          rust: stable
+          cache-key: none
       # `deny.toml` has existed since the v0.1.0 release prep but nothing ever
       # ran it, so the license + advisory policy was decorative for months.
       # Wired up 2026-07-26. This matters more here than in most repos: these
@@ -516,12 +436,12 @@ jobs:
         with:
           # The configured book-command control reads real commit dates.
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v10.4.0
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Install just
-        uses: taiki-e/install-action@v2
+      # The toolchain, without a build cache: `cargo fetch` resolves the spec
+      # workspace's locked graph and nothing is compiled.
+      - uses: ./.github/actions/setup
         with:
-          tool: just
+          rust: stable
+          cache-key: none
       - run: just python-tools-check
       - name: Strict lint baseline in every manifest
         run: just strict-lints-check

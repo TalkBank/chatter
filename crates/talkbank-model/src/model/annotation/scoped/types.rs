@@ -590,33 +590,11 @@ impl ScopedText {
         }
         Ok(Self(smol_str::SmolStr::from(text)))
     }
-
-    /// The admitted text.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
-impl std::ops::Deref for ScopedText {
-    type Target = str;
-
-    fn deref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl AsRef<str> for ScopedText {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Display for ScopedText {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+// The admitted text, read and written as itself: `as_str`, `Deref`,
+// `AsRef<str>`, `Display` and `WriteChat`.
+crate::string_newtype_read_impls!(ScopedText);
 
 impl TryFrom<&str> for ScopedText {
     type Error = ScopedTextRefusal;

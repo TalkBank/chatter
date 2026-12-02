@@ -61,7 +61,7 @@ fn a_reported_interval_still_becomes_the_predecessor() -> Result<(), TestError> 
 /// Concurrency: [speaker-timing-findings-isolation]
 #[test]
 fn speaker_timing_findings_are_the_reported_diagnostics() -> Result<(), TestError> {
-    use talkbank_model::validation::SpeakerTimingFinding;
+    use talkbank_model::validation::{SpeakerTimingFinding, TimingRule};
     use talkbank_model::{PositionedDiagnostics, ReadChatFile, SelectedMedia};
     use talkbank_transform::diagnostics_wire::WireDiagnostic;
 
@@ -83,10 +83,9 @@ fn speaker_timing_findings_are_the_reported_diagnostics() -> Result<(), TestErro
     let shape: Vec<_> = walked
         .iter()
         .map(|finding| {
-            let overlap = match finding {
-                SpeakerTimingFinding::ExcessOverlap { overlap, .. } => Some(overlap.milliseconds()),
-                SpeakerTimingFinding::BackwardStart { .. }
-                | SpeakerTimingFinding::BackwardDocumentStart { .. } => None,
+            let overlap = match finding.rule() {
+                TimingRule::ExcessOverlap(overlap) => Some(overlap.milliseconds()),
+                TimingRule::BackwardStart | TimingRule::BackwardDocumentStart => None,
             };
             (
                 finding.code().as_str(),

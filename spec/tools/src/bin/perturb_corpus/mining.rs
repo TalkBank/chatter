@@ -1,7 +1,9 @@
 //! Explicit, standalone census of recoveries in an operator-selected directory.
 
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
+
+use generators::owned_output::atomic::{FileTarget, Installation};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
@@ -179,50 +181,16 @@ pub(super) fn inspect(
 
 fn publish_summary(directory: &Path, payload: &[u8]) -> Result<PathBuf> {
     let path = directory.join("mining_summary.json");
-    let existing = match std::fs::symlink_metadata(&path) {
-        Ok(metadata) => {
-            ensure!(
-                metadata.is_file(),
-                "summary is not a regular file: {}",
-                path.display()
-            );
-            let permissions = metadata.permissions();
-            ensure!(
-                !permissions.readonly(),
-                "summary is read-only: {}",
-                path.display()
-            );
-            Some(permissions)
-        }
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
+    // Staging re-observes a replacement target and refuses one that is not a
+    // writable regular file; creation never clobbers a file that appears.
+    let installation = match std::fs::symlink_metadata(&path) {
+        Ok(_) => Installation::Replace,
+        Err(error) if error.kind() == ErrorKind::NotFound => Installation::Create,
         Err(error) => return Err(error).with_context(|| format!("observing {}", path.display())),
     };
-    // Created through std's own `OpenOptions`, so a new file gets ordinary
-    // new-file permissions on every platform; a replacement copies the
-    // existing file's permissions below.
-    let mut stage = tempfile::Builder::new()
-        .prefix(".mining-")
-        .make_in(directory, |stage| {
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(stage)
-        })
-        .with_context(|| format!("staging {}", path.display()))?;
-    stage
-        .write_all(payload)
-        .with_context(|| format!("writing {}", path.display()))?;
-    if let Some(permissions) = &existing {
-        stage.as_file().set_permissions(permissions.clone())?;
-    }
-    stage.as_file().sync_all()?;
-    match existing {
-        Some(_) => stage.persist(&path),
-        None => stage.persist_noclobber(&path),
-    }
-    .map_err(|failure| failure.error)
-    .with_context(|| format!("installing {}", path.display()))?;
-    Ok(path)
+    FileTarget::new(path, installation)
+        .stage(payload)?
+        .publish()
 }
 
 fn recovery_kinds(root: Node<'_>, source: &str) -> Result<BTreeSet<String>> {

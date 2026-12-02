@@ -103,8 +103,8 @@ pub(crate) fn lower_bracketed_contents<'tree, R>(
 ///
 /// The one caller that genuinely discriminates is `marker_chain::retrace`,
 /// where a BARE group hands its brackets to the retrace rather than nesting:
-/// `<a b> [/]` is one retrace wearing the group's brackets, recorded by
-/// `Retrace::is_group`, and nesting it would serialize `<<a b>> [/]`. That
+/// `<a b> [/]` is one retrace wearing the group's brackets, recorded as
+/// `RetraceContent::Group`, and nesting it would serialize `<<a b>> [/]`. That
 /// caller tests for `UtteranceContent::Group` itself, before converting, which
 /// is where the distinction actually lives.
 pub(crate) fn convert_to_group_content(content: UtteranceContent) -> BracketedItem {

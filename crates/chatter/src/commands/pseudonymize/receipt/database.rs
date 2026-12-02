@@ -4,6 +4,7 @@ use super::ReceiptError;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqliteSynchronous};
 use sqlx::{Connection, SqliteConnection};
 use std::path::Path;
+use talkbank_transform::file_replacement::{FileReplacement, NewFile, Visibility};
 
 pub(super) struct Database {
     pub(super) connection: SqliteConnection,
@@ -12,16 +13,13 @@ pub(super) struct Database {
 
 impl Database {
     pub(super) async fn create(path: &Path) -> Result<Self, ReceiptError> {
-        // `tempfile` creates the file owner-private where the platform has
-        // such a mode, and linking it into place without clobbering keeps
-        // "no existing database is opened" on every platform.
-        let parent = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let file = tempfile::NamedTempFile::new_in(parent)
-            .and_then(|staged| staged.persist_noclobber(path).map_err(|error| error.error))
-            .map_err(|_| ReceiptError::Destination)?;
+        // An owner-private new file, linked into place without clobbering,
+        // keeps "no existing database is opened" on every platform.
+        let target = NewFile::new(path.to_owned(), Visibility::OwnerPrivate);
+        let (_, file) = FileReplacement::begin(target)
+            .and_then(FileReplacement::<NewFile>::publish)
+            .map_err(|_| ReceiptError::Destination)?
+            .into_parts();
         let options = SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(false)

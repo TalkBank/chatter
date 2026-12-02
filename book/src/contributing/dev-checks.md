@@ -120,12 +120,14 @@ The gate includes Clippy over all targets of both workspaces (`just clippy`,
 (`just check-feature-off`, in its own target directory), the Linux and Windows
 cross-build with Clippy (`just cross-build`, which needs `cargo-zigbuild`, `zig`
 and the two Rust targets, and fails without them) and the platform allowlist
-(`just platform-allowlist`). `just release-lint` is a quicker subset run before
-the release squash; CI runs it on the release candidate branch.
+(`just platform-allowlist`).
 
-`gate` starts with locked metadata and several static checks before its later
-build/test stages. It also includes checks that compile or invoke generators;
-do not assume every prerequisite failure is cheap. The recipe owns ordering.
+`gate` runs every check that takes seconds (locked metadata, formatting,
+workflow and shell lints, the CI sync and platform allowlist, doc dates, the
+test rubric, generated-file currency, the book) before its first Rust
+compilation, so a trivial failure surfaces in seconds. Clippy, the
+cross-build, the feature-off check and the tests follow. The recipe owns the
+ordering.
 
 **Do not assemble this by hand from the list below.** A green `just test` is
 not a green gate: `just test` is `--tests`, and doctests are a separate
@@ -145,7 +147,7 @@ the current `justfile` owns membership):
 | `just book` | the book renders, publication metadata is present, and offline/internal links resolve; external links are excluded |
 | `just doc-dates` | publication metadata follows the repository's Git-derived/header policy |
 | `just actionlint`, the two sync checks | workflow syntax and version pins |
-| `just cross-build` | Linux-only or Windows-only code that does not compile, link or pass Clippy, before CI builds it |
+| `just cross-build` | Linux-only or Windows-only code that does not compile or pass Clippy, before CI builds it |
 | `just platform-allowlist` | new platform-conditional `cfg`, `unsafe` or FFI outside `scripts/platform-allowlist.txt`, and entries that no longer offend |
 | `just check-feature-off` | code that compiles only with `talkbank-transform`'s default features on |
 

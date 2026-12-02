@@ -47,7 +47,7 @@ these jobs:
 
 | Job | Checks |
 |---|---|
-| `rust` | build, test, Clippy over all targets (`-D warnings`), and the `spec/` workspace |
+| `rust` | build, test, Clippy over all targets (`-D warnings`), the `spec/` workspace, and Clippy for `talkbank-transform` with default features off |
 | `wasm` | the re2c parser still compiles for `wasm32` |
 | `book` | mdBook build plus a lychee link check |
 | `rust-version-sync` | version pins in workflows, and doc date headers |
@@ -56,12 +56,9 @@ these jobs:
 | `grammar` | the grammar's own checks |
 | `dependency-audit` | dependency advisories |
 
-Separate workflows cover release-time lint (`release-lint.yml`: clippy plus
-the feature-off build on Linux, on a release candidate branch, before a tag is
-released, or on demand),
-cross-platform builds (`cross-platform.yml`), the weekly scheduled clippy
-(`clippy-rolling.yml`), crates.io readiness, and the release and desktop
-pipelines.
+Separate workflows cover cross-platform builds (`cross-platform.yml`), the
+weekly scheduled clippy (`clippy-rolling.yml`), crates.io readiness, and the
+release and desktop pipelines.
 
 ## What CI does NOT cover
 

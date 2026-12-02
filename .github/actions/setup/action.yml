@@ -1,0 +1,112 @@
+name: Set up a CI job
+description: >-
+  Install uv and just and, for a job that compiles Rust, the stable toolchain
+  and a Rust build cache that every ref restores and only `main` saves. The
+  one copy of the setup steps every CI job runs after its checkout.
+
+# Why an action. These four or five steps were pasted into every job of ci.yml,
+# cross-platform.yml, book.yml, crates-io-foundation.yml, clippy-rolling.yml
+# and a release-lint workflow, each copy carrying its own action pins and its
+# own cache-save rule; the copies had already drifted (setup-uv in some jobs
+# and not others, three spellings of when to save). The checkout stays in each
+# job: a local action is read from the checked-out tree, so it cannot check
+# the tree out itself.
+#
+# CACHES ARE SAVED ON `main` ONLY. GitHub lets a ref restore its own caches and
+# the default branch's, and nothing else: a cache saved on a pull request, a
+# tag or a `candidate/**` branch can be read back only by that same ref, while
+# it takes room in the repository's cache allowance and evicts the caches every
+# other ref restores from `main`. Every key a job uses here also runs on `main`
+# (ci.yml and cross-platform.yml run on every push there, book.yml and
+# crates-io-foundation.yml on their paths, clippy-rolling.yml on its schedule),
+# so no key is left without a saver.
+#
+# The save rule lives in this file, not in an environment variable, so there is
+# nothing for rust-cache to hash: it adds every variable whose name starts with
+# CARGO, CC, CFLAGS, CXX, CMAKE or RUST to its key, and a per-ref value there
+# would stop every other ref from finding `main`'s cache.
+inputs:
+  rust:
+    description: >-
+      `stable` installs the current stable toolchain (the channel
+      rust-toolchain.toml selects); `none` is for a job that compiles no Rust,
+      and then `cache-key` must be `none` and no components or targets given.
+    required: true
+  components:
+    description: Extra rustup components, comma-separated (for example `rustfmt, clippy`).
+    required: false
+    default: ''
+  targets:
+    description: Extra Rust targets, comma-separated (for example `wasm32-unknown-unknown`).
+    required: false
+    default: ''
+  cache-key:
+    description: >-
+      The rust-cache `shared-key`, one per job so no job's save replaces
+      another's artifacts, or `none` for a job that keeps no Rust cache.
+    required: true
+  workspaces:
+    description: >-
+      The rust-cache `workspaces` value, `<workspace> -> <target dir>`, the
+      target directory relative to the workspace (one per line for several).
+    required: false
+    default: '. -> target'
+
+runs:
+  using: composite
+  steps:
+    # GitHub does not enforce `required: true` on an action's inputs, and both
+    # required inputs are closed choices, so they are admitted here: a typo
+    # fails the job instead of silently skipping the toolchain or the cache.
+    - name: Admit the setup inputs
+      shell: bash
+      env:
+        RUST: ${{ inputs.rust }}
+        CACHE_KEY: ${{ inputs.cache-key }}
+        COMPONENTS: ${{ inputs.components }}
+        TARGETS: ${{ inputs.targets }}
+      run: |
+        set -euo pipefail
+        if [[ -z "$CACHE_KEY" ]]; then
+          echo "::error::cache-key is required: a key for this job, or none"
+          exit 1
+        fi
+        case "$RUST" in
+          stable) ;;
+          none)
+            if [[ "$CACHE_KEY" != none || -n "$COMPONENTS" || -n "$TARGETS" ]]; then
+              echo "::error::rust: none takes cache-key: none and no components or targets"
+              exit 1
+            fi
+            ;;
+          *)
+            echo "::error::rust must be stable or none, not '$RUST'"
+            exit 1
+            ;;
+        esac
+
+    - uses: astral-sh/setup-uv@v10.4.1
+
+    - name: Install just
+      uses: taiki-e/install-action@v2
+      with:
+        tool: just
+
+    - name: Set up Rust toolchain
+      if: inputs.rust == 'stable'
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        components: ${{ inputs.components }}
+        targets: ${{ inputs.targets }}
+
+    # Workspace crates are not cached (rust-cache's default, kept on purpose).
+    # Cargo decides freshness by file modification time, and a checkout stamps
+    # every file with the checkout's time, so cached workspace artifacts would
+    # always be stale.
+    - name: Cache cargo registry + target
+      if: inputs.cache-key != 'none'
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ inputs.cache-key }}
+        workspaces: ${{ inputs.workspaces }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}

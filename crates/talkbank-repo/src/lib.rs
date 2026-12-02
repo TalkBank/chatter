@@ -4,6 +4,7 @@
 //! package directory; other runners may start anywhere beneath the checkout.
 //! A caller outside the checkout selects it explicitly with `CHATTER_REPO_ROOT`.
 
+pub mod directory;
 pub mod links;
 
 use std::path::{Path, PathBuf};

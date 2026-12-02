@@ -50,6 +50,13 @@ talkbank-parser = { path = "../talkbank-parser" }
 # and a sixth was written here before this dep existed. Acyclic: nothing in
 # talkbank-parser-tests' lib graph reaches this crate.
 talkbank-parser-tests = { path = "../talkbank-parser-tests" }
+# Path-only for the same reason. The corpus survey (an example and an
+# integration test) publishes its report through the workspace's one file
+# replacement route, `talkbank_transform::file_replacement`. This is a
+# dev-only cycle (talkbank-transform depends on this crate); only bytes and
+# paths cross it, never this crate's types. Without default features: the
+# survey needs no validation runner or SQL stack.
+talkbank-transform = { path = "../talkbank-transform", default-features = false }
 walkdir = { workspace = true }
 tempfile = { workspace = true }
 

@@ -54,17 +54,10 @@ jobs:
           # last commit and refuses a shallow clone, where every file would
           # carry the checkout's date.
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v10.4.0
-      - name: Install just
-        uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/setup
         with:
-          tool: just
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: book-job
-          # Only `main` writes the cache; a PR's could serve only that PR. See ci.yml.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          rust: stable
+          cache-key: book-job
       - name: Install mdbook + mdbook-mermaid + lychee
         run: |
           cargo install \

@@ -8,8 +8,8 @@ description: >-
 #
 # The list lived in four workflows, and three of them carried a comment saying
 # "same dependency list as ci.yml", which is prose asserting an invariant
-# nothing enforced. On 2026-08-27 a fifth Linux workflow, `release-lint.yml`,
-# was added WITHOUT it: its own header said "Action pins are the same as
+# nothing enforced. On 2026-08-27 a fifth Linux workflow, `release-lint.yml`
+# (since removed), was added WITHOUT it: its own header said "Action pins are the same as
 # ci.yml", so it had copied the pins and not the provisioning. It failed on the
 # v0.16.0 release tag with `The system library glib-2.0 required by crate
 # glib-sys was not found`, and no local gate could catch it, because CI is
@@ -68,8 +68,8 @@ description: >-
 #      repairs a package configuration interrupted by the bound.
 #
 # A composite action's steps cannot carry `timeout-minutes`. The release
-# callers (release-lint.yml, release-desktop.yml) set one on the calling step;
-# the others are bounded by their job's `timeout-minutes`, the outer backstop.
+# caller (release-desktop.yml) sets one on the calling step; the others are
+# bounded by their job's `timeout-minutes`, the outer backstop.
 runs:
   using: composite
   steps:

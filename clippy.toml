@@ -37,6 +37,14 @@ doc-valid-idents = [
 # `#[allow(clippy::disallowed_methods)]` with its reason. (`Path::display` is
 # not listed: it is the ordinary way to put a path in a message, and listing it
 # would flag hundreds of those. A key built from `display` is just as wrong.)
+#
+# `TempPath::keep` (and `NamedTempFile::keep`) touch the stage's path on
+# Windows: they reset its attributes. After a rename that path names nothing,
+# so `keep` there fails with NotFound on Windows only, while every Unix check
+# passes; that broke every in-place write on Windows once. Disarm a renamed
+# stage's removal with `disable_cleanup(true)`, which touches no file.
 disallowed-methods = [
     { path = "std::path::Path::to_string_lossy", reason = "a path key must be typed (RelPath or ResolvedPath); lossy host text differs by platform. For a message, use display, or allow with a reason" },
+    { path = "tempfile::TempPath::keep", reason = "on Windows it resets the attributes of the stage's path, which fails after a rename; use disable_cleanup(true)" },
+    { path = "tempfile::NamedTempFile::keep", reason = "on Windows it resets the attributes of the stage's path, which fails after a rename; use disable_cleanup(true)" },
 ]

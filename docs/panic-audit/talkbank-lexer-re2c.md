@@ -17,9 +17,10 @@ a corrupt numeric state, and the generator's style lints.
 That fault is described as unreachable by construction; that rationale is
 not by itself proof over all lexer inputs.
 
-Ordinary builds copy the committed vendored lexer into `OUT_DIR`; they do
-not regenerate it. [build.rs](../../crates/talkbank-lexer-re2c/build.rs)
-owns that copy and documents explicit pinned-tool regeneration. Review the
+Ordinary builds compile the committed vendored lexer from
+`src/generated/lexer.rs`, included by path; they do not regenerate it.
+[build.rs](../../crates/talkbank-lexer-re2c/build.rs) documents explicit
+pinned-tool regeneration. Review the
 generator and generated artifact together when changing this boundary.
 
 Build-script allowances and test-only attributes are separate from runtime

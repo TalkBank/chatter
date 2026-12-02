@@ -260,26 +260,24 @@ fn close_gaps_within<T: RunItem>(item: &mut T, source: &str) {
 /// (a stretch only widens or splits beside a kept neighbor), so the run stays
 /// nonempty by construction.
 fn close_gaps_in<T: RunItem>(items: NonEmptyVec<T>, source: &str) -> NonEmptyVec<T> {
-    let (first, rest) = items.into_first_and_rest();
-    let mut kept = NonEmptyVec::with_capacity(close_gaps_inside(first, source), rest.len() + 1);
-    for item in rest {
-        let item = close_gaps_inside(item, source);
-        let previous = kept.last_mut();
-        match closed(previous, &item, source) {
-            Some(Closed::One(stretch)) => *previous = T::unreadable(stretch),
+    items
+        .map(|item| close_gaps_inside(item, source))
+        .coalesce(|previous, item| match closed(previous, &item, source) {
+            Some(Closed::One(stretch)) => {
+                *previous = T::unreadable(stretch);
+                None
+            }
             Some(Closed::Previous(stretch)) => {
                 *previous = T::unreadable(stretch);
-                kept.push(item);
+                Some(item)
             }
-            Some(Closed::Next(stretch)) => kept.push(T::unreadable(stretch)),
+            Some(Closed::Next(stretch)) => Some(T::unreadable(stretch)),
             Some(Closed::Both(widened, stretch)) => {
                 *previous = T::unreadable(widened);
-                kept.push(T::unreadable(stretch));
+                Some(T::unreadable(stretch))
             }
-            None => kept.push(item),
-        }
-    }
-    kept
+            None => Some(item),
+        })
 }
 
 impl TierContent {
@@ -288,6 +286,15 @@ impl TierContent {
     /// the tier was parsed from (see the module documentation). Both parsers
     /// call this once per main tier they build; nothing else needs to.
     pub fn close_unreadable_gaps(&mut self, source: &str) {
+        // A gap is closed only beside a stretch; a tier holding none, the
+        // common case, is left as it is rather than rebuilt.
+        if !self
+            .content
+            .iter()
+            .any(|item| item.structure().holds_unreadable())
+        {
+            return;
+        }
         let items = self.content.take();
         self.content = close_gaps(items, source).into();
     }

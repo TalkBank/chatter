@@ -61,8 +61,8 @@ use crate::model::content::bracketed::{BracketedContent, BracketedItem};
 /// two indistinguishable and silently rewrote `dog [* p:w] [/]` into
 /// `dog [/] [* p:w]`, a different claim about which stretch carried the error.
 /// See `docs/design/2026-08-07-retrace-model-and-the-lost-marker-position.md`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, SemanticEq, SpanShift)]
-#[serde(try_from = "RetraceWire", into = "RetraceWire")]
+#[derive(Clone, Debug, PartialEq, Deserialize, SemanticEq, SpanShift)]
+#[serde(try_from = "RetraceWire")]
 pub struct Retrace {
     /// What the marker scopes over: one bare item, or a group in angle
     /// brackets. Which of the two is the content's shape, so a bare retrace
@@ -156,7 +156,9 @@ impl crate::model::WriteChat for RetraceContent {
 /// Content that was spoken, then corrected or repeated: the retraced items,
 /// and `is_group` for the angle brackets around them. A retrace without angle
 /// brackets scopes over exactly one item; reading one with more is refused.
-#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+// The read side and the schema. Writing borrows the retrace instead
+// ([`RetraceWireRef`]), so a write copies nothing.
+#[derive(Deserialize, JsonSchema)]
 #[schemars(rename = "Retrace")]
 struct RetraceWire {
     /// The retraced items (words the speaker corrected).
@@ -186,11 +188,9 @@ impl TryFrom<RetraceWire> for Retrace {
         let content = if wire.is_group {
             RetraceContent::Group(wire.content)
         } else {
-            let count = wire.content.content.len();
-            let (first, mut rest) = wire.content.content.into_non_empty().into_first_and_rest();
-            match rest.next() {
-                None => RetraceContent::Single(first),
-                Some(_) => return Err(BareRetraceOfSeveralItems(count)),
+            match wire.content.content.into_non_empty().into_single() {
+                Ok(only) => RetraceContent::Single(only),
+                Err(several) => return Err(BareRetraceOfSeveralItems(several.nonzero_len())),
             }
         };
         Ok(Self {
@@ -202,19 +202,40 @@ impl TryFrom<RetraceWire> for Retrace {
     }
 }
 
-impl From<Retrace> for RetraceWire {
-    fn from(retrace: Retrace) -> Self {
-        let (content, is_group) = match retrace.content {
-            RetraceContent::Single(item) => {
-                (BracketedContent::new(NonEmptyVec::new(item, [])), false)
-            }
-            RetraceContent::Group(content) => (content, true),
+/// [`RetraceWire`]'s JSON form, borrowed from a retrace: the same keys in
+/// the same order, written without copying the retraced items.
+#[derive(Serialize)]
+struct RetraceWireRef<'a> {
+    /// The retraced items, shaped as a [`BracketedContent`].
+    content: BracketedItemsRef<'a>,
+    /// The CHAT meaning of the written marker.
+    #[serde(rename = "retrace_kind")]
+    kind: &'a RetraceKind,
+    /// Whether the original CHAT had angle brackets around the content.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    is_group: bool,
+}
+
+/// A [`BracketedContent`]'s JSON form over borrowed items.
+#[derive(Serialize)]
+struct BracketedItemsRef<'a> {
+    content: &'a [BracketedItem],
+}
+
+impl Serialize for Retrace {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let is_group = match &self.content {
+            RetraceContent::Single(_) => false,
+            RetraceContent::Group(_) => true,
         };
-        Self {
-            content,
-            kind: retrace.kind,
+        RetraceWireRef {
+            content: BracketedItemsRef {
+                content: self.content.items(),
+            },
+            kind: &self.kind,
             is_group,
         }
+        .serialize(serializer)
     }
 }
 

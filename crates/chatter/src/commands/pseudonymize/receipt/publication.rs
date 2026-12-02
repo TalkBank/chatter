@@ -1,10 +1,9 @@
 //! Receipt-private staging: no caller outside the receipt owner can publish.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use talkbank_transform::file_replacement::{FileReplacement, NewFile, Visibility};
 use talkbank_transform::pseudonymize::PseudonymizedDocument;
-use tempfile::NamedTempFile;
 
 /// Value-free filesystem failure: OS messages and paths can disclose names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -19,10 +18,7 @@ pub(super) enum PublicationError {
 
 /// Staged bytes are not published output. Dropping this state removes only its
 /// own temporary file; neither the source nor any existing destination is owned.
-pub(super) struct PendingOutput {
-    staged: NamedTempFile,
-    destination: PathBuf,
-}
+pub(super) struct PendingOutput(FileReplacement<NewFile>);
 
 /// No-clobber installation owns its exact file while synchronization is pending.
 pub(super) struct InstalledOutput {
@@ -37,12 +33,13 @@ pub(super) struct PublishedOutput(InstalledOutput);
 impl PendingOutput {
     /// Resolved private destination, for binding receipt identity before writes.
     pub(super) fn destination(&self) -> &Path {
-        &self.destination
+        self.0.target().path()
     }
     /// Only an admitted pseudonymized document can enter the output path.
-    /// Temporary files are created beside the destination for same-filesystem
-    /// publication. `NamedTempFile` creates owner-only files on Unix; on other
-    /// systems callers must protect the destination directory's inherited ACL.
+    /// The temporary file is created beside the destination for same-filesystem
+    /// publication, owner-private ([`Visibility::OwnerPrivate`]: owner-only on
+    /// Unix; on other systems callers must protect the destination directory's
+    /// inherited ACL).
     pub(super) fn stage(
         output: &PseudonymizedDocument<'_>,
         destination: &Path,
@@ -61,38 +58,32 @@ impl PendingOutput {
             .map_err(|_| PublicationError::Destination)?;
         let destination = parent.join(name);
         // This rejects existing files, directories and dangling symlinks. It is
-        // an early refusal only: persist_noclobber below closes the race.
+        // an early refusal only: the no-clobber publication closes the race.
         match destination.symlink_metadata() {
             Ok(_) => return Err(PublicationError::Destination),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(PublicationError::Destination),
         }
-        let mut staged = NamedTempFile::new_in(&parent).map_err(|_| PublicationError::Stage)?;
-        staged
-            .write_all(output.text().as_bytes())
+        let target = NewFile::new(destination, Visibility::OwnerPrivate);
+        let staged = FileReplacement::with_contents(target, output.text().as_bytes())
             .map_err(|_| PublicationError::Stage)?;
         staged
-            .as_file()
+            .file()
             .sync_all()
             .map_err(|_| PublicationError::Stage)?;
-        Ok(Self {
-            staged,
-            destination,
-        })
+        Ok(Self(staged))
     }
 
     /// Publish exactly the staged bytes. A destination created since staging
     /// causes refusal; it is never replaced. Receipt orchestration must record
     /// preparation durably before calling this transition.
     pub(super) fn publish(self) -> Result<InstalledOutput, PublicationError> {
-        let file = self
-            .staged
-            .persist_noclobber(&self.destination)
-            .map_err(|_| PublicationError::Publish)?;
-        Ok(InstalledOutput {
-            file,
-            destination: self.destination,
-        })
+        let (destination, file) = self
+            .0
+            .publish()
+            .map_err(|_| PublicationError::Publish)?
+            .into_parts();
+        Ok(InstalledOutput { file, destination })
     }
 }
 
@@ -118,6 +109,8 @@ impl PublishedOutput {
 mod tests {
     use super::*;
     use crate::commands::pseudonymize::fixture::{EXPECTED, golden};
+    use talkbank_repo::directory::sorted_names;
+    use tempfile::NamedTempFile;
 
     // No new scratch directory: the test owns this one auto-cleaned path in the
     // existing system temporary directory, retaining its cleanup guard.
@@ -152,13 +145,15 @@ mod tests {
     #[test]
     fn admitted_golden_is_private_until_published_and_survives_handle_drop() {
         let output = golden();
-        let path = vacant_destination();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("output.cha");
         let abandoned = PendingOutput::stage(output, &path).unwrap();
-        let staging_path = abandoned.staged.path().to_owned();
-        assert!(staging_path.exists());
+        assert_eq!(sorted_names(directory.path()).unwrap().len(), 1);
         drop(abandoned);
-        assert!(!staging_path.exists());
-        assert!(!path.exists());
+        assert_eq!(
+            sorted_names(directory.path()).unwrap(),
+            Vec::<String>::new()
+        );
         let pending = PendingOutput::stage(output, &path).unwrap();
         assert!(!path.exists());
         let published = pending.publish().unwrap().sync().unwrap();

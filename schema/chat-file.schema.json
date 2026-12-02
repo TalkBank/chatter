@@ -6726,10 +6726,10 @@
       "type": "integer"
     },
     "SpeakerTimingFinding": {
-      "description": "One speaker timing violation, as validation reports it.\n\n\"Previous\" is the immediately previous turn on the timeline the rule\nreads, in file order, never the latest end or start seen so far:\n\n- [`BackwardStart`](Self::BackwardStart) and\n  [`ExcessOverlap`](Self::ExcessOverlap) compare a turn with the same\n  speaker's immediately previous timed turn (terminal or internal\n  selection alike). Untimed utterances in between are skipped.\n- [`BackwardDocumentStart`](Self::BackwardDocumentStart) compares a\n  terminal selection with the immediately previous terminal selection of\n  any speaker. Internal selections are not on that timeline.\n\nA turn that violates a rule still becomes the previous turn for the next\ncomparison. One turn can produce several findings; the walk yields them in\nfile order and, for one turn, in the order document order, backward start,\noverlap.\n\nEvery variant is `#[non_exhaustive]`, so only the walk makes one; match a\nvariant with `..`. On the wire the variant is the `finding` tag:\n`backward_start`, `excess_overlap` or `backward_document_start`.",
+      "description": "One speaker timing violation, as validation reports it: the two turns a\nrule compared and, as the `finding` tag, the rule that fired.\n\n\"Previous\" is the immediately previous turn on the timeline the rule\nreads, in file order, never the latest end or start seen so far:\n`backward_start` and `excess_overlap` compare a turn with the same\nspeaker's immediately previous timed turn (terminal or internal\nselection alike); `backward_document_start` compares a terminal selection\nwith the immediately previous terminal selection of any speaker.",
       "oneOf": [
         {
-          "description": "E701: `current` starts before the same speaker's immediately previous\ntimed turn started ([`same_speaker_backward`]).",
+          "description": "E701: `current` starts before the same speaker's immediately previous\ntimed turn started.",
           "properties": {
             "current": {
               "$ref": "#/$defs/TimedTurn",
@@ -6752,7 +6752,7 @@
           "type": "object"
         },
         {
-          "description": "E704: the same speaker's immediately previous timed turn runs past the\nstart of `current` by more than the tolerance\n([`same_speaker_overlap`]).",
+          "description": "E704: the same speaker's immediately previous timed turn runs past the\nstart of `current` by more than the tolerance.",
           "properties": {
             "current": {
               "$ref": "#/$defs/TimedTurn",
@@ -6780,7 +6780,7 @@
           "type": "object"
         },
         {
-          "description": "E362: a terminal selection starts before the immediately previous\nterminal selection of any speaker ([`document_order_backward`]).",
+          "description": "E362: a terminal selection starts before the immediately previous\nterminal selection of any speaker.",
           "properties": {
             "current": {
               "$ref": "#/$defs/TimedTurn",

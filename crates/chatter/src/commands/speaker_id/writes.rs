@@ -12,6 +12,7 @@ use talkbank_model::{ParticipantRole, SpeakerCode};
 use talkbank_transform::adjudication::{
     PendingAdjudications, PendingEntry, PendingKindData, SuggestedSpeakerIdMapping,
 };
+use talkbank_transform::file_replacement::{FileReplacement, NewFile, Visibility};
 use talkbank_transform::recorded_time::RecordedTime;
 use talkbank_transform::report_destination::{ReportDestinationError, ReportInputs};
 use talkbank_transform::speaker_id::{
@@ -67,30 +68,16 @@ pub(super) fn write_match_report(
             return Err(crate::exit_codes::ReportedFailure::Internal.into());
         }
     };
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty());
-    let mut staging =
-        match tempfile::NamedTempFile::new_in(parent.unwrap_or_else(|| Path::new("."))) {
-            Ok(staging) => staging,
-            Err(error) => {
-                eprintln!("Error staging match report {}: {error}", path.display());
-                return Err(crate::exit_codes::ReportedFailure::Input.into());
-            }
-        };
-    if let Err(error) = staging
-        .write_all(&payload)
-        .and_then(|()| staging.as_file().sync_all())
-    {
-        eprintln!("Error writing match report {}: {error}", path.display());
-        return Err(crate::exit_codes::ReportedFailure::Input.into());
-    }
-    if let Err(error) = staging.persist_noclobber(path) {
-        eprintln!(
-            "Error creating match report {}: {}",
-            path.display(),
-            error.error
-        );
+    let target = NewFile::new(path.to_owned(), Visibility::Ordinary);
+    let staging = match FileReplacement::with_contents(target, &payload) {
+        Ok(staging) => staging,
+        Err(error) => {
+            eprintln!("Error writing match report {}: {error}", path.display());
+            return Err(crate::exit_codes::ReportedFailure::Input.into());
+        }
+    };
+    if let Err(error) = staging.publish() {
+        eprintln!("Error creating match report {}: {error}", path.display());
         return Err(crate::exit_codes::ReportedFailure::Input.into());
     }
     Ok(())

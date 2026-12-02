@@ -136,8 +136,8 @@ external action, not a command to run merely to check a checkout. See
 [CI and Release](ci-and-release.md) for the authorized publication sequence.
 
 A green `just test` is not a green gate: the gate also runs doctests, the
-`spec/` workspace and static checks. Clippy and feature-off verification are
-separate release checks, not part of the per-push gate. Use the owning recipe
+`spec/` workspace, Clippy (both workspaces and the feature-off check), the
+cross-build and static checks. Use the owning recipe
 rather than substituting a manually selected subset and calling it a gate.
 
 There is no `make verify`; `just` owns shared verification recipes. Focused

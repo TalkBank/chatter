@@ -6400,6 +6400,7 @@ dependencies = [
  "talkbank-parser-tests",
  "talkbank-repo",
  "talkbank-spec-vocabulary",
+ "talkbank-transform",
  "tempfile",
  "thiserror 2.0.21",
  "walkdir",

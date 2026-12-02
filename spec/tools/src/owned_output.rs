@@ -57,7 +57,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::artifacts::Difference;
 
-mod atomic;
+pub mod atomic;
 mod publication;
 pub(crate) use publication::PublicationPlan;
 

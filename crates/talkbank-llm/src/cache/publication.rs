@@ -9,7 +9,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
 use std::sync::MutexGuard;
 
-use talkbank_transform::file_replacement::FileReplacement;
+use talkbank_transform::file_replacement::{FileReplacement, Overwrite};
 
 use super::{CacheError, CachePath, ResponseCache};
 
@@ -124,7 +124,8 @@ impl<'cache> PreparedSnapshot<'cache> {
             path: self.owner.path.0.clone(),
             reason: error.to_string(),
         })?;
-        let replacement = FileReplacement::with_contents(self.owner.path(), &bytes)
+        let target = Overwrite::new(self.owner.path().to_owned());
+        let replacement = FileReplacement::with_contents(target, &bytes)
             .map_err(|error| self.owner.io_error(error))?;
         Ok(StagedSnapshot {
             prepared: self,
@@ -136,7 +137,7 @@ impl<'cache> PreparedSnapshot<'cache> {
 /// A fully written stage beside the cache file, still holding the memory lock.
 pub(super) struct StagedSnapshot<'cache> {
     prepared: PreparedSnapshot<'cache>,
-    replacement: FileReplacement,
+    replacement: FileReplacement<Overwrite>,
 }
 
 impl StagedSnapshot<'_> {

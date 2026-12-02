@@ -1,7 +1,8 @@
 //! Prepare the closed survey wire form before opening the destination stage.
 
-use std::io::Write;
 use std::path::Path;
+
+use talkbank_transform::file_replacement::{FileReplacement, Overwrite};
 
 use super::Divergence;
 
@@ -12,15 +13,9 @@ impl PreparedReport {
         serde_json::to_vec_pretty(divergences).map(Self)
     }
 
+    /// Replace whatever `path` holds with the complete report.
     pub(super) fn publish(self, path: &Path) -> std::io::Result<()> {
-        let parent = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let mut stage = tempfile::NamedTempFile::new_in(parent)?;
-        stage.write_all(&self.0)?;
-        stage.flush()?;
-        stage.persist(path).map_err(|failure| failure.error)?;
+        FileReplacement::with_contents(Overwrite::new(path.to_owned()), &self.0)?.publish()?;
         Ok(())
     }
 }

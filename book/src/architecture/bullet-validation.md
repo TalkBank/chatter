@@ -111,16 +111,20 @@ Media-linkage checks use a broader timing-evidence view, including nested
 main-tier and word-tier timing. Each view retains its own selection rule.
 
 One walk over the utterances handles document and speaker order. It yields
-each violation as a typed `SpeakerTimingFinding` (`BackwardDocumentStart`,
-`BackwardStart`, `ExcessOverlap`), naming both utterances by `UtteranceIdx`
-with their speakers and selected intervals. Two readers consume that one
+each violation as a typed `SpeakerTimingFinding`: the rule that fired, a
+`TimingRule` (`BackwardDocumentStart`, `BackwardStart`, `ExcessOverlap`),
+and both utterances by `UtteranceIdx` with their speakers and selected
+intervals. Two readers consume that one
 walk: `ChatFile::speaker_timing_findings()` (also on every `ReadChatFile`)
 hands the findings to library callers, and validation turns each into its
 diagnostic and attaches it (`ParseError::speaker_timing()`, the
 `speaker_timing` object in JSON output). Neither reader decides anything, so
 they cannot disagree. Each comparison is a public predicate over two
-`&MediaTiming` values (`same_speaker_backward`, `same_speaker_overlap`,
-`document_order_backward`), the only copy of the rule. The owners are
+`&MediaTiming` values (`starts_before`, which E701 reads on a speaker's
+timeline and E362 on the document's, and `same_speaker_overlap`), the only
+copy of the rule. Validation reports document order inversions as the pass
+ends, then, after the media linkage and precode findings, the same-speaker
+findings: every backward start, then every overlap, each in file order. The owners are
 `model/file/chat_file/validate.rs`, `model/file/utterance/accessors.rs` and
 `validation/temporal.rs` in `talkbank-model`.
 

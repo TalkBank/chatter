@@ -3,24 +3,30 @@
 #
 # The local gate otherwise builds for the host only, so code under
 # `cfg(target_os = "linux")` or `cfg(windows)` was first compiled by CI after a
-# push: the 0.32.0 and 0.35.0 release commits went red that way. cargo-zigbuild
-# uses zig as the C compiler and linker for the target, which is what lets a
-# macOS host build the C parts (the generated parser, the CLAN bridge) and link
-# the test binaries for another platform.
+# push: the 0.32.0 and 0.35.0 release commits went red that way, both on a
+# compile or lint error in code only that platform compiles. cargo-zigbuild
+# uses zig as the C compiler for the target, which is what lets a macOS host
+# run the build scripts that compile the C parts (the generated parser, the
+# CLAN bridge) for another platform.
 #
-# For each target this runs `cargo zigbuild --workspace --all-targets` (compile
-# and link) and then `cargo-zigbuild clippy` with the lint flags `just clippy`
-# uses, passed in as arguments so the two recipes cannot disagree. The tests
-# are built, never run: a cross-build catches compile, link and lint errors
-# only. Windows and Linux behaviour is verified by CI on the candidate branch.
+# For each target this runs ONE `cargo-zigbuild clippy --workspace
+# --all-targets` with the lint flags `just clippy` uses, passed in as arguments
+# so the two recipes cannot disagree. Clippy type-checks every crate and every
+# target kind (tests, examples, benches) under the target's cfg, so it reports
+# every platform-only compile error and every platform-only lint in one pass.
+# It does not generate code or link. Until 2026-12-01 a full `cargo zigbuild
+# --all-targets` also ran for each target, a second compilation that shared
+# nothing with Clippy's, for link errors; the failures that motivated this
+# script were compile and lint errors, which this one pass reports. Linking,
+# and Windows and Linux behaviour, are verified by CI on the candidate branch.
 #
 # `x86_64-pc-windows-gnu` is not the `msvc` target CI and releases use; it is
-# the Windows target zig can link. Linking differences specific to MSVC (the
-# static VC runtime, for one) remain CI's to find.
+# the Windows target zig can compile C for. Differences specific to MSVC
+# remain CI's to find.
 #
-# The desktop app is excluded on Linux only: its Linux build links GTK and
-# WebKit system libraries that a cross toolchain does not provide. On Windows
-# it builds against the platform's own APIs and is included.
+# The desktop app is excluded on Linux only: its Linux build scripts probe GTK
+# and WebKit system libraries that a cross toolchain does not provide. On
+# Windows it builds against the platform's own APIs and is included.
 #
 # Usage: scripts/cross-build.sh [CLIPPY LINT FLAGS...]
 # Fails, never skips, when a tool or a Rust target is missing.
@@ -60,12 +66,10 @@ fi
 
 clippy_flags=("$@")
 
-# One target: compile and link every target kind, then lint the same code.
+# One target: type-check and lint every target kind under that target's cfg.
 cross() {
     local target=$1
     shift
-    echo "cross-build: $target: build"
-    cargo zigbuild --locked --target "$target" --workspace --all-targets "$@"
     echo "cross-build: $target: clippy"
     cargo-zigbuild clippy --locked --target "$target" --workspace --all-targets "$@" \
         -- ${clippy_flags[@]+"${clippy_flags[@]}"}
@@ -73,4 +77,4 @@ cross() {
 
 cross "$linux" --exclude chatter-desktop
 cross "$windows"
-echo "cross-build: Linux and Windows build and Clippy clean"
+echo "cross-build: Linux and Windows compile and Clippy clean"

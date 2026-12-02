@@ -60,18 +60,7 @@ GATED_WORKFLOWS = (
     "book.yml",
     "crates-io-foundation.yml",
     "cross-platform.yml",
-    "release-lint.yml",
 )
-
-#: Workflows that run ONE recipe's steps as parallel jobs, by that recipe.
-#:
-#: `release-lint.yml` runs what `just release-lint` runs, split across jobs so
-#: the release candidate waits for the longest part instead of their sum. The
-#: split is a second list of the same recipes, so it is checked: the workflow
-#: must call exactly the recipes the recipe body calls, no more and no fewer.
-SPLIT_RECIPES: dict[str, str] = {
-    "release-lint.yml": "release-lint",
-}
 
 #: Workflow steps that still run a raw command, recorded so they cannot grow.
 #:
@@ -94,7 +83,7 @@ BASELINE = REPO_ROOT / "scripts" / "ci-gate-baseline.txt"
 #: tool is not a check. That exemption left the PROVISIONING half of CI entirely
 #: ungoverned, and it bit on 2026-08-27: the list sat inline in four workflows,
 #: three of them carrying a comment saying "same list as ci.yml", and a fifth
-#: Linux workflow (`release-lint.yml`) was written without it. It failed on the
+#: Linux workflow (`release-lint.yml`, since removed) was written without it. It failed on the
 #: v0.16.0 release tag, and no local gate could have caught it, because CI is
 #: Linux and development is macOS.
 #:
@@ -108,6 +97,14 @@ BASELINE = REPO_ROOT / "scripts" / "ci-gate-baseline.txt"
 TAURI_DEPS_ACTION = ".github/actions/tauri-linux-deps"
 TAURI_DEPS_MARKER = "libwebkit2gtk"
 TAURI_DEPS_OWNER = f"{TAURI_DEPS_ACTION}/packages.txt"
+
+#: The composite action every gated job sets up through, and the line in it
+#: that installs `just`. A job that runs `just` must use the action; the action
+#: must contain the install, so moving the install out of it fails here
+#: instead of leaving every job without `just`.
+SETUP_ACTION = ".github/actions/setup"
+SETUP_ACTION_FILE = f"{SETUP_ACTION}/action.yml"
+JUST_INSTALL = "tool: just"
 
 
 def listed_packages(text: str) -> list[str]:
@@ -188,28 +185,6 @@ def recipe_bodies(text: str) -> dict[str, tuple[list[str], str]]:
         name, deps, body = match.group(1), match.group(3), match.group(4)
         bodies[name] = (deps.split(), body)
     return bodies
-
-
-def split_recipe_drift(
-    justfile: str, recipe: str, workflow: str, called: frozenset[str]
-) -> list[str]:
-    """How the recipes `workflow` calls differ from the ones `recipe` calls.
-
-    Direct calls only, both sides: the workflow splits the recipe's own list
-    into jobs, and anything those recipes call in turn is theirs to call.
-    """
-    definition = recipe_bodies(justfile).get(recipe)
-    if definition is None:
-        return [f"{workflow}: splits `just {recipe}`, which the justfile lacks"]
-    deps, body = definition
-    expected = frozenset(_JUST_CALL.findall(body)) | frozenset(deps)
-    return [
-        f"{workflow}: `just {recipe}` runs `just {name}` and no job here does"
-        for name in sorted(expected - called)
-    ] + [
-        f"{workflow}: runs `just {name}`, which `just {recipe}` does not"
-        for name in sorted(called - expected)
-    ]
 
 
 @dataclass(frozen=True, init=False)
@@ -301,20 +276,10 @@ def main() -> int:
 
     ci_recipes: set[str] = set().union(*per_workflow.values())
 
-    justfile_text = (REPO_ROOT / "justfile").read_text(encoding="utf-8")
-    for workflow, recipe in SPLIT_RECIPES.items():
-        failures.extend(
-            split_recipe_drift(
-                justfile_text,
-                recipe,
-                workflow,
-                frozenset(per_workflow.get(workflow, set())),
-            )
-        )
-
     # The Tauri system libraries are named in exactly one place. Every
     # workflow, not just the gated ones: the workflow that broke was
-    # `release-lint.yml`, which GATED_WORKFLOWS did not list then.
+    # `release-lint.yml` (since removed), which GATED_WORKFLOWS did not list
+    # then.
     owner = REPO_ROOT / TAURI_DEPS_OWNER
     if not owner.exists():
         failures.append(
@@ -340,8 +305,16 @@ def main() -> int:
 
     # A job that calls `just` must install it. GitHub's runners do not ship
     # `just`, so converting a step to `just <recipe>` without adding the install
-    # turns the job red with "command not found" -- which is a CI-only failure
-    # the local gate cannot possibly catch, and I made it converting nine steps.
+    # turns the job red with "command not found", a CI-only failure the local
+    # gate cannot possibly catch, and it happened converting nine steps. The
+    # install lives in the setup action, so the job must use the action and
+    # the action must still install `just`.
+    setup = REPO_ROOT / SETUP_ACTION_FILE
+    if not setup.exists() or JUST_INSTALL not in setup.read_text(encoding="utf-8"):
+        failures.append(
+            f"{SETUP_ACTION_FILE} must exist and install `just` "
+            f"(`{JUST_INSTALL}`); every gated job sets up through it."
+        )
     for name in GATED_WORKFLOWS:
         path = WORKFLOWS / name
         if not path.exists():
@@ -349,10 +322,11 @@ def main() -> int:
         for job, block in workflow_jobs(path):
             if not any("run: just " in line for line in block):
                 continue
-            if not any("tool: just" in line for line in block):
+            if not any(f"uses: ./{SETUP_ACTION}" in line for line in block):
                 failures.append(
-                    f"{name}: job `{job}` runs `just` but never installs it. "
-                    f"Add a `taiki-e/install-action@v2` step with `tool: just`."
+                    f"{name}: job `{job}` runs `just` but does not set up "
+                    f"through the action that installs it. Add:\n"
+                    f"      uses: ./{SETUP_ACTION}"
                 )
 
     for recipe in sorted(ci_recipes - gate):

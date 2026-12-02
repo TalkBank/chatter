@@ -45,28 +45,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # `@stable` here: explicitly NOT pinned. This is the entire
-      # point of this workflow: catch drift between our pinned
-      # toolchain and whatever the current stable is.
-      - name: Set up latest stable Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      # `stable` here: explicitly NOT pinned. This is the entire point of
+      # this workflow: catch drift between our pinned toolchain and whatever
+      # the current stable is. Distinct cache key from ci.yml's jobs so the
+      # CI caches aren't invalidated by rolling-stable runs and vice versa;
+      # both workspaces, since both are linted below (the part after `->` is
+      # relative to the workspace, so the spec workspace's is `target`).
+      - uses: ./.github/actions/setup
         with:
+          rust: stable
           components: rustfmt, clippy
-
-      - name: Install Tauri Linux system dependencies
-        uses: ./.github/actions/tauri-linux-deps
-
-      # Distinct cache key from ci.yml's job so the pinned-CI cache
-      # isn't invalidated by rolling-stable runs and vice versa.
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: clippy-rolling
-          # Both workspaces, since both are linted below. The part after `->` is
-          # relative to the workspace, so the spec workspace's is `target`.
+          cache-key: clippy-rolling
           workspaces: |
             . -> target
             spec -> target
+
+      - name: Install Tauri Linux system dependencies
+        uses: ./.github/actions/tauri-linux-deps
 
       - name: Report Rust version under test
         run: |
@@ -78,11 +73,6 @@ jobs:
       # differs from them only in the compiler. Test code needs no `-A`
       # flags: its relaxations live in source (crate-root allow blocks), and
       # the panic lints are not relaxed at all in most crates.
-      - name: Install just
-        uses: taiki-e/install-action@v2
-        with:
-          tool: just
-
       - name: cargo clippy (root workspace, all targets, -D warnings)
         run: just clippy
 

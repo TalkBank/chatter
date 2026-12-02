@@ -424,7 +424,8 @@ pub struct EnclosedGroup<'a> {
 #[derive(Debug, Clone, Serialize)]
 pub enum RetraceBody<'a> {
     /// `<a b> [/]`: a bare group handed its brackets to the retrace (the
-    /// model's `is_group`); the extent runs from the opening bracket.
+    /// model's `RetraceContent::Group`); the extent runs from the opening
+    /// bracket.
     Enclosed(Enclosure<'a>, NonEmptyVec<ContentItem<'a>>),
     /// `word [/]`, `<a b> [?] [/]`, `“a” [/]`: the one item the marker
     /// scopes over, whose own extent starts the retrace's. Only admitted

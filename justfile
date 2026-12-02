@@ -28,9 +28,10 @@ book_tools_root := justfile_directory() + "/.tooling/book-tools"
 spec_run := "cargo run --quiet --manifest-path " + justfile_directory() + "/spec/Cargo.toml --bin"
 book_tools_bin := book_tools_root + "/bin"
 
-# The Clippy lint flags, one owner for `clippy`, `clippy-spec` and
-# `cross-build`, so the host and cross-target lints cannot disagree. Staged for
-# 0.35.0; see the comment on `clippy` for when the four staging flags go.
+# The Clippy lint flags, one owner for `clippy`, `clippy-spec`,
+# `check-feature-off` and `cross-build`, so the host and cross-target lints
+# cannot disagree. Staged for 0.35.0; see the comment on `clippy` for when
+# the four staging flags go.
 clippy_lints := "-D warnings -A clippy::pedantic -A clippy::nursery -D clippy::redundant_clone -D clippy::implicit_clone"
 
 # Default: list available recipes.
@@ -129,13 +130,23 @@ test-spec:
 # `default-features = false`). No in-workspace consumer builds it, so
 # without this gate feature unification would let it rot silently.
 #
+# CLIPPY, NOT TESTS. What only this configuration can show is that the
+# feature-off surface, tests included, compiles and lints (an import or item
+# used only by the runner turns into an unused warning here, and `-D warnings`
+# makes it an error). Running its tests proved nothing more: the feature only
+# REMOVES items (every gate is `#[cfg(feature = "validation-runner")]`, none is
+# `not(...)`, and nothing reads `cfg!` at run time), so each feature-off test is
+# also a feature-on test that `test-all` already runs. It ran them until
+# 2026-12-01.
+#
 # ITS OWN TARGET DIRECTORY, DELIBERATELY. `--no-default-features` changes
 # feature unification across the whole shared dependency graph, so sharing
 # `target/` with every other recipe makes the two evict each other. That is the
 # same "two cargo unit configurations, one target dir, no reuse" trap as
 # running `cargo check` before `cargo test`.
 #
-# Measured on the development workstation, 2026-08-04, crates recompiled per alternation:
+# Measured on the development workstation, 2026-08-04, when this recipe still
+# built and ran the tests, crates recompiled per alternation:
 #
 #                          shared target/     own target dir
 #   check-feature-off        68  (17.7 s)      1  ( 1.7 s)
@@ -145,9 +156,9 @@ test-spec:
 # 22 s. The cost is disk: target/feature-off is 1.4 GB beside target/'s 13 GB,
 # plus one cold build of it (181 crates, 21 s).
 
-[doc("Build with default features off, which CI does and `just test` cannot.")]
+[doc("Clippy with default features off, which CI does and `just test` cannot.")]
 check-feature-off:
-    CARGO_TARGET_DIR=target/feature-off cargo test -p talkbank-transform --no-default-features --tests
+    CARGO_TARGET_DIR=target/feature-off cargo clippy -p talkbank-transform --no-default-features --all-targets --locked -- {{ clippy_lints }}
 
 # Line/region/function coverage over the whole workspace via cargo-llvm-cov,
 # using cargo test (matches the project's test convention). Prints a
@@ -208,8 +219,8 @@ doc-check:
 
 # Lint the root workspace in one pass. Production strictness and test-only
 # allowances live in source. The separate spec workspace uses clippy-spec;
-# release-lint combines them at the release boundary. Use the maintained
-# verification workflow, not a per-edit lint ritual.
+# `gate` and CI run both. Use the maintained verification workflow, not a
+# per-edit lint ritual.
 clippy:
     # Single pass: production strictness lives in the workspace [lints]
     # table, which reaches a crate only because that crate declares
@@ -399,19 +410,20 @@ install-hooks:
     @scripts/report-displaced-hooks.sh
     @echo "hooks installed: pre-push now requires a gate stamp (see just gate)"
 
-# Compile, link and lint the root workspace for Linux (x86_64-unknown-linux-gnu,
-# without the desktop app) and Windows (x86_64-pc-windows-gnu) from any host,
-# through cargo-zigbuild and zig. Catches platform-only compile and lint errors
-# before a push; it builds the tests but cannot run them. Fails, never skips,
-# when cargo-zigbuild, zig or a Rust target is missing. See scripts/cross-build.sh.
+# Type-check and lint the root workspace, every target kind, for Linux
+# (x86_64-unknown-linux-gnu, without the desktop app) and Windows
+# (x86_64-pc-windows-gnu) from any host, one Clippy pass per target through
+# cargo-zigbuild and zig. Catches platform-only compile and lint errors before
+# a push; it neither links nor runs anything. Fails, never skips, when
+# cargo-zigbuild, zig or a Rust target is missing. See scripts/cross-build.sh.
 cross-build:
     bash scripts/cross-build.sh {{ clippy_lints }}
 
 # Platform-conditional code, `unsafe` and FFI only in the files that
 # scripts/platform-allowlist.txt names (AGENTS.md, Portability). The list is a
-# ratchet: a listed file that no longer offends fails too. Seconds.
+# ratchet: a listed file that no longer offends fails too. Seconds. The
+# checker's own tests run once, under pytest in `python-tools-check`.
 platform-allowlist:
-    uv run --locked --project "{{ justfile_directory() }}/scripts" python -m unittest discover -s scripts -p test_check_platform_allowlist.py
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/check_platform_allowlist.py
 
 # Assert CI and the gate cannot describe different checks.
@@ -419,21 +431,6 @@ ci-gate-sync:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/test_check_ci_gate_sync.py
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/check_ci_gate_sync.py
 
-# THE PRE-PUSH GATE. Locally owned publication checks, one content stamp.
-#
-# It used to be two halves, `gate-fast` and `gate-slow`, and the slow half
-# compiled the same code four or five times (tests, clippy, a feature-off
-# build in its own target dir, and a second cargo workspace for spec/, each
-# a separate cargo unit sharing no artifacts): 10 to 13 minutes, run nine
-# times in one day. The feature-off build was moved out to `release-lint`
-# then, and came back on 2026-12-01 with the cross-build, because a check that
-# runs only at release time fails only after the release commit is public.
-# Clippy came back into the gate on 2026-11-24, once the strict lint baseline
-# (2026-11-20) was clean: a standard counts only when a tool fails on it, and
-# Clippy shares the build cache the tests then reuse. Selected CI workflows share recipes checked by ci-gate-sync;
-# a local pass does not prove hosted provisioning or another platform. Verify
-# CI on the exact candidate. `git rev-parse --git-dir`, never a literal `.git`:
-# in a worktree `.git` is a file.
 # Refuse a snapshot no test loads.
 #
 # On 2026-09-07 there were 399 of them, 2.15 MB, and nothing had ever asked:
@@ -464,47 +461,67 @@ snapshot-hygiene:
     cargo insta test --unreferenced=reject --workspace
 
 
-
-
-
+# THE PRE-PUSH GATE. Locally owned publication checks, one content stamp.
+#
+# It used to be two halves, `gate-fast` and `gate-slow`, and the slow half
+# compiled the same code four or five times (tests, clippy, a feature-off
+# build in its own target dir, and a second cargo workspace for spec/, each
+# a separate cargo unit sharing no artifacts): 10 to 13 minutes, run nine
+# times in one day. The feature-off build was moved out to a release-time
+# recipe then, and came back on 2026-12-01 with the cross-build, because a
+# check that runs only at release time fails only after the release commit is
+# public; CI runs it on every push now too.
+# Clippy came back into the gate on 2026-11-24, once the strict lint baseline
+# (2026-11-20) was clean: a standard counts only when a tool fails on it, and
+# Clippy shares the build cache the tests then reuse. Selected CI workflows
+# share recipes checked by ci-gate-sync; a local pass does not prove hosted
+# provisioning or another platform. Verify CI on the exact candidate.
+# `git rev-parse --git-dir`, never a literal `.git`: in a worktree `.git` is a
+# file.
+#
+# ORDER: EVERY CHECK THAT TAKES SECONDS COMES BEFORE THE FIRST COMPILE, so a
+# formatting slip, a stale generated file, a workflow or shell lint or a doc
+# date fails in seconds instead of after minutes of Clippy and cross-builds.
+# The compiling steps follow in their previous order, with the full test run
+# and the CHECK comparisons last.
 gate:
     #!/usr/bin/env bash
     set -euo pipefail
     source scripts/gate-receipt.sh
     gate_begin
-    # Reject stale dependency graphs before any expensive verification.
+    # Seconds each, no Rust compilation. Stale dependency graphs first.
     cargo metadata --locked --format-version 1 >/dev/null
     cargo metadata --manifest-path spec/Cargo.toml --locked --format-version 1 >/dev/null
     just fmt-check
     just actionlint
     just ci-gate-sync
-    just python-tools-check
     just strict-lints-check
-    just clippy
-    just clippy-spec
-    # The platforms this host is not: platform-only code compiled and linted
-    # for Linux and Windows, the allowlist ratchet for such code, and the
-    # build CI's release-lint makes with default features off.
     just platform-allowlist
-    just cross-build
-    just check-feature-off
     just app-sync-check
     just doc-dates
     just test-rubric
     just shellcheck
     just breaking-changelog-test
     just evidence-gate-test
-    just snapshot-hygiene
     just gate-receipts-test
     just release-verifier-test
+    just python-tools-check
     just verify-vendored-lexer
-    just grammar-generate-check
-    just traversal-verify
     just node-types-check
+    just grammar-generate-check
+    just book
+    # Compiling from here on. Clippy for both workspaces, then the platforms
+    # this host is not: platform-only code type-checked and linted for Linux
+    # and Windows, and talkbank-transform with default features off.
+    just clippy
+    just clippy-spec
+    just cross-build
+    just check-feature-off
+    just traversal-verify
     just grammar-test
     just wasm-check
     just deps-check
-    just book
+    just snapshot-hygiene
     just test-all
     # CHECK, the first approximation every change is held to: the parity
     # inventory re-grounded against the newest real CLAN CHECK, and every
@@ -519,18 +536,6 @@ gate:
 # contracts share this gate/CI selection; new release test files cannot be orphaned.
 release-verifier-test:
     node --test scripts/release/*.test.mjs
-
-# RELEASE-TIME LINT, a quick subset of `gate` run before the release squash.
-# `release-lint.yml` runs the same recipes natively on Linux, on the release
-# candidate branch and again on the tag before the release build is dispatched,
-# as three parallel jobs (Clippy root, Clippy spec, and the rest); a recipe
-# added here must be added to one of those jobs too.
-release-lint:
-    just app-sync-check
-    just fmt-check
-    just clippy
-    just clippy-spec
-    just check-feature-off
 
 # Gate, then push. Use this instead of `git push`.
 #

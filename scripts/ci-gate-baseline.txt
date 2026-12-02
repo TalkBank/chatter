@@ -4,6 +4,5 @@
 #
 # Empty means the justfile owns every command CI runs, which is
 # the point: `just gate` is then CI by construction.
-ci.yml:cargo build --workspace --all-targets --locked
 crates-io-foundation.yml:bash scripts/release/check-foundation-publication-readiness.sh
 cross-platform.yml:cargo build --workspace --all-targets --locked

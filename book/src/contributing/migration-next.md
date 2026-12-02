@@ -46,7 +46,7 @@ handling `EmptyCollection` where your code could produce nothing to enclose
   `.get()` for a `usize`). Code that tested for an empty group can drop the
   test.
 - `BracketedItems::first()` returns the first item directly, and `rest()`
-  the others.
+  the others. `NonEmptyVec` has the same pair: `first()` and `rest()`.
 
 ## A retrace's angle brackets are its content's shape
 
@@ -78,8 +78,9 @@ ContentAnnotation::Error(ScopedError::new(Some(ScopedText::new("m:+ed")?)));
 ContentAnnotation::Error(ScopedError::new(None)); // [*]
 ```
 
-Read with `explanation.text()` (a `&ScopedText`, which derefs to `&str`) and
-`error.code()`. `ScopedText::new` refuses empty text, `]`, a line break, and
+Read with `explanation.text()` (a `&ScopedText`, which reads as `&str`
+through `as_str`, `Deref`, `AsRef<str>` and `Display`, and writes itself as
+CHAT through `WriteChat`) and `error.code()`. `ScopedText::new` refuses empty text, `]`, a line break, and
 a space or tab at either end, the characters that would end the annotation
 or that the parsers read as its separator; handle `ScopedTextRefusal` where
 your text comes from outside.
@@ -90,25 +91,28 @@ These additions change no verdict, code or message. Code that re-derived
 E701, E704 or the E362 document order rule can use them instead.
 
 - `ChatFile::speaker_timing_findings()`, also on every `ReadChatFile`,
-  yields a `SpeakerTimingFinding` per violation: `BackwardStart` (E701),
-  `ExcessOverlap` (E704, with its `SpeakerOverlap`) and
-  `BackwardDocumentStart` (E362). Each names `previous` and `current` as
-  `TimedTurn` values: `idx()` (the 0-based `UtteranceIdx`), `speaker()` and
-  `selection()` (`SelectedMedia::Terminal` or `Internal` with its
-  `MediaTiming`). "Previous" is the immediately previous timed turn of the
-  same speaker, or for `BackwardDocumentStart` the immediately previous
-  terminal bullet of any speaker, never the latest end seen so far. The
-  variants are `#[non_exhaustive]`: match them with `..`.
+  yields a `SpeakerTimingFinding` per violation. `rule()` is a
+  `TimingRule`: `BackwardStart` (E701), `ExcessOverlap(SpeakerOverlap)`
+  (E704) or `BackwardDocumentStart` (E362), and `code()` is its code.
+  `previous()` and `current()` are `TimedTurn` values: `idx()` (the 0-based
+  `UtteranceIdx`), `speaker()` and `selection()` (`SelectedMedia::Terminal`
+  or `Internal` with its `MediaTiming`). "Previous" is the immediately
+  previous timed turn of the same speaker, or for `BackwardDocumentStart`
+  the immediately previous terminal bullet of any speaker, never the latest
+  end seen so far. The fields are private, so only validation's walk makes
+  a finding; match `rule()` exhaustively.
 - `ParseError::speaker_timing()` returns the finding a diagnostic carries,
   and the JSON outputs write it as `speaker_timing`; see the
   [diagnostic contract](../chatter/integrating/diagnostic-contract.md#speaker-timing-findings).
 - To compare intervals you hold yourself, call
-  `talkbank_model::validation::{same_speaker_backward, same_speaker_overlap,
-  document_order_backward}` with two `&MediaTiming` values. The overlap
+  `talkbank_model::validation::{starts_before, same_speaker_overlap}` with
+  two `&MediaTiming` values. `starts_before` is the one start-order rule:
+  E701 reads it on a speaker's timeline, E362 on the document's. The overlap
   tolerance is `SPEAKER_OVERLAP_TOLERANCE_MS` and is not a parameter.
 - To choose a time rather than judge one, read the bounds
-  `same_speaker_start_floor(&previous)` and `same_speaker_end_ceiling(&current)`
-  instead of restating the rules.
+  `same_speaker_start_floor(&previous)` (a `StartFloor`) and
+  `same_speaker_end_ceiling(&current)` (an `EndCeiling`) instead of
+  restating the rules; `milliseconds()` gives the number to clamp to.
 - To choose the bullet that times an utterance from timings you read
   yourself, call `select_media_bullet(terminal, internal)` with
   `BulletSlot::Parsed` values (and `BulletSlot::Rejected` for bullet text
@@ -131,3 +135,25 @@ needs these renames:
 - `WordPrefix::category` is removed; the variants are named for their
   spelling: `AmpersandDash` (`&-`), `AmpersandTilde` (`&~`),
   `AmpersandPlus` (`&+`) and `Zero` (`0`).
+
+## File replacement names its target before staging
+
+`talkbank_transform::file_replacement::FileReplacement` takes its target
+instead of a `NamedTempFile` you staged yourself, and the target's type
+decides how the bytes are published. `FileReplacement::prepare` is removed.
+
+- A file that must not exist yet: `NewFile::new(path, Visibility::Ordinary)`
+  (or `Visibility::OwnerPrivate` for owner-only permissions where the
+  platform has them). `publish` links it without clobbering a file that
+  appeared meanwhile and returns a `Published`, whose `into_parts` gives the
+  path and the still-open file.
+- A name that may be vacant or hold a file you admitted:
+  `Admitted::Vacant(NewFile::new(..))`, or
+  `Admitted::Existing(ExistingFile::admit(path, file)?)` with the file you
+  opened from `path`. `publish` replaces an existing file only while its name
+  still directly holds it, and otherwise returns
+  `ReplacementError::Changed`.
+- A file you replace unconditionally: `Overwrite::new(path)`.
+
+Start with `FileReplacement::begin(target)` and write through `Write` or
+`file()`, or pass the whole content to `FileReplacement::with_contents`.

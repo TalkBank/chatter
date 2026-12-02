@@ -55,17 +55,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/setup
         with:
-          shared-key: crates-io-foundation
-          # Only `main` writes the cache; a PR's could serve only that PR. See ci.yml.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          rust: stable
+          cache-key: crates-io-foundation
 
       - name: Check first-wave publication readiness
         run: bash scripts/release/check-foundation-publication-readiness.sh

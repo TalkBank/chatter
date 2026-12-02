@@ -3,6 +3,7 @@
 use crate::common::chatter_cmd;
 use std::fs;
 use std::path::Path;
+use talkbank_repo::directory::sorted_names;
 
 const REFERENCE: &str = include_str!("../../../../corpus/reference/annotation/retrace.cha");
 
@@ -234,16 +235,6 @@ fn symlink_and_dangling_symlink_outputs_are_refused() {
     assert_eq!(fs::read_to_string(&input).unwrap(), REFERENCE);
 }
 
-/// The sorted names in `directory`, to show that no stage remains.
-fn names(directory: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    names
-}
-
 /// Guards: an output hard-linked to the input is replaced at its own name only; the input's
 ///   name keeps its bytes and its file
 /// Kind: contract
@@ -272,7 +263,10 @@ fn hard_linked_output_is_replaced_at_its_own_name() {
         same_file::Handle::from_path(&alias).unwrap(),
         input_identity
     );
-    assert_eq!(names(directory.path()), ["alias.cha", "input.cha"]);
+    assert_eq!(
+        sorted_names(directory.path()).unwrap(),
+        ["alias.cha", "input.cha"]
+    );
 }
 
 /// Guards: in-place formatting replaces the file it read, while the command still holds the
@@ -291,7 +285,7 @@ fn inplace_reference_is_preserved() {
     let result = normalize(&path, &path);
     assert!(result.status.success(), "{result:?}");
     assert_eq!(fs::read_to_string(&path).unwrap(), REFERENCE);
-    assert_eq!(names(directory.path()), ["input.cha"]);
+    assert_eq!(sorted_names(directory.path()).unwrap(), ["input.cha"]);
 }
 
 /// Guards: replacing an existing output keeps a reader of the old file reading the old bytes,
@@ -316,5 +310,8 @@ fn replacement_keeps_an_open_reader_on_the_old_bytes() {
     let mut retained = String::new();
     reader.read_to_string(&mut retained).unwrap();
     assert_eq!(retained, "old output");
-    assert_eq!(names(directory.path()), ["input.cha", "output.cha"]);
+    assert_eq!(
+        sorted_names(directory.path()).unwrap(),
+        ["input.cha", "output.cha"]
+    );
 }

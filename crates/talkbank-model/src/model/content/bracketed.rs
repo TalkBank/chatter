@@ -391,7 +391,7 @@ impl BracketedItems {
     /// Every item after the first.
     #[must_use]
     pub fn rest(&self) -> &[BracketedItem] {
-        &self.0.as_slice()[1..]
+        self.0.rest()
     }
 
     /// Borrows the items for element mutation. A slice, so the run cannot
