@@ -1,7 +1,8 @@
 //! Admission shared by transforms that rewrite participant identities.
 
 use talkbank_model::model::ParticipantDeclarationError;
-use talkbank_model::{ChatFile, ErrorFreeDocument, ParticipantEntries};
+use talkbank_model::validation::DeferredTimingChatRef;
+use talkbank_model::{ChatFile, ParticipantEntries};
 
 /// Why participant identity headers cannot be safely rewritten.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -20,8 +21,9 @@ pub enum SpeakerRewriteError {
     },
 }
 
-/// A borrowed error-free input with one declaration whose entries all read
-/// by position. Being error-free, it holds no unreadable `@ID` header, and
+/// A borrowed admitted input with one declaration whose entries all read
+/// by position. Admitted (valid, or valid save for deferred timing, which no
+/// header rule depends on), it holds no unreadable `@ID` header, and
 /// admission refuses an entry with extra words, so no rewrite can meet one.
 /// This is not CHAT validity or proof that every speaker reference is supported.
 pub(crate) struct SpeakerRewriteInput<'a> {
@@ -30,7 +32,7 @@ pub(crate) struct SpeakerRewriteInput<'a> {
 }
 
 impl<'a> SpeakerRewriteInput<'a> {
-    pub(crate) fn admit(file: &'a impl ErrorFreeDocument) -> Result<Self, SpeakerRewriteError> {
+    pub(crate) fn admit(file: DeferredTimingChatRef<'a>) -> Result<Self, SpeakerRewriteError> {
         let file = file.document();
         let participants = file.participant_declaration()?;
         if let Some(entry) = participants.iter().find(|entry| {

@@ -34,10 +34,10 @@ use talkbank_transform::transcript_merge::{
 };
 
 /// Bind `donor` as its own original, every utterance kept under `parents`,
-/// for a merge into `reference`.
+/// for a merge into `reference`. Either may be valid or have deferred timing.
 fn select<'a>(
-    reference: &'a impl talkbank_model::ErrorFreeDocument,
-    donor: &'a impl talkbank_model::ErrorFreeDocument,
+    reference: &'a impl talkbank_model::validation::DeferredTimingDocument,
+    donor: &'a impl talkbank_model::validation::DeferredTimingDocument,
     parents: &[DonorIdx],
 ) -> SourceBoundDonorSelection<'a> {
     SourceBoundDonorSelection::bind(reference, donor, donor, parents.to_vec()).unwrap()
@@ -226,6 +226,7 @@ fn flagged_draft_order_preserves_sources_and_comments_but_not_contradictions() {
         panic!("a guess, not a rule outcome");
     };
     assert_eq!(guess.reference(), r);
+    assert_eq!(guess.reference_output(), output_idx(0));
     let GuessBasis::UnresolvedBounds {
         reference: SourcePosition::Untimed(run),
         donor: SourcePosition::Timed(donor_timing),
@@ -328,6 +329,9 @@ fn equal_recorded_starts_are_a_recorded_guess_not_a_decision() {
         (guess.reference(), guess.basis()),
         (reference_idx(1), GuessBasis::EqualStart { start_ms: 5000 })
     );
+    // The reference line it was ordered against is output 1 (retained
+    // reference 1, per the origins above), not the holder's own output 2.
+    assert_eq!(guess.reference_output(), output_idx(1));
     assert!(
         merged.utterances()[..2]
             .iter()
@@ -794,6 +798,235 @@ fn an_overlap_repair_may_edit_both_turns_citing_the_first_observed_finding() {
         ]
     );
     assert_eq!(reasons(later), [StoredReason::Repairs("excess_overlap")]);
+}
+
+/// A lab transcript declaring linked video, with no bullets: E544 on its own.
+const FIX_LAB_UNTIMED_VIDEO: &str = "@UTF8
+@Begin
+@Languages:\teng
+@Participants:\tCHI Target_Child
+@ID:\teng|corpus|CHI|2;06.||||Target_Child|||
+@Media:\tlab, video
+*CHI:\tmy birthday was yesterday .
+@End
+";
+
+/// The donor (an ASR projection) that brings the timing.
+const FIX_ASR_TIMED_VIDEO: &str = "@UTF8
+@Begin
+@Languages:\teng
+@Participants:\tINV Investigator
+@ID:\teng|corpus|INV|||||Investigator|||
+@Media:\tlab, video
+*INV:\tthat sounds wonderful . \u{15}3500_4800\u{15}
+@End
+";
+
+/// The codes of `diagnostics`, in order.
+fn codes(diagnostics: &[talkbank_model::ParseError]) -> Vec<talkbank_model::ErrorCode> {
+    diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect()
+}
+
+/// Guards: an input refused standalone only for an untimed linked `@Media`
+///   (E544) is admitted with that declaration as an obligation, merges, and
+///   validates only after `settle_media` links the draft's `@Media` from
+///   the draft's own timing, recording linkage before, after and evidence;
+///   an untimed draft cannot settle; an input with any other invalidity is
+///   still refused, for exactly its other findings.
+/// Kind: contract
+/// Not a type: the obligation's discharge is a typed transition, but whether
+///   the draft has timing evidence, and that deferral refuses exactly the
+///   non-timing findings, are facts of the authored inputs' validation.
+/// State: none
+/// Concurrency: none
+#[test]
+fn an_untimed_linked_lab_reference_merges_once_the_draft_settles_its_media() {
+    use talkbank_model::ErrorCode;
+    use talkbank_parser_tests::test_error::deferred_timing_fixture;
+    use talkbank_transform::media_timing::MediaLinkage;
+    use talkbank_transform::transcript_merge::{
+        MediaSettleError, MergeInput, NoCallerReason, RelativeOrderConstraint,
+        UndischargedObligation,
+    };
+    let (lab, standalone) = deferred_timing_fixture(FIX_LAB_UNTIMED_VIDEO);
+    assert_eq!(codes(&standalone), [ErrorCode::MediaLinkageWithoutTiming]);
+    let lab = lab.unwrap();
+    assert!(lab.deferred_timing().media().is_some());
+    assert!(lab.deferred_timing().speaker_timing().is_empty());
+
+    // Any other invalidity still refuses the input, for its other findings.
+    let (refused, standalone) =
+        deferred_timing_fixture(&FIX_LAB_UNTIMED_VIDEO.replace("*CHI:\tmy", "*MOT:\tmy"));
+    let mut other = codes(&standalone);
+    other.retain(|code| *code != ErrorCode::MediaLinkageWithoutTiming);
+    assert!(!other.is_empty());
+    assert_eq!(codes(refused.unwrap_err().diagnostics()), other);
+
+    let retain = [SpeakerCode::new("CHI")];
+    let (r, d) = (reference_idx(0), donor_idx(0));
+    let order = vec![RelativeOrderConstraint::ReferenceBefore {
+        reference: r,
+        donor: d,
+    }];
+    let donor = valid_fixture(FIX_ASR_TIMED_VIDEO);
+    let bound = SourceBoundDonorSelection::bind(&lab, &donor, &donor, vec![d])
+        .unwrap()
+        .with_relative_order(order.clone())
+        .unwrap();
+    // The strict entry point validates at once, so the obligation refuses it.
+    assert!(matches!(
+        merge_chat_files_with_donor_selection(&bound, &retain, &[]),
+        Err(MergeError::UndischargedObligations { .. })
+    ));
+    let mut draft =
+        merge_chat_files_with_donor_selection_draft::<NoCallerReason>(&bound, &retain, &[])
+            .unwrap();
+    let pending = draft.pending_media_obligations().to_vec();
+    assert_eq!(
+        pending.iter().map(|o| o.input()).collect::<Vec<_>>(),
+        [MergeInput::Reference]
+    );
+    match draft.clone().validate() {
+        Err(MergeError::UndischargedObligations { obligations }) => assert_eq!(
+            obligations.as_slice(),
+            [UndischargedObligation::Media(pending[0].clone())]
+        ),
+        other => panic!("expected the media obligation, got {other:?}"),
+    }
+
+    // The draft carries the donor's bullet: the declaration stays linked.
+    let settlement = draft.settle_media().unwrap().clone();
+    assert_eq!(
+        (settlement.before(), settlement.after()),
+        (MediaLinkage::Linked, MediaLinkage::Linked)
+    );
+    let evidence = settlement.evidence();
+    assert_eq!((evidence.start_ms, evidence.end_ms), (3500, 4800));
+    assert_eq!(settlement.discharged(), pending);
+    assert!(draft.pending_media_obligations().is_empty());
+    let merged = draft.validate().unwrap();
+    assert_eq!(merged.media_settlement(), Some(&settlement));
+
+    // A draft with no timing at all cannot settle: nothing links the
+    // declaration, so the obligation stands and validation refuses it.
+    let untimed_donor = valid_fixture(
+        &FIX_ASR_TIMED_VIDEO
+            .replace("@Media:\tlab, video\n", "")
+            .replace(" \u{15}3500_4800\u{15}", ""),
+    );
+    let bound = SourceBoundDonorSelection::bind(&lab, &untimed_donor, &untimed_donor, vec![d])
+        .unwrap()
+        .with_relative_order(order)
+        .unwrap();
+    let mut draft =
+        merge_chat_files_with_donor_selection_draft::<NoCallerReason>(&bound, &retain, &[])
+            .unwrap();
+    assert_eq!(draft.settle_media().err(), Some(MediaSettleError::Untimed));
+    assert_eq!(draft.pending_media_obligations(), pending);
+    assert!(matches!(
+        draft.validate(),
+        Err(MergeError::UndischargedObligations { .. })
+    ));
+}
+
+/// Guards: a lab reference refused standalone only for a same-speaker E704
+///   pair is admitted with the finding as an obligation placed at its output
+///   positions, with its bullets kept exactly; the draft refuses validation
+///   naming the obligation until a repair edit removes the finding, and the
+///   result records which finding edited which lab line.
+/// Kind: contract
+/// Not a type: the placement is computed from the receipt by type, but
+///   whether the draft still holds the finding after an edit is a fact of
+///   the edited timings, known only by walking them.
+/// State: none
+/// Concurrency: none
+#[test]
+fn a_lab_reference_with_an_overlap_merges_once_the_draft_repairs_it() {
+    use talkbank_model::ErrorCode;
+    use talkbank_model::validation::{TimingRuleKind, same_speaker_end_ceiling};
+    use talkbank_parser_tests::test_error::deferred_timing_fixture;
+    use talkbank_transform::transcript_merge::{
+        BulletEditReason, FindingTurn, MergeInput, NoCallerReason, ObligationPlacement,
+        StoredReason, TerminalEdit, UndischargedObligation,
+    };
+    // CHI 500_4000 runs 1000 ms into CHI 3000_6500: E704 between lab lines 0
+    // and 1. The donor's INV line follows both.
+    let lab_text = FIX_REF_RICH_CHI
+        .replace("500_3500", "500_4000")
+        .replace("5000_6500", "3000_6500");
+    let (lab, standalone) = deferred_timing_fixture(&lab_text);
+    assert_eq!(codes(&standalone), [ErrorCode::SpeakerSelfOverlap]);
+    let lab = lab.unwrap();
+    assert_eq!(lab.deferred_timing().speaker_timing().len(), 1);
+    let donor = valid_fixture(&FIX_ASR_LABELED_RICH.replace("3500_4800", "7000_7500"));
+    let bound = select(&lab, &donor, &[donor_idx(0)]);
+    let retain = [SpeakerCode::new("CHI")];
+    let draft = merge_chat_files_with_donor_selection_draft::<NoCallerReason>(&bound, &retain, &[])
+        .unwrap();
+
+    // The lab's bullets are kept exactly, and the obligation names its lines'
+    // output positions.
+    let obligation = match draft.timing_obligations() {
+        [obligation] => obligation.clone(),
+        other => panic!("expected one timing obligation, got {other:?}"),
+    };
+    let (earlier, later) = (output_idx(0), output_idx(1));
+    assert_eq!(obligation.input(), MergeInput::Reference);
+    assert_eq!(
+        obligation.placement(),
+        ObligationPlacement::Draft {
+            previous: earlier,
+            current: later
+        }
+    );
+    assert!(draft.utterances().iter().all(|u| u.is_verbatim()));
+    assert!(draft.pending_media_obligations().is_empty());
+
+    // Unrepaired: refused, naming the obligation.
+    match draft.clone().validate() {
+        Err(MergeError::UndischargedObligations { obligations }) => assert_eq!(
+            obligations.as_slice(),
+            [UndischargedObligation::SpeakerTiming(obligation.clone())]
+        ),
+        other => panic!("expected the timing obligation, got {other:?}"),
+    }
+
+    // Repaired in the draft: shorten the earlier lab turn to the bound.
+    let mut draft = draft;
+    let finding = draft
+        .file()
+        .speaker_timing_findings()
+        .find(|finding| finding.key().kind() == TimingRuleKind::ExcessOverlap)
+        .unwrap();
+    let ceiling = same_speaker_end_ceiling(&finding.current().timing()).milliseconds();
+    draft
+        .repair_terminal_bullet(
+            &finding,
+            FindingTurn::Previous,
+            TerminalEdit::Replace(bullet(500, ceiling)),
+        )
+        .unwrap();
+    let merged = draft.validate().unwrap();
+    assert_eq!(merged.timing_obligations(), [obligation]);
+    let edits: Vec<_> = merged.bullet_edits().collect();
+    assert_eq!(edits.len(), 1);
+    let (output, edit) = edits[0];
+    assert_eq!(output, earlier);
+    assert!(matches!(
+        merged.utterances()[output.utterance().raw()].origin(),
+        MergeOrigin::Retained(line) if line == reference_idx(0)
+    ));
+    assert!(matches!(
+        edit.reasons().first(),
+        BulletEditReason::Repairs(repaired) if repaired.key() == finding.key()
+    ));
+    assert_eq!(
+        edit.reasons().first().stored_name(),
+        StoredReason::Repairs("excess_overlap")
+    );
 }
 
 /// Public merge API regression: the ordered reference projection must

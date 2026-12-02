@@ -103,6 +103,52 @@ impl MediaTimingState {
     }
 }
 
+/// Why a timed document's `@Media` declaration cannot be linked: the
+/// declaration refusals of [`reconcile_media_timing`], shared with the
+/// structural merge's `MergeDraft::settle_media`, which links a draft's
+/// declaration by the same rule.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MediaLinkError {
+    /// Timing bullets have no media timeline to index.
+    #[error("timed CHAT has no @Media declaration")]
+    MissingMedia,
+    /// More than one declaration makes the target timeline ambiguous.
+    #[error("timed CHAT has {count} @Media declarations; expected exactly one")]
+    MultipleMedia {
+        /// Number of media headers found.
+        count: usize,
+    },
+    /// The media type itself says no usable recording exists.
+    #[error("timed CHAT declares unusable media type {media_type:?}")]
+    UnusableMediaType {
+        /// Typed media declaration that cannot name a usable timeline.
+        media_type: MediaType,
+    },
+    /// A status other than `unlinked` contradicts successful timing.
+    #[error("timed CHAT declares incompatible media status {status:?}")]
+    IncompatibleMediaStatus {
+        /// Typed status that contradicts successful timing.
+        status: MediaStatus,
+    },
+}
+
+/// Each declaration refusal is the reconciliation refusal of the same name.
+/// Total: every variant has one, and none skips an invariant.
+impl From<MediaLinkError> for MediaTimingError {
+    fn from(error: MediaLinkError) -> Self {
+        match error {
+            MediaLinkError::MissingMedia => Self::MissingMedia,
+            MediaLinkError::MultipleMedia { count } => Self::MultipleMedia { count },
+            MediaLinkError::UnusableMediaType { media_type } => {
+                Self::UnusableMediaType { media_type }
+            }
+            MediaLinkError::IncompatibleMediaStatus { status } => {
+                Self::IncompatibleMediaStatus { status }
+            }
+        }
+    }
+}
+
 /// Why an edit could not leave timing reconciliation. The refused candidate
 /// is not retained: a refusal means the transform's result is not written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -152,7 +198,7 @@ pub fn reconcile_media_timing(
         return complete(edit)
             .map(|completed| MediaTimingState::Untimed(UntimedChatFile(completed)));
     }
-    link_sole_declaration(edit.document_mut())?;
+    link_sole_declaration(edit.document_mut()).map_err(MediaTimingError::from)?;
     complete(edit).map(|completed| MediaTimingState::Timed(LinkedMediaChatFile(completed)))
 }
 
@@ -162,8 +208,20 @@ fn complete(edit: ChatFileEdit) -> Result<CompletedEdit, MediaTimingError> {
         .map_err(|refused| MediaTimingError::UnreadableContent(refused.recovered().clone()))
 }
 
-/// Make a timed document's one usable `@Media` declaration linked.
-fn link_sole_declaration(file: &mut ChatFile) -> Result<(), MediaTimingError> {
+/// The linkage a usable `@Media` declaration states: no status (linked) or
+/// `unlinked`. The other statuses state no linkage a timed document can have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaLinkage {
+    /// No status: the transcript is linked to the media.
+    Linked,
+    /// `unlinked`: the media exists but the transcript is not linked to it.
+    Unlinked,
+}
+
+/// Make a timed document's one usable `@Media` declaration linked: an
+/// `unlinked` status is removed, a linked one stays, and every other state
+/// is refused. Returns the linkage the declaration stated before.
+pub(crate) fn link_sole_declaration(file: &mut ChatFile) -> Result<MediaLinkage, MediaLinkError> {
     // Retain the actual exclusive borrow while establishing uniqueness: a
     // separate count must not stand in for the declaration it purportedly proves.
     let mut declarations = file
@@ -180,11 +238,11 @@ fn link_sole_declaration(file: &mut ChatFile) -> Result<(), MediaTimingError> {
             }
         });
     let Some(media) = declarations.next() else {
-        return Err(MediaTimingError::MissingMedia);
+        return Err(MediaLinkError::MissingMedia);
     };
     let additional = declarations.count();
     if additional != 0 {
-        return Err(MediaTimingError::MultipleMedia {
+        return Err(MediaLinkError::MultipleMedia {
             count: additional + 1,
         });
     }
@@ -192,24 +250,24 @@ fn link_sole_declaration(file: &mut ChatFile) -> Result<(), MediaTimingError> {
     match &media.media_type {
         MediaType::Audio | MediaType::Video => {}
         MediaType::Unsupported(_) => {
-            return Err(MediaTimingError::UnusableMediaType {
+            return Err(MediaLinkError::UnusableMediaType {
                 media_type: media.media_type.clone(),
             });
         }
     }
 
     match media.status.as_ref() {
-        None => {}
-        Some(MediaStatus::Unlinked) => media.status = None,
+        None => Ok(MediaLinkage::Linked),
+        Some(MediaStatus::Unlinked) => {
+            media.status = None;
+            Ok(MediaLinkage::Unlinked)
+        }
         Some(
             status @ (MediaStatus::Missing | MediaStatus::Notrans | MediaStatus::Unsupported(_)),
-        ) => {
-            return Err(MediaTimingError::IncompatibleMediaStatus {
-                status: status.clone(),
-            });
-        }
+        ) => Err(MediaLinkError::IncompatibleMediaStatus {
+            status: status.clone(),
+        }),
     }
-    Ok(())
 }
 
 fn has_timing_evidence(file: &ChatFile) -> bool {

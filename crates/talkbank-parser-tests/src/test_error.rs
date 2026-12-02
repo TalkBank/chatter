@@ -245,6 +245,53 @@ pub fn valid_fixture(
         .expect_valid()
 }
 
+/// Parse `text`, require standalone validation (default rules, no name) to
+/// refuse it for invalidity, and admit the refused model with its timing
+/// requirements deferred: the fixture form of a merge input that is valid
+/// save for timing the merge will supply or repair. Returns the deferral (the
+/// deferred input, or its own refusal for a model invalid for any other
+/// reason) and the standalone refusal's diagnostics.
+///
+/// # Panics
+/// Panics when the parse is not error-free, standalone validation accepts
+/// the fixture, or refuses it for a reason other than invalidity.
+#[track_caller]
+#[allow(clippy::expect_used, clippy::panic)] // Explicit fixture assertions in the test-support crate.
+pub fn deferred_timing_fixture(
+    text: &str,
+) -> (
+    Result<
+        talkbank_model::validation::DeferredTimingChatFile,
+        talkbank_model::validation::ValidationFailure,
+    >,
+    Vec<talkbank_model::ParseError>,
+) {
+    let failure = match talkbank_parser::TreeSitterParser::new()
+        .expect("native parser")
+        .parse_chat_file(text)
+        .expect_error_free()
+        .align()
+        .validated(
+            talkbank_model::RuleSelection::new(),
+            &talkbank_model::NullErrorSink,
+            talkbank_model::model::TranscriptName::Anonymous,
+        ) {
+        Ok(_) => panic!("fixture unexpectedly validates standalone"),
+        Err(failure) => failure,
+    };
+    let standalone = failure.diagnostics().to_vec();
+    match failure.classify() {
+        talkbank_model::validation::ClassifiedFailure::Invalid(model) => (
+            model.into_deferred_timing(&talkbank_model::NullErrorSink),
+            standalone,
+        ),
+        talkbank_model::validation::ClassifiedFailure::Internal(failure)
+        | talkbank_model::validation::ClassifiedFailure::Incomplete(failure) => {
+            panic!("fixture refused other than for invalidity: {failure}")
+        }
+    }
+}
+
 /// Validate a completed fixture edit (default rules, no name): the only route
 /// from an edit back to a writer's or transform's input.
 ///

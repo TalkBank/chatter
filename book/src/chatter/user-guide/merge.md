@@ -32,7 +32,8 @@ outside the transcript, from the draft before validation or the merged result
 afterward.
 
 Competing utterances are an `OrderGuess` in the later (donor) utterance's
-`order_decisions()` (see `utterances()`), naming the reference utterance and, for an
+`order_decisions()` (see `utterances()`), naming the reference utterance (its
+output position is `reference_output()`, not the holder's) and, for an
 untimed utterance, the timed utterances bounding its untimed run and the run's
 length. Section placements are `draft_order_reviews()`: each carries an
 `OutputUtteranceBoundary`, not a CHAT line index. Its `utterances_before()`
@@ -47,3 +48,16 @@ timing evidence. Model validation remains a separate required transition;
 validation success does not adjudicate the recorded ordering uncertainties.
 The canonical untimed conversation and disjoint-timing reference tests exercise
 these distinctions without changing their source transcripts.
+
+## Inputs whose timing the merge supplies or repairs
+
+A selected-donor merge input may be refused standalone only for timing that
+belongs to the merged output: a linked `@Media` with no timing evidence
+(E544), when the other input brings the bullets, or its own speaker timing
+findings (E362, E701, E704), which the draft can repair.
+`InvalidModel::into_deferred_timing` admits such an input with those
+requirements as obligations; any other finding still refuses it. The draft
+must discharge each obligation (`settle_media` for the `@Media`, a repair
+edit for a timing finding) before it validates, and the merged output is
+then held to complete validation, so it is never less valid than a merge of
+valid inputs. See the [merge architecture](../../architecture/merge-architecture.md#inputs-with-deferred-timing).

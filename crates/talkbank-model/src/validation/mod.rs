@@ -99,6 +99,7 @@ pub use state::{
     ReportCoverage, ValidChatFile, ValidationFailure,
 };
 pub use state::{
+    DeferredTiming, DeferredTimingChatFile, DeferredTimingChatRef, DeferredTimingDocument,
     MediaTimingObligation, PendingTimingChatFile, TimingRegenerationAdmission,
     TimingRegenerationEdit, TimingRegenerationFailure,
 };

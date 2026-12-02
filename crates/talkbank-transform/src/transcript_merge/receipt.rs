@@ -48,9 +48,17 @@
 //! explicitly enabled flagged draft order (also serialized reference first).
 //! Both always place the reference utterance first, so a guess lives on the
 //! later output, the donor utterance, and names the reference utterance it
-//! was placed after.
+//! was placed after, both by its File 1 ordinal and by its output position.
+//!
+//! The output position is not known when the guess is made: the frontier
+//! sees two source utterances, and the reference one is emitted only as the
+//! guess's own consequence. So the frontier makes a [`PendingGuess`], and the
+//! emission of the reference utterance turns it into the recorded
+//! [`OrderGuess`], carrying the ordinal and output position that emission
+//! produced. A consumer therefore never looks the reference's output up, and
+//! never reads it off the holder's position, which is a different output.
 
-use super::{DonorIdx, GemExteriorPlacement, MergeOrigin, ReferenceIdx};
+use super::{DonorIdx, GemExteriorPlacement, MergeOrigin, OutputIdx, ReferenceIdx};
 use std::num::NonZeroUsize;
 use talkbank_model::model::{MediaTiming, NonEmptyVec};
 use talkbank_model::validation::SpeakerTimingFinding;
@@ -323,22 +331,85 @@ impl GuessBasis {
     }
 }
 
+/// A guess made at an ordering frontier, before the reference utterance it
+/// serializes first has been emitted.
+///
+/// The frontier knows both source utterances but not yet where the reference
+/// one lands in the output; that is known only when assembly emits it, which
+/// the guess itself causes (a guess always advances the reference). So this is
+/// the state before that emission, and [`PendingGuess::placed`] is the one
+/// route to the recorded [`OrderGuess`].
+pub(super) struct PendingGuess {
+    /// The reference frontier utterance, which the guess places first.
+    pub(super) reference: ReferenceIdx,
+    /// The donor frontier utterance, which the guess places after it.
+    pub(super) donor: DonorIdx,
+    /// What the guess rests on.
+    pub(super) basis: GuessBasis,
+}
+
+impl PendingGuess {
+    /// The guess as recorded, once assembly has emitted the reference
+    /// utterance as the retained output `reference_output`.
+    ///
+    /// Both positions are the emission's own, the source ordinal and the
+    /// output ordinal of the one retained output it made, so the recorded
+    /// guess names the output that really is that reference utterance.
+    pub(super) fn placed(self, reference: ReferenceIdx, reference_output: OutputIdx) -> OrderGuess {
+        OrderGuess {
+            reference,
+            reference_output,
+            basis: self.basis,
+        }
+    }
+
+    /// The refusal for this pair when no guess is recorded for it: under the
+    /// strict draft order policy, which serializes nothing by convention, or
+    /// should assembly ever fail to emit the reference utterance it names.
+    pub(super) fn refused(&self) -> super::MergeError {
+        super::MergeError::AmbiguousUtteranceOrder {
+            reference: self.reference,
+            donor: self.donor,
+        }
+    }
+}
+
 /// A placement no evidence decided: the reference utterance was serialized
 /// before the donor utterance by convention.
 ///
 /// Held only by the [`InsertedUtterance`] it places, whose
 /// [`InsertedUtterance::donor`] is the donor utterance the guess is about.
+/// The guess sits on that inserted (later) output; the reference utterance
+/// it was ordered against is a different, earlier output, named by
+/// [`OrderGuess::reference_output`]. The two need not be adjacent: one donor
+/// utterance can carry guesses against several consecutive reference
+/// utterances, and headers or other reference utterances may lie between.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrderGuess {
-    pub(super) reference: ReferenceIdx,
-    pub(super) basis: GuessBasis,
+    reference: ReferenceIdx,
+    reference_output: OutputIdx,
+    basis: GuessBasis,
 }
 
 impl OrderGuess {
-    /// The reference utterance placed first.
+    /// The reference utterance placed first, by its ordinal in File 1.
     #[must_use]
     pub fn reference(&self) -> ReferenceIdx {
         self.reference
+    }
+
+    /// Where that reference utterance stands in the output: the position of
+    /// the retained output utterance this guess ordered the donor utterance
+    /// against. The output there is always
+    /// [`OutputUtterance::Retained`] with [`RetainedUtterance::reference`]
+    /// equal to [`OrderGuess::reference`]: the merge records both from the
+    /// one emission that made that output.
+    ///
+    /// This is not the position of the output holding the guess, which is
+    /// the later, inserted, donor utterance.
+    #[must_use]
+    pub fn reference_output(&self) -> OutputIdx {
+        self.reference_output
     }
 
     /// What the guess rested on.

@@ -3,7 +3,7 @@
 use super::*;
 use talkbank_model::SemanticEq;
 use talkbank_model::validation::starts_before;
-use talkbank_model::{ErrorFreeChatRef, ErrorFreeDocument};
+use talkbank_model::validation::{DeferredTimingChatRef, DeferredTimingDocument};
 
 /// A selected transcript bound to its original header positions and parents,
 /// and to the one reference it will be merged into.
@@ -19,9 +19,9 @@ use talkbank_model::{ErrorFreeChatRef, ErrorFreeDocument};
 /// separate reference, so a policy cannot be applied to a reference it was
 /// not established for.
 pub struct SourceBoundDonorSelection<'a> {
-    reference: ErrorFreeChatRef<'a>,
+    reference: DeferredTimingChatRef<'a>,
     original: &'a ChatFile,
-    selected: ErrorFreeChatRef<'a>,
+    selected: DeferredTimingChatRef<'a>,
     parents: Vec<DonorIdx>,
     headers: Vec<HeaderContext<'a>>,
     relative_order: Option<super::relative_order::OrderConstraints>,
@@ -81,16 +81,24 @@ impl<'a> SourceBoundDonorSelection<'a> {
     /// selected child. Speaker relabeling is outside this operation's contract.
     /// `reference` is not inspected here; it is held for the policies below
     /// and for the merge.
+    ///
+    /// Each input is valid, or valid save for timing it deferred
+    /// ([`talkbank_model::validation::InvalidModel::into_deferred_timing`]).
+    /// The reference's and the selection's obligations travel into the
+    /// draft ([`MergeDraft::timing_obligations`],
+    /// [`MergeDraft::pending_media_obligations`]). The original's are not
+    /// carried: none of its content is output, and it is read here only for
+    /// its coordinates and header brackets.
     pub fn bind(
-        reference: &'a impl ErrorFreeDocument,
-        original: &'a impl ErrorFreeDocument,
-        selected: &'a impl ErrorFreeDocument,
+        reference: &'a impl DeferredTimingDocument,
+        original: &'a impl DeferredTimingDocument,
+        selected: &'a impl DeferredTimingDocument,
         parents: Vec<DonorIdx>,
     ) -> Result<Self, MergeError> {
-        let reference_proof = reference.error_free_ref();
-        let selected_proof = selected.error_free_ref();
-        let original = original.document();
-        let selected = selected.document();
+        let reference_proof = reference.deferred_timing_ref();
+        let selected_proof = selected.deferred_timing_ref();
+        let original = original.deferred_timing_ref().document();
+        let selected = selected_proof.document();
         let originals: Vec<_> = original.utterances().collect();
         let selected_rows: Vec<_> = selected.utterances().collect();
         if parents.len() != selected_rows.len() {
@@ -138,8 +146,8 @@ impl<'a> SourceBoundDonorSelection<'a> {
                         None
                     }
                     Line::Header(header) => Some((*count, header.as_ref())),
-                    // Admitted (`ErrorFreeDocument`): admission refused any
-                    // unreadable line, so none is counted here.
+                    // Admitted (`DeferredTimingDocument`): admission refused
+                    // any unreadable line, so none is counted here.
                     Line::Unreadable(_) | Line::Record(_) => None,
                 })
             })
@@ -150,7 +158,7 @@ impl<'a> SourceBoundDonorSelection<'a> {
         let mut region = HeaderRegion::Opening;
         for (index, line) in original.lines().iter().enumerate() {
             match line {
-                // Admitted (`ErrorFreeDocument`): admission refused any unreadable line.
+                // Admitted (`DeferredTimingDocument`): admission refused any unreadable line.
                 Line::Unreadable(_) | Line::Record(_) => return Err(MergeError::UnreadableLine),
                 Line::Utterance(row) => {
                     region = HeaderRegion::Body;

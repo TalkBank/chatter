@@ -216,11 +216,57 @@ output order. `utterances()[n]` describes output utterance `n`.
   length). `DraftOrderReason::Utterances` is removed; section reviews are
   unchanged. Equal recorded starts are now recorded the same way, as
   `GuessBasis::EqualStart`.
+- A pair guess sits on the inserted (donor) line, but the reference line it
+  was ordered against is a different, earlier output. Read its output
+  position from `OrderGuess::reference_output()` (an `OutputIdx`), not from
+  the position of the utterance holding the guess, and do not search the
+  receipts for the `Retained` output whose `reference()` matches: the output
+  at `reference_output()` is always that retained reference line. The two
+  need not be adjacent, and one donor line can hold guesses against several
+  reference lines, each with its own `reference_output()`.
 - `MergeError::AmbiguousUtteranceOrder` holds `ReferenceIdx` and `DonorIdx`
   instead of two `MergeOrigin` values.
 - A receipt you re-proved by comparing each output utterance with its source
   can read the receipt instead: the main tier is always the source's, and
   `is_verbatim()` says when nothing else changed either.
+
+## A merge input may defer its timing to the merge
+
+`talkbank_transform::transcript_merge` adds one `MergeError` variant,
+`UndischargedObligations { obligations }`; an exhaustive match on
+`MergeError` needs an arm for it. Nothing else changes for a merge of valid
+inputs: `SourceBoundDonorSelection::bind` now takes each input as
+`impl talkbank_model::validation::DeferredTimingDocument`, which every
+`ErrorFreeDocument` implements, so existing calls compile as they are. A
+helper of yours that forwards a generic input to `bind` can keep its
+`ErrorFreeDocument` bound, or widen it to `DeferredTimingDocument` to accept
+deferred inputs too.
+
+To merge an input that standalone validation refuses only for timing the
+merge will supply or repair, replace what you did around the merge:
+
+- Instead of marking the lab's `@Media` `unlinked` (or otherwise hiding
+  E544) before the merge and comparing headers afterwards, classify the
+  refusal, defer (`ClassifiedFailure::Invalid(model) =>
+  model.into_deferred_timing(&sink)`), bind the `DeferredTimingChatFile`,
+  and call `draft.settle_media()` before `validate()`. It links the draft's
+  `@Media` when the draft is timed (an `unlinked` status is removed) and
+  refuses an untimed draft. The settlement (`before()`, `after()` as a
+  `MediaLinkage`, and `evidence()`) is in `Merged::media_settlement()`.
+- Instead of clamping the lab's bullets before the merge and keeping your own
+  record of the clamps, defer the same way, then repair each placed
+  obligation in the draft: `draft.timing_obligations()` names its input,
+  its finding (input positions) and its `ObligationPlacement::Draft {
+  previous, current }` (output positions); repair the draft's finding at
+  those positions from `draft.file().speaker_timing_findings()` with
+  `repair_terminal_bullet(&finding, FindingTurn::.., TerminalEdit::..)`. The
+  repair is the output's `BulletEdit` with `BulletEditReason::Repairs`, and
+  the output's `origin()` names the lab line.
+- `validate()` refuses while an obligation is undischarged, naming each
+  (`UndischargedObligation::Media` or `SpeakerTiming`), then runs complete
+  validation as before. The strict `merge_chat_files_with_donor_selection`
+  validates at once, so a deferred input with a pending obligation is refused
+  there with the same error; use the draft entry point.
 
 ## A replacement's words are nonempty by type
 

@@ -18,7 +18,7 @@ use talkbank_parser_tests::{
 };
 use talkbank_transform::transcript_merge::{
     DependentTierPreservation, DonorFate, DonorIdx, MergeError, MergeOrigin, OrderDecision,
-    OutputUtterance, ReferenceFate, ReferenceIdx, RelativeOrderConstraint,
+    OutputIdx, OutputUtterance, ReferenceFate, ReferenceIdx, RelativeOrderConstraint,
     SourceBoundDonorSelection, default_strip_tiers, merge_chat_files_with_donor_selection,
 };
 
@@ -168,7 +168,9 @@ fn reference_untimed_review_draft_preserves_speech_and_visible_uncertainty() {
         .expect("explicitly flagged review draft");
     assert!(merged.bullet_edits().next().is_none());
     // Each unresolved pair is a guess on the later output utterance, the first
-    // donor turn, naming the reference turn serialized before it.
+    // donor turn, naming the reference turn serialized before it and that
+    // turn's own output position: outputs 0 and 1, neither of them the
+    // holder's position 2.
     assert!(merged.draft_order_reviews().is_empty());
     let OutputUtterance::Inserted(first_donor) = &merged.utterances()[2] else {
         panic!("the third output is the first donor turn");
@@ -178,13 +180,16 @@ fn reference_untimed_review_draft_preserves_speech_and_visible_uncertainty() {
         .order_decisions()
         .iter()
         .map(|decision| match decision {
-            OrderDecision::Guess(guess) => guess.reference(),
+            OrderDecision::Guess(guess) => (guess.reference(), guess.reference_output()),
             OrderDecision::GemExterior(_) => panic!("no gem policy here"),
         })
         .collect();
     assert_eq!(
         guesses,
-        [0, 1].map(|i| ReferenceIdx::new(UtteranceIdx::new(i)))
+        [0, 1].map(|i| (
+            ReferenceIdx::new(UtteranceIdx::new(i)),
+            OutputIdx::new(UtteranceIdx::new(i))
+        ))
     );
     assert_eq!(
         merged.origins().collect::<Vec<_>>(),

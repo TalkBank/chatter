@@ -405,6 +405,34 @@ impl InvalidModel {
         admitted
     }
 
+    /// Consume the refusal into admission with deferred timing, for a
+    /// successor transform (a structural merge) that will discharge the
+    /// timing requirements that refused it: an untimed linked-media
+    /// declaration (E544) and speaker timing findings (E362 document order,
+    /// E701, E704).
+    ///
+    /// The model moves with the parse provenance validation observed, as in
+    /// [`Self::into_timing_regeneration`], and the complete check sequence
+    /// runs once more under the failure's rules and name, with those
+    /// requirements handed back as [`super::DeferredTiming`] instead of
+    /// reported. Every other finding still refuses.
+    ///
+    /// # Errors
+    /// The new refusal when the model is invalid for any other reason.
+    pub fn into_deferred_timing(
+        self,
+        errors: &impl ErrorSink,
+    ) -> Result<super::DeferredTimingChatFile, ValidationFailure> {
+        let ValidationFailure {
+            document,
+            rules,
+            name,
+            ..
+        } = self.0;
+        super::PreparedConstruction::of_raw(*document, rules, errors, name.borrow())?
+            .validate_deferring(rules, errors, name.borrow())
+    }
+
     /// The refusal itself, for any other use of a failure.
     #[must_use]
     pub fn into_failure(self) -> ValidationFailure {

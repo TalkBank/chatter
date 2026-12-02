@@ -160,12 +160,32 @@ version and are listed under "Changed" / "Removed".
   holds; or `Caller(R)` for the caller's own `CallerEditReason`, passed to
   `set_terminal_bullet` and `withdraw_terminal_bullet`. Two
   placements no evidence decides are recorded as an `OrderGuess` on the later
-  (donor) utterance, naming the reference utterance: equal recorded starts,
-  and unresolved bounds under the flagged draft order, with each side's
-  admitted timing or its untimed run's anchors and length.
+  (donor) utterance, naming the reference utterance by its File 1 ordinal
+  (`reference()`) and by the output position the merge placed it at
+  (`reference_output()`), so a consumer never derives the latter from the
+  holder's position: equal recorded starts, and unresolved bounds under the
+  flagged draft order, with each side's admitted timing or its untimed run's
+  anchors and length.
   `DraftOrderReview` now covers section placements only, and
   `MergeError::AmbiguousUtteranceOrder` names a `ReferenceIdx` and a
   `DonorIdx`. No merge output changes.
+- **API: a selected-donor merge input may defer its timing to the merge.**
+  `InvalidModel::into_deferred_timing` admits a model refused standalone with
+  an untimed linked `@Media` (E544) and its speaker timing findings (E362
+  document order, E701, E704) as obligations (`DeferredTimingChatFile`);
+  every other finding still refuses it. `SourceBoundDonorSelection::bind`
+  reads its inputs as a `DeferredTimingDocument`, which every valid document
+  implements with nothing deferred. The obligations travel into the
+  `MergeDraft` (`timing_obligations()`, placed at output positions, and
+  `pending_media_obligations()`), are discharged by a repair edit and by the
+  new `MergeDraft::settle_media`, which links a timed draft's `@Media` by
+  the rule `reconcile_media_timing` applies (now shared through the new
+  `media_timing::MediaLinkError` and `MediaLinkage`) and records a
+  `MediaSettlement` (linkage before and after, and the timing evidence) in
+  `Merged::media_settlement()`; an untimed draft cannot settle. `validate`
+  refuses an undischarged obligation (`MergeError::UndischargedObligations`)
+  and then runs complete validation as before, so no merged output is less
+  valid than one from valid inputs. Merges of valid inputs are unchanged.
 
 ### Added
 

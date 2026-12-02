@@ -17,7 +17,9 @@
 //!   caller as values.
 //! - Validation turns each finding into its diagnostic and attaches the
 //!   finding to it ([`ParseError::speaker_timing`]), so the JSON output
-//!   carries it too.
+//!   carries it too. Admission that defers timing
+//!   ([`crate::validation::InvalidModel::into_deferred_timing`]) instead
+//!   hands the same findings back as obligations, reporting none of them.
 //!
 //! Neither reader decides anything itself, so the findings a caller reads and
 //! the diagnostics validation reports cannot disagree. Each rule is one public
@@ -607,35 +609,47 @@ fn speaker_timing_walk<'file>(
         })
 }
 
-/// Observe the document in one pass, reporting its document order inversions
-/// as the pass ends and retaining the same-speaker findings for their
-/// reporting phase.
+/// Observe the document in one pass, retaining every speaker timing finding,
+/// in walk order, for the validation phase to settle: reported as
+/// diagnostics, or handed back as values.
 pub(crate) fn observe_temporal_constraints<'file>(
     file: &'file ChatFile,
-    errors: &impl ErrorSink,
     observe_turn: impl FnMut(&'file Utterance),
 ) -> SpeakerTimingFindings {
-    let mut ordered: Vec<LocatedFinding> = speaker_timing_walk(file, observe_turn).collect();
-    // A stable sort, so each rule's findings keep file order.
-    ordered.sort_by_key(LocatedFinding::report_order);
-    let retained = ordered.split_off(
-        ordered.partition_point(|located| located.report_order() == ReportOrder::DuringPass),
-    );
-    for located in ordered {
-        errors.report(located.into_diagnostic());
-    }
-    SpeakerTimingFindings(retained)
+    SpeakerTimingFindings(speaker_timing_walk(file, observe_turn).collect())
 }
 
-/// Same-speaker findings retained from the walk, already in reporting order.
+/// Every speaker timing finding of one walk, in walk order, not yet settled.
+/// Settling consumes it, so a finding is either reported or handed back,
+/// never both and never neither.
 pub(crate) struct SpeakerTimingFindings(Vec<LocatedFinding>);
 
 impl SpeakerTimingFindings {
-    /// Report backward starts before overlaps, each in file order.
-    pub(crate) fn report(self, errors: &impl ErrorSink) {
-        for located in self.0 {
+    /// Report every finding in reporting order: document order inversions,
+    /// then `between` (the document checks reported at that point, whose
+    /// result is returned), then backward starts and overlaps, each rule's
+    /// findings in file order.
+    pub(crate) fn report<T>(self, errors: &impl ErrorSink, between: impl FnOnce() -> T) -> T {
+        let mut ordered = self.0;
+        // A stable sort, so each rule's findings keep file order.
+        ordered.sort_by_key(LocatedFinding::report_order);
+        let during_pass =
+            ordered.partition_point(|located| located.report_order() == ReportOrder::DuringPass);
+        let mut findings = ordered.into_iter();
+        for located in findings.by_ref().take(during_pass) {
             errors.report(located.into_diagnostic());
         }
+        let between = between();
+        for located in findings {
+            errors.report(located.into_diagnostic());
+        }
+        between
+    }
+
+    /// The findings as values, in walk order (the order
+    /// [`ChatFile::speaker_timing_findings`] yields), reporting none.
+    pub(crate) fn into_findings(self) -> Vec<SpeakerTimingFinding> {
+        self.0.into_iter().map(|located| located.finding).collect()
     }
 }
 

@@ -20,6 +20,8 @@ describes library ownership and transitions, not a corpus execution workflow.
 | Structural assembly, origins and fates | `talkbank-transform/src/transcript_merge.rs` |
 | Ordered-source event placement | `transcript_merge/ordered.rs` |
 | Source-bound donor selection | `transcript_merge/selection.rs` |
+| Input obligations and media settlement | `transcript_merge/obligation.rs` |
+| Admission with deferred timing | `talkbank-model/src/validation/state/timing.rs` |
 | Lexical identification and relabeling | `speaker_id/identify.rs`, `mapping.rs`, `apply.rs` |
 | Override-file representation and I/O | `speaker_id/override_file.rs` |
 
@@ -46,6 +48,52 @@ needs to inspect unresolved order reviews or make recorded terminal-bullet edits
 
 `MergeDraft::validate` applies model validation including tier alignment.
 Failure returns `MergeError::InvalidOutput`, not a reportable success.
+
+## Inputs with deferred timing
+
+A merge input is judged standalone, but two of its requirements belong to
+the merged output rather than to the input: a linked `@Media` needs timing
+evidence (E544), which the other input may bring, and the speaker timing
+rules (E362 document order, E701, E704) concern bullets the draft can
+repair. `InvalidModel::into_deferred_timing` admits a refused input with
+those requirements as obligations: it runs the complete check sequence once
+more under a third timing phase (`DeferringTiming`, beside complete
+validation and timing regeneration), which hands back the untimed
+declaration and the speaker timing findings instead of reporting them.
+Every other finding still refuses. The result, `DeferredTimingChatFile`, is
+no `ErrorFreeDocument`: no writer or other transform accepts it.
+
+```mermaid
+flowchart LR
+    S["standalone validation refuses"] -->|classify: Invalid| D["into_deferred_timing"]
+    D -->|other findings| X["refused, as before"]
+    D --> F["DeferredTimingChatFile: obligations"]
+    F -->|SourceBoundDonorSelection::bind| M["MergeDraft: obligations placed at OutputIdx"]
+    M -->|repair_terminal_bullet| T["timing finding no longer held"]
+    M -->|settle_media| E["MediaSettlement: linkage before, evidence"]
+    T --> V["validate: UndischargedObligations, else complete validation"]
+    E --> V
+    V --> R["Merged: settlement and obligations in the receipt"]
+```
+
+The selected-donor merge reads its reference and selection through
+`DeferredTimingDocument`, which every valid document implements with nothing
+deferred, so valid inputs merge exactly as before. A timing obligation is
+placed at its two turns' output positions; it is discharged when the draft
+no longer holds a finding of the same rule between them, which is what a
+repair edit achieves, and one whose turn is not in the output (a speaker not
+retained) is discharged by assembly. A media obligation is discharged by
+`MergeDraft::settle_media`, which links the draft's `@Media` from the
+draft's own timing evidence (the evidence E544 reads) by the rule
+`media_timing::reconcile_media_timing` already applies, sharing its
+`link_sole_declaration`: a timed draft's one audio or video declaration is
+linked (`unlinked` is removed), and no declaration, several, an unusable type
+or a `missing` or `notrans` status is refused (`MediaLinkError`). An untimed
+draft cannot settle (`MediaSettleError::Untimed`): the obligation stands, so
+the merge never invents a status. `validate` refuses a draft with an undischarged obligation
+(`MergeError::UndischargedObligations`, naming each), then runs complete
+validation, so the output meets E544, E701, E704 and E362 exactly as a merge
+of valid inputs does.
 `Merged` retains one `OutputUtterance` receipt per output utterance, the
 per-input source fates and the section placement reviews. `report` makes
 notices available to the caller; it cannot prove that a human read them or
@@ -75,7 +123,8 @@ flowchart LR
 
 Preservation is stated by construction, not checked afterwards: assembly
 clones a retained utterance whole and removes only `strip_tiers` kinds from
-a donor utterance, and a draft's only edits are to the end-of-line bullet.
+a donor utterance, and a draft's only edits are to the end-of-line bullet
+and, through `settle_media`, the `@Media` linkage status.
 The receipt is split by origin, so each difference lives only on the variant
 it can happen to: a retained utterance records its bullet alone, and an
 inserted one adds its stripped tier record and the order decisions about its
@@ -136,6 +185,18 @@ the donor utterance because both serialize the reference first:
   bounding the run and the run's length. The guess names the reference
   utterance; the donor utterance is the `InsertedUtterance` holding it. This is the case of a donor line among
   untimed reference lines whose anchors straddle it.
+
+A guess names the reference utterance twice: by its File 1 ordinal
+(`reference()`) and by its output position (`reference_output()`). The
+second is not known when the guess is made, because the frontier sees two
+source utterances and the reference one is emitted only as the guess's own
+consequence. So the frontier makes a `PendingGuess`, and assembly turns it
+into the recorded `OrderGuess` when it emits that reference utterance, from
+the ordinal and output position the emission itself produced. The output at
+`reference_output()` is therefore always the retained reference line, never
+the inserted line holding the guess, and never found by a later lookup. The
+two are not always adjacent: a donor utterance tied with several consecutive
+reference utterances holds one guess for each.
 
 An untimed line whose run anchors do order it against the other source is
 placed by rule and records nothing; strict merges refuse the unresolved case.

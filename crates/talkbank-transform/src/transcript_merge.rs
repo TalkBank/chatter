@@ -8,6 +8,10 @@
 //! else from File 2, interleaved by start time, with File 1's headers
 //! extended by File 2's participants, `@ID` rows and `@Comment` rows.
 //!
+//! Inputs are valid documents, or, for the selected-donor merge, documents
+//! valid save for timing they deferred to the merge (an untimed linked
+//! `@Media`, speaker timing findings): see [`MergeDraft`]'s obligations.
+//!
 //! Preconditions REFUSE rather than merging: File 1 declaring no
 //! retained utterances, File 1 carrying no timeline to position File 2
 //! against, a non-retained speaker appearing in both files, and a
@@ -29,12 +33,17 @@
 
 mod draft_order;
 mod gem_exterior;
+mod obligation;
 mod ordered;
 mod receipt;
 mod relative_order;
 mod selection;
 pub use draft_order::{DraftOrderReason, DraftOrderReview, OutputUtteranceBoundary};
 pub use gem_exterior::{GemExterior, GemExteriorPlacement};
+pub use obligation::{
+    MediaObligation, MediaSettleError, MediaSettlement, ObligationPlacement, TimingObligation,
+    UndischargedObligation,
+};
 pub use receipt::{
     BulletEdit, BulletEditReason, BulletPreservation, CallerEditReason, DependentTierPreservation,
     GuessBasis, InsertedUtterance, NoCallerReason, OrderDecision, OrderGuess, OutputUtterance,
@@ -54,7 +63,7 @@ use talkbank_model::WriteChat;
 use talkbank_model::generated::phon_tier_labels::PhonTierKind;
 use talkbank_model::model::header::{Header, LanguageCodes, ParticipantEntries, ParticipantEntry};
 use talkbank_model::model::{ChatFile, Line, Utterance};
-use talkbank_model::validation::FindingKey;
+use talkbank_model::validation::{DeferredTimingChatRef, DeferredTimingDocument, FindingKey};
 
 /// Which transcript failed a merge-input precondition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +156,20 @@ pub enum MergeError {
         output: OutputIdx,
         /// The finding as it holds in the edited draft.
         finding: Box<talkbank_model::validation::SpeakerTimingFinding>,
+    },
+    /// The draft still has obligations its inputs were admitted with
+    /// ([`talkbank_model::validation::InvalidModel::into_deferred_timing`]):
+    /// a media declaration [`MergeDraft::settle_media`] has not settled, or an
+    /// input's speaker timing finding the draft still holds. Every one is
+    /// named, in the order the draft lists them (media first).
+    #[error(
+        "{count} obligation(s) of the merge inputs are undischarged; first: {first}",
+        count = obligations.len(),
+        first = obligations.first()
+    )]
+    UndischargedObligations {
+        /// Each undischarged obligation.
+        obligations: talkbank_model::model::NonEmptyVec<UndischargedObligation>,
     },
     /// Reordering an invalid donor's opening metadata would silently repair it.
     #[error("donor @ID occurs after an opening @Comment; repair header order before merging")]
@@ -522,6 +545,12 @@ struct Receipt<R> {
     donor_fates: Vec<DonorFate>,
     /// Section placements made by the flagged draft order.
     draft_order_reviews: Vec<DraftOrderReview>,
+    /// Each input speaker timing finding admitted as an obligation, placed
+    /// in the output (see [`TimingObligation`]).
+    timing_obligations: Vec<TimingObligation>,
+    /// The settlement of the draft's `@Media`, once
+    /// [`MergeDraft::settle_media`] has run.
+    media_settlement: Option<MediaSettlement>,
 }
 
 impl<R> Receipt<R> {
@@ -626,6 +655,21 @@ impl<R> Merged<R> {
     /// the later output utterance (see [`OutputUtterance::order_decisions`]).
     pub fn draft_order_reviews(&self) -> &[DraftOrderReview] {
         &self.receipt.draft_order_reviews
+    }
+
+    /// The inputs' speaker timing findings admitted as obligations, with
+    /// their output positions, all discharged (validation refuses otherwise).
+    /// A repair that discharged one is the [`BulletEdit`] of the output it
+    /// names, whose [`BulletEditReason::Repairs`] cites the draft's finding.
+    #[must_use]
+    pub fn timing_obligations(&self) -> &[TimingObligation] {
+        &self.receipt.timing_obligations
+    }
+
+    /// The settlement of the merged `@Media`, if the draft settled it.
+    #[must_use]
+    pub const fn media_settlement(&self) -> Option<&MediaSettlement> {
+        self.receipt.media_settlement.as_ref()
     }
 
     /// Recorded strict exterior relations under the caller's opt-in gem
@@ -786,8 +830,10 @@ impl<R> Merged<R> {
 ///
 /// Assembly produces a `MergeDraft`, and [`MergeDraft::validate`] is the only
 /// route to a [`Merged`], so every reportable merge result has passed full
-/// model validation. A draft admits edits to one thing only, an output
-/// utterance's end-of-line bullet, by two routes:
+/// model validation. A draft admits edits to two things only. The first is
+/// the `@Media` linkage status, which [`MergeDraft::settle_media`] settles
+/// from the draft's own timing evidence (see [`MediaSettlement`]). The
+/// second is an output utterance's end-of-line bullet, by two routes:
 ///
 /// - [`MergeDraft::repair_terminal_bullet`] repairs a speaker timing finding
 ///   of the draft. It takes the finding and which of its two turns to edit,
@@ -801,6 +847,19 @@ impl<R> Merged<R> {
 /// one-receipt-per-output-utterance invariant documented on [`Merged`] holds
 /// for an edited draft by construction.
 ///
+/// # Obligations
+///
+/// An input read with deferred timing
+/// ([`talkbank_model::validation::InvalidModel::into_deferred_timing`])
+/// brings its obligations into the draft: an untimed linked `@Media`
+/// ([`MergeDraft::pending_media_obligations`], discharged by
+/// [`MergeDraft::settle_media`]) and its speaker timing findings placed at
+/// output positions ([`MergeDraft::timing_obligations`], discharged once the
+/// draft no longer holds them, which is what
+/// [`MergeDraft::repair_terminal_bullet`] does). [`MergeDraft::validate`]
+/// refuses while one is undischarged, then holds the output to complete
+/// validation like any other merge. See the `obligation` module.
+///
 /// This lets a caller repair timing that would fail validation, such as a start
 /// that runs backwards once two sources are interleaved, or withdraw timing
 /// that cannot be repaired, before validating.
@@ -812,6 +871,19 @@ impl<R> Merged<R> {
 pub struct MergeDraft<R = NoCallerReason> {
     file: ChatFile,
     receipt: Receipt<R>,
+    /// Media obligations of the inputs not yet discharged by
+    /// [`MergeDraft::settle_media`].
+    pending_media: Vec<MediaObligation>,
+}
+
+/// What assembly produced: the output and its per-utterance and per-input
+/// records, before the inputs' obligations join them in a [`MergeDraft`].
+struct Assembled<R> {
+    file: ChatFile,
+    utterances: Vec<OutputUtterance<R>>,
+    reference_fates: Vec<ReferenceFate>,
+    donor_fates: Vec<DonorFate>,
+    draft_order_reviews: Vec<DraftOrderReview>,
 }
 
 /// Why a draft refused a bullet edit.
@@ -919,6 +991,62 @@ impl<R> MergeDraft<R> {
     /// order.
     pub fn bullet_edits(&self) -> impl Iterator<Item = (OutputIdx, &BulletEdit<R>)> {
         self.receipt.bullet_edits()
+    }
+
+    /// The inputs' speaker timing findings admitted as obligations, with
+    /// their output positions. A placed one is discharged once the draft no
+    /// longer holds its finding; repair it with
+    /// [`MergeDraft::repair_terminal_bullet`], citing the draft's own finding
+    /// (`file().speaker_timing_findings()`) at those positions.
+    #[must_use]
+    pub fn timing_obligations(&self) -> &[TimingObligation] {
+        &self.receipt.timing_obligations
+    }
+
+    /// The inputs' media obligations [`MergeDraft::settle_media`] has not
+    /// discharged yet.
+    #[must_use]
+    pub fn pending_media_obligations(&self) -> &[MediaObligation] {
+        &self.pending_media
+    }
+
+    /// The settlement of the draft's `@Media`, once settled.
+    #[must_use]
+    pub const fn media_settlement(&self) -> Option<&MediaSettlement> {
+        self.receipt.media_settlement.as_ref()
+    }
+
+    /// The draft of an assembly, with the obligations `reference` and
+    /// `donor` were admitted with placed in its output.
+    fn admit(
+        assembled: Assembled<R>,
+        reference: DeferredTimingChatRef<'_>,
+        donor: DeferredTimingChatRef<'_>,
+    ) -> Self {
+        let Assembled {
+            file,
+            utterances,
+            reference_fates,
+            donor_fates,
+            draft_order_reviews,
+        } = assembled;
+        let obligations = obligation::AdmittedObligations::admit(
+            reference.deferred_timing(),
+            donor.deferred_timing(),
+            &utterances,
+        );
+        Self {
+            file,
+            receipt: Receipt {
+                utterances,
+                reference_fates,
+                donor_fates,
+                draft_order_reviews,
+                timing_obligations: obligations.timing,
+                media_settlement: None,
+            },
+            pending_media: obligations.media,
+        }
     }
 }
 
@@ -1053,6 +1181,13 @@ impl<R: CallerEditReason> MergeDraft<R> {
     /// Validate the draft with the full model policy, producing the reportable
     /// merge result.
     ///
+    /// A draft with an undischarged input obligation (a media declaration not
+    /// settled, an input timing finding the draft still holds) is refused
+    /// first, with [`MergeError::UndischargedObligations`] naming each one.
+    /// Otherwise the draft is held to complete validation, the same as a
+    /// merge of valid inputs, so E544, E701, E704 and E362 apply to the output
+    /// whatever the inputs deferred.
+    ///
     /// When validation refuses and a [`BulletEditReason::Repairs`] claim still
     /// holds (a finding with the same key), the refusal is
     /// [`MergeError::UnrepairedTimingFinding`], naming the edit: every speaker
@@ -1060,17 +1195,41 @@ impl<R: CallerEditReason> MergeDraft<R> {
     /// than refusing anything validation accepts. A draft that validates is
     /// not walked for claims.
     pub fn validate(self) -> Result<Merged<R>, MergeError> {
-        let Self { file, receipt } = self;
+        let Self {
+            file,
+            receipt,
+            pending_media,
+        } = self;
+        // A pending media obligation is refused before validation, naming
+        // every undischarged obligation. A timing obligation still held is
+        // a speaker timing invalidity, so validation refuses it, and it is
+        // named only then: a draft that validates is not walked for it.
+        if !pending_media.is_empty() {
+            let held = obligation::HeldFindings::of(&file);
+            if let Some(obligations) =
+                obligation::undischarged(&pending_media, &receipt.timing_obligations, &held)
+            {
+                return Err(MergeError::UndischargedObligations { obligations });
+            }
+        }
         match file.validate_construction(
             talkbank_model::RuleSelection::new(),
             &talkbank_model::NullErrorSink,
             talkbank_model::model::TranscriptName::Anonymous,
         ) {
             Ok(file) => Ok(Merged { file, receipt }),
-            Err(failure) => Err(match receipt.unrepaired(failure.document()) {
-                Some(unrepaired) => unrepaired,
-                None => MergeError::InvalidOutput(Box::new(failure)),
-            }),
+            Err(failure) => {
+                let held = obligation::HeldFindings::of(failure.document());
+                Err(
+                    match obligation::undischarged(&[], &receipt.timing_obligations, &held) {
+                        Some(obligations) => MergeError::UndischargedObligations { obligations },
+                        None => match receipt.unrepaired(failure.document()) {
+                            Some(unrepaired) => unrepaired,
+                            None => MergeError::InvalidOutput(Box::new(failure)),
+                        },
+                    },
+                )
+            }
         }
     }
 }
@@ -1209,8 +1368,8 @@ pub fn merge_chat_files_by_source_order(
 }
 
 fn merge_with_placement<R: CallerEditReason>(
-    f1: &impl talkbank_model::ErrorFreeDocument,
-    f2: &impl talkbank_model::ErrorFreeDocument,
+    f1: &impl DeferredTimingDocument,
+    f2: &impl DeferredTimingDocument,
     retain: &[SpeakerCode],
     strip_tiers: &[String],
     placement: ordered::Placement,
@@ -1222,22 +1381,26 @@ fn merge_with_placement<R: CallerEditReason>(
     // suspicious enough to refuse (a wrong-file pairing, or a language
     // the annotator missed either way needs a human look, not a silent
     // merge). Exact-equality is the special case where both sets match.
-    let reference_languages = DeclaredLanguages::admit(f1.document(), MergeInput::Reference)?;
-    DeclaredLanguages::admit(f2.document(), MergeInput::Donor)?
+    let (reference_input, donor_input) = (f1.deferred_timing_ref(), f2.deferred_timing_ref());
+    let reference_languages =
+        DeclaredLanguages::admit(reference_input.document(), MergeInput::Reference)?;
+    DeclaredLanguages::admit(donor_input.document(), MergeInput::Donor)?
         .require_subset_of(&reference_languages)?;
 
-    let reference = crate::speaker_headers::SpeakerRewriteInput::admit(f1).map_err(|reason| {
-        MergeError::SpeakerHeaders {
-            input: MergeInput::Reference,
-            reason,
-        }
-    })?;
-    let donor = crate::speaker_headers::SpeakerRewriteInput::admit(f2).map_err(|reason| {
-        MergeError::SpeakerHeaders {
-            input: MergeInput::Donor,
-            reason,
-        }
-    })?;
+    let reference =
+        crate::speaker_headers::SpeakerRewriteInput::admit(reference_input).map_err(|reason| {
+            MergeError::SpeakerHeaders {
+                input: MergeInput::Reference,
+                reason,
+            }
+        })?;
+    let donor =
+        crate::speaker_headers::SpeakerRewriteInput::admit(donor_input).map_err(|reason| {
+            MergeError::SpeakerHeaders {
+                input: MergeInput::Donor,
+                reason,
+            }
+        })?;
     let (f1, f2) = (reference.file(), donor.file());
 
     let in_retain = |speaker: &SpeakerCode| retain.iter().any(|s| s == speaker);
@@ -1361,7 +1524,7 @@ fn merge_with_placement<R: CallerEditReason>(
         .cloned()
         .collect();
 
-    ordered::merge(
+    let assembled = ordered::merge(
         f1,
         f2,
         retain,
@@ -1374,7 +1537,8 @@ fn merge_with_placement<R: CallerEditReason>(
         )?,
         placement,
         selection,
-    )
+    )?;
+    Ok(MergeDraft::admit(assembled, reference_input, donor_input))
 }
 
 /// Nonempty declaration borrowed from the exact input. No constructor accepts

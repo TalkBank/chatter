@@ -59,9 +59,27 @@ a policy cannot meet a reference it was not established for. The
 selected-source API should retain these relationships rather than serialize
 bare ordinals and reuse them with another document.
 
-`MergeDraft` owns an assembled but unvalidated model. Its only edits are to
-an output utterance's end-of-line bullet, and every edit requires an existing
-parsed terminal bullet. An edit is a `TerminalEdit`: `Replace(bullet)`
+`SourceBoundDonorSelection::bind` takes each input as a
+`DeferredTimingDocument`: a valid document (deferring nothing) or a
+`DeferredTimingChatFile` from `InvalidModel::into_deferred_timing`, valid
+save for an untimed linked `@Media` and speaker timing findings it carries as
+obligations. The reference's and the selection's obligations travel into
+the draft; the original's do not, since none of its content is output.
+
+`MergeDraft` owns an assembled but unvalidated model and its inputs'
+obligations: `pending_media_obligations()` (each a `MediaObligation` naming
+its `MergeInput`) and `timing_obligations()` (each a `TimingObligation`: the
+input, its finding in input positions, and an `ObligationPlacement`, either
+`Draft { previous, current }` in `OutputIdx` or `LeftOut(turn)` when a turn
+is not in the output). `settle_media()` discharges the media obligations,
+linking the `@Media` of a timed draft by the rule of
+`media_timing::reconcile_media_timing` and recording a `MediaSettlement`
+(`before()` and `after()` as a `MediaLinkage`, `Linked` or `Unlinked`, with
+`after()` always `Linked`; `evidence()`, the first timing bullet; and
+`discharged()`). An untimed draft, or a declaration that cannot be linked
+(`MediaLinkError`), is refused and the obligations stand. Its other
+edits are to an output utterance's end-of-line bullet, and every bullet edit
+requires an existing parsed terminal bullet. An edit is a `TerminalEdit`: `Replace(bullet)`
 records the assembled timing beside `TerminalBulletOutcome::Replaced` with the
 new timing, and restoring the assembled timing removes that edit record;
 `Withdraw` removes the bullet, for timing that cannot be repaired (a final
@@ -87,8 +105,12 @@ output order, so a caller comparing the merge with its sources can explain
 each timing the merge did not assemble, and why. This is not an acoustic
 aligner.
 
-`validate` consumes the draft and returns `Merged` only after model policy,
-including tier alignment, accepts it. `Merged::report` yields `Reported`
+`validate` consumes the draft. It refuses with
+`MergeError::UndischargedObligations` (a `NonEmptyVec` of
+`UndischargedObligation::Media` or `SpeakerTiming`) while an input obligation
+is undischarged, and returns `Merged` only after model policy, including tier
+alignment, accepts it. `Merged::media_settlement()` and
+`Merged::timing_obligations()` keep the record. `Merged::report` yields `Reported`
 after offering notices to the caller's sink. Consuming `Reported` into an
 editable `ChatFile` relinquishes the validity boundary for future edits.
 An unresolved draft-order review remains a review obligation even if the

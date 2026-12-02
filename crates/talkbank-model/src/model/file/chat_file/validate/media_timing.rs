@@ -11,8 +11,8 @@ use crate::{
 use std::ops::ControlFlow;
 
 use super::super::{RecordedTranscriptTiming, TranscriptTimingEvidence};
+use super::ChatFile;
 use super::media_name::{MediaNameSite, check_media_filename_match};
-use super::{ChatFile, MediaTimingPhase};
 
 /// A finished search without main-tier timing distinguishes absence from a
 /// rejected timing token. Both can use a fallback word interval.
@@ -182,7 +182,7 @@ impl DeclaredMedia<'_> {
 }
 
 /// One set of mutually exclusive media outcomes. E544 can become a
-/// regeneration obligation. E552 and E752 are always reported.
+/// regeneration or merge obligation. E552 and E752 are always reported.
 enum MediaTimingDisposition<'file> {
     Consistent,
     UntimedDeclaration(Location),
@@ -311,31 +311,36 @@ impl<'file> MediaTimingScan<'file> {
         }
     }
 
-    pub(super) fn settle<P: MediaTimingPhase>(
-        self,
-        phase: P,
-        errors: &impl ErrorSink,
-    ) -> P::Outcome {
-        let disposition = match self.0 {
+    /// The settled linkage: the scan's decision, or the end of the search
+    /// when no main-tier bullet decided it.
+    pub(super) fn finish(self) -> MediaLinkage<'file> {
+        MediaLinkage(match self.0 {
             MediaTimingState::Decided(disposition) => disposition,
             MediaTimingState::Searching {
                 requirement,
                 search,
             } => requirement.evaluate(search.finish()),
-        };
-        disposition.settle(phase, errors)
+        })
     }
 }
 
-impl MediaTimingDisposition<'_> {
-    fn settle<P: MediaTimingPhase>(self, phase: P, errors: &impl ErrorSink) -> P::Outcome {
-        match self {
-            Self::Consistent => phase.settle(None, errors),
-            Self::UntimedDeclaration(location) => phase.settle(Some(location), errors),
-            Self::Contradiction(conflict) => {
-                let outcome = phase.settle(None, errors);
+/// The file's settled media linkage disposition, for a validation phase to
+/// settle. Opaque: the phase reads only what
+/// [`MediaLinkage::untimed_declaration`] hands it.
+pub(super) struct MediaLinkage<'file>(MediaTimingDisposition<'file>);
+
+impl MediaLinkage<'_> {
+    /// Report a contradiction (E552, E752), which every phase reports, and
+    /// hand back the untimed linked declaration (E544's condition) for the
+    /// phase to settle. The outcomes are exclusive, so at most one of the two
+    /// happens.
+    pub(super) fn untimed_declaration(self, errors: &impl ErrorSink) -> Option<Location> {
+        match self.0 {
+            MediaTimingDisposition::Consistent => None,
+            MediaTimingDisposition::UntimedDeclaration(location) => Some(location),
+            MediaTimingDisposition::Contradiction(conflict) => {
                 errors.report(conflict.diagnostic());
-                outcome
+                None
             }
         }
     }

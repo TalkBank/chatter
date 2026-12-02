@@ -172,7 +172,7 @@ keeps raw-string boundary tests separate.
 
 For ISO code `nld` (case-insensitive), the same `expand_number` API accepts
 whole-token ASCII digits followed by lowercase `e`, `de`, `ste` or `ᵉ`, for
-ranks 1–1000. Examples: `29e` → `negenentwintigste`, `101ste` →
+ranks 1-1000. Examples: `29e` → `negenentwintigste`, `101ste` →
 `honderdeerste`, `1000ᵉ` → `duizendste`. A private admitted rank is required
 before composition; cardinal words come from the existing Dutch lexicon.
 Hundreds join directly to the final ordinal component. This deterministic
@@ -381,7 +381,9 @@ Merged drafts expose one `OutputUtterance` receipt per output utterance
 terminal bullet record, or `Inserted(InsertedUtterance)` with its donor
 ordinal, `dependent_tiers()`, terminal bullet record and `order_decisions()`.
 An unresolved utterance pair is an `OrderGuess` on the later (donor)
-utterance, naming the reference utterance and what the guess rested on.
+utterance, naming the reference utterance (`reference()`), the output
+position it was placed at (`reference_output()`, which is not the holder's
+position) and what the guess rested on.
 Unresolved section placements are `draft_order_reviews()`: each
 `DraftOrderReview` contains a `DraftOrderReason` and an
 `OutputUtteranceBoundary`, whose `utterances_before()` counts output
@@ -393,6 +395,26 @@ caller's own reason. A draft repairs a speaker timing finding with
 caller's own edits with `set_terminal_bullet` and `withdraw_terminal_bullet`,
 which name an output by `OutputIdx`. The records
 represent unresolved ordering conventions and live outside the transcript.
+
+A merge input refused standalone only because the merge will supply or
+repair its timing (an untimed linked `@Media`, E544, or its own speaker
+timing findings, E362, E701 and E704) is admitted with those requirements as
+obligations. Classify the refusal (`ValidationFailure::classify`); an
+`Invalid(model)` becomes a `DeferredTimingChatFile` through
+`model.into_deferred_timing(&sink)`, which still refuses any other finding.
+Bind it like a valid input (`SourceBoundDonorSelection::bind` reads every
+input as a `DeferredTimingDocument`) and take the draft
+(`merge_chat_files_with_donor_selection_draft`). The draft lists the
+obligations: `timing_obligations()`, placed at output positions, and
+`pending_media_obligations()`. Repair each placed finding with
+`repair_terminal_bullet`, citing the draft's own finding from
+`draft.file().speaker_timing_findings()`; settle a media obligation with
+`settle_media()`, after the bullet edits. `validate` refuses with
+`MergeError::UndischargedObligations` while one is undischarged, then holds
+the output to complete validation like any other merge.
+`Merged::media_settlement()` records the `@Media` linkage before and after
+and the timing evidence that decided it. A draft with no timing cannot
+settle, and its media obligation stands.
 
 ## Admission for dependent-tier regeneration
 

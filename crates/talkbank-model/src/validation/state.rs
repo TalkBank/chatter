@@ -18,7 +18,9 @@ pub use failure::{
 pub use json_import::JsonImportRefusal;
 pub use repair::{PlannedChatRepair, RejectedChatFile};
 pub use timing::{
-    MediaTimingObligation, PendingTimingChatFile, TimingRegenerationEdit, TimingRegenerationFailure,
+    DeferredTiming, DeferredTimingChatFile, DeferredTimingChatRef, DeferredTimingDocument,
+    MediaTimingObligation, PendingTimingChatFile, TimingRegenerationEdit,
+    TimingRegenerationFailure,
 };
 
 /// How much of the model a REPORT checks: with or without dependent-tier
@@ -247,11 +249,6 @@ pub enum TimingRegenerationAdmission {
     Pending(PendingTimingChatFile),
 }
 
-enum AdmissionPhase {
-    Complete,
-    RegeneratingTiming,
-}
-
 /// Forward a borrowed observation, then move the diagnostic into its owning record.
 struct RecordingSink<'a, S> {
     collected: &'a ErrorCollector,
@@ -265,13 +262,14 @@ impl<S: ErrorSink> ErrorSink for RecordingSink<'_, S> {
     }
 }
 
-/// Completed validation retains its model, findings, identity and actual timing result.
+/// Completed validation retains its model, findings and identity. What a
+/// phase hands back beside it (a timing obligation) is returned with it, not
+/// stored in it, so no field is meaningful for one phase only.
 struct ValidationRecord {
     document: ChatFile,
     diagnostics: Vec<ParseError>,
     rules: RuleSelection,
     name: OwnedTranscriptName,
-    pending: Option<crate::Location>,
 }
 
 impl ValidationRecord {
@@ -283,6 +281,17 @@ impl ValidationRecord {
             name: self.name,
             diagnostics: self.diagnostics,
         }
+    }
+
+    /// The admission of a phase that deferred its timing requirements.
+    fn into_deferred(self, deferred: DeferredTiming) -> DeferredTimingChatFile {
+        DeferredTimingChatFile::new(
+            self.document,
+            deferred,
+            self.diagnostics,
+            self.rules,
+            self.name,
+        )
     }
 }
 
@@ -393,6 +402,18 @@ impl PreparedConstruction {
         self.0
             .align_retained()
             .validate_regenerating(errors, name)
+            .map_err(Self::withdraw_failure)
+    }
+
+    fn validate_deferring(
+        self,
+        rules: RuleSelection,
+        errors: &impl ErrorSink,
+        name: TranscriptName<'_>,
+    ) -> Result<DeferredTimingChatFile, ValidationFailure> {
+        self.0
+            .align_retained()
+            .validate_deferring(rules, errors, name)
             .map_err(Self::withdraw_failure)
     }
 
@@ -524,8 +545,10 @@ impl AlignedChatFile {
         errors: &impl ErrorSink,
         name: TranscriptName<'_>,
     ) -> Result<ValidChatFile, ValidationFailure> {
-        self.validate_owned(rules, errors, name, AdmissionPhase::Complete)
-            .map(ValidationRecord::into_valid)
+        self.validate_owned(rules, errors, name, |document, utterances, sink, end| {
+            document.validate_complete(utterances, rules, sink, name, end);
+        })
+        .map(|(record, ())| record.into_valid())
     }
 
     /// Validate for timing regeneration: complete default rules, with an
@@ -535,13 +558,15 @@ impl AlignedChatFile {
         errors: &impl ErrorSink,
         name: TranscriptName<'_>,
     ) -> Result<TimingRegenerationAdmission, ValidationFailure> {
-        let record = self.validate_owned(
+        let (record, pending) = self.validate_owned(
             RuleSelection::new(),
             errors,
             name,
-            AdmissionPhase::RegeneratingTiming,
+            |document, utterances, sink, end| {
+                document.validate_regenerating_timing(utterances, sink, name, end)
+            },
         )?;
-        Ok(match record.pending {
+        Ok(match pending {
             Some(header_location) => {
                 TimingRegenerationAdmission::Pending(PendingTimingChatFile::new(
                     record.document,
@@ -554,13 +579,37 @@ impl AlignedChatFile {
         })
     }
 
-    fn validate_owned(
+    /// Validate for a successor transform under `rules`, with the timing
+    /// requirements (an untimed linked-media declaration, the speaker timing
+    /// findings) kept as obligations instead of findings.
+    fn validate_deferring(
         self,
         rules: RuleSelection,
         errors: &impl ErrorSink,
         name: TranscriptName<'_>,
-        phase: AdmissionPhase,
-    ) -> Result<ValidationRecord, ValidationFailure> {
+    ) -> Result<DeferredTimingChatFile, ValidationFailure> {
+        let (record, deferred) =
+            self.validate_owned(rules, errors, name, |document, utterances, sink, end| {
+                document.validate_deferring_timing(utterances, rules, sink, name, end)
+            })?;
+        Ok(record.into_deferred(deferred))
+    }
+
+    /// Run `check`, one phase of the complete check sequence, over the
+    /// aligned document, and admit the result. The collector owns the
+    /// verdict; what the phase hands back is returned beside the record.
+    fn validate_owned<S: ErrorSink, Outcome>(
+        self,
+        rules: RuleSelection,
+        errors: &S,
+        name: TranscriptName<'_>,
+        check: impl FnOnce(
+            &ChatFile,
+            crate::model::AlignedUtterances,
+            &RecordingSink<'_, S>,
+            crate::model::DocumentEnd,
+        ) -> Outcome,
+    ) -> Result<(ValidationRecord, Outcome), ValidationFailure> {
         let Self {
             document,
             utterances,
@@ -573,23 +622,17 @@ impl AlignedChatFile {
         };
         let coverage = utterances.coverage();
         end.admit_text(&document, &sink);
-        let pending = match phase {
-            AdmissionPhase::Complete => {
-                document.validate_complete(utterances, rules, &sink, name, end);
-                None
-            }
-            AdmissionPhase::RegeneratingTiming => {
-                document.validate_regenerating_timing(utterances, &sink, name, end)
-            }
-        };
+        let outcome = check(&document, utterances, &sink, end);
         match ValidationFailureEvidence::admit(collected.into_vec(), coverage) {
-            Ok(diagnostics) => Ok(ValidationRecord {
-                document,
-                diagnostics: diagnostics.into_diagnostics(),
-                rules,
-                name: name.to_owned_name(),
-                pending,
-            }),
+            Ok(diagnostics) => Ok((
+                ValidationRecord {
+                    document,
+                    diagnostics: diagnostics.into_diagnostics(),
+                    rules,
+                    name: name.to_owned_name(),
+                },
+                outcome,
+            )),
             Err(evidence) => Err(ValidationFailure::new(document, evidence, rules, name)),
         }
     }

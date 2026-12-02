@@ -19,7 +19,7 @@ use crate::{ChatFile, ChatFileEdit, ErrorSink, ParseError, RefusedChatEdit};
 ///     let _ = pending.obligation().clone().discharge(other);
 /// }
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaTimingObligation {
     header_location: crate::Location,
 }
@@ -216,4 +216,217 @@ pub enum TimingRegenerationFailure {
     /// Complete regeneration validation rejected this edited model.
     #[error(transparent)]
     Validation(ValidationFailure),
+}
+
+/// The timing requirements a document was admitted with as obligations
+/// instead of findings: a linked-media declaration with no timing evidence
+/// (E544's condition) and its speaker timing findings (E362 document order,
+/// E701, E704), each as the deferral observed it.
+///
+/// Made only by deferral ([`super::InvalidModel::into_deferred_timing`]), and
+/// empty for a document every [`crate::ErrorFreeDocument`] reader holds,
+/// which was admitted with no obligation. A successor transform discharges
+/// these; its own output is held to complete validation, which reports any
+/// that its output still has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeferredTiming {
+    media: Option<MediaTimingObligation>,
+    speaker_timing: Vec<crate::validation::SpeakerTimingFinding>,
+}
+
+/// What a valid document defers: nothing.
+static NOTHING_DEFERRED: DeferredTiming = DeferredTiming {
+    media: None,
+    speaker_timing: Vec::new(),
+};
+
+impl DeferredTiming {
+    /// The obligations one deferral observed.
+    pub(crate) const fn new(
+        untimed_media: Option<crate::Location>,
+        speaker_timing: Vec<crate::validation::SpeakerTimingFinding>,
+    ) -> Self {
+        Self {
+            media: match untimed_media {
+                Some(header_location) => Some(MediaTimingObligation { header_location }),
+                None => None,
+            },
+            speaker_timing,
+        }
+    }
+
+    /// The linked-media declaration that has no timing evidence, if any.
+    #[must_use]
+    pub const fn media(&self) -> Option<&MediaTimingObligation> {
+        self.media.as_ref()
+    }
+
+    /// The speaker timing findings, in the order
+    /// [`ChatFile::speaker_timing_findings`] yields them, with the deferred
+    /// document's utterance positions.
+    #[must_use]
+    pub fn speaker_timing(&self) -> &[crate::validation::SpeakerTimingFinding] {
+        &self.speaker_timing
+    }
+}
+
+/// Immutable structure admitted by complete validation except for its timing
+/// requirements, which it carries as [`DeferredTiming`] obligations for a
+/// successor transform (a structural merge) to discharge.
+///
+/// It is not valid, and is no [`crate::ErrorFreeDocument`]: no writer, no
+/// JSON export and no transform that produces a transcript from a valid one
+/// accepts it. Every other finding of complete validation refused it, so a
+/// document with any other invalidity never becomes one. Read it through
+/// [`DeferredTimingDocument`], which every valid document also implements,
+/// with nothing deferred.
+///
+/// Guards: a document admitted with deferred timing cannot reach a reader of valid transcripts.
+/// Kind: contract
+/// Not a type: this compiler control pins the absence of the valid-reader capability while the deferral API evolves.
+/// State: an isolated caller compiles with a deferred document parameter.
+/// Concurrency: none, the compiler checks one caller.
+///
+/// ```compile_fail,E0277
+/// fn reader(_: &impl talkbank_model::ErrorFreeDocument) {}
+/// fn deferred(file: &talkbank_model::validation::DeferredTimingChatFile) {
+///     reader(file);
+/// }
+/// ```
+#[derive(Debug)]
+pub struct DeferredTimingChatFile {
+    document: ChatFile,
+    deferred: DeferredTiming,
+    diagnostics: Vec<ParseError>,
+    rules: crate::RuleSelection,
+    name: OwnedTranscriptName,
+}
+
+impl DeferredTimingChatFile {
+    pub(super) const fn new(
+        document: ChatFile,
+        deferred: DeferredTiming,
+        diagnostics: Vec<ParseError>,
+        rules: crate::RuleSelection,
+        name: OwnedTranscriptName,
+    ) -> Self {
+        Self {
+            document,
+            deferred,
+            diagnostics,
+            rules,
+            name,
+        }
+    }
+
+    /// Inspect the admitted structure without mutation authority.
+    #[must_use]
+    pub const fn document(&self) -> &ChatFile {
+        &self.document
+    }
+
+    /// The obligations this admission deferred.
+    #[must_use]
+    pub const fn deferred_timing(&self) -> &DeferredTiming {
+        &self.deferred
+    }
+
+    /// Warnings from this admission.
+    #[must_use]
+    pub fn diagnostics(&self) -> &[ParseError] {
+        &self.diagnostics
+    }
+
+    /// The rules the admission ran.
+    #[must_use]
+    pub const fn rules(&self) -> crate::RuleSelection {
+        self.rules
+    }
+
+    /// Transcript identity used by the admission.
+    #[must_use]
+    pub fn name(&self) -> TranscriptName<'_> {
+        self.name.borrow()
+    }
+}
+
+mod deferred_sealed {
+    pub trait Sealed {}
+}
+
+/// Read capability of a document admitted by complete validation, save for
+/// the timing requirements it defers ([`DeferredTiming`]).
+///
+/// Every [`crate::ErrorFreeDocument`] (a valid document) is one, deferring
+/// nothing; a [`DeferredTimingChatFile`] is one deferring its obligations.
+/// Sealed, so no other owner can claim either. A transform that can discharge
+/// deferred timing (the structural merge) reads its inputs through this, and
+/// a transform that cannot keeps requiring [`crate::ErrorFreeDocument`].
+pub trait DeferredTimingDocument: deferred_sealed::Sealed {
+    /// Lend the document with its obligations, read-only, while this owner
+    /// stays borrowed. The two come from one admission and travel together.
+    fn deferred_timing_ref(&self) -> DeferredTimingChatRef<'_>;
+}
+
+impl<T: crate::ErrorFreeDocument> deferred_sealed::Sealed for T {}
+
+/// A valid document defers nothing.
+impl<T: crate::ErrorFreeDocument> DeferredTimingDocument for T {
+    fn deferred_timing_ref(&self) -> DeferredTimingChatRef<'_> {
+        DeferredTimingChatRef {
+            document: crate::ErrorFreeDocument::document(self),
+            deferred: &NOTHING_DEFERRED,
+        }
+    }
+}
+
+impl deferred_sealed::Sealed for DeferredTimingChatFile {}
+
+impl DeferredTimingDocument for DeferredTimingChatFile {
+    fn deferred_timing_ref(&self) -> DeferredTimingChatRef<'_> {
+        DeferredTimingChatRef {
+            document: &self.document,
+            deferred: &self.deferred,
+        }
+    }
+}
+
+/// A borrowed [`DeferredTimingDocument`]: a document and the obligations its
+/// admission deferred, lent together by their owner. Only
+/// [`DeferredTimingDocument::deferred_timing_ref`] makes one.
+#[derive(Clone, Copy, Debug)]
+pub struct DeferredTimingChatRef<'file> {
+    document: &'file ChatFile,
+    deferred: &'file DeferredTiming,
+}
+
+impl<'file> DeferredTimingChatRef<'file> {
+    /// The document, for the owner's whole borrow.
+    #[must_use]
+    pub const fn document(self) -> &'file ChatFile {
+        self.document
+    }
+
+    /// The obligations its admission deferred (empty for a valid document).
+    #[must_use]
+    pub const fn deferred_timing(self) -> &'file DeferredTiming {
+        self.deferred
+    }
+}
+
+impl deferred_sealed::Sealed for DeferredTimingChatRef<'_> {}
+
+/// A lent document lends itself again, so a caller holding either kind of
+/// owner can pass one borrowed value.
+impl DeferredTimingDocument for DeferredTimingChatRef<'_> {
+    fn deferred_timing_ref(&self) -> DeferredTimingChatRef<'_> {
+        *self
+    }
+}
+
+impl std::ops::Deref for DeferredTimingChatRef<'_> {
+    type Target = ChatFile;
+    fn deref(&self) -> &ChatFile {
+        self.document
+    }
 }

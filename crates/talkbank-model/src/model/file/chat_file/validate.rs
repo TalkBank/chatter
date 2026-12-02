@@ -19,48 +19,103 @@ mod declarations;
 mod media_name;
 mod media_timing;
 use declarations::{LanguageMembership, TierLanguageScan, check_id_consistency};
-use media_timing::{MediaHeaders, report_missing_media_timing};
+use media_timing::{MediaHeaders, MediaLinkage, report_missing_media_timing};
 
-/// What the check sequence does with a linked-media declaration that has no
-/// timing evidence (the E544 condition), and what it hands back for it.
+use crate::validation::temporal::SpeakerTimingFindings;
+
+/// What the check sequence does with the file's timing requirements, and what
+/// it hands back for them: a linked-media declaration with no timing evidence
+/// (the E544 condition) and the speaker timing findings (E362 document order,
+/// E701, E704).
 ///
 /// The phase is a type, so each caller receives exactly what its phase
-/// produces: complete validation reports E544 and returns nothing, while
-/// timing regeneration reports nothing and returns the declaration as an
-/// outstanding obligation. Neither can drop the other's result.
-trait MediaTimingPhase {
+/// produces, and a finding is either reported or handed back, never both and
+/// never neither:
+///
+/// | phase | E544 condition | speaker timing findings | returns |
+/// | --- | --- | --- | --- |
+/// | [`CompleteTiming`] | reported | reported | nothing |
+/// | [`RegeneratingTiming`] | handed back | reported | the declaration |
+/// | [`DeferringTiming`] | handed back | handed back | both, as [`DeferredTiming`] |
+///
+/// [`DeferredTiming`]: crate::validation::DeferredTiming
+trait TimingPhase {
     /// What the check sequence returns under this phase.
     type Outcome;
-    /// Settle the E544 observation: `untimed` is the declaration's span when
-    /// linked media has no timing evidence. `errors` is the sequence's own
-    /// sink, so a finding cannot go anywhere else.
-    fn settle(self, untimed: Option<crate::Location>, errors: &impl ErrorSink) -> Self::Outcome;
+    /// Settle the file's timing observations. `media` is the media linkage
+    /// disposition (its contradictions, E552 and E752, are reported by every
+    /// phase); `speaker_timing` is the one walk's findings; `precodes`
+    /// reports the precode findings at their fixed place in the sequence.
+    /// `errors` is the sequence's own sink, so a finding cannot go anywhere
+    /// else.
+    fn settle(
+        self,
+        media: MediaLinkage<'_>,
+        speaker_timing: SpeakerTimingFindings,
+        errors: &impl ErrorSink,
+        precodes: impl FnOnce(),
+    ) -> Self::Outcome;
 }
 
-/// Complete admission: an untimed linked-media declaration is E544.
-struct CompleteMediaTiming;
+/// Complete admission: every timing requirement is a finding.
+struct CompleteTiming;
 
-impl MediaTimingPhase for CompleteMediaTiming {
+impl TimingPhase for CompleteTiming {
     type Outcome = ();
-    fn settle(self, untimed: Option<crate::Location>, errors: &impl ErrorSink) {
-        if let Some(location) = untimed {
-            report_missing_media_timing(location, errors);
-        }
+    fn settle(
+        self,
+        media: MediaLinkage<'_>,
+        speaker_timing: SpeakerTimingFindings,
+        errors: &impl ErrorSink,
+        precodes: impl FnOnce(),
+    ) {
+        speaker_timing.report(errors, || {
+            if let Some(location) = media.untimed_declaration(errors) {
+                report_missing_media_timing(location, errors);
+            }
+            precodes();
+        });
     }
 }
 
 /// Timing regeneration: the declaration is an obligation, not an error.
-struct RegeneratingMediaTiming;
+/// Speaker timing is reported, since regeneration does not touch it.
+struct RegeneratingTiming;
 
-impl MediaTimingPhase for RegeneratingMediaTiming {
+impl TimingPhase for RegeneratingTiming {
     type Outcome = Option<crate::Location>;
-    /// Reports nothing: the declaration is handed back, not judged.
     fn settle(
         self,
-        untimed: Option<crate::Location>,
-        _errors: &impl ErrorSink,
+        media: MediaLinkage<'_>,
+        speaker_timing: SpeakerTimingFindings,
+        errors: &impl ErrorSink,
+        precodes: impl FnOnce(),
     ) -> Option<crate::Location> {
-        untimed
+        speaker_timing.report(errors, || {
+            let untimed = media.untimed_declaration(errors);
+            precodes();
+            untimed
+        })
+    }
+}
+
+/// Deferral to a successor transform (a structural merge): the untimed
+/// declaration and every speaker timing finding are obligations the
+/// successor discharges before its own complete validation.
+struct DeferringTiming;
+
+impl TimingPhase for DeferringTiming {
+    type Outcome = crate::validation::DeferredTiming;
+    fn settle(
+        self,
+        media: MediaLinkage<'_>,
+        speaker_timing: SpeakerTimingFindings,
+        errors: &impl ErrorSink,
+        precodes: impl FnOnce(),
+    ) -> crate::validation::DeferredTiming {
+        let untimed = media.untimed_declaration(errors);
+        precodes();
+        crate::validation::DeferredTiming::new(untimed, speaker_timing.into_findings())
     }
 }
 
@@ -162,7 +217,7 @@ impl<'source> FileValidation<'source> {
 /// Callers differ only in which [`RuleSelection`] built the `context` and in
 /// `utterances`, how each utterance is validated; there is one place to add a
 /// file-level check, so no two entry points can run different checks.
-fn run_validation_checks<P: MediaTimingPhase>(
+fn run_validation_checks<P: TimingPhase>(
     scope: FileValidation<'_>,
     errors: &impl crate::ErrorSink,
     name: TranscriptName<'_>,
@@ -192,32 +247,29 @@ fn run_validation_checks<P: MediaTimingPhase>(
 
 impl ReportedHeaders<'_> {
     /// Consume the header scope to settle the remaining document-wide rules.
-    fn finish_document_checks<P: MediaTimingPhase>(
+    fn finish_document_checks<P: TimingPhase>(
         self,
         timing: P,
         errors: &impl ErrorSink,
     ) -> P::Outcome {
-        // Bind each independent rule to this file's header and turn evidence.
-        // Terminal inversions report as the pass ends. Linkage, precodes, and
-        // speaker timing consume their retained findings in that order.
+        // Bind each independent rule to this file's header and turn evidence,
+        // all observed in the one speaker timing walk. The phase settles the
+        // media linkage and speaker timing observations, reporting precodes
+        // at their fixed place.
         let mut media = self.media.timing_scan();
         let mut precodes = self.language_membership.as_ref().map(TierLanguageScan::new);
-        let timing_findings = crate::validation::temporal::observe_temporal_constraints(
-            self.file,
-            errors,
-            |utterance| {
+        let speaker_timing =
+            crate::validation::temporal::observe_temporal_constraints(self.file, |utterance| {
                 media.observe(utterance);
                 if let Some(precodes) = &mut precodes {
                     precodes.observe(utterance);
                 }
-            },
-        );
-        let outcome = media.settle(timing, errors);
-        if let Some(precodes) = precodes {
-            precodes.report(errors);
-        }
-        timing_findings.report(errors);
-        outcome
+            });
+        timing.settle(media.finish(), speaker_timing, errors, || {
+            if let Some(precodes) = precodes {
+                precodes.report(errors);
+            }
+        })
     }
 }
 
@@ -413,7 +465,7 @@ impl ChatFile {
             FileValidation::from_file(self, rules, end),
             errors,
             name,
-            CompleteMediaTiming,
+            CompleteTiming,
             UtterancePass::AsTheyStand,
         );
     }
@@ -422,7 +474,7 @@ impl ChatFile {
     /// just aligned, reporting each utterance with its carried Phon findings,
     /// under a rule selection and a media-timing phase. The one validation
     /// behind every validity proof, and behind every alignment report.
-    fn validate_aligned<P: MediaTimingPhase>(
+    fn validate_aligned<P: TimingPhase>(
         &self,
         phon: AlignedPhon,
         rules: RuleSelection,
@@ -451,7 +503,7 @@ impl ChatFile {
         end: DocumentEnd,
     ) {
         let phon = align_utterances(self, |_| {});
-        self.validate_aligned(phon, rules, errors, name, CompleteMediaTiming, end);
+        self.validate_aligned(phon, rules, errors, name, CompleteTiming, end);
     }
 
     /// Complete validation of an aligned file for a validity proof.
@@ -463,7 +515,7 @@ impl ChatFile {
         name: TranscriptName<'_>,
         end: DocumentEnd,
     ) {
-        self.validate_aligned(phon.phon, rules, errors, name, CompleteMediaTiming, end);
+        self.validate_aligned(phon.phon, rules, errors, name, CompleteTiming, end);
     }
 
     /// Report every diagnostic under a [`ReportCoverage`](crate::validation::ReportCoverage):
@@ -526,8 +578,23 @@ impl ChatFile {
             RuleSelection::new(),
             errors,
             name,
-            RegeneratingMediaTiming,
+            RegeneratingTiming,
             end,
         )
+    }
+
+    /// The deferral phase runs the complete rule set over an aligned file,
+    /// but returns its timing requirements (an untimed linked-media
+    /// declaration, the speaker timing findings) as obligations for a
+    /// successor transform instead of reporting them.
+    pub(crate) fn validate_deferring_timing(
+        &self,
+        phon: AlignedUtterances,
+        rules: RuleSelection,
+        errors: &impl crate::ErrorSink,
+        name: TranscriptName<'_>,
+        end: DocumentEnd,
+    ) -> crate::validation::DeferredTiming {
+        self.validate_aligned(phon.phon, rules, errors, name, DeferringTiming, end)
     }
 }

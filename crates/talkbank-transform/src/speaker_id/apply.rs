@@ -50,7 +50,9 @@ pub fn apply_mapping_chat(
     chat: &impl ErrorFreeDocument,
     mapping: &MappingSpec,
 ) -> Result<String, SpeakerIdError> {
-    let input = crate::speaker_headers::SpeakerRewriteInput::admit(chat)?;
+    let input = crate::speaker_headers::SpeakerRewriteInput::admit(
+        talkbank_model::validation::DeferredTimingDocument::deferred_timing_ref(chat),
+    )?;
     let mapping = AdmittedMapping::admit(input, mapping)?;
     let relabeled = chat
         .validate_successor(relabel(mapping), &NullErrorSink)

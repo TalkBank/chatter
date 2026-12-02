@@ -449,7 +449,9 @@ pub fn rediarize(
     contested_at: Option<ContestedThreshold>,
     errors: &impl talkbank_model::ErrorSink,
 ) -> Result<(ValidChatFile, RediarizeOutcome), PipelineError> {
-    let input = crate::speaker_headers::SpeakerRewriteInput::admit(chat)?;
+    let input = crate::speaker_headers::SpeakerRewriteInput::admit(
+        talkbank_model::validation::DeferredTimingDocument::deferred_timing_ref(chat),
+    )?;
     let (rewritten, outcome) = rediarize_admitted(input, timeline, contested_at);
     Ok((chat.validate_successor(rewritten, errors)?, outcome))
 }

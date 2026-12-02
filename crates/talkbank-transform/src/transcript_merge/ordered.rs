@@ -10,7 +10,7 @@
 use super::draft_order::Ambiguity;
 use super::receipt::{
     BulletPreservation, DependentTierPreservation, GuessBasis, InsertedUtterance, OrderDecision,
-    OrderGuess, OutputUtterance, RetainedUtterance, SourcePosition, TimedAnchor, UntimedRun,
+    OutputUtterance, PendingGuess, RetainedUtterance, SourcePosition, TimedAnchor, UntimedRun,
 };
 use super::*;
 use std::collections::{VecDeque, vec_deque::IntoIter};
@@ -488,28 +488,23 @@ impl Next {
 /// One frontier outcome: the source that advances and, when the record must
 /// say so, the decision about the donor frontier utterance that it rests on.
 /// Every recorded decision concerns the donor frontier, which stays the
-/// frontier until it is emitted, so it is held until then.
-struct Step {
-    next: Next,
-    donor_decision: Option<OrderDecision>,
-}
-
-impl Step {
+/// frontier until it is emitted, so assembly holds it until then.
+enum Step {
     /// An outcome the sources and the output already show.
-    const fn evident(next: Next) -> Self {
-        Self {
-            next,
-            donor_decision: None,
-        }
-    }
-
-    /// The reference first by a guess about the donor frontier.
-    fn guessed(guess: OrderGuess) -> Self {
-        Self {
-            next: Next::Reference,
-            donor_decision: Some(OrderDecision::Guess(guess)),
-        }
-    }
+    Evident(Next),
+    /// Decided by the timed gem exterior policy about the donor frontier.
+    GemExterior {
+        /// The source that advances: the donor before the gem, the reference
+        /// (its marker) before a donor after the gem.
+        next: Next,
+        /// The rule's record, held for the donor utterance.
+        placement: GemExteriorPlacement,
+    },
+    /// The reference frontier utterance first, by a guess about the donor
+    /// frontier. Always advances the reference, so the guess becomes a
+    /// record only when that emission gives the reference its output
+    /// position.
+    Guessed(PendingGuess),
 }
 
 impl AdmittedMerge {
@@ -526,19 +521,19 @@ impl AdmittedMerge {
         let placement = *placement;
         let (reference, donor) = match (reference.events.peek(), donor.events.peek()) {
             (None, None) => return Ok(None),
-            (Some(_), None) => return Ok(Some(Step::evident(Next::Reference))),
-            (None, Some(_)) => return Ok(Some(Step::evident(Next::Donor))),
+            (Some(_), None) => return Ok(Some(Step::Evident(Next::Reference))),
+            (None, Some(_)) => return Ok(Some(Step::Evident(Next::Donor))),
             (Some(reference), Some(donor)) => (reference, donor),
         };
         Ok(Some(match (reference, donor) {
             // End belongs after the donor's remaining source events.
-            (SourceEvent::End(_), _) => Step::evident(Next::Donor),
-            (SourceEvent::Header(_), _) => Step::evident(Next::Reference),
+            (SourceEvent::End(_), _) => Step::Evident(Next::Donor),
+            (SourceEvent::Header(_), _) => Step::Evident(Next::Reference),
             (SourceEvent::Section(_), SourceEvent::Header(_) | SourceEvent::End(_)) => {
-                Step::evident(Next::Donor)
+                Step::Evident(Next::Donor)
             }
             (SourceEvent::Section(reference), SourceEvent::Section(donor)) => {
-                Step::evident(Next::by_reference(match placement {
+                Step::Evident(Next::by_reference(match placement {
                     Placement::Timed => reference.precedes_section(donor)?,
                     Placement::SourceOrder => reference
                         .order
@@ -556,16 +551,16 @@ impl AdmittedMerge {
                     (None, _) | (Some(_), SourcePosition::Untimed(_)) => None,
                 };
                 match placed {
-                    Some(placement) => Step {
+                    Some(placement) => Step::GemExterior {
                         next: match placement.exterior {
                             // Before the gem: the donor precedes its `@Bg`.
                             GemExterior::Before => Next::Donor,
                             // After the gem: its `@Eg` precedes the donor.
                             GemExterior::After => Next::Reference,
                         },
-                        donor_decision: Some(OrderDecision::GemExterior(placement)),
+                        placement,
                     },
-                    None => Step::evident(Next::by_reference(match placement {
+                    None => Step::Evident(Next::by_reference(match placement {
                         Placement::Timed => header.precedes(utterance)?,
                         Placement::SourceOrder => header
                             .order
@@ -575,7 +570,7 @@ impl AdmittedMerge {
                 }
             }
             (SourceEvent::Utterance(utterance), SourceEvent::Section(header)) => {
-                Step::evident(Next::by_donor(match placement {
+                Step::Evident(Next::by_donor(match placement {
                     Placement::Timed => header.precedes(utterance)?,
                     Placement::SourceOrder => header
                         .order
@@ -584,7 +579,7 @@ impl AdmittedMerge {
                 }))
             }
             (SourceEvent::Utterance(_), SourceEvent::Header(_) | SourceEvent::End(_)) => {
-                Step::evident(Next::Donor)
+                Step::Evident(Next::Donor)
             }
             (SourceEvent::Utterance(reference), SourceEvent::Utterance(donor)) => {
                 order_utterances(placement, relative_order.as_ref(), reference, donor)?
@@ -619,41 +614,85 @@ fn order_utterances(
         (Some(_) | None, Some(_) | None) => None,
     };
     let guess_tie = |start_ms| {
-        Step::guessed(OrderGuess {
+        Step::Guessed(PendingGuess {
             reference: reference.origin,
+            donor: donor.origin,
             basis: GuessBasis::EqualStart { start_ms },
         })
     };
     Ok(match (placement, attested, tie) {
         // Timed admission gave both a start; distinct starts order them.
         (Placement::Timed, _, Some(start_ms)) => guess_tie(start_ms),
-        (Placement::Timed, _, None) => Step::evident(if reference.start() < donor.start() {
+        (Placement::Timed, _, None) => Step::Evident(if reference.start() < donor.start() {
             Next::Reference
         } else {
             Next::Donor
         }),
-        (Placement::SourceOrder, Some(attested), _) => Step::evident(Next::by_reference(attested)),
+        (Placement::SourceOrder, Some(attested), _) => Step::Evident(Next::by_reference(attested)),
         (Placement::SourceOrder, None, Some(start_ms)) => guess_tie(start_ms),
-        (Placement::SourceOrder, None, None) => Step::evident(Next::by_reference(
+        (Placement::SourceOrder, None, None) => Step::Evident(Next::by_reference(
             reference
                 .order
                 .precedes(&donor.order)
-                .ok_or(FrontierRefusal::Ambiguous(Ambiguity::Utterances {
-                    donor: donor.origin,
-                    guess: Box::new(OrderGuess {
+                .ok_or(FrontierRefusal::Ambiguous(Ambiguity::Utterances(Box::new(
+                    PendingGuess {
                         reference: reference.origin,
+                        donor: donor.origin,
                         basis: GuessBasis::UnresolvedBounds {
                             reference: reference.position,
                             donor: donor.position,
                         },
-                    }),
-                }))?,
+                    },
+                ))))?,
         )),
     })
 }
 
 impl AdmittedMerge {
-    fn assemble<R>(mut self) -> Result<MergeDraft<R>, MergeError> {
+    /// Emit the reference frontier event. For an utterance, also push its
+    /// retained output and return its File 1 ordinal with the output
+    /// position it now has; a header returns nothing.
+    fn emit_reference<R>(
+        &mut self,
+        lines: &mut Vec<Line>,
+        outputs: &mut Vec<OutputUtterance<R>>,
+    ) -> Option<(ReferenceIdx, OutputIdx)> {
+        let (reference, ()) = self.reference.emit(lines)?;
+        let output = OutputIdx(UtteranceIdx::new(outputs.len()));
+        outputs.push(OutputUtterance::Retained(RetainedUtterance {
+            reference,
+            terminal_bullet: BulletPreservation::Source,
+        }));
+        Some((reference, output))
+    }
+
+    /// Emit the `next` source's frontier event. A donor utterance takes the
+    /// decisions held for it in `donor_decisions`.
+    fn emit<R>(
+        &mut self,
+        next: Next,
+        lines: &mut Vec<Line>,
+        outputs: &mut Vec<OutputUtterance<R>>,
+        donor_decisions: &mut Vec<OrderDecision>,
+    ) {
+        match next {
+            Next::Reference => {
+                self.emit_reference(lines, outputs);
+            }
+            Next::Donor => {
+                if let Some((donor, dependent_tiers)) = self.donor.emit(lines) {
+                    outputs.push(OutputUtterance::Inserted(InsertedUtterance {
+                        donor,
+                        dependent_tiers,
+                        terminal_bullet: BulletPreservation::Source,
+                        order: std::mem::take(donor_decisions),
+                    }));
+                }
+            }
+        }
+    }
+
+    fn assemble<R>(mut self) -> Result<Assembled<R>, MergeError> {
         let mut lines = Vec::new();
         let mut outputs: Vec<OutputUtterance<R>> = Vec::new();
         let mut draft_order_reviews = Vec::new();
@@ -667,7 +706,7 @@ impl AdmittedMerge {
                 Err(FrontierRefusal::Fatal(error)) => return Err(error),
                 Err(FrontierRefusal::Ambiguous(ambiguity)) => {
                     match self.draft_order.resolve(ambiguity)? {
-                        Ambiguity::Utterances { guess, .. } => Step::guessed(*guess),
+                        Ambiguity::Utterances(guess) => Step::Guessed(*guess),
                         Ambiguity::Section(reason) => {
                             draft_order_reviews.push(DraftOrderReview {
                                 // The boundary before the output the next
@@ -677,30 +716,30 @@ impl AdmittedMerge {
                                 ),
                                 reason,
                             });
-                            Step::evident(Next::Reference)
+                            Step::Evident(Next::Reference)
                         }
                     }
                 }
             };
-            donor_decisions.extend(step.donor_decision);
-            match step.next {
-                Next::Reference => {
-                    if let Some((reference, ())) = self.reference.emit(&mut lines) {
-                        outputs.push(OutputUtterance::Retained(RetainedUtterance {
-                            reference,
-                            terminal_bullet: BulletPreservation::Source,
-                        }));
-                    }
+            match step {
+                Step::Evident(next) => {
+                    self.emit(next, &mut lines, &mut outputs, &mut donor_decisions);
                 }
-                Next::Donor => {
-                    if let Some((donor, dependent_tiers)) = self.donor.emit(&mut lines) {
-                        outputs.push(OutputUtterance::Inserted(InsertedUtterance {
-                            donor,
-                            dependent_tiers,
-                            terminal_bullet: BulletPreservation::Source,
-                            order: std::mem::take(&mut donor_decisions),
-                        }));
-                    }
+                Step::GemExterior { next, placement } => {
+                    donor_decisions.push(OrderDecision::GemExterior(placement));
+                    self.emit(next, &mut lines, &mut outputs, &mut donor_decisions);
+                }
+                Step::Guessed(guess) => {
+                    // A guess is made only between two utterance frontiers
+                    // (`order_utterances`) and advances the reference, so this
+                    // emission is the reference utterance it names. Were the
+                    // frontier anything else, the guess could not be recorded
+                    // truthfully, so the pair is refused rather than dropped.
+                    let Some((reference, output)) = self.emit_reference(&mut lines, &mut outputs)
+                    else {
+                        return Err(guess.refused());
+                    };
+                    donor_decisions.push(OrderDecision::Guess(guess.placed(reference, output)));
                 }
             }
         }
@@ -715,14 +754,12 @@ impl AdmittedMerge {
         }
         // Validation is the draft's own transition (`MergeDraft::validate`), so a
         // caller may repair timing between assembly and validation.
-        Ok(MergeDraft {
+        Ok(Assembled {
             file: ChatFile::new(lines),
-            receipt: Receipt {
-                utterances: outputs,
-                reference_fates: self.reference_fates,
-                donor_fates: self.donor_fates,
-                draft_order_reviews,
-            },
+            utterances: outputs,
+            reference_fates: self.reference_fates,
+            donor_fates: self.donor_fates,
+            draft_order_reviews,
         })
     }
 }
@@ -812,7 +849,7 @@ pub(super) fn merge<R>(
     mut additions: OpeningAdditions,
     placement: Placement,
     selection: Option<&SourceBoundDonorSelection<'_>>,
-) -> Result<MergeDraft<R>, MergeError> {
+) -> Result<Assembled<R>, MergeError> {
     let retained = |speaker: &SpeakerCode| retain.contains(speaker);
     // Where donor opening metadata joins the reference: before the first body
     // line, or before `@End` when the reference has no body (a header-only
