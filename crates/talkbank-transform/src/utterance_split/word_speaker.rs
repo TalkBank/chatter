@@ -4,7 +4,7 @@ use talkbank_model::alignment::{
     CompleteWorTimingSlot, CompleteWorTimings, WorTimingBinding, WorTimingCorrespondence,
     WorTimingSequence, assess_wor_timing_sequence, bind_wor_timing, corroborate_wor_timing,
 };
-use talkbank_model::model::{Bullet, Utterance};
+use talkbank_model::model::Utterance;
 
 use super::content_groups::ContentItemGroups;
 use super::source_slots::SplitSourceSlots;
@@ -42,6 +42,19 @@ pub enum WordSpeakerSplitRefusal {
     IncompleteWordTiming {
         /// Exhaustive issues retained from the source timing admission.
         issues: Vec<talkbank_model::alignment::WorTimingSequenceIssue>,
+    },
+    /// A complete word interval that is not positive. Unreachable: a slot
+    /// is complete only after the `%wor` sequence assessment found its
+    /// interval positive, which its type does not yet carry (a recorded
+    /// follow-up would make it a `MediaTiming` and delete this variant).
+    /// Named rather than folded into [`Self::UncoveredWord`], which it is
+    /// not.
+    #[error("source word {slot} has non-positive timing: {reason}")]
+    NonPositiveWord {
+        /// Source word whose interval did not admit.
+        slot: usize,
+        /// Why its offsets are not an interval.
+        reason: talkbank_model::model::NonPositiveTiming,
     },
     /// An uncovered word cannot inherit a nearby or previous track.
     #[error("no diarization turn overlaps source word {slot}")]
@@ -350,12 +363,10 @@ fn measure_word_ownership(
     timeline: &DiarizationTimeline,
 ) -> Result<TrackOwnership, WordSpeakerSplitRefusal> {
     let timing = word.timing();
-    let measured = Bullet::new(
-        talkbank_model::Location::Unlocated,
-        timing.start().get(),
-        timing.end().get(),
-    );
-    let held = TrackOwnership::of(&measured, timeline)
+    let measured =
+        talkbank_model::model::MediaTiming::try_new(timing.start().get(), timing.end().get())
+            .map_err(|reason| WordSpeakerSplitRefusal::NonPositiveWord { slot, reason })?;
+    let held = TrackOwnership::of(measured, timeline)
         .ok_or(WordSpeakerSplitRefusal::UncoveredWord { slot })?;
     if let [(_, lead), (_, runner_up), ..] = held.shares()
         && lead == runner_up

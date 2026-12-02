@@ -60,7 +60,7 @@
 
 use super::{DonorIdx, GemExteriorPlacement, MergeOrigin, OutputIdx, ReferenceIdx};
 use std::num::NonZeroUsize;
-use talkbank_model::model::{MediaTiming, NonEmptyVec};
+use talkbank_model::model::{MediaTiming, NonEmptyVec, WrittenTiming};
 use talkbank_model::validation::SpeakerTimingFinding;
 
 /// A caller's own reason for a bullet edit, for the timing decisions only the
@@ -141,7 +141,7 @@ pub enum StoredReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalBulletOutcome {
     /// The bullet now carries this timing, different from the assembled one.
-    Replaced(MediaTiming),
+    Replaced(WrittenTiming),
     /// The bullet was removed; the utterance's line and words stay.
     Withdrawn,
 }
@@ -165,7 +165,7 @@ impl TerminalBulletOutcome {
 /// [`OutputUtterance`] it describes, which names the output and its origin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BulletEdit<R = NoCallerReason> {
-    pub(super) assembled: MediaTiming,
+    pub(super) assembled: WrittenTiming,
     pub(super) outcome: TerminalBulletOutcome,
     pub(super) reasons: NonEmptyVec<BulletEditReason<R>>,
 }
@@ -173,7 +173,7 @@ pub struct BulletEdit<R = NoCallerReason> {
 impl<R> BulletEdit<R> {
     /// The timing the merge assembled, which is the source's, before any edit.
     #[must_use]
-    pub fn assembled(&self) -> MediaTiming {
+    pub fn assembled(&self) -> WrittenTiming {
         self.assembled
     }
 
@@ -228,11 +228,16 @@ pub enum BulletPreservation<R = NoCallerReason> {
     Edited(BulletEdit<R>),
 }
 
-/// A timed utterance bounding a run of untimed ones in its own source.
+/// A timed utterance bounding a run of untimed ones in its own source: the
+/// utterance and the interval its end-of-line bullet was admitted as.
+///
+/// One value carries both ends of the interval, so the merge's source walk
+/// keeps the previous timed utterance as one `Option<TimedAnchor>` rather
+/// than a start and an end held in two options that must be set together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimedAnchor<I> {
     pub(super) utterance: I,
-    pub(super) start_ms: u64,
+    pub(super) timing: MediaTiming,
 }
 
 impl<I: Copy> TimedAnchor<I> {
@@ -242,10 +247,16 @@ impl<I: Copy> TimedAnchor<I> {
         self.utterance
     }
 
-    /// Its recorded start, in milliseconds.
+    /// Its admitted end-of-line interval.
+    #[must_use]
+    pub fn timing(&self) -> MediaTiming {
+        self.timing
+    }
+
+    /// Its recorded start, in milliseconds: `self.timing().start_ms()`.
     #[must_use]
     pub fn start_ms(&self) -> u64 {
-        self.start_ms
+        self.timing.start_ms()
     }
 }
 
@@ -284,7 +295,8 @@ impl<I: Copy> UntimedRun<I> {
 /// What a source said about one utterance's place on the timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourcePosition<I> {
-    /// The utterance carries its own end-of-line bullet, with this timing.
+    /// The utterance carries its own end-of-line bullet, with this timing,
+    /// admitted as a positive interval when the source was read.
     Timed(MediaTiming),
     /// The utterance has no bullet; only its run's anchors bound it.
     Untimed(UntimedRun<I>),
@@ -294,7 +306,7 @@ impl<I> SourcePosition<I> {
     /// The recorded start, for a timed utterance.
     pub(super) fn start(&self) -> Option<u64> {
         match self {
-            Self::Timed(timing) => Some(timing.start_ms),
+            Self::Timed(timing) => Some(timing.start_ms()),
             Self::Untimed(_) => None,
         }
     }

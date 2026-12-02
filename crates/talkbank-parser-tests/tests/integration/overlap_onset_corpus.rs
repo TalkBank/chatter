@@ -306,7 +306,12 @@ fn reference_overlap_onsets_preserve_unpaired_and_wordless_observations() {
             .and_then(talkbank_model::BulletState::as_parsed)
             .expect("reference timing");
         assert_eq!(
-            info.estimate_onset_ms(bullet.timing.start_ms, bullet.timing.end_ms),
+            info.estimate_onset_ms(
+                bullet
+                    .timing
+                    .try_admit()
+                    .expect("positive reference timing")
+            ),
             expected.estimated_onset_ms
         );
         match expected.region {

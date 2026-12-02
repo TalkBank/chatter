@@ -9,11 +9,14 @@ use crate::{ErrorCode, ErrorSink, ParseError};
 
 /// Validate one media bullet's internal timing invariants.
 ///
-/// Currently enforces `start_ms < end_ms` (`E362`). The model retains the
-/// absolute location; source-aware presentation attaches the actual snippet.
+/// Currently enforces `start_ms < end_ms` (`E362`) through
+/// [`crate::model::WrittenTiming::try_admit`], the same admission consumers
+/// use, so "valid" and "admits as a `MediaTiming`" cannot drift apart. The
+/// model retains the absolute location; source-aware presentation attaches
+/// the actual snippet.
 pub(crate) fn check_bullet(bullet: &Bullet, errors: &impl ErrorSink) {
-    // E362: Check start < end
-    if bullet.timing.start_ms >= bullet.timing.end_ms {
+    // E362: the written pair must admit as an interval.
+    if bullet.timing.try_admit().is_err() {
         errors.report(
             ParseError::at_location(
                 ErrorCode::TimestampBackwards,
@@ -33,7 +36,7 @@ pub(crate) fn check_bullet(bullet: &Bullet, errors: &impl ErrorSink) {
 /// Both reversed and zero-duration intervals are `E362`. An absent bullet is
 /// different: untimed words remain legitimate partial alignment.
 pub(crate) fn check_word_interval(bullet: &Bullet, errors: &impl ErrorSink) {
-    if bullet.timing.start_ms >= bullet.timing.end_ms {
+    if bullet.timing.try_admit().is_err() {
         errors.report(
             ParseError::at_location(
                 ErrorCode::TimestampBackwards,

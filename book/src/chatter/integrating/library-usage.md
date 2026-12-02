@@ -245,7 +245,9 @@ unchanged-output admission has no caller-selected policy. Success returns
 `AdmittedSourceChat`, coupling
 original bytes with their immutable model proof; `into_owned` keeps the binding
 across asynchronous storage. No constructor accepts separate text and model
-evidence. `into_product` relinquishes admission authority for recovery work,
+evidence. That coupling is exact for Chatter's own parsers: the parser
+argument is any `DocumentParser`, an open trait, so a parser you write
+yourself is trusted to return the model of the bytes it was given. `into_product` relinquishes admission authority for recovery work,
 and `into_valid_file` relinquishes the original-byte binding before editing.
 The following test recipe demonstrates both source preservation and explicit
 parse refusal through both backends. The malformed sample loses its speaker
@@ -316,6 +318,75 @@ that owner through analysis. `into_owned()` stores the source for later use.
 Applications with an already admitted source/digest record can bind that record
 and the validated model in their own private constructor, reusing their captured
 source digest.
+
+`AdmittedSourceChat::index()` walks the admitted parse once and returns an
+`IndexedSourceChat`, a view borrowing it: every line in document order
+(`lines()`, each an `IndexedLine::Header` or `IndexedLine::Utterance`), a
+span for every header line (`header_lines()`), and for each utterance
+(`utterances()`) its model line (`line()`, a `ModelLineIdx`, which headers
+carry too), its main tier with continuation lines, its retraces, its
+freecodes and its terminal and internal main-tier bullets, each bullet with
+its interval admitted as a `MediaTiming`. Every entry holds its model node
+beside its span (`IndexedHeader::header()`, `IndexedRetrace::node()`,
+`IndexedFreecode::node()`), so a consumer keyed by span never pairs a span
+list with its own walk of the model, and a freecode's code text is
+`IndexedFreecode::code()`, a `&str`. A retrace says whether it is top level
+or nested (`RetraceNesting`), and `IndexedUtterance::selected_media()` is the
+bullet that times the utterance, chosen by the model's own rule. Every span
+is a `SourceText` (a `Span` and the text it covers) with no `Option`, so a
+consumer neither unwraps a location nor re-checks an interval.
+
+The index does not need a valid file, only a parse that recorded no
+recovery. `parse_source_with_parser(parser, source).admit_error_free(sink)`
+returns an `ErrorFreeSourceChat` (the source and its error-free parse, not
+validated), which indexes the same way; it advances to an
+`AdmittedSourceChat` with `admit(name, sink)` or, for a structural merge's
+input, to a `DeferredTimingSourceChat` with
+`admit_deferring_timing(rules, name, sink)`, which keeps its timing
+requirements as obligations (`deferred()`) and also indexes. The three are
+one generic owner, `SourceChat<'s, S>`, at three sealed standings `S`; the
+names above are its aliases, and `source()`, `document()`, `index()`,
+`into_owned()` and `into_source()` are the same methods on all three. E362
+covers terminal and internal main-tier bullets, so the
+`SourceIndexRefusal::NonPositiveBullet` arm is reachable only on the
+unvalidated `ErrorFreeSourceChat`; the other arms name parser defects or a
+defect of error-free admission, which refuses every recovery state
+structurally. See
+[Admitted Timing and the Indexed Source Parse](../../architecture/admitted-timing.md).
+
+```rust,ignore
+let admitted = parse_source_with_parser(&parser, source)
+    .admit(TranscriptName::Anonymous, &sink)?;
+let indexed = admitted.index()?;
+for utterance in indexed.utterances() {
+    let line = utterance.main_tier().text();
+    if let Some(selected) = utterance.selected_media() {
+        let timing = selected.into_inner().timing(); // start < end, by type
+        println!("{line:?} {}..{}", timing.start_ms(), timing.end_ms());
+    }
+    for retrace in utterance.retraces() {
+        if retrace.nesting() == RetraceNesting::TopLevel {
+            println!("retrace at {:?}", retrace.source().span());
+        }
+    }
+}
+
+// A file that parses cleanly but is not (yet) valid, read in document order.
+// Each entry names its own model line; no counter is kept.
+let clean = parse_source_with_parser(&parser, draft).admit_error_free(&sink)?;
+let indexed = clean.index()?;
+for line in indexed.lines() {
+    let at = line.line().get();
+    match line {
+        IndexedLine::Header(header) => println!("{at}: {}", header.source().text()),
+        IndexedLine::Utterance(utterance) => {
+            for freecode in utterance.freecodes() {
+                println!("{at}: code {}", freecode.code());
+            }
+        }
+    }
+}
+```
 
 Choose admission to match the consumer's claim. `ErrorFreeChatFile::admit`
 consumes a `ParseProduct` and establishes error-free, recovery-free parsing,

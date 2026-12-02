@@ -24,8 +24,11 @@
 //! [`ErrorFreeChatFile::admit`], from a parse. It refuses an internal failure,
 //! any Error-severity diagnostic, an unbuildable parse, and a model holding a
 //! recovery node (which would be a backend defect, since every recovery node is
-//! reported as an error). It cannot be skipped: there is no constructor from a
-//! bare [`ChatFile`].
+//! reported as an error). A recovery node is any of: an unreadable line, a
+//! parser's file record, a header or dependent tier that did not parse, a
+//! recorded recovery, and on a main tier an unreadable stretch, a media bullet
+//! kept as rejected source or a freecode with no code text. It cannot be
+//! skipped: there is no constructor from a bare [`ChatFile`].
 //!
 //! Model JSON does not make one. It enters only as a valid transcript, through
 //! [`ValidChatFile::from_json`](crate::validation::ValidChatFile::from_json),
@@ -349,8 +352,10 @@ pub(crate) enum RecoveredSlot {
     PrecedingHeader(usize),
     /// A dependent tier of an utterance, by its position among them.
     DependentTier(usize),
-    /// The main tier of an utterance, which holds a stretch kept as
-    /// unreadable content: a part of the line that did not parse.
+    /// The main tier of an utterance, which holds content kept from
+    /// recovery: a stretch kept as unreadable content, a media bullet kept as
+    /// rejected source, or a freecode with no code text. A part of the line
+    /// that did not parse.
     MainTier,
     /// The whole line did not parse and is kept as written.
     UnreadableLine,
@@ -532,11 +537,16 @@ fn recovery_in_line(line: usize, entry: &Line) -> Option<RecoveredContent> {
                     header_label(header),
                 )
             })
-            // A main tier holding an unreadable stretch did not parse in
-            // part. Without this, JSON holding such an item was admitted and
-            // validated as valid CHAT, since no rule reports the item.
+            // A main tier holding content kept from recovery did not parse
+            // in part: an unreadable stretch (without this, JSON holding one
+            // was admitted and validated as valid CHAT, since no rule
+            // reports the item), a bullet kept as rejected source, or a
+            // freecode with no code text. The last two were refused only
+            // through the parser's own Error report, or later by validation;
+            // refusing them here makes every error-free owner free of them
+            // structurally, so the indexed source parse meets none.
             .or_else(|| {
-                utterance.main.holds_unreadable().then(|| {
+                utterance.main.holds_parser_recovery().then(|| {
                     RecoveredContent::in_line(
                         line,
                         RecoveredSlot::MainTier,
@@ -718,6 +728,30 @@ impl ErrorFreeChatFile<crate::validation::AlignedChatFile> {
         name: crate::model::TranscriptName<'_>,
     ) -> Result<crate::validation::ValidChatFile, crate::validation::ValidationFailure> {
         self.document.validate(rules, errors, name)
+    }
+
+    /// Validate under `rules` for a successor transform (a structural
+    /// merge), keeping the timing requirements as obligations instead of
+    /// findings: the parse route to the admission that
+    /// [`ChatFile::validate_construction_deferring_timing`] gives a
+    /// construction. The same alignment and complete check sequence as
+    /// [`Self::validate`]; only the deferred timing requirements are handed
+    /// back rather than reported, and every other finding refuses.
+    ///
+    /// Unlike the construction route, the parse keeps its parser provenance
+    /// and, for a source-bound parse, its source's end, exactly as
+    /// [`Self::validate`] does.
+    ///
+    /// # Errors
+    /// The validation failure, with the document and every diagnostic.
+    pub fn validate_deferring_timing(
+        self,
+        rules: crate::RuleSelection,
+        errors: &impl crate::ErrorSink,
+        name: crate::model::TranscriptName<'_>,
+    ) -> Result<crate::validation::DeferredTimingChatFile, crate::validation::ValidationFailure>
+    {
+        self.document.validate_deferring(rules, errors, name)
     }
 }
 

@@ -54,8 +54,8 @@ use std::ops::ControlFlow;
 
 use talkbank_model::alignment::helpers::{WordItem, try_walk_words};
 use talkbank_model::model::{
-    BracketedItem, Bullet, Line, MainTier, RetraceContent, RetraceKind, TierContent, Utterance,
-    UtteranceContent,
+    BracketedItem, Bullet, Line, MainTier, NonPositiveTiming, RetraceContent, RetraceKind,
+    TierContent, Utterance, UtteranceContent,
 };
 
 /// Controls which dangling-retrace kinds the join transform handles.
@@ -302,28 +302,36 @@ impl<'a> EligibleJoin<'a> {
         {
             return Err(successor);
         }
-        if join_policy_allows(previous, &successor, scope) {
-            let unioned_bullet = union_bullets(
-                previous
-                    .main
-                    .content
-                    .bullet
-                    .as_ref()
-                    .and_then(talkbank_model::BulletState::as_parsed),
-                successor
-                    .main
-                    .content
-                    .bullet
-                    .as_ref()
-                    .and_then(talkbank_model::BulletState::as_parsed),
-            );
-            Ok(Self {
+        if !join_policy_allows(previous, &successor, scope) {
+            return Err(successor);
+        }
+        let unioned_bullet = union_bullets(
+            previous
+                .main
+                .content
+                .bullet
+                .as_ref()
+                .and_then(talkbank_model::BulletState::as_parsed),
+            successor
+                .main
+                .content
+                .bullet
+                .as_ref()
+                .and_then(talkbank_model::BulletState::as_parsed),
+        );
+        match unioned_bullet {
+            Ok(unioned_bullet) => Ok(Self {
                 previous,
                 successor,
                 unioned_bullet,
-            })
-        } else {
-            Err(successor)
+            }),
+            // Two bullets that are not both intervals have no union: the
+            // pair is left unjoined, as a pair with a rejected bullet is. The
+            // refusal is the return of the successor; no caller records why a
+            // pair stayed apart.
+            Err(NonPositiveTiming::Empty { .. } | NonPositiveTiming::Backward { .. }) => {
+                Err(successor)
+            }
         }
     }
 
@@ -371,19 +379,31 @@ impl<'a> EligibleJoin<'a> {
 
 /// Union two optional main-tier time bullets.
 ///
-/// If both sides carry a bullet, the result spans from U's start to V's end.
-/// If only one side has a bullet, that bullet is kept. If neither has one, the
-/// result is `None`.
-fn union_bullets(u_bullet: Option<&Bullet>, v_bullet: Option<&Bullet>) -> Option<Bullet> {
+/// If both sides carry a bullet, each is admitted as an interval and the
+/// result is their hull
+/// ([`talkbank_model::model::MediaTiming::hull`]): from the earlier start to
+/// the later end, so it is never backward, whatever order the two were
+/// written in. If either is empty or backward, there is no union (the
+/// [`NonPositiveTiming`] says why) and the caller leaves the pair alone. If
+/// only one side has a bullet, that bullet is kept as written. If neither has
+/// one, the result is `None`.
+fn union_bullets(
+    u_bullet: Option<&Bullet>,
+    v_bullet: Option<&Bullet>,
+) -> Result<Option<Bullet>, NonPositiveTiming> {
     match (u_bullet, v_bullet) {
-        (Some(u), Some(v)) => Some(Bullet::new(
-            talkbank_model::Location::Unlocated,
-            u.timing.start_ms,
-            v.timing.end_ms,
-        )),
-        (Some(u), None) => Some(u.clone()),
-        (None, Some(v)) => Some(v.clone()),
-        (None, None) => None,
+        (Some(u), Some(v)) => {
+            let hull = u.timing.try_admit()?.hull(v.timing.try_admit()?);
+            let written = hull.written();
+            Ok(Some(Bullet::new(
+                talkbank_model::Location::Unlocated,
+                written.start_ms,
+                written.end_ms,
+            )))
+        }
+        (Some(u), None) => Ok(Some(u.clone())),
+        (None, Some(v)) => Ok(Some(v.clone())),
+        (None, None) => Ok(None),
     }
 }
 

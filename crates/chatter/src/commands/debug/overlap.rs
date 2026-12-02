@@ -18,7 +18,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use talkbank_model::model::MediaTiming;
+use talkbank_model::model::WrittenTiming;
 use talkbank_model::model::overlaps::{
     BottomId, BottomStatus, Closing, DocumentOrder, EndFault, FileOverlaps, PairingEvidence,
     PointFacts, Region, TopId, TopStatus, UnresolvedBottom, UnresolvedReason, UnresolvedTop,
@@ -312,7 +312,7 @@ impl FileCounts {
 
 /// Whether the bottom's utterance starts no later than the top's ends, and
 /// ends no earlier than the top's starts, within the tolerance.
-fn consistent(top: MediaTiming, bottom: MediaTiming) -> bool {
+fn consistent(top: WrittenTiming, bottom: WrittenTiming) -> bool {
     bottom.start_ms <= top.end_ms.saturating_add(TEMPORAL_TOLERANCE_MS)
         && bottom.start_ms.saturating_add(TEMPORAL_TOLERANCE_MS) >= top.start_ms
 }

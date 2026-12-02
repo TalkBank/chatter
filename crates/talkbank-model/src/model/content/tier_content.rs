@@ -21,8 +21,32 @@ use crate::validation::{Validate, ValidationContext};
 use crate::{ErrorCode, ErrorSink, ParseError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::ops::Deref;
+use std::ops::{ControlFlow, Deref};
 use talkbank_derive::{SemanticEq, SpanShift};
+
+/// One media bullet of a main tier, with the role its position gives it.
+///
+/// Yielded by [`TierContent::try_for_each_media_bullet`] in document order:
+/// every [`Self::Internal`] bullet, then the [`Self::Terminal`] one. The role
+/// is a closed pair, so a consumer that treats the two positions differently
+/// matches it rather than comparing a position against the terminal slot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MainTierBullet<'a> {
+    /// A bullet inside the tier's content, at any depth.
+    Internal(&'a BulletState),
+    /// The bullet after the terminator and postcodes.
+    Terminal(&'a BulletState),
+}
+
+impl<'a> MainTierBullet<'a> {
+    /// The bullet, parsed or rejected, whichever position holds it.
+    #[must_use]
+    pub const fn state(self) -> &'a BulletState {
+        match self {
+            Self::Internal(state) | Self::Terminal(state) => state,
+        }
+    }
+}
 
 /// Shared utterance-like content structure.
 ///
@@ -174,16 +198,61 @@ impl TierContent {
     /// Whether any occupied main-tier bullet position contains rejected source.
     #[must_use]
     pub fn has_unparsed_bullets(&self) -> bool {
-        let mut rejected = matches!(self.bullet, Some(BulletState::Unparsed { .. }));
-        crate::alignment::helpers::walk_content(&self.content, None, &mut |item| {
-            if let crate::alignment::helpers::ContentItem::InternalBullet(BulletState::Unparsed {
-                ..
-            }) = item
-            {
-                rejected = true;
-            }
+        let found = self.try_for_each_media_bullet(|bullet| match bullet.state() {
+            BulletState::Unparsed { .. } => ControlFlow::Break(()),
+            BulletState::Parsed(_) => ControlFlow::Continue(()),
         });
-        rejected
+        found.is_break()
+    }
+
+    /// Visit every media bullet of the tier, in document order, with its
+    /// role: each internal bullet, then the terminal one.
+    ///
+    /// The one definition of "the tier's media bullets". Internal bullets are
+    /// found by the content walk with no tier domain
+    /// ([`crate::alignment::helpers::try_walk_content`] with `None`), which
+    /// enters every container: angle groups, quotations, phonological and
+    /// sign groups, and retraces, at any depth. The terminal bullet (after
+    /// the terminator and postcodes) comes last. Rejected bullets are
+    /// visited too ([`BulletState::Unparsed`]); whether one matters is the
+    /// caller's question.
+    ///
+    /// The interval rule (E362), the media-timing search, the indexed source
+    /// parse and [`Self::has_unparsed_bullets`] all read this, so none of
+    /// them can visit a different set of bullets from the others.
+    ///
+    /// Not the same scope as the bullet an utterance is TIMED by
+    /// ([`crate::model::Utterance::selected_media_bullet`]): that selection
+    /// reads only internal bullets directly in the tier's top-level content.
+    ///
+    /// Closure-driven rather than an `Iterator`, deliberately: it reuses the
+    /// content walk itself instead of a second traversal of the tree, so its
+    /// scope is that walk's by construction.
+    pub fn try_for_each_media_bullet<'a, B>(
+        &'a self,
+        mut visit: impl FnMut(MainTierBullet<'a>) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        crate::alignment::helpers::try_walk_content(&self.content, None, &mut |item| {
+            // Only the bullet variant is of interest; every other leaf is
+            // passed over, which is what `if let` says without a catch-all.
+            if let crate::alignment::helpers::ContentItem::InternalBullet(state) = item {
+                visit(MainTierBullet::Internal(state))
+            } else {
+                ControlFlow::Continue(())
+            }
+        })?;
+        match &self.bullet {
+            Some(state) => visit(MainTierBullet::Terminal(state)),
+            None => ControlFlow::Continue(()),
+        }
+    }
+
+    /// [`Self::try_for_each_media_bullet`] for a visitor that never stops.
+    pub fn for_each_media_bullet<'a>(&'a self, mut visit: impl FnMut(MainTierBullet<'a>)) {
+        let ControlFlow::Continue(()) = self.try_for_each_media_bullet(|bullet| {
+            visit(bullet);
+            ControlFlow::<std::convert::Infallible>::Continue(())
+        });
     }
 
     /// Move at most one trailing internal bullet to an unoccupied terminal slot.

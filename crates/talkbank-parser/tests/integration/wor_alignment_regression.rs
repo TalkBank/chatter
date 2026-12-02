@@ -11,12 +11,12 @@
 )]
 
 use talkbank_model::ErrorCollector;
-use talkbank_model::model::{MediaTiming, ParseHealthState, WordCategory};
+use talkbank_model::model::{ParseHealthState, WordCategory, WrittenTiming};
 use talkbank_parser::TreeSitterParser;
 
 /// A word's inline bullet timing. The bullet's source span is real and
 /// fixture-dependent, so it is not part of the comparison.
-fn timing(word: &talkbank_model::model::Word) -> Option<MediaTiming> {
+fn timing(word: &talkbank_model::model::Word) -> Option<WrittenTiming> {
     word.inline_bullet.as_ref().map(|bullet| bullet.timing)
 }
 
@@ -277,7 +277,7 @@ fn parsed_wor_filler_keeps_category_and_timing() {
     assert_eq!(words[0].raw_text(), "&-dt");
     assert_eq!(words[0].cleaned_text(), "dt");
     assert_eq!(words[0].category(), Some(&WordCategory::Filler));
-    assert_eq!(timing(words[0]), Some(MediaTiming::new(0, 120)));
+    assert_eq!(timing(words[0]), Some(WrittenTiming::new(0, 120)));
 }
 
 /// Guards: Timed filler alignment accepts both marked and cleaned word-tier spellings.
@@ -330,7 +330,7 @@ fn alignment_validation_accepts_ocsc_4009_fragment_timing() {
         words[1].category(),
         Some(&WordCategory::PhonologicalFragment)
     );
-    assert_eq!(timing(words[1]), Some(MediaTiming::new(321148, 321368)));
+    assert_eq!(timing(words[1]), Some(WrittenTiming::new(321148, 321368)));
 
     let errors = alignment_errors(file);
     assert!(
@@ -528,7 +528,7 @@ fn alignment_validation_accepts_ocsc_4026_retraced_xxx_timing() {
         .untranscribed_stretches()
         .map(|bullet| bullet.map(|bullet| bullet.timing))
         .collect();
-    assert_eq!(stretches, [Some(MediaTiming::new(944122, 944463))]);
+    assert_eq!(stretches, [Some(WrittenTiming::new(944122, 944463))]);
 
     let errors = alignment_errors(file);
     assert!(

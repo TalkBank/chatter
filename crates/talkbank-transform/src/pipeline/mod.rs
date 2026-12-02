@@ -8,19 +8,25 @@
 mod admission;
 mod convert;
 mod error;
+mod indexed;
 mod io;
 mod normalize;
 mod parse;
 mod validated;
 pub use admission::{ValidatedParseError, parse_validated_with_parser};
 pub use validated::{
-    AdmittedSourceChat, ParsedSourceChat, parse_error_free_validated, parse_source_with_parser,
-    parse_valid,
+    AdmittedSourceChat, DeferredTimingSourceChat, ErrorFreeSourceChat, ParsedSourceChat,
+    SourceChat, Standing, parse_error_free_validated, parse_source_with_parser, parse_valid,
 };
 pub(crate) mod rewrite;
 
 pub use convert::{InternalCause, JsonRefusal, chat_to_json};
 pub use error::PipelineError;
+pub use indexed::{
+    IndexedConstruct, IndexedFreecode, IndexedHeader, IndexedLine, IndexedRetrace,
+    IndexedSourceChat, IndexedUtterance, ModelLineIdx, RetraceNesting, SourceIndexRefusal,
+    SourceText, TimedBullet,
+};
 pub use io::parse_file_and_validate;
 pub use normalize::{NormalizationSource, normalize_chat};
 pub use parse::{

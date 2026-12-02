@@ -33,6 +33,7 @@ mod cache_tests;
 mod concurrent_tests;
 mod e552_message_quality;
 mod generate_schema;
+mod indexed_source;
 mod json_roundtrip_edges;
 mod json_tests;
 mod media_timing;

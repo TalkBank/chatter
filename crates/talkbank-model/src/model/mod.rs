@@ -80,7 +80,7 @@ pub use line_break::canonical_line_breaks;
 pub use non_empty_string::{EmptyText, NonEmptyLiteral, NonEmptyStr, NonEmptyString, RecoveryText};
 pub use non_empty_vec::{EmptyCollection, NonEmptyVec};
 pub use tier_whitespace::TierWhitespace;
-pub use time::MediaTiming;
+pub use time::{MediaTiming, NonPositiveTiming, WrittenTiming};
 pub use unsupported_spelling::UnsupportedSpelling;
 
 // Re-export provenance types
@@ -270,6 +270,7 @@ pub use content::{
     LongFeatureLabel,
     // Main tier structure
     MainTier,
+    MainTierBullet,
     MainTierLocations,
     NonvocalBegin,
     NonvocalEnd,

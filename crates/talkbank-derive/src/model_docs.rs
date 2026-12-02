@@ -97,7 +97,7 @@ impl Documentation {
                     .map(|node| format!("`{}`", node.0.value()))
                     .collect::<Vec<_>>()
                     .join(", ");
-                let grammar = format!("Grammar — {names}.");
+                let grammar = format!("Grammar: {names}.");
                 quote! {
                     #[doc = ""]
                     #[doc = #manual]

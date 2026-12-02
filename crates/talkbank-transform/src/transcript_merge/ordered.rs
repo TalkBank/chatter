@@ -16,6 +16,7 @@ use super::*;
 use std::collections::{VecDeque, vec_deque::IntoIter};
 use std::iter::Peekable;
 use std::num::NonZeroUsize;
+use talkbank_model::model::MediaTiming;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Placement {
@@ -190,8 +191,10 @@ enum PendingEvent<I: SourceSide> {
     Header(HeaderEvent),
     Section {
         header: HeaderEvent,
-        previous_end: Option<u64>,
-        previous_start: Option<u64>,
+        /// The admitted interval of the timed utterance before the section
+        /// marker, if any: its start bounds the marker's order, its end the
+        /// marker's bracket.
+        previous: Option<MediaTiming>,
     },
     Utterance(PendingUtterance<I>),
     End(HeaderEvent),
@@ -208,7 +211,7 @@ struct PendingUtterance<I: SourceSide> {
 enum PendingTiming<I> {
     /// The admitted end-of-line bullet's timing, carried to the frontier so
     /// no later step reads the bullet from the AST again.
-    Timed(talkbank_model::model::MediaTiming),
+    Timed(MediaTiming),
     Untimed {
         /// The timed utterance before the run, if any.
         previous: Option<TimedAnchor<I>>,
@@ -226,8 +229,8 @@ struct OrderedSource<I: SourceSide> {
 
 struct SourceAdmission<I: SourceSide> {
     events: Vec<PendingEvent<I>>,
+    /// The last timed utterance admitted, with its interval.
     previous: Option<TimedAnchor<I>>,
-    previous_end: Option<u64>,
     /// Untimed utterances admitted since the last timed one.
     untimed_run: Option<NonZeroUsize>,
     placement: Placement,
@@ -238,7 +241,6 @@ impl<I: SourceSide> SourceAdmission<I> {
         Self {
             events: Vec::new(),
             previous: None,
-            previous_end: None,
             untimed_run: None,
             placement,
         }
@@ -253,8 +255,7 @@ impl<I: SourceSide> SourceAdmission<I> {
         ) {
             PendingEvent::Section {
                 header,
-                previous_end: self.previous_end,
-                previous_start: self.previous.map(|anchor| anchor.start_ms),
+                previous: self.previous.map(|anchor| anchor.timing),
             }
         } else {
             PendingEvent::Header(header)
@@ -273,17 +274,27 @@ impl<I: SourceSide> SourceAdmission<I> {
                 origin: origin.into(),
             });
         }
+        // The one place a source utterance's end-of-line timing enters the
+        // merge: admitted here as a positive interval, so the timeline walk,
+        // the gem policy and the receipts read a `MediaTiming` and none of
+        // them re-checks its order. A valid input's terminal bullet is
+        // positive (E362), so the refusal is for an input that was not.
         let timing = utterance
             .main
             .content
             .bullet
             .as_ref()
             .and_then(talkbank_model::BulletState::as_parsed)
-            .map(|bullet| bullet.timing);
+            .map(|bullet| bullet.timing.try_admit())
+            .transpose()
+            .map_err(|reason| MergeError::NonPositiveTiming {
+                origin: origin.into(),
+                reason,
+            })?;
         let timing = match (timing, self.placement) {
             (Some(timing), _) => {
                 if let Some(previous) = self.previous
-                    && timing.start_ms < previous.start_ms
+                    && timing.start_ms() < previous.timing.start_ms()
                 {
                     return Err(MergeError::SourceTimelineReversal {
                         previous: previous.utterance.into(),
@@ -292,9 +303,8 @@ impl<I: SourceSide> SourceAdmission<I> {
                 }
                 self.previous = Some(TimedAnchor {
                     utterance: origin,
-                    start_ms: timing.start_ms,
+                    timing,
                 });
-                self.previous_end = Some(timing.end_ms);
                 self.untimed_run = None;
                 PendingTiming::Timed(timing)
             }
@@ -325,40 +335,36 @@ impl<I: SourceSide> SourceAdmission<I> {
 
     fn finish(self) -> OrderedSource<I> {
         let mut events = VecDeque::with_capacity(self.events.len());
-        // Walking backwards, the nearest later timed utterance, the end of
-        // the nearest later timed utterance, and the length of the untimed run
-        // being walked (known from its last member, met first).
+        // Walking backwards, the nearest later timed utterance (with its
+        // interval) and the length of the untimed run being walked (known
+        // from its last member, met first).
         let mut next: Option<TimedAnchor<I>> = None;
-        let mut next_end = None;
         let mut run_length: Option<NonZeroUsize> = None;
         for event in self.events.into_iter().rev() {
-            let next_start = next.map(|anchor| anchor.start_ms);
+            let next_start = next.map(|anchor| anchor.timing.start_ms());
             let admitted = match event {
                 PendingEvent::BoundSection(boundary) => SourceEvent::Section(boundary),
                 PendingEvent::Header(header) => SourceEvent::Header(header),
                 PendingEvent::End(header) => SourceEvent::End(header),
-                PendingEvent::Section {
-                    header,
-                    previous_end,
-                    previous_start,
-                } => SourceEvent::Section(SectionBoundary {
-                    header,
-                    previous_end,
-                    next_start,
-                    order: OrderBounds {
-                        lower: previous_start,
-                        upper: next_start,
-                    },
-                }),
+                PendingEvent::Section { header, previous } => {
+                    SourceEvent::Section(SectionBoundary {
+                        header,
+                        previous_end: previous.map(MediaTiming::end_ms),
+                        next_start,
+                        order: OrderBounds {
+                            lower: previous.map(MediaTiming::start_ms),
+                            upper: next_start,
+                        },
+                    })
+                }
                 PendingEvent::Utterance(pending) => {
                     let (position, order, interval) = match pending.timing {
                         PendingTiming::Timed(timing) => {
-                            let (start, end) = (timing.start_ms, timing.end_ms);
+                            let (start, end) = (timing.start_ms(), timing.end_ms());
                             next = Some(TimedAnchor {
                                 utterance: pending.origin,
-                                start_ms: start,
+                                timing,
                             });
-                            next_end = Some(end);
                             run_length = None;
                             (
                                 SourcePosition::Timed(timing),
@@ -374,7 +380,7 @@ impl<I: SourceSide> SourceAdmission<I> {
                         }
                         PendingTiming::Untimed { previous, place } => {
                             let length = *run_length.get_or_insert(place);
-                            let lower = previous.map(|anchor| anchor.start_ms);
+                            let lower = previous.map(|anchor| anchor.timing.start_ms());
                             (
                                 SourcePosition::Untimed(UntimedRun {
                                     previous,
@@ -387,7 +393,7 @@ impl<I: SourceSide> SourceAdmission<I> {
                                 },
                                 OrderBounds {
                                     lower,
-                                    upper: next_end,
+                                    upper: next.map(|anchor| anchor.timing.end_ms()),
                                 },
                             )
                         }
@@ -552,7 +558,7 @@ impl AdmittedMerge {
                 };
                 match placed {
                     Some(placement) => Step::GemExterior {
-                        next: match placement.exterior {
+                        next: match placement.exterior() {
                             // Before the gem: the donor precedes its `@Bg`.
                             GemExterior::Before => Next::Donor,
                             // After the gem: its `@Eg` precedes the donor.

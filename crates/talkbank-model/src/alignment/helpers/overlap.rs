@@ -21,7 +21,9 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
 use crate::alignment::helpers::{ContentItem, TierDomain, TierWord, walk_content};
-use crate::model::{OverlapIndex, OverlapPointKind, UtteranceContent, Word, WordContent};
+use crate::model::{
+    MediaTiming, OverlapIndex, OverlapPointKind, UtteranceContent, Word, WordContent,
+};
 
 /// A single paired overlap region within an utterance, matched by index.
 ///
@@ -125,15 +127,19 @@ impl OverlapMarkerInfo {
         Some(word_pos as f64 / self.total_words as f64)
     }
 
-    /// Estimate the overlap onset time in milliseconds given the utterance's
-    /// bullet timing.
+    /// Estimate the overlap onset time in milliseconds within the
+    /// utterance's admitted interval.
     ///
-    /// Linearly interpolates: `start + fraction * (end - start)`.
+    /// Linearly interpolates: `start + fraction * duration`. The interval is
+    /// a [`MediaTiming`], so its duration is positive by construction: a
+    /// caller holding a bullet as written admits it first
+    /// ([`crate::model::WrittenTiming::try_admit`]) rather than this function
+    /// clamping a backward one to zero length.
     #[must_use]
-    pub fn estimate_onset_ms(&self, utt_start_ms: u64, utt_end_ms: u64) -> Option<u64> {
+    pub fn estimate_onset_ms(&self, utterance: MediaTiming) -> Option<u64> {
         let fraction = self.top_onset_fraction()?;
-        let duration = utt_end_ms.saturating_sub(utt_start_ms);
-        Some(utt_start_ms + (fraction * duration as f64) as u64)
+        let duration = utterance.duration_ms().get();
+        Some(utterance.start_ms() + (fraction * duration as f64) as u64)
     }
 
     /// Top regions only.
@@ -366,7 +372,7 @@ mod tests {
             }],
         };
         let onset = info
-            .estimate_onset_ms(12660, 15585)
+            .estimate_onset_ms(MediaTiming::try_new(12660, 15585)?)
             .ok_or("`estimate_onset_ms` was None")?;
         assert_eq!(onset, 14415);
         Ok(())

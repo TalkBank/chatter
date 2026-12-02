@@ -1,7 +1,7 @@
 //! Interval validation over grammar-admitted Phon groups.
 
 use crate::model::dependent_tier::PhonRule;
-use crate::model::{MediaTiming, Utterance};
+use crate::model::{Utterance, WrittenTiming};
 use crate::{ErrorCode, Location, ParseError};
 
 use super::sources::ReconstructionSource;
@@ -15,7 +15,7 @@ use super::{Admitted, AdmittedIntervals, Findings, citing_definition, numbered};
 /// slot is empty, which is right for playback and wrong for this rule, so the
 /// rule takes this type and the only constructor reads the terminal slot.
 #[derive(Clone, Copy)]
-pub(super) struct RecordInterval<'a>(&'a MediaTiming);
+pub(super) struct RecordInterval<'a>(&'a WrittenTiming);
 
 impl<'a> RecordInterval<'a> {
     /// `None` when the main line does not end with a usable bullet: an empty
@@ -35,8 +35,8 @@ impl<'a> RecordInterval<'a> {
 /// Source-observed endpoints, not a claim that the intervals are valid. Even
 /// after a rejected edge, the next comparison must use the actual previous end.
 struct ObservedExtent<'a> {
-    first: &'a MediaTiming,
-    last: &'a MediaTiming,
+    first: &'a WrittenTiming,
+    last: &'a WrittenTiming,
 }
 
 enum IntervalTransition<'a> {
@@ -48,7 +48,7 @@ enum IntervalTransition<'a> {
 }
 
 impl<'a> ObservedExtent<'a> {
-    const fn first(timing: &'a MediaTiming) -> Self {
+    const fn first(timing: &'a WrittenTiming) -> Self {
         Self {
             first: timing,
             last: timing,
@@ -57,7 +57,7 @@ impl<'a> ObservedExtent<'a> {
 
     /// The only transition between observations enforces the previous-END
     /// rule, with one millisecond of rounding tolerance and no gap constraint.
-    const fn then(self, timing: &'a MediaTiming) -> IntervalTransition<'a> {
+    const fn then(self, timing: &'a WrittenTiming) -> IntervalTransition<'a> {
         let previous_end = self.last.end_ms;
         let continuation = Self {
             first: self.first,
@@ -150,7 +150,7 @@ impl Admitted for AdmittedIntervals<'_> {
         let mut extent: Option<ObservedExtent<'_>> = None;
         for phone in self.groups.iter().flat_map(|group| group.phones.iter()) {
             let timing = &phone.bullet.timing;
-            if timing.start_ms >= timing.end_ms {
+            if timing.try_admit().is_err() {
                 findings.find(|| {
                     ParseError::at_location(
                         ErrorCode::PhointBulletInvalid,

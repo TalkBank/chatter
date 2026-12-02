@@ -74,6 +74,18 @@ const FIX_ASR_LABELED_RICH: &str = "@UTF8
 @End
 ";
 
+/// The reference fixture with its utterances inside a `Reading` gem, and a
+/// donor whose two utterances fall strictly before and strictly after it.
+fn timed_gem_texts() -> (String, String) {
+    let reference = FIX_REF_RICH_CHI
+        .replace("*CHI:\t&-um", "@Bg:\tReading\n*CHI:\t&-um")
+        .replace("@End\n", "@Eg:\tReading\n@End\n");
+    let donor = FIX_ASR_LABELED_RICH
+        .replace("3500_4800", "100_200")
+        .replace("@End\n", "*INV:\tfinished . \u{15}7000_7100\u{15}\n@End\n");
+    (reference, donor)
+}
+
 // Test state talkbank-transform-transcript-merge-tests-state-2: canonical CHAT fixtures are parsed
 // into owned models, then editing consumes any retained validation before projections are changed.
 
@@ -87,13 +99,8 @@ fn timed_gem_exterior_is_opt_in_strict_source_bound_and_preserves_content() {
     use talkbank_model::WriteChat;
     use talkbank_transform::transcript_merge::GemExterior;
     let parse = |text: &str| valid_fixture(text);
-    let reference_text = FIX_REF_RICH_CHI
-        .replace("*CHI:\t&-um", "@Bg:\tReading\n*CHI:\t&-um")
-        .replace("@End\n", "@Eg:\tReading\n@End\n");
+    let (reference_text, donor_text) = timed_gem_texts();
     let reference = parse(&reference_text);
-    let donor_text = FIX_ASR_LABELED_RICH
-        .replace("3500_4800", "100_200")
-        .replace("@End\n", "*INV:\tfinished . \u{15}7000_7100\u{15}\n@End\n");
     let donor = parse(&donor_text);
     let parents = vec![
         DonorIdx::new(UtteranceIdx::new(0)),
@@ -110,10 +117,11 @@ fn timed_gem_exterior_is_opt_in_strict_source_bound_and_preserves_content() {
     let merged = merge_chat_files_with_donor_selection(&selected, &retain, &[]).unwrap();
     let evidence = merged.gem_exterior_placements().collect::<Vec<_>>();
     assert_eq!(evidence.len(), 2);
-    assert_eq!(evidence[0].exterior, GemExterior::Before);
-    assert_eq!(evidence[1].exterior, GemExterior::After);
-    assert_eq!(evidence[0].reference_interval, 500..=6500);
-    assert_eq!(evidence[0].donor_interval, 100..=200);
+    assert_eq!(evidence[0].exterior(), GemExterior::Before);
+    assert_eq!(evidence[1].exterior(), GemExterior::After);
+    let interval = |start, end| talkbank_model::MediaTiming::try_new(start, end).unwrap();
+    assert_eq!(evidence[0].reference_interval(), interval(500, 6500));
+    assert_eq!(evidence[0].donor_interval(), interval(100, 200));
     // Evidence only where the gem policy decided: a donor line placed before an
     // ordinary reference utterance that precedes the gem records nothing.
     let leading = parse(&reference_text.replace(
@@ -127,7 +135,7 @@ fn timed_gem_exterior_is_opt_in_strict_source_bound_and_preserves_content() {
         merge_chat_files_with_donor_selection(&leading_bound, &retain, &[]).unwrap();
     let leading_evidence = leading_merged.gem_exterior_placements().collect::<Vec<_>>();
     assert_eq!(leading_evidence.len(), 1);
-    assert_eq!(leading_evidence[0].exterior, GemExterior::After);
+    assert_eq!(leading_evidence[0].exterior(), GemExterior::After);
     for (row, origin) in merged.utterances_with_origin() {
         let source = match origin {
             MergeOrigin::Retained(index) => {
@@ -234,7 +242,10 @@ fn flagged_draft_order_preserves_sources_and_comments_but_not_contradictions() {
     else {
         panic!("the untimed reference run against the timed donor turn");
     };
-    assert_eq!(donor_timing, talkbank_model::MediaTiming::new(3500, 4800));
+    assert_eq!(
+        Ok(donor_timing),
+        talkbank_model::MediaTiming::try_new(3500, 4800)
+    );
     assert_eq!(run.previous(), None);
     assert_eq!(
         run.next()
@@ -349,10 +360,13 @@ fn equal_recorded_starts_are_a_recorded_guess_not_a_decision() {
 /// Concurrency: none
 #[test]
 fn receipt_stored_names_are_a_fixed_distinct_vocabulary() {
-    use talkbank_model::MediaTiming;
     use talkbank_model::validation::TimingRuleKind;
+    use talkbank_model::{MediaTiming, WrittenTiming};
     use talkbank_transform::transcript_merge::{
-        DraftOrderReason, GemExterior, GemExteriorPlacement, TerminalBulletOutcome,
+        DraftOrderReason, GemExterior, TerminalBulletOutcome,
+    };
+    let Ok(positive) = MediaTiming::try_new(0, 1) else {
+        panic!("0_1 is a positive interval");
     };
     let columns: [Vec<&str>; 5] = [
         [
@@ -363,7 +377,7 @@ fn receipt_stored_names_are_a_fixed_distinct_vocabulary() {
         .map(TimingRuleKind::stored_name)
         .to_vec(),
         [
-            TerminalBulletOutcome::Replaced(MediaTiming::new(0, 1)),
+            TerminalBulletOutcome::Replaced(WrittenTiming::new(0, 1)),
             TerminalBulletOutcome::Withdrawn,
         ]
         .map(TerminalBulletOutcome::stored_name)
@@ -374,8 +388,8 @@ fn receipt_stored_names_are_a_fixed_distinct_vocabulary() {
         [
             GuessBasis::EqualStart { start_ms: 0 },
             GuessBasis::UnresolvedBounds {
-                reference: SourcePosition::Timed(MediaTiming::new(0, 0)),
-                donor: SourcePosition::Timed(MediaTiming::new(0, 0)),
+                reference: SourcePosition::Timed(positive),
+                donor: SourcePosition::Timed(positive),
             },
         ]
         .iter()
@@ -417,15 +431,24 @@ fn receipt_stored_names_are_a_fixed_distinct_vocabulary() {
         FIX_REF_RICH_CHI,
         &FIX_ASR_LABELED_RICH.replace("3500_4800", "5000_5200"),
     );
-    let gem = OrderDecision::GemExterior(GemExteriorPlacement {
-        donor: donor_idx(0),
-        label: String::new(),
-        reference_interval: 0..=1,
-        donor_interval: 2..=3,
-        exterior: GemExterior::After,
-    });
+    // A gem placement is minted only by the gem policy, so one is taken from
+    // a gem merge.
+    let (reference_text, donor_text) = timed_gem_texts();
+    let (reference, donor) = (valid_fixture(&reference_text), valid_fixture(&donor_text));
+    let parents = [0, 1].map(|index| DonorIdx::new(UtteranceIdx::new(index)));
+    let gem_bound = select(&reference, &donor, &parents)
+        .with_timed_gem_exterior("Reading")
+        .unwrap();
+    let gem_merged =
+        merge_chat_files_with_donor_selection(&gem_bound, &[SpeakerCode::new("CHI")], &[]).unwrap();
+    let gem = gem_merged
+        .utterances()
+        .iter()
+        .flat_map(|receipt| receipt.order_decisions())
+        .find(|decision| matches!(decision, OrderDecision::GemExterior(_)))
+        .expect("the gem merge places a donor utterance by the gem");
     assert_eq!(
-        [&gem, &tied.utterances()[2].order_decisions()[0]].map(OrderDecision::stored_name),
+        [gem, &tied.utterances()[2].order_decisions()[0]].map(OrderDecision::stored_name),
         ["gem_exterior", "guess"]
     );
 }

@@ -178,6 +178,68 @@ fn unreadable_main_tier_item_from_json_is_refused() {
     assert_eq!(recovered.to_string(), "lines[5].main (*CHI) did not parse");
 }
 
+/// Guards: JSON holding a main-tier bullet kept as rejected source, or a freecode with no code
+///   text, is refused by the structural recovery check of admission, naming the main tier, not
+///   only later by validation. Error-free admission shares that check, so no error-free owner
+///   (and no indexed source parse) can hold either, whatever built the document.
+/// Kind: boundary
+/// Not a type: the model's `BulletState` and `Freecode` keep their recovery states, because an
+///   invalid transcript round-trips through JSON; what this checks is that the one admission
+///   check finds both wherever they sit on the main tier.
+/// State: [talkbank-transform-json-tests-state]
+/// Concurrency: [talkbank-transform-json-tests-isolation]
+#[test]
+fn recovered_bullet_and_codeless_freecode_from_json_are_refused_structurally() {
+    use talkbank_model::validation::{JsonImportRefusal, ValidChatFile};
+
+    let chat = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n\
+        @ID:\teng|corpus|CHI|||||Child|||\n@Media:\tsample, audio\n\
+        *CHI:\thello [^ note] there . \u{15}100_900\u{15}\n@End\n";
+    let json = chat_to_json(chat, TranscriptName::Anonymous, JsonLayout::Compact)
+        .expect("valid CHAT converts to JSON");
+    // The control: the unchanged JSON is admitted.
+    ValidChatFile::from_json(&json, TranscriptName::Anonymous)
+        .unwrap_or_else(|refusal| panic!("the unchanged JSON is valid: {refusal}"));
+
+    // Each damage, applied alone to the utterance's main-tier content.
+    type Damage = fn(&mut serde_json::Value);
+    let damages: [(&str, Damage); 2] = [
+        ("a bullet kept as rejected source", |content| {
+            content["bullet"] = serde_json::json!({"unparsed": {"source": "\u{15}oops\u{15}"}});
+        }),
+        ("a freecode with no code text", |content| {
+            let freecode = content["content"]
+                .as_array_mut()
+                .and_then(|items| items.iter_mut().find(|item| item["type"] == "freecode"))
+                .expect("the tier has one freecode");
+            freecode["text"] = serde_json::json!("");
+        }),
+    ];
+    for (damage, apply) in damages {
+        let mut doc: serde_json::Value = serde_json::from_str(&json).expect("emitted JSON parses");
+        let content = doc["lines"]
+            .as_array_mut()
+            .and_then(|lines| {
+                lines
+                    .iter_mut()
+                    .find(|line| line["line_type"] == "utterance")
+            })
+            .map(|line| &mut line["main"]["content"])
+            .expect("the document has one utterance");
+        apply(content);
+        let refusal = ValidChatFile::from_json(&doc.to_string(), TranscriptName::Anonymous)
+            .expect_err("recovered content is not valid CHAT");
+        let JsonImportRefusal::Recovered(recovered) = refusal else {
+            panic!("admission finds {damage} structurally: {refusal}");
+        };
+        assert_eq!(
+            recovered.to_string(),
+            "lines[6].main (*CHI) did not parse",
+            "{damage}"
+        );
+    }
+}
+
 /// The head of every lenient-parse case: a valid preamble for one speaker.
 const LENIENT_HEAD: &str = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n\
     @ID:\teng|corpus|CHI|||||Child|||\n";

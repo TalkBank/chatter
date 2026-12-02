@@ -96,7 +96,7 @@ E701, E704 or the E362 document order rule can use them instead.
   (E704) or `BackwardDocumentStart` (E362), and `code()` is its code.
   `previous()` and `current()` are `TimedTurn` values: `idx()` (the 0-based
   `UtteranceIdx`), `speaker()` and `selection()` (`SelectedMedia::Terminal`
-  or `Internal` with its `MediaTiming`). "Previous" is the immediately
+  or `Internal` with its `WrittenTiming`). "Previous" is the immediately
   previous timed turn of the same speaker, or for `BackwardDocumentStart`
   the immediately previous terminal bullet of any speaker, never the latest
   end seen so far. The fields are private, so only validation's walk makes
@@ -110,7 +110,7 @@ E701, E704 or the E362 document order rule can use them instead.
   [diagnostic contract](../chatter/integrating/diagnostic-contract.md#speaker-timing-findings).
 - To compare intervals you hold yourself, call
   `talkbank_model::validation::{starts_before, same_speaker_overlap}` with
-  two `&MediaTiming` values. `starts_before` is the one start-order rule:
+  two `&WrittenTiming` values. `starts_before` is the one start-order rule:
   E701 reads it on a speaker's timeline, E362 on the document's. The overlap
   tolerance is `SPEAKER_OVERLAP_TOLERANCE_MS` and is not a parameter.
 - To choose a time rather than judge one, read the bounds
@@ -381,3 +381,113 @@ admission is two typed steps and the site is the step a caller stops at:
   on a main tier. `SpeakerRenameError::InvalidReplacement` carries that
   `SpeakerTokenError`, and `UnspellableReplacement` is gone: match
   `InvalidReplacement(SpeakerTokenError::Unspellable)` instead.
+
+## A bullet as written and an admitted interval are two types
+
+`MediaTiming` used to be both the offsets a bullet holds and an interval to
+compute with, with public fields and a `Default` of `0_0`. It is now only the
+admitted interval; the written offsets are `WrittenTiming`.
+
+- `Bullet::timing` and `BulletContentBullet` are `WrittenTiming`, with the
+  same public `start_ms` and `end_ms` fields, so `bullet.timing.start_ms`
+  reads as before. `MediaTiming::new(start, end)` used for a bullet's offsets
+  becomes `WrittenTiming::new(start, end)`. `SelectedMediaTiming` is
+  `SelectedMedia<WrittenTiming>`, and the `validation::temporal` predicates
+  (`starts_before`, `same_speaker_overlap`, `same_speaker_start_floor`,
+  `same_speaker_end_ceiling`) take `&WrittenTiming`.
+  `PointFacts::utterance_timing` returns `Option<WrittenTiming>`.
+- `MediaTiming` has private fields, no `Default` and no `new`. Build one with
+  `MediaTiming::try_new(start, end)` or `written.try_admit()`, which return
+  `NonPositiveTiming::Empty`
+  or `NonPositiveTiming::Backward` when `start >= end`. Read it with
+  `start_ms()`, `end_ms()` and `duration_ms()` (a `NonZeroU64`); test
+  overlap with `overlaps()` (half-open, so touching intervals do not
+  overlap) and cover two with `hull()`; write it back with `written()`.
+  Code that checked `start_ms < end_ms` before using an interval admits it
+  once and drops the check and any `saturating_sub` on its duration.
+- `OverlapMarkerInfo::estimate_onset_ms(start, end)` is
+  `estimate_onset_ms(timing: MediaTiming)`: admit the utterance's bullet
+  first rather than passing two integers that could be backward.
+- Transcript merge: `SourcePosition::Timed` holds a `MediaTiming` (an input's
+  end-of-line bullet is admitted when the input is read), and a non-positive
+  one is refused with the new `MergeError::NonPositiveTiming { origin,
+  reason }`. Valid inputs never hold one (E362). `TerminalBulletOutcome`,
+  `BulletEdit::assembled` and `TerminalEdit::Replace` still carry written
+  timing, since a draft's bullets are judged by its validation.
+- The JSON Schema definition `MediaTiming` is renamed `WrittenTiming`; the
+  JSON shape (`start_ms`, `end_ms`) is unchanged.
+- Transcript merge: `TimedAnchor` holds its utterance's admitted interval.
+  `anchor.start_ms()` still reads the start; `anchor.timing()` is the whole
+  `MediaTiming`. It is not serialized.
+- Transcript merge: `GemExteriorPlacement`'s public fields are now
+  accessors, and its intervals are `MediaTiming` instead of
+  `RangeInclusive<u64>`: `placement.donor` becomes `placement.donor()`,
+  `placement.label` becomes `placement.label()` (a `&str`),
+  `placement.exterior` becomes `placement.exterior()`, and
+  `placement.reference_interval` / `placement.donor_interval` (`a..=b`)
+  become `placement.reference_interval()` / `placement.donor_interval()`
+  (read `start_ms()` and `end_ms()`). A placement can no longer be built
+  outside the gem policy. A gem row whose bullet does not admit is
+  `MergeError::NonPositiveTiming` instead of `MergeError::InvalidGemExterior`.
+- Rediarization: `FlagReason` has a new variant, `NonPositiveBullet`
+  (serialized `non_positive_bullet`), for an empty or backward bullet that
+  used to be reported as `NoOverlappingTurn`; an exhaustive match adds an
+  arm. `utterance_split::WordSpeakerSplitRefusal` likewise gains
+  `NonPositiveWord { slot, reason }`. Neither is reachable for a validated
+  input.
+- `join_retrace`: the joined utterance's bullet is the hull of the two
+  bullets (earliest start to latest end) rather than the first start to the
+  second end, and a pair whose bullets are not both intervals is no longer
+  joined.
+
+## A source parse can be indexed, validated or not
+
+New, nothing to migrate from a release: `index(&self)` returns
+`Result<IndexedSourceChat<'_>, SourceIndexRefusal>`, a view borrowing the
+parse, on three owners: `AdmittedSourceChat` (valid), the new
+`ErrorFreeSourceChat` (from `ParsedSourceChat::admit_error_free(errors)`, a
+parse with no Error-severity diagnostic and no recovery node, not
+validated) and the new `DeferredTimingSourceChat` (from
+`ErrorFreeSourceChat::admit_deferring_timing(rules, name, errors)`, whose
+`deferred()` is the `DeferredTimingChatFile` a merge reads).
+`ErrorFreeSourceChat::admit(name, errors)` is the complete validation that
+`ParsedSourceChat::admit` runs. (An unreleased draft named the index method
+`into_indexed()`, consuming the parse and refusing with a `RefusedIndex`
+that handed it back; with a borrowing view there is nothing to hand back, so
+`RefusedIndex`, `into_admitted()` and `into_owned()` are gone.) Code that
+walked a parsed model to find header lines, main tiers, retraces, freecodes
+or main-tier bullets, unwrapped their `Location`s and checked each bullet's
+order can read `lines()` (every line in document order, as `IndexedLine`),
+`header_lines()` and `utterances()` instead. Each entry holds its node and
+its `SourceText` (`span()`, `text()`): `IndexedHeader` (`header()`,
+`source()`), `IndexedRetrace` (`node()`, `nesting()`, `source()`),
+`IndexedFreecode` (`node()`, `code()`, `source()`) and `TimedBullet`
+(`source()`, `timing()` as a `MediaTiming`), with no `Option`.
+`IndexedFreecode::code()` replaces `node().text()` and its `Option`.
+`IndexedUtterance::selected_media()` replaces calling
+`Utterance::selected_media_bullet` and looking the bullet up among the
+indexed ones. Code that parsed, released the model with `into_document()`
+and called `validate_construction_deferring_timing` to admit a merge input
+can keep its source with `admit_error_free` then `admit_deferring_timing`.
+
+The three owners are one generic type, `SourceChat<'s, S: Standing>`, and
+their names are now aliases of it (`ErrorFreeSourceChat<'s>`,
+`DeferredTimingSourceChat<'s>`, `AdmittedSourceChat<'s>`), so existing code
+keeps compiling. `Standing` is sealed. `source()` borrows the owner (it
+returns `&str` with the owner's lifetime, not `&'s str`); hold the owner, or
+call `into_source()`, where the bytes must outlive it. `into_owned()` and
+`into_source()` are now on every standing. `IndexedHeader::line()`,
+`IndexedUtterance::line()` and `IndexedLine::line()` return the entry's
+`ModelLineIdx`, so `lines().enumerate()` and counting over `utterances()`
+can go.
+
+## A main tier's media bullets, in one place
+
+New: `TierContent::try_for_each_media_bullet(visit)` and
+`for_each_media_bullet(visit)` visit every media bullet of a main tier in
+document order as a `MainTierBullet` (`Internal(&BulletState)` or
+`Terminal(&BulletState)`, `state()` for either). Code that walked
+`walk_content(.., None, ..)` for `ContentItem::InternalBullet` and then read
+`content.bullet` separately can fold over it instead. The bullet that times
+an utterance is still `Utterance::selected_media_bullet`, which reads only
+top-level internal bullets.

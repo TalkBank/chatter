@@ -359,6 +359,40 @@ impl MainTier {
                 .iter()
                 .any(|item| item.structure().holds_unreadable())
     }
+
+    /// Whether the tier holds any content kept from parser recovery, at any
+    /// depth: an unreadable stretch ([`Self::holds_unreadable`]), a media
+    /// bullet kept as rejected source ([`crate::model::BulletState::Unparsed`],
+    /// terminal or internal), or a freecode with no code text
+    /// ([`crate::model::Freecode::text`] is `None`).
+    ///
+    /// Error-free admission refuses a document holding any of these, so no
+    /// admitted owner holds one, whatever built it (a parse, an edit, JSON).
+    /// The scope is the one the indexed source parse reads: the tier's media
+    /// bullets ([`crate::model::TierContent::try_for_each_media_bullet`]) and
+    /// the content walk with no tier domain, which enters every container.
+    pub(crate) fn holds_parser_recovery(&self) -> bool {
+        use crate::alignment::helpers::{ContentItem, try_walk_content};
+        use std::ops::ControlFlow;
+
+        // A freecode whose code text is absent: recovered from `[^ ]` or
+        // kept as rejected source. Only freecodes are asked about; every
+        // other item is passed over, which is what `if let` says without a
+        // catch-all.
+        let codeless_freecode = || {
+            try_walk_content(&self.content.content, None, &mut |item| {
+                if let ContentItem::Freecode(freecode) = item
+                    && freecode.text().is_none()
+                {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            })
+            .is_break()
+        };
+        self.holds_unreadable() || self.content.has_unparsed_bullets() || codeless_freecode()
+    }
 }
 
 impl crate::validation::Validate for MainTier {
@@ -471,9 +505,6 @@ impl crate::validation::Validate for MainTier {
         );
 
         crate::alignment::helpers::walk_content(content_items, None, &mut |item| {
-            if let crate::alignment::helpers::ContentItem::InternalBullet(bullet) = item {
-                bullet.validate_recovery(errors);
-            }
             if let crate::alignment::helpers::ContentItem::OrphanAnnotation(raw) = item {
                 raw.validate_recovery(errors);
             }
@@ -482,13 +513,17 @@ impl crate::validation::Validate for MainTier {
             }
         });
 
-        // Validate bullet if present
-        if let Some(bullet) = &tier_content.bullet {
-            bullet.validate_recovery(errors);
-            if let Some(bullet) = bullet.as_parsed() {
-                crate::validation::check_bullet(bullet, errors);
+        // Every media bullet, internal and terminal, by the one definition
+        // of the tier's bullets: a rejected one is reported as recovery, and
+        // a parsed one is held to the interval rule (E362; CLAN CHECK error
+        // 82 checks both positions).
+        tier_content.for_each_media_bullet(|bullet| {
+            let state = bullet.state();
+            state.validate_recovery(errors);
+            if let Some(parsed) = state.as_parsed() {
+                crate::validation::check_bullet(parsed, errors);
             }
-        }
+        });
 
         // E370 and E377, over one traversal of the tier.
         check_retraces(self, errors);

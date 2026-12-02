@@ -1,9 +1,10 @@
 //! The admission `chatter to-json` runs for a CHAT file: one complete
 //! parse, its diagnostics forwarded, then alignment and validation, with no
-//! route that returns an unchecked model.
+//! route that returns an unchecked model; its refusal type; and the
+//! error-free admission step every route shares.
 //!
-//! The library entry points built on it for other callers (source-bound
-//! admission, sanitization, the writers' proof) live in `validated.rs`.
+//! The sequence itself is the source-bound owner's (`validated.rs`):
+//! [`parse_validated_with_parser`] runs it and releases only the model.
 
 use talkbank_model::ErrorSink;
 use talkbank_model::RuleSelection;
@@ -34,6 +35,12 @@ pub enum ValidatedParseError {
 /// Unlike optional-validation APIs, this function cannot return unchecked output.
 /// All parse diagnostics are forwarded before model validation starts.
 ///
+/// The one admission sequence every source-bound route runs: parse
+/// ([`super::parse_source_with_parser`]), error-free admission
+/// ([`super::ParsedSourceChat::admit_error_free`]), then alignment and
+/// validation under `rules` ([`super::SourceChat::admit`]'s sequence). Only
+/// the model is released, since the rules are the caller's.
+///
 /// # Errors
 /// The producer refused parsing or the model failed validation.
 pub fn parse_validated_with_parser(
@@ -43,25 +50,10 @@ pub fn parse_validated_with_parser(
     name: TranscriptName<'_>,
     errors: &impl ErrorSink,
 ) -> Result<ValidChatFile, ValidatedParseError> {
-    admit_source(
-        SourceParseAttempt::parse(parser, content),
-        rules,
-        name,
-        errors,
-    )
-}
-
-/// One admission boundary for every complete parse attempt, before severity
-/// filtering or model validation can discard producer-failure evidence.
-pub(super) fn admit_source(
-    parsed: SourceParseAttempt,
-    rules: RuleSelection,
-    name: TranscriptName<'_>,
-    errors: &impl ErrorSink,
-) -> Result<ValidChatFile, ValidatedParseError> {
-    Ok(admit_error_free(parsed, errors)?
-        .align()
-        .validate(rules, errors, name)?)
+    Ok(super::parse_source_with_parser(parser, content)
+        .admit_error_free(errors)?
+        .admit_with_rules(rules, name, errors)?
+        .into_valid_file())
 }
 
 /// Forward every parse diagnostic, then admit the parse through the model's

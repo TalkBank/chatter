@@ -485,15 +485,17 @@ fn reference_comment_edits_preserve_nontext_segments_and_wire_contracts() {
 }
 
 /// Rejected main-tier media remains source, never absent or usable timing.
-/// Guards: Rejected numeric timing is kept as source, never as absent or usable timing, and its
-///   recorded recovery refuses JSON import and a hand-built product with the findings dropped
+/// Guards: Rejected numeric timing is kept as source, never as absent or usable timing, and the
+///   kept bullet refuses JSON import and a hand-built product with the findings dropped
+///   structurally, naming the main tier, on both backends
 /// Kind: contract
 /// Not a type: Rejected parse admission retains its original recovered model and diagnostics in
 ///   RefusedParse, and every taint takes an error finding; what stays dynamic is that each
-///   backend keeps the rejected bullet as source at its place, that its JSON is refused by the
-///   recorded recovery or, where re2c records none, by validation (E360, not E544), and that
-///   splitting refuses an admitted utterance holding it. Five authored E360 controls exercise overflow,
-///   nested and internal placement plus explicit terminal slots across both native backends.
+///   backend keeps the rejected bullet as source at its place, and that the one structural
+///   recovery check finds it there whether or not the backend also recorded the recovery (re2c
+///   records none for some placements, which once left the bullet to validation, E360).
+///   Five authored E360 controls exercise overflow, nested and internal placement plus
+///   explicit terminal slots across both native backends.
 /// State: [talkbank-parser-tests-bullet-body-corpus-state]
 /// Concurrency: [talkbank-parser-tests-bullet-body-corpus-isolation]
 #[test]
@@ -502,21 +504,6 @@ fn rejected_main_bullets_survive_wire_and_refuse_timing_consumers() {
     use talkbank_model::{
         BulletState, ChatParser, ErrorCode, ErrorCollector, ErrorFreeChatFile, ParseProduct,
         ParseRefusal, TranscriptName,
-    };
-    /// How the JSON of a parse is refused. When the utterance records the
-    /// recovery, import refuses the record. re2c reports an overflowing
-    /// bullet in its whole-file lexical walk, outside any tier's findings, so
-    /// for some placements no record is set and validation refuses the kept
-    /// bullet instead (E360). The backends then build different records:
-    /// owed, so that both record it.
-    #[derive(Clone, Copy, Debug)]
-    enum ImportRefusal {
-        RecordedRecovery,
-        Validation,
-    }
-
-    use talkbank_transform::utterance_split::{
-        EarlierChildEndings, SplitRefusal, UtteranceSplitPlan,
     };
 
     fn check(parser: &impl ChatParser, source: &str) {
@@ -535,36 +522,21 @@ fn rejected_main_bullets_survive_wire_and_refuse_timing_consumers() {
             "{}",
             parser.parser_name()
         );
-        let expected = match file
-            .utterances()
-            .any(talkbank_model::Utterance::records_parser_recovery)
-        {
-            true => ImportRefusal::RecordedRecovery,
-            false => ImportRefusal::Validation,
-        };
         let output = file.unvalidated_text().into_unvalidated_string();
         let wire = serde_json::to_string(&file).expect("wire");
         assert!(wire.contains("unparsed"));
-        // Model JSON of the parse is refused (see `ImportRefusal`).
-        match (
-            talkbank_model::validation::ValidChatFile::from_json(&wire, TranscriptName::Anonymous),
-            expected,
-        ) {
-            (
-                Err(talkbank_model::validation::JsonImportRefusal::Recovered(recovered)),
-                ImportRefusal::RecordedRecovery,
-            ) => assert!(recovered.path().to_string().ends_with(".recovered")),
-            (
-                Err(talkbank_model::validation::JsonImportRefusal::Rejected(failure)),
-                ImportRefusal::Validation,
-            ) => assert!(
-                failure
-                    .diagnostics()
-                    .iter()
-                    .any(|error| error.code == ErrorCode::InvalidMediaBullet)
+        // Model JSON of the parse is refused by the structural recovery
+        // check, which finds the kept bullet on the main tier before any
+        // record of the recovery.
+        match talkbank_model::validation::ValidChatFile::from_json(&wire, TranscriptName::Anonymous)
+        {
+            Err(talkbank_model::validation::JsonImportRefusal::Recovered(recovered)) => assert!(
+                recovered.path().to_string().ends_with(".main"),
+                "{}: {recovered}",
+                parser.parser_name()
             ),
-            (outcome, expected) => panic!(
-                "{}: expected {expected:?}, got {}",
+            outcome => panic!(
+                "{}: expected a structural refusal, got {}",
                 parser.parser_name(),
                 match outcome {
                     Ok(_) => "an import".to_owned(),
@@ -573,42 +545,17 @@ fn rejected_main_bullets_survive_wire_and_refuse_timing_consumers() {
             ),
         }
         // A product assembled by hand with the findings dropped
-        // (`ParseProduct`'s variants are public): the record refuses it; with
-        // no record (re2c), it is admitted, validation refuses the kept
-        // bullet, and utterance splitting, which reads an admitted
-        // utterance, keeps its own refusal.
+        // (`ParseProduct`'s variants are public) is refused by the same
+        // check: the kept bullet is a recovery node, reported or not.
         let admission = ErrorFreeChatFile::admit(ParseProduct::Built {
             file: file.clone(),
             diagnostics: Vec::new(),
         });
-        match expected {
-            ImportRefusal::RecordedRecovery => assert!(matches!(
-                admission,
-                Err(ParseRefusal::UnreportedRecovery(_))
-            )),
-            ImportRefusal::Validation => {
-                let admitted = admission.expect("no record, no line that did not parse");
-                assert!(matches!(
-                    UtteranceSplitPlan::for_morphology(
-                        admitted.error_free_utterances().next().expect("utterance"),
-                        &[0, 1],
-                        EarlierChildEndings::Period
-                    ),
-                    Err(SplitRefusal::UnparsedTiming)
-                ));
-                assert!(
-                    admitted
-                        .align()
-                        .validated(
-                            talkbank_model::RuleSelection::new(),
-                            &talkbank_model::NullErrorSink,
-                            TranscriptName::Anonymous,
-                        )
-                        .is_err(),
-                    "validation refuses a rejected main-tier bullet"
-                );
-            }
-        }
+        assert!(
+            matches!(admission, Err(ParseRefusal::UnreportedRecovery(_))),
+            "{}",
+            parser.parser_name()
+        );
         {
             let document = file;
 

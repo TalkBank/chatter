@@ -35,7 +35,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use talkbank_model::model::{MediaTiming, NonEmptyVec, TranscriptTimingEvidence};
+use talkbank_model::model::{NonEmptyVec, TranscriptTimingEvidence, WrittenTiming};
 use talkbank_model::validation::{
     DeferredMedia, DeferredTiming, SpeakerTimingFinding, TimingRuleKind,
 };
@@ -212,7 +212,7 @@ pub enum MediaSettlementOutcome {
         before: MediaLinkage,
         /// The draft's first timing bullet (main tier, else `%wor`), the
         /// evidence E544 and E552 read, as observed by the latest settlement.
-        evidence: MediaTiming,
+        evidence: WrittenTiming,
     },
     /// The draft is untimed: its `unlinked` declaration stays unlinked, with
     /// no evidence, since there is none.

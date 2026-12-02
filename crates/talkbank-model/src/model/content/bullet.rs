@@ -7,7 +7,7 @@
 //! - [Bullets](https://talkbank.org/0info/manuals/CHAT.html#Bullets)
 
 use super::WriteChat;
-use crate::model::MediaTiming;
+use crate::model::WrittenTiming;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talkbank_derive::{SemanticEq, SpanShift};
@@ -80,7 +80,7 @@ pub enum BulletSource {
 pub struct Bullet {
     /// Start/end media offsets in milliseconds.
     #[serde(flatten)]
-    pub timing: MediaTiming,
+    pub timing: WrittenTiming,
 
     /// Source location metadata for diagnostics (not serialized).
     #[serde(skip, default = "crate::Location::unlocated")]
@@ -105,7 +105,7 @@ impl Bullet {
     /// and any bullet that should not be overwritten by a subsequent UTR or FA pass.
     pub fn new(location: impl Into<crate::Location>, start_ms: u64, end_ms: u64) -> Self {
         Self {
-            timing: MediaTiming::new(start_ms, end_ms),
+            timing: WrittenTiming::new(start_ms, end_ms),
             location: location.into(),
             source: BulletSource::Authoritative,
         }
@@ -117,7 +117,7 @@ impl Bullet {
     /// `update_utterance_bullet` will overwrite it once FA produces word timings.
     pub fn utr_hint(location: impl Into<crate::Location>, start_ms: u64, end_ms: u64) -> Self {
         Self {
-            timing: MediaTiming::new(start_ms, end_ms),
+            timing: WrittenTiming::new(start_ms, end_ms),
             location: location.into(),
             source: BulletSource::Utr,
         }

@@ -2,15 +2,15 @@
 //! library entry points over the shared admission (`admission.rs`) for
 //! sanitization, source-preserving writers and the content transforms.
 
-use super::admission::{
-    ValidatedParseError, admit_error_free, admit_source, parse_validated_with_parser,
-};
+use super::admission::{ValidatedParseError, admit_error_free, parse_validated_with_parser};
 use std::borrow::Cow;
 use talkbank_model::ErrorSink;
 use talkbank_model::RuleSelection;
 use talkbank_model::model::TranscriptName;
-use talkbank_model::validation::ValidChatFile;
-use talkbank_model::{DocumentParser, ErrorFreeChatFile, ParseRefusal, SourceParseAttempt};
+use talkbank_model::validation::{DeferredTimingChatFile, ValidChatFile, ValidationFailure};
+use talkbank_model::{
+    DocumentParser, ErrorFreeChatFile, ParseRefusal, SourceChatFile, SourceParseAttempt,
+};
 
 /// One source parse, before its admission or release for editing.
 /// The source and product can only be paired by the parser entry point.
@@ -30,6 +30,9 @@ impl<'source> ParsedSourceChat<'source> {
     /// Admit this exact parse, including tier alignment, without reparsing.
     /// Callers cannot select a weaker policy for unchanged-output authority.
     ///
+    /// The two admissions in sequence: [`Self::admit_error_free`], then
+    /// [`SourceChat::admit`].
+    ///
     /// # Errors
     /// The producer refused parsing or the model failed complete validation.
     pub fn admit(
@@ -37,15 +40,30 @@ impl<'source> ParsedSourceChat<'source> {
         name: TranscriptName<'_>,
         errors: &impl ErrorSink,
     ) -> Result<AdmittedSourceChat<'source>, ValidatedParseError> {
-        let file = admit_source(
-            self.parsed,
-            talkbank_model::RuleSelection::new(),
-            name,
-            errors,
-        )?;
-        Ok(AdmittedSourceChat {
+        Ok(self.admit_error_free(errors)?.admit(name, errors)?)
+    }
+
+    /// Admit this exact parse as error-free, before any validation: every
+    /// parse diagnostic is forwarded to `errors`, then the parse is refused
+    /// for an internal failure, any Error-severity diagnostic, an unbuildable
+    /// parse or a model holding a recovery node
+    /// ([`ErrorFreeChatFile::admit`]'s checks). The source stays bound to
+    /// the parse it produced.
+    ///
+    /// This is a fact about parsing, not validity: the result can still
+    /// break validation rules. Index it ([`SourceChat::index`]) to
+    /// read a file that parses cleanly but is not (yet) valid, or advance it
+    /// to [`AdmittedSourceChat`] or [`DeferredTimingSourceChat`].
+    ///
+    /// # Errors
+    /// The parse was refused; the refusal retains what the parser produced.
+    pub fn admit_error_free(
+        self,
+        errors: &impl ErrorSink,
+    ) -> Result<ErrorFreeSourceChat<'source>, ParseRefusal> {
+        Ok(SourceChat {
             source: Cow::Borrowed(self.source),
-            file,
+            standing: admit_error_free(self.parsed, errors)?,
         })
     }
 
@@ -87,21 +105,251 @@ impl<'source> ParsedSourceChat<'source> {
     }
 }
 
-/// Immutable source bytes coupled to the complete admission of their parse.
-/// There is no constructor accepting a separately supplied model and text.
+/// Source bytes bound to their own parse, at the standing `S` that parse has
+/// been admitted to: error-free, validated with its timing deferred, or valid.
+///
+/// One owner for the three standings, so the source, the model view, the
+/// index ([`Self::index`]) and the owned form ([`Self::into_owned`]) are
+/// written once. Each standing keeps its own transitions and readers in its
+/// own `impl` block below; the aliases [`ErrorFreeSourceChat`],
+/// [`DeferredTimingSourceChat`] and [`AdmittedSourceChat`] name the three.
+///
+/// ```mermaid
+/// stateDiagram-v2
+///     [*] --> Parsed: parse_source_with_parser
+///     Parsed --> ErrorFree: admit_error_free
+///     ErrorFree --> Admitted: admit (complete validation)
+///     ErrorFree --> Deferred: admit_deferring_timing
+///     ErrorFree --> Indexed: index
+///     Admitted --> Indexed: index
+///     Deferred --> Indexed: index
+/// ```
+///
+/// # What binds the source to its model
+///
+/// The fields are private, and every owner is made from a parse of these
+/// bytes: [`ParsedSourceChat::admit_error_free`] and the transitions after
+/// it, or [`AdmittedSourceChat::from_preservation`], which takes the
+/// parser's own preservation admission. No constructor takes a source and a
+/// model separately, and no caller can assert that a parse did not recover.
+///
+/// The pairing is exact for Chatter's own parsers. It is not a guarantee
+/// against every parser: [`parse_source_with_parser`] accepts any
+/// [`DocumentParser`], an open trait, so a caller-written parser can return
+/// a model built from other bytes, and the index then checks only that each
+/// span it reads lies inside this source on character boundaries. Sealing
+/// the parser traits is a recorded follow-up (the design chapter "Admitted
+/// Timing and the Indexed Source Parse").
+///
+/// Guards: downstream callers cannot pair a source with a model of their choosing.
+/// Kind: contract
+/// Not a type: this negative compiler control detects a future field visibility change that
+///   would let a caller build an owner without a parse.
+/// State: one downstream caller compiles with a source and a valid model and no external
+///   resources.
+/// Concurrency: none, the compiler checks an isolated caller.
 ///
 /// ```compile_fail,E0451
-/// # fn forge(source: &str, file: talkbank_model::validation::ValidChatFile) {
-/// let _ = talkbank_transform::AdmittedSourceChat { source: source.into(), file };
+/// # fn forge(source: &str, standing: talkbank_model::validation::ValidChatFile) {
+/// let _ = talkbank_transform::SourceChat { source: source.into(), standing };
 /// # }
 /// ```
 #[derive(Debug, Clone)]
-pub struct AdmittedSourceChat<'source> {
+pub struct SourceChat<'source, S: Standing> {
+    /// The original bytes. Borrowed from the caller's buffer, or owned after
+    /// [`Self::into_owned`]; every standing stores it the same way.
     source: Cow<'source, str>,
-    file: ValidChatFile,
+    /// What the parse of `source` has been admitted as.
+    standing: S,
 }
 
-impl<'source> AdmittedSourceChat<'source> {
+/// The standing of the model a [`SourceChat`] holds: one of
+/// [`ErrorFreeChatFile<SourceChatFile>`] (error-free, not validated),
+/// [`DeferredTimingChatFile`] (validated, timing deferred) or
+/// [`ValidChatFile`] (valid).
+///
+/// Sealed: its supertrait is private to this crate, so the three standings
+/// are the only ones. A standing is a proof made by a transition of the
+/// parse, never a type a caller supplies.
+pub trait Standing: standing_sealed::Sealed {}
+
+mod standing_sealed {
+    use talkbank_model::ChatFile;
+
+    /// The private half of [`super::Standing`]: how this crate reads the
+    /// model a standing holds. Unnameable outside the crate, so nothing else
+    /// can implement `Standing` or call this method.
+    pub trait Sealed {
+        /// The model, read-only.
+        fn model(&self) -> &ChatFile;
+    }
+}
+
+/// Implement [`Standing`] for a standing whose model it reads.
+macro_rules! standings {
+    ($($standing:ty => |$this:ident| $read:expr;)*) => {
+        $(
+            impl standing_sealed::Sealed for $standing {
+                fn model(&self) -> &talkbank_model::ChatFile {
+                    let $this = self;
+                    $read
+                }
+            }
+            impl Standing for $standing {}
+        )*
+    };
+}
+
+standings! {
+    ErrorFreeChatFile<SourceChatFile> => |file| file.document();
+    DeferredTimingChatFile => |file| file.document();
+    ValidChatFile => |file| file.document();
+}
+
+/// Source bytes bound to their own error-free parse: the parse recorded no
+/// error and kept no recovery node, but nothing has validated it.
+///
+/// Made only by [`ParsedSourceChat::admit_error_free`]. From here a parse is
+/// indexed ([`SourceChat::index`]), fully validated
+/// ([`SourceChat::admit`]) or validated with its timing deferred
+/// ([`SourceChat::admit_deferring_timing`]).
+pub type ErrorFreeSourceChat<'source> = SourceChat<'source, ErrorFreeChatFile<SourceChatFile>>;
+
+/// Source bytes bound to their parse, admitted by complete validation save
+/// for the timing requirements it defers: the input a structural merge reads,
+/// with its source.
+///
+/// Made only by [`SourceChat::admit_deferring_timing`]. Not valid: read the
+/// admission through [`SourceChat::deferred`], which a merge accepts as a
+/// [`talkbank_model::validation::DeferredTimingDocument`].
+pub type DeferredTimingSourceChat<'source> = SourceChat<'source, DeferredTimingChatFile>;
+
+/// Immutable source bytes coupled to the complete admission of their parse.
+/// There is no constructor accepting a separately supplied model and text.
+///
+/// Made by [`SourceChat::admit`] (what [`ParsedSourceChat::admit`] runs) or
+/// [`AdmittedSourceChat::from_preservation`].
+pub type AdmittedSourceChat<'source> = SourceChat<'source, ValidChatFile>;
+
+impl<S: Standing> SourceChat<'_, S> {
+    /// The original bytes, not a serialization of the model.
+    #[must_use]
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// The model parsed from [`Self::source`], read-only, at this owner's
+    /// standing: error-free on every route, and valid only for an
+    /// [`AdmittedSourceChat`].
+    #[must_use]
+    pub fn document(&self) -> &talkbank_model::ChatFile {
+        self.standing.model()
+    }
+
+    /// Own the source, keeping the standing, for storage or an asynchronous
+    /// output boundary.
+    #[must_use]
+    pub fn into_owned(self) -> SourceChat<'static, S> {
+        SourceChat {
+            source: Cow::Owned(self.source.into_owned()),
+            standing: self.standing,
+        }
+    }
+
+    /// Consume the binding and return the original bytes, reusing owned
+    /// storage. Callers needing write authority must retain the owner until
+    /// that boundary.
+    #[must_use]
+    pub fn into_source(self) -> String {
+        self.source.into_owned()
+    }
+}
+
+impl<'source> SourceChat<'source, ErrorFreeChatFile<SourceChatFile>> {
+    /// Warning-severity diagnostics of the parse.
+    #[must_use]
+    pub fn warnings(&self) -> &[talkbank_model::ParseError] {
+        self.standing.warnings()
+    }
+
+    /// Validate this parse completely under the default rules and `name`,
+    /// keeping the source bound to it: the transition [`ParsedSourceChat::admit`]
+    /// runs after its own error-free admission. Callers cannot select a
+    /// weaker policy for this unchanged-output authority.
+    ///
+    /// # Errors
+    /// The model failed complete validation; the failure retains it.
+    pub fn admit(
+        self,
+        name: TranscriptName<'_>,
+        errors: &impl ErrorSink,
+    ) -> Result<AdmittedSourceChat<'source>, ValidationFailure> {
+        self.admit_with_rules(RuleSelection::new(), name, errors)
+    }
+
+    /// Align and validate this parse under `rules`: the one sequence behind
+    /// [`Self::admit`] (default rules) and
+    /// [`super::parse_validated_with_parser`] (caller rules).
+    ///
+    /// Crate-private because an [`AdmittedSourceChat`] is unchanged-output
+    /// authority, which no caller may reach under a weaker policy: the
+    /// caller-rules route releases only the [`ValidChatFile`], which records
+    /// its rules.
+    pub(super) fn admit_with_rules(
+        self,
+        rules: RuleSelection,
+        name: TranscriptName<'_>,
+        errors: &impl ErrorSink,
+    ) -> Result<AdmittedSourceChat<'source>, ValidationFailure> {
+        let standing = self.standing.align().validate(rules, errors, name)?;
+        Ok(SourceChat {
+            source: self.source,
+            standing,
+        })
+    }
+
+    /// Validate this parse under `rules` and `name` for a successor
+    /// transform (a structural merge), with its timing requirements kept as
+    /// obligations instead of findings
+    /// ([`ErrorFreeChatFile::validate_deferring_timing`]), keeping the source
+    /// bound to it. The source-bound counterpart of
+    /// [`talkbank_model::ChatFile::validate_construction_deferring_timing`].
+    ///
+    /// # Errors
+    /// The model is invalid for a reason other than the deferred timing
+    /// requirements; the failure retains it.
+    pub fn admit_deferring_timing(
+        self,
+        rules: RuleSelection,
+        name: TranscriptName<'_>,
+        errors: &impl ErrorSink,
+    ) -> Result<DeferredTimingSourceChat<'source>, ValidationFailure> {
+        let standing = self
+            .standing
+            .align()
+            .validate_deferring_timing(rules, errors, name)?;
+        Ok(SourceChat {
+            source: self.source,
+            standing,
+        })
+    }
+}
+
+impl SourceChat<'_, DeferredTimingChatFile> {
+    /// The admission with its deferred timing obligations, read-only.
+    #[must_use]
+    pub const fn deferred(&self) -> &DeferredTimingChatFile {
+        &self.standing
+    }
+
+    /// Consume the source binding and keep only the deferred admission.
+    #[must_use]
+    pub fn into_deferred(self) -> DeferredTimingChatFile {
+        self.standing
+    }
+}
+
+impl<'source> SourceChat<'source, ValidChatFile> {
     /// Retain complete source admission from the same producer-selected plan.
     /// Replacement admission alone cannot enter this unchanged-output boundary.
     ///
@@ -111,41 +359,19 @@ impl<'source> AdmittedSourceChat<'source> {
     /// let _ = AdmittedSourceChat::from_preservation(replacement);
     /// # }
     /// ```
+    #[must_use]
     pub fn from_preservation(admitted: talkbank_parser::AdmittedPreservation<'source>) -> Self {
-        let (file, source) = admitted.into_parts();
+        let (standing, source) = admitted.into_parts();
         Self {
             source: Cow::Borrowed(source),
-            file,
-        }
-    }
-
-    /// Original bytes, not a serialization of the admitted model.
-    pub fn source(&self) -> &str {
-        self.source.as_ref()
-    }
-
-    /// The admitted model, without mutation authority.
-    pub fn document(&self) -> &talkbank_model::ChatFile {
-        self.file.document()
-    }
-
-    /// Own the source for storage or an asynchronous output boundary.
-    pub fn into_owned(self) -> AdmittedSourceChat<'static> {
-        AdmittedSourceChat {
-            source: Cow::Owned(self.source.into_owned()),
-            file: self.file,
+            standing,
         }
     }
 
     /// Consume the source binding and retain only model admission.
+    #[must_use]
     pub fn into_valid_file(self) -> ValidChatFile {
-        self.file
-    }
-
-    /// Consume the proof and return its original bytes, reusing owned storage.
-    /// Callers needing write authority must retain the proof until that boundary.
-    pub fn into_source(self) -> String {
-        self.source.into_owned()
+        self.standing
     }
 }
 
@@ -195,11 +421,10 @@ pub fn parse_error_free_validated(
     name: TranscriptName<'_>,
     errors: &impl ErrorSink,
 ) -> Result<ErrorFreeChatFile<ValidChatFile>, ValidatedParseError> {
-    Ok(
-        admit_error_free(SourceParseAttempt::parse(parser, content), errors)?
-            .align()
-            .validated(rules, errors, name)?,
-    )
+    // The same parse and error-free admission as every source-bound route;
+    // only the validation keeps the parse's warnings beside the proof.
+    let error_free = parse_source_with_parser(parser, content).admit_error_free(errors)?;
+    Ok(error_free.standing.align().validated(rules, errors, name)?)
 }
 
 #[cfg(test)]

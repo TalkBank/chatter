@@ -27,7 +27,7 @@
 use std::collections::HashSet;
 
 use talkbank_model::model::header::{Header, ParticipantEntries, ParticipantEntry};
-use talkbank_model::model::{ChatFile, Line, SpeakerCode};
+use talkbank_model::model::{ChatFile, Line, MediaTiming, NonPositiveTiming, SpeakerCode};
 
 use crate::PipelineError;
 use crate::speaker_token::SpeakerToken;
@@ -79,42 +79,42 @@ impl TimeSpanMs {
         self.end_ms
     }
 
+    /// The span's length, possibly zero. [`Self::new`] refused an inverted
+    /// span, so the subtraction cannot underflow.
+    #[must_use]
+    pub const fn duration_ms(&self) -> u64 {
+        self.end_ms - self.start_ms
+    }
+
     /// Milliseconds of overlap between the two spans (0 if disjoint).
     pub fn overlap_ms(&self, other: &Self) -> u64 {
         match self.intersection(other) {
-            Some(span) => span.duration_ms(),
+            Some(span) => span.duration_ms().get(),
             None => 0,
         }
     }
 
-    /// Their positive intersection, with emptiness removed from the type.
-    fn intersection(&self, other: &Self) -> Option<NonEmptyTimeSpanMs> {
-        NonEmptyTimeSpanMs::new(
+    /// Their positive intersection, with emptiness removed from the type: a
+    /// [`MediaTiming`], whose positive duration can safely seed a track's
+    /// union-held time. An ordinary [`TimeSpanMs`] permits an empty span; an
+    /// empty or disjoint intersection is `None`, the absence of shared time.
+    fn intersection(&self, other: &Self) -> Option<MediaTiming> {
+        MediaTiming::try_new(
             self.start_ms.max(other.start_ms),
             self.end_ms.min(other.end_ms),
         )
+        .ok()
     }
 }
 
-/// A time span proven to contain positive media time.
-///
-/// This is private algorithm evidence: an ordinary [`TimeSpanMs`] permits an
-/// empty half-open interval, while an interval admitted here can safely seed a
-/// track's union-held duration.
-#[derive(Debug, Clone, Copy)]
-struct NonEmptyTimeSpanMs {
-    start_ms: u64,
-    end_ms: u64,
-}
-
-impl NonEmptyTimeSpanMs {
-    fn new(start_ms: u64, end_ms: u64) -> Option<Self> {
-        (start_ms < end_ms).then_some(Self { start_ms, end_ms })
-    }
-
-    fn duration_ms(self) -> u64 {
-        // Construction proves the subtraction cannot underflow.
-        self.end_ms - self.start_ms
+/// An admitted interval is a span: total, since `start < end` implies the
+/// `start <= end` a [`TimeSpanMs`] requires.
+impl From<MediaTiming> for TimeSpanMs {
+    fn from(timing: MediaTiming) -> Self {
+        Self {
+            start_ms: timing.start_ms(),
+            end_ms: timing.end_ms(),
+        }
     }
 }
 
@@ -176,7 +176,7 @@ impl DiarizationTimeline {
         turns.sort_by_key(|turn| turn.span.start_ms());
         let longest_turn_ms = turns
             .iter()
-            .map(|turn| turn.span.end_ms().saturating_sub(turn.span.start_ms()))
+            .map(|turn| turn.span.duration_ms())
             .max()
             .unwrap_or(0);
         Self {
@@ -194,7 +194,8 @@ impl DiarizationTimeline {
 
 /// Why an utterance was left unchanged instead of reassigned.
 ///
-/// Serializes as `"no_bullet"` / `"no_overlapping_turn"` in the
+/// Serializes as `"no_bullet"` / `"unparsed_bullet"` /
+/// `"no_overlapping_turn"` / `"non_positive_bullet"` in the
 /// machine-readable summary (see [`RediarizeSummary`]); those strings
 /// are a stable output contract for batch consumers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -207,6 +208,11 @@ pub enum FlagReason {
     UnparsedBullet,
     /// The utterance has a bullet but no diarization turn overlaps it.
     NoOverlappingTurn,
+    /// The utterance's bullet is empty or backward, so it is no interval to
+    /// place. Unreachable for an input admitted by validation (E362), which
+    /// is the only input this transform takes; named rather than folded into
+    /// [`Self::NoOverlappingTurn`], which it is not.
+    NonPositiveBullet,
 }
 
 impl std::fmt::Display for FlagReason {
@@ -215,6 +221,7 @@ impl std::fmt::Display for FlagReason {
             Self::NoBullet => write!(f, "no time bullet"),
             Self::UnparsedBullet => write!(f, "unparsed time bullet"),
             Self::NoOverlappingTurn => write!(f, "no overlapping diarization turn"),
+            Self::NonPositiveBullet => write!(f, "empty or backward time bullet"),
         }
     }
 }
@@ -472,12 +479,26 @@ fn rediarize_admitted(
             Line::Utterance(u) => {
                 let index = utterance_index;
                 utterance_index += 1;
-                let bullet = u.main.content.bullet.as_ref();
-                match bullet
-                    .and_then(talkbank_model::BulletState::as_parsed)
-                    .and_then(|b| TrackOwnership::of(b, timeline))
-                {
-                    Some(ownership) => {
+                // The bullet is admitted once, here: what follows reads an
+                // interval, or the reason there is none.
+                let placed = match u.main.content.bullet.as_ref() {
+                    None => Err(FlagReason::NoBullet),
+                    Some(talkbank_model::BulletState::Unparsed { .. }) => {
+                        Err(FlagReason::UnparsedBullet)
+                    }
+                    Some(talkbank_model::BulletState::Parsed(bullet)) => {
+                        match bullet.timing.try_admit() {
+                            Err(
+                                NonPositiveTiming::Empty { .. }
+                                | NonPositiveTiming::Backward { .. },
+                            ) => Err(FlagReason::NonPositiveBullet),
+                            Ok(timing) => TrackOwnership::of(timing, timeline)
+                                .ok_or(FlagReason::NoOverlappingTurn),
+                        }
+                    }
+                };
+                match placed {
+                    Ok(ownership) => {
                         let track = ownership.winner().clone();
                         if contested_at.is_some_and(|at| at.contests(ownership.runner_up_share())) {
                             outcome.contested.push(ContestedUtterance {
@@ -496,16 +517,7 @@ fn rediarize_admitted(
                             rewritten.push(Line::Utterance(Box::new(cloned)));
                         }
                     }
-                    None => {
-                        let reason = match bullet {
-                            None => FlagReason::NoBullet,
-                            Some(talkbank_model::BulletState::Unparsed { .. }) => {
-                                FlagReason::UnparsedBullet
-                            }
-                            Some(talkbank_model::BulletState::Parsed(_)) => {
-                                FlagReason::NoOverlappingTurn
-                            }
-                        };
+                    Err(reason) => {
                         outcome.flagged.push(FlaggedUtterance {
                             utterance_index: index,
                             kept_speaker: u.main.speaker.clone(),
@@ -572,20 +584,22 @@ struct TrackHold {
 }
 
 impl TrackHold {
-    fn first(track: SpeakerCode, span: NonEmptyTimeSpanMs) -> Self {
+    fn first(track: SpeakerCode, span: MediaTiming) -> Self {
         Self {
             track,
-            held_ms: span.duration_ms(),
-            counted_until_ms: span.end_ms,
+            held_ms: span.duration_ms().get(),
+            counted_until_ms: span.end_ms(),
         }
     }
 
-    fn include(&mut self, span: NonEmptyTimeSpanMs) {
-        let new_start = span.start_ms.max(self.counted_until_ms);
+    fn include(&mut self, span: MediaTiming) {
+        // Only the part of `span` past what is already counted adds time;
+        // when it ends before that point it adds none, hence the clamp.
+        let new_start = span.start_ms().max(self.counted_until_ms);
         self.held_ms = self
             .held_ms
-            .saturating_add(span.end_ms.saturating_sub(new_start));
-        self.counted_until_ms = self.counted_until_ms.max(span.end_ms);
+            .saturating_add(span.end_ms().saturating_sub(new_start));
+        self.counted_until_ms = self.counted_until_ms.max(span.end_ms());
     }
 
     fn into_share(self) -> (SpeakerCode, u64) {
@@ -594,19 +608,11 @@ impl TrackHold {
 }
 
 impl TrackOwnership {
-    /// The distribution for one bullet, or `None` when no turn overlaps it.
-    pub(crate) fn of(
-        bullet: &talkbank_model::model::Bullet,
-        timeline: &DiarizationTimeline,
-    ) -> Option<Self> {
-        // Through the checked constructor, not a struct literal. The accessor
-        // docs above say "the fields are private so that `Self::new` is the
-        // only route in and an inverted span cannot be built"; a literal here
-        // would have made that sentence false in the same file that asserts
-        // it. A bullet whose end precedes its start owns nothing, which is
-        // what `None` already means here.
-        let utt = TimeSpanMs::new(bullet.timing.start_ms, bullet.timing.end_ms).ok()?;
-        Self::of_span(utt, timeline)
+    /// The distribution for one bullet's admitted interval, or `None` when
+    /// no turn overlaps it. The caller admitted the bullet, so an empty or
+    /// backward one never reaches here to be mistaken for "no turn".
+    pub(crate) fn of(timing: MediaTiming, timeline: &DiarizationTimeline) -> Option<Self> {
+        Self::of_span(TimeSpanMs::from(timing), timeline)
     }
 
     /// The distribution for one time span over turns SORTED BY START.

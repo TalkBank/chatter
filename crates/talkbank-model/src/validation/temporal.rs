@@ -23,7 +23,7 @@
 //!
 //! Neither reader decides anything itself, so the findings a caller reads and
 //! the diagnostics validation reports cannot disagree. Each rule is one public
-//! predicate over [`MediaTiming`] ([`starts_before`], read on a speaker's
+//! predicate over [`WrittenTiming`] ([`starts_before`], read on a speaker's
 //! timeline for E701 and on the document's for E362, and
 //! [`same_speaker_overlap`]), and the walk calls those predicates, so a
 //! caller that compares two intervals of its own uses the validator's rule
@@ -35,7 +35,7 @@
 //! flowchart LR
 //!     U[utterances in file order] --> S[selected bullet per utterance]
 //!     S --> W[walk: previous turn per speaker, previous terminal turn]
-//!     W --> P[predicates over MediaTiming]
+//!     W --> P[predicates over WrittenTiming]
 //!     P --> F[SpeakerTimingFinding]
 //!     F --> A[ChatFile::speaker_timing_findings]
 //!     F --> D[diagnostic carrying the finding]
@@ -58,8 +58,8 @@
 // Added per file as each is cleaned; `audit_content_catch_alls` lists the rest.
 #![deny(clippy::wildcard_enum_match_arm)]
 use crate::model::{
-    ChatFile, MediaTiming, SelectedMedia, SelectedMediaBullet, SelectedMediaTiming, SpeakerCode,
-    Utterance, UtteranceContent, Word,
+    ChatFile, SelectedMedia, SelectedMediaBullet, SelectedMediaTiming, SpeakerCode, Utterance,
+    UtteranceContent, Word, WrittenTiming,
 };
 use crate::{
     DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, Location, ParseError, Span,
@@ -97,7 +97,7 @@ pub const SPEAKER_OVERLAP_TOLERANCE_MS: u64 = 500;
 /// Only starts are compared; an interval that starts at the same moment as
 /// its predecessor does not start before it.
 #[must_use]
-pub const fn starts_before(previous: &MediaTiming, current: &MediaTiming) -> bool {
+pub const fn starts_before(previous: &WrittenTiming, current: &WrittenTiming) -> bool {
     current.start_ms < previous.start_ms
 }
 
@@ -111,18 +111,18 @@ pub const fn starts_before(previous: &MediaTiming, current: &MediaTiming) -> boo
 /// another.
 ///
 /// ```
-/// use talkbank_model::MediaTiming;
+/// use talkbank_model::WrittenTiming;
 /// use talkbank_model::validation::same_speaker_overlap;
 ///
-/// let previous = MediaTiming::new(0, 2_000);
-/// assert!(same_speaker_overlap(&previous, &MediaTiming::new(1_500, 3_000)).is_none());
-/// let overlap = same_speaker_overlap(&previous, &MediaTiming::new(1_499, 3_000));
+/// let previous = WrittenTiming::new(0, 2_000);
+/// assert!(same_speaker_overlap(&previous, &WrittenTiming::new(1_500, 3_000)).is_none());
+/// let overlap = same_speaker_overlap(&previous, &WrittenTiming::new(1_499, 3_000));
 /// assert_eq!(overlap.map(|overlap| overlap.milliseconds()), Some(501));
 /// ```
 #[must_use]
 pub const fn same_speaker_overlap(
-    previous: &MediaTiming,
-    current: &MediaTiming,
+    previous: &WrittenTiming,
+    current: &WrittenTiming,
 ) -> Option<SpeakerOverlap> {
     let milliseconds = previous.end_ms.saturating_sub(current.start_ms);
     if milliseconds > SPEAKER_OVERLAP_TOLERANCE_MS {
@@ -144,26 +144,26 @@ pub const fn same_speaker_overlap(
 /// predicates fires.
 ///
 /// ```
-/// use talkbank_model::MediaTiming;
+/// use talkbank_model::WrittenTiming;
 /// use talkbank_model::validation::{same_speaker_overlap, same_speaker_start_floor, starts_before};
 ///
-/// let previous = MediaTiming::new(1_000, 4_000);
+/// let previous = WrittenTiming::new(1_000, 4_000);
 /// let floor = same_speaker_start_floor(&previous).milliseconds();
 /// assert_eq!(floor, 3_500);
 /// for start in [0, 999, 1_000, 3_499, 3_500, 9_000] {
-///     let current = MediaTiming::new(start, start + 100);
+///     let current = WrittenTiming::new(start, start + 100);
 ///     let fires = starts_before(&previous, &current)
 ///         || same_speaker_overlap(&previous, &current).is_some();
 ///     assert_eq!(start < floor, fires);
 /// }
 /// // A short interval: its start is the binding bound.
-/// let short = MediaTiming::new(1_000, 1_200);
+/// let short = WrittenTiming::new(1_000, 1_200);
 /// assert_eq!(same_speaker_start_floor(&short).milliseconds(), 1_000);
 /// // Clamping a proposed start is one `max`.
 /// assert_eq!(800.max(same_speaker_start_floor(&short).milliseconds()), 1_000);
 /// ```
 #[must_use]
-pub const fn same_speaker_start_floor(previous: &MediaTiming) -> StartFloor {
+pub const fn same_speaker_start_floor(previous: &WrittenTiming) -> StartFloor {
     let overlap_floor = previous.end_ms.saturating_sub(SPEAKER_OVERLAP_TOLERANCE_MS);
     StartFloor(if overlap_floor > previous.start_ms {
         overlap_floor
@@ -181,19 +181,19 @@ pub const fn same_speaker_start_floor(previous: &MediaTiming) -> StartFloor {
 /// question, about starts.
 ///
 /// ```
-/// use talkbank_model::MediaTiming;
+/// use talkbank_model::WrittenTiming;
 /// use talkbank_model::validation::{same_speaker_end_ceiling, same_speaker_overlap};
 ///
-/// let current = MediaTiming::new(3_000, 5_000);
+/// let current = WrittenTiming::new(3_000, 5_000);
 /// let ceiling = same_speaker_end_ceiling(&current).milliseconds();
 /// assert_eq!(ceiling, 3_500);
 /// for end in [2_000, 3_500, 3_501, 6_000] {
-///     let previous = MediaTiming::new(1_000, end);
+///     let previous = WrittenTiming::new(1_000, end);
 ///     assert_eq!(end > ceiling, same_speaker_overlap(&previous, &current).is_some());
 /// }
 /// ```
 #[must_use]
-pub const fn same_speaker_end_ceiling(current: &MediaTiming) -> EndCeiling {
+pub const fn same_speaker_end_ceiling(current: &WrittenTiming) -> EndCeiling {
     EndCeiling(
         current
             .start_ms
@@ -284,7 +284,7 @@ impl TimedTurn {
 
     /// The selected interval, whichever bullet supplied it.
     #[must_use]
-    pub fn timing(&self) -> MediaTiming {
+    pub fn timing(&self) -> WrittenTiming {
         self.selection.into_inner()
     }
 
@@ -671,7 +671,7 @@ impl<'file> TurnView<'file> {
         })
     }
 
-    fn timing(self) -> MediaTiming {
+    fn timing(self) -> WrittenTiming {
         self.selected.into_inner().timing
     }
 
@@ -813,7 +813,7 @@ impl LocatedFinding {
     }
 }
 
-fn bullet_context(timing: MediaTiming) -> ErrorContext {
+fn bullet_context(timing: WrittenTiming) -> ErrorContext {
     let text = format!("{}_{}", timing.start_ms, timing.end_ms);
     let span = Span::new(0, text.len());
     ErrorContext::new(text.clone(), span, text)

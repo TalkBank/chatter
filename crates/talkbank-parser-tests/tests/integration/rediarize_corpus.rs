@@ -531,6 +531,9 @@ fn reference_rediarization_preserves_payload_and_reconciles_used_tracks() {
                 );
                 match reason {
                     FlagReason::UnparsedBullet => panic!("valid reference has no rejected timing"),
+                    FlagReason::NonPositiveBullet => {
+                        panic!("valid reference has no empty or backward timing (E362)")
+                    }
                     FlagReason::NoBullet => {
                         assert_eq!(actual.reason.to_string(), "no time bullet");
                         no_bullet += 1;

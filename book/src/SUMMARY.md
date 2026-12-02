@@ -83,6 +83,7 @@
 - [Spec Tooling](architecture/spec-tooling.md)
 - [Symbol Registry](architecture/symbol-registry.md)
 - [Bullet Validation](architecture/bullet-validation.md)
+- [Admitted Timing and the Indexed Source Parse](architecture/admitted-timing.md)
 - [CA Terminator Resolution](architecture/parser-and-grammar/ca-terminator-resolution.md)
 - [Validation Cache](architecture/parser-and-grammar/validation-cache.md)
 - [Alignment](architecture/alignment.md)

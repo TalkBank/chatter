@@ -33,7 +33,7 @@ use crate::model::dependent_tier::{
     PhointRelation, PhointTier, PhonCompanion, PhonRelation, PhonSource, PhonologyTierRef,
     PhosylRelation, SinTier, SitTier, SourceTier, SpaTier, SylTier, WorTier,
 };
-use crate::model::{Bullet, BulletState, MediaTiming, PhoItem, UtteranceContent};
+use crate::model::{Bullet, BulletState, PhoItem, UtteranceContent, WrittenTiming};
 
 /// The interval an utterance is timed by, together with which bullet supplied
 /// it: the terminal slot, which has priority, or else the first internal
@@ -62,7 +62,7 @@ pub enum SelectedMedia<T> {
 pub type SelectedMediaBullet<'a> = SelectedMedia<&'a Bullet>;
 
 /// The selected bullet's interval, owned, with the role that supplied it.
-pub type SelectedMediaTiming = SelectedMedia<MediaTiming>;
+pub type SelectedMediaTiming = SelectedMedia<WrittenTiming>;
 
 impl<T> SelectedMedia<T> {
     /// The selected value, whichever bullet supplied it.
@@ -157,16 +157,16 @@ impl<T> SelectedMedia<BulletSlot<T>> {
 /// `internal` the internal bullets in source order.
 /// [`Utterance::selected_media_bullet`] makes the same selection from the
 /// utterance's own bullets; a caller holding only timings it read itself
-/// calls this with [`MediaTiming`] values and gets a [`SelectedMediaTiming`].
+/// calls this with [`WrittenTiming`] values and gets a [`SelectedMediaTiming`].
 ///
 /// ```
-/// use talkbank_model::{BulletSlot, MediaTiming, SelectedMedia, select_media_bullet};
+/// use talkbank_model::{BulletSlot, WrittenTiming, SelectedMedia, select_media_bullet};
 ///
-/// let internal = [MediaTiming::new(0, 900), MediaTiming::new(900, 1_800)];
+/// let internal = [WrittenTiming::new(0, 900), WrittenTiming::new(900, 1_800)];
 /// let parsed = internal.map(BulletSlot::Parsed);
 /// assert_eq!(
 ///     select_media_bullet(None, parsed),
-///     Some(SelectedMedia::Internal(MediaTiming::new(0, 900)))
+///     Some(SelectedMedia::Internal(WrittenTiming::new(0, 900)))
 /// );
 /// // An occupied terminal slot has priority, and when it could not be read
 /// // nothing stands in for it.

@@ -126,7 +126,7 @@ hands the findings to library callers, and validation turns each into its
 diagnostic and attaches it (`ParseError::speaker_timing()`, the
 `speaker_timing` object in JSON output). Neither reader decides anything, so
 they cannot disagree. Each comparison is a public predicate over two
-`&MediaTiming` values (`starts_before`, which E701 reads on a speaker's
+`&WrittenTiming` values (`starts_before`, which E701 reads on a speaker's
 timeline and E362 on the document's, and `same_speaker_overlap`), the only
 copy of the rule. Validation reports document order inversions as the pass
 ends, then, after the media linkage and precode findings, the same-speaker

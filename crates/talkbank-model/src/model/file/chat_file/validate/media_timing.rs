@@ -1,6 +1,5 @@
 //! Observe the timing surface once and settle the file's media requirements.
 
-use crate::alignment::helpers::{ContentItem, try_walk_content};
 use crate::model::{
     Bullet, BulletState, MediaHeader, MediaStatus, MediaType, RecordedWorTiming, Utterance,
     WorTimingEvidence,
@@ -34,19 +33,19 @@ impl MainTimingGap {
         }
     }
 
+    /// The turn's first parsed media bullet in document order (internal
+    /// bullets, then the terminal one), noting a rejected one passed on the
+    /// way.
     fn observe_turn<'file>(&mut self, utterance: &'file Utterance) -> Option<&'file Bullet> {
-        let content = &utterance.main.content;
-        let first = try_walk_content(&content.content, None, &mut |item| {
-            if let ContentItem::InternalBullet(state) = item
-                && let Some(bullet) = self.observe_bullet(state)
-            {
-                return ControlFlow::Break(bullet);
+        let first = utterance.main.content.try_for_each_media_bullet(|bullet| {
+            match self.observe_bullet(bullet.state()) {
+                Some(parsed) => ControlFlow::Break(parsed),
+                None => ControlFlow::Continue(()),
             }
-            ControlFlow::Continue(())
         });
         match first {
             ControlFlow::Break(bullet) => Some(bullet),
-            ControlFlow::Continue(()) => self.observe_bullet(content.bullet.as_ref()?),
+            ControlFlow::Continue(()) => None,
         }
     }
 }

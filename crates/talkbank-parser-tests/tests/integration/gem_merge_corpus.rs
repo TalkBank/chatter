@@ -264,12 +264,15 @@ fn reference_timed_gem_reconstructs_exterior_speech_without_retiming() {
         .iter()
         .zip([GemExterior::Before, GemExterior::After])
     {
-        assert_eq!(placement.exterior, expected);
-        assert_eq!(placement.label, label);
-        assert_eq!(placement.reference_interval, 100..=300);
+        assert_eq!(placement.exterior(), expected);
+        assert_eq!(placement.label(), label);
+        assert_eq!(
+            placement.reference_interval(),
+            talkbank_model::model::MediaTiming::try_new(100, 300).expect("an authored interval")
+        );
         let original = donor
             .utterances()
-            .nth(placement.donor.utterance().raw())
+            .nth(placement.donor().utterance().raw())
             .expect("receipt names actual selected donor row");
         let bullet = original
             .main
@@ -278,10 +281,7 @@ fn reference_timed_gem_reconstructs_exterior_speech_without_retiming() {
             .as_ref()
             .and_then(talkbank_model::BulletState::as_parsed)
             .expect("timed donor");
-        assert_eq!(
-            placement.donor_interval,
-            bullet.timing.start_ms..=bullet.timing.end_ms
-        );
+        assert_eq!(placement.donor_interval().written(), bullet.timing);
     }
     assert!(merged.bullet_edits().next().is_none());
     assert!(merged.draft_order_reviews().is_empty());

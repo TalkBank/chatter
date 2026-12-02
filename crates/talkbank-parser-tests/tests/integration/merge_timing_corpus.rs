@@ -30,7 +30,7 @@ fn past_the_end() -> OutputIdx {
 }
 
 /// The timing a replacement record holds; a withdrawal here is a test failure.
-fn replaced(edit: &BulletEdit<Chosen>) -> talkbank_model::model::MediaTiming {
+fn replaced(edit: &BulletEdit<Chosen>) -> talkbank_model::model::WrittenTiming {
     match edit.outcome() {
         TerminalBulletOutcome::Replaced(timing) => timing,
         TerminalBulletOutcome::Withdrawn => panic!("expected a replacement, found a withdrawal"),

@@ -988,13 +988,13 @@
       "description": "Media timing bullet attached to an utterance or header-level comment payload.\n\nStart/end offsets are stored in milliseconds. The `source` field records\nwhether the bullet is a provisional UTR hint or an authoritative annotation;\nit is not serialized and does not appear in CHAT output.\n\n# CHAT Format\n\nBullets appear at the end of utterances using the `\\u{0015}` (NEGATIVE ACKNOWLEDGE)\ncharacter as a delimiter:\n\n```text\n\\u{0015}start_end\\u{0015}\n```\n\n# Examples\n\n```text\n*CHI: I want cookie . \\u{0015}0_1073\\u{0015}\n*MOT: here you go . \\u{0015}1073_2456\\u{0015}\n```\n\n# References\n\n- [Bullets](https://talkbank.org/0info/manuals/CHAT.html#Bullets)\n- [Media Linking](https://talkbank.org/0info/manuals/CHAT.html#MediaLinking)",
       "properties": {
         "end_ms": {
-          "description": "End time in milliseconds.",
+          "description": "End time in milliseconds, as written.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "start_ms": {
-          "description": "Start time in milliseconds.",
+          "description": "Start time in milliseconds, as written.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -1050,7 +1050,7 @@
           "type": "object"
         },
         {
-          "$ref": "#/$defs/MediaTiming",
+          "$ref": "#/$defs/WrittenTiming",
           "description": "Media timing bullet: \\`u0015START_END\\u0015`",
           "properties": {
             "type": {
@@ -1301,7 +1301,7 @@
       "type": "array"
     },
     "CodTier": {
-      "description": "[CHAT manual](https://talkbank.org/0info/manuals/CHAT.html#Coding_Tier)\nGrammar — `cod_dependent_tier`.\nThe CHAT coding tier (`%cod`).\n\nThe coding view exposes dollar-prefixed tokens and preserves literal text,\nmedia bullets and physical-line continuations. A selector such as `<w4>`\nremains in the text; interpretation of codes and selectors belongs to\nthe research project that supplied them.\n\n```\nuse talkbank_model::{Location, model::{CodTier, CodingItem}};\n\nlet tier = CodTier::from_text(Location::Unlocated, \"<w4> $LEX $MLU=6\")?;\nfor item in tier.items() {\n    if let CodingItem::Code(code) = item {\n        println!(\"{}\", code.as_str());\n    }\n}\n# Ok::<(), talkbank_model::model::InvalidBulletText>(())\n```",
+      "description": "[CHAT manual](https://talkbank.org/0info/manuals/CHAT.html#Coding_Tier)\nGrammar: `cod_dependent_tier`.\nThe CHAT coding tier (`%cod`).\n\nThe coding view exposes dollar-prefixed tokens and preserves literal text,\nmedia bullets and physical-line continuations. A selector such as `<w4>`\nremains in the text; interpretation of codes and selectors belongs to\nthe research project that supplied them.\n\n```\nuse talkbank_model::{Location, model::{CodTier, CodingItem}};\n\nlet tier = CodTier::from_text(Location::Unlocated, \"<w4> $LEX $MLU=6\")?;\nfor item in tier.items() {\n    if let CodingItem::Code(code) = item {\n        println!(\"{}\", code.as_str());\n    }\n}\n# Ok::<(), talkbank_model::model::InvalidBulletText>(())\n```",
       "properties": {
         "content": {
           "$ref": "#/$defs/BulletContent",
@@ -5087,28 +5087,6 @@
       "minLength": 1,
       "type": "string"
     },
-    "MediaTiming": {
-      "description": "A time interval in milliseconds for media synchronization.\n\nRepresents a start and end time, typically for linking transcript segments\nto audio/video files.\n\nReferences:\n- <https://talkbank.org/0info/manuals/CHAT.html#Media_Linking>\n- <https://talkbank.org/0info/manuals/CHAT.html#Working_with_Media>",
-      "properties": {
-        "end_ms": {
-          "description": "End time in milliseconds.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "start_ms": {
-          "description": "Start time in milliseconds.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "start_ms",
-        "end_ms"
-      ],
-      "type": "object"
-    },
     "MediaType": {
       "minLength": 1,
       "type": "string"
@@ -6070,7 +6048,7 @@
       "type": "object"
     },
     "RetraceKind": {
-      "description": "[CHAT manual](https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope)\nGrammar — `retrace_partial`, `retrace_complete`, `retrace_multiple`, `retrace_reformulation`.\nExhaustive retrace classification.\n\nAdding a variant here is a compile error at every `match` site on\n`RetraceKind`, the type system enforces handling all retrace types.\n\n# References\n\n- [Retracing](https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope)\n- [Correction](https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope)",
+      "description": "[CHAT manual](https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope)\nGrammar: `retrace_partial`, `retrace_complete`, `retrace_multiple`, `retrace_reformulation`.\nExhaustive retrace classification.\n\nAdding a variant here is a compile error at every `match` site on\n`RetraceKind`, the type system enforces handling all retrace types.\n\n# References\n\n- [Retracing](https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope)\n- [Correction](https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope)",
       "oneOf": [
         {
           "const": "repetition",
@@ -6236,7 +6214,7 @@
       "description": "The interval an utterance is timed by, together with which bullet supplied\nit: the terminal slot, which has priority, or else the first internal\nbullet.\n\n[`Utterance::selected_media_bullet`] makes the borrowed form,\n[`SelectedMediaBullet`]; [`SelectedMedia::map`] turns it into the owned\n[`SelectedMediaTiming`] that speaker timing findings carry. The role is\nkept because it decides which timelines the interval joins: every\nselection joins its speaker's timeline, and only a terminal selection\njoins the document-order timeline.\n\nOn the wire the role is the `bullet` tag beside the selected value's own\nfields, for example `{\"bullet\":\"terminal\",\"start_ms\":0,\"end_ms\":1200}`.",
       "oneOf": [
         {
-          "$ref": "#/$defs/MediaTiming",
+          "$ref": "#/$defs/WrittenTiming",
           "description": "The bullet in the occupied terminal slot, after the terminator.",
           "properties": {
             "bullet": {
@@ -6250,7 +6228,7 @@
           "type": "object"
         },
         {
-          "$ref": "#/$defs/MediaTiming",
+          "$ref": "#/$defs/WrittenTiming",
           "description": "The first internal bullet, in an utterance with no terminal slot.",
           "properties": {
             "bullet": {
@@ -8746,6 +8724,28 @@
         "pattern": "[\\u002c\\u003b\\u003a\\u0021\\u003f\\u002e\\u0028\\u0029\\u005b\\u005d\\u007b\\u007d\\u2308\\u2309\\u230a\\u230b\\u3014\\u3015\\u005c\\u005e\\u02c8\\u02cc\\u2190\\u2192\\u2196\\u2197\\u2198\\u2199\\u21d7\\u21d8\\u003c\\u003e\\u2248\\u224b\\u0015\\u0001\\u0002\\u0003\\u0004\\u0007\\u0008\\u0009\\u000a\\u000d\\u0020\\u2039\\u203a\\u0022\\u201c\\u201d\\u2018\\u2019\\u201e\\u0040\\u002a\\u0026\\u0025\\u2021\\u002b\\u003d\\u007e\\u005f\\u221e\\u2261\\u0024\\u2051\\u2191\\u2193\\u21bb\\u2260\\u2219\\u223e\\u2906\\u2907\\u1f29\\u2047\\u00a7\\u204e\\u00b0\\u21ab\\u2206\\u2207\\u222c\\u222e\\u2581\\u2594\\u25c9\\u263a\\u264b\\u03ab]"
       },
       "type": "string"
+    },
+    "WrittenTiming": {
+      "description": "The two millisecond offsets of a media bullet as written, in any order.\n\nA bullet in a file is an observation, not yet an interval: a reversed or\nzero-length pair is representable here because a file can hold one, and\nvalidation must be able to say so. Every pair is a legitimate\nobservation, so the fields are public and construction checks nothing.\nTo compute with the interval, admit it with [`Self::try_admit`].\n\nThere is no `Default`: `0_0` would read as a real bullet.\n\nReferences:\n- <https://talkbank.org/0info/manuals/CHAT.html#Media_Linking>\n- <https://talkbank.org/0info/manuals/CHAT.html#Working_with_Media>",
+      "properties": {
+        "end_ms": {
+          "description": "End time in milliseconds, as written.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start_ms": {
+          "description": "Start time in milliseconds, as written.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start_ms",
+        "end_ms"
+      ],
+      "type": "object"
     }
   },
   "$id": "https://talkbank.org/schemas/v0.2/chat-file.json",

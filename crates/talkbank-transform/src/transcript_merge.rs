@@ -106,6 +106,16 @@ pub enum MergeError {
         /// Source identity of the rejected utterance.
         origin: MergeOrigin,
     },
+    /// An end-of-line bullet is empty or backward, so it names no place on
+    /// the timeline. Validation reports this (E362), so a valid input never
+    /// holds one.
+    #[error("selected utterance {origin:?} has non-positive timing: {reason}")]
+    NonPositiveTiming {
+        /// Source identity of the refused utterance.
+        origin: MergeOrigin,
+        /// Why its written timing is not an interval.
+        reason: talkbank_model::model::NonPositiveTiming,
+    },
     /// Language subset comparison requires actual, unambiguous declarations.
     #[error("{input:?} language declaration is {problem:?}")]
     InvalidLanguageDeclaration {
@@ -1242,7 +1252,7 @@ struct EditTarget<'draft, R> {
     preservation: &'draft mut BulletPreservation<R>,
     slot: &'draft mut Option<talkbank_model::BulletState>,
     /// The timing the merge assembled for this bullet, before any edit.
-    assembled: talkbank_model::model::MediaTiming,
+    assembled: talkbank_model::model::WrittenTiming,
 }
 
 impl<R> EditTarget<'_, R> {
@@ -1276,7 +1286,7 @@ fn parsed_terminal_bullet(
 ) -> Result<
     (
         &mut Option<talkbank_model::BulletState>,
-        talkbank_model::model::MediaTiming,
+        talkbank_model::model::WrittenTiming,
     ),
     BulletEditError,
 > {

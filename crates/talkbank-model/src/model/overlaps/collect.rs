@@ -21,8 +21,8 @@ use crate::Location;
 use crate::alignment::helpers::{ContentItem, walk_content};
 use crate::indices::UtteranceIdx;
 use crate::model::{
-    BulletState, ChatFile, Event, MediaTiming, OtherSpokenEvent, OverlapIndex, OverlapPoint,
-    OverlapPointKind, SpeakerCode, Utterance, Word, WordContent,
+    BulletState, ChatFile, Event, OtherSpokenEvent, OverlapIndex, OverlapPoint, OverlapPointKind,
+    SpeakerCode, Utterance, Word, WordContent, WrittenTiming,
 };
 
 /// One overlap point as the closing phase reads it, in document order. The
@@ -55,7 +55,7 @@ struct UtteranceContext<'a> {
     utterance: UtteranceIdx,
     speaker: &'a SpeakerCode,
     location: Location,
-    timing: Option<MediaTiming>,
+    timing: Option<WrittenTiming>,
 }
 
 /// The marks proposals number, by their place in document order: each

@@ -7,7 +7,7 @@
 //! CHAT reference anchor:
 //! - [Media bullets](https://talkbank.org/0info/manuals/CHAT.html#Bullets)
 
-use crate::model::MediaTiming;
+use crate::model::WrittenTiming;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talkbank_derive::{SemanticEq, SpanShift};
@@ -290,9 +290,9 @@ impl JsonSchema for BulletContentText {
 
 /// A media timing bullet within a bullet-content segment.
 ///
-/// This is an alias of [`MediaTiming`], reused here to keep timing semantics
+/// This is an alias of [`WrittenTiming`], reused here to keep timing semantics
 /// consistent across headers, main tiers, and dependent-tier bullet payloads.
-pub type BulletContentBullet = MediaTiming;
+pub type BulletContentBullet = WrittenTiming;
 
 /// A picture reference within a bullet content segment.
 ///

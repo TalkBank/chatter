@@ -11,6 +11,16 @@ version and are listed under "Changed" / "Removed".
 
 ### Changed
 
+- Error-free admission (`ErrorFreeChatFile::admit`, and the same check in
+  JSON import, edits and construction validation) refuses a main tier
+  holding a media bullet kept as rejected source or a freecode with no code
+  text as recovery content, naming the main tier, as it already did for an
+  unreadable stretch. Both were refused before, by the parser's error report
+  or by validation; no file's verdict changes, but model JSON holding one is
+  now `JsonImportRefusal::Recovered` rather than a validation rejection, and
+  a parser that kept one without reporting it is refused as
+  `ParseRefusal::UnreportedRecovery`. `SourceIndexRefusal::Recovered` is
+  therefore unreachable on every standing.
 - Merge admission (`ChatFile::validate_construction_deferring_timing`) keeps
   an `unlinked` `@Media` over timing as a pending linkage
   (`DeferredMedia::LinkagePending`) instead of refusing it with E552, as it
@@ -18,7 +28,6 @@ version and are listed under "Changed" / "Removed".
   own timing on an untimed source before merging no longer has to predict
   the linkage; `settle_media` links it from the draft's timing, and an
   unsettled draft is still refused. Complete validation still reports E552.
-
 - `ReplacementWords` holds a `NonEmptyVec<Word>`: `first()` returns the first word (no `Option`), `rest()` the others, and it dereferences to `[Word]` instead of `Vec<Word>`.
 - **In-place rewrites are portable and no longer carry file metadata.** `fix
   --apply`, in-place experimental transforms, `format --output` over an
@@ -237,7 +246,6 @@ version and are listed under "Changed" / "Removed".
   successive concurrent sets follows.
   `OverlapSpelling::read(text)` reads a mark's spelling (its glyph, then an
   optional index digit) and is the one reader both parsers use.
-
 - **Forms CLAN CHECK accepts are now accepted** (maintainer rulings of
   2026-12-02); files that failed only for them now validate:
   - a word with only secondary stress (`ˌhello`); E250 is retired;
@@ -269,9 +277,82 @@ version and are listed under "Changed" / "Removed".
   `UnspellableReplacement` and the list of diagnostics. `Descend::Skip` is
   gone with the nested-quotation rule, its only producer; `Descend` is
   `Into` or `Stop`. See the migration guide.
+- **API: a bullet's offsets as written and an admitted interval are two
+  types.** `Bullet::timing`, `BulletContentBullet`, `SelectedMediaTiming` and
+  the speaker timing predicates hold `WrittenTiming` (public `start_ms` and
+  `end_ms`, any order, no `Default`). `MediaTiming` is now the admitted
+  interval: private fields, no `Default`, built only by
+  `MediaTiming::try_new`, `WrittenTiming::try_admit` or `TryFrom`, which
+  refuse an empty or backward pair with `NonPositiveTiming`; it offers
+  `start_ms()`, `end_ms()`, `duration_ms()` (`NonZeroU64`), `overlaps()` and
+  `written()`. `OverlapMarkerInfo::estimate_onset_ms` takes a `MediaTiming`.
+  A merge input's end-of-line timing is admitted when the input is read
+  (`SourcePosition::Timed(MediaTiming)`), refusing a non-positive one with
+  `MergeError::NonPositiveTiming`, which a valid input never holds. The JSON
+  Schema definition `MediaTiming` is renamed `WrittenTiming`; the JSON shape
+  is unchanged. No validity verdict or code changes. See the migration guide.
+- **API: a bullet's offsets as written and an admitted interval are two
+  types.** `Bullet::timing`, `BulletContentBullet`, `SelectedMediaTiming` and
+  the speaker timing predicates hold `WrittenTiming` (public `start_ms` and
+  `end_ms`, any order, no `Default`). `MediaTiming` is now the admitted
+  interval: private fields, no `Default`, built only by
+  `MediaTiming::try_new` or `WrittenTiming::try_admit`, which refuse an
+  empty or backward pair with `NonPositiveTiming`; it offers `start_ms()`,
+  `end_ms()`, `duration_ms()` (`NonZeroU64`), `overlaps()`, `hull()` and
+  `written()`. Validation's interval checks (E362, E742) call the same
+  admission. `OverlapMarkerInfo::estimate_onset_ms` takes a `MediaTiming`.
+  A merge input's end-of-line timing is admitted when the input is read
+  (`SourcePosition::Timed(MediaTiming)`), refusing a non-positive one with
+  `MergeError::NonPositiveTiming`, which a valid input never holds. The JSON
+  Schema definition `MediaTiming` is renamed `WrittenTiming`; the JSON shape
+  is unchanged. No validity verdict or code changes. See the migration guide.
+- E362 now also checks a main-tier internal bullet: one that ends at or
+  before its start is refused, as the terminal bullet already was and as
+  CLAN CHECK does (its error 82). Such a file was valid before.
+- **API: a bullet's offsets as written and an admitted interval are two
+  types.** `Bullet::timing`, `BulletContentBullet`, `SelectedMediaTiming` and
+  the speaker timing predicates hold `WrittenTiming` (public `start_ms` and
+  `end_ms`, any order, no `Default`). `MediaTiming` is now the admitted
+  interval: private fields, no `Default`, built only by
+  `MediaTiming::try_new` or `WrittenTiming::try_admit`, which refuse an
+  empty or backward pair with `NonPositiveTiming`; it offers `start_ms()`,
+  `end_ms()`, `duration_ms()` (`NonZeroU64`), `overlaps()`, `hull()` and
+  `written()`. Validation's interval checks (E362, E742) call the same
+  admission. `OverlapMarkerInfo::estimate_onset_ms` takes a `MediaTiming`.
+  A merge input's end-of-line timing is admitted when the input is read
+  (`SourcePosition::Timed(MediaTiming)`), refusing a non-positive one with
+  `MergeError::NonPositiveTiming`, which a valid input never holds. The JSON
+  Schema definition `MediaTiming` is renamed `WrittenTiming`; the JSON shape
+  is unchanged. The type split itself changes no validity verdict; the E362
+  extension to internal bullets above does. `TimedAnchor` carries its
+  utterance's admitted interval (`timing()`; `start_ms()` reads it), and
+  `GemExteriorPlacement`'s fields are private: `donor()`, `label()`,
+  `reference_interval()` and `donor_interval()` (both `MediaTiming`) and
+  `exterior()`. A gem row whose bullet does not admit is
+  `MergeError::NonPositiveTiming`, no longer `InvalidGemExterior`.
+  `TrackOwnership::of` takes a `MediaTiming`; rediarization flags an empty
+  or backward bullet `FlagReason::NonPositiveBullet` (`non_positive_bullet`),
+  and word-level attribution refuses a non-positive word interval with
+  `WordSpeakerSplitRefusal::NonPositiveWord`; a validated input reaches
+  neither. Joining a dangling retrace unions the two bullets as their hull
+  (earliest start to latest end) instead of the first start to the second
+  end, and leaves the pair unjoined when either bullet is empty or
+  backward. See the migration guide.
 
 ### Added
 
+- **API: an admitted source parse can be indexed once.**
+  `AdmittedSourceChat::into_indexed()` returns an `IndexedSourceChat` holding
+  the source bytes, the valid model and a non-optional span for every header
+  line, main tier (continuation lines included), retrace, freecode and
+  terminal and internal main-tier bullet, each bullet with an admitted
+  `MediaTiming`. Readers (`header_lines()`, `utterances()`, then
+  `main_tier()`, `retraces()`, `freecodes()`, `terminal_bullet()`,
+  `internal_bullets()`) return `SourceText` values with no `Option`. A refusal
+  (`RefusedIndex`, with a `SourceIndexRefusal`) hands the admitted parse back;
+  an empty or backward main-tier bullet is `NonPositiveBullet`, which a valid
+  file reaches only through an internal bullet, since validation does not
+  order an internal bullet's offsets.
 - `ChatFile::media_headers()` and `ChatFile::media_headers_mut()`: every
   `@Media` header in file order, beside `media_header()` (the first), so a
   reader or an in-place edit of the declarations no longer filters lines
@@ -365,6 +446,47 @@ version and are listed under "Changed" / "Removed".
   every opening with its id and status in document order (`Opening`),
   `FileOverlaps::region_of` the region an opening begins, and `bottom_ids`,
   `Region::opening` and `Region::closing_facts` complete the read API.
+- The rules as public functions in `talkbank_model::validation`:
+  `starts_before` (E701 on a speaker's timeline, E362 on the document's)
+  and `same_speaker_overlap` (with the 500 ms tolerance; returns
+  `SpeakerOverlap`), each over two `&WrittenTiming` values. Validation calls
+  these functions.
+- **API: a source parse that recorded no recovery can be indexed once,
+  validated or not.** `index()` returns an `IndexedSourceChat`, a view
+  borrowing the parse, with a non-optional span for every header line, main
+  tier (continuation lines included), retrace, freecode and terminal and
+  internal main-tier bullet, each entry holding its model node:
+  `IndexedHeader` (`header()`, `source()`), `IndexedRetrace` (`node()` a
+  `RetraceRef`, `nesting()` a `RetraceNesting` of `TopLevel` or `Nested`,
+  `source()`), `IndexedFreecode` (`node()`, `code()` the code text as a
+  `&str`, `source()`) and `TimedBullet` (`source()`, `timing()` an admitted
+  `MediaTiming`). `IndexedSourceChat::lines()` yields every line in
+  document order as an `IndexedLine` (`Header` or `Utterance`);
+  `header_lines()` and `utterances()` read the same sequence.
+  `IndexedUtterance` reads `main_tier()`, `retraces()`, `freecodes()`,
+  `terminal_bullet()`, `internal_bullets()` (at any depth) and
+  `selected_media()`, the bullet that times the utterance by the model's own
+  selection. `IndexedHeader::line()`, `IndexedUtterance::line()` and
+  `IndexedLine::line()` give each entry's model line as a `ModelLineIdx`.
+  Spans are `SourceText` values with no `Option`. Three owners index,
+  through one method and one walk; they are one generic owner,
+  `SourceChat<'s, S: Standing>` (`Standing` sealed), whose `source()`,
+  `document()`, `index()`, `into_owned()` and `into_source()` serve every
+  standing, and the three names are its aliases: `ErrorFreeSourceChat` (new, from
+  `ParsedSourceChat::admit_error_free`, an error-free parse not yet
+  validated), `DeferredTimingSourceChat` (new, from
+  `ErrorFreeSourceChat::admit_deferring_timing`, the source-bound
+  counterpart of `ChatFile::validate_construction_deferring_timing`) and
+  `AdmittedSourceChat` (`ErrorFreeSourceChat::admit`, which
+  `ParsedSourceChat::admit` runs). A refusal is a `SourceIndexRefusal`; its
+  `NonPositiveBullet` arm is reachable only for the unvalidated owner, since
+  E362 covers terminal and internal main-tier bullets and deferral does not
+  defer it. `ErrorFreeChatFile<AlignedChatFile>::validate_deferring_timing`
+  is the parse route to a `DeferredTimingChatFile`.
+- `TierContent::try_for_each_media_bullet` and `for_each_media_bullet`:
+  every media bullet of a main tier in document order, each a
+  `MainTierBullet` (`Internal` or `Terminal`), the one definition E362, the
+  media timing search and `has_unparsed_bullets` read.
 
 ### Development
 

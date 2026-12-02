@@ -89,7 +89,7 @@ use itertools::Itertools as _;
 use crate::Location;
 use crate::indices::UtteranceIdx;
 use crate::model::{
-    ChatFile, MediaTiming, NonEmptyVec, OverlapIndex, OverlapPointKind, SpeakerCode,
+    ChatFile, NonEmptyVec, OverlapIndex, OverlapPointKind, SpeakerCode, WrittenTiming,
 };
 
 /// How many utterances back an unindexed bottom may look for its top, and
@@ -122,7 +122,7 @@ pub struct PointFacts {
     index: Option<OverlapIndex>,
     location: Location,
     utterance_location: Location,
-    utterance_timing: Option<MediaTiming>,
+    utterance_timing: Option<WrittenTiming>,
 }
 
 impl PointFacts {
@@ -179,7 +179,7 @@ impl PointFacts {
 
     /// The utterance's main-tier media bullet, when it has a parsed one.
     #[must_use]
-    pub const fn utterance_timing(&self) -> Option<MediaTiming> {
+    pub const fn utterance_timing(&self) -> Option<WrittenTiming> {
         self.utterance_timing
     }
 }

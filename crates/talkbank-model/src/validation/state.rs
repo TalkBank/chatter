@@ -610,8 +610,11 @@ impl AlignedChatFile {
 
     /// Validate for a successor transform under `rules`, with the timing
     /// requirements (an untimed linked-media declaration, the speaker timing
-    /// findings) kept as obligations instead of findings.
-    fn validate_deferring(
+    /// findings) kept as obligations instead of findings. Reached from a
+    /// construction ([`ChatFile::validate_construction_deferring_timing`])
+    /// and from an error-free parse
+    /// ([`crate::ErrorFreeChatFile::validate_deferring_timing`]).
+    pub(crate) fn validate_deferring(
         self,
         rules: RuleSelection,
         errors: &impl ErrorSink,
