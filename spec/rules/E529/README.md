@@ -1,6 +1,6 @@
 # E529: Gem nested inside a gem of the same label
 
-**Last modified:** 2026-12-01 15:53 EST
+**Last modified:** 2026-12-02 09:50 EST
 
 Gems may nest, but a gem may not open inside an open gem of the same
 label, and a bare gem may not open inside an open bare gem. Chatter
@@ -17,7 +17,7 @@ reports E529 at the inner `@Bg`.
 
 An `@Eg` finds its `@Bg` by label. With two open gems of one label, which
 one an `@Eg` closes is undefined, so the gem boundaries cannot be read.
-This is Chatter's decision. CLAN CHECK accepts both violations below;
+The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter). CLAN CHECK accepts both violations below;
 Chatter is stricter. The [two-range limit](../E555/README.md) also
 applies when the labels are distinct.
 

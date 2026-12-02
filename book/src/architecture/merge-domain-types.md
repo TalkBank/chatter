@@ -63,22 +63,28 @@ bare ordinals and reuse them with another document.
 `DeferredTimingDocument`: a valid document (deferring nothing) or a
 `DeferredTimingChatFile` from `ChatFile::validate_construction_deferring_timing`
 (or `InvalidModel::into_deferred_timing` for a refusal in hand), valid
-save for an untimed linked `@Media` and speaker timing findings it carries as
-obligations. The reference's and the selection's obligations travel into
+save for the untimed `@Media` and speaker timing findings it carries as
+obligations. Its media obligation is a `DeferredMedia`: `UntimedLinked`
+(E544's condition) or `LinkagePending` (an untimed `unlinked` declaration,
+valid on its own, whose linkage the merged draft's timing decides). The reference's and the selection's obligations travel into
 the draft; the original's do not, since none of its content is output.
 
 `MergeDraft` owns an assembled but unvalidated model and its inputs'
 obligations: `pending_media_obligations()` (each a `MediaObligation` naming
-its `MergeInput`) and `timing_obligations()` (each a `TimingObligation`: the
-input, its finding in input positions, and an `ObligationPlacement`, either
-`Draft { previous, current }` in `OutputIdx` or `LeftOut(turn)` when a turn
-is not in the output). `settle_media()` discharges the media obligations,
-linking the `@Media` of a timed draft by the rule of
-`media_timing::reconcile_media_timing` and recording a `MediaSettlement`
-(`before()` and `after()` as a `MediaLinkage`, `Linked` or `Unlinked`, with
-`after()` always `Linked`; `evidence()`, the first timing bullet; and
-`discharged()`). An untimed draft, or a declaration that cannot be linked
-(`MediaLinkError`), is refused and the obligations stand. Its other
+its `MergeInput` and its `DeferredMedia`) and `timing_obligations()` (each
+a `TimingObligation`: the input, its finding in input positions, and an
+`ObligationPlacement`, either `Draft { previous, current }` in `OutputIdx`
+or `LeftOut(turn)` when a turn is not in the output). `settle_media()`
+discharges the media obligations by the declaration rule of
+`media_timing::reconcile_media_timing` and records a `MediaSettlement`
+whose `outcome()` is a `MediaSettlementOutcome`: `Linked { before,
+evidence }` for a timed draft (its declaration linked; `evidence` is the
+first timing bullet) or `StaysUnlinked` for an untimed draft whose
+declaration is `unlinked`. `before()` and `after()` give both linkages as a
+`MediaLinkage`, and `discharged()` the obligations. An untimed draft with an
+`UntimedLinked` obligation pending or a linked declaration, or a
+declaration that is not one usable `@Media` (`MediaLinkError`), is refused
+and the obligations stand. Its other
 edits are to an output utterance's end-of-line bullet, and every bullet edit
 requires an existing parsed terminal bullet. An edit is a `TerminalEdit`: `Replace(bullet)`
 records the assembled timing beside `TerminalBulletOutcome::Replaced` with the

@@ -10,7 +10,7 @@ Chatter reports E715 at the utterance when `%pho` has more items than it has wor
 
 ## Why
 
-An extra `%pho` item has no word to align with, and shifts the alignment of the words before it. This is Chatter's decision. CLAN CHECK accepts it; Chatter is stricter.
+An extra `%pho` item has no word to align with, and shifts the alignment of the words before it. By the maintainer's standing ruling, Chatter validates the Phon tiers natively by the Phon specification. CLAN CHECK accepts it; Chatter is stricter.
 
 CHAT manual:
 [Phonology Tier](https://talkbank.org/0info/manuals/CHAT.html#Phonology_Tier).

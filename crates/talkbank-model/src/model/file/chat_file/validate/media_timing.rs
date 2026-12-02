@@ -182,10 +182,16 @@ impl DeclaredMedia<'_> {
 }
 
 /// One set of mutually exclusive media outcomes. E544 can become a
-/// regeneration or merge obligation. E552 and E752 are always reported.
+/// regeneration or merge obligation. E552 and E752 are always reported. An
+/// untimed `unlinked` declaration is consistent, and only a merge deferral
+/// keeps it, as a pending linkage.
 enum MediaTimingDisposition<'file> {
     Consistent,
+    /// A linked declaration with no timing evidence: E544's condition.
     UntimedDeclaration(Location),
+    /// An `unlinked` declaration with no timing evidence: consistent as it
+    /// stands; a successor's timing decides its linkage.
+    UntimedUnlinked(Location),
     Contradiction(TimingConflict<'file>),
 }
 
@@ -223,7 +229,9 @@ enum RequiredTiming {
 
 impl RequiredTiming {
     const fn evaluate(self, timing: TranscriptTiming<'_>) -> MediaTimingDisposition<'_> {
-        use MediaTimingDisposition::{Consistent, Contradiction, UntimedDeclaration};
+        use MediaTimingDisposition::{
+            Consistent, Contradiction, UntimedDeclaration, UntimedUnlinked,
+        };
         match (self, timing) {
             (Self::Undeclared, TranscriptTiming::Recorded(surface)) => {
                 Contradiction(TimingConflict::NoDeclaration(surface))
@@ -240,13 +248,18 @@ impl RequiredTiming {
                 TranscriptTiming::Absent,
             ) => UntimedDeclaration(location),
             (
+                Self::Unlinked {
+                    location,
+                    linked: None,
+                },
+                TranscriptTiming::Absent,
+            ) => UntimedUnlinked(location),
+            (
                 Self::Linked(_) | Self::Unlinked { .. } | Self::Undeclared,
                 TranscriptTiming::RejectedMain,
             )
             | (Self::Linked(_), TranscriptTiming::Recorded(_))
-            | (Self::Undeclared | Self::Unlinked { linked: None, .. }, TranscriptTiming::Absent) => {
-                Consistent
-            }
+            | (Self::Undeclared, TranscriptTiming::Absent) => Consistent,
         }
     }
 }
@@ -326,18 +339,41 @@ impl<'file> MediaTimingScan<'file> {
 
 /// The file's settled media linkage disposition, for a validation phase to
 /// settle. Opaque: the phase reads only what
-/// [`MediaLinkage::untimed_declaration`] hands it.
+/// [`MediaLinkage::untimed_declaration`] or [`MediaLinkage::deferred_media`]
+/// hands it.
 pub(super) struct MediaLinkage<'file>(MediaTimingDisposition<'file>);
 
 impl MediaLinkage<'_> {
     /// Report a contradiction (E552, E752), which every phase reports, and
     /// hand back the untimed linked declaration (E544's condition) for the
-    /// phase to settle. The outcomes are exclusive, so at most one of the two
-    /// happens.
+    /// phase to settle: [`Self::deferred_media`]'s linked kind. An untimed
+    /// `unlinked` declaration is consistent here.
     pub(super) fn untimed_declaration(self, errors: &impl ErrorSink) -> Option<Location> {
+        use crate::validation::DeferredMedia;
+        match self.deferred_media(errors) {
+            Some(DeferredMedia::UntimedLinked(obligation)) => Some(obligation.header_location()),
+            Some(DeferredMedia::LinkagePending(_)) | None => None,
+        }
+    }
+
+    /// Report a contradiction (E552, E752), as every phase does, and hand
+    /// back the declaration a merge deferral leaves to its successor: the
+    /// untimed linked one (E544's condition), or the untimed `unlinked` one
+    /// whose linkage the successor's timing decides. The outcomes are
+    /// exclusive, so at most one of the two happens.
+    pub(super) fn deferred_media(
+        self,
+        errors: &impl ErrorSink,
+    ) -> Option<crate::validation::DeferredMedia> {
+        use crate::validation::DeferredMedia;
         match self.0 {
             MediaTimingDisposition::Consistent => None,
-            MediaTimingDisposition::UntimedDeclaration(location) => Some(location),
+            MediaTimingDisposition::UntimedDeclaration(location) => {
+                Some(DeferredMedia::untimed_linked(location))
+            }
+            MediaTimingDisposition::UntimedUnlinked(location) => {
+                Some(DeferredMedia::linkage_pending(location))
+            }
             MediaTimingDisposition::Contradiction(conflict) => {
                 errors.report(conflict.diagnostic());
                 None

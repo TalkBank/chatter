@@ -40,7 +40,7 @@ fn mapping(code: &str, role: &str, name: Option<&str>) -> MappingSpec {
 ///   AdmittedMapping binds replacement identities and unique final targets to the input
 ///   declaration. Closed rejected-field payloads derive the candidate and expected category
 ///   together. CompletedDiagnostics admits actual native observations before filtering errors.
-///   Immutable source borrows remove 152 whole-document serialization replays. Fifteen exact
+///   Immutable source borrows remove 152 whole-document serialization replays. Fourteen exact
 ///   hostile speaker, role and name strings must select the corresponding typed refusal through
 ///   both backends and decoded JSON. Four legal names including multiword and Unicode controls must
 ///   produce valid real parser output with the exact participant name.
@@ -83,7 +83,6 @@ fn speaker_mapping_admits_replacements_before_rendering() {
                 RejectedField::Speaker("A B"),
                 RejectedField::Speaker("A:B"),
                 RejectedField::Speaker("A|B"),
-                RejectedField::Speaker("CHILDREN"),
                 RejectedField::Speaker("\n@End"),
                 RejectedField::Role(""),
                 RejectedField::Role("UnknownRole"),

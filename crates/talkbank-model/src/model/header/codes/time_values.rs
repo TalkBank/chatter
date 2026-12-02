@@ -183,7 +183,9 @@ impl TimeDurationValue {
     }
 
     /// Returns true if any parsed time component is outside clock range
-    /// (hours 0-23, minutes/seconds 0-59). The shape may be well-formed
+    /// (hours 0-23, minutes/seconds 0-59), except that a range's end may be
+    /// exactly `24:00` or `24:00:00`, the end of the day (a start never may,
+    /// and no other hour-24 time is in range). The shape may be well-formed
     /// (`HH:MM:SS`) yet carry impossible values like `99:99:99`; CLAN flags
     /// these as error 35 ("illegal time representation"), so this is a separate
     /// check from [`violates_depfile_pattern`](Self::violates_depfile_pattern).
@@ -254,6 +256,23 @@ impl ClockBounds {
             Self::InRange
         } else {
             Self::OutOfRange
+        }
+    }
+
+    /// The bounds of a range's end. Besides every in-range clock time, an end
+    /// may be exactly `24:00` (or `24:00:00`): the end of the day, as ISO 8601
+    /// writes it, so a day-long recording reads `00:00-24:00` (maintainer
+    /// ruling, 2026-12-02). Only an end may be 24:00; a start never is, and no
+    /// other hour-24 time is.
+    fn of_range_end(value: TimeValue) -> Self {
+        match value {
+            TimeValue {
+                hours: 24,
+                minutes: 0,
+                seconds: 0,
+                millis: None,
+            } => Self::InRange,
+            _ => Self::of(value),
         }
     }
 
@@ -363,7 +382,7 @@ fn parse_duration_range(
         },
         HeaderTimeAssessment {
             template,
-            bounds: ClockBounds::of(start.value).combine(ClockBounds::of(end.value)),
+            bounds: ClockBounds::of(start.value).combine(ClockBounds::of_range_end(end.value)),
         },
     ))
 }

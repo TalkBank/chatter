@@ -10,7 +10,7 @@
 
 ## Why
 
-Syllabification is aligned with the actual pronunciation word by word. This is Chatter's decision. CLAN CHECK accepts it; Chatter is stricter.
+Syllabification is aligned with the actual pronunciation word by word. By the maintainer's standing ruling, Chatter validates the Phon tiers natively by the Phon specification. CLAN CHECK accepts it; Chatter is stricter.
 
 CHAT manual:
 [Phonology Tier](https://talkbank.org/0info/manuals/CHAT.html#Phonology_Tier).

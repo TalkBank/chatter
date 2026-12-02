@@ -333,3 +333,1763 @@ reason = "nle is an active ISO 639-3 identifier for East Nyala (https://iso639-3
 [[divergence]]
 example = "rules/E243/a-slash-opening-a-word-of-non-ascii-letters.cha"
 reason = "CHECK 48 tests a slash word for an ASCII letter or digit only; Chatter reads letters by Unicode category (E243 rule page)"
+
+# E243: a hyphen or slash that marks no boundary in a filler, nonword,
+# fragment or omitted word, or doubled between letters. CLAN CHECK accepts
+# these; the maintainer ruled on 2026-12-02 that Chatter rejects them. A
+# hyphen or slash that marks no boundary is a typing slip, exactly as CHECK
+# already rules it on ordinary words (its errors 11, 48 and 67). See
+# spec/rules/E243/README.md.
+[[stricter]]
+example = "rules/E243/hyphens-opening-a-filler-nonword-or-omission.cha"
+reason = "maintainer ruling 2026-12-02: a hyphen opening a filler, nonword or omitted word (&--uh, &~-gaga, &~≠-um, 0-ing) marks no boundary, a typing slip as CHECK 11 rules it on ordinary words"
+
+[[stricter]]
+example = "rules/E243/two-hyphens-in-a-filler-or-nonword.cha"
+reason = "maintainer ruling 2026-12-02: two hyphens in a row in a filler or nonword (&-u--h, &~ga--ga) mark no boundary, a typing slip as CHECK 67 rules it on ordinary words"
+
+[[stricter]]
+example = "rules/E243/two-slashes-between-letters.cha"
+reason = "maintainer ruling 2026-12-02: two slashes in a row between letters (and//or, BALB//c) mark no boundary, a typing slip as CHECK 48 rules a doubled slash in a filler"
+
+[[stricter]]
+example = "rules/E243/a-slash-ending-a-filler-nonword-or-fragment.cha"
+reason = "maintainer ruling 2026-12-02: a slash ending a filler, nonword or fragment (&-uh/, &~gaga/, &+fr/) marks no boundary, a typing slip as CHECK 48 rules it on ordinary words"
+
+[[stricter]]
+example = "rules/E243/a-slash-before-lengthening-at-a-word-end.cha"
+reason = "maintainer ruling 2026-12-02: a slash before word-final lengthening (f/:) ends the written text and marks no boundary, a typing slip as CHECK 48 rules a word-final slash"
+
+# The maintainer's rulings of 2026-12-02 on every example Chatter rejects
+# although CLAN CHECK accepts it, recorded from the rulings log. Each reason
+# quotes the ruling (the maintainer's words, or the earlier ruling it cites,
+# or the standing rulings on %mor/%gra and the Phon tiers) and says what is
+# wrong. The rule pages' Why sections name the same rulings.
+
+[[stricter]]
+example = "rules/E203/a-form-marker-before-a-language-suffix.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E203 page (2026-08-27: \"multiple suffixes might make logical sense, but they are computationally messy, so they are disallowed\"): a second form marker on one word"
+
+[[stricter]]
+example = "rules/E203/a-second-form-marker-after-a-syllable-pause.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E203 page (2026-08-27: \"multiple suffixes might make logical sense, but they are computationally messy, so they are disallowed\"): a second form marker on one word"
+
+[[stricter]]
+example = "rules/E203/a-second-form-marker-after-lengthening.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E203 page (2026-08-27: \"multiple suffixes might make logical sense, but they are computationally messy, so they are disallowed\"): a second form marker on one word"
+
+[[stricter]]
+example = "rules/E203/a-second-form-marker-before-a-part-of-speech.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E203 page (2026-08-27: \"multiple suffixes might make logical sense, but they are computationally messy, so they are disallowed\"): a second form marker on one word"
+
+[[stricter]]
+example = "rules/E203/a-second-form-marker-on-a-phonetic-form.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E203 page (2026-08-27: \"multiple suffixes might make logical sense, but they are computationally messy, so they are disallowed\"): a second form marker on one word"
+
+[[stricter]]
+example = "rules/E203/two-form-markers-on-one-word.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E203 page (2026-08-27: \"multiple suffixes might make logical sense, but they are computationally messy, so they are disallowed\"): a second form marker on one word"
+
+[[stricter]]
+example = "rules/E209/a-ca-word-of-two-shortenings.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word with no spoken content says nothing was said"
+
+[[stricter]]
+example = "rules/E209/a-form-suffix-does-not-supply-spoken-material.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word with no spoken content says nothing was said"
+
+[[stricter]]
+example = "rules/E209/a-language-suffix-does-not-supply-spoken-material.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word with no spoken content says nothing was said"
+
+[[stricter]]
+example = "rules/E209/an-entirely-shortened-linkage.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word with no spoken content says nothing was said"
+
+[[stricter]]
+example = "rules/E209/two-shortenings-do-not-form-a-ca-omission.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word with no spoken content says nothing was said"
+
+[[stricter]]
+example = "rules/E209/two-shortenings-in-replacement-text.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word with no spoken content says nothing was said"
+
+[[stricter]]
+example = "rules/E212/category-prefixed-standalone-shortening-in-ca-mode.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word made only of a shortening, with no spoken content"
+
+[[stricter]]
+example = "rules/E220/angle-violates.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E220 page (2026-11-25): digits in a word hide which words were said"
+
+[[stricter]]
+example = "rules/E220/explicit-language-violates.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E220 page (2026-11-25): digits in a word hide which words were said"
+
+[[stricter]]
+example = "rules/E220/root-violates.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E220 page (2026-11-25): digits in a word hide which words were said"
+
+[[stricter]]
+example = "rules/E230/delete-the-closing-marker-after-a-retraced-replacement.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes, looks garbage to me, CHECK is presumably buggy (verify)\"): a CA delimiter with no partner inside a replacement; verified a CHECK blind spot (CHECK never scans CA marks inside [: ...])"
+
+[[stricter]]
+example = "rules/E233/an-omitted-sound-alone-after-a-clitic-boundary.cha"
+reason = "maintainer ruling 2026-12-02 (\"Makes no sense so reject right?\"): a compound or clitic part with no spoken material"
+
+[[stricter]]
+example = "rules/E233/deleting-the-final-lexical-part-leaves-stress-after-the-join.cha"
+reason = "maintainer ruling 2026-12-02 (\"Makes no sense so reject right?\"): a compound or clitic part with no spoken material"
+
+[[stricter]]
+example = "rules/E233/deleting-the-middle-lexical-part-leaves-stress-between-joins.cha"
+reason = "maintainer ruling 2026-12-02 (\"Makes no sense so reject right?\"): a compound or clitic part with no spoken material"
+
+[[stricter]]
+example = "rules/E233/stress-alone-after-a-clitic-boundary.cha"
+reason = "maintainer ruling 2026-12-02 (\"Makes no sense so reject right?\"): a compound or clitic part with no spoken material"
+
+[[stricter]]
+example = "rules/E244/adjacent-mixed-stress-requires-author-judgment.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): two stress marks before one syllable"
+
+[[stricter]]
+example = "rules/E245/a-stress-mark-alone-as-a-word.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): a stress mark with no spoken material to mark"
+
+[[stricter]]
+example = "rules/E245/both-stress-levels-without-spoken-material.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): a stress mark with no spoken material to mark"
+
+[[stricter]]
+example = "rules/E245/primary-and-secondary-stress-alone.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): a stress mark with no spoken material to mark"
+
+[[stricter]]
+example = "rules/E245/primary-stress-alone.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): a stress mark with no spoken material to mark"
+
+[[stricter]]
+example = "rules/E246/lengthening-after-a-shortened-syllable.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): lengthening with nothing spoken before it"
+
+[[stricter]]
+example = "rules/E246/lengthening-after-a-shortening-with-a-form-marker.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): lengthening with nothing spoken before it"
+
+[[stricter]]
+example = "rules/E246/lengthening-has-no-preceding-spoken-text.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): lengthening with nothing spoken before it"
+
+[[stricter]]
+example = "rules/E246/triple-lengthening-after-a-shortened-syllable.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): lengthening with nothing spoken before it"
+
+[[stricter]]
+example = "rules/E244/a-separated-earlier-stress-does-not-hide-a-later-duplicate-r.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): two primary stresses in one word"
+
+[[stricter]]
+example = "rules/E244/an-earlier-secondary-marker-does-not-hide-a-primary-duplicat.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): two primary stresses in one word"
+
+[[stricter]]
+example = "rules/E244/duplicate-primary-stress-in-a-complete-shortened-word.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): two primary stresses in one word"
+
+[[stricter]]
+example = "rules/E244/duplicate-run-ends-before-a-separated-later-primary-marker.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): two primary stresses in one word"
+
+[[stricter]]
+example = "rules/E244/three-primary-markers-before-a-later-secondary-marker.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): two primary stresses in one word"
+
+[[stricter]]
+example = "rules/E244/two-primary-stress-marks-in-a-row.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): two primary stresses in one word"
+
+[[stricter]]
+example = "rules/E244/two-separated-duplicate-runs-belong-to-one-word-level-findin.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): two primary stresses in one word"
+
+[[stricter]]
+example = "rules/E244/two-separated-primary-positions-remain-a-separate-policy-que.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): two primary stresses in one word"
+
+[[stricter]]
+example = "rules/E247/two-primary-stress-marks-in-one-word.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): two primary stresses in one word"
+
+[[stricter]]
+example = "rules/E249/a-shortcut-with-no-second-language.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a language shortcut (@s) with no second language declared"
+
+[[stricter]]
+example = "rules/E244/secondary-only-duplicates-are-not-primary-stress-repairs.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): two stress marks before one syllable"
+
+[[stricter]]
+example = "rules/E252/a-leading-syllable-pause-marker-is-invalid.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): a syllable pause at a word's edge"
+
+[[stricter]]
+example = "rules/E252/pause-after-a-leading-underline-boundary.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): a syllable pause at a word's edge"
+
+[[stricter]]
+example = "rules/E252/pause-after-the-first-overlap-marker.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): a syllable pause at a word's edge"
+
+[[stricter]]
+example = "rules/E252/pause-before-all-leading-markers.cha"
+reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): a syllable pause at a word's edge"
+
+[[stricter]]
+example = "rules/E255/grouped-replaced-and-filler-words-share-the-whole-utterance.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a whole-utterance language switch written word by word; the manual gives switched utterances a precode"
+
+[[stricter]]
+example = "rules/E255/mixed-explicit-and-shortcut.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a whole-utterance language switch written word by word; the manual gives switched utterances a precode"
+
+[[stricter]]
+example = "rules/E255/single-word-switch.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a whole-utterance language switch written word by word; the manual gives switched utterances a precode"
+
+[[stricter]]
+example = "rules/E255/two-word-whole-utterance-switch.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a whole-utterance language switch written word by word; the manual gives switched utterances a precode"
+
+[[stricter]]
+example = "rules/E255/uniform-explicit-markers-require-the-same-rewrite-as-shortcu.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a whole-utterance language switch written word by word; the manual gives switched utterances a precode"
+
+[[stricter]]
+example = "rules/E257/all-markers-repeat-the-file-language.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word language marker repeating the language already in force (an earlier answer of 2026-11-30 agrees)"
+
+[[stricter]]
+example = "rules/E257/all-markers-repeat-the-utterance-language.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word language marker repeating the language already in force (an earlier answer of 2026-11-30 agrees)"
+
+[[stricter]]
+example = "rules/E257/word-repeats-enclosing-shortcut.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word language marker repeating the language already in force (an earlier answer of 2026-11-30 agrees)"
+
+[[stricter]]
+example = "rules/E257/word-repeats-enclosing-span.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word language marker repeating the language already in force (an earlier answer of 2026-11-30 agrees)"
+
+[[stricter]]
+example = "rules/E257/word-repeats-file-language.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word language marker repeating the language already in force (an earlier answer of 2026-11-30 agrees)"
+
+[[stricter]]
+example = "rules/E257/word-repeats-utterance-language.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word language marker repeating the language already in force (an earlier answer of 2026-11-30 agrees)"
+
+[[stricter]]
+example = "rules/E259/mark-the-original-replacement-form-as-omitted.cha"
+reason = "maintainer ruling 2026-12-02 (\"Right\"; the CHAT manual is to be corrected to match): a comma with no spoken word before it"
+
+[[stricter]]
+example = "rules/E305/conversation-analysis-word-tier-without-its-main-tier-terminator.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling that a %wor tier mirrors its main tier's terminator (2026-11-25) and that CA files should not have %mor (2026-05-02): a %wor or CA %mor tier whose terminator does not mirror its main tier"
+
+[[stricter]]
+example = "rules/E707/conversation-analysis-morphology-alone-without-a-terminator.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling that a %wor tier mirrors its main tier's terminator (2026-11-25) and that CA files should not have %mor (2026-05-02): a %wor or CA %mor tier whose terminator does not mirror its main tier"
+
+[[stricter]]
+example = "rules/E707/conversation-analysis-morphology-without-a-terminator-after-an-intonation-arrow.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling that a %wor tier mirrors its main tier's terminator (2026-11-25) and that CA files should not have %mor (2026-05-02): a %wor or CA %mor tier whose terminator does not mirror its main tier"
+
+[[stricter]]
+example = "rules/E707/conversation-analysis-morphology-without-a-terminator.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling that a %wor tier mirrors its main tier's terminator (2026-11-25) and that CA files should not have %mor (2026-05-02): a %wor or CA %mor tier whose terminator does not mirror its main tier"
+
+[[stricter]]
+example = "rules/E243/delete-control-inserted-within-lexical-text.cha"
+reason = "maintainer ruling 2026-12-02 (\"Right\"; the CHAT manual is to be corrected to match): a control character (DEL) inside a word"
+
+[[stricter]]
+example = "rules/E315/a-control-character-in-a-free-text-tier.cha"
+reason = "maintainer ruling 2026-12-02 (\"Right\"; the CHAT manual is to be corrected to match): a control character in a free-text tier"
+
+[[stricter]]
+example = "notation/pauses/an-empty-minutes-field.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a timed pause with an empty minutes field (:5.)"
+
+[[stricter]]
+example = "notation/pauses/no-digits-after-the-minutes.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a timed pause with no digits after the minutes (1:.)"
+
+[[stricter]]
+example = "rules/E258/malformed-grammar-tier-content-is-not-a-main-tier-comma-sequ.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): unreadable %gra content (,,)"
+
+[[stricter]]
+example = "rules/E316/a-blank-freecode-on-a-annotated-angle-group.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a blank freecode [^ ] says nothing"
+
+[[stricter]]
+example = "rules/E316/a-blank-freecode-on-a-main-tier.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a blank freecode [^ ] says nothing"
+
+[[stricter]]
+example = "rules/E316/a-blank-freecode-on-a-phonological-group.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a blank freecode [^ ] says nothing"
+
+[[stricter]]
+example = "rules/E316/a-blank-freecode-on-a-sign-group.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a blank freecode [^ ] says nothing"
+
+[[stricter]]
+example = "rules/E316/a-filler-prefix-without-content.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a filler prefix (&-) with no content"
+
+[[stricter]]
+example = "rules/E316/a-following-interposed-event-belongs-to-its-own-speaker.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an interposed word with a doubled delimiter (&*MOT::)"
+
+[[stricter]]
+example = "rules/E316/a-nonword-event-keeps-its-source-after-a-damaged-interposed.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an interposed word with a doubled delimiter (&*MOT::)"
+
+[[stricter]]
+example = "rules/E316/a-nonword-prefix-without-content.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a nonword prefix (&~) with no content"
+
+[[stricter]]
+example = "rules/E316/a-page-number-with-a-letter-after-it-is-unparsable-not-the-n.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an @Page value that is not a page number (1x)"
+
+[[stricter]]
+example = "rules/E316/a-pause-remains-a-separate-item-after-a-damaged-interposed-w.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an interposed word with a doubled delimiter (&*MOT::)"
+
+[[stricter]]
+example = "rules/E316/a-second-bullet-cannot-replace-the-first.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a %wor word with two bullets"
+
+[[stricter]]
+example = "rules/E316/action-explanation-is-not-timing-content.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): %wor timing on something that is not a word"
+
+[[stricter]]
+example = "rules/E316/an-angle-bracket-inside-a-user-tier-label.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an angle bracket inside a user tier label"
+
+[[stricter]]
+example = "rules/E316/an-empty-slot-between-option-separators-requires-recovery.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an empty item in @Options"
+
+[[stricter]]
+example = "rules/E316/bare-action-is-not-a-display-word.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): %wor timing on something that is not a word"
+
+[[stricter]]
+example = "rules/E316/bullet-after-separator-has-no-word.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): %wor timing on something that is not a word"
+
+[[stricter]]
+example = "rules/E316/ca-pitch-marker-is-not-a-word-timing-separator.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a CA pitch marker on %wor"
+
+[[stricter]]
+example = "rules/E316/consecutive-damaged-interposed-events-keep-separate-delimite.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an interposed word with a doubled delimiter (&*MOT::)"
+
+[[stricter]]
+example = "rules/E316/delete-only-the-closing-picture-quote.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an unclosed %pic reference"
+
+[[stricter]]
+example = "rules/E316/delete-only-the-picture-filename.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a %pic reference with no file name"
+
+[[stricter]]
+example = "rules/E316/empty-sign-group.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an empty sign group"
+
+[[stricter]]
+example = "rules/E316/fragment-prefix-and-clitic-marker-without-lexical-material.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a fragment prefix and clitic marker with no lexical material (&+~)"
+
+[[stricter]]
+example = "rules/E316/interposed-speech-has-one-delimiter-before-its-word.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an interposed word with a doubled delimiter (&*MOT::)"
+
+[[stricter]]
+example = "rules/E316/language-precode-after-action.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a language precode [- spa] after content instead of at the utterance start"
+
+[[stricter]]
+example = "rules/E316/language-precode-after-annotated-group.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a language precode [- spa] after content instead of at the utterance start"
+
+[[stricter]]
+example = "rules/E316/language-precode-after-event.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a language precode [- spa] after content instead of at the utterance start"
+
+[[stricter]]
+example = "rules/E316/language-precode-after-quotation.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a language precode [- spa] after content instead of at the utterance start"
+
+[[stricter]]
+example = "rules/E316/language-precode-after-word.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a language precode [- spa] after content instead of at the utterance start"
+
+[[stricter]]
+example = "rules/E316/leading-bullet-has-no-word.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): %wor timing on something that is not a word"
+
+[[stricter]]
+example = "rules/E316/left-arrow-cannot-extend-an-event.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an arrow inside a word or event"
+
+[[stricter]]
+example = "rules/E316/left-arrow-is-not-spoken-word-text.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an arrow inside a word or event"
+
+[[stricter]]
+example = "rules/E316/letters-for-gra-index.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra index written with letters"
+
+[[stricter]]
+example = "rules/E316/lower-left-arrow-cannot-extend-an-event.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an arrow inside a word or event"
+
+[[stricter]]
+example = "rules/E316/lower-left-arrow-is-not-spoken-word-text.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an arrow inside a word or event"
+
+[[stricter]]
+example = "rules/E316/malformed-media-syntax-in-com-text-is-marked-unreadable.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): malformed bullet syntax in tier text"
+
+[[stricter]]
+example = "rules/E316/malformed-media-syntax-in-xmod-text-is-not-damage-to-model-p.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): malformed bullet syntax in tier text"
+
+[[stricter]]
+example = "rules/E316/malformed-media-syntax-in-xnote-text-is-marked-unreadable.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): malformed bullet syntax in tier text"
+
+[[stricter]]
+example = "rules/E316/pitch-marker-without-lexical-material.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a pitch marker with no lexical material"
+
+[[stricter]]
+example = "rules/E316/punctuation-is-not-part-of-a-types-group-atom.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an @Types group with punctuation (T-D)"
+
+[[stricter]]
+example = "rules/E316/replacement-cannot-attach-to-action.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a replacement on an action (0 [: hello])"
+
+[[stricter]]
+example = "rules/E316/replacement-cannot-attach-to-quotation.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a replacement on a quotation"
+
+[[stricter]]
+example = "rules/E316/truncating-types-after-design-removes-the-required-activity.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an @Types value missing its activity and group"
+
+[[stricter]]
+example = "rules/E316/unicode-free-text-cannot-extend-a-types-group-atom.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an @Types group outside its closed list"
+
+[[stricter]]
+example = "rules/E316/upper-left-arrow-cannot-extend-an-event.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an arrow inside a word or event"
+
+[[stricter]]
+example = "rules/E316/upper-left-arrow-is-not-spoken-word-text.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an arrow inside a word or event"
+
+[[stricter]]
+example = "rules/E316/word-correction-is-not-timing-content.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): %wor timing on something that is not a word"
+
+[[stricter]]
+example = "rules/E316/word-error-annotation-is-not-timing-content.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): %wor timing on something that is not a word"
+
+[[stricter]]
+example = "rules/E316/word-explanation-is-not-timing-content.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): %wor timing on something that is not a word"
+
+[[stricter]]
+example = "rules/E316/word-replacement-is-not-timing-content.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): %wor timing on something that is not a word"
+
+[[stricter]]
+example = "rules/E316/word-retrace-is-not-timing-content.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): %wor timing on something that is not a word"
+
+[[stricter]]
+example = "rules/E330/a-nonnumeric-gra-index-creates-native-error-recovery.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra index written with letters"
+
+[[stricter]]
+example = "rules/E342/deleting-the-media-status-retains-its-introducing-separator.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an @Media value with an empty item after a comma"
+
+[[stricter]]
+example = "rules/E342/form-suffix-without-a-word-body.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a form suffix on an omission (0@f)"
+
+[[stricter]]
+example = "rules/E342/pos-suffix-without-a-word-body.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a part-of-speech suffix on an omission (0$n)"
+
+[[stricter]]
+example = "rules/E361/a-bullet-whose-times-are-not-numbers.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a bullet whose times are not numbers"
+
+[[stricter]]
+example = "rules/E373/a-zero-overlap-index-is-not-an-index.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on the range of overlap indices: an overlap index of zero"
+
+[[stricter]]
+example = "rules/E373/changing-scoped-indices-to-two-digits-is-rejected-before-mod.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on the range of overlap indices: a two-digit overlap index"
+
+[[stricter]]
+example = "rules/E501/second-utf8.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a second @UTF8"
+
+[[stricter]]
+example = "rules/E525/page-without-number.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an @Page with no number"
+
+[[stricter]]
+example = "rules/E543/color-words-after-begin.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on header placement: a hidden header after @Begin"
+
+[[stricter]]
+example = "rules/E543/font-before-utf8.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on header placement: a header before @UTF8"
+
+[[stricter]]
+example = "rules/E710/hyphens-instead-of-bars.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra relation written with hyphens instead of bars"
+
+[[stricter]]
+example = "rules/W109/precomposed-name-in-a-malformed-media-header.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an @Media value with an empty item (,,)"
+
+[[stricter]]
+example = "rules/E316/replace-a-language-list-comma-with-a-semicolon.cha"
+reason = "maintainer ruling 2026-12-02 (\"Right\"; the CHAT manual is to be corrected to match): a language list separated by a semicolon (@Languages: eng; spa)"
+
+[[stricter]]
+example = "rules/E341/a-quotation-follows-ending-the-file.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a quotation-follows terminator (+\"/.) with no quotation after it"
+
+[[stricter]]
+example = "rules/E341/a-quotation-follows-with-no-quotation-after-it.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a quotation-follows terminator (+\"/.) with no quotation after it"
+
+[[stricter]]
+example = "rules/E341/quotation-follows-sequence-cannot-switch-to-a-quotation-prec.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a quotation-follows terminator (+\"/.) with no quotation after it"
+
+[[stricter]]
+example = "rules/E342/a-nonvocal-end-glued-to-a-bottom-overlap.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a nonvocal end whose label is broken by an overlap marker"
+
+[[stricter]]
+example = "rules/E342/language-suffix-without-a-word-body.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a language suffix with no word"
+
+[[stricter]]
+example = "rules/E344/a-terminator-with-no-preceding-utterance-by-the-same-speaker.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a quotation-precedes terminator (+\".) with no quotation before it"
+
+[[stricter]]
+example = "rules/E347/an-indexed-top-overlap-with-no-bottom.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling (2026-11-25) that an indexed overlap opening needs its partner: an indexed overlap with no partner"
+
+[[stricter]]
+example = "rules/E347/changing-the-bottom-index-leaves-two-indexed-orphans.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling (2026-11-25) that an indexed overlap opening needs its partner: an indexed overlap with no partner"
+
+[[stricter]]
+example = "rules/E347/removing-one-repeated-response-leaves-one-indexed-top-orphan.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling (2026-11-25) that an indexed overlap opening needs its partner: an indexed overlap with no partner"
+
+[[stricter]]
+example = "rules/E347/removing-the-top-leaves-an-indexed-bottom-orphan.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling (2026-11-25) that an indexed overlap opening needs its partner: an indexed overlap with no partner"
+
+[[stricter]]
+example = "rules/E347/reused-index-blocks-earlier-speaker.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling (2026-11-25) that an indexed overlap opening needs its partner: an indexed overlap with no partner"
+
+[[stricter]]
+example = "rules/W347/indices-settle-the-ambiguous-bottom.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling (2026-11-25) that an indexed overlap opening needs its partner: an indexed overlap with no partner"
+
+[[stricter]]
+example = "rules/E348/a-bare-end-cannot-choose-a-number.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E348 page (2026-11-25): an overlap end that closes nothing its speaker opened"
+
+[[stricter]]
+example = "rules/E348/a-bare-end-needs-the-opening-index.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E348 page (2026-11-25): an overlap end that closes nothing its speaker opened"
+
+[[stricter]]
+example = "rules/E348/an-end-of-the-wrong-index.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E348 page (2026-11-25): an overlap end that closes nothing its speaker opened"
+
+[[stricter]]
+example = "rules/E348/an-end-of-the-wrong-side.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E348 page (2026-11-25): an overlap end that closes nothing its speaker opened"
+
+[[stricter]]
+example = "rules/E348/an-end-with-nothing-open.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E348 page (2026-11-25): an overlap end that closes nothing its speaker opened"
+
+[[stricter]]
+example = "rules/E348/another-speaker-s-end-closes-nothing.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E348 page (2026-11-25): an overlap end that closes nothing its speaker opened"
+
+[[stricter]]
+example = "rules/E351/a-self-completion-with-no-earlier-turn.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a self-completion (+,) with no earlier turn"
+
+[[stricter]]
+example = "rules/E352/a-self-completion-after-a-complete-utterance.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a self-completion (+,) with no interruption to complete"
+
+[[stricter]]
+example = "rules/E352/an-already-consumed-interruption-cannot-satisfy-another-self.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a self-completion (+,) with no interruption to complete"
+
+[[stricter]]
+example = "rules/E353/an-other-completion-with-no-earlier-turn.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an other-completion (++) with no earlier turn"
+
+[[stricter]]
+example = "rules/E355/an-other-completion-of-the-same-speakers-turn.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an other-completion (++) of the speaker's own turn"
+
+[[stricter]]
+example = "rules/E356/an-underline-begin-with-no-end.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an underline begin with no end"
+
+[[stricter]]
+example = "rules/E356/delete-only-the-closing-underline-pair.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an underline begin with no end"
+
+[[stricter]]
+example = "rules/E356/delete-the-closing-underline-marker-in-nested-replacement-te.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an underline begin with no end"
+
+[[stricter]]
+example = "rules/E356/delete-the-standalone-closing-marker-inside-the-group.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an underline begin with no end"
+
+[[stricter]]
+example = "rules/E356/remove-the-closing-word-internal-marker.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an underline begin with no end"
+
+[[stricter]]
+example = "rules/E356/unmatched-marker-inside-an-annotated-group.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an underline begin with no end"
+
+[[stricter]]
+example = "rules/E357/an-underline-end-with-no-begin.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an underline end with no begin"
+
+[[stricter]]
+example = "rules/E357/delete-only-the-opening-underline-pair.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an underline end with no begin"
+
+[[stricter]]
+example = "rules/E357/delete-the-standalone-opening-marker-inside-the-group.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an underline end with no begin"
+
+[[stricter]]
+example = "rules/E357/remove-the-opening-word-internal-marker.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an underline end with no begin"
+
+[[stricter]]
+example = "rules/E357/unmatched-marker-inside-an-annotated-group.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an underline end with no begin"
+
+[[stricter]]
+example = "rules/E358/a-label-does-not-cross-scope-families.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a long feature begin never closed"
+
+[[stricter]]
+example = "rules/E358/a-long-feature-begin-never-closed.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a long feature begin never closed"
+
+[[stricter]]
+example = "rules/E359/a-long-feature-end-with-no-begin.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a long feature end with no begin"
+
+[[stricter]]
+example = "rules/E360/a-user-defined-tier-bullet-too-large.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling (2026-11-25) that a bullet in a user-defined tier's text is a media bullet: a bullet in %xnote text is a media bullet, and its count is too large to be a time"
+
+[[stricter]]
+example = "rules/E360/an-inline-dependent-tier-bullet-rejects-the-all-zero-pair.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a bullet count too large to be a time, or an all-zero inline pair"
+
+[[stricter]]
+example = "rules/E360/comment-header-overflow-is-not-a-zero-timestamp.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a bullet count too large to be a time, or an all-zero inline pair"
+
+[[stricter]]
+example = "rules/E360/overflow-only-the-inline-end-timestamp.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a bullet count too large to be a time, or an all-zero inline pair"
+
+[[stricter]]
+example = "rules/E360/overflow-only-the-inline-start-timestamp.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a bullet count too large to be a time, or an all-zero inline pair"
+
+[[stricter]]
+example = "rules/E360/overflowing-terminal-timestamp.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a bullet count too large to be a time, or an all-zero inline pair"
+
+[[stricter]]
+example = "rules/E360/wor-overflow-retains-source-without-invented-timing.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a bullet count too large to be a time, or an all-zero inline pair"
+
+[[stricter]]
+example = "rules/E362/a-word-timing-interval-that-ends-before-it-starts.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a word timing interval that ends before or when it starts"
+
+[[stricter]]
+example = "rules/E362/a-zero-duration-word-timing-interval-has-no-extent.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a word timing interval that ends before or when it starts"
+
+[[stricter]]
+example = "rules/E544/partial-wor-tier-timing.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a %wor timing interval that ends before or when it starts"
+
+[[stricter]]
+example = "rules/E367/a-nonvocal-begin-never-closed.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a nonvocal begin never closed"
+
+[[stricter]]
+example = "rules/E368/a-nonvocal-end-with-no-begin.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a nonvocal end with no begin"
+
+[[stricter]]
+example = "rules/E371/multiple-pauses-in-one-group.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a pause or group nested where it has no meaning"
+
+[[stricter]]
+example = "rules/E371/pause-in-pho-group.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a pause or group nested where it has no meaning"
+
+[[stricter]]
+example = "rules/E371/pause-inside-an-enclosed-angle-group.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a pause or group nested where it has no meaning"
+
+[[stricter]]
+example = "rules/E371/pause-inside-an-enclosed-quotation.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a pause or group nested where it has no meaning"
+
+[[stricter]]
+example = "rules/E371/phonological-group-inside-a-quotation.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a pause or group nested where it has no meaning"
+
+[[stricter]]
+example = "rules/E371/phonological-group-inside-a-sign-group.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a pause or group nested where it has no meaning"
+
+[[stricter]]
+example = "rules/E371/phonological-group-inside-an-angle-group.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a pause or group nested where it has no meaning"
+
+[[stricter]]
+example = "rules/E371/two-offending-groups.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a pause or group nested where it has no meaning"
+
+[[stricter]]
+example = "rules/E373/an-overlap-index-of-one.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on the range of overlap indices: an overlap index outside the allowed range"
+
+[[stricter]]
+example = "rules/E373/interposed-word-ca-points-are-each-flagged.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on the range of overlap indices: an overlap index outside the allowed range"
+
+[[stricter]]
+example = "rules/E373/paired-standalone-ca-points-are-each-flagged.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on the range of overlap indices: an overlap index outside the allowed range"
+
+[[stricter]]
+example = "rules/E373/paired-word-internal-ca-points-are-each-flagged.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on the range of overlap indices: an overlap index outside the allowed range"
+
+[[stricter]]
+example = "rules/E373/replacement-word-ca-points-are-each-flagged.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on the range of overlap indices: an overlap index outside the allowed range"
+
+[[stricter]]
+example = "rules/E377/a-correction-followed-by-a-second-marker.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a retrace marker with nothing retraced"
+
+[[stricter]]
+example = "rules/E377/a-marker-that-retraces-only-a-marker.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a retrace marker with nothing retraced"
+
+[[stricter]]
+example = "rules/E377/a-repetition-followed-by-a-second-marker.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a retrace marker with nothing retraced"
+
+[[stricter]]
+example = "rules/E377/a-second-marker-right-after-the-first.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a retrace marker with nothing retraced"
+
+[[stricter]]
+example = "rules/E378/a-laugh-retraced-after-words.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a retrace with no words"
+
+[[stricter]]
+example = "rules/E378/a-retraced-group-holding-only-an-event.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a retrace with no words"
+
+[[stricter]]
+example = "rules/E378/a-retraced-laugh-with-an-error-code.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a retrace with no words"
+
+[[stricter]]
+example = "rules/E378/a-retraced-laugh.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a retrace with no words"
+
+[[stricter]]
+example = "rules/E378/a-retraced-pause-and-event.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a retrace with no words"
+
+[[stricter]]
+example = "rules/E501/participants-split-over-two-headers.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling (2026-11-25) that a roster split over two @Participants headers is refused: a roster split over two @Participants headers"
+
+[[stricter]]
+example = "rules/E501/second-media-timed.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a once-only header repeated"
+
+[[stricter]]
+example = "rules/E501/second-media.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a once-only header repeated"
+
+[[stricter]]
+example = "rules/E501/second-types.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a once-only header repeated"
+
+[[stricter]]
+example = "rules/E501/second-videos.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a once-only header repeated"
+
+[[stricter]]
+example = "rules/E316/duplicate-a-language-list-comma.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an empty item in a language list"
+
+[[stricter]]
+example = "rules/E510/blank-item-between-languages.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an empty item in the @ID language field"
+
+[[stricter]]
+example = "rules/E510/doubled-comma.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an empty item in the @ID language field"
+
+[[stricter]]
+example = "rules/E510/leading-comma.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an empty item in the @ID language field"
+
+[[stricter]]
+example = "rules/E510/trailing-comma.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an empty item in the @ID language field"
+
+[[stricter]]
+example = "rules/E519/empty-items-in-id-list.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): empty items in the @ID language list"
+
+[[stricter]]
+example = "rules/E518/day-32.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an impossible date (day 32)"
+
+[[stricter]]
+example = "rules/E519/ambiguous-word-second-unknown.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a language code outside the ISO 639-3 list"
+
+[[stricter]]
+example = "rules/E519/l1-of-unknown-code.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a language code outside the ISO 639-3 list"
+
+[[stricter]]
+example = "rules/E519/mixed-word-unknown-code.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a language code outside the ISO 639-3 list"
+
+[[stricter]]
+example = "rules/E543/font-after-begin.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on header placement: a hidden header after @Begin"
+
+[[stricter]]
+example = "rules/E543/pid-after-begin.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on header placement: a hidden header after @Begin"
+
+[[stricter]]
+example = "rules/E543/window-after-begin.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on header placement: a hidden header after @Begin"
+
+[[stricter]]
+example = "rules/E529/same-label-nested.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a gem nested inside a gem"
+
+[[stricter]]
+example = "rules/E529/unlabelled-nested.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a gem nested inside a gem"
+
+[[stricter]]
+example = "rules/E530/lazy-gem-inside-bg.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling recorded on the E530 page (2026-11-25): a lazy gem inside an explicit gem scope"
+
+[[stricter]]
+example = "rules/E539/hyphenated-eye-dialect.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an @Transcription value outside the list"
+
+[[stricter]]
+example = "rules/E540/range-start-hour-24.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a range starting at hour 24"
+
+[[stricter]]
+example = "rules/E540/short-range-start-hour-24.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a range starting at hour 24"
+
+[[stricter]]
+example = "rules/E540/trailing-comma.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a list of times, not one time or range"
+
+[[stricter]]
+example = "rules/E540/two-times-with-comma.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a list of times, not one time or range"
+
+[[stricter]]
+example = "rules/E540/two-times-with-semicolon.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a list of times, not one time or range"
+
+[[stricter]]
+example = "rules/E543/media-after-first-utterance.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on header placement: a header out of its place"
+
+[[stricter]]
+example = "rules/E544/audio-without-timing.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling (2026-11-30) that a named recording with no timing is marked unlinked: @Media naming a recording with no timing and not marked unlinked"
+
+[[stricter]]
+example = "rules/E544/empty-wor-tier.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling (2026-11-30) that a named recording with no timing is marked unlinked: @Media naming a recording with no timing and not marked unlinked"
+
+[[stricter]]
+example = "rules/E544/video-without-timing.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling (2026-11-30) that a named recording with no timing is marked unlinked: @Media naming a recording with no timing and not marked unlinked"
+
+[[stricter]]
+example = "rules/E544/wor-tier-without-timing.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling (2026-11-30) that a named recording with no timing is marked unlinked: @Media naming a recording with no timing and not marked unlinked"
+
+[[stricter]]
+example = "rules/E546/comma-alone.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an empty item in the @ID SES field"
+
+[[stricter]]
+example = "rules/E546/comma-without-ethnicity.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an empty item in the @ID SES field"
+
+[[stricter]]
+example = "rules/E546/comma-without-ses.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an empty item in the @ID SES field"
+
+[[stricter]]
+example = "rules/E552/bullet-on-wor-tier.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a timing bullet in a transcript whose @Media is unlinked"
+
+[[stricter]]
+example = "rules/E530/colon-form-still-requires-label-text.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E540/empty.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E541/empty.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-activities.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-bck.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-birth-of.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-birthplace-of.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-color-words.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-comment.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-date.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-font.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-gem-pair.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-l1-of.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-location.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-number.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-options.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-page.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-pid.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-recording-quality.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-room-layout.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-situation.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-t.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-tape-location.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-time-duration.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-time-start.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-transcriber.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-transcription.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-types.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-videos.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-warning.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E553/empty-window.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on empty headers recorded on the E553 page: an empty header states nothing"
+
+[[stricter]]
+example = "rules/E555/third-gem-is-outside-the-limit.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling (2026-11-30) that three gems open at once are an error: a third gem open at once"
+
+[[stricter]]
+example = "rules/E601/malformed-phoaln.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a malformed %phoaln pair"
+
+[[stricter]]
+example = "rules/E601/malformed-phoint.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a malformed %phoint tier"
+
+[[stricter]]
+example = "rules/E601/plus-sign-in-phoint.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a plus sign in %phoint"
+
+[[stricter]]
+example = "rules/E739/linking-tie-as-a-column.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a linking tie as a %phoaln column"
+
+[[stricter]]
+example = "rules/E739/major-intonation-marker-as-a-column.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): an intonation marker as a %phoaln column"
+
+[[stricter]]
+example = "rules/E739/tone-number-on-a-phone.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a tone number on a %phoaln phone"
+
+[[stricter]]
+example = "rules/E604/gra-continued-without-mor.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %gra with no %mor"
+
+[[stricter]]
+example = "rules/E604/gra-without-mor.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %gra with no %mor"
+
+[[stricter]]
+example = "rules/E707/conversation-analysis-grammar-alone.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling (2026-05-02) that \"CA files should not have %mor\": %gra in a CA transcript"
+
+[[stricter]]
+example = "rules/E605/retired-grt.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on retired and nonstandard tier names: the retired %grt tier"
+
+[[stricter]]
+example = "rules/E605/retired-tra.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on retired and nonstandard tier names: the nonstandard %tra tier"
+
+[[stricter]]
+example = "rules/E605/retired-trn-morphology.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling on retired and nonstandard tier names: the retired %trn tier holding morphology"
+
+[[stricter]]
+example = "rules/E702/a-feature-with-no-content.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %mor item"
+
+[[stricter]]
+example = "rules/E702/asterisk-in-a-pos.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %mor item"
+
+[[stricter]]
+example = "rules/E702/both-keyed-values-missing.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %mor item"
+
+[[stricter]]
+example = "rules/E702/emoji-in-a-pos.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %mor item"
+
+[[stricter]]
+example = "rules/E702/empty-host-feature-value.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %mor item"
+
+[[stricter]]
+example = "rules/E702/empty-multivalue-feature.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %mor item"
+
+[[stricter]]
+example = "rules/E702/empty-second-post-clitic-feature.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %mor item"
+
+[[stricter]]
+example = "rules/E702/host-keyed-value-missing.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %mor item"
+
+[[stricter]]
+example = "rules/E702/keyed-value-of-only-a-comma.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %mor item"
+
+[[stricter]]
+example = "rules/E702/lemma-ending-in-a-comma.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %mor item"
+
+[[stricter]]
+example = "rules/E702/non-ascii-letter-in-a-pos.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %mor item"
+
+[[stricter]]
+example = "rules/E702/post-clitic-keyed-value-missing.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %mor item"
+
+[[stricter]]
+example = "rules/E702/trailing-comma-in-a-flat-feature.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %mor item"
+
+[[stricter]]
+example = "rules/E702/trailing-comma-in-a-keyed-value.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %mor item"
+
+[[stricter]]
+example = "rules/E702/underscore-in-a-pos.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %mor item"
+
+[[stricter]]
+example = "rules/E330/an-overflowing-gra-index-followed-by-an-intact-relation.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %gra relation"
+
+[[stricter]]
+example = "rules/E708/index-too-large.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a malformed %gra relation"
+
+[[stricter]]
+example = "rules/E330/a-zero-gra-index-followed-by-an-intact-relation.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra index of zero"
+
+[[stricter]]
+example = "rules/E709/index-zero.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra index of zero"
+
+[[stricter]]
+example = "rules/E710/head-too-large.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra head past the end"
+
+[[stricter]]
+example = "rules/E712/word-index-past-end.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra word index past the end"
+
+[[stricter]]
+example = "rules/E713/head-index-past-end.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra head index past the end"
+
+[[stricter]]
+example = "rules/E714/group-with-a-word-missing.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %pho missing a word"
+
+[[stricter]]
+example = "rules/E714/pho-missing-a-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %pho missing a word"
+
+[[stricter]]
+example = "rules/E741/actual-phone-without-an-actual-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %pho missing a word"
+
+[[stricter]]
+example = "rules/E775/a-count-mismatch-on-pho-is-reported-by-the-count-alone.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %pho missing a word"
+
+[[stricter]]
+example = "rules/E715/pho-with-an-extra-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %pho with an extra word"
+
+[[stricter]]
+example = "rules/E718/actions-and-sign-group-one-missing.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): %sin missing a gesture; each gesture aligns with its word, so a missing gesture misaligns the rest"
+
+[[stricter]]
+example = "rules/E718/sin-missing-a-word.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): %sin missing a gesture; each gesture aligns with its word, so a missing gesture misaligns the rest"
+
+[[stricter]]
+example = "rules/E719/sin-with-an-extra-word.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): %sin with an extra gesture; each gesture aligns with its word, so an extra gesture misaligns the rest"
+
+[[stricter]]
+example = "rules/E720/clitic-relation-extra.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %mor and %gra counts disagree"
+
+[[stricter]]
+example = "rules/E720/clitic-terminator-relation-doubled.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %mor and %gra counts disagree"
+
+[[stricter]]
+example = "rules/E720/clitic-terminator-relation-missing.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %mor and %gra counts disagree"
+
+[[stricter]]
+example = "rules/E720/clitic-two-relations-missing.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %mor and %gra counts disagree"
+
+[[stricter]]
+example = "rules/E720/one-relation-extra.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %mor and %gra counts disagree"
+
+[[stricter]]
+example = "rules/E720/post-clitic-relation-removed.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %mor and %gra counts disagree"
+
+[[stricter]]
+example = "rules/E720/post-clitic-removed-relation-kept.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %mor and %gra counts disagree"
+
+[[stricter]]
+example = "rules/E720/relation-after-the-terminator.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %mor and %gra counts disagree"
+
+[[stricter]]
+example = "rules/E720/short-tier-with-bad-heads.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %mor and %gra counts disagree"
+
+[[stricter]]
+example = "rules/E721/indices-out-of-order.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %gra indices out of order"
+
+[[stricter]]
+example = "rules/E724/repeated-acyclic-edges.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %gra indices out of order"
+
+[[stricter]]
+example = "rules/E722/head-zero-without-root-label.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %gra with no root"
+
+[[stricter]]
+example = "rules/E722/no-root.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %gra with no root"
+
+[[stricter]]
+example = "rules/E723/two-roots.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %gra with two roots"
+
+[[stricter]]
+example = "rules/E724/cycle-beside-a-root.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra dependency cycle"
+
+[[stricter]]
+example = "rules/E724/cycle-through-a-comma.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra dependency cycle"
+
+[[stricter]]
+example = "rules/E724/repeated-index-cycle-first.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra dependency cycle"
+
+[[stricter]]
+example = "rules/E724/repeated-index-root-first.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra dependency cycle"
+
+[[stricter]]
+example = "rules/E724/root-headed-by-a-word.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra dependency cycle"
+
+[[stricter]]
+example = "rules/E724/self-headed-non-root.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra dependency cycle"
+
+[[stricter]]
+example = "rules/E724/two-word-cycle.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra dependency cycle"
+
+[[stricter]]
+example = "rules/E725/modsyl-missing-a-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %modsyl and %mod word counts disagree"
+
+[[stricter]]
+example = "rules/E725/modsyl-with-an-extra-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %modsyl and %mod word counts disagree"
+
+[[stricter]]
+example = "rules/E726/phosyl-missing-a-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phosyl and %pho word counts disagree"
+
+[[stricter]]
+example = "rules/E727/deletion-pair-as-an-extra-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phoaln slot count disagrees with its sources"
+
+[[stricter]]
+example = "rules/E727/insertion-pair-as-an-extra-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phoaln slot count disagrees with its sources"
+
+[[stricter]]
+example = "rules/E727/two-slots-one-alignment-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phoaln slot count disagrees with its sources"
+
+[[stricter]]
+example = "rules/E733/mod-missing-a-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %mod missing a word"
+
+[[stricter]]
+example = "rules/E740/model-phone-without-a-model-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %mod missing a word"
+
+[[stricter]]
+example = "rules/E734/mod-with-an-extra-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %mod with an extra word"
+
+[[stricter]]
+example = "rules/E775/a-count-mismatch-is-reported-by-the-count-alone.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %mod with an extra word"
+
+[[stricter]]
+example = "rules/E735/separators-and-code-missing.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a malformed syllabification unit"
+
+[[stricter]]
+example = "rules/E736/unknown-code.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): an unknown syllable constituent code"
+
+[[stricter]]
+example = "rules/E737/large-pause-spelled-differently.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %modsyl does not rebuild %mod"
+
+[[stricter]]
+example = "rules/E737/modsyl-phones-differ-from-mod.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %modsyl does not rebuild %mod"
+
+[[stricter]]
+example = "rules/E737/pause-in-place-of-a-closed-group.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %modsyl does not rebuild %mod"
+
+[[stricter]]
+example = "rules/E737/pause-in-place-of-a-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %modsyl does not rebuild %mod"
+
+[[stricter]]
+example = "rules/E737/pause-length-differs.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %modsyl does not rebuild %mod"
+
+[[stricter]]
+example = "rules/E737/timed-pause-duration-differs.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %modsyl does not rebuild %mod"
+
+[[stricter]]
+example = "rules/E738/large-pause-spelled-differently.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phosyl does not rebuild %pho"
+
+[[stricter]]
+example = "rules/E738/pause-in-place-of-a-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phosyl does not rebuild %pho"
+
+[[stricter]]
+example = "rules/E738/pause-length-differs.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phosyl does not rebuild %pho"
+
+[[stricter]]
+example = "rules/E738/phosyl-phones-differ-from-pho.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phosyl does not rebuild %pho"
+
+[[stricter]]
+example = "rules/E738/timed-pause-duration-differs.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phosyl does not rebuild %pho"
+
+[[stricter]]
+example = "rules/E739/malformed-pair.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a malformed %phoaln pair"
+
+[[stricter]]
+example = "rules/E739/malformed-side-after-a-null-pair.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a malformed %phoaln pair"
+
+[[stricter]]
+example = "rules/E739/null-on-both-sides.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a malformed %phoaln pair"
+
+[[stricter]]
+example = "rules/E739/two-phones-on-one-side.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a malformed %phoaln pair"
+
+[[stricter]]
+example = "rules/E740/diacritic-moved-to-the-next-phone.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phoaln does not rebuild %mod"
+
+[[stricter]]
+example = "rules/E740/model-phones-differ-from-mod.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phoaln does not rebuild %mod"
+
+[[stricter]]
+example = "rules/E741/actual-phones-differ-from-pho.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phoaln does not rebuild %pho"
+
+[[stricter]]
+example = "rules/E741/diacritic-moved-to-the-next-phone.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phoaln does not rebuild %pho"
+
+[[stricter]]
+example = "rules/E742/interval-ends-before-it-starts.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a %phoint interval that ends before it starts"
+
+[[stricter]]
+example = "rules/E743/interval-starts-before-the-previous-ends.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a %phoint interval that starts before the previous one ends"
+
+[[stricter]]
+example = "rules/E744/ends-two-milliseconds-late.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a %phoint interval outside its utterance"
+
+[[stricter]]
+example = "rules/E744/interval-ends-after-the-utterance.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a %phoint interval outside its utterance"
+
+[[stricter]]
+example = "rules/E744/starts-two-milliseconds-early.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a %phoint interval outside its utterance"
+
+[[stricter]]
+example = "rules/E745/geminate-split-in-two.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phoint does not rebuild %pho"
+
+[[stricter]]
+example = "rules/E745/phone-missing-from-phoint.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phoint does not rebuild %pho"
+
+[[stricter]]
+example = "rules/E745/two-phones-in-one-interval.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phoint does not rebuild %pho"
+
+[[stricter]]
+example = "rules/E746/one-group-for-two-words.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): %phoint group count disagrees with %pho"
+
+[[stricter]]
+example = "rules/E748/a-leading-zero-in-a-user-defined-tier-bullet.cha"
+reason = "maintainer ruling 2026-12-02, citing the existing ruling (2026-11-25) that a bullet in a user-defined tier's text is a media bullet: a bullet time written with a leading zero"
+
+[[stricter]]
+example = "rules/E316/partial-timing-control.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): timing with no @Media"
+
+[[stricter]]
+example = "rules/E753/whole-word-in-repetition-marks.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a whole word in repetition marks"
+
+[[stricter]]
+example = "rules/E330/an-empty-user-defined-tier-keeps-its-label-until-validation.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an empty user-defined tier"
+
+[[stricter]]
+example = "rules/W111/an-empty-commented-out-tier-retains-both-independent-finding.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an empty user-defined tier"
+
+[[stricter]]
+example = "rules/E761/iob.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra relation that is not a UD relation"
+
+[[stricter]]
+example = "rules/E761/misspelled-head-with-subtypes.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra relation that is not a UD relation"
+
+[[stricter]]
+example = "rules/E761/punctt.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra relation that is not a UD relation"
+
+[[stricter]]
+example = "rules/E761/subj.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra relation that is not a UD relation"
+
+[[stricter]]
+example = "rules/E763/english-prefix.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a prefix marker in a language that does not allow it"
+
+[[stricter]]
+example = "rules/E763/english-span.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a prefix marker in a language that does not allow it"
+
+[[stricter]]
+example = "rules/E763/no-hebrew-among-alternatives.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a prefix marker in a language that does not allow it"
+
+[[stricter]]
+example = "rules/E763/word-marked-english.cha"
+reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a prefix marker in a language that does not allow it"
+
+[[stricter]]
+example = "rules/E771/canonical-actual-syllables-require-their-source.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon tier missing its source tier"
+
+[[stricter]]
+example = "rules/E771/canonical-alignment-requires-its-sources.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon tier missing its source tier"
+
+[[stricter]]
+example = "rules/E771/canonical-model-syllables-require-their-source.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon tier missing its source tier"
+
+[[stricter]]
+example = "rules/E771/missing-alignment-sources-precede-an-empty-pair-side.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon tier missing its source tier"
+
+[[stricter]]
+example = "rules/E771/missing-interval-source-precedes-a-missing-bullet.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon tier missing its source tier"
+
+[[stricter]]
+example = "rules/E771/missing-syllabification-source-precedes-malformed-units.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon tier missing its source tier"
+
+[[stricter]]
+example = "rules/E772/alignment-group-pause-precedes-a-one-sided-pause.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause inside a Phon group"
+
+[[stricter]]
+example = "rules/E772/alignment-group-pause-precedes-an-empty-pair-side.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause inside a Phon group"
+
+[[stricter]]
+example = "rules/E772/cached-group-failure-cannot-outrank-a-missing-model-source.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause inside a Phon group"
+
+[[stricter]]
+example = "rules/E772/interval-group-pause-precedes-a-missing-bullet.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause inside a Phon group"
+
+[[stricter]]
+example = "rules/E772/shared-group-failure-retains-each-companion-rule.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause inside a Phon group"
+
+[[stricter]]
+example = "rules/E772/syllabification-group-pause-precedes-malformed-units.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause inside a Phon group"
+
+[[stricter]]
+example = "rules/E773/a-character-outside-the-phon-inventory.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/a-compound-marker-at-the-end-of-a-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/a-doubled-compound-marker.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/a-joining-mark-at-the-end-of-a-word-has-no-phone-after-it.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/a-phonetic-group-made-only-of-marks-has-no-base-glyph.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/a-stress-marker-alone-has-no-base-glyph.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/a-tone-number-cannot-stand-beside-a-joining-mark.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/adjacent-syllable-boundaries-are-not-a-source-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/combining-diacritic-cannot-attach-across-a-tone-number.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/each-refused-word-is-reported.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/every-part-of-a-phonetic-group-needs-its-own-base-glyph.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/invalid-word-after-a-source-group-pause.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/joining-mark-at-the-start-of-a-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/prefix-diacritic-cannot-separate-a-ligature-from-its-base.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/without-a-companion-a-bad-word-inside-a-phonetic-group.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/without-a-companion-a-colon-as-length-on-mod.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/without-a-companion-a-colon-as-length-on-pho.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/without-a-companion-a-compound-marker-at-the-end-of-a-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/without-a-companion-a-doubled-compound-marker.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/without-a-companion-a-timed-pause-without-its-dot.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/without-a-companion-each-bad-word-reported.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E774/a-large-minutes-and-seconds-pause-on-mod-alone.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause on one Phon side only"
+
+[[stricter]]
+example = "rules/E774/a-minutes-and-seconds-pause-on-mod-alone.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause on one Phon side only"
+
+[[stricter]]
+example = "rules/E774/a-missing-word-is-not-a-pause.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause on one Phon side only"
+
+[[stricter]]
+example = "rules/E774/a-one-sided-pause-precedes-a-wrong-actual-segment.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause on one Phon side only"
+
+[[stricter]]
+example = "rules/E774/a-one-sided-pause-precedes-an-empty-pair-side.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause on one Phon side only"
+
+[[stricter]]
+example = "rules/E774/a-one-sided-pause-precedes-the-slot-count-on-mod.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause on one Phon side only"
+
+[[stricter]]
+example = "rules/E774/a-pause-on-mod-alone-before-the-first-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause on one Phon side only"
+
+[[stricter]]
+example = "rules/E774/a-pause-opposite-a-phonetic-group.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause on one Phon side only"
+
+[[stricter]]
+example = "rules/E775/a-main-tier-pause-meets-a-word-on-pho.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause misplaced against the main tier"
+
+[[stricter]]
+example = "rules/E775/a-misplaced-pause-on-both-tiers-after-an-overlap-group.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause misplaced against the main tier"
+
+[[stricter]]
+example = "rules/E775/a-pause-inside-a-group-stands-at-its-own-position.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause misplaced against the main tier"
+
+[[stricter]]
+example = "rules/E775/a-pause-token-on-mod-meets-a-main-tier-word.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause misplaced against the main tier"
+
+[[stricter]]
+example = "rules/E775/the-main-tier-pause-comes-first-the-mod-pause-second.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause misplaced against the main tier"
+
+[[stricter]]
+example = "rules/E775/the-main-tier-pause-comes-first-the-pho-pause-second.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause misplaced against the main tier"

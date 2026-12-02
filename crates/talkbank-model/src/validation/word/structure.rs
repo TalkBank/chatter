@@ -301,7 +301,10 @@ pub(crate) fn illegal_untranscribed_marker(word: &Word) -> Option<UntranscribedS
 ///   and a word's spoken material must hold a letter, number or mark (a lone `-` holds none)
 /// - E246: Lengthening (colon) must be after spoken material, not at word start
 /// - E247: Only one primary stress per word allowed
-/// - E250: Secondary stress requires primary stress in the same word
+///
+/// Secondary stress needs no primary stress beside it: in connected speech a
+/// word may carry only secondary stress (maintainer ruling, 2026-12-02, which
+/// retired E250).
 /// - E252: Syllable pause (^) must be between spoken material
 pub(crate) struct ProsodicWord<'a> {
     word: &'a Word,
@@ -310,7 +313,6 @@ pub(crate) struct ProsodicWord<'a> {
     /// walk.
     marks: super::marks::MarkPlacement,
     primary_stress_count: usize,
-    secondary_stress_count: usize,
 }
 
 /// The first and last spoken segments, measured from the borrowed word.
@@ -427,7 +429,6 @@ impl<'a> ProsodicWord<'a> {
     pub(crate) fn of(word: &'a Word) -> Self {
         let mut spoken = SpokenExtent::Absent;
         let mut primary_stress_count = 0;
-        let mut secondary_stress_count = 0;
         let mut marks = super::marks::MarkPlacement::of(word);
         for (index, part) in word.lexical_parts().enumerate() {
             marks.push(part.leaf());
@@ -452,7 +453,9 @@ impl<'a> ProsodicWord<'a> {
             if let WordLeaf::Item(WordContent::StressMarker(marker)) = part.leaf() {
                 match marker.marker_type {
                     WordStressMarkerType::Primary => primary_stress_count += 1,
-                    WordStressMarkerType::Secondary => secondary_stress_count += 1,
+                    // Only primary stress is counted (E247); secondary stress
+                    // carries no word-level rule of its own.
+                    WordStressMarkerType::Secondary => {}
                 }
             }
         }
@@ -461,7 +464,6 @@ impl<'a> ProsodicWord<'a> {
             spoken,
             marks,
             primary_stress_count,
-            secondary_stress_count,
         }
     }
 
@@ -474,7 +476,6 @@ impl<'a> ProsodicWord<'a> {
             spoken,
             marks,
             primary_stress_count,
-            secondary_stress_count,
         } = self;
         let content = word.content();
         marks.finish(word, errors);
@@ -490,20 +491,6 @@ impl<'a> ProsodicWord<'a> {
                     ),
                 )
                 .with_suggestion("A word can have at most one primary stress (ˈ)"),
-            );
-        }
-
-        // E250: Secondary stress requires primary stress
-        if secondary_stress_count > 0 && primary_stress_count == 0 {
-            errors.report(
-                ParseError::at_location(
-                    ErrorCode::SecondaryStressWithoutPrimary,
-                    word.location,
-                    "Word has secondary stress (ˌ) but no primary stress (ˈ)",
-                )
-                .with_suggestion(
-                    "Secondary stress only makes sense when there is also a primary stress marker",
-                ),
             );
         }
 

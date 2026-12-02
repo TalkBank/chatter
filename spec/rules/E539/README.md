@@ -16,7 +16,7 @@ its value is read whole and judged, never refused as an unknown header
 ## Why
 
 Users choose transcripts by how they were made, which works only with one
-spelling for each kind. This is Chatter's decision. CLAN CHECK rejects the
+spelling for each kind. The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter). CLAN CHECK rejects the
 same values (its error 11), except that it accepts `eye-dialect` with a
 hyphen; Chatter is stricter there.
 

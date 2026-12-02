@@ -10,7 +10,7 @@ The main tier, `%mod` and `%pho` pair their items by position, and an inter-word
 
 ## Why
 
-A pause aligned with a word aligns nothing. This is Chatter's decision, from the Phon tiers specification's pause rules. CLAN CHECK accepts these files; Chatter is stricter.
+A pause aligned with a word aligns nothing. By the maintainer's standing ruling, Chatter validates the Phon tiers natively by the Phon specification, here by its pause rules. CLAN CHECK accepts these files; Chatter is stricter.
 
 Specification:
 [Phon CHAT tiers 1.0 (draft) at commit `c9fc8966`](https://github.com/speechmetrics/phon-chat-tiers/blob/c9fc896612fe251e4b147e32e1a8c97904335f83/spec/phon-chat-tiers.md), section 1, Pauses.

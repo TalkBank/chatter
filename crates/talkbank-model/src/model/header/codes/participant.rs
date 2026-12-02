@@ -507,7 +507,11 @@ impl ParticipantEntry {
             ));
         }
 
-        crate::validation::header::check_speaker_id(self.speaker_code.as_str(), field, errors);
+        // A declaration: only the character rule applies, never the
+        // main-tier length limit.
+        if let Err(refusal) = crate::validation::SpeakerSpelling::admit(self.speaker_code.clone()) {
+            crate::validation::report_invalid_speaker(&self.speaker_code, &refusal, field, errors);
+        }
 
         let role = match &self.details {
             ParticipantDetails::Complete { role, .. } => role,

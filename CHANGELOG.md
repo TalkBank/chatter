@@ -82,10 +82,13 @@ version and are listed under "Changed" / "Removed".
   another hyphen, or stand before a join, a shortening's closing parenthesis,
   an apostrophe or a suffix. CLAN CHECK rejects these shapes (its errors 11,
   19, 48, 65, 66 and 67); Chatter accepted them. `and/or`, `/f`, `re-do` and
-  `recog-` stay legal. Chatter is stricter than CHECK on a hyphen opening a
-  filler, nonword or omitted word (`&--uh`, `0-ing`), on two slashes between
-  letters (`and//or`) and on a slash ending a filler, nonword or fragment.
-  See the E243 rule page.
+  `recog-` stay legal. By the maintainer's ruling, Chatter is stricter than
+  CHECK where a hyphen or slash marks no boundary, a typing slip as CHECK
+  rules it on ordinary words: a hyphen opening a filler, nonword or omitted
+  word (`&--uh`, `&~-gaga`, `0-ing`), two hyphens in a filler or nonword
+  (`&-u--h`), two slashes between letters (`and//or`), a slash ending a
+  filler, nonword or fragment (`&-uh/`) and a slash before word-final
+  lengthening (`f/:`). See the E243 rule page.
 - **API: word text admits only the parsers' word-segment class.**
   `WordText::new`, `WrittenWordText::new`, `word_text!` and JSON import
   refuse text holding any character both parsers refuse in a word segment
@@ -186,6 +189,35 @@ version and are listed under "Changed" / "Removed".
   refuses an undischarged obligation (`MergeError::UndischargedObligations`)
   and then runs complete validation as before, so no merged output is less
   valid than one from valid inputs. Merges of valid inputs are unchanged.
+- **API: an untimed `unlinked` merge input defers its linkage to the merge.**
+  `ChatFile::validate_construction_deferring_timing` keeps an untimed
+  `unlinked` `@Media` (valid on its own) as a pending linkage, since timing
+  the merge adds would make the output E552. `DeferredTiming::media()`
+  returns a `DeferredMedia`, `UntimedLinked` (E544's condition) or
+  `LinkagePending`, each holding a `MediaTimingObligation`; `missing` and
+  `notrans` defer nothing. `MergeDraft::settle_media` discharges every
+  pending media obligation from the draft's own timing, by the same linkage
+  rule: a timed draft links the declaration, an untimed one keeps it
+  `unlinked`, each with a receipt whose `outcome()` is a
+  `MediaSettlementOutcome` (`Linked { before, evidence }` or
+  `StaysUnlinked`), replacing `MediaSettlement::evidence()`. An untimed
+  draft is refused by cause: `MediaSettleError::UntimedLinkedInput { input }`
+  for an input's untimed linked obligation, `UntimedLinkedDraft` for a linked
+  draft declaration (both were `Untimed`). `validate` refuses a
+  pending linkage by name and still runs complete validation.
+- **API: an unsound overlap pairing says what its errors imply.**
+  `UnsoundPairing::implication()` returns an `Implication`:
+  `Proposals(ids)`, the opening of every proposal whose mark an error
+  finding is on (a proposed opening with an E347, or the end a proposed
+  digit leaves closing nothing, E348), to withdraw and ask again;
+  `WrittenMarkBroken`, when every error is on a written mark and the
+  proposals caused at least one; or `FileAsWritten`, when every error is the
+  file's own. `attributed_errors()` pairs each error with its `FindingMark`
+  (`Proposed(ProposalMark::Opening | Closing)` or `Written`). The
+  attribution is the map the pairing wrote the indices from, never a
+  comparison of locations. `UnsoundPairing::errors()` now yields
+  `OverlapErrorFinding` (E347 or E348 only, from `OverlapFinding::error`),
+  and `FileOverlaps::errors()` yields a relation's error findings.
 - **A CA overlap index is admitted at construction.** `OverlapIndex::new`
   returns `Result<OverlapIndex, InvalidOverlapIndex>` and admits only 2 to 9,
   the range E373 enforces; JSON import refuses any other value. Both parsers
@@ -198,8 +230,44 @@ version and are listed under "Changed" / "Removed".
   `OverlapSpelling::read(text)` reads a mark's spelling (its glyph, then an
   optional index digit) and is the one reader both parsers use.
 
+- **Forms CLAN CHECK accepts are now accepted** (maintainer rulings of
+  2026-12-02); files that failed only for them now validate:
+  - a word with only secondary stress (`ˌhello`); E250 is retired;
+  - a speaker code of eight characters (`CHILDREN`), and a longer code
+    declared in `@Participants` and `@ID` but never used on a main tier
+    (E307). The speaker of a main tier stays limited, now to eight
+    characters: CLAN's tier reader refuses a longer main-tier name and CHECK
+    stops on the file, so `*ABCDEFGHI:` is still E307;
+  - under `--strict-linkers`, a bare quoted line (`+"` with no `+"/.` before
+    it and no `+".` after it; E346 is retired), an aside between a quotation
+    and its `+".` (E344 still reports a `+".` with no pending quotation
+    before it), and an other-completion (`++`) after a turn that did not
+    trail off (E354 is retired);
+  - a quotation nested inside a quotation (`“I told him “go away” yesterday”`);
+    E372 is retired;
+  - an `@Time Duration` range ending at `24:00` or `24:00:00`, the end of
+    the day (a range starting at hour 24 is still E540).
+- **API: the retired codes leave `ErrorCode`**:
+  `SecondaryStressWithoutPrimary` (E250), `UnmatchedContentAnnotationEnd`
+  (E346), `OtherCompletionWithoutTrailingOff` (E354) and `NestedQuotation`
+  (E372). `talkbank_model::validation::check_speaker_id` is replaced by a
+  typed chain: `SpeakerSpelling::admit` (the character rule, all a
+  declaration needs), then `SpeakerSpelling::on_main_tier` into
+  `MainTierSpeaker` (the eight-character limit; `MainTierSpeaker::admit`
+  runs both), with `report_invalid_speaker` reporting a refusal as E307.
+  `impl Validate for SpeakerCode` is removed. `talkbank_transform`'s
+  `SpeakerTokenError` is `Unspellable` or `TooLong`, and
+  `SpeakerRenameError::InvalidReplacement` carries it, replacing
+  `UnspellableReplacement` and the list of diagnostics. `Descend::Skip` is
+  gone with the nested-quotation rule, its only producer; `Descend` is
+  `Into` or `Stop`. See the migration guide.
+
 ### Added
 
+- `ChatFile::media_headers()` and `ChatFile::media_headers_mut()`: every
+  `@Media` header in file order, beside `media_header()` (the first), so a
+  reader or an in-place edit of the declarations no longer filters lines
+  itself.
 - `ChatFile::validate_construction_deferring_timing(rules, sink, name)`: one admission for every input of a timing-producing transform (a structural merge), into `DeferredTimingChatFile`, with empty obligations when nothing is deferred, so valid and deferred inputs are one type. `InvalidModel::into_deferred_timing` is that admission applied to a refusal in hand.
 - `DeferredTimingChatFile::into_document()` releases the model, consuming the admission and withdrawing its provenance and alignments, as `ErrorFreeChatFile::into_document` does, so a caller rebuilding an input for a report no longer clones `document()`.
 - `WrittenSeparator::lexed`, the total constructor for a separator a lexer
@@ -304,7 +372,6 @@ version and are listed under "Changed" / "Removed".
 ### Fixed
 
 - E243 no longer reports a hyphen right after a segment-repetition mark (`↫-g-g↫go`, `↫uh-uh↫-um`): the mark brackets repeated material that is not lexical, so the hyphen opens nothing, and CLAN CHECK accepts these. A hyphen after a mark that divides nothing, such as blocking (`≠-um`), is still reported, as CHECK does.
-- E243 no longer reports a hyphen opening a filler, a nonword or an omitted word (`&--uh`, `&~-gaga`, `&~≠-um`, `0-ing`), which CLAN CHECK accepts; rejecting them was stricter than CHECK without a maintainer's ruling.
 
 ## [0.35.0] - 2026-12-01
 

@@ -96,15 +96,12 @@ const ROWS: &[Row] = &[
         }],
     },
     Row {
-        what: "E354: `++` whose preceding different-speaker utterance does not end with `+...`",
+        what: "other-completion: `++` may follow a turn that did not trail off, since `++` also marks latching",
         lines: &[
             ("CHI", "if Bill had known ."),
             ("MOT", "++ he would have come ."),
         ],
-        fired: &[Fired {
-            code: "E354",
-            message: "doesn't end with +...",
-        }],
+        fired: &[],
     },
     Row {
         what: "E355: `++` after the SAME speaker, which is what `+,` is for",
@@ -193,23 +190,12 @@ const ROWS: &[Row] = &[
         }],
     },
     Row {
-        what: "E346: a `+\"` line whose speaker never closes it with `+\".`",
+        what: "a bare quoted line: a `+\"` line with no `+\"/.` before it and no `+\".` after it is legal",
         lines: &[
             ("CHI", "+\" please give me honey ."),
             ("MOT", "nice story ."),
         ],
-        fired: &[Fired {
-            code: "E346",
-            message: "missing required terminator",
-        }],
-    },
-    Row {
-        what: "E346: a `+\"` line ending in a plain period, alone",
-        lines: &[("CHI", "+\" hello there .")],
-        fired: &[Fired {
-            code: "E346",
-            message: "missing required terminator",
-        }],
+        fired: &[],
     },
     // ── edge cases ────────────────────────────────────────────────────
     Row {
@@ -251,7 +237,7 @@ const ROWS: &[Row] = &[
 /// Not a type: Dialogue derives the document from ordered speaker/line pairs. Its native review
 ///   owns completed parse findings and computed validation under closed Rules::StrictLinkers before
 ///   yielding diagnostics. Fired expectations bind an exact code to the required message fragment.
-///   Nineteen actual dialogue sequences must distinguish self-completion, other-completion,
+///   Eighteen actual dialogue sequences must distinguish self-completion, other-completion,
 ///   quotation directions, intervening speakers and two independent simultaneous faults with exact
 ///   code/message obligations.
 /// State: Native parser and validator process in-memory dialogue fixtures with exact expected

@@ -310,21 +310,9 @@ fn linker_specs_bind_lifecycle_locations_and_selected_policy() {
             0,
         ),
         (
-            "rules/E344/ordinary-same-speaker-speech-severs-the-preceding-quotation.cha",
-            ErrorCode::InvalidContentAnnotationNesting,
-            2,
-            1,
-        ),
-        (
             "rules/E341/quotation-follows-sequence-cannot-switch-to-a-quotation-prec.cha",
             ErrorCode::UnbalancedQuotationCrossUtterance,
             3,
-            1,
-        ),
-        (
-            "rules/E346/an-attribution-belongs-to-its-own-speaker.cha",
-            ErrorCode::UnmatchedContentAnnotationEnd,
-            0,
             1,
         ),
         (
@@ -351,24 +339,6 @@ fn linker_specs_bind_lifecycle_locations_and_selected_policy() {
             4,
             1,
         ),
-        (
-            "rules/E354/other-completion-follows-an-explicitly-trailing-off-turn.cha",
-            ErrorCode::OtherCompletionWithoutTrailingOff,
-            1,
-            0,
-        ),
-        (
-            "rules/E354/deleting-the-trailing-off-terminator-does-not-authorize-othe.cha",
-            ErrorCode::OtherCompletionWithoutTrailingOff,
-            1,
-            1,
-        ),
-        (
-            "rules/E354/ca-terminator-exemption-does-not-invent-trailing-off-evidenc.cha",
-            ErrorCode::OtherCompletionWithoutTrailingOff,
-            1,
-            1,
-        ),
     ] {
         let source = talkbank_parser_tests::repo_paths::spec_example(name);
         let parse_errors = ErrorCollector::new();
@@ -380,15 +350,6 @@ fn linker_specs_bind_lifecycle_locations_and_selected_policy() {
             .expect("target turn")
             .main
             .location;
-        if code == ErrorCode::OtherCompletionWithoutTrailingOff {
-            // The control has a real trailing-off token. Both deletion cases
-            // have typed absence, including CA's accepted omission.
-            let predecessor = file.utterances().next().expect("preceding turn");
-            assert_eq!(
-                predecessor.main.content.terminator.is_none(),
-                strict_count == 1
-            );
-        }
         let index = talkbank_model::SourceIndex::new(&source);
         for (rules, expected_count) in [
             (RuleSelection::new(), 0),

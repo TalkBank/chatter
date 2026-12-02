@@ -10,7 +10,7 @@
 
 ## Why
 
-Index 0 is reserved for the head of the root relation; as a word index it names nothing. This is Chatter's decision. CLAN CHECK accepts it; Chatter is stricter.
+Index 0 is reserved for the head of the root relation; as a word index it names nothing. By the maintainer's standing ruling, CLAN CHECK is not the reference for `%mor` and `%gra`, which follow Universal Dependencies. CLAN CHECK accepts it; Chatter is stricter.
 
 CHAT manual:
 [Grammatical Relations Tier](https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier).

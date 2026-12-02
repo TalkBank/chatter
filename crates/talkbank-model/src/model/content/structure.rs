@@ -181,7 +181,8 @@ impl<'a> RetraceRef<'a> {
 /// answers "no" for half the quotations that exist.
 ///
 /// Two callers wrote that list. `alignment::helpers::descent` named both
-/// spellings; `validation::main_tier::has_nested_quotation` named one. The
+/// spellings; the nesting rule's `has_nested_quotation` (E372, retired on
+/// 2026-12-02 when nested quotations were ruled legal) named one. The
 /// annotated spelling was introduced by the same release that added scoped
 /// annotations to quotations, and the nesting rule was never taught about it,
 /// so E372 stopped firing the moment either quotation carried an annotation:
@@ -443,12 +444,13 @@ impl<'a> WordRef<'a> {
 /// The kinds of container that are not retraces, each keeping its payload.
 ///
 /// `Container(&BracketedContent)` erased the kind, and that erasure is what
-/// blocked the second wave of migrations onto this type. Two real callers need
-/// it, both of them bugs at the time of writing:
+/// blocked the second wave of migrations onto this type. Two real callers
+/// needed it, both of them bugs at the time of writing:
 ///
-/// - `validation::main_tier::has_nested_quotation` must know a QUOTATION from
-///   any other container, and could not, so `“a <“b”> [/] c”` reported nothing
-///   while `“I said “hello” there”` reported E372.
+/// - the nesting rule's `has_nested_quotation` (E372, since retired) had to
+///   know a QUOTATION from any other container, and could not, so
+///   `“a <“b”> [/] c”` reported nothing while `“I said “hello” there”`
+///   reported E372.
 /// - `alignment::helpers::walk` skips `PhoGroup` and `SinGroup` for the Pho and
 ///   Sin tier domains but not `Quotation`, and inspects an annotated group's
 ///   annotations to decide whether it is retrace-like. Eight copies of the
@@ -519,21 +521,18 @@ impl<'a> ContentStructure<'a> {
     }
 }
 
-/// What a visitor wants to happen BENEATH the item it was just handed.
+/// What a visitor wants to happen after the item it was just handed: walk
+/// on into what it encloses, or stop the traversal.
 ///
-/// The third state is why this exists as an enum rather than a `bool`.
-/// `validation::retrace::visit` removed a `ControlFlow` in August 2026 saying
-/// "reinstate it when a caller genuinely needs it, not before"; the nested
-/// quotation rule is that caller, and it needs the middle one. It must not
-/// descend past a quotation, because the predicate it runs there already
-/// answers for the whole subtree, and walking on would report the same nesting
-/// once per level.
+/// An enum rather than a `bool` so each visitor's answer names its intent
+/// at the call site. A third state, `Skip` (leave this item's contents and
+/// carry on with its siblings), served the nested-quotation rule alone,
+/// which answered for a quotation's whole subtree; it went with that rule
+/// (E372, retired on 2026-12-02), since no visitor left needs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Descend {
     /// Walk what this item encloses.
     Into,
-    /// Leave this item's contents alone; carry on with its siblings.
-    Skip,
     /// Stop the traversal entirely.
     Stop,
 }
@@ -546,7 +545,8 @@ impl ContentStructure<'_> {
     /// This module already owns which variants contain content
     /// ([`Self::enclosed`]); the walk over them was written out four times
     /// anyway, in `any_word`, in `validation::retrace::visit::visit_structure`,
-    /// and twice in the nested-quotation rule. Every one of them was the same
+    /// and twice in the nested-quotation rule (E372, since retired). Every one
+    /// of them was the same
     /// `enclosed()` loop with a different action at the node, and every one is
     /// a place the next container variant would be a silent omission.
     ///
@@ -572,7 +572,6 @@ impl ContentStructure<'_> {
     fn walk_inner(self, visit: &mut impl FnMut(Self) -> Descend) -> core::ops::ControlFlow<()> {
         match visit(self) {
             Descend::Stop => return core::ops::ControlFlow::Break(()),
-            Descend::Skip => return core::ops::ControlFlow::Continue(()),
             Descend::Into => {}
         }
         if let Some(content) = self.enclosed() {
@@ -604,21 +603,17 @@ impl ContentStructure<'_> {
     ///
     /// # Why this is here and not written out at each caller
     ///
-    /// Three validators wanted the same recursion within a week, each with a
-    /// different word predicate, and each hand-rolled it:
+    /// Two validators wanted the same recursion, each with a different word
+    /// predicate, and each hand-rolled it:
     ///
     /// - `retrace::without_words::contains_word`: is there ANY word
     /// - `temporal::has_transcribed_content`: any word that is transcribed
-    /// - `main_tier::has_nested_quotation`: (a container test, see below)
     ///
     /// That is the same duplicated-traversal shape this module exists to end,
     /// one level up: the module owns "which variants contain content", and the
-    /// callers were each re-deriving "walk them all and test the leaves".
-    ///
-    /// The nesting rule stays separate on purpose. It tests CONTAINERS rather
-    /// than words, so it is a genuinely different question and folding it in
-    /// would need a second predicate parameter that two of the three callers
-    /// would pass as "always false".
+    /// callers were each re-deriving "walk them all and test the leaves". A
+    /// question about containers rather than words walks with
+    /// [`Self::walk`] directly.
     pub fn any_word(self, predicate: &impl Fn(&Word) -> bool) -> bool {
         let mut found = false;
         self.walk(&mut |structure| match structure {
@@ -626,8 +621,6 @@ impl ContentStructure<'_> {
                 found = true;
                 Descend::Stop
             }
-            // A word encloses nothing, so there is nothing below it to skip;
-            // `Into` and `Skip` are the same answer here and `Into` says less.
             Self::Word(_) | Self::Retrace(_) | Self::Group(_) | Self::Leaf(_) => Descend::Into,
         });
         found

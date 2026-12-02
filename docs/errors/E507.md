@@ -17,7 +17,7 @@ names no language: nothing after its tab, or only spaces or tabs.
 
 `@Languages` decides which language every word is in. An empty one leaves
 every word without a language, so nothing downstream (morphology, language
-checks) can work. This is Chatter's decision, and CLAN CHECK rejects the
+checks) can work. The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter), and CLAN CHECK rejects the
 same headers (its errors 122, 123 and 132).
 
 CHAT manual:

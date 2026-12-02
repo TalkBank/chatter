@@ -22,7 +22,7 @@ use talkbank_transform::{PipelineError, parse_and_validate_named, parse_file_and
 /// Not a type: Named parse admission owns the selected transcript identity and validation policy.
 ///   StoredTranscript and StoredNameResolver admit native directory observations. ChatFileLines
 ///   intentionally supports an editable construction state, while full CHAT admission remains a
-///   separate transition. Eleven authored E341, E346, E347 and W347 specimens must produce the
+///   separate transition. Eleven authored E341, E344, E347 and W347 specimens must produce the
 ///   specified opt-in quotation and always-selected overlap diagnostics.
 /// State: [talkbank-parser-tests-transform-file-corpus-state]
 /// Concurrency: [talkbank-parser-tests-transform-file-corpus-isolation]
@@ -50,15 +50,15 @@ fn canonical_cross_utterance_collection_preserves_rule_selection() {
             &[][..],
         ),
         (
-            "spec/rules/E346/ca-quotation-precedes-chain-tolerates-surrounding-unterminat.cha",
+            "spec/rules/E344/a-ca-quotation-precedes-chain-amid-unterminated-speech.cha",
             &[][..],
             &[][..],
         ),
-        // The orphan opens the chain; its following quoted turn continues it.
+        // Bare quoted lines need no attribution (E346 was retired).
         (
-            "spec/rules/E346/ca-omitted-terminators-do-not-supply-a-quotation-relationshi.cha",
+            "spec/rules/E344/bare-ca-quoted-lines-with-no-terminators.cha",
             &[][..],
-            &["E346"][..],
+            &[][..],
         ),
         (
             "spec/rules/E347/an-indexed-top-overlap-with-no-bottom.cha",

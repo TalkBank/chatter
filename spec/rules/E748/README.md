@@ -10,7 +10,7 @@ A bullet's start and end are written as plain numbers of milliseconds: `0`, or a
 
 ## Why
 
-One number, one spelling: tools that compare or sort bullets as text otherwise disagree with those that read them as numbers. This is Chatter's decision, and CLAN CHECK rejects the same files (its error 90), except a bullet in a user-defined tier such as `%xnote`, whose text CHECK does not read for bullets.
+One number, one spelling: tools that compare or sort bullets as text otherwise disagree with those that read them as numbers. By an existing maintainer ruling (2026-11-25), a bullet in a user-defined tier's text is a media bullet, checked as in `%com`, and CLAN CHECK rejects the same files (its error 90), except a bullet in a user-defined tier such as `%xnote`, whose text CHECK does not read for bullets.
 
 CHAT manual:
 [Media Linking](https://talkbank.org/0info/manuals/CHAT.html#Media_Linking).

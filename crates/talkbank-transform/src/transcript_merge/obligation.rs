@@ -6,9 +6,13 @@
 //! may defer two kinds of requirement that the merged output, not the input,
 //! has to meet ([`talkbank_model::ChatFile::validate_construction_deferring_timing`]):
 //!
-//! - an untimed linked `@Media` declaration (E544's condition), when the
-//!   other input brings the timing, becomes a [`MediaObligation`], discharged
-//!   by [`MergeDraft::settle_media`];
+//! - a `@Media` declaration with no timing evidence becomes a
+//!   [`MediaObligation`], discharged by [`MergeDraft::settle_media`] from the
+//!   draft's own timing evidence. Its kind is the input's
+//!   [`DeferredMedia`]: a linked declaration (E544's condition) needs the
+//!   draft to be timed; an `unlinked` one (valid on its own) has its linkage
+//!   pending, since timing the other input brings would make it E552, so a
+//!   timed draft links it and an untimed draft keeps it unlinked;
 //! - a speaker timing finding (E362 document order, E701, E704) becomes a
 //!   [`TimingObligation`], placed at its two turns' output positions and
 //!   discharged once the draft no longer holds that finding, which is what a
@@ -16,8 +20,8 @@
 //!
 //! [`MergeDraft::validate`] refuses a draft with an undischarged obligation
 //! ([`super::MergeError::UndischargedObligations`]) and still runs complete
-//! validation, so the output is held to E544, E701, E704 and E362 exactly as
-//! an output merged from valid inputs is.
+//! validation, so the output is held to E544, E552, E701, E704 and E362
+//! exactly as an output merged from valid inputs is.
 //!
 //! ```mermaid
 //! flowchart LR
@@ -33,23 +37,26 @@ use std::collections::{HashMap, HashSet};
 
 use talkbank_model::model::{MediaTiming, NonEmptyVec, TranscriptTimingEvidence};
 use talkbank_model::validation::{
-    DeferredTiming, MediaTimingObligation, SpeakerTimingFinding, TimingRuleKind,
+    DeferredMedia, DeferredTiming, SpeakerTimingFinding, TimingRuleKind,
 };
 
-use crate::media_timing::{MediaLinkError, MediaLinkage, link_sole_declaration};
+use crate::media_timing::{
+    MediaLinkError, MediaLinkage, link_sole_declaration, sole_declaration_linkage,
+};
 
 use super::{
     ChatFile, DonorIdx, FindingTurn, MergeDraft, MergeInput, MergeOrigin, OutputIdx,
     OutputUtterance, ReferenceIdx, UtteranceIdx,
 };
 
-/// One merge input's linked-media declaration that had no timing evidence
-/// (E544's condition), admitted as an obligation instead of refusing the
-/// input. Discharged by [`MergeDraft::settle_media`].
+/// One merge input's `@Media` declaration with no timing evidence, admitted
+/// as an obligation the draft settles: a linked one (E544's condition,
+/// which would refuse the input) or an `unlinked` one whose linkage is
+/// pending. Discharged by [`MergeDraft::settle_media`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaObligation {
     input: MergeInput,
-    declaration: MediaTimingObligation,
+    declaration: DeferredMedia,
 }
 
 impl MediaObligation {
@@ -59,9 +66,9 @@ impl MediaObligation {
         self.input
     }
 
-    /// The declaration, located in that input.
+    /// The declaration's obligation, located in that input.
     #[must_use]
-    pub const fn declaration(&self) -> &MediaTimingObligation {
+    pub const fn declaration(&self) -> &DeferredMedia {
         &self.declaration
     }
 }
@@ -163,9 +170,9 @@ impl DraftKey {
 /// An obligation a draft still has when it is validated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UndischargedObligation {
-    /// The input's untimed linked-media declaration was never settled:
-    /// [`MergeDraft::settle_media`] was not called, or found no `@Media`
-    /// declaration in the draft.
+    /// The input's untimed `@Media` declaration (linked, or `unlinked` with
+    /// its linkage pending) was never settled: [`MergeDraft::settle_media`]
+    /// was not called, or refused.
     Media(MediaObligation),
     /// The draft still holds the input's finding at its output positions.
     SpeakerTiming(TimingObligation),
@@ -176,8 +183,13 @@ impl std::fmt::Display for UndischargedObligation {
         match self {
             Self::Media(obligation) => write!(
                 f,
-                "the {:?} input's untimed linked @Media declaration is not settled",
-                obligation.input
+                "the {:?} input's {} is not settled",
+                obligation.input,
+                match obligation.declaration {
+                    DeferredMedia::UntimedLinked(_) => "untimed linked @Media declaration",
+                    DeferredMedia::LinkagePending(_) =>
+                        "unlinked @Media declaration, whose linkage is pending,",
+                }
             ),
             Self::SpeakerTiming(obligation) => write!(
                 f,
@@ -190,35 +202,55 @@ impl std::fmt::Display for UndischargedObligation {
     }
 }
 
-/// The receipt of [`MergeDraft::settle_media`]: the draft's `@Media` linkage
-/// before, and the timing evidence that decided it. After a settlement the
-/// declaration is linked ([`MediaSettlement::after`]): settling succeeds only
-/// by linking it.
+/// What [`MergeDraft::settle_media`] did to the draft's `@Media`, decided by
+/// the draft's own timing evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaSettlementOutcome {
+    /// The draft is timed: its declaration is linked, by this evidence.
+    Linked {
+        /// The linkage the declaration stated when first settled.
+        before: MediaLinkage,
+        /// The draft's first timing bullet (main tier, else `%wor`), the
+        /// evidence E544 and E552 read, as observed by the latest settlement.
+        evidence: MediaTiming,
+    },
+    /// The draft is untimed: its `unlinked` declaration stays unlinked, with
+    /// no evidence, since there is none.
+    StaysUnlinked,
+}
+
+/// The receipt of [`MergeDraft::settle_media`]: what it did to the draft's
+/// `@Media` ([`MediaSettlementOutcome`]) and the inputs' media obligations
+/// it discharged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaSettlement {
-    before: MediaLinkage,
-    evidence: MediaTiming,
+    outcome: MediaSettlementOutcome,
     discharged: Vec<MediaObligation>,
 }
 
 impl MediaSettlement {
+    /// What the settlement did, with the evidence when the draft is timed.
+    #[must_use]
+    pub const fn outcome(&self) -> MediaSettlementOutcome {
+        self.outcome
+    }
+
     /// The linkage the draft's `@Media` stated when first settled.
     #[must_use]
     pub const fn before(&self) -> MediaLinkage {
-        self.before
+        match self.outcome {
+            MediaSettlementOutcome::Linked { before, .. } => before,
+            MediaSettlementOutcome::StaysUnlinked => MediaLinkage::Unlinked,
+        }
     }
 
-    /// The linkage it states now: linked, since a settlement links it.
+    /// The linkage it states now.
     #[must_use]
     pub const fn after(&self) -> MediaLinkage {
-        MediaLinkage::Linked
-    }
-
-    /// The draft's first timing bullet (main tier, else `%wor`), the evidence
-    /// E544 reads, as observed by the latest settlement.
-    #[must_use]
-    pub const fn evidence(&self) -> MediaTiming {
-        self.evidence
+        match self.outcome {
+            MediaSettlementOutcome::Linked { .. } => MediaLinkage::Linked,
+            MediaSettlementOutcome::StaysUnlinked => MediaLinkage::Unlinked,
+        }
     }
 
     /// The inputs' media obligations the settlement discharged (empty when
@@ -233,10 +265,20 @@ impl MediaSettlement {
 /// obligations are unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MediaSettleError {
-    /// The draft has no timing evidence, so nothing links the declaration:
-    /// the inputs' untimed linked `@Media` stays an obligation.
-    #[error("the merged draft has no timing evidence to settle @Media with")]
-    Untimed,
+    /// The draft has no timing evidence, and this input's untimed linked
+    /// `@Media` (E544's condition) needs some. The obligation stays pending.
+    #[error(
+        "the merged draft has no timing evidence, and the {input:?} input's linked @Media needs some"
+    )]
+    UntimedLinkedInput {
+        /// The first input, in reference then donor order, whose untimed
+        /// linked declaration is pending.
+        input: MergeInput,
+    },
+    /// The draft has no timing evidence, and its own `@Media` declaration
+    /// is linked, which needs some.
+    #[error("the merged draft has no timing evidence, and its @Media declaration is linked")]
+    UntimedLinkedDraft,
     /// The draft's declaration cannot be linked, by the rule
     /// [`crate::media_timing::reconcile_media_timing`] applies.
     #[error(transparent)]
@@ -374,41 +416,77 @@ pub(super) fn undischarged(
 
 impl<R> MergeDraft<R> {
     /// Settle the draft's `@Media` linkage from the draft's own timing
-    /// evidence, the evidence E544 reads: a timed draft's one usable
-    /// declaration is linked, by the rule
-    /// [`crate::media_timing::reconcile_media_timing`] applies (an `unlinked`
-    /// status is removed; `missing`, `notrans`, no declaration or more than
-    /// one is refused).
+    /// evidence, the evidence E544 and E552 read, by the rule
+    /// [`crate::media_timing::reconcile_media_timing`] applies (exactly one
+    /// audio or video declaration; `missing`, `notrans`, no declaration or
+    /// more than one is refused):
+    ///
+    /// - a timed draft's declaration is linked (an `unlinked` status is
+    ///   removed), recorded as [`MediaSettlementOutcome::Linked`] with the
+    ///   evidence;
+    /// - an untimed draft's `unlinked` declaration stays unlinked, recorded
+    ///   as [`MediaSettlementOutcome::StaysUnlinked`], unless an input's
+    ///   untimed linked declaration is pending: that one needs timing.
     ///
     /// Discharges every pending [`MediaObligation`] and records a
-    /// [`MediaSettlement`] (linkage before, and the evidence) in the receipt.
-    /// Settle after the bullet edits: the evidence is read when this is
-    /// called. Settling again re-reads the evidence and keeps the first
-    /// `before`.
+    /// [`MediaSettlement`] in the receipt. Settle after the bullet edits:
+    /// the evidence is read when this is called. Settling again re-reads the
+    /// evidence and keeps the first `before`.
     ///
     /// # Errors
-    /// [`MediaSettleError::Untimed`] when the draft has no timing evidence,
-    /// [`MediaSettleError::Declaration`] when its declaration cannot be
-    /// linked. The draft and its obligations are then unchanged.
+    /// [`MediaSettleError::UntimedLinkedInput`] when the draft has no timing
+    /// evidence and an input's untimed linked declaration is pending;
+    /// [`MediaSettleError::UntimedLinkedDraft`] when it has none and the
+    /// draft's declaration is linked; [`MediaSettleError::Declaration`] when its
+    /// declaration is not one usable `@Media`. The draft and its obligations
+    /// are then unchanged.
     pub fn settle_media(&mut self) -> Result<&MediaSettlement, MediaSettleError> {
+        let first_before = self
+            .receipt
+            .media_settlement
+            .as_ref()
+            .map(MediaSettlement::before);
         let evidence = match self.file.timing_evidence() {
-            TranscriptTimingEvidence::Recorded(recorded) => recorded.bullet().timing,
-            TranscriptTimingEvidence::Absent => return Err(MediaSettleError::Untimed),
+            TranscriptTimingEvidence::Recorded(recorded) => Some(recorded.bullet().timing),
+            TranscriptTimingEvidence::Absent => None,
         };
-        let before =
-            link_sole_declaration(&mut self.file).map_err(MediaSettleError::Declaration)?;
+        let outcome = match evidence {
+            Some(evidence) => {
+                let before =
+                    link_sole_declaration(&mut self.file).map_err(MediaSettleError::Declaration)?;
+                MediaSettlementOutcome::Linked {
+                    before: first_before.unwrap_or(before),
+                    evidence,
+                }
+            }
+            None => {
+                // An untimed draft settles a pending linkage (it stays
+                // unlinked) but not an input's untimed linked declaration,
+                // which only timing in the draft discharges.
+                let untimed_linked =
+                    self.pending_media
+                        .iter()
+                        .find_map(|obligation| match obligation.declaration {
+                            DeferredMedia::UntimedLinked(_) => Some(obligation.input),
+                            DeferredMedia::LinkagePending(_) => None,
+                        });
+                if let Some(input) = untimed_linked {
+                    return Err(MediaSettleError::UntimedLinkedInput { input });
+                }
+                match sole_declaration_linkage(&self.file).map_err(MediaSettleError::Declaration)? {
+                    MediaLinkage::Unlinked => MediaSettlementOutcome::StaysUnlinked,
+                    MediaLinkage::Linked => return Err(MediaSettleError::UntimedLinkedDraft),
+                }
+            }
+        };
         let discharged = std::mem::take(&mut self.pending_media);
         let settlement = match self.receipt.media_settlement.take() {
             // The first settlement took every pending obligation and nothing
             // adds one, so a later one discharges none: the record keeps the
-            // first linkage and obligations.
-            Some(earlier) => MediaSettlement {
-                evidence,
-                ..earlier
-            },
+            // first obligations, and the outcome keeps the first linkage.
+            Some(earlier) => MediaSettlement { outcome, ..earlier },
             None => MediaSettlement {
-                before,
-                evidence,
+                outcome,
                 discharged,
             },
         };

@@ -10,7 +10,7 @@
 
 ## Why
 
-Each `%mod` item is aligned with its word; a missing one misaligns the rest. This is Chatter's decision. CLAN CHECK accepts it; Chatter is stricter.
+Each `%mod` item is aligned with its word; a missing one misaligns the rest. By the maintainer's standing ruling, Chatter validates the Phon tiers natively by the Phon specification. CLAN CHECK accepts it; Chatter is stricter.
 
 CHAT manual:
 [Model Phonology](https://talkbank.org/0info/manuals/CHAT.html#Model_Phonology).

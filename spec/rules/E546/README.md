@@ -19,7 +19,7 @@ separates.
 ## Why
 
 Analyses group speakers by these values across corpora, which works only
-with one vocabulary and one shape. This is Chatter's decision. CLAN CHECK
+with one vocabulary and one shape. The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter). CLAN CHECK
 rejects the unknown values (its error 144) and accepts the stray
 separators; Chatter is stricter there.
 

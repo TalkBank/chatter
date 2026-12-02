@@ -21,15 +21,18 @@ use crate::validation::context::ValidationContext;
 /// ```rust
 /// use talkbank_model::validation::{Validate, ValidationContext};
 /// use talkbank_model::ErrorCollector;
-/// use talkbank_model::model::SpeakerCode;
+/// use talkbank_model::model::LanguageCode;
 ///
-/// let speaker = SpeakerCode::new("CHI".to_string());
+/// # fn main() -> Result<(), talkbank_model::model::LanguageCodeError> {
+/// let language = LanguageCode::new("eng")?;
 /// let ctx = ValidationContext::default();
 /// let errors = ErrorCollector::new();
 ///
-/// speaker.validate(&ctx, &errors);
+/// language.validate(&ctx, &errors);
 ///
 /// assert!(errors.into_vec().is_empty());
+/// # Ok(())
+/// # }
 /// ```
 pub trait Validate {
     /// Validate this value, streaming errors via `ErrorSink`

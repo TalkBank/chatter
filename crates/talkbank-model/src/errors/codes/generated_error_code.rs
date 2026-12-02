@@ -40,6 +40,10 @@
 // E711: MorEmptyContent. Retired 2026-11-26: it reported a `%mor` word with an empty part of speech, and since `PosCategory::new` refuses an empty or ill-formed part of speech on every route in (both parsers and JSON import), so no model holds one and nothing produces E711. Its earlier case, a feature with no value, became E702; its examples moved to E702's page.
 // E760: MorItemEmptyPos. Retired 2026-11-26: one fault had two codes. A `%mor` item with no part of speech (`|we`) is an unreadable item, E702 on both parsers through the model's one constructor for an item that does not lex; the re2c parser alone named it E760. Its examples moved to E702's page.
 // E778: PhonologyWordMalformed. Retired 2026-11-18, the day it was introduced, superseded by E773 when D8 became required for every %pho and %mod word with or without Phon companion tiers. E778 judged CHAT's own word shape (a compound marker between two segments, a colon only in a pause token) on tiers no companion read; corpus %pho that would not pass had been renamed %xpho.
+// E250: SecondaryStressWithoutPrimary. Retired 2026-12-02 by maintainer ruling: a word may carry only secondary stress (in connected speech), as CLAN CHECK accepts, so a secondary stress mark needs no primary one beside it. Its examples are legal controls on the word-internal-marks notation page.
+// E346: UnmatchedContentAnnotationEnd. Retired 2026-12-02 by maintainer ruling: a bare quoted line (`+"` with no `+"/.` before it and no `+".` after it) is legal, as the manual's Quoted Line section allows and CLAN CHECK accepts. Its examples are legal controls on the E344 and E341 pages.
+// E354: OtherCompletionWithoutTrailingOff. Retired 2026-12-02 by maintainer ruling: an other-completion (`++`) may follow a turn that did not trail off, since the manual's `++` also marks latching, and CLAN CHECK accepts it. Its examples are legal controls on the E353 page.
+// E372: NestedQuotation. Retired 2026-12-02 by maintainer ruling: a quotation inside a quotation is reported speech inside reported speech, the directional marks pair unambiguously, the manual states no nesting rule, and CLAN CHECK accepts it. Its examples are legal controls on the E242 page.
 
 /// Standard error codes for CHAT parsing and validation.
 ///
@@ -125,9 +129,6 @@ pub enum ErrorCode {
     /// Missing language context for language-tagged word.
     #[code("E249")]
     MissingLanguageContext,
-    /// Secondary stress marker without primary stress.
-    #[code("E250")]
-    SecondaryStressWithoutPrimary,
     /// Word content text is empty.
     #[code("E251")]
     EmptyWordContentText,
@@ -241,10 +242,6 @@ pub enum ErrorCode {
     #[code("E344")]
     #[status(opt_in)]
     InvalidContentAnnotationNesting,
-    /// Quoted-utterance linker (+") with no +"/. before it and no +". after it by the same speaker; runs only when quotation validation is enabled by `RuleSelection`.
-    #[code("E346")]
-    #[status(opt_in)]
-    UnmatchedContentAnnotationEnd,
     /// An indexed CA overlap opening (`⌈2` or `⌊2`) that the file's overlap
     /// relation leaves unresolved: no partner of the same index from another
     /// speaker within reach, or a reason the relation names. The unindexed
@@ -267,10 +264,6 @@ pub enum ErrorCode {
     #[code("E353")]
     #[status(opt_in)]
     OtherCompletionWithoutEarlierTurn,
-    /// Other-completion of an utterance that did not trail off.
-    #[code("E354")]
-    #[status(opt_in)]
-    OtherCompletionWithoutTrailingOff,
     /// Other-completion of the same speaker's utterance.
     #[code("E355")]
     #[status(opt_in)]
@@ -320,9 +313,6 @@ pub enum ErrorCode {
     /// Pause marker inside a phonological group.
     #[code("E371")]
     PauseInPhoGroup,
-    /// Nested quotation (quotation inside quotation).
-    #[code("E372")]
-    NestedQuotation,
     /// Invalid overlap index value.
     #[code("E373")]
     InvalidOverlapIndex,

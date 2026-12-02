@@ -10,7 +10,7 @@
 
 ## Why
 
-The word index ties a relation to its word; one past the end ties it to nothing. This is Chatter's decision. CLAN CHECK accepts it; Chatter is stricter.
+The word index ties a relation to its word; one past the end ties it to nothing. By the maintainer's standing ruling, CLAN CHECK is not the reference for `%mor` and `%gra`, which follow Universal Dependencies. CLAN CHECK accepts it; Chatter is stricter.
 
 CHAT manual:
 [Grammatical Relations Tier](https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier).

@@ -18,7 +18,7 @@ words, is not timing.
 
 Tools that play or realign a transcript trust this header to say whether
 its timings exist. A linked transcript with none sends them looking for
-alignment that is not there. This is Chatter's decision. CLAN CHECK
+alignment that is not there. By an existing maintainer ruling (2026-11-30), a named recording with no timing is marked `unlinked`. CLAN CHECK
 accepts all four violations below; Chatter is stricter.
 
 CHAT manual:

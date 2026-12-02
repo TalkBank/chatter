@@ -841,26 +841,15 @@ fn codes(diagnostics: &[talkbank_model::ParseError]) -> Vec<talkbank_model::Erro
 /// State: none
 /// Concurrency: none
 #[test]
-#[allow(clippy::expect_used)] // Fixture parse of authored, error-free input.
 fn every_merge_input_is_admitted_once_into_deferred_timing() {
-    use talkbank_parser_tests::test_error::ParseProductTestExt;
-    let admit = |text: &str| {
-        talkbank_parser::TreeSitterParser::new()
-            .expect("native parser")
-            .parse_chat_file(text)
-            .expect_error_free()
-            .into_document()
-            .validate_construction_deferring_timing(
-                talkbank_model::RuleSelection::new(),
-                &talkbank_model::NullErrorSink,
-                talkbank_model::model::TranscriptName::Anonymous,
-            )
-    };
-    let donor = admit(FIX_ASR_TIMED_VIDEO).expect("a valid input is admitted");
+    let donor = admit_deferring(FIX_ASR_TIMED_VIDEO).expect("a valid input is admitted");
     assert!(donor.deferred_timing().media().is_none());
     assert!(donor.deferred_timing().speaker_timing().is_empty());
-    let lab = admit(FIX_LAB_UNTIMED_VIDEO).expect("an untimed linked input is admitted");
-    assert!(lab.deferred_timing().media().is_some());
+    let lab = admit_deferring(FIX_LAB_UNTIMED_VIDEO).expect("an untimed linked input is admitted");
+    assert!(matches!(
+        lab.deferred_timing().media(),
+        Some(talkbank_model::validation::DeferredMedia::UntimedLinked(_))
+    ));
     assert!(lab.deferred_timing().speaker_timing().is_empty());
     let bound = SourceBoundDonorSelection::bind(&lab, &donor, &donor, vec![donor_idx(0)]);
     assert!(bound.is_ok());
@@ -939,8 +928,7 @@ fn an_untimed_linked_lab_reference_merges_once_the_draft_settles_its_media() {
         (settlement.before(), settlement.after()),
         (MediaLinkage::Linked, MediaLinkage::Linked)
     );
-    let evidence = settlement.evidence();
-    assert_eq!((evidence.start_ms, evidence.end_ms), (3500, 4800));
+    assert_eq!(settled_evidence(&settlement), (3500, 4800));
     assert_eq!(settlement.discharged(), pending);
     assert!(draft.pending_media_obligations().is_empty());
     let merged = draft.validate().unwrap();
@@ -960,12 +948,220 @@ fn an_untimed_linked_lab_reference_merges_once_the_draft_settles_its_media() {
     let mut draft =
         merge_chat_files_with_donor_selection_draft::<NoCallerReason>(&bound, &retain, &[])
             .unwrap();
-    assert_eq!(draft.settle_media().err(), Some(MediaSettleError::Untimed));
+    assert_eq!(
+        draft.settle_media().err(),
+        Some(MediaSettleError::UntimedLinkedInput {
+            input: MergeInput::Reference
+        })
+    );
     assert_eq!(draft.pending_media_obligations(), pending);
     assert!(matches!(
         draft.validate(),
         Err(MergeError::UndischargedObligations { .. })
     ));
+}
+
+/// A lab transcript declaring `unlinked` video, with no bullets: valid on
+/// its own, since nothing is timed.
+const FIX_LAB_UNLINKED_VIDEO: &str = "@UTF8
+@Begin
+@Languages:\teng
+@Participants:\tCHI Target_Child
+@ID:\teng|corpus|CHI|2;06.||||Target_Child|||
+@Media:\tlab, video, unlinked
+*CHI:\tmy birthday was yesterday .
+@End
+";
+
+/// Admit `text` by the deferring route, as a merge consumer admits every
+/// input: parse, then `ChatFile::validate_construction_deferring_timing`.
+#[allow(clippy::expect_used)] // Fixture parse of authored, error-free input.
+fn admit_deferring(
+    text: &str,
+) -> Result<
+    talkbank_model::validation::DeferredTimingChatFile,
+    talkbank_model::validation::ValidationFailure,
+> {
+    use talkbank_parser_tests::test_error::ParseProductTestExt;
+    talkbank_parser::TreeSitterParser::new()
+        .expect("native parser")
+        .parse_chat_file(text)
+        .expect_error_free()
+        .into_document()
+        .validate_construction_deferring_timing(
+            talkbank_model::RuleSelection::new(),
+            &talkbank_model::NullErrorSink,
+            talkbank_model::model::TranscriptName::Anonymous,
+        )
+}
+
+/// The status of `file`'s one `@Media` declaration.
+fn media_status(file: &ChatFile) -> Option<talkbank_model::model::MediaStatus> {
+    let mut statuses = file.media_headers().map(|media| media.status.clone());
+    let status = statuses.next().expect("one @Media declaration");
+    assert!(statuses.next().is_none(), "exactly one @Media declaration");
+    status
+}
+
+/// The evidence a settlement that linked the draft's `@Media` recorded, as
+/// (start, end) milliseconds.
+fn settled_evidence(
+    settlement: &talkbank_transform::transcript_merge::MediaSettlement,
+) -> (u64, u64) {
+    use talkbank_transform::transcript_merge::MediaSettlementOutcome;
+    match settlement.outcome() {
+        MediaSettlementOutcome::Linked { evidence, .. } => (evidence.start_ms, evidence.end_ms),
+        MediaSettlementOutcome::StaysUnlinked => panic!("expected a linking settlement"),
+    }
+}
+
+/// A selection binding `reference` and `donor` with donor utterance 0 kept
+/// after reference utterance 0.
+fn lab_then_donor<'a>(
+    reference: &'a impl talkbank_model::validation::DeferredTimingDocument,
+    donor: &'a impl talkbank_model::validation::DeferredTimingDocument,
+) -> SourceBoundDonorSelection<'a> {
+    use talkbank_transform::transcript_merge::RelativeOrderConstraint;
+    let (r, d) = (reference_idx(0), donor_idx(0));
+    SourceBoundDonorSelection::bind(reference, donor, donor, vec![d])
+        .unwrap()
+        .with_relative_order(vec![RelativeOrderConstraint::ReferenceBefore {
+            reference: r,
+            donor: d,
+        }])
+        .unwrap()
+}
+
+/// Guards: the deferring admission keeps an untimed `unlinked` `@Media` as a
+///   pending linkage, and a `missing` or `notrans` one as nothing. A timed
+///   donor merged into the unlinked lab makes a timed draft whose `unlinked`
+///   declaration would be E552: validation refuses the draft by naming the
+///   pending obligation until `settle_media` links it, recording the move
+///   from unlinked to linked with the evidence; the same lab admitted as a
+///   valid document carries no obligation, and its unsettled draft is held
+///   to complete validation, which reports E552.
+/// Kind: contract
+/// Not a type: the obligation's kind and its discharge are typed, but whether
+///   the draft is timed is a fact of the authored inputs, and that complete
+///   validation still runs is observed only on an unsettled draft.
+/// State: none
+/// Concurrency: none
+#[test]
+fn an_unlinked_lab_settles_to_linked_when_the_donor_brings_timing() {
+    use talkbank_model::ErrorCode;
+    use talkbank_model::model::MediaStatus;
+    use talkbank_model::validation::DeferredMedia;
+    use talkbank_transform::media_timing::MediaLinkage;
+    use talkbank_transform::transcript_merge::{
+        MergeInput, NoCallerReason, UndischargedObligation,
+    };
+    let lab = admit_deferring(FIX_LAB_UNLINKED_VIDEO).expect("a valid unlinked lab is admitted");
+    assert!(matches!(
+        lab.deferred_timing().media(),
+        Some(DeferredMedia::LinkagePending(_))
+    ));
+    for status in ["missing", "notrans"] {
+        let other = admit_deferring(&FIX_LAB_UNLINKED_VIDEO.replace("unlinked", status))
+            .expect("a valid lab is admitted");
+        assert_eq!(other.deferred_timing().media(), None, "{status}");
+    }
+
+    let retain = [SpeakerCode::new("CHI")];
+    let donor = valid_fixture(FIX_ASR_TIMED_VIDEO);
+    let bound = lab_then_donor(&lab, &donor);
+    let mut draft =
+        merge_chat_files_with_donor_selection_draft::<NoCallerReason>(&bound, &retain, &[])
+            .unwrap();
+    let pending = draft.pending_media_obligations().to_vec();
+    assert_eq!(
+        pending.iter().map(|o| o.input()).collect::<Vec<_>>(),
+        [MergeInput::Reference]
+    );
+    // Skipping the settlement refuses by naming the pending linkage.
+    match draft.clone().validate() {
+        Err(MergeError::UndischargedObligations { obligations }) => assert_eq!(
+            obligations.as_slice(),
+            [UndischargedObligation::Media(pending[0].clone())]
+        ),
+        other => panic!("expected the pending linkage, got {other:?}"),
+    }
+
+    let settlement = draft.settle_media().unwrap().clone();
+    assert_eq!(
+        (settlement.before(), settlement.after()),
+        (MediaLinkage::Unlinked, MediaLinkage::Linked)
+    );
+    assert_eq!(settled_evidence(&settlement), (3500, 4800));
+    assert_eq!(settlement.discharged(), pending);
+    let merged = draft.validate().unwrap();
+    assert_eq!(merged.media_settlement(), Some(&settlement));
+    assert_eq!(media_status(merged.report(|_, _| {}).file()), None);
+
+    // Admitted as a valid document the lab defers nothing, so nothing
+    // requires the settlement, and complete validation catches the output.
+    let valid_lab = valid_fixture(FIX_LAB_UNLINKED_VIDEO);
+    let bound = lab_then_donor(&valid_lab, &donor);
+    let draft = merge_chat_files_with_donor_selection_draft::<NoCallerReason>(&bound, &retain, &[])
+        .unwrap();
+    assert!(draft.pending_media_obligations().is_empty());
+    assert_eq!(media_status(draft.file()), Some(MediaStatus::Unlinked));
+    match draft.validate() {
+        Err(MergeError::InvalidOutput(failure)) => assert!(
+            codes(failure.diagnostics()).contains(&ErrorCode::MediaUnlinkedWithTiming),
+            "{:?}",
+            codes(failure.diagnostics())
+        ),
+        other => panic!("expected E552 on the output, got {other:?}"),
+    }
+}
+
+/// Guards: an unlinked lab merged with an untimed donor makes an untimed
+///   draft; `settle_media` discharges the pending linkage with the
+///   declaration unchanged (unlinked before and after, no evidence), and the
+///   output validates still unlinked.
+/// Kind: contract
+/// Not a type: whether the draft is timed is a fact of the authored inputs.
+/// State: none
+/// Concurrency: none
+#[test]
+fn an_unlinked_lab_stays_unlinked_when_the_donor_brings_no_timing() {
+    use talkbank_model::model::MediaStatus;
+    use talkbank_transform::media_timing::MediaLinkage;
+    use talkbank_transform::transcript_merge::{MediaSettlementOutcome, NoCallerReason};
+    let lab = admit_deferring(FIX_LAB_UNLINKED_VIDEO).expect("a valid unlinked lab is admitted");
+    let untimed_donor = valid_fixture(
+        &FIX_ASR_TIMED_VIDEO
+            .replace("@Media:\tlab, video\n", "")
+            .replace(" \u{15}3500_4800\u{15}", ""),
+    );
+    let bound = lab_then_donor(&lab, &untimed_donor);
+    let mut draft = merge_chat_files_with_donor_selection_draft::<NoCallerReason>(
+        &bound,
+        &[SpeakerCode::new("CHI")],
+        &[],
+    )
+    .unwrap();
+    let pending = draft.pending_media_obligations().to_vec();
+    assert_eq!(pending.len(), 1);
+    assert!(matches!(
+        draft.clone().validate(),
+        Err(MergeError::UndischargedObligations { .. })
+    ));
+
+    let settlement = draft.settle_media().unwrap().clone();
+    assert_eq!(settlement.outcome(), MediaSettlementOutcome::StaysUnlinked);
+    assert_eq!(
+        (settlement.before(), settlement.after()),
+        (MediaLinkage::Unlinked, MediaLinkage::Unlinked)
+    );
+    assert_eq!(settlement.discharged(), pending);
+    assert!(draft.pending_media_obligations().is_empty());
+    let merged = draft.validate().unwrap();
+    assert_eq!(merged.media_settlement(), Some(&settlement));
+    assert_eq!(
+        media_status(merged.report(|_, _| {}).file()),
+        Some(MediaStatus::Unlinked)
+    );
 }
 
 /// Guards: a lab reference refused standalone only for a same-speaker E704

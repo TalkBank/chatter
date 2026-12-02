@@ -2049,11 +2049,11 @@ mapping syntax admission validates speaker identities or full output validity.
 
 ## Validation and incremental contracts
 
-The E344 paired specimens change only an intervening speaker code. They pin
-the nearest-same-speaker boundary under opt-in strict quotation validation,
-while a policy-boundary contract proves default validation emits no E344 and
-the strict diagnostic points to the attribution turn. CHECK accepts both
-specimens; its acceptance is recorded separately from Chatter's optional rule.
+The E344 paired specimens change only an intervening speaker code, and since
+2026-12-02 both are legal: an aside by any speaker, the same one included,
+leaves a quotation pending until its `+".`. A policy-boundary contract proves
+default validation emits no E344 and the strict diagnostic points to the
+attribution turn.
 The same policy/location contract covers first-turn self-completion (E351) and
 consumed interruption reuse (E352). Paired E352 specimens verify that a turn
 can consume an earlier interruption and then issue a new one with its own
@@ -2061,11 +2061,9 @@ terminator, while an extra completion cannot reuse either consumed interruption.
 The validator owns one per-speaker history: map occupancy establishes a prior
 turn, and non-copyable interruption tokens are issued only from typed `+/.`
 terminators. There is no second last-seen map or unused utterance index stack.
-E354 adds an actual trailing-off control and ordinary/CA terminator deletions.
-The contract confirms typed `None` for both deletions and checks strict-policy
-diagnostics on the following completion. CA waives E305, not the requirement
-for explicit trailing-off evidence under E354. These specimens reach the
-missing-terminator path naturally; that path must not be removed as impossible.
+An other-completion (`++`) needs no trailing-off turn before it (E354 was
+retired on 2026-12-02: `++` also marks latching), so the E353 page holds its
+trailing-off, complete and CA-unterminated predecessors as controls.
 An `@Birth of` header with no date is not an allowed-empty boundary: it is
 empty header content, refused by E553 like every other colon-bearing header
 written empty (an unknown birth date is written by omitting the header).
@@ -2088,8 +2086,7 @@ separate because it requires leaf marker payloads that this view does not carry.
 Word validation also uses one structural dispatcher at every depth, establishing
 each item's annotation-selected language scope before validating its payload.
 Replaced words retain their own validation rather than being flattened. Group
-and retrace payloads provide enclosed content infallibly; nested-quotation
-search similarly receives known enclosed content, not a possibly leaf node.
+and retrace payloads provide enclosed content infallibly.
 The E542/E546 specimens also exercise typed unsupported header values. Header
 dispatch selects `Unsupported` once and passes its payload to the diagnostic
 reporter; reporters do not reclassify an already-selected enum. Valid and absent
@@ -2377,12 +2374,12 @@ manifest's authored transcript identity, not the generated storage filename,
 and checks side-specific advice and unchanged CHAT serialization. Explicit
 comparison outcomes rule out a warning with no noncanonical side.
 
-The E307 speaker boundary matrix separates length and ASCII constraints, then
-combines their mutations. Its diagnostic contract checks that each reported
-source site retains both applicable findings, including recovered prefixes.
-A multibyte seventh character must not be mistaken for two characters. CHECK
-observations are recorded separately: agreement about non-ASCII rejection does
-not establish agreement about the existing seven-character length limit.
+The E307 speaker examples separate the ASCII rule, which holds wherever a
+code appears, from the eight-character limit, which holds only for the speaker
+of a main tier. An accented code is refused for its character alone, so a
+multibyte character never also counts toward a length. Every E307 example is
+held to CLAN CHECK by `just examples-check`: CHECK stops on a main-tier name
+over eight characters and accepts a longer code that is only declared.
 
 The E243 punctuation specs pair valid CHAT controls with deliberate mutations:
 Unicode ellipses and standalone slash words, including nested and replacement
@@ -2732,9 +2729,8 @@ The parser may report other errors for the unfinished document. These lexical
 boundary assertions neither suppress that recovery nor declare the prefix valid.
 CA quotation controls exercise omitted ordinary terminators under explicit
 strict-linker selection. The quotation-follows chain remains valid, as does a
-quotation-precedes chain with its explicit ending. Removing only that ending
-reports E346 at the orphan chain's opening quoted turn, not at every following
-quoted continuation. Default validation keeps this optional rule disabled.
+quotation-precedes chain with its explicit ending, and removing only that ending
+leaves bare quoted lines, which are legal (E346 was retired on 2026-12-02).
 Reference semantic-diff contracts exercise both vector-backed document lines
 and small-vector-backed word content. Both storage adapters share one borrowed
 slice comparison: shared elements precede a tail difference, and equal lengths
@@ -3774,7 +3770,7 @@ accepts the empty middle/final cases; its silence does not establish validity.
 
 Prosodic measurement exhaustively matches the closed stress-marker enum.
 Primary and secondary stress are the only representable variants; there is no
-third, uncounted fallback. Existing E244/E247/E250 controls and mutations remain
+third, uncounted fallback. Existing E244/E247 controls and mutations remain
 policy tests, while extending the marker enum requires handling it at compile
 time rather than relying on another boolean-predicate test.
 

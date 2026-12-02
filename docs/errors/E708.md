@@ -11,7 +11,7 @@ Each `%gra` item is three fields separated by bars: a word index, a head index a
 
 ## Why
 
-`%gra` is read item by item against `%mor`; an item that cannot be read breaks the relations around it. This is Chatter's decision. CLAN CHECK rejects the missing index (its error 11) and accepts the oversized one; Chatter is stricter there.
+`%gra` is read item by item against `%mor`; an item that cannot be read breaks the relations around it. By the maintainer's standing ruling, CLAN CHECK is not the reference for `%mor` and `%gra`, which follow Universal Dependencies. CLAN CHECK rejects the missing index (its error 11) and accepts the oversized one; Chatter is stricter there.
 
 CHAT manual:
 [Grammatical Relations Tier](https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier).

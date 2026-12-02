@@ -28,7 +28,7 @@
 //! the writer only through [`MediaTimingState::validate`].
 
 use talkbank_model::model::{
-    ChatFile, Header, Line, MediaStatus, MediaType, TranscriptName, WorTimingEvidence,
+    ChatFile, MediaHeader, MediaStatus, MediaType, TranscriptName, WorTimingEvidence,
 };
 use talkbank_model::validation::{ValidChatFile, ValidationFailure};
 use talkbank_model::{
@@ -224,19 +224,26 @@ pub enum MediaLinkage {
 pub(crate) fn link_sole_declaration(file: &mut ChatFile) -> Result<MediaLinkage, MediaLinkError> {
     // Retain the actual exclusive borrow while establishing uniqueness: a
     // separate count must not stand in for the declaration it purportedly proves.
-    let mut declarations = file
-        .lines_mut()
-        .as_mut_slice()
-        .iter_mut()
-        .filter_map(|line| {
-            if let Line::Header(header) = line
-                && let Header::Media(media) = header.header_mut()
-            {
-                Some(media)
-            } else {
-                None
-            }
-        });
+    let media = sole_declaration(file.media_headers_mut())?;
+    let before = stated_linkage(media)?;
+    media.status = None;
+    Ok(before)
+}
+
+/// The linkage an untimed document's one usable `@Media` declaration
+/// states, by the rule [`link_sole_declaration`] applies, without changing
+/// it: exactly one audio or video declaration, linked or `unlinked`.
+pub(crate) fn sole_declaration_linkage(file: &ChatFile) -> Result<MediaLinkage, MediaLinkError> {
+    let media = sole_declaration(file.media_headers())?;
+    stated_linkage(media)
+}
+
+/// The one usable declaration among a document's `@Media` declarations:
+/// exactly one, of a media type that names a timeline. Shared by linking
+/// and reading, so both hold one rule.
+fn sole_declaration<Media: std::ops::Deref<Target = MediaHeader>>(
+    mut declarations: impl Iterator<Item = Media>,
+) -> Result<Media, MediaLinkError> {
     let Some(media) = declarations.next() else {
         return Err(MediaLinkError::MissingMedia);
     };
@@ -246,22 +253,20 @@ pub(crate) fn link_sole_declaration(file: &mut ChatFile) -> Result<MediaLinkage,
             count: additional + 1,
         });
     }
-
     match &media.media_type {
-        MediaType::Audio | MediaType::Video => {}
-        MediaType::Unsupported(_) => {
-            return Err(MediaLinkError::UnusableMediaType {
-                media_type: media.media_type.clone(),
-            });
-        }
+        MediaType::Audio | MediaType::Video => Ok(media),
+        MediaType::Unsupported(_) => Err(MediaLinkError::UnusableMediaType {
+            media_type: media.media_type.clone(),
+        }),
     }
+}
 
+/// The linkage a usable declaration states: no status (linked) or
+/// `unlinked`. Every other status states no linkage and is refused.
+fn stated_linkage(media: &MediaHeader) -> Result<MediaLinkage, MediaLinkError> {
     match media.status.as_ref() {
         None => Ok(MediaLinkage::Linked),
-        Some(MediaStatus::Unlinked) => {
-            media.status = None;
-            Ok(MediaLinkage::Unlinked)
-        }
+        Some(MediaStatus::Unlinked) => Ok(MediaLinkage::Unlinked),
         Some(
             status @ (MediaStatus::Missing | MediaStatus::Notrans | MediaStatus::Unsupported(_)),
         ) => Err(MediaLinkError::IncompatibleMediaStatus {

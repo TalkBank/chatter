@@ -39,8 +39,9 @@
 //!
 //! An earlier version of that walk threaded `ControlFlow` for a caller that
 //! did not exist, and was rightly deleted. The nested-quotation rule became
-//! that caller in August 2026, which is why `walk` carries [`Descend`]: this
-//! module wants every node and answers `Into` every time.
+//! that caller in August 2026 and is retired (E372, 2026-12-02); `walk` keeps
+//! [`Descend`] for `Stop`. This module wants every node and answers `Into`
+//! every time.
 
 // Design rule 3, enforced by the compiler rather than by prose: a `_` arm over
 // a content enum means a future variant compiles clean and answers wrong.

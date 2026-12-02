@@ -51,18 +51,21 @@ Failure returns `MergeError::InvalidOutput`, not a reportable success.
 
 ## Inputs with deferred timing
 
-A merge input is judged standalone, but two of its requirements belong to
-the merged output rather than to the input: a linked `@Media` needs timing
-evidence (E544), which the other input may bring, and the speaker timing
-rules (E362 document order, E701, E704) concern bullets the draft can
-repair. `ChatFile::validate_construction_deferring_timing` admits every
-input once, with those requirements as obligations (empty for a valid
-input), and `InvalidModel::into_deferred_timing` hands a refusal already in
-hand to the same admission. It runs the complete check sequence under a
-third timing phase (`DeferringTiming`, beside complete
-validation and timing regeneration), which hands back the untimed
-declaration and the speaker timing findings instead of reporting them.
-Every other finding still refuses. The result, `DeferredTimingChatFile`, is
+A merge input is judged standalone, but three of its requirements belong
+to the merged output rather than to the input: a linked `@Media` needs
+timing evidence (E544), which the other input may bring; an untimed
+`unlinked` `@Media`, valid on its own, must not stay `unlinked` once the
+other input brings timing (E552); and the speaker timing rules (E362
+document order, E701, E704) concern bullets the draft can repair.
+`ChatFile::validate_construction_deferring_timing` admits every input once,
+with those requirements as obligations, and `InvalidModel::into_deferred_timing`
+hands a refusal already in hand to the same admission. It runs the complete
+check sequence under a third timing phase (`DeferringTiming`, beside
+complete validation and timing regeneration), which hands back the untimed
+declaration as a `DeferredMedia` (`UntimedLinked`, or `LinkagePending` for
+an `unlinked` one) and the speaker timing findings instead of reporting
+them. A `missing` or `notrans` declaration makes no obligation. Every other
+finding still refuses. The result, `DeferredTimingChatFile`, is
 no `ErrorFreeDocument`: no writer or other transform accepts it.
 
 ```mermaid
@@ -73,7 +76,7 @@ flowchart LR
     D --> F["DeferredTimingChatFile: obligations"]
     F -->|SourceBoundDonorSelection::bind| M["MergeDraft: obligations placed at OutputIdx"]
     M -->|repair_terminal_bullet| T["timing finding no longer held"]
-    M -->|settle_media| E["MediaSettlement: linkage before, evidence"]
+    M -->|settle_media| E["MediaSettlement: Linked with evidence, or StaysUnlinked"]
     T --> V["validate: UndischargedObligations, else complete validation"]
     E --> V
     V --> R["Merged: settlement and obligations in the receipt"]
@@ -85,18 +88,29 @@ deferred, so valid inputs merge exactly as before. A timing obligation is
 placed at its two turns' output positions; it is discharged when the draft
 no longer holds a finding of the same rule between them, which is what a
 repair edit achieves, and one whose turn is not in the output (a speaker not
-retained) is discharged by assembly. A media obligation is discharged by
-`MergeDraft::settle_media`, which links the draft's `@Media` from the
-draft's own timing evidence (the evidence E544 reads) by the rule
+retained) is discharged by assembly. Every media obligation is discharged
+by `MergeDraft::settle_media`, which settles the draft's `@Media` from the
+draft's own timing evidence (the evidence E544 and E552 read) by the rule
 `media_timing::reconcile_media_timing` already applies, sharing its
-`link_sole_declaration`: a timed draft's one audio or video declaration is
-linked (`unlinked` is removed), and no declaration, several, an unusable type
-or a `missing` or `notrans` status is refused (`MediaLinkError`). An untimed
-draft cannot settle (`MediaSettleError::Untimed`): the obligation stands, so
-the merge never invents a status. `validate` refuses a draft with an undischarged obligation
+declaration rule (`link_sole_declaration`, and its read-only twin
+`sole_declaration_linkage`): exactly one audio or video declaration, linked
+or `unlinked`; no declaration, several, an unusable type or a `missing` or
+`notrans` status is refused (`MediaLinkError`).
+
+| draft | pending obligations | settlement |
+| --- | --- | --- |
+| timed | any | `Linked { before, evidence }`: `unlinked` is removed |
+| untimed | only `LinkagePending`, declaration `unlinked` | `StaysUnlinked`: before and after `unlinked`, no evidence |
+| untimed | an `UntimedLinked` one | refused, `MediaSettleError::UntimedLinkedInput { input }` |
+| untimed | only `LinkagePending`, declaration linked | refused, `MediaSettleError::UntimedLinkedDraft` |
+
+A refusal leaves every obligation standing, so the merge never invents a
+status. `validate` refuses a draft with an undischarged obligation
 (`MergeError::UndischargedObligations`, naming each), then runs complete
-validation, so the output meets E544, E701, E704 and E362 exactly as a merge
-of valid inputs does.
+validation, so the output meets E544, E552, E701, E704 and E362 exactly as a
+merge of valid inputs does. An `unlinked` input passed as a valid document
+(not through the deferring admission) defers nothing; complete validation
+then reports E552 on a timed, unsettled draft.
 `Merged` retains one `OutputUtterance` receipt per output utterance, the
 per-input source fates and the section placement reviews. `report` makes
 notices available to the caller; it cannot prove that a human read them or

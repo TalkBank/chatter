@@ -26,7 +26,7 @@ use crate::model::{
 use std::convert::Infallible;
 use std::ops::ControlFlow;
 
-/// Mutable version of [`ContentItem`].
+/// Mutable version of [`super::ContentItem`].
 pub enum ContentItemMut<'a> {
     /// Mutable word reference.
     Word(&'a mut Word),
@@ -70,7 +70,7 @@ pub enum ContentItemMut<'a> {
 
 /// Walk utterance content mutably and call `f` for every non-container item.
 ///
-/// Same domain-aware gating as [`walk_content`].
+/// Same domain-aware gating as [`super::walk_content`].
 pub fn walk_content_mut<'a>(
     content: &'a mut [UtteranceContent],
     domain: Option<TierDomain>,
@@ -262,7 +262,7 @@ fn walk_bracketed_content_mut<'a>(
 ///
 /// # Why this is not the word walk, and not derived from it
 ///
-/// [`walk_words_scoped`] answers "which WORDS are here, and what scope governs
+/// [`super::walk_words_scoped`] answers "which WORDS are here, and what scope governs
 /// each". Reading the set of SPANS off its scope argument looks equivalent and
 /// is not: a scope is only delivered when a word is, so a span is reported once
 /// per word it encloses, and a span enclosing NO word is reported never.
@@ -328,7 +328,7 @@ fn visit_code_switch_structure<'a>(
 
 /// Visit word-like leaves until the callback returns [`ControlFlow::Break`].
 ///
-/// Uses the same domain gating, leaf order and recursive descent as [`walk_words`].
+/// Uses the same domain gating, leaf order and recursive descent as [`super::walk_words`].
 /// A break propagates immediately through enclosing groups and annotations,
 /// carrying the callback's result without visiting subsequent leaves or boundaries.
 /// A completed walk returns [`ControlFlow::Continue`].

@@ -10,7 +10,7 @@ Every `%gra` has exactly one relation labelled `ROOT`, the one whose head is 0. 
 
 ## Why
 
-The root anchors the dependency tree; without one the tree has no top. This is Chatter's decision. CLAN CHECK accepts both violations; Chatter is stricter.
+The root anchors the dependency tree; without one the tree has no top. By the maintainer's standing ruling, CLAN CHECK is not the reference for `%mor` and `%gra`, which follow Universal Dependencies. CLAN CHECK accepts both violations; Chatter is stricter.
 
 CHAT manual:
 [Grammatical Relations Tier](https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier).

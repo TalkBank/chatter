@@ -23,14 +23,15 @@ impl Presence {
     }
 }
 
-/// The strict checks read four endings. Other endings, including absence,
-/// provide no relationship under this policy.
+/// The strict checks read three endings. Other endings, including absence,
+/// provide no relationship under this policy. Trailing off (`+...`) is not one
+/// of them: an other-completion (`++`) may follow any other speaker's turn,
+/// since `++` also marks latching (maintainer ruling, 2026-12-02).
 #[derive(Clone, Copy)]
 enum Ending {
     Follows,
     Precedes,
     Interruption,
-    TrailingOff,
     Unrelated,
 }
 
@@ -40,9 +41,9 @@ impl Ending {
             Some(Terminator::QuotedNewLine { .. }) => Self::Follows,
             Some(Terminator::QuotedPeriodSimple { .. }) => Self::Precedes,
             Some(Terminator::Interruption { .. }) => Self::Interruption,
-            Some(Terminator::TrailingOff { .. }) => Self::TrailingOff,
             Some(
-                Terminator::Period { .. }
+                Terminator::TrailingOff { .. }
+                | Terminator::Period { .. }
                 | Terminator::Question { .. }
                 | Terminator::Exclamation { .. }
                 | Terminator::SelfInterruption { .. }
@@ -103,45 +104,33 @@ impl<'a> Turn<'a> {
     }
 }
 
-/// Later same-speaker context. A mixed ending can only belong to a quoted
-/// run, and no future turn means there can be no later attribution.
+/// The same speaker's next turn, as a quotation-follows terminator (`+"/.`)
+/// reads it. A mixed ending can only belong to a quoted run.
+///
+/// No later attribution is tracked: a bare quoted line (`+"` with no `+"/.`
+/// before it and no `+".` after it) is legal, as the manual's Quoted Line
+/// section allows (maintainer ruling, 2026-12-02, which retired E346).
 #[derive(Clone, Copy, Default)]
 enum Future<'a> {
     #[default]
     None,
-    Ordinary {
-        attribution: Presence,
-    },
+    Ordinary,
     Quoted {
-        attribution: Presence,
         first_mixed: Option<&'a Utterance>,
     },
 }
 
 impl<'a> Future<'a> {
-    const fn attribution(self) -> Presence {
-        match self {
-            Self::None => Presence::Absent,
-            Self::Ordinary { attribution } | Self::Quoted { attribution, .. } => attribution,
-        }
-    }
-
     const fn include(self, turn: Turn<'a>) -> Self {
-        let attribution = if matches!(turn.ending, Ending::Precedes) {
-            Presence::Present
-        } else {
-            self.attribution()
-        };
         match turn.linkers.quote {
-            Presence::Absent => Self::Ordinary { attribution },
+            Presence::Absent => Self::Ordinary,
             Presence::Present => Self::Quoted {
-                attribution,
                 first_mixed: if matches!(turn.ending, Ending::Precedes) {
                     Some(turn.utterance)
                 } else {
                     match self {
-                        Self::Quoted { first_mixed, .. } => first_mixed,
-                        Self::Ordinary { .. } | Self::None => None,
+                        Self::Quoted { first_mixed } => first_mixed,
+                        Self::Ordinary | Self::None => None,
                     }
                 },
             },
@@ -151,16 +140,23 @@ impl<'a> Future<'a> {
     const fn follows_refusal(self) -> Option<QuotationRefusal<'a>> {
         match self {
             Self::None => Some(QuotationRefusal::MissingFollowingSpeaker),
-            Self::Ordinary { .. } => Some(QuotationRefusal::MissingFollowingQuote),
+            Self::Ordinary => Some(QuotationRefusal::MissingFollowingQuote),
             Self::Quoted {
                 first_mixed: Some(turn),
-                ..
             } => Some(QuotationRefusal::Mixed(turn)),
-            Self::Quoted {
-                first_mixed: None, ..
-            } => None,
+            Self::Quoted { first_mixed: None } => None,
         }
     }
+}
+
+/// Whether a speaker has a quoted line (`+"`) that no quotation-precedes
+/// terminator (`+".`) has attributed yet.
+#[derive(Clone, Copy)]
+enum PendingQuotation {
+    /// Nothing waits for attribution.
+    None,
+    /// A `+"` waits for the speaker's next `+".`.
+    Pending,
 }
 
 struct LookaheadTurn<'a> {
@@ -170,25 +166,47 @@ struct LookaheadTurn<'a> {
 
 /// A speaker's history exists only after their first turn. An interruption
 /// token is issued by its terminator and consumed by a later self-completion.
-struct SpeakerHistory<'a> {
-    previous: Turn<'a>,
+///
+/// A quoted line (`+"`) leaves a quotation pending until the same speaker's
+/// next quotation-precedes terminator (`+".`) attributes it. The speaker's own
+/// ordinary speech in between does not sever it: an aside may stand between a
+/// quote and its attribution (maintainer ruling, 2026-12-02). A `+".` with no
+/// pending quotation still attributes nothing (E344).
+struct SpeakerHistory {
+    pending_quotation: PendingQuotation,
     interruptions: Vec<PendingInterruption>,
 }
 
 struct PendingInterruption;
 
-impl<'a> SpeakerHistory<'a> {
-    fn first(turn: Turn<'a>) -> Self {
+impl SpeakerHistory {
+    fn first(turn: Turn<'_>) -> Self {
         let mut history = Self {
-            previous: turn,
+            pending_quotation: PendingQuotation::None,
             interruptions: Vec::new(),
         };
         history.advance(turn);
         history
     }
 
-    fn advance(&mut self, turn: Turn<'a>) {
-        self.previous = turn;
+    /// Fold one turn in. A `+".` attributes the pending quotation and a
+    /// `+"` leaves one pending; a turn with both (a mixed turn, a `+"` line
+    /// ending `+".`) attributes the earlier quotation before leaving its own
+    /// pending, so it ends with one pending.
+    fn advance(&mut self, turn: Turn<'_>) {
+        self.pending_quotation = match (turn.ending, turn.linkers.quote) {
+            // The mixed turn: its `+".` attributes, then its `+"` is pending.
+            (Ending::Precedes, Presence::Present) => PendingQuotation::Pending,
+            (Ending::Precedes, Presence::Absent) => PendingQuotation::None,
+            (Ending::Follows | Ending::Interruption | Ending::Unrelated, Presence::Present) => {
+                PendingQuotation::Pending
+            }
+            // The speaker's own ordinary speech leaves a quotation pending:
+            // an aside may stand between a quote and its attribution.
+            (Ending::Follows | Ending::Interruption | Ending::Unrelated, Presence::Absent) => {
+                self.pending_quotation
+            }
+        };
         if matches!(turn.ending, Ending::Interruption) {
             self.interruptions.push(PendingInterruption);
         }
@@ -211,18 +229,18 @@ pub(super) fn check(utterances: &FileUtterances<'_>, errors: &impl ErrorSink) {
     }
     drop(future);
 
-    let mut histories = HashMap::<&str, SpeakerHistory<'_>>::new();
+    let mut histories = HashMap::<&str, SpeakerHistory>::new();
     let mut preceding: Option<Turn<'_>> = None;
     let mut self_findings = Vec::new();
     // The forward pass reads earlier evidence before advancing either
     // history. Self-completion findings keep their final reporting phase.
     for LookaheadTurn { turn, future } in rows.into_iter().rev() {
         let history = histories.entry(turn.speaker());
-        let previous = match &history {
-            Entry::Occupied(prior) => Some(prior.get().previous),
-            Entry::Vacant(_) => None,
+        let pending_quotation = match &history {
+            Entry::Occupied(prior) => prior.get().pending_quotation,
+            Entry::Vacant(_) => PendingQuotation::None,
         };
-        check_quotations(turn, previous, future, errors);
+        check_quotations(turn, pending_quotation, future, errors);
         if turn.linkers.other_completion.is_present()
             && let Some(refusal) = other_completion(turn, preceding)
         {
@@ -236,7 +254,7 @@ pub(super) fn check(utterances: &FileUtterances<'_>, errors: &impl ErrorSink) {
 
 fn check_quotations<'a>(
     turn: Turn<'a>,
-    previous: Option<Turn<'a>>,
+    pending_quotation: PendingQuotation,
     future: Future<'a>,
     errors: &impl ErrorSink,
 ) {
@@ -245,37 +263,30 @@ fn check_quotations<'a>(
     {
         errors.report(refusal.diagnostic(turn));
     }
-    let previous_quote = previous.is_some_and(|turn| turn.linkers.quote.is_present());
-    if matches!(turn.ending, Ending::Precedes) && !previous_quote {
-        errors.report(QuotationRefusal::MissingPrecedingQuote.diagnostic(turn));
-    }
-    let previous_attribution = previous.is_some_and(|turn| matches!(turn.ending, Ending::Follows));
-    if turn.linkers.quote.is_present()
-        && !(previous_quote || previous_attribution || future.attribution().is_present())
-    {
-        errors.report(QuotationRefusal::MissingAttribution.diagnostic(turn));
+    match (turn.ending, pending_quotation) {
+        // A `+".` with no pending quotation attributes nothing (E344).
+        (Ending::Precedes, PendingQuotation::None) => {
+            errors.report(QuotationRefusal::MissingPrecedingQuote.diagnostic(turn));
+        }
+        (Ending::Precedes, PendingQuotation::Pending)
+        | (Ending::Follows | Ending::Interruption | Ending::Unrelated, _) => {}
     }
 }
 
-fn other_completion<'a>(
-    turn: Turn<'a>,
-    preceding: Option<Turn<'a>>,
-) -> Option<OtherCompletionRefusal<'a>> {
+/// An other-completion (`++`) needs another speaker's turn just before it.
+fn other_completion(turn: Turn<'_>, preceding: Option<Turn<'_>>) -> Option<OtherCompletionRefusal> {
     match preceding {
         None => Some(OtherCompletionRefusal::NoPriorTurn),
         Some(previous) if previous.speaker() == turn.speaker() => {
             Some(OtherCompletionRefusal::SameSpeaker)
         }
-        Some(previous) if matches!(previous.ending, Ending::TrailingOff) => None,
-        Some(previous) => Some(OtherCompletionRefusal::MissingTrailingOff(
-            previous.speaker(),
-        )),
+        Some(_) => None,
     }
 }
 
 fn advance_history<'a>(
     turn: Turn<'a>,
-    history: Entry<'_, &'a str, SpeakerHistory<'a>>,
+    history: Entry<'_, &'a str, SpeakerHistory>,
     findings: &mut Vec<ParseError>,
 ) {
     match history {

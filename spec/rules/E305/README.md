@@ -12,7 +12,7 @@ Every utterance ends with a terminator (`.`, `?`, `!` or one of the `+` forms), 
 
 ## Why
 
-The terminator marks the utterance's end and its type; analyses read both. This is Chatter's decision, and CLAN CHECK rejects the same files (its error 21).
+The terminator marks the utterance's end and its type; analyses read both. By existing maintainer rulings, a `%wor` tier mirrors its main tier's terminator and a Conversation Analysis transcript carries no `%mor`, and CLAN CHECK rejects the same files (its error 21).
 
 CHAT manual:
 [Terminators](https://talkbank.org/0info/manuals/CHAT.html#Terminators).

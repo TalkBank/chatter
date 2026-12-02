@@ -144,7 +144,7 @@ fn rename_tracks_edits_reopen_and_utf16_source_without_rewriting_prose() {
 /// Kind: boundary
 /// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
 ///   the server. The raw framed client deliberately supplies external messages; publication
-///   matching names the exact URI and producer version before any result comparison. Eight
+///   matching names the exact URI and producer version before any result comparison. Seven
 ///   malformed or colliding targets must return invalid-params, identity rename must be empty,
 ///   missing metadata must still permit structural rename and damaged speaker syntax must refuse.
 /// State: [lsp-server-child]
@@ -158,7 +158,7 @@ fn rename_refuses_invalid_targets_collisions_and_incomplete_syntax() {
     editor.open(SOURCE);
     assert_eq!(editor.diagnostics(1), json!([]));
     let position = offset_to_position(SOURCE, SOURCE.find("*CHI:").unwrap() + 1);
-    for (index, name) in ["", "A B", "A|B", "A:B", "\n@End", "CHILDREN", "🦀", "MOT"]
+    for (index, name) in ["", "A B", "A|B", "A:B", "\n@End", "🦀", "MOT"]
         .into_iter()
         .enumerate()
     {

@@ -10,7 +10,7 @@
 
 ## Why
 
-Each relation attaches one word of `%mor` to its head; with a count that differs, relations attach to the wrong words. This is Chatter's decision. CLAN CHECK accepts these files; Chatter is stricter.
+Each relation attaches one word of `%mor` to its head; with a count that differs, relations attach to the wrong words. By the maintainer's standing ruling, CLAN CHECK is not the reference for `%mor` and `%gra`, which follow Universal Dependencies. CLAN CHECK accepts these files; Chatter is stricter.
 
 CHAT manual:
 [Grammatical Relations Tier](https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier).

@@ -20,7 +20,7 @@ as E539 for `@Transcription`.
 
 Each header has a meaning tools act on. An unknown one has none, and one
 that only begins like a known name is most often a typing slip that would
-otherwise be read as the header it resembles. This is Chatter's decision.
+otherwise be read as the header it resembles. By an existing maintainer ruling on header placement.
 CLAN CHECK rejects the unknown names (its error 17, and 125 for the
 `@Options` look-alike) and accepts `@Page` with text; Chatter is stricter
 there.

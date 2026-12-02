@@ -5,14 +5,16 @@
 `@Time Duration` gives the stretch of the recording the transcript
 covers: one time, `HH:MM:SS`, or a range of two times of the same shape,
 `HH:MM:SS-HH:MM:SS` or `HH:MM-HH:MM`. Each field has one or two
-digits. Hours run to 23 and minutes and seconds to 59. Chatter
+digits. Hours run to 23 and minutes and seconds to 59, except that a
+range may end at `24:00` (or `24:00:00`), the end of the day. Chatter
 reports E540 for any other form. An empty `@Time Duration` is empty
 header content (E553).
 
 ## The rule
 
 - One time `HH:MM:SS`, or a range of two times of the same shape.
-- Hours to 23, minutes and seconds to 59.
+- Hours to 23, minutes and seconds to 59; a range's end may also be
+  exactly `24:00` or `24:00:00`.
 - No lists (comma or semicolon), signs, fractions of a second, extra
   fields or trailing text.
 
@@ -20,12 +22,16 @@ header content (E553).
 
 Tools read this to place the transcript in its recording, so a value
 must be one unambiguous time or range. A number too large for any field
-is refused, never wrapped round to a small one. These are the current
-implementation's limits. CLAN CHECK rejects most of the same values
-(its error 35) and accepts the comma and semicolon lists, the trailing
-comma, a range
-starting at hour 24, the short ranges with hour 24, and the empty header;
-Chatter is stricter there.
+is refused, never wrapped round to a small one. A range ending at
+`24:00` covers a whole day, as ISO 8601 writes the end of a day, and
+CLAN CHECK accepts it; the maintainer ruled on 2026-12-02 that Chatter
+accepts it too, while a range starting at 24:00 stays illegal. CLAN
+CHECK rejects most of the other values (its error 35) and accepts the
+comma and semicolon lists, the trailing comma, a range starting at hour
+24, and the empty header; Chatter is stricter there, by the
+maintainer's ruling of 2026-12-02 (a form CHECK or common sense calls
+illegal is illegal in Chatter) and, for the empty header, the E553
+ruling.
 
 CHAT manual:
 [Time Duration Header](https://talkbank.org/0info/manuals/CHAT.html#Time_Duration_Header).
@@ -54,7 +60,8 @@ CHAT manual:
 | `range-huge-start-hour.cha` | A short range whose start hour is oversized | E540 line 6 |
 | `range-huge-end-minute.cha` | A short range whose end minute is oversized | E540 line 6 |
 | `short-range-start-hour-24.cha` | `24:00-23:59` | E540 line 6 |
-| `short-range-end-hour-24.cha` | `00:00-24:00` | E540 line 6 |
+| `short-range-ending-at-24.cha` | `00:00-24:00`: a short range ending at the end of the day | nothing |
+| `range-ending-at-24.cha` | `00:00:00-24:00:00`: a range ending at the end of the day | nothing |
 | `short-range-start-minute-60.cha` | `00:60-23:59` | E540 line 6 |
 | `short-range-end-minute-60.cha` | `00:00-23:60` | E540 line 6 |
 | `empty.cha` | Nothing after the tab: empty header content | E553 line 6 |

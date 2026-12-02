@@ -91,7 +91,7 @@ Fixture: `CHECK_008_bad_line_start.cha`. Chatter regression codes: E326.
 
 ### CHECK 9: parity
 
-Speaker/tier name before the colon exceeds SPEAKERLEN=1024 characters (check.cpp:2395, first pass). chatter rejects via undeclared-speaker (E522/E308/W108) and speaker-ID-length E307 (max 7 chars), not via a dedicated raw length cap; CHECK aborts first pass (second pass not attempted).
+Speaker/tier name before the colon exceeds SPEAKERLEN=1024 characters (check.cpp:2395, first pass). CHECK aborts first pass (second pass not attempted). chatter reports E307, as a main-tier speaker code is at most eight characters (the longest tier name CLAN's shared tier reader accepts, cutt.cpp getspeaker), and the undeclared speaker (E522/E308).
 
 Fixture: `CHECK_009_tier_name_too_long.cha`. Chatter regression codes: E307, E308, E522.
 
@@ -393,7 +393,7 @@ Fixture: `CHECK_057_pause_glued_to_word.cha`. Chatter regression codes: E751.
 
 ### CHECK 58: no_obligation
 
-No emission path anywhere in clan/ or lib/ (whole-source sweep 2026-07-24). The 8-character tier-name limit is a retired-era constraint; chatter's tier-name rules are its own.
+No emission path for the numbered error anywhere in clan/ or lib/ (whole-source sweep 2026-07-24). The same eight-character limit is enforced by CLAN's shared tier reader (cutt.cpp getspeaker), which stops the run with this message and no number on a main or dependent tier name over eight characters after its * or %; chatter reports a main-tier speaker code over eight characters as E307.
 
 Exclusion reason: `NoEmissionPath`.
 

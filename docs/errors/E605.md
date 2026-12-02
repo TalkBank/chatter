@@ -16,8 +16,7 @@ checked, and its name may be of any length.
 ## Why
 
 Tools act on a standard tier's content and leave a user tier alone. A
-tier that is neither would be guessed at, or silently ignored. This is
-Chatter's decision. CLAN CHECK rejects the unknown names (its error 17,
+tier that is neither would be guessed at, or silently ignored. By an existing maintainer ruling on retired and nonstandard tier names. CLAN CHECK rejects the unknown names (its error 17,
 and a hard stop for a name over eight letters) and accepts `%grt`,
 `%tra` and the retired `%trn` holding morphology; Chatter is stricter
 there.

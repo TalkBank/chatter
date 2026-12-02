@@ -18,8 +18,8 @@ pub use failure::{
 pub use json_import::JsonImportRefusal;
 pub use repair::{PlannedChatRepair, RejectedChatFile};
 pub use timing::{
-    DeferredTiming, DeferredTimingChatFile, DeferredTimingChatRef, DeferredTimingDocument,
-    MediaTimingObligation, PendingTimingChatFile, TimingRegenerationEdit,
+    DeferredMedia, DeferredTiming, DeferredTimingChatFile, DeferredTimingChatRef,
+    DeferredTimingDocument, MediaTimingObligation, PendingTimingChatFile, TimingRegenerationEdit,
     TimingRegenerationFailure,
 };
 
@@ -452,7 +452,10 @@ impl ChatFile {
     /// Validate an assembled typed document for a successor transform (a
     /// structural merge), with its timing requirements kept as obligations
     /// instead of findings: an untimed linked-media declaration (E544) and
-    /// speaker timing findings (E362 document order, E701, E704).
+    /// speaker timing findings (E362 document order, E701, E704). An untimed
+    /// `unlinked` declaration, valid on its own, is kept as a pending
+    /// linkage ([`super::DeferredMedia::LinkagePending`]): timing the
+    /// successor adds would make it E552, so the successor settles it.
     ///
     /// The same construction admission, alignment and complete check sequence
     /// as [`Self::validate_construction`]; every other finding still refuses.

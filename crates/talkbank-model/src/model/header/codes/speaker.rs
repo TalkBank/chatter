@@ -7,7 +7,6 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Participants_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
-use crate::validation::{Validate, ValidationContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -80,8 +79,14 @@ use talkbank_derive::{SemanticEq, SpanShift};
 ///
 /// # Format Rules (validator)
 ///
-/// - max length: 7 characters
-/// - reserved chars: colon (the tier delimiter) and whitespace
+/// A `SpeakerCode` holds any observed token; validation admits it in two
+/// typed steps (`SpeakerSpelling`, then `MainTierSpeaker`, in
+/// `talkbank_model::validation`):
+///
+/// - everywhere: no reserved characters, which are colon (the tier
+///   delimiter), whitespace and non-ASCII
+/// - on a main tier (`*CHI:`), also at most 8 characters, the longest tier
+///   name CLAN reads; a code only declared in headers has no length limit
 /// - other characters remain representable for legacy and international data
 ///
 /// # References
@@ -166,13 +171,6 @@ impl std::borrow::Borrow<str> for SpeakerCode {
     }
 }
 
-impl Validate for SpeakerCode {
-    /// Enforces CHAT speaker-id constraints used by parser/validator compatibility checks.
-    fn validate(&self, _context: &ValidationContext, errors: &impl crate::ErrorSink) {
-        crate::validation::check_speaker_id(self.as_str(), crate::Location::Unlocated, errors);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,57 +180,6 @@ mod tests {
 
     // Test state codes-speaker-state: the real synchronized speaker interner provides allocation
     // identity. Diagnostic collectors and tokens are local values.
-
-    /// Direct validation uses the same E307 structural rule as headers and
-    /// main tiers instead of assigning unrelated parser/relationship codes.
-    /// Guards: Overlong and colon-bearing speaker tokens emit the canonical `InvalidSpeaker` code
-    ///   once.
-    /// Kind: boundary
-    /// Not a type: `SpeakerCode` preserves observed tokens and shared structural validation decides
-    ///   whether they are valid speaker identifiers. Raw recovery tokens can remain representable,
-    ///   so validator attribution and diagnostic count require observation.
-    /// State: [codes-speaker-state]
-    /// Concurrency: [codes-speaker-isolation]
-    #[test]
-    fn direct_validation_reports_canonical_structural_code() {
-        for malformed in ["CHILDREN", "CH:I"] {
-            let code = SpeakerCode::new(malformed);
-            let errors = crate::ErrorCollector::new();
-
-            code.validate(&ValidationContext::default(), &errors);
-
-            let diagnostics = errors.into_vec();
-            assert_eq!(
-                diagnostics.len(),
-                1,
-                "unexpected diagnostics: {diagnostics:?}"
-            );
-            assert_eq!(diagnostics[0].code, crate::ErrorCode::InvalidSpeaker);
-        }
-    }
-
-    /// Non-ASCII is invalid independently of length. Seven scalar values must
-    /// not acquire a second, byte-count-based length error.
-    /// Guards: A non-ASCII speaker token emits the ASCII diagnostic without a spurious length
-    ///   error.
-    /// Kind: policy
-    /// Not a type: `SpeakerCode` preserves observed tokens and shared structural validation decides
-    ///   whether they are valid speaker identifiers. Failure precedence over actual Unicode input
-    ///   is a semantic choice.
-    /// State: [codes-speaker-state]
-    /// Concurrency: [codes-speaker-isolation]
-    #[test]
-    fn direct_validation_rejects_unicode_without_inventing_a_length_error() {
-        let code = SpeakerCode::new("ÄBCDEFG");
-        let errors = crate::ErrorCollector::new();
-
-        code.validate(&ValidationContext::default(), &errors);
-
-        let diagnostics = errors.into_vec();
-        assert_eq!(diagnostics.len(), 1);
-        assert_eq!(diagnostics[0].code, crate::ErrorCode::InvalidSpeaker);
-        assert!(diagnostics[0].message.contains("ASCII"));
-    }
 
     /// Standard speaker codes are interned to shared allocations.
     ///

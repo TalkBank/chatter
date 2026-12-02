@@ -10,7 +10,7 @@
 
 ## Why
 
-Each gesture is aligned with its word; a missing one misaligns the rest. This is Chatter's decision. CLAN CHECK accepts these files; Chatter is stricter.
+Each gesture is aligned with its word; a missing one misaligns the rest. The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter). CLAN CHECK accepts these files; Chatter is stricter.
 
 CHAT manual:
 [Sign Tier](https://talkbank.org/0info/manuals/CHAT.html#Sign_Tier).

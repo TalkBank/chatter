@@ -10,7 +10,7 @@
 
 ## Why
 
-Readers match `%gra` items to `%mor` by position; an out-of-order index makes that match ambiguous. This is Chatter's decision. CLAN CHECK accepts it; Chatter is stricter.
+Readers match `%gra` items to `%mor` by position; an out-of-order index makes that match ambiguous. By the maintainer's standing ruling, CLAN CHECK is not the reference for `%mor` and `%gra`, which follow Universal Dependencies. CLAN CHECK accepts it; Chatter is stricter.
 
 CHAT manual:
 [Grammatical Relations Tier](https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier).

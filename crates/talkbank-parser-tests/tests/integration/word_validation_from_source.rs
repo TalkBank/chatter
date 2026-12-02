@@ -169,16 +169,6 @@ const ROWS: &[Row] = &[
         "E247",
         Expect::Parsed(ParsedExpectation::Legal),
     ),
-    row(
-        "\u{2cc}test",
-        "E250",
-        Expect::Parsed(ParsedExpectation::Violates),
-    ),
-    row(
-        "\u{2c8}test\u{2cc}word",
-        "E250",
-        Expect::Parsed(ParsedExpectation::Legal),
-    ),
     // Lengthening needs something to lengthen.
     //
     // The predecessor asserted E246 for `:test`, and that is not what CHAT

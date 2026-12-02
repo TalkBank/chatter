@@ -32,11 +32,11 @@ use crate::validation::temporal::SpeakerTimingFindings;
 /// produces, and a finding is either reported or handed back, never both and
 /// never neither:
 ///
-/// | phase | E544 condition | speaker timing findings | returns |
-/// | --- | --- | --- | --- |
-/// | [`CompleteTiming`] | reported | reported | nothing |
-/// | [`RegeneratingTiming`] | handed back | reported | the declaration |
-/// | [`DeferringTiming`] | handed back | handed back | both, as [`DeferredTiming`] |
+/// | phase | E544 condition | untimed `unlinked` | speaker timing findings | returns |
+/// | --- | --- | --- | --- | --- |
+/// | [`CompleteTiming`] | reported | consistent | reported | nothing |
+/// | [`RegeneratingTiming`] | handed back | consistent | reported | the declaration |
+/// | [`DeferringTiming`] | handed back | handed back (linkage pending) | handed back | all, as [`DeferredTiming`] |
 ///
 /// [`DeferredTiming`]: crate::validation::DeferredTiming
 trait TimingPhase {
@@ -100,8 +100,9 @@ impl TimingPhase for RegeneratingTiming {
 }
 
 /// Deferral to a successor transform (a structural merge): the untimed
-/// declaration and every speaker timing finding are obligations the
-/// successor discharges before its own complete validation.
+/// declaration (linked, or `unlinked` with its linkage pending) and every
+/// speaker timing finding are obligations the successor discharges before
+/// its own complete validation.
 struct DeferringTiming;
 
 impl TimingPhase for DeferringTiming {
@@ -113,9 +114,9 @@ impl TimingPhase for DeferringTiming {
         errors: &impl ErrorSink,
         precodes: impl FnOnce(),
     ) -> crate::validation::DeferredTiming {
-        let untimed = media.untimed_declaration(errors);
+        let media = media.deferred_media(errors);
         precodes();
-        crate::validation::DeferredTiming::new(untimed, speaker_timing.into_findings())
+        crate::validation::DeferredTiming::new(media, speaker_timing.into_findings())
     }
 }
 

@@ -254,7 +254,9 @@ fn map_by_id(id: u16) -> &'static [ErrorCode] {
         // 22 = unmatched `[`. chatter recognizes `[` as a content-annotation
         // opener and reports the specific ContentAnnotationParseError.
         22 => &[ErrorCode::ContentAnnotationParseError],
-        23 => &[ErrorCode::UnmatchedContentAnnotationEnd],
+        // 23 = unmatched `]`: rejected by grammar recovery as unparsable
+        // content (the CHECK parity fixture for 23 expects E316).
+        23 => &[ErrorCode::UnparsableContent],
         24 => &[ErrorCode::UnbalancedOverlap],
         25 => &[ErrorCode::StrayOverlapEnd],
         31 => &[ErrorCode::MissingTerminator],
@@ -325,11 +327,9 @@ fn map_by_id(id: u16) -> &'static [ErrorCode] {
         // 128/130 = unmatched ‹ / 〔 (non-standard CHAT brackets). chatter does
         // not model these as annotation openers; it rejects them as unparsable
         // content (E316), which still satisfies the "at least as strict" policy.
-        // Their closing counterparts 129/131 map to E346.
-        128 => &[ErrorCode::UnparsableContent],
-        129 => &[ErrorCode::UnmatchedContentAnnotationEnd],
-        130 => &[ErrorCode::UnparsableContent],
-        131 => &[ErrorCode::UnmatchedContentAnnotationEnd],
+        // Their closing counterparts 129/131 are unparsable content too (the
+        // CHECK parity fixtures for both expect E316).
+        128..=131 => &[ErrorCode::UnparsableContent],
         136 | 137 => &[ErrorCode::UnbalancedQuotation],
         // 138/139 = curly single quotes U+2019/U+2018 used as a word character.
         // chatter rejects them as a recognized illegal-character node and emits

@@ -70,7 +70,6 @@ fn speaker_id_invalid_replacements_preserve_output() -> Result<(), TestError> {
     for mapping in [
         "CHI=:Child",
         "CHI=A B:Child",
-        "CHI=CHILDREN:Child",
         "CHI=INV:UnknownRole",
         "CHI=INV:Child\n@End",
     ] {

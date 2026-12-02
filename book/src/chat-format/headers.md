@@ -53,8 +53,10 @@ a likely correction, but validation and serialization preserve the original
 spelling rather than silently rewriting it. Suggestions are heuristic advice,
 not additional entries in the accepted vocabulary.
 
-Speaker codes are short identifiers; the validator accepts up to
-seven characters from `A-Z`, `0-9`, `_`, `-`, and `'`. The convention
+Speaker codes are short identifiers; the validator accepts characters
+from `A-Z`, `0-9`, `_`, `-`, and `'`. The speaker of a main tier is at
+most eight characters, the longest tier name CLAN reads; a code only declared
+in headers has no length limit (E307). The convention
 is three uppercase letters; the most common codes are:
 
 - `CHI`: target child

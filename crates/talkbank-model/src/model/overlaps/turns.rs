@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use super::collect::{PointEvent, PointsCollected, ProposedIndices};
+use super::collect::{PointEvent, PointsCollected, ProposedMarks};
 use crate::indices::UtteranceIdx;
 use crate::model::{ChatFile, NonEmptyVec, SpeakerCode};
 
@@ -62,7 +62,7 @@ impl<'file> TurnsGrouped<'file> {
     /// how far a later answer reaches back. `proposed` numbers unindexed
     /// points as if their indices were written (empty for the file as
     /// written).
-    pub(super) fn collect(file: &'file ChatFile, proposed: &ProposedIndices) -> Option<Self> {
+    pub(super) fn collect(file: &'file ChatFile, proposed: &ProposedMarks) -> Option<Self> {
         let mut points = PointsCollected::default();
         let mut timeline: Option<TurnTimeline<'_>> = None;
         for (ordinal, utterance) in file.utterances().enumerate() {

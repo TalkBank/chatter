@@ -4,8 +4,12 @@ use super::{TimingRegenerationAdmission, ValidationFailure};
 use crate::model::{OwnedTranscriptName, TranscriptName};
 use crate::{ChatFile, ChatFileEdit, ErrorSink, ParseError, RefusedChatEdit};
 
-/// The observed linked-media declaration awaiting timing regeneration.
-/// Inspection retains the location from the checked snapshot.
+/// An observed `@Media` declaration whose requirement awaits timing: a
+/// linked one with no timing evidence (awaiting timing regeneration, or a
+/// successor's timing), or an untimed `unlinked` one whose linkage a
+/// successor's timing decides. Which it is, is the variant that holds it
+/// ([`DeferredMedia`]); a [`PendingTimingChatFile`] holds only the linked
+/// kind. Inspection retains the location from the checked snapshot.
 ///
 /// Guards: a copied obligation cannot certify a different model.
 /// Kind: contract
@@ -218,20 +222,52 @@ pub enum TimingRegenerationFailure {
     Validation(ValidationFailure),
 }
 
+/// The media obligation one deferral observed: which requirement the
+/// document's `@Media` declaration leaves to the successor transform. Both
+/// kinds hold the declaration's location; the variant is the requirement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeferredMedia {
+    /// A linked declaration with no timing evidence (E544's condition): the
+    /// successor must bring timing, or its output is invalid.
+    UntimedLinked(MediaTimingObligation),
+    /// An `unlinked` declaration with no timing evidence: valid as it
+    /// stands, but whether it stays unlinked depends on the timing the
+    /// successor adds. A merge that brings timing must link it (an
+    /// `unlinked` declaration with timing is E552), and one that brings none
+    /// keeps it.
+    LinkagePending(MediaTimingObligation),
+}
+
+impl DeferredMedia {
+    /// A linked declaration at `header_location` with no timing evidence.
+    pub(crate) const fn untimed_linked(header_location: crate::Location) -> Self {
+        Self::UntimedLinked(MediaTimingObligation { header_location })
+    }
+
+    /// An `unlinked` declaration at `header_location` with no timing evidence.
+    pub(crate) const fn linkage_pending(header_location: crate::Location) -> Self {
+        Self::LinkagePending(MediaTimingObligation { header_location })
+    }
+}
+
 /// The timing requirements a document was admitted with as obligations
-/// instead of findings: a linked-media declaration with no timing evidence
-/// (E544's condition) and its speaker timing findings (E362 document order,
-/// E701, E704), each as the deferral observed it.
+/// instead of findings: the media obligation of its `@Media` declaration
+/// ([`DeferredMedia`]: a linked declaration with no timing evidence, E544's
+/// condition, or an untimed `unlinked` one whose linkage is pending) and its
+/// speaker timing findings (E362 document order, E701, E704), each as the
+/// deferral observed it.
 ///
 /// Made only by deferral ([`crate::ChatFile::validate_construction_deferring_timing`], or
-/// [`super::InvalidModel::into_deferred_timing`] from a refusal), and empty
-/// for a document with no timing requirement, including one every
-/// [`crate::ErrorFreeDocument`] reader holds. A successor transform discharges
-/// these; its own output is held to complete validation, which reports any
-/// that its output still has.
+/// [`super::InvalidModel::into_deferred_timing`] from a refusal). Empty for
+/// a document with no timing requirement, and for every
+/// [`crate::ErrorFreeDocument`] read through [`DeferredTimingDocument`]: a
+/// valid document's `unlinked` declaration becomes a pending linkage only
+/// when that document is admitted by deferral. A successor transform
+/// discharges these; its own output is held to complete validation, which
+/// reports any that its output still has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeferredTiming {
-    media: Option<MediaTimingObligation>,
+    media: Option<DeferredMedia>,
     speaker_timing: Vec<crate::validation::SpeakerTimingFinding>,
 }
 
@@ -244,21 +280,18 @@ static NOTHING_DEFERRED: DeferredTiming = DeferredTiming {
 impl DeferredTiming {
     /// The obligations one deferral observed.
     pub(crate) const fn new(
-        untimed_media: Option<crate::Location>,
+        media: Option<DeferredMedia>,
         speaker_timing: Vec<crate::validation::SpeakerTimingFinding>,
     ) -> Self {
         Self {
-            media: match untimed_media {
-                Some(header_location) => Some(MediaTimingObligation { header_location }),
-                None => None,
-            },
+            media,
             speaker_timing,
         }
     }
 
-    /// The linked-media declaration that has no timing evidence, if any.
+    /// The media obligation of the document's declaration, if any.
     #[must_use]
-    pub const fn media(&self) -> Option<&MediaTimingObligation> {
+    pub const fn media(&self) -> Option<&DeferredMedia> {
         self.media.as_ref()
     }
 

@@ -10,7 +10,6 @@ pub(super) enum QuotationRefusal<'a> {
     MissingFollowingQuote,
     Mixed(&'a Utterance),
     MissingPrecedingQuote,
-    MissingAttribution,
 }
 
 impl QuotationRefusal<'_> {
@@ -54,16 +53,6 @@ impl QuotationRefusal<'_> {
             .with_suggestion(format!(
                 "Add +\" linker to preceding utterance(s) by {speaker} to mark them as quoted speech"
             )),
-            Self::MissingAttribution => ParseError::at_location(
-                ErrorCode::UnmatchedContentAnnotationEnd,
-                location,
-                format!(
-                    "Quotation precedes pattern missing required terminator (+\". ) from speaker {speaker}"
-                ),
-            )
-            .with_suggestion(format!(
-                "End the quotation sequence with +\". terminator in a later utterance by {speaker}"
-            )),
         }
     }
 }
@@ -98,13 +87,12 @@ impl SelfCompletionRefusal {
     }
 }
 
-pub(super) enum OtherCompletionRefusal<'a> {
+pub(super) enum OtherCompletionRefusal {
     NoPriorTurn,
     SameSpeaker,
-    MissingTrailingOff(&'a str),
 }
 
-impl OtherCompletionRefusal<'_> {
+impl OtherCompletionRefusal {
     pub(super) fn diagnostic(self, turn: Turn<'_>) -> ParseError {
         let speaker = turn.speaker();
         let location = turn.utterance.main.location;
@@ -123,16 +111,6 @@ impl OtherCompletionRefusal<'_> {
                 ),
             )
             .with_suggestion("Change ++ to +, when completing your own interrupted utterance"),
-            Self::MissingTrailingOff(previous) => ParseError::at_location(
-                ErrorCode::OtherCompletionWithoutTrailingOff,
-                location,
-                format!(
-                    "Other-completion linker (++) but preceding different-speaker utterance (by {previous}) doesn't end with +... (trailing off terminator)"
-                ),
-            )
-            .with_suggestion(format!(
-                "Change the preceding utterance by {previous} to end with +... to mark it as trailing off/incomplete"
-            )),
         }
     }
 }

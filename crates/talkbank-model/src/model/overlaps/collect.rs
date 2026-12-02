@@ -14,14 +14,14 @@
 use std::collections::HashMap;
 
 use super::{
-    BottomEnd, BottomId, BottomOpening, DocumentOrder, PointFacts, PointWithin, TopEnd, TopId,
-    TopOpening,
+    BottomEnd, BottomId, BottomOpening, DocumentOrder, FileOverlaps, PointFacts, PointWithin,
+    ProposalMark, TopEnd, TopId, TopOpening,
 };
 use crate::Location;
 use crate::alignment::helpers::{ContentItem, walk_content};
 use crate::indices::UtteranceIdx;
 use crate::model::{
-    BulletState, Event, MediaTiming, OtherSpokenEvent, OverlapIndex, OverlapPoint,
+    BulletState, ChatFile, Event, MediaTiming, OtherSpokenEvent, OverlapIndex, OverlapPoint,
     OverlapPointKind, SpeakerCode, Utterance, Word, WordContent,
 };
 
@@ -58,9 +58,56 @@ struct UtteranceContext<'a> {
     timing: Option<MediaTiming>,
 }
 
-/// Indices proposed for unindexed points, by their place in document order:
-/// the pairing query's way to collect a file as if they were written.
-pub(super) type ProposedIndices = HashMap<DocumentOrder, OverlapIndex>;
+/// The marks proposals number, by their place in document order: each
+/// point's proposed index and which proposal's mark it is. The pairing
+/// query's way to collect a file as if the indices were written.
+pub(super) type ProposedMarks = HashMap<DocumentOrder, ProposedPoint>;
+
+/// A relation collected as if proposed marks were written, held with those
+/// marks. [`ProposedRelation::collect`] is its only constructor, so the
+/// relation is always the one collected from the marks beside it, and a
+/// finding's point can be looked up among the marks that produced it.
+#[derive(Debug)]
+pub(super) struct ProposedRelation {
+    overlaps: FileOverlaps,
+    marks: ProposedMarks,
+}
+
+impl ProposedRelation {
+    /// Collect and pair `file` with `marks` written in, keeping the marks.
+    pub(super) fn collect(file: &ChatFile, marks: ProposedMarks) -> Self {
+        Self {
+            overlaps: FileOverlaps::with_marks(file, &marks),
+            marks,
+        }
+    }
+
+    /// The relation the file would have.
+    pub(super) const fn overlaps(&self) -> &FileOverlaps {
+        &self.overlaps
+    }
+
+    /// Give the relation back, dropping the marks.
+    pub(super) fn into_overlaps(self) -> FileOverlaps {
+        self.overlaps
+    }
+
+    /// The proposal mark at `point`, or `None` when no proposal numbered it.
+    pub(super) fn mark_at(&self, point: DocumentOrder) -> Option<ProposalMark> {
+        self.marks.get(&point).map(|proposed| proposed.mark)
+    }
+}
+
+/// One point a proposal numbers: the index written on it, and which mark of
+/// which proposal it is. The pairing writes the index; the mark stays with
+/// the answer, so a finding on this point names its proposal.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ProposedPoint {
+    /// The index the point carries in the answer.
+    pub(super) index: OverlapIndex,
+    /// The proposal's mark this point is.
+    pub(super) mark: ProposalMark,
+}
 
 /// One step of the walk every overlap reader shares: the collection here
 /// and the region reader ([`super::region`]). The walk numbers each point
@@ -170,7 +217,7 @@ impl PointsCollected {
         &mut self,
         ordinal: UtteranceIdx,
         utterance: &Utterance,
-        proposed: &ProposedIndices,
+        proposed: &ProposedMarks,
     ) {
         let main = &utterance.main;
         let context = UtteranceContext {
@@ -203,7 +250,7 @@ impl PointsCollected {
         context: &UtteranceContext<'_>,
         within: PointWithin,
         point: &OverlapPoint,
-        proposed: &ProposedIndices,
+        proposed: &ProposedMarks,
     ) {
         let order = DocumentOrder(self.events.len());
         let facts = PointFacts {
@@ -213,7 +260,9 @@ impl PointsCollected {
             speaker: context.speaker.clone(),
             // A proposal only ever numbers an unindexed point (proposal
             // admission refuses an indexed one), so a written index wins.
-            index: point.index.or_else(|| proposed.get(&order).copied()),
+            index: point
+                .index
+                .or_else(|| proposed.get(&order).map(|point| point.index)),
             location: point.location,
             utterance_location: context.location,
             utterance_timing: context.timing,

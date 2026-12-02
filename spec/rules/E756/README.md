@@ -10,7 +10,7 @@ A dependent tier with free-text content (`%com`, `%add`, `%tim`, a language tier
 
 ## Why
 
-A tier with nothing in it annotates nothing. This is Chatter's decision. CLAN CHECK rejects most of these files (its error 31, and 123 for trailing white space) and accepts the empty user-defined tiers; Chatter is stricter.
+A tier with nothing in it annotates nothing. The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter). CLAN CHECK rejects most of these files (its error 31, and 123 for trailing white space) and accepts the empty user-defined tiers; Chatter is stricter.
 
 CHAT manual:
 [Dependent Tiers](https://talkbank.org/0info/manuals/CHAT.html#DependentTiers).

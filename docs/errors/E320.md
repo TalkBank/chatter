@@ -10,7 +10,7 @@ A header holding text that fits none of its parts is reported as unparsable: the
 
 ## Why
 
-An unreadable header gives tools nothing to read. This is Chatter's decision, and CLAN CHECK rejects the same file.
+An unreadable header gives tools nothing to read. The maintainer ruled it illegal on 2026-12-02, and the CHAT manual is to be corrected to match, and CLAN CHECK rejects the same file.
 
 CHAT manual:
 [Headers](https://talkbank.org/0info/manuals/CHAT.html#Headers).

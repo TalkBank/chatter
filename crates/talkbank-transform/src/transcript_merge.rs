@@ -41,8 +41,8 @@ mod selection;
 pub use draft_order::{DraftOrderReason, DraftOrderReview, OutputUtteranceBoundary};
 pub use gem_exterior::{GemExterior, GemExteriorPlacement};
 pub use obligation::{
-    MediaObligation, MediaSettleError, MediaSettlement, ObligationPlacement, TimingObligation,
-    UndischargedObligation,
+    MediaObligation, MediaSettleError, MediaSettlement, MediaSettlementOutcome,
+    ObligationPlacement, TimingObligation, UndischargedObligation,
 };
 pub use receipt::{
     BulletEdit, BulletEditReason, BulletPreservation, CallerEditReason, DependentTierPreservation,
@@ -159,7 +159,8 @@ pub enum MergeError {
     },
     /// The draft still has obligations its inputs were admitted with
     /// ([`talkbank_model::ChatFile::validate_construction_deferring_timing`]):
-    /// a media declaration [`MergeDraft::settle_media`] has not settled, or an
+    /// a media declaration (untimed linked, or `unlinked` with its linkage
+    /// pending) [`MergeDraft::settle_media`] has not settled, or an
     /// input's speaker timing finding the draft still holds. Every one is
     /// named, in the order the draft lists them (media first).
     #[error(
@@ -851,7 +852,8 @@ impl<R> Merged<R> {
 ///
 /// An input admitted with deferred timing
 /// ([`talkbank_model::ChatFile::validate_construction_deferring_timing`])
-/// brings its obligations into the draft: an untimed linked `@Media`
+/// brings its obligations into the draft: an untimed `@Media`, linked or
+/// `unlinked` with its linkage pending
 /// ([`MergeDraft::pending_media_obligations`], discharged by
 /// [`MergeDraft::settle_media`]) and its speaker timing findings placed at
 /// output positions ([`MergeDraft::timing_obligations`], discharged once the
@@ -1185,8 +1187,8 @@ impl<R: CallerEditReason> MergeDraft<R> {
     /// settled, an input timing finding the draft still holds) is refused
     /// first, with [`MergeError::UndischargedObligations`] naming each one.
     /// Otherwise the draft is held to complete validation, the same as a
-    /// merge of valid inputs, so E544, E701, E704 and E362 apply to the output
-    /// whatever the inputs deferred.
+    /// merge of valid inputs, so E544, E552, E701, E704 and E362 apply to the
+    /// output whatever the inputs deferred.
     ///
     /// When validation refuses and a [`BulletEditReason::Repairs`] claim still
     /// holds (a finding with the same key), the refusal is

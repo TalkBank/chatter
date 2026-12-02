@@ -116,6 +116,22 @@ reason = "MorItemEmptyPos. Retired 2026-11-26: one fault had two codes. A `%mor`
 code = "E778"
 reason = "PhonologyWordMalformed. Retired 2026-11-18, the day it was introduced, superseded by E773 when D8 became required for every %pho and %mod word with or without Phon companion tiers. E778 judged CHAT's own word shape (a compound marker between two segments, a colon only in a pause token) on tiers no companion read; corpus %pho that would not pass had been renamed %xpho."
 
+[[retired]]
+code = "E250"
+reason = "SecondaryStressWithoutPrimary. Retired 2026-12-02 by maintainer ruling: a word may carry only secondary stress (in connected speech), as CLAN CHECK accepts, so a secondary stress mark needs no primary one beside it. Its examples are legal controls on the word-internal-marks notation page."
+
+[[retired]]
+code = "E346"
+reason = "UnmatchedContentAnnotationEnd. Retired 2026-12-02 by maintainer ruling: a bare quoted line (`+\"` with no `+\"/.` before it and no `+\".` after it) is legal, as the manual's Quoted Line section allows and CLAN CHECK accepts. Its examples are legal controls on the E344 and E341 pages."
+
+[[retired]]
+code = "E354"
+reason = "OtherCompletionWithoutTrailingOff. Retired 2026-12-02 by maintainer ruling: an other-completion (`++`) may follow a turn that did not trail off, since the manual's `++` also marks latching, and CLAN CHECK accepts it. Its examples are legal controls on the E353 page."
+
+[[retired]]
+code = "E372"
+reason = "NestedQuotation. Retired 2026-12-02 by maintainer ruling: a quotation inside a quotation is reported speech inside reported speech, the directional marks pair unambiguously, the manual states no nesting rule, and CLAN CHECK accepts it. Its examples are legal controls on the E242 page."
+
 # ---------------------------------------------------------------------
 # Generic/Internal Errors (E0xx, E1xx)
 # ---------------------------------------------------------------------
@@ -307,13 +323,6 @@ status = "implemented"
 code = "E249"
 variant = "MissingLanguageContext"
 summary = "Missing language context for language-tagged word."
-kind = "Invalidity"
-status = "implemented"
-
-[[code]]
-code = "E250"
-variant = "SecondaryStressWithoutPrimary"
-summary = "Secondary stress marker without primary stress."
 kind = "Invalidity"
 status = "implemented"
 
@@ -606,14 +615,6 @@ status = "implemented"
 rules = "strict_linkers"
 
 [[code]]
-code = "E346"
-variant = "UnmatchedContentAnnotationEnd"
-summary = "Quoted-utterance linker (+\") with no +\"/. before it and no +\". after it by the same speaker; runs only when quotation validation is enabled by `RuleSelection`."
-kind = "Invalidity"
-status = "implemented"
-rules = "strict_linkers"
-
-[[code]]
 code = "E347"
 variant = "UnbalancedOverlap"
 summary = "An indexed CA overlap opening (`⌈2` or `⌊2`) that the file's overlap\nrelation leaves unresolved: no partner of the same index from another\nspeaker within reach, or a reason the relation names. The unindexed\ncounterpart is the warning W347."
@@ -647,14 +648,6 @@ rules = "strict_linkers"
 code = "E353"
 variant = "OtherCompletionWithoutEarlierTurn"
 summary = "Other-completion with no earlier turn."
-kind = "Invalidity"
-status = "implemented"
-rules = "strict_linkers"
-
-[[code]]
-code = "E354"
-variant = "OtherCompletionWithoutTrailingOff"
-summary = "Other-completion of an utterance that did not trail off."
 kind = "Invalidity"
 status = "implemented"
 rules = "strict_linkers"
@@ -779,13 +772,6 @@ status = "implemented"
 code = "E371"
 variant = "PauseInPhoGroup"
 summary = "Pause marker inside a phonological group."
-kind = "Invalidity"
-status = "implemented"
-
-[[code]]
-code = "E372"
-variant = "NestedQuotation"
-summary = "Nested quotation (quotation inside quotation)."
 kind = "Invalidity"
 status = "implemented"
 

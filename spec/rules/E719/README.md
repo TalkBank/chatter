@@ -10,7 +10,7 @@ Chatter reports E719 at the utterance when `%sin` has more items than it has wor
 
 ## Why
 
-An extra gesture has no word to align with. This is Chatter's decision. CLAN CHECK accepts it; Chatter is stricter.
+An extra gesture has no word to align with, so it misaligns the rest. The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter). CLAN CHECK accepts it; Chatter is stricter.
 
 CHAT manual:
 [Sign Tier](https://talkbank.org/0info/manuals/CHAT.html#Sign_Tier).

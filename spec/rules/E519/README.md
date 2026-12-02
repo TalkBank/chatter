@@ -19,8 +19,7 @@ E519 for an `@ID` language that `@Languages` does not declare.
 
 Language codes drive morphology, search and language statistics, so an
 unknown one silently drops words from all of them, and a two-letter form
-like `en` is a different standard that CHAT does not use. This is
-Chatter's decision. CLAN CHECK rejects most of the same codes (its errors
+like `en` is a different standard that CHAT does not use. The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter). CLAN CHECK rejects most of the same codes (its errors
 120, 121 and 122) and accepts the unknown `@L1 of` code and two of the
 unknown word markers; Chatter is stricter there.
 

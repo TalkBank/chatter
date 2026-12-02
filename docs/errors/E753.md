@@ -10,7 +10,7 @@
 
 ## Why
 
-A repetition of part of a word that is not there repeats nothing. This is Chatter's decision; CLAN CHECK reports it (its error 151) only in the CLAN application, and accepts the first file here; Chatter is stricter.
+A repetition of part of a word that is not there repeats nothing. The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter); CLAN CHECK reports it (its error 151) only in the CLAN application, and accepts the first file here; Chatter is stricter.
 
 CHAT manual:
 [Repeated Segment](https://talkbank.org/0info/manuals/CHAT.html#RepeatedSegment_Delimiter).

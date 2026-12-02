@@ -28,7 +28,7 @@ CHAT manual:
 | `duplicate-primary-stress-with-an-interior-shortening-fault.cha` | Duplicate primary stress with an interior shortening fault | E316 line 6; E247 line 6; E244 line 6 |
 | `duplicate-run-ends-before-a-separated-later-primary-marker.cha` | Duplicate run ends before a separated later primary marker | E247 line 6; E244 line 6 |
 | `secondary-marker-precedes-a-separated-primary-marker.cha` | Secondary marker precedes a separated primary marker | nothing |
-| `secondary-only-duplicates-are-not-primary-stress-repairs.cha` | Secondary-only duplicates are not primary-stress repairs | E250 line 6; E244 line 6 |
+| `secondary-only-duplicates-are-not-primary-stress-repairs.cha` | Two secondary stress marks in a row | E244 line 6 |
 | `separated-primary-and-secondary-stress.cha` | Stress marks separated by syllabic material | nothing |
 | `separated-stress-in-a-complete-shortened-word.cha` | Separated stress in a complete shortened word | nothing |
 | `separated-stress-remains-nonconsecutive-with-a-later-stray-b.cha` | Separated stress remains nonconsecutive with a later stray bracket | E316 line 6 |

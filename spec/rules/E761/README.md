@@ -10,7 +10,7 @@ A `%gra` relation label is a head, optionally followed by language-specific subt
 
 ## Why
 
-Analyses of the dependency structure read the relation names; a misspelled one (`PUNCTT`) reaches every one of them unnoticed. This is Chatter's decision. CLAN CHECK accepts these files; Chatter is stricter.
+Analyses of the dependency structure read the relation names; a misspelled one (`PUNCTT`) reaches every one of them unnoticed. By the maintainer's standing ruling, CLAN CHECK is not the reference for `%mor` and `%gra`, which follow Universal Dependencies. CLAN CHECK accepts these files; Chatter is stricter.
 
 CHAT manual:
 [Grammatical Relations Tier](https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier).

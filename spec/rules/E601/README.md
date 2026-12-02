@@ -19,7 +19,7 @@ cannot be read at all is an unparsable line (E316).
 
 Analyses read these tiers item by item and align them with the words of
 the utterance; an item that cannot be read breaks the alignment for the
-whole utterance. This is Chatter's decision, and it validates the Phon
+whole utterance. The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter), and Chatter validates the Phon
 tiers itself. CLAN CHECK rejects the unreadable `%mor` tiers (its errors
 11, 21, 65, 79 and 140) and the tab before a `%phoint` bullet (132), and
 accepts the other Phon cases; Chatter is stricter there.

@@ -18,7 +18,7 @@ E518 for any other form.
 ## Why
 
 Recording dates are compared and used to compute ages, so every
-transcript must write them the same way. This is Chatter's decision, and
+transcript must write them the same way. The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter), and
 CLAN CHECK rejects the same dates (its error 34), except that it accepts
 day 32 and whitespace after the year; Chatter is stricter there.
 

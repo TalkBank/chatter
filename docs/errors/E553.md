@@ -20,7 +20,7 @@ empty declaration (E507, E506, E510 and the rest).
 ## Why
 
 An empty header states nothing, and readers cannot tell an omission from
-a value that was lost. This is Chatter's decision. CLAN CHECK rejects the
+a value that was lost. By an existing maintainer ruling, recorded on 2026-12-02, an empty header is an error. CLAN CHECK rejects the
 empty `@Media` (its error 114) and the empty `@G:` (error 2), and accepts
 the other empty headers; Chatter is stricter there. A bare `@G` (no
 colon) is awaiting a ruling, so it has no example here.

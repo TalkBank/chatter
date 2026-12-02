@@ -10,7 +10,7 @@ Each `%gra` head index is the position of the item's head on `%mor`, or 0 for th
 
 ## Why
 
-A head past the end of `%mor` leaves the relation's head undefined. This is Chatter's decision. CLAN CHECK accepts it; Chatter is stricter.
+A head past the end of `%mor` leaves the relation's head undefined. By the maintainer's standing ruling, CLAN CHECK is not the reference for `%mor` and `%gra`, which follow Universal Dependencies. CLAN CHECK accepts it; Chatter is stricter.
 
 CHAT manual:
 [Grammatical Relations Tier](https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier).

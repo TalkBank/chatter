@@ -191,7 +191,8 @@ flowchart LR
     Q -->|"IndexProposals::new(query, (OpeningId, OverlapIndex)...)"| P["IndexProposals: each an unindexed opening of this file"]
     P -->|"pair()"| A["PairingAnswer: the proposals + FileOverlaps with the indices written in + findings()"]
     A -->|"sound()"| S["SoundPairing: no E347, no E348"]
-    A -->|"sound()"| X["UnsoundPairing: errors()"]
+    A -->|"sound()"| X["UnsoundPairing: errors(), implication()"]
+    X -->|"implication()"| I["Implication: Proposals(ids) | WrittenMarkBroken | FileAsWritten"]
 ```
 
 - The query is generic over the document it was built from
@@ -208,6 +209,13 @@ flowchart LR
 - `pair` consumes the proposals and collects the file's points once more,
   giving each proposed point its index as it is collected (the collection
   looks the point's place up in the proposals), and runs the one `pair`.
+  The map it looks up (`ProposedMarks`) holds, for each point a proposal
+  numbers, the index and which mark of which proposal the point is
+  (`ProposalMark::Opening(id)` or `Closing(id)`, `id` the proposal's
+  opening). The relation and that map are built together
+  (`ProposedRelation::collect`, the only route to a relation with proposed
+  marks), and the answer keeps both, so the map is always the one the
+  relation was collected from.
   With `IndexProposals::none` the answer is the relation as written. A
   converter trying several proposal sets builds proposals and pairs once
   per set.
@@ -219,7 +227,31 @@ flowchart LR
   made only when no finding is an error (no E347, no E348; a W347 warning
   does not count). Otherwise it returns an `UnsoundPairing`, whose
   `errors()` are the findings that refuse it and which gives the answer
-  back.
+  back. An error finding has its own type, `OverlapErrorFinding` (E347 or
+  E348), made once by `OverlapFinding::error`, so code that handles errors
+  has no W347 arm to reach. `attributed_errors()` pairs each error with the
+  mark it is on, a `FindingMark`: `Proposed(mark)` when the finding's point
+  (the unresolved opening of an E347, the stray end of an E348) is in the
+  pairing's map, or `Written` when no proposal numbered it. The attribution
+  is the pairing's own map, keyed by the point's place in the collection,
+  never a comparison of locations.
+- `UnsoundPairing::implication()` is the converter's next step, a closed
+  `Implication`:
+  - `Proposals(ids)`: some error is on a proposed mark. `ids` are those
+    proposals' openings, each once, in document order: a proposed opening
+    left unresolved, and a proposal whose digit on its region's end makes
+    that end close nothing. Withdraw exactly those and ask again.
+  - `WrittenMarkBroken`: every error is on a written mark, and at least one
+    is not an error of the file as written. The proposals broke a mark none
+    of them numbered (an inner numbered top that loses its answer to a newly
+    numbered outer one); no single proposal is named.
+  - `FileAsWritten`: every error is one the file as written already has.
+    No set of proposals can be sound; stop.
+
+  "As written" is the query's own relation, which is the answer to
+  `IndexProposals::none`. Ids and points are the queried file's, and a
+  point is an opening (E347) or an end (E348), so comparing points decides
+  whether an error is the file's own.
 
 ### Writing the indices
 

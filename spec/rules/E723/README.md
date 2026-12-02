@@ -10,7 +10,7 @@ Chatter reports E723 when more than one `%gra` relation is labelled `ROOT`.
 
 ## Why
 
-A dependency tree has one root; two make it two trees. This is Chatter's decision. CLAN CHECK accepts it; Chatter is stricter.
+A dependency tree has one root; two make it two trees. By the maintainer's standing ruling, CLAN CHECK is not the reference for `%mor` and `%gra`, which follow Universal Dependencies. CLAN CHECK accepts it; Chatter is stricter.
 
 CHAT manual:
 [Grammatical Relations Tier](https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier).

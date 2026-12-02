@@ -74,7 +74,7 @@ impl crate::validation::Validate for Word {
         // E232-E233 use the same slot admission as `parts()`.
         structure::check_word_joins(self, errors);
 
-        // E244-E247, E250: Check prosodic marker placement and semantics,
+        // E244-E247: Check prosodic marker placement and semantics,
         // and in the same walk E243 for a misplaced slash or hyphen.
         // Its measurement of spoken material is also the whole-word
         // pronunciation the checks below read.

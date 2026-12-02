@@ -10,7 +10,7 @@ A bullet is a time in a recording, so a file with bullets names its recording in
 
 ## Why
 
-A time in an undeclared recording cannot be resolved. This is Chatter's decision, and CLAN CHECK rejects the same files (its error 112).
+A time in an undeclared recording cannot be resolved. The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter), and CLAN CHECK rejects the same files (its error 112).
 
 CHAT manual:
 [Media Header](https://talkbank.org/0info/manuals/CHAT.html#Media_Header).

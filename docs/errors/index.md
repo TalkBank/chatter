@@ -30,7 +30,6 @@ Status: ✅ = active in the validator, 🔧 = active only when its rule option i
 | [E247](E247.md) | More than one primary stress | Invalidity | ✅ |
 | [E248](E248.md) | Bare language shortcut in a tertiary-language utterance | Invalidity | ✅ |
 | [E249](E249.md) | Language shortcut with no language to resolve to | Invalidity | ✅ |
-| [E250](E250.md) | Secondary stress without primary | Invalidity | ✅ |
 | [E251](E251.md) | Empty word content text | Invalidity | ✅ |
 | [E252](E252.md) | Syllable pause not between spoken material | Invalidity | ✅ |
 | [E253](E253.md) | Word with no content | Invalidity | ✅ |
@@ -66,13 +65,11 @@ Status: ✅ = active in the validator, 🔧 = active only when its rule option i
 | [E341](E341.md) | Quotation follows with no quotation after it | Invalidity | 🔧 |
 | [E342](E342.md) | Missing required element | Invalidity | ✅ |
 | [E344](E344.md) | Quotation precedes with no quotation before it | Invalidity | 🔧 |
-| [E346](E346.md) | Quoted utterance outside a quotation sequence | Invalidity | 🔧 |
 | [E347](E347.md) | Indexed overlap with no partner | Invalidity | ✅ |
 | [E348](E348.md) | Stray overlap end | Invalidity | ✅ |
 | [E351](E351.md) | Self-completion with no earlier turn | Invalidity | 🔧 |
 | [E352](E352.md) | Self-completion without an interruption | Invalidity | 🔧 |
 | [E353](E353.md) | Other-completion with no earlier turn | Invalidity | 🔧 |
-| [E354](E354.md) | Other-completion without trailing off | Invalidity | 🔧 |
 | [E355](E355.md) | Other-completion of the same speaker | Invalidity | 🔧 |
 | [E356](E356.md) | Underline begin without an end | Invalidity | ✅ |
 | [E357](E357.md) | Underline end without a begin | Invalidity | ✅ |
@@ -88,7 +85,6 @@ Status: ✅ = active in the validator, 🔧 = active only when its rule option i
 | [E368](E368.md) | Nonvocal end without a begin | Invalidity | ✅ |
 | [E370](E370.md) | Structural order on the main tier | Invalidity | ✅ |
 | [E371](E371.md) | Pause inside a phonological group | Invalidity | ✅ |
-| [E372](E372.md) | Nested quotation | Invalidity | ✅ |
 | [E373](E373.md) | Overlap index out of range | Invalidity | ✅ |
 | [E375](E375.md) | Scoped annotation that cannot be read | Invalidity | ✅ |
 | [E376](E376.md) | Empty replacement | Invalidity | ✅ |

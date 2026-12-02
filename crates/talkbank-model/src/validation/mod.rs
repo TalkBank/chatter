@@ -99,9 +99,9 @@ pub use state::{
     ReportCoverage, ValidChatFile, ValidationFailure,
 };
 pub use state::{
-    DeferredTiming, DeferredTimingChatFile, DeferredTimingChatRef, DeferredTimingDocument,
-    MediaTimingObligation, PendingTimingChatFile, TimingRegenerationAdmission,
-    TimingRegenerationEdit, TimingRegenerationFailure,
+    DeferredMedia, DeferredTiming, DeferredTimingChatFile, DeferredTimingChatRef,
+    DeferredTimingDocument, MediaTimingObligation, PendingTimingChatFile,
+    TimingRegenerationAdmission, TimingRegenerationEdit, TimingRegenerationFailure,
 };
 pub use temporal::{
     EndCeiling, FindingKey, SPEAKER_OVERLAP_TOLERANCE_MS, SpeakerOverlap, SpeakerTimingFinding,
@@ -121,7 +121,10 @@ pub use word::language::LanguageResolution;
 pub use word::{GoverningMark, GoverningMarkKind, LanguageResolutionOutcome};
 
 pub(crate) use bullet::{check_bullet, check_word_interval};
-pub use speaker::check_speaker_id;
+pub use speaker::{
+    InvalidMainTierSpeaker, MAX_MAIN_TIER_SPEAKER_LEN, MainTierSpeaker, ReservedSpeakerCharacter,
+    SpeakerSpelling, SpeakerTooLongForAMainTier, report_invalid_speaker,
+};
 pub(crate) use unparsed_tier::{check_commented_standard_tier, check_dependent_tier_content};
 
 // Re-export tests if they exist

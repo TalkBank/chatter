@@ -964,15 +964,18 @@ mod tests {
     /// Kind: wire
     /// Not a type: Spellable speaker tokens ordered TimeSpanMs values and admitted
     ///   ContestedThreshold restrict diarization input before a sorted timeline carries interval
-    ///   ownership. Eight spellable tracks ten unspellable byte labels and the overlong CHILDREN label
-    ///   must agree at constructor and wire admission edges with the correct original turn index.
+    ///   ownership. Nine spellable tracks (a long CHILDREN label among them) and ten unspellable
+    ///   byte labels must agree at constructor and wire admission edges with the correct original
+    ///   turn index.
     /// State: none. JSON byte strings admitted time spans and scalar token results are local pure
     ///   values. This contract uses no CHAT parser files subprocesses or clock.
     /// Concurrency: [talkbank-transform-rediarize-isolation]
     #[test]
     fn track_constructor_and_json_share_token_admission() {
         let span = TimeSpanMs::new(3, 9).expect("ordered interval");
-        for track in ["KID", "A_B", "A+B", "A-B", "A'B", "kid", "123", "ABC1234"] {
+        for track in [
+            "KID", "A_B", "A+B", "A-B", "A'B", "kid", "123", "ABC1234", "CHILDREN",
+        ] {
             let turn =
                 DiarizationTurn::new(SpeakerCode::new(track), span).expect("spellable track");
             assert_eq!(turn.track().as_str(), track);
@@ -1010,25 +1013,6 @@ mod tests {
                 "{track:?}"
             );
         }
-        let Err(SpeakerTokenError::Invalid(errors)) =
-            DiarizationTurn::new(SpeakerCode::new("CHILDREN"), span)
-        else {
-            panic!("retain model length diagnostics");
-        };
-        let wire = r#"{"turns":[{"track":"CHILDREN","start_ms":3,"end_ms":9}]}"#;
-        assert!(matches!(
-            parse_turns_json(wire),
-            Err(TurnsJsonError::InvalidTrack {
-                index: 0,
-                source: SpeakerTokenError::Invalid(_)
-            })
-        ));
-        assert!(!errors.is_empty());
-        assert!(
-            errors
-                .iter()
-                .all(|error| error.code == talkbank_model::ErrorCode::InvalidSpeaker)
-        );
     }
 
     fn turn(track: &str, start_ms: u64, end_ms: u64) -> DiarizationTurn {

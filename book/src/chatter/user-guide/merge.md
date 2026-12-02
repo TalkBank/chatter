@@ -56,7 +56,10 @@ belongs to the merged output: a linked `@Media` with no timing evidence
 (E544), when the other input brings the bullets, or its own speaker timing
 findings (E362, E701, E704), which the draft can repair.
 `ChatFile::validate_construction_deferring_timing` admits such an input with those
-requirements as obligations; any other finding still refuses it. The draft
+requirements as obligations; any other finding still refuses it. It also
+keeps an untimed `unlinked` `@Media` as a pending linkage: the input is
+valid, but if the other input brings timing the merged output must be
+linked (E552), and if it brings none the output stays `unlinked`. The draft
 must discharge each obligation (`settle_media` for the `@Media`, a repair
 edit for a timing finding) before it validates, and the merged output is
 then held to complete validation, so it is never less valid than a merge of

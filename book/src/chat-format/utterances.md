@@ -15,7 +15,7 @@ The main tier begins with `*SPEAKER:` followed by a tab and the utterance conten
 
 ### Speaker Codes
 
-Speaker codes are short identifiers (up to seven characters from `A-Z`, `0-9`, `_`, `-`, `'`; three uppercase letters is the convention) matching a code declared in `@Participants`:
+Speaker codes are short identifiers (characters from `A-Z`, `0-9`, `_`, `-`, `'`, of any length; three uppercase letters is the convention) matching a code declared in `@Participants`:
 
 ```chat
 @Participants:	CHI Target_Child, MOT Mother

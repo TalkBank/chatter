@@ -10,7 +10,7 @@
 
 ## Why
 
-Each `%pho` item is aligned with its word; a missing one shifts every alignment after it. This is Chatter's decision. CLAN CHECK accepts these files; Chatter is stricter.
+Each `%pho` item is aligned with its word; a missing one shifts every alignment after it. By the maintainer's standing ruling, Chatter validates the Phon tiers natively by the Phon specification. CLAN CHECK accepts these files; Chatter is stricter.
 
 CHAT manual:
 [Phonology Tier](https://talkbank.org/0info/manuals/CHAT.html#Phonology_Tier).

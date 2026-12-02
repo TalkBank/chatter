@@ -10,7 +10,7 @@ A word ending in the prefix marker `#` is a bound prefix in a language that writ
 
 ## Why
 
-Elsewhere the marker is a stray character, usually a typo or a conversion leftover. This is Chatter's decision. CLAN CHECK accepts most of these files and rejects one for the marker inside a word (its error 48); Chatter is stricter.
+Elsewhere the marker is a stray character, usually a typo or a conversion leftover. The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter). CLAN CHECK accepts most of these files and rejects one for the marker inside a word (its error 48); Chatter is stricter.
 
 CHAT manual:
 [Separated Prefix](https://talkbank.org/0info/manuals/CHAT.html#Separated_Prefix).

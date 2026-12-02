@@ -16,7 +16,7 @@ tiers or on a `%wor` tier.
 
 Tools decide whether to trust and play a transcript's timings from this
 header. A transcript that says it is unlinked and has timings contradicts
-itself. This is Chatter's decision. CLAN CHECK rejects the main-tier case
+itself. The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter). CLAN CHECK rejects the main-tier case
 (its error 124, "remove unlinked from @Media header") and accepts the
 `%wor` case; Chatter is stricter there.
 

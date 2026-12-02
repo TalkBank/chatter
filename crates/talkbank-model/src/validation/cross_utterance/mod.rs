@@ -31,14 +31,17 @@
 //! - Quotation follows (`+"/. `) requires the next same-speaker utterance to
 //!   carry a `+"` linker. Intervening turns by other speakers leave that
 //!   relationship intact.
-//! - Quotation precedes (`+".`) requires preceding same-speaker utterances
-//!   with `+"` linkers, and fails when quoted content appears without them.
-//! - The quoted-utterance linker (`+"`) requires a surrounding same-speaker
-//!   utterance ending `+"/. ` or `+".`, and fails when a speaker interrupts or
-//!   continues a quoted passage non-canonically.
+//! - Quotation precedes (`+".`) requires an earlier same-speaker utterance
+//!   with a `+"` linker that no `+".` has yet attributed, and fails when
+//!   there is none. The speaker's own speech in between does not sever it.
 //! - The self-completion linker (`+,`) requires a preceding same-speaker
 //!   utterance ending `+/.`, and fails when speakers resume without an
 //!   interruption marker.
+//!
+//! Three relationships these checks once enforced were ruled legal on
+//! 2026-12-02 and are not checked: a bare quoted line (`+"`) with no
+//! attribution, an aside between a quotation and its `+".`, and an
+//! other-completion (`++`) after a turn that did not trail off.
 //!
 //! The open question is what these should BE: warnings rather than errors,
 //! context-sensitive by corpus type, relaxed in their sequential matching, or

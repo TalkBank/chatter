@@ -8,7 +8,7 @@
 use crate::model::{
     EmptyHeader, IDHeader, PlainKind, QualifiedKind, RequiredIdField, TextKind, ValidationTagged,
 };
-use crate::validation::check_speaker_id;
+use crate::validation::{SpeakerSpelling, report_invalid_speaker};
 use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
 
 use super::participant::{is_allowed_participant_role, suggest_similar_role};
@@ -49,7 +49,13 @@ pub(super) fn check_id_header(
             );
             errors.report(err);
         }
-        RequiredIdField::Written(speaker) => check_speaker_id(speaker.as_str(), location, errors),
+        // An `@ID` speaker is a declaration: only the character rule applies.
+        RequiredIdField::Written(speaker) => {
+            let speaker: &crate::SpeakerCode = speaker;
+            if let Err(refusal) = SpeakerSpelling::admit(speaker.clone()) {
+                report_invalid_speaker(speaker, &refusal, location, errors);
+            }
+        }
     }
 
     match &id_header.role {

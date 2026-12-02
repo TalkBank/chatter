@@ -269,6 +269,63 @@ merge will supply or repair, replace what you did around the merge:
   validates at once, so a deferred input with a pending obligation is refused
   there with the same error; use the draft entry point.
 
+## An unlinked merge input's linkage is a merge obligation
+
+The deferring admission now also keeps an untimed `unlinked` `@Media` (valid
+on its own) as an obligation, since timing the other input brings would make
+the merged output E552. The media obligation is a closed set:
+
+- `DeferredTiming::media()` returns `Option<&DeferredMedia>` instead of
+  `Option<&MediaTimingObligation>`. Match `DeferredMedia::UntimedLinked(o)`
+  (E544's condition, the old value) and `DeferredMedia::LinkagePending(o)`;
+  both hold a `MediaTimingObligation` (the declaration's location), and the
+  variant says which requirement it is. `is_some()` checks now also see a
+  pending linkage. A `missing` or `notrans` declaration still defers nothing.
+- `MediaObligation::declaration()` returns `&DeferredMedia`.
+- `MediaSettlement::evidence()` is gone: the settlement's `outcome()` is a
+  `MediaSettlementOutcome`, either `Linked { before, evidence }` (a timed
+  draft, its declaration linked) or `StaysUnlinked` (an untimed draft keeps
+  its `unlinked` declaration). `before()` and `after()` still give both
+  linkages.
+- `settle_media()` on an untimed draft now succeeds when every pending
+  obligation is a pending linkage and the draft's declaration is
+  `unlinked`, recording `StaysUnlinked`. Its untimed refusal is split by
+  cause: `MediaSettleError::Untimed` becomes `UntimedLinkedInput { input }`
+  when an input's untimed linked declaration is pending, and
+  `UntimedLinkedDraft` when the draft's own declaration is linked.
+
+If you predicted the merge's timing and cleared `unlinked` yourself before
+merging, admit the input with `validate_construction_deferring_timing`
+instead, call `draft.settle_media()` after the bullet edits, and read the
+outcome from `Merged::media_settlement()`. An input admitted that way with a
+pending linkage is refused by `validate()` (and by the strict
+`merge_chat_files_with_donor_selection`) until it is settled. An unlinked
+input passed as a valid document defers nothing, as before; complete
+validation of the output reports E552 if the draft is timed and unsettled.
+
+## An unsound overlap pairing says what its errors imply
+
+`UnsoundPairing::implication()` returns an `Implication`, the decision a
+converter makes next:
+
+- `Proposals(ids)`: the openings of the proposals whose marks the error
+  findings are on, each once, in document order (a proposed opening with an
+  E347, or the end whose proposed digit closes nothing, E348). Withdraw
+  exactly those proposals and ask again, instead of matching finding
+  locations against your proposals.
+- `WrittenMarkBroken`: every error is on a mark no proposal numbered, and
+  the proposals caused at least one of them.
+- `FileAsWritten`: every error is one the file as written already has; no
+  proposal set can be sound.
+
+`UnsoundPairing::attributed_errors()` yields each error finding with its
+`FindingMark`: `Proposed(ProposalMark)` (`Opening(id)` or `Closing(id)`) or
+`Written`. `UnsoundPairing::errors()` now yields `OverlapErrorFinding`
+(`UnresolvedIndexed` or `StrayEnd`, with `code()`) instead of
+`OverlapFinding`: drop any W347 arm, which could never match there.
+`OverlapFinding::error()` narrows a finding to it, and
+`FileOverlaps::errors()` yields a relation's error findings.
+
 ## A replacement's words are nonempty by type
 
 `ReplacementWords` holds a `NonEmptyVec<Word>` and dereferences to `[Word]`.
@@ -291,3 +348,36 @@ so no model holds index 1.
 Code that reads a mark from text (a glyph followed by an optional digit)
 calls `OverlapSpelling::read`, which returns the kind, the admitted index
 and the spelling's length, or the `InvalidOverlapIndex` refusal for `1`.
+
+## Four retired codes, and a typed speaker-code refusal
+
+The forms CLAN CHECK accepts that were ruled legal on 2026-12-02 no longer
+have codes: `ErrorCode::SecondaryStressWithoutPrimary` (E250),
+`UnmatchedContentAnnotationEnd` (E346), `OtherCompletionWithoutTrailingOff`
+(E354) and `NestedQuotation` (E372) are gone. Drop match arms and filters that
+name them; nothing reports them. `Descend::Skip`, which only the nested
+quotation rule produced, is gone too: a `ContentStructure::walk` visitor
+answers `Descend::Into` or `Descend::Stop`; drop any `Skip` arm.
+
+A speaker code's length now matters only where it names the speaker of a main
+tier (at most eight characters, the longest tier name CLAN reads), so the
+admission is two typed steps and the site is the step a caller stops at:
+
+- `talkbank_model::validation::check_speaker_id` is gone. A declaration
+  (a header occurrence) admits its code with
+  `SpeakerSpelling::admit(code)`, which refuses a reserved character with
+  `ReservedSpeakerCharacter`. A main tier's speaker goes on with
+  `SpeakerSpelling::on_main_tier()`, which refuses a code longer than
+  `MAX_MAIN_TIER_SPEAKER_LEN` with `SpeakerTooLongForAMainTier`, into a
+  `MainTierSpeaker`; `MainTierSpeaker::admit(code)` runs both steps and
+  returns `InvalidMainTierSpeaker` on either refusal.
+  `report_invalid_speaker(code, &refusal, location, errors)` reports a
+  refusal as E307.
+- `impl Validate for SpeakerCode` is removed; nothing in Chatter called it.
+  Validate a speaker through the steps above.
+- `talkbank_transform`'s `SpeakerTokenError` is `Unspellable` or
+  `TooLong(SpeakerTooLongForAMainTier)`; a spellable token is refused only
+  when it is longer than eight characters, since an introduced speaker speaks
+  on a main tier. `SpeakerRenameError::InvalidReplacement` carries that
+  `SpeakerTokenError`, and `UnspellableReplacement` is gone: match
+  `InvalidReplacement(SpeakerTokenError::Unspellable)` instead.

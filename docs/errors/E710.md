@@ -11,7 +11,7 @@ Chatter reports E710 for a `%gra` head that is all digits but too large to be a 
 
 ## Why
 
-A head index points at a word; one beyond any possible word cannot be resolved. This is Chatter's decision. CLAN CHECK accepts both files; Chatter is stricter.
+A head index points at a word; one beyond any possible word cannot be resolved. By the maintainer's standing ruling, CLAN CHECK is not the reference for `%mor` and `%gra`, which follow Universal Dependencies. CLAN CHECK accepts both files; Chatter is stricter.
 
 CHAT manual:
 [Grammatical Relations Tier](https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier).

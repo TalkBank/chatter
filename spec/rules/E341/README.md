@@ -23,6 +23,7 @@ CHAT manual:
 | --- | --- | --- |
 | `a-quotation-follows-with-no-quotation-after-it.cha` | `+"/.` followed by the same speaker's ordinary speech | E341 line 7 |
 | `a-quotation-follows-ending-the-file.cha` | `+"/.` in the file's last utterance | E341 line 6 |
+| `a-quoted-line-follows-its-quotation-follows-terminator.cha` | `+"/.` followed by the same speaker's `+"` line | nothing |
 | `quotation-follows-sequence-skips-another-speaker-and-ends-at.cha` | A quotation-follows sequence that skips another speaker and ends at ordinary speech | nothing |
 | `quotation-follows-sequence-cannot-switch-to-a-quotation-prec.cha` | A quotation-follows sequence cannot switch to a quotation-precedes ending | E341 line 10 |
 | `ca-quotation-follows-speech-does-not-require-an-ordinary-ter.cha` | CA quotation-follows speech does not require an ordinary terminator | nothing |

@@ -11,7 +11,7 @@
 //! A diagnostic's [`Severity`] is a function of its code's kind, never a
 //! choice made where the diagnostic is emitted:
 //! [`DiagnosticKind::severity`] is the one table, every
-//! [`ParseError`](super::ParseError) reports it, and `chatter validate`, the
+//! [`ParseError`] reports it, and `chatter validate`, the
 //! JSON outputs and the language server all show it. Before this, each emit
 //! site passed a severity by hand, and the site and the registry drifted
 //! apart: invalidities emitted as warnings let a file the registry called

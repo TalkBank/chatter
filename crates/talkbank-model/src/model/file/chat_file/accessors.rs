@@ -48,7 +48,16 @@ impl ChatFile {
     /// Timing admission and duplicate-header validation remain separate.
     #[must_use]
     pub fn media_header(&self) -> Option<&crate::model::MediaHeader> {
-        self.headers().find_map(|header| match header {
+        self.media_headers().next()
+    }
+
+    /// Iterates every `@Media` header in the current lines, in file order.
+    ///
+    /// Source structure, like [`media_header`](Self::media_header): a file
+    /// may hold several declarations, and judging them (one usable
+    /// declaration, its linkage) is the caller's.
+    pub fn media_headers(&self) -> impl Iterator<Item = &crate::model::MediaHeader> {
+        self.headers().filter_map(|header| match header {
             Header::Media(media) => Some(media),
             Header::Utf8
             | Header::Begin
@@ -94,6 +103,28 @@ impl ChatFile {
             | Header::Videos { .. }
             | Header::T { .. } => None,
         })
+    }
+
+    /// Iterates every `@Media` header in the current lines, in file order,
+    /// for an edit in place. Each line keeps its location and recovery record.
+    pub fn media_headers_mut(&mut self) -> impl Iterator<Item = &mut crate::model::MediaHeader> {
+        self.lines_mut()
+            .as_mut_slice()
+            .iter_mut()
+            .filter_map(|line| match line {
+                // Only `@Media` declares media; every other header is the
+                // reader's `None` above, listed there by name.
+                crate::model::Line::Header(header) => {
+                    if let Header::Media(media) = header.header_mut() {
+                        Some(media)
+                    } else {
+                        None
+                    }
+                }
+                crate::model::Line::Utterance(_)
+                | crate::model::Line::Unreadable(_)
+                | crate::model::Line::Record(_) => None,
+            })
     }
 
     /// Iterates the file's `@ID` headers in original file order.

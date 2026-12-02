@@ -7,7 +7,7 @@ This is a curated mapping inventory, not a runtime parity report. A mapping does
 - Emitted CHECK codes in the committed reference: 143
 - CHECK codes with curated mappings: 86
 - CHECK codes without curated mappings: 57
-- Compiled Chatter error codes (from the spec registry): 225
+- Compiled Chatter error codes (from the spec registry): 221
 
 ## Evidence and reproduction
 
@@ -41,7 +41,7 @@ Runtime expectations and documented divergences live in `crates/talkbank-parser-
 | 20 | Undeclared suffix in depfile. |  | unmapped |
 | 21 | Utterance delimiter expected. | `E304`, `E305` | curated mapping |
 | 22 | Unmatched [ found on the tier. | `E356`, `E358`, `E367`, `E375` | curated mapping |
-| 23 | Unmatched ] found on the tier. | `E346`, `E357`, `E359`, `E368` | curated mapping |
+| 23 | Unmatched ] found on the tier. | `E316`, `E357`, `E359`, `E368` | curated mapping |
 | 24 | Unmatched < found on the tier. | `E347` | curated mapping |
 | 25 | Unmatched > found on the tier. | `E348` | curated mapping |
 | 26 | Unmatched { found on the tier. |  | unmapped |
@@ -120,7 +120,7 @@ Runtime expectations and documented divergences live in `crates/talkbank-parser-
 | 114 | Add "audio", "video" or look in depfile.cut for more keywords after the media file name on %s tier. |  | unmapped |
 | 115 | Old bullets format found. Please run "fixbullets" program to fix this data. |  | unmapped |
 | 116 | Specifying Font for individual lines is illegal. Please open this file and save it again. |  | unmapped |
-| 117 | This character must be used in pairs. See if any are unmatched. / Character %s must be used in pairs. See if any are unmatched. | `E230`, `E242`, `E356`, `E357`, `E372` | curated mapping |
+| 117 | This character must be used in pairs. See if any are unmatched. / Character %s must be used in pairs. See if any are unmatched. | `E230`, `E242`, `E356`, `E357` | curated mapping |
 | 119 | Missing word after code / Missing word after code "%s" | `E370` | curated mapping |
 | 120 | Please use three letter language code. / Please use "%s" language code instead. / Or see if "fixlang" CLAN command in commands window can fix codes automaticaly. | `E248` | curated mapping |
 | 121 | Language code not found in CLAN/lib/fixes/ISO-639.cut file. / Language code "%s" not found in "CLAN/lib/fixes/ISO-639.cut" file. / If it is a legal code, then please add it to "CLAN/lib/fixes/ISO-639.cut" file. | `E519` | curated mapping |
@@ -131,9 +131,9 @@ Runtime expectations and documented divergences live in `crates/talkbank-parser-
 | 126 | "@ID" header must immediately follow "@Participants:" or "@Options" header. | `E548` | curated mapping |
 | 127 | Header must follow "@ID:" or "@Birth of" or "@Birthplace of" or "@L1 of" header. | `E547` | curated mapping |
 | 128 | Unmatched ‹ found on the tier. | `E316` | curated mapping |
-| 129 | Unmatched › found on the tier. | `E346` | curated mapping |
+| 129 | Unmatched › found on the tier. | `E316` | curated mapping |
 | 130 | Unmatched 〔 found on the tier. | `E316` | curated mapping |
-| 131 | Unmatched 〕 found on the tier. | `E346` | curated mapping |
+| 131 | Unmatched 〕 found on the tier. | `E316` | curated mapping |
 | 132 | Tabs should only be used to mark the beginning of lines. |  | unmapped |
 | 133 | BEG time is smaller than same speaker's previous END time by %ld msec. | `E704`, `E731` | curated mapping |
 | 134 | This item is illegal. Please run "mor" command on this data. / Item '%s' is illegal. Please run "mor" command on this data. | `E382`, `E702` | curated mapping |
@@ -179,7 +179,6 @@ These are unmapped codes, not automatically enhancements. Enforcement is read fr
 | `E246` | `LengtheningNotAfterSpokenMaterial` | Active |
 | `E247` | `MultiplePrimaryStress` | Active |
 | `E249` | `MissingLanguageContext` | Active |
-| `E250` | `SecondaryStressWithoutPrimary` | Active |
 | `E251` | `EmptyWordContentText` | Active |
 | `E255` | `WholeUtteranceLanguageSwitchShouldUsePrecode` | Active |
 | `E257` | `RedundantExplicitWordLanguage` | Active |
@@ -205,7 +204,6 @@ These are unmapped codes, not automatically enhancements. Enforcement is read fr
 | `E351` | `SelfCompletionWithoutEarlierTurn` | OptIn |
 | `E352` | `SelfCompletionWithoutInterruption` | OptIn |
 | `E353` | `OtherCompletionWithoutEarlierTurn` | OptIn |
-| `E354` | `OtherCompletionWithoutTrailingOff` | OptIn |
 | `E355` | `OtherCompletionOfSameSpeaker` | OptIn |
 | `E365` | `MalformedTierContent` | Planned |
 | `E371` | `PauseInPhoGroup` | Active |

@@ -10,7 +10,7 @@ Each `%gra` relation names a word and its head; following heads from any word re
 
 ## Why
 
-A dependency structure is a tree; with a cycle, some words have no path to the root and the analysis is not a structure at all. This is Chatter's decision. CLAN CHECK accepts these files; Chatter is stricter.
+A dependency structure is a tree; with a cycle, some words have no path to the root and the analysis is not a structure at all. By the maintainer's standing ruling, CLAN CHECK is not the reference for `%mor` and `%gra`, which follow Universal Dependencies. CLAN CHECK accepts these files; Chatter is stricter.
 
 CHAT manual:
 [Grammatical Relations Tier](https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier).

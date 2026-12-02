@@ -16,7 +16,7 @@ comma, or a blank between commas. Each empty item is reported.
 
 Language analyses select participants by this field. An empty item is
 either a missing language or a stray comma, and neither can be read as a
-language. This is Chatter's decision. CLAN CHECK rejects the empty field
+language. The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter). CLAN CHECK rejects the empty field
 and the commas alone (its error 62) and accepts the stray commas beside a
 language; Chatter is stricter there.
 

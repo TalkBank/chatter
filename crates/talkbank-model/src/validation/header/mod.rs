@@ -20,7 +20,6 @@ mod checkers;
 mod unknown;
 mod validate;
 
-pub(crate) use crate::validation::check_speaker_id;
 pub(crate) use validate::{HeaderCheckSite, check_header};
 
 #[cfg(test)]

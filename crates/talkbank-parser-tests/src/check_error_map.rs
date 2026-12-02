@@ -165,10 +165,6 @@ pub(crate) const DIRECT_MAPPINGS: &[(ErrorCode, CheckErrorNumber)] = &[
     (ErrorCode::UnbalancedOverlap, CheckErrorNumber::literal(24)), // Unmatched <
     (ErrorCode::StrayOverlapEnd, CheckErrorNumber::literal(25)),   // Unmatched >
     (
-        ErrorCode::UnmatchedContentAnnotationEnd,
-        CheckErrorNumber::literal(23),
-    ),
-    (
         ErrorCode::UnmatchedUnderlineBegin,
         CheckErrorNumber::literal(22),
     ),
@@ -311,7 +307,6 @@ pub(crate) const DIRECT_MAPPINGS: &[(ErrorCode, CheckErrorNumber)] = &[
         ErrorCode::UnbalancedCADelimiter,
         CheckErrorNumber::literal(117),
     ),
-    (ErrorCode::NestedQuotation, CheckErrorNumber::literal(117)), // Quotation pairing issue
     // -- Replacement/annotation errors --
     (
         ErrorCode::ReplacementOnNonword,

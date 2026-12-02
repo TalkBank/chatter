@@ -20,10 +20,11 @@
 //!
 //! - never ends a word's written text (`/f/`, `f/`, `ice+cream/`; CHECK 48),
 //!   though a suffix may follow it (`/f/@q`, as CHECK accepts). A marker
-//!   after it does not end the text (`f/:` is refused, where CHECK accepts);
+//!   after it does not end the text, and the text of a filler, nonword or
+//!   fragment is judged too (`f/:`, `&-uh/`, `&+fr/` are refused, where
+//!   CHECK accepts);
 //! - never stands beside another slash (`//`, `and//or`, `a////b`; CHECK 48
-//!   and 65, and Chatter is stricter on `and//or`, since `//` is retracing
-//!   notation);
+//!   and 65, where CHECK accepts `and//or` and `BALB//c`);
 //! - never opens a part after a join (`a+/b`; CHECK 66), nor a phonological
 //!   fragment (`&+/f`, which CHECK reads as the terminator `+/`; CHECK 19).
 //!   It may open any other word (`/f`, `0/f`, `&-/uh`), as CHECK's depfile
@@ -32,15 +33,21 @@
 //! A hyphen:
 //!
 //! - never opens a word, a part after a join, or a shortening (`-nition`,
-//!   `ice+-cream`, `(-n)ition`; CHECK 11, 65 and 67). As in CHECK, a filler,
-//!   a nonword and an omitted word (`&--uh`, `&~-f`, `&~≠-um`, `0-ing`) are
-//!   not judged for an opening hyphen: refusing them would be stricter than
-//!   CHECK, which needs a maintainer's ruling that has not been made;
-//! - never follows another hyphen (`re--do`; CHECK 67);
+//!   `ice+-cream`, `(-n)ition`; CHECK 11, 65 and 67), in every word
+//!   category. CHECK does not judge a filler, a nonword or an omitted word
+//!   for an opening hyphen (`&--uh`, `&~-f`, `&~≠-um`, `0-ing`), and
+//!   Chatter refuses them;
+//! - never follows another hyphen (`re--do`; CHECK 67, which accepts
+//!   `&-u--h` and `&~ga--ga`);
 //! - is never followed by a join, a shortening's closing parenthesis or an
 //!   apostrophe (`a-+b`, `(re-)do`, `a-'s`; CHECK 66 and 67);
 //! - ends a word only when no suffix follows (`recog-` is legal,
 //!   `recog-@q` is not; CHECK 67).
+//!
+//! Where Chatter refuses what CHECK accepts above, the maintainer ruled it
+//! (recorded under `[[stricter]]` in `spec/check-divergences.toml`): a slash
+//! or hyphen that marks no boundary is a typing slip, as CHECK itself rules
+//! it on ordinary words (its errors 11, 48 and 67).
 //!
 //! Each word reports at most one diagnostic per mark, at its first misplaced
 //! occurrence. A phonetic form (`@u`) is opaque and never judged.
@@ -135,49 +142,22 @@ enum MisplacedHyphen {
     BeforeSuffix,
 }
 
-/// Which marks may open a word's text, by the word's category: the one rule
-/// for the word's first spine step, so the slash and hyphen cases cannot be
-/// derived from the category apart.
-///
-/// CHECK judges an opening hyphen in an ordinary word, a fragment and a
-/// replacement, and passes it in a filler, a nonword and an omitted word. An
-/// opening slash is misplaced only in a phonological fragment (`&+/f`).
-#[derive(Clone, Copy)]
-enum Opening {
-    /// A phonological fragment: an opening slash or hyphen is misplaced.
-    Fragment,
-    /// An ordinary or CA-omitted word: an opening hyphen is misplaced, an
-    /// opening slash is not (`/f`).
-    Judged,
-    /// A filler, nonword or omission: neither is judged.
-    NotJudged,
-}
-
-impl Opening {
-    const fn of(category: Option<&WordCategory>) -> Self {
-        match category {
-            Some(WordCategory::PhonologicalFragment) => Self::Fragment,
-            None | Some(WordCategory::CAOmission) => Self::Judged,
-            Some(WordCategory::Filler | WordCategory::Nonword | WordCategory::Omission) => {
-                Self::NotJudged
-            }
-        }
-    }
-
-    /// The slash rule this opening breaks, if any.
-    const fn slash(self) -> Option<MisplacedSlash> {
-        match self {
-            Self::Fragment => Some(MisplacedSlash::OpensFragment),
-            Self::Judged | Self::NotJudged => None,
-        }
-    }
-
-    /// The hyphen rule this opening breaks, if any.
-    const fn hyphen(self) -> Option<MisplacedHyphen> {
-        match self {
-            Self::Fragment | Self::Judged => Some(MisplacedHyphen::Opens),
-            Self::NotJudged => None,
-        }
+/// The slash rule a slash opening a word's text breaks, by the word's
+/// category, if any. An opening hyphen is misplaced in every category, so the
+/// slash is the only mark whose opening rule the category decides.
+const fn opening_slash(category: Option<&WordCategory>) -> Option<MisplacedSlash> {
+    match category {
+        // A phonological fragment: `&+/f` reads as the terminator `+/`.
+        Some(WordCategory::PhonologicalFragment) => Some(MisplacedSlash::OpensFragment),
+        // Every other word: a slash may open it (`/f`, `0/f`, `&-/uh`), as
+        // CHECK's depfile declares.
+        None
+        | Some(
+            WordCategory::CAOmission
+            | WordCategory::Filler
+            | WordCategory::Nonword
+            | WordCategory::Omission,
+        ) => None,
     }
 }
 
@@ -185,7 +165,9 @@ impl Opening {
 /// measures its prosody, so the word is walked once.
 pub(crate) struct MarkPlacement {
     previous: Spine,
-    opening: Opening,
+    /// What a slash at the start of the word breaks ([`opening_slash`]),
+    /// decided once from the word's category.
+    opening_slash: Option<MisplacedSlash>,
     slash: Option<MisplacedSlash>,
     hyphen: Option<MisplacedHyphen>,
 }
@@ -195,7 +177,7 @@ impl MarkPlacement {
     pub(crate) fn of(word: &Word) -> Self {
         Self {
             previous: Spine::Start,
-            opening: Opening::of(word.category()),
+            opening_slash: opening_slash(word.category()),
             slash: None,
             hyphen: None,
         }
@@ -243,7 +225,7 @@ impl MarkPlacement {
                 let misplaced = match previous {
                     Spine::Char(SLASH) => Some(MisplacedSlash::Doubled),
                     Spine::Join => Some(MisplacedSlash::AfterJoin),
-                    Spine::Start => self.opening.slash(),
+                    Spine::Start => self.opening_slash,
                     Spine::Char(_)
                     | Spine::Open
                     | Spine::Close
@@ -254,7 +236,7 @@ impl MarkPlacement {
             }
             Spine::Char(HYPHEN) => {
                 let misplaced = match previous {
-                    Spine::Start => self.opening.hyphen(),
+                    Spine::Start => Some(MisplacedHyphen::Opens),
                     Spine::Join => Some(MisplacedHyphen::AfterJoin),
                     Spine::Open => Some(MisplacedHyphen::OpensShortening),
                     Spine::Char(HYPHEN) => Some(MisplacedHyphen::Doubled),

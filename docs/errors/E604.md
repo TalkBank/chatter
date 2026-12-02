@@ -13,8 +13,7 @@ tiers are also a duplicate tier (E401).
 
 ## Why
 
-`%gra` indexes `%mor`: without it, its numbers point at nothing. This is
-Chatter's decision. CLAN CHECK rejects the duplicated tier (its error 40)
+`%gra` indexes `%mor`: without it, its numbers point at nothing. By the maintainer's standing ruling, CLAN CHECK is not the reference for `%mor` and `%gra`, which follow Universal Dependencies. CLAN CHECK rejects the duplicated tier (its error 40)
 and accepts the other two violations; Chatter is stricter there.
 
 CHAT manual:

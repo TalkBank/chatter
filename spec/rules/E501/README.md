@@ -1,6 +1,6 @@
 # E501: Duplicate header
 
-**Last modified:** 2026-12-01 15:53 EST
+**Last modified:** 2026-12-02 09:50 EST
 
 Some headers say one thing about the whole transcript and appear once:
 `@Languages`, `@Participants`, `@Media` and the like. Chatter reports
@@ -17,8 +17,7 @@ unparsable line (E316).
 ## Why
 
 Two declarations of the same fact can disagree, and nothing says which
-holds; an identical repeat is a copy that will drift. This is Chatter's
-decision. CLAN CHECK rejects most of the same files (its errors 44, 53, 61
+holds; an identical repeat is a copy that will drift. The maintainer ruled it illegal on 2026-12-02 (a form CLAN CHECK or common sense calls illegal is illegal in Chatter); a roster split over two `@Participants` headers is refused by an existing ruling. CLAN CHECK rejects most of the same files (its errors 44, 53, 61
 and 77, and 157 for the conflicting recording) and accepts a repeated
 identical `@Media` and participants split over two `@Participants`
 headers; Chatter is stricter there. CHECK V 18-Nov-2026 11:00 also accepts

@@ -10,7 +10,7 @@ CHAT uses a few control characters: the tab, the bullet delimiter and the underl
 
 ## Why
 
-Other control characters are invisible in most editors and mean nothing in CHAT. This is Chatter's decision. CLAN CHECK rejects most of these files (its errors 17, 48 and 102) and accepts the control character in a free-text tier; Chatter is stricter there.
+Other control characters are invisible in most editors and mean nothing in CHAT. The maintainer ruled it illegal on 2026-12-02, and the CHAT manual is to be corrected to match. CLAN CHECK rejects most of these files (its errors 17, 48 and 102) and accepts the control character in a free-text tier; Chatter is stricter there.
 
 CHAT manual:
 [File Format](https://talkbank.org/0info/manuals/CHAT.html#File_Format).

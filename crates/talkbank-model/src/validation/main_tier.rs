@@ -21,8 +21,7 @@ pub(crate) use bullet_scope::check_leading_bullets;
 pub(crate) use word_recursion::validate_content_at_every_depth;
 
 use crate::model::{
-    AnnotatedContentAnnotations, BracketedContent, ContentStructure, Descend, GroupRef,
-    LeafContent, MainTier,
+    AnnotatedContentAnnotations, ContentStructure, Descend, GroupRef, LeafContent, MainTier,
 };
 use crate::{ErrorCode, ErrorSink, ParseError};
 
@@ -133,23 +132,6 @@ pub(crate) fn report_unknown_annotations(main_tier: &MainTier, errors: &impl Err
     }
 }
 
-/// Reject nested quotations inside a quotation span.
-///
-/// Quotations (`"..."`) should not contain other quotations. This checks both
-/// main tier content and recursively through bracketed content.
-///
-/// Example violations:
-/// - `"I said "hello" there"` - ERROR: nested quotation
-///
-/// Valid:
-/// - `"I said hello there"` - OK: no nesting
-/// - `he said "hello" and "goodbye"` - OK: separate quotations, not nested
-pub(crate) fn check_no_nested_quotations(main_tier: &MainTier, errors: &impl ErrorSink) {
-    for content_item in &main_tier.content.content {
-        report_nested_quotations(content_item.structure(), main_tier, errors);
-    }
-}
-
 /// Reject a group that holds freecodes and nothing else (E370).
 ///
 /// A freecode (`[^ text]`) is a note at the place it is written and may
@@ -180,96 +162,4 @@ fn report_if_group_holds_only_freecodes(item: ContentStructure<'_>, errors: &imp
             ),
         );
     }
-}
-
-/// Report every quotation, at ANY depth, that encloses a further quotation.
-///
-/// # Why this descends instead of matching one variant
-///
-/// It was `if let UtteranceContent::Quotation(q) = content_item`, at the top
-/// level only. That is the same defect [`has_nested_quotation`] documents one
-/// level down, in the OTHER half of the same relation, and it outlived that
-/// fix.
-///
-/// A quotation carrying a retrace marker does not lower to
-/// `UtteranceContent::Quotation`; it lowers to a RETRACE wrapping the
-/// quotation. So the `if let` never matched and the rule silently stopped
-/// applying, on the default backend only:
-///
-/// ```text
-/// *CHI:	“a “b” c” .              reported E372
-/// *CHI:	“a “b” c” [//] hello .    reported NOTHING, and re2c reported E372
-/// ```
-///
-/// The rule holds between two quotations, so it has to descend on BOTH sides:
-/// to the one that encloses and to the one enclosed. Both halves classify
-/// through [`ContentStructure`] now, so neither can be hidden by a wrapper
-/// again. The E372 examples `the-outer-quotation-is-itself-inside-a-container.cha`
-/// and `the-inner-quotation-carries-its-own-annotation.cha` are the two directions.
-fn report_nested_quotations(
-    structure: ContentStructure<'_>,
-    main_tier: &MainTier,
-    errors: &impl ErrorSink,
-) {
-    structure.walk(&mut |item| match item {
-        ContentStructure::Group(group @ GroupRef::Quotation(_)) => {
-            if encloses_a_quotation(group.content()) {
-                errors.report(
-                    ParseError::at_location(
-                        ErrorCode::NestedQuotation,
-                        main_tier.location,
-                        "Quotations cannot be nested inside other quotations",
-                    )
-                    .with_suggestion("Use separate quotations or reformulate without nesting"),
-                );
-            }
-            // SKIP, not `Into`, and this is the whole reason `walk` carries a
-            // three-state answer: the predicate above already covers every
-            // depth beneath this quotation, so descending as well would report
-            // the same nesting once per level of it.
-            Descend::Skip
-        }
-        ContentStructure::Word(_)
-        | ContentStructure::Retrace(_)
-        | ContentStructure::Group(_)
-        | ContentStructure::Leaf(_) => Descend::Into,
-    });
-}
-
-/// Recursively detect whether any nested item is a quotation, at ANY depth.
-///
-/// # Why this is not a hand-written match any more
-///
-/// It was, and it recursed into `AnnotatedGroup` and nothing else, sending
-/// every other container to `_ => {}`. So a quotation inside a retrace, a
-/// phonological group, a sign group, or another quotation was invisible:
-///
-/// ```text
-/// *CHI:	“I said “hello” there” .      reported E372
-/// *CHI:	“a <“b”> [/] c” .             reported NOTHING
-/// ```
-///
-/// The model for the second is quotation -> retrace -> quotation, which is the
-/// nesting this rule exists to reject. Classifying through [`ContentStructure`]
-/// means the predicate descends wherever the rest of the crate descends, and
-/// `GroupRef` is what lets it still tell a QUOTATION from any other container,
-/// which a bare `&BracketedContent` could not.
-fn encloses_a_quotation(content: &BracketedContent) -> bool {
-    let mut found = false;
-    for item in &content.content {
-        item.structure().walk(&mut |item| match item {
-            ContentStructure::Group(GroupRef::Quotation(_)) => {
-                found = true;
-                Descend::Stop
-            }
-            ContentStructure::Word(_)
-            | ContentStructure::Retrace(_)
-            | ContentStructure::Group(_)
-            | ContentStructure::Leaf(_) => Descend::Into,
-        });
-        if found {
-            break;
-        }
-    }
-    found
 }

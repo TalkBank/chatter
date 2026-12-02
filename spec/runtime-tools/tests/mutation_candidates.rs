@@ -127,7 +127,8 @@ fn ca_absent_terminator_admits_no_deletion_under_either_policy() -> anyhow::Resu
     Ok(())
 }
 
-/// Guards: CA completion admits default candidate but strict rule rejects its seed
+/// Guards: An opening other-completion admits a default candidate but the strict rule rejects
+///   its seed
 /// Kind: policy
 /// Not a type: AdmittedSeed binds validated source, transcript name, rules and computed model;
 ///   deletion candidates borrow exact source ranges and remain explicitly unreviewed proposals.
@@ -135,13 +136,11 @@ fn ca_absent_terminator_admits_no_deletion_under_either_policy() -> anyhow::Resu
 /// State: [runtime-tools-mutation-candidates-state]
 /// Concurrency: [runtime-tools-mutation-candidates-isolation]
 #[test]
-fn ca_other_completion_requires_selected_strict_linker_rule() -> anyhow::Result<()> {
+fn other_completion_seed_requires_selected_strict_linker_rule() -> anyhow::Result<()> {
     let parser = TreeSitterParser::new()?;
-    let source = include_str!(
-        "../../rules/E354/ca-terminator-exemption-does-not-invent-trailing-off-evidenc.cha"
-    );
+    let source = include_str!("../../rules/E353/an-other-completion-with-no-earlier-turn.cha");
     let name = TranscriptName::Named(FileStem::from_stem(
-        "ca-terminator-exemption-does-not-invent-trailing-off-evidenc",
+        "an-other-completion-with-no-earlier-turn",
     )?);
     let seed = AdmittedSeed::admit(&parser, source, name, RuleSelection::new())?;
     let candidates = seed.terminator_deletions().collect::<Result<Vec<_>, _>>()?;
@@ -153,7 +152,7 @@ fn ca_other_completion_requires_selected_strict_linker_rule() -> anyhow::Result<
     assert!(matches!(
         AdmittedSeed::admit(&parser, source, name, RuleSelection::new().with_strict_linkers()),
         Err(SeedRejection::Validation(diagnostics))
-            if diagnostics.iter().any(|error| error.code.to_string() == "E354")
+            if diagnostics.iter().any(|error| error.code.to_string() == "E353")
     ));
     Ok(())
 }
@@ -168,14 +167,13 @@ fn ca_other_completion_requires_selected_strict_linker_rule() -> anyhow::Result<
 #[test]
 fn strict_valid_other_completion_has_two_complete_deletions() -> anyhow::Result<()> {
     let parser = TreeSitterParser::new()?;
-    let source = include_str!(
-        "../../rules/E354/other-completion-follows-an-explicitly-trailing-off-turn.cha"
-    );
+    let source =
+        include_str!("../../rules/E353/an-other-completion-may-follow-a-trailing-off-turn.cha");
     let seed = AdmittedSeed::admit(
         &parser,
         source,
         TranscriptName::Named(FileStem::from_stem(
-            "other-completion-follows-an-explicitly-trailing-off-turn",
+            "an-other-completion-may-follow-a-trailing-off-turn",
         )?),
         RuleSelection::new().with_strict_linkers(),
     )?;
@@ -283,10 +281,10 @@ fn cli_retains_seed_provenance_and_refuses_invalid_input_without_output() -> any
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("seed parsing was not diagnostic-free")
     );
-    let ca_other_completion = root
-        .join("spec/rules/E354/ca-terminator-exemption-does-not-invent-trailing-off-evidenc.cha");
+    let opening_other_completion =
+        root.join("spec/rules/E353/an-other-completion-with-no-earlier-turn.cha");
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_mutation_candidates"))
-        .arg(&ca_other_completion)
+        .arg(&opening_other_completion)
         .output()?;
     assert!(
         output.status.success(),
@@ -300,11 +298,11 @@ fn cli_retains_seed_provenance_and_refuses_invalid_input_without_output() -> any
         Some(1)
     );
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_mutation_candidates"))
-        .arg(&ca_other_completion)
+        .arg(&opening_other_completion)
         .arg("--strict-linkers")
         .output()?;
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("E354"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("E353"));
     Ok(())
 }

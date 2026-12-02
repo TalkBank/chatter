@@ -51,7 +51,11 @@
 //! collection and pairing. Findings ([`OverlapFinding`]) are classified
 //! once, by [`FileOverlaps::findings`], for validation and for that answer;
 //! [`PairingAnswer::sound`] turns an answer with no error finding into the
-//! [`SoundPairing`] a writer of the indices takes. [`OverlapQuery::region_content`]
+//! [`SoundPairing`] a writer of the indices takes, and an answer with one
+//! into an [`UnsoundPairing`] whose [`Implication`] says what to do next:
+//! withdraw the proposals whose marks the error findings are on, or stop
+//! because the file itself is wrong, or know that the proposals broke a
+//! written mark ([`UnsoundPairing::implication`]). [`OverlapQuery::region_content`]
 //! reads the words and events of one region from the model, finding its
 //! marks by the same walk that numbers them for the collection.
 //!
@@ -73,10 +77,10 @@ mod query;
 mod region;
 mod turns;
 
-pub use findings::OverlapFinding;
+pub use findings::{OverlapErrorFinding, OverlapFinding};
 pub use query::{
-    IndexProposal, IndexProposals, OverlapDocument, OverlapQuery, PairingAnswer, ProposalError,
-    SoundPairing, UnsoundPairing,
+    FindingMark, Implication, IndexProposal, IndexProposals, OverlapDocument, OverlapQuery,
+    PairingAnswer, ProposalError, ProposalMark, SoundPairing, UnsoundPairing,
 };
 pub use region::{RegionContent, RegionExtent, RegionItem};
 
@@ -833,13 +837,14 @@ impl FileOverlaps {
     /// the file says.
     #[must_use]
     pub fn of(file: &ChatFile) -> Self {
-        Self::with_indices(file, &collect::ProposedIndices::new())
+        Self::with_marks(file, &collect::ProposedMarks::new())
     }
 
-    /// Build the relation the file would have with these indices written at
-    /// these points: the pairing query's route into the one collection and
-    /// pairing.
-    fn with_indices(file: &ChatFile, proposed: &collect::ProposedIndices) -> Self {
+    /// Build the relation the file would have with these marks' indices
+    /// written at their points: the pairing query's route into the one
+    /// collection and pairing, through [`collect::ProposedRelation::collect`]
+    /// only, which keeps the marks with the relation.
+    fn with_marks(file: &ChatFile, proposed: &collect::ProposedMarks) -> Self {
         match turns::TurnsGrouped::collect(file, proposed) {
             Some(grouped) => pair::pair(grouped),
             // A file without a single CA overlap point: the relation is

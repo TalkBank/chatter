@@ -10,7 +10,7 @@ Chatter reports E734 at the utterance when `%mod` has more items than it has wor
 
 ## Why
 
-An extra `%mod` item has no word to align with. This is Chatter's decision. CLAN CHECK accepts it; Chatter is stricter.
+An extra `%mod` item has no word to align with. By the maintainer's standing ruling, Chatter validates the Phon tiers natively by the Phon specification. CLAN CHECK accepts it; Chatter is stricter.
 
 CHAT manual:
 [Model Phonology](https://talkbank.org/0info/manuals/CHAT.html#Model_Phonology).

@@ -365,16 +365,24 @@ impl crate::validation::Validate for MainTier {
     /// Validates speaker IDs, tier content, and delegation to nested validators.
     fn validate(&self, context: &crate::validation::ValidationContext, errors: &impl ErrorSink) {
         use crate::validation::main_tier::{
-            check_no_nested_quotations, check_no_pauses_in_pho_groups, report_unknown_annotations,
+            check_no_pauses_in_pho_groups, report_unknown_annotations,
         };
         use crate::validation::retrace::check_retraces;
 
         self.content.postcodes.validate(context, errors);
 
-        // Validate speaker
+        // Validate speaker: the character rule, then the main-tier length
+        // limit, both steps of `MainTierSpeaker::admit`.
         let speaker_str = self.speaker.as_str();
 
-        crate::validation::check_speaker_id(speaker_str, self.speaker_location, errors);
+        if let Err(refusal) = crate::validation::MainTierSpeaker::admit(self.speaker.clone()) {
+            crate::validation::report_invalid_speaker(
+                &self.speaker,
+                &refusal,
+                self.speaker_location,
+                errors,
+            );
+        }
 
         // E308: Check if speaker is in participant list (unless speaker is "0" - unidentified).
         // E308 is the one report of this fact: W108, its warning-severity
@@ -487,9 +495,6 @@ impl crate::validation::Validate for MainTier {
 
         // E371: Validate no pauses inside phonological groups
         check_no_pauses_in_pho_groups(self, errors);
-
-        // E372: Validate no nested quotations
-        check_no_nested_quotations(self, errors);
 
         // E207: an unrecognised scoped annotation, on ANY construct; the same
         // walk reports a group that holds only freecodes (E370).

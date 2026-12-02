@@ -37,7 +37,7 @@ before learning who the participants are. Requiring the order also gives
 every TalkBank file the same opening, which is what lets people skim a
 transcript and lets tools stop reading after the preamble.
 
-This is Chatter's decision. CLAN CHECK enforces the same opening slots
+By an existing maintainer ruling on header placement. CLAN CHECK enforces the same opening slots
 under its own numbers: CHECK 77 when a different header holds the second
 slot, and CHECK 61 when the third slot lacks `@Participants`. CHECK accepts a hidden header after `@Begin`; Chatter is stricter there,
 because the manual places the hidden headers before `@Begin`, where the

@@ -399,7 +399,8 @@ represent unresolved ordering conventions and live outside the transcript.
 A merge input refused standalone only because the merge will supply or
 repair its timing (an untimed linked `@Media`, E544, or its own speaker
 timing findings, E362, E701 and E704) is admitted with those requirements as
-obligations. Admit every input once with
+obligations, and so is the linkage of an untimed `unlinked` `@Media`, which
+the merged draft's timing decides. Admit every input once with
 `ChatFile::validate_construction_deferring_timing(rules, &sink, name)`,
 which returns a `DeferredTimingChatFile` (with no obligation for a valid
 input) and still refuses any other finding; a caller already holding a
@@ -417,9 +418,10 @@ obligations: `timing_obligations()`, placed at output positions, and
 `settle_media()`, after the bullet edits. `validate` refuses with
 `MergeError::UndischargedObligations` while one is undischarged, then holds
 the output to complete validation like any other merge.
-`Merged::media_settlement()` records the `@Media` linkage before and after
-and the timing evidence that decided it. A draft with no timing cannot
-settle, and its media obligation stands.
+`Merged::media_settlement()` records the outcome: `Linked { before,
+evidence }` when the draft is timed, or `StaysUnlinked` when an untimed
+draft keeps an `unlinked` declaration. A draft with no timing cannot settle
+an untimed linked declaration, and that obligation stands.
 
 ## Admission for dependent-tier regeneration
 

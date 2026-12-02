@@ -45,7 +45,7 @@ A CHAT file consists of:
 - **Tab separation**: a tab character separates the tier prefix from its content (e.g., `*CHI:⟶content`)
 - **Terminators**: ordinary utterances end with a terminator (`.`, `?`, `!`, or special forms like `+...`). The legacy [CA option](options.md) has a specific missing-terminator exception; CA symbols alone do not enable it.
 - **Line continuation**: long lines wrap with a tab at the start of continuation lines
-- **Speaker codes**: short identifiers; the validator accepts up to seven characters from `A-Z`, `0-9`, `_`, `-`, `'`; three uppercase letters is the convention (e.g., `CHI`, `MOT`, `FAT`, `INV`)
+- **Speaker codes**: short identifiers; the validator accepts characters from `A-Z`, `0-9`, `_`, `-`, `'`, of any length; three uppercase letters is the convention (e.g., `CHI`, `MOT`, `FAT`, `INV`)
 - **Media linking**: timestamps link transcripts to audio/video via bullet markers
 
 ## What validation establishes
