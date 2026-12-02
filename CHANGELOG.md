@@ -189,6 +189,7 @@ version and are listed under "Changed" / "Removed".
 
 ### Added
 
+- `ChatFile::validate_construction_deferring_timing(rules, sink, name)`: one admission for every input of a timing-producing transform (a structural merge), into `DeferredTimingChatFile`, with empty obligations when nothing is deferred, so valid and deferred inputs are one type.
 - `WrittenSeparator::lexed`, the total constructor for a separator a lexer
   rule matched by a pattern admitting exactly what `WrittenSeparator::admit`
   accepts. The re2c parser maps the lexer's `ColonTab` to it, so a header

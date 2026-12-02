@@ -830,6 +830,42 @@ fn codes(diagnostics: &[talkbank_model::ParseError]) -> Vec<talkbank_model::Erro
         .collect()
 }
 
+/// Guards: one admission for every merge input. A valid input admitted by
+///   `ChatFile::validate_construction_deferring_timing` carries no
+///   obligation, an input refused standalone only for an untimed linked
+///   `@Media` carries that obligation, so a caller binds valid and deferred
+///   inputs as one type without a refuse-then-recover step per input.
+/// Kind: contract
+/// Not a type: the type is the same for both inputs by design; which
+///   obligations an input carries is a fact of its validation.
+/// State: none
+/// Concurrency: none
+#[test]
+#[allow(clippy::expect_used)] // Fixture parse of authored, error-free input.
+fn every_merge_input_is_admitted_once_into_deferred_timing() {
+    use talkbank_parser_tests::test_error::ParseProductTestExt;
+    let admit = |text: &str| {
+        talkbank_parser::TreeSitterParser::new()
+            .expect("native parser")
+            .parse_chat_file(text)
+            .expect_error_free()
+            .into_document()
+            .validate_construction_deferring_timing(
+                talkbank_model::RuleSelection::new(),
+                &talkbank_model::NullErrorSink,
+                talkbank_model::model::TranscriptName::Anonymous,
+            )
+    };
+    let donor = admit(FIX_ASR_TIMED_VIDEO).expect("a valid input is admitted");
+    assert!(donor.deferred_timing().media().is_none());
+    assert!(donor.deferred_timing().speaker_timing().is_empty());
+    let lab = admit(FIX_LAB_UNTIMED_VIDEO).expect("an untimed linked input is admitted");
+    assert!(lab.deferred_timing().media().is_some());
+    assert!(lab.deferred_timing().speaker_timing().is_empty());
+    let bound = SourceBoundDonorSelection::bind(&lab, &donor, &donor, vec![donor_idx(0)]);
+    assert!(bound.is_ok());
+}
+
 /// Guards: an input refused standalone only for an untimed linked `@Media`
 ///   (E544) is admitted with that declaration as an obligation, merges, and
 ///   validates only after `settle_media` links the draft's `@Media` from

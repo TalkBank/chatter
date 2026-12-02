@@ -223,9 +223,10 @@ pub enum TimingRegenerationFailure {
 /// (E544's condition) and its speaker timing findings (E362 document order,
 /// E701, E704), each as the deferral observed it.
 ///
-/// Made only by deferral ([`super::InvalidModel::into_deferred_timing`]), and
-/// empty for a document every [`crate::ErrorFreeDocument`] reader holds,
-/// which was admitted with no obligation. A successor transform discharges
+/// Made only by deferral ([`crate::ChatFile::validate_construction_deferring_timing`], or
+/// [`super::InvalidModel::into_deferred_timing`] from a refusal), and empty
+/// for a document with no timing requirement, including one every
+/// [`crate::ErrorFreeDocument`] reader holds. A successor transform discharges
 /// these; its own output is held to complete validation, which reports any
 /// that its output still has.
 #[derive(Debug, Clone, PartialEq, Eq)]

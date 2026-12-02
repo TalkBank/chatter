@@ -449,6 +449,30 @@ impl ChatFile {
         PreparedConstruction::of_raw(self, rules, errors, name)?.validate(rules, errors, name)
     }
 
+    /// Validate an assembled typed document for a successor transform (a
+    /// structural merge), with its timing requirements kept as obligations
+    /// instead of findings: an untimed linked-media declaration (E544) and
+    /// speaker timing findings (E362 document order, E701, E704).
+    ///
+    /// The same construction admission, alignment and complete check sequence
+    /// as [`Self::validate_construction`]; every other finding still refuses.
+    /// A document with no timing requirement is admitted with empty
+    /// [`super::DeferredTiming`], so a caller admits every input of the
+    /// transform once, into one type, whether or not it defers anything.
+    ///
+    /// # Errors
+    /// The refusal when the document is invalid for any reason other than
+    /// the deferred timing requirements.
+    pub fn validate_construction_deferring_timing(
+        self,
+        rules: RuleSelection,
+        errors: &impl ErrorSink,
+        name: TranscriptName<'_>,
+    ) -> Result<DeferredTimingChatFile, ValidationFailure> {
+        PreparedConstruction::of_raw(self, rules, errors, name)?
+            .validate_deferring(rules, errors, name)
+    }
+
     pub(crate) fn validate_edited_construction(
         edited: crate::EditedChatFile,
         rules: RuleSelection,
